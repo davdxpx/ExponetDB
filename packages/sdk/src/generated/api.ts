@@ -337,6 +337,26 @@ export type AuthFactor = ({
   readonly remaining: number
 })
 
+export type AuthorizationWindow = {
+  readonly actions: ReadonlyArray<"plan.apply">
+  readonly client: "web" | "cli"
+  readonly createdAt: string
+  readonly digest: string
+  readonly expiresAt: string
+  readonly id: string
+  readonly maxClass: "low" | "standard" | "high"
+  readonly maxUses: number
+  readonly plans: ReadonlyArray<{
+    readonly planHash: string
+    readonly planId: string
+    readonly usedAt: string | null
+  }>
+  readonly revokedAt: string | null
+  readonly state: "active" | "ended" | "revoked"
+  readonly tiers: ReadonlyArray<"prod" | "nonprod" | "unknown">
+  readonly uses: number
+}
+
 export type AvatarRef = {
   readonly height: number
   readonly sha256: string
@@ -3275,6 +3295,10 @@ export type StepUpConfirmRequest = {
 export type StepUpRequest = {
   readonly action: string
   readonly planId?: string
+  readonly plans?: ReadonlyArray<{
+    readonly planHash: string
+    readonly planId: string
+  }>
   readonly tokenId?: string
 }
 
@@ -3609,6 +3633,19 @@ export interface Operations {
     readonly query: Record<string, never>
     readonly body: ApiKeyCreateRequest
     readonly response: ApiKeyCreated
+  }
+  createAuthorizationWindow: {
+    readonly params: Record<string, never>
+    readonly query: Record<string, never>
+    readonly body: {
+      readonly digest: string
+      readonly minutes?: number
+      readonly plans: ReadonlyArray<{
+        readonly planHash: string
+        readonly planId: string
+      }>
+    }
+    readonly response: AuthorizationWindow
   }
   createMachineGrant: {
     readonly params: { readonly identityId: string }
@@ -3984,6 +4021,14 @@ export interface Operations {
     readonly body: never
     readonly response: {
       readonly items: readonly ApprovalQueueItem[]
+    }
+  }
+  listAuthorizationWindows: {
+    readonly params: Record<string, never>
+    readonly query: Record<string, never>
+    readonly body: never
+    readonly response: {
+      readonly items: readonly AuthorizationWindow[]
     }
   }
   listBackupRepositories: {
@@ -4628,6 +4673,12 @@ export interface Operations {
     readonly body: TargetStateChangeRequest
     readonly response: PlanView
   }
+  previewAuthorizationWindow: {
+    readonly params: Record<string, never>
+    readonly query: { readonly plans: string }
+    readonly body: never
+    readonly response: PlanSetImpact
+  }
   recordOfflineDrill: {
     readonly params: { readonly clusterId: string }
     readonly query: Record<string, never>
@@ -4714,6 +4765,12 @@ export interface Operations {
     readonly query: Record<string, never>
     readonly body: RevokeRequest
     readonly response: RevokeResult
+  }
+  revokeAuthorizationWindow: {
+    readonly params: { readonly windowId: string }
+    readonly query: Record<string, never>
+    readonly body: Record<string, never>
+    readonly response: AuthorizationWindow
   }
   revokeGrant: {
     readonly params: { readonly grantId: string }
@@ -4842,6 +4899,7 @@ export const OPERATIONS = {
   classifySql: { method: "POST", path: "/sql/classifications", status: 200, wave: "8", action: "sql.classify", shape: "object" },
   confirmStepUp: { method: "POST", path: "/step-ups/{stepUpId}/confirm", status: 200, wave: "6", action: "step_up.confirm", shape: "object" },
   createApiKey: { method: "POST", path: "/service-accounts/{identityId}/api-keys", status: 201, wave: "3B", action: "api_key.create", shape: "object" },
+  createAuthorizationWindow: { method: "POST", path: "/authorization-windows", status: 201, wave: "3A", action: "authorization_window.create", shape: "object" },
   createMachineGrant: { method: "POST", path: "/service-accounts/{identityId}/grants", status: 201, wave: "3B", action: "service_account.grant.create", shape: "object" },
   createSavedQuery: { method: "POST", path: "/saved-queries", status: 201, wave: "8", action: "saved_query.create", shape: "object" },
   createSchemaDiff: { method: "POST", path: "/schema-diffs", status: 200, wave: "4", action: "schema.diff", shape: "object" },
@@ -4903,6 +4961,7 @@ export const OPERATIONS = {
   lintMigrations: { method: "POST", path: "/projects/{projectId}/migrations/lint", status: 200, wave: "6", action: "migration.lint", shape: "object" },
   listApiKeys: { method: "GET", path: "/api-keys", status: 200, wave: "3B", action: "api_key.list", shape: "paged" },
   listApprovals: { method: "GET", path: "/approvals", status: 200, wave: "3A", action: "approval.list", shape: "object" },
+  listAuthorizationWindows: { method: "GET", path: "/authorization-windows", status: 200, wave: "3A", action: "authorization_window.list", shape: "object" },
   listBackupRepositories: { method: "GET", path: "/clusters/{clusterId}/backup-repositories", status: 200, wave: "9", action: "backup.repository.list", shape: "object" },
   listBackupRuns: { method: "GET", path: "/clusters/{clusterId}/backup-runs", status: 200, wave: "9", action: "backup.run.list", shape: "object" },
   listBreakGlassGrants: { method: "GET", path: "/break-glass-grants", status: 200, wave: "8", action: "breakglass.list", shape: "paged" },
@@ -4995,6 +5054,7 @@ export const OPERATIONS = {
   planTargetRegistration: { method: "POST", path: "/targets", status: 201, wave: "4", action: "target.register.plan", shape: "object" },
   planTargetResumption: { method: "POST", path: "/targets/{target}/resume", status: 201, wave: "4", action: "target.resume.plan", shape: "object" },
   planTargetSuspension: { method: "POST", path: "/targets/{target}/suspend", status: 201, wave: "4", action: "target.suspend.plan", shape: "object" },
+  previewAuthorizationWindow: { method: "GET", path: "/authorization-windows/preview", status: 200, wave: "3A", action: "authorization_window.preview", shape: "object" },
   recordOfflineDrill: { method: "POST", path: "/clusters/{clusterId}/drills/offline", status: 201, wave: "9", action: "restore.drill.offline.record", shape: "object" },
   refreshBackupCatalog: { method: "POST", path: "/clusters/{clusterId}/backups/refresh", status: 202, wave: "9", action: "backup.catalog.refresh", shape: "object" },
   refreshOAuthClientMetadata: { method: "POST", path: "/oauth-clients/{oauthClientId}/refresh-metadata", status: 200, wave: "3B", action: "oauth.client.refresh_metadata", shape: "object" },
@@ -5009,6 +5069,7 @@ export const OPERATIONS = {
   revealEnrollmentToken: { method: "POST", path: "/enrollment-tokens/{tokenId}/reveal", status: 200, wave: "5", action: "node.enrollment_token.reveal", shape: "object" },
   reviewBreakGlassGrant: { method: "POST", path: "/break-glass-grants/{grant}/review", status: 200, wave: "8", action: "breakglass.review", shape: "object" },
   revokeApiKey: { method: "POST", path: "/api-keys/{keyId}/revoke", status: 200, wave: "3B", action: "api_key.revoke", shape: "object" },
+  revokeAuthorizationWindow: { method: "POST", path: "/authorization-windows/{windowId}/revoke", status: 200, wave: "3A", action: "authorization_window.revoke", shape: "object" },
   revokeGrant: { method: "POST", path: "/grants/{grantId}/revoke", status: 200, wave: "3B", action: "oauth.grant.revoke", shape: "object" },
   revokeMyGrant: { method: "POST", path: "/me/grants/{grantId}/revoke", status: 200, wave: "3B", action: "oauth.grant.revoke_own", shape: "object" },
   revokeMyOtherSessions: { method: "POST", path: "/me/sessions/revoke-others", status: 200, wave: "3A", action: "auth.session.revoke", shape: "object" },

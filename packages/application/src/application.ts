@@ -16,6 +16,7 @@ import {
   confirmStepUp,
   coolingOperationOfPlan,
   createStepUp,
+  createWindow,
   deliveryStatus,
   disableIdentity,
   dispatchNotifications,
@@ -23,15 +24,18 @@ import {
   evaluateAccessPolicy,
   finishPasskeyLogin,
   finishPasskeyReauth,
+  freshProof,
   getIdentity,
   inviteIdentity,
   isStepUpAction,
   listIdentities,
   listRoleBindings,
   listRoles,
+  listWindows,
   loadSession,
   logout,
   matchingReceipt,
+  matchingWindow,
   me,
   type Outcome,
   oauth,
@@ -45,6 +49,7 @@ import {
   planPolicySettingsUpdate,
   planRoleBindingCreate,
   planRoleBindingDelete,
+  planSetDigest,
   planSetImpact,
   policySettingsView,
   type RequestMeta,
@@ -55,6 +60,7 @@ import {
   reissueInvitation,
   reject,
   releaseAfterCooling,
+  revokeWindow,
   roleView,
   type SessionContext,
   type StepUpAction,
@@ -67,6 +73,9 @@ import {
   totpReauth,
   touchSession,
   unrestricted,
+  useWindow,
+  type WindowClient,
+  type WindowProof,
   withPolicy,
 } from '@exponetdb/auth'
 import { EXECUTION_DISABLED, type ExecutionSettings } from '@exponetdb/backups'
@@ -82,6 +91,8 @@ import {
   AuditEventSchema,
   type AuthenticationCredential,
   type AuthorizationServerMetadata,
+  type AuthorizationWindowRequest,
+  type AuthorizationWindowView,
   actionDefinition,
   type BindingScope,
   type BuiltInRoleId,
@@ -175,7 +186,12 @@ import {
   transitionOperation,
   withdrawPlan,
 } from '@exponetdb/operations'
-import { PolicyEngine } from '@exponetdb/policy'
+import {
+  authorizationWindowLimits,
+  PolicyEngine,
+  principalFacts,
+  resolveParams,
+} from '@exponetdb/policy'
 import {
   applyRegistryPlan,
   getProject,
@@ -433,6 +449,8 @@ export type Caller =
       readonly session: SessionContext
       /** The request the call came through: recorded in a denial's audit, never decided on. */
       readonly requestId?: RequestId
+      /** Maturation D-8: a window the apply use case matched to this one request. */
+      readonly window?: WindowProof
     }
   | {
       readonly kind: 'bearer'
@@ -464,6 +482,7 @@ function principalOf(caller: Caller | undefined): Principal {
         identityId: caller.session.identityId,
         client: 'web',
         session: caller.session,
+        ...(caller.window === undefined ? {} : { window: caller.window }),
       }
     : caller.principal
 }
@@ -1752,6 +1771,242 @@ export class Application {
     })
   }
 
+  // ----- maturation D-8: authorization windows -----
+
+  /**
+   * Matches a live authorization window to the apply of this plan when the
+   * request carries no proof of its own: only for a plan whose apply needs a
+   * fresh proof, only for the person's Web App session or own first-party CLI
+   * grant, and only where the window lists the plan at its current hash,
+   * covers its class and tier and is neither used up, expired nor revoked
+   * (database clock). Anything else keeps the caller as it is, so the proof
+   * is asked for as before.
+   */
+  async #withWindow(
+    tx: Tx,
+    caller: Caller,
+    plan: PlanRecord,
+  ): Promise<{ readonly caller: Caller; readonly window: WindowProof | undefined }> {
+    const definition = isActionId(plan.kind) ? actionDefinition(plan.kind) : undefined
+    const reauth = requirementsOf(plan).flatMap((r) =>
+      r.kind === 'reauth' ? [r.withinSeconds] : [],
+    )
+    const windows = [
+      ...(definition?.reauthentication === true ? [definition.reauthWithinSeconds ?? 300] : []),
+      ...reauth,
+    ]
+    if (windows.length === 0 || plan.actionClass === 'critical') {
+      return { caller, window: undefined }
+    }
+    if (freshProof(principalOf(caller), Math.min(...windows), 'plan.apply')) {
+      return { caller, window: undefined }
+    }
+    if (caller.kind === 'session') {
+      const window = await matchingWindow(
+        tx,
+        { kind: 'web', identityId: caller.session.identityId, sessionId: caller.session.sessionId },
+        plan,
+      )
+      return window === undefined
+        ? { caller, window: undefined }
+        : { caller: { ...caller, window }, window }
+    }
+    const grant = ownCliGrant(caller.principal)
+    if (grant === undefined) return { caller, window: undefined }
+    const window = await matchingWindow(
+      tx,
+      { kind: 'cli', identityId: grant.identityId, grantId: grant.grantId },
+      plan,
+    )
+    return window === undefined
+      ? { caller, window: undefined }
+      : { caller: { ...caller, principal: { ...caller.principal, window } }, window }
+  }
+
+  /** The combined impact of a set of the caller's own active plans and the digest of a window over it. */
+  async authorizationWindowPreview(
+    caller: Caller,
+    planIds: readonly string[],
+  ): Promise<PlanSetImpact> {
+    const q = this.#d.auth.store
+    await this.#admit(q, 'authorization_window.preview', caller)
+    const entries: PlanSetEntry[] = []
+    for (const planId of planIds) {
+      const plan = isId('pln', planId) ? await readPlan(q, planId) : undefined
+      if (plan === undefined || !this.#ownPlanOf(caller, plan)) {
+        throw new OperationError('PLAN_NOT_FOUND')
+      }
+      entries.push({ plan, operationId: null, operationState: null })
+    }
+    return planSetImpact('exponetdb/authorization-window/v1', entries)
+  }
+
+  /** Whether the plan is the caller's own, made through the caller's own client kind. */
+  #ownPlanOf(caller: Caller, plan: PlanRecord): boolean {
+    return (
+      plan.actor.kind === 'human' &&
+      plan.actor.identityId === identityOf(caller) &&
+      plan.actor.client === (caller.kind === 'session' ? 'web' : 'cli')
+    )
+  }
+
+  /**
+   * Creates an authorization window over own active plans with one fresh
+   * proof: the session's re-authentication, or a CLI step-up confirmed for
+   * exactly this set (binding v2). All or nothing: a plan that is not the
+   * caller's own, not active, at another hash or critical refuses the window.
+   */
+  createAuthorizationWindow(
+    requested: Caller,
+    body: AuthorizationWindowRequest,
+  ): Promise<AuthorizationWindowView> {
+    return this.#d.auth.store.transaction('application.authorization_window.create', async (tx) => {
+      const refused = (planId: string | null, reason: string) =>
+        new AuthError('AUTHORIZATION_WINDOW_REFUSED', { details: { planId, reason } })
+      const digest = planSetDigest('exponetdb/authorization-window/v1', body.plans)
+      // A CLI proves presence with a step-up bound to exactly this set (step-up binding v2).
+      let caller = requested
+      let redeem: () => Promise<void> = async () => undefined
+      let stepUpId: string | undefined
+      if (requested.kind === 'bearer' && requested.stepUpId !== undefined) {
+        const grant = ownCliGrant(requested.principal)
+        const installationId = this.#d.installation.installationId
+        if (grant === undefined || installationId === undefined)
+          throw new AuthError('REAUTH_REQUIRED')
+        const binding: StepUpBinding = {
+          installationId,
+          ...grant,
+          action: 'authorization_window.create',
+          planId: null,
+          planHash: null,
+          tokenId: null,
+          planSetDigest: body.digest,
+        }
+        const receipt = await matchingReceipt(tx, requested.stepUpId, binding)
+        if (receipt === undefined) throw new AuthError('REAUTH_REQUIRED')
+        stepUpId = receipt.stepUpId
+        caller = {
+          ...requested,
+          principal: {
+            ...requested.principal,
+            stepUp: { reauthAt: receipt.reauthAt, reauthAgeSeconds: receipt.reauthAgeSeconds },
+          },
+        }
+        const principal = requested.principal
+        redeem = () =>
+          redeemReceipt(tx, { clock: this.#d.policy.clock }, receipt, binding, principal)
+      }
+      await this.#admit(tx, 'authorization_window.create', caller)
+      if (digest !== body.digest) throw refused(null, 'digest_mismatch')
+      const plans: PlanRecord[] = []
+      for (const item of body.plans) {
+        const plan = await readPlan(tx, item.planId)
+        if (plan === undefined) throw new OperationError('PLAN_NOT_FOUND')
+        if (plan.actor.kind !== 'human' || plan.actor.identityId !== identityOf(caller)) {
+          throw refused(plan.planId, 'not_own_plan')
+        }
+        if (plan.actor.client !== (caller.kind === 'session' ? 'web' : 'cli')) {
+          throw refused(plan.planId, 'other_client')
+        }
+        if (plan.state !== 'active') throw refused(plan.planId, 'not_active')
+        if (plan.planHash !== item.planHash) throw refused(plan.planId, 'plan_stale')
+        if (plan.actionClass === 'critical') throw refused(plan.planId, 'critical_plan')
+        plans.push(plan)
+      }
+      const settings = await readPolicySettings(tx, {})
+      const limits = resolveParams(authorizationWindowLimits, settings, {})
+      const maxMinutes =
+        limits.ok && typeof limits.value['maxMinutes'] === 'number'
+          ? limits.value['maxMinutes']
+          : 15
+      const minutes = Math.min(body.minutes ?? maxMinutes, 15)
+      const decision = await new PolicyEngine({
+        registry: this.#d.policy.registry,
+        providers: [principalFacts],
+        codeVersion: this.#d.policy.codeVersion,
+        clock: this.#d.policy.clock,
+      }).evaluate({
+        request: {
+          kind: 'authorization_window.create',
+          principal: {
+            kind: 'human',
+            identityId: identityOf(caller),
+            client: caller.kind === 'session' ? 'web' : 'cli',
+          },
+          subject: {},
+          content: { plans: plans.length, minutes },
+        },
+        settings,
+      })
+      if (decision.decision !== 'allow') {
+        throw new AuthError('POLICY_DENIED', {
+          details: {
+            rules: decision.rules
+              .filter((r) => r.result === 'fail' || r.result === 'unknown')
+              .map((r) => ({
+                id: r.id,
+                result: r.result,
+                severity: r.severity,
+                message: r.message,
+                overridableByBreakGlass: r.overridableByBreakGlass,
+              })),
+          },
+        })
+      }
+      let client: WindowClient
+      if (caller.kind === 'session') {
+        const eventId = caller.session.reauthEventId
+        if (eventId === null) throw new AuthError('REAUTH_REQUIRED')
+        client = { kind: 'web', sessionId: caller.session.sessionId, reauthEventId: eventId }
+      } else {
+        const grant = ownCliGrant(caller.principal)
+        if (grant === undefined || stepUpId === undefined) throw new AuthError('REAUTH_REQUIRED')
+        client = { kind: 'cli', grantId: grant.grantId, stepUpId }
+      }
+      const created = await createWindow(
+        tx,
+        { clock: this.#d.policy.clock },
+        {
+          identityId: identityOf(caller),
+          client,
+          plans,
+          digest,
+          minutes,
+          policyVersion: decision.policyVersion,
+        },
+        {
+          session: caller.kind === 'session' ? caller.session : null,
+          label:
+            caller.kind === 'session'
+              ? `human #${caller.session.labelNumber}`
+              : caller.principal.label,
+        },
+      )
+      await redeem()
+      return created
+    })
+  }
+
+  async authorizationWindows(caller: Caller): Promise<{ items: AuthorizationWindowView[] }> {
+    const q = this.#d.auth.store
+    await this.#admit(q, 'authorization_window.list', caller)
+    return { items: await listWindows(q, identityOf(caller)) }
+  }
+
+  revokeAuthorizationWindow(caller: Caller, windowId: string): Promise<AuthorizationWindowView> {
+    return this.#d.auth.store.transaction('application.authorization_window.revoke', async (tx) => {
+      await this.#admit(tx, 'authorization_window.revoke', caller)
+      return revokeWindow(tx, { clock: this.#d.policy.clock }, identityOf(caller), windowId, {
+        session: caller.kind === 'session' ? caller.session : null,
+        label:
+          caller.kind === 'session'
+            ? `human #${caller.session.labelNumber}`
+            : caller.principal.label,
+        client: caller.kind === 'session' ? 'web' : 'cli',
+      })
+    })
+  }
+
   // ----- CLI step-ups (ADR-0026) -----
 
   /**
@@ -1810,6 +2065,7 @@ export class Application {
       readonly action: string
       readonly planId?: string | undefined
       readonly tokenId?: string | undefined
+      readonly plans?: readonly { readonly planId: string; readonly planHash: string }[] | undefined
     },
   ): Promise<StepUpView> {
     return this.#d.auth.store.transaction('application.step_up.request', async (tx) => {
@@ -1826,8 +2082,37 @@ export class Application {
           ],
         })
       }
-      let bound: { planId: string | null; planHash: string | null; tokenId: string | null }
-      if (body.action === 'plan.apply') {
+      let bound: {
+        planId: string | null
+        planHash: string | null
+        tokenId: string | null
+        planSetDigest?: string
+      }
+      if (body.action === 'authorization_window.create') {
+        // Maturation D-8 (binding v2): own active CLI plans at their hashes, none critical.
+        const plans = body.plans ?? []
+        if (plans.length === 0) throw new AuthError('NOT_FOUND')
+        for (const item of plans) {
+          const plan = await readPlan(tx, item.planId)
+          if (
+            plan === undefined ||
+            plan.state !== 'active' ||
+            plan.planHash !== item.planHash ||
+            plan.actionClass === 'critical' ||
+            plan.actor.kind !== 'human' ||
+            plan.actor.identityId !== grant.identityId ||
+            plan.actor.client !== 'cli'
+          ) {
+            throw new AuthError('NOT_FOUND')
+          }
+        }
+        bound = {
+          planId: null,
+          planHash: null,
+          tokenId: null,
+          planSetDigest: planSetDigest('exponetdb/authorization-window/v1', plans),
+        }
+      } else if (body.action === 'plan.apply') {
         const plan = body.planId === undefined ? undefined : await readPlan(tx, body.planId)
         if (
           plan === undefined ||
@@ -2652,7 +2937,10 @@ export class Application {
         planHash: plan.planHash,
         tokenId: null,
       })
-      const caller = stepUp.caller as Caller
+      // Maturation D-8: without a receipt, a live window of this person and client that lists the
+      // plan at its hash, class and tier stands for the proof (counted below once it is accepted).
+      const windowed = await this.#withWindow(tx, stepUp.caller as Caller, plan)
+      const caller = windowed.caller
       try {
         await this.#authorize(
           tx,
@@ -2703,22 +2991,50 @@ export class Application {
           }
         }
       }
+      const window = windowed.window
       const result =
         plan.kind.startsWith('access.') || registry === undefined
           ? // Every access kind needs a fresh re-authentication: only a session reaches here.
-            await applyAccessPlan(tx, this.#d.policy, this.#d.kinds, sessionOf(caller), planId)
+            await applyAccessPlan(
+              tx,
+              this.#d.policy,
+              this.#d.kinds,
+              sessionOf(caller),
+              planId,
+              window,
+            )
           : await applyRegistryPlan(
               tx,
               registry.accept,
-              caller.kind === 'session'
-                ? registryActor(caller.session)
-                : actorFor(caller, plan.kind, plan.actionClass),
+              {
+                ...(caller.kind === 'session'
+                  ? registryActor(caller.session)
+                  : actorFor(caller, plan.kind, plan.actionClass)),
+                ...(window === undefined ? {} : { windowId: window.windowId }),
+              },
               planId,
             )
       if (result.status === 'refused') {
         // Invalidations are persisted by acceptPlan before it refuses: commit them.
         // A refused apply leaves the receipt unredeemed.
         return result.error
+      }
+      if (window !== undefined && !result.alreadyAccepted) {
+        await useWindow(
+          tx,
+          { clock: this.#d.policy.clock },
+          window,
+          { planHash: plan.planHash, operationId: result.operation.operationId },
+          {
+            identityId: identityOf(caller),
+            label:
+              caller.kind === 'session'
+                ? `human #${caller.session.labelNumber}`
+                : caller.principal.label,
+            client: caller.kind === 'session' ? 'web' : 'cli',
+            sessionId: caller.kind === 'session' ? caller.session.sessionId : null,
+          },
+        )
       }
       if (selfApprove !== undefined && result.operation.state === 'awaiting_approval') {
         // Same transaction, same proof: the approval guard checks it again (EXR01), and a

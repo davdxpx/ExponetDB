@@ -454,3 +454,284 @@ describe('P4: what applying will require, computed by the server', () => {
     await w.owner.browser.call('POST', `/api/v1/plans/${plain.body.id}/withdraw`, {})
   })
 })
+
+describe('D-8: authorization windows', () => {
+  /** Test-only aging of every proof, as the auth suites do: the guards would refuse an edited time. */
+  async function ageProofs() {
+    await w.db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query(
+        `UPDATE auth.reauth_events SET occurred_at = occurred_at - interval '10 minutes'`,
+      )
+      await c.query(`UPDATE auth.web_sessions SET reauth_at = reauth_at - interval '10 minutes'
+                      WHERE reauth_at IS NOT NULL`)
+      await c.query('COMMIT')
+    })
+  }
+
+  let people = 0
+  /** A role-binding plan of the owner: an access change whose apply needs a fresh proof. */
+  async function bindingPlan(): Promise<{ id: string; planHash: string; class: string }> {
+    people += 1
+    await w.owner.reauth()
+    const invited = await w.owner.browser.call('POST', '/api/v1/identities', {
+      email: `window-${people}-${Date.now()}@example.test`,
+    })
+    expect(invited.status, invited.text).toBe(201)
+    const planned = await w.owner.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: invited.body.identity.id,
+      roleId: 'viewer',
+      scope: { kind: 'global' },
+    })
+    expect(planned.status, planned.text).toBe(201)
+    return planned.body
+  }
+
+  async function windowOver(plans: readonly { id: string; planHash: string }[], minutes?: number) {
+    const preview = await w.owner.browser.call(
+      'GET',
+      `/api/v1/authorization-windows/preview?plans=${plans.map((p) => p.id).join(',')}`,
+    )
+    expect(preview.status, preview.text).toBe(200)
+    await w.owner.reauth()
+    return w.owner.browser.call('POST', '/api/v1/authorization-windows', {
+      plans: plans.map((p) => ({ planId: p.id, planHash: p.planHash })),
+      digest: preview.body.digest,
+      ...(minutes === undefined ? {} : { minutes }),
+    })
+  }
+
+  it('one proof covers the apply of each listed plan; each use is counted and audited', async () => {
+    const plans = [await bindingPlan(), await bindingPlan(), await bindingPlan()]
+    const created = await windowOver(plans)
+    expect(created.status, created.text).toBe(201)
+    expect(created.body).toMatchObject({ state: 'active', maxUses: 3, uses: 0, client: 'web' })
+    await ageProofs()
+    for (const [i, plan] of plans.entries()) {
+      const applied = await w.owner.browser.call('POST', `/api/v1/plans/${plan.id}/apply`, {})
+      expect([applied.status, applied.body?.code], applied.text).toEqual([202, undefined])
+      const used = await auditOf('authorization_window.used', plan.id)
+      expect(used.length).toBe(1)
+      const read = await w.owner.browser.call('GET', '/api/v1/authorization-windows')
+      const item = read.body.items.find((x: { id: string }) => x.id === created.body.id)
+      expect(item.uses).toBe(i + 1)
+    }
+    const after = await w.owner.browser.call('GET', '/api/v1/authorization-windows')
+    expect(after.body.items.find((x: { id: string }) => x.id === created.body.id).state).toBe(
+      'ended',
+    )
+    // A plan the window does not list asks for a proof as before.
+    const other = await bindingPlan()
+    await ageProofs()
+    const refused = await w.owner.browser.call('POST', `/api/v1/plans/${other.id}/apply`, {})
+    expect([refused.status, refused.body?.code]).toEqual([401, 'REAUTH_REQUIRED'])
+    await w.drive()
+  })
+
+  it('a revoked window, an expired one (database clock) or a lower class falls back to a proof', async () => {
+    const [a, b, c] = [await bindingPlan(), await bindingPlan(), await bindingPlan()]
+    const first = await windowOver([a])
+    await w.owner.browser.call('POST', `/api/v1/authorization-windows/${first.body.id}/revoke`, {})
+    const second = await windowOver([b])
+    const third = await windowOver([c])
+    await w.db.asSuperuser(async (cl) => {
+      await cl.query('BEGIN')
+      await cl.query('SET LOCAL session_replication_role = replica')
+      await cl.query(
+        `UPDATE approvals.authorization_windows
+            SET created_at = created_at - interval '20 minutes', expires_at = expires_at - interval '20 minutes'
+          WHERE window_id = $1`,
+        [second.body.id],
+      )
+      // A window whose class no longer covers its plan (test-only tampering).
+      await cl.query(
+        `UPDATE approvals.authorization_windows SET max_class = 'low' WHERE window_id = $1`,
+        [third.body.id],
+      )
+      await cl.query('COMMIT')
+    })
+    expect(c.class).not.toBe('low')
+    await ageProofs()
+    for (const plan of [a, b, c]) {
+      const applied = await w.owner.browser.call('POST', `/api/v1/plans/${plan.id}/apply`, {})
+      expect([applied.status, applied.body?.code], plan.id).toEqual([401, 'REAUTH_REQUIRED'])
+    }
+  })
+
+  it('needs a fresh proof to create, never lists a critical plan or another person’s plan', async () => {
+    const plan = await bindingPlan()
+    const preview = await w.owner.browser.call(
+      'GET',
+      `/api/v1/authorization-windows/preview?plans=${plan.id}`,
+    )
+    await ageProofs()
+    const stale = await w.owner.browser.call('POST', '/api/v1/authorization-windows', {
+      plans: [{ planId: plan.id, planHash: plan.planHash }],
+      digest: preview.body.digest,
+    })
+    expect([stale.status, stale.body?.code]).toEqual([401, 'REAUTH_REQUIRED'])
+    await w.owner.reauth()
+    const critical = await w.owner.browser.call(
+      'POST',
+      `/api/v1/targets/${w.ids.stagingTarget}/decommission`,
+      { reason: 'maintenance' },
+    )
+    const mixed = [
+      { planId: plan.id, planHash: plan.planHash },
+      { planId: critical.body.id, planHash: critical.body.planHash },
+    ]
+    const shown = await w.owner.browser.call(
+      'GET',
+      `/api/v1/authorization-windows/preview?plans=${plan.id},${critical.body.id}`,
+    )
+    expect(shown.body.alike).toEqual({ ok: false, reasons: ['critical_plan'] })
+    await w.owner.reauth()
+    const refused = await w.owner.browser.call('POST', '/api/v1/authorization-windows', {
+      plans: mixed,
+      digest: shown.body.digest,
+    })
+    expect([refused.body?.code, refused.body?.details]).toEqual([
+      'AUTHORIZATION_WINDOW_REFUSED',
+      { planId: critical.body.id, reason: 'critical_plan' },
+    ])
+    await w.owner.browser.call('POST', `/api/v1/plans/${critical.body.id}/withdraw`, {})
+    // Another person's plan: not the owner's to list, and the owner's window never covers it.
+    const admin = await w.invitePerson(`win-${Date.now()}@example.test`, 'admin', {
+      kind: 'global',
+    })
+    await admin.reauth()
+    const invited = await admin.browser.call('POST', '/api/v1/identities', {
+      email: `other-${Date.now()}@example.test`,
+    })
+    const theirs = await admin.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: invited.body.identity.id,
+      roleId: 'viewer',
+      scope: { kind: 'global' },
+    })
+    const notOwn = await w.owner.browser.call(
+      'GET',
+      `/api/v1/authorization-windows/preview?plans=${theirs.body.id}`,
+    )
+    expect(notOwn.body?.code).toBe('PLAN_NOT_FOUND')
+    const owned = await windowOver([plan])
+    expect(owned.status, owned.text).toBe(201)
+    await ageProofs()
+    const theirApply = await admin.browser.call('POST', `/api/v1/plans/${theirs.body.id}/apply`, {})
+    expect([theirApply.status, theirApply.body?.code]).toEqual([401, 'REAUTH_REQUIRED'])
+  })
+
+  it('the Control Store refuses a window without a fresh proof and keeps what it was created with', async () => {
+    const plan = await bindingPlan()
+    const created = await windowOver([plan])
+    expect(created.status, created.text).toBe(201)
+    await w.db.asSuperuser(async (c) => {
+      await expect(
+        c.query(
+          `UPDATE approvals.authorization_windows SET expires_at = expires_at + interval '1 hour' WHERE window_id = $1`,
+          [created.body.id],
+        ),
+      ).rejects.toThrow(/keeps what it was created with/)
+      await expect(
+        c.query(
+          `INSERT INTO approvals.authorization_window_plans (window_id, plan_id, plan_hash) VALUES ($1, $2, $3)`,
+          [created.body.id, plan.id, plan.planHash],
+        ),
+      ).rejects.toThrow(/listed when it is created|duplicate key/)
+      await expect(
+        c.query('DELETE FROM approvals.authorization_windows WHERE window_id = $1', [
+          created.body.id,
+        ]),
+      ).rejects.toThrow(/never deleted/)
+    })
+    await ageProofs()
+    await w.db.asSuperuser(async (c) => {
+      const { rows } = await c.query(
+        `SELECT session_id, reauth_event_id, identity_id FROM approvals.authorization_windows WHERE window_id = $1`,
+        [created.body.id],
+      )
+      const row = rows[0] as { session_id: string; reauth_event_id: string; identity_id: string }
+      await expect(
+        c.query(
+          `INSERT INTO approvals.authorization_windows (window_id, identity_id, client_kind, session_id,
+             reauth_event_id, max_class, tiers, actions, digest, policy_version, expires_at, max_uses)
+           VALUES ('awn_01M93Y00000000000000000000', $1, 'web', $2, $3, 'high', ARRAY['prod'], ARRAY['plan.apply'],
+                   'sha256:${'0'.repeat(64)}', 'p', clock_timestamp() + interval '5 minutes', 1)`,
+          [row.identity_id, row.session_id, row.reauth_event_id],
+        ),
+      ).rejects.toThrow(/at most 300 seconds/)
+    })
+  })
+})
+
+describe('D-8: one CLI step-up for a set of plans (step-up binding v2)', () => {
+  it('authorizes a window over several CLI plans with one confirmed step-up; each apply then needs none', async () => {
+    const token = await w.apiToken(
+      ['targets.read', 'nodes.read', 'nodes.plan', 'registry.manage'],
+      ['nonprod', 'prod'],
+    )
+    const servers: string[] = []
+    for (const name of ['window host a', 'window host b']) {
+      await w.owner.reauth()
+      await w.planAndApply('/api/v1/servers', { displayName: name, provider: 'other' })
+      const list = await w.owner.browser.call('GET', '/api/v1/servers')
+      servers.push(list.body.items.find((s: { displayName: string }) => s.displayName === name).id)
+    }
+    const plans: { id: string; planHash: string }[] = []
+    for (const serverId of servers) {
+      const planned = await w.rest(token, 'POST', `/api/v1/servers/${serverId}/nodes/enroll`, {})
+      expect([planned.status, planned.body?.code], planned.text).toEqual([201, undefined])
+      plans.push(planned.body)
+    }
+    const [first, second] = plans
+    if (first === undefined || second === undefined) throw new Error('two plans')
+    // Without a proof: refused, as before.
+    expect((await w.rest(token, 'POST', `/api/v1/plans/${first.id}/apply`, {})).body.code).toBe(
+      'REAUTH_REQUIRED',
+    )
+    const preview = await w.rest(
+      token,
+      'GET',
+      `/api/v1/authorization-windows/preview?plans=${plans.map((p) => p.id).join(',')}`,
+    )
+    expect(preview.status, preview.text).toBe(200)
+    const set = plans.map((p) => ({ planId: p.id, planHash: p.planHash }))
+    const requested = await w.rest(token, 'POST', '/api/v1/step-ups', {
+      action: 'authorization_window.create',
+      plans: set,
+    })
+    expect(requested.status, requested.text).toBe(201)
+    await w.owner.reauth()
+    const confirmed = await w.owner.browser.call(
+      'POST',
+      `/api/v1/step-ups/${requested.body.id}/confirm`,
+      { userCode: requested.body.userCode },
+    )
+    expect(confirmed.status, confirmed.text).toBe(200)
+    const create = async (digest: string) => {
+      const response = await w.app.request(`https://db.example.test/api/v1/authorization-windows`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          'exponetdb-step-up': requested.body.id,
+        },
+        body: JSON.stringify({ plans: set, digest }),
+      })
+      return { status: response.status, body: JSON.parse(await response.text()) }
+    }
+    // The receipt is bound to exactly this set: another digest is not its binding.
+    expect((await create(`sha256:${'3'.repeat(64)}`)).body.code).toBe('REAUTH_REQUIRED')
+    const created = await create(preview.body.digest)
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    expect(created.body).toMatchObject({ client: 'cli', maxUses: 2 })
+    expect((await w.rest(token, 'GET', `/api/v1/step-ups/${requested.body.id}`)).body.state).toBe(
+      'redeemed',
+    )
+    for (const plan of plans) {
+      const applied = await w.rest(token, 'POST', `/api/v1/plans/${plan.id}/apply`, {})
+      expect([applied.status, applied.body?.code], applied.text).toEqual([202, undefined])
+    }
+    await w.drive()
+  })
+})

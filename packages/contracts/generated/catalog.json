@@ -4468,7 +4468,8 @@
         "kind": "fixed"
       },
       "clientKinds": [
-        "web"
+        "web",
+        "cli"
       ],
       "effect": "control_record",
       "exclusivity": [],
@@ -4477,28 +4478,28 @@
       "mechanism": "none",
       "operationKind": false,
       "permission": {
-        "kind": "self"
+        "kind": "own_grant"
       },
       "reauthWithinSeconds": 300,
       "reauthentication": true,
       "scope": {
-        "kind": "fixed",
-        "scope": "api"
+        "kind": "none"
       },
       "subject": "identity",
       "tierSemantics": "none",
       "title": "Authorize the apply of a set of own plans for a short window",
       "verification": "none",
-      "wave": "6"
+      "wave": "3A"
     },
     {
-      "basis": "maturation D-8",
+      "basis": "maturation D-8 (2026-12-05): one fresh proof for an explicit set of own plans",
       "class": {
         "class": "read",
         "kind": "fixed"
       },
       "clientKinds": [
-        "web"
+        "web",
+        "cli"
       ],
       "effect": "read",
       "exclusivity": [],
@@ -4507,27 +4508,27 @@
       "mechanism": "none",
       "operationKind": false,
       "permission": {
-        "kind": "self"
+        "kind": "own_grant"
       },
       "reauthentication": false,
       "scope": {
-        "kind": "fixed",
-        "scope": "api"
+        "kind": "none"
       },
       "subject": "identity",
       "tierSemantics": "none",
       "title": "List own authorization windows",
       "verification": "none",
-      "wave": "6"
+      "wave": "3A"
     },
     {
-      "basis": "maturation D-8",
+      "basis": "maturation D-8 (2026-12-05): one fresh proof for an explicit set of own plans",
       "class": {
         "class": "read",
         "kind": "fixed"
       },
       "clientKinds": [
-        "web"
+        "web",
+        "cli"
       ],
       "effect": "control_record",
       "exclusivity": [],
@@ -4536,27 +4537,27 @@
       "mechanism": "none",
       "operationKind": false,
       "permission": {
-        "kind": "self"
+        "kind": "own_grant"
       },
       "reauthentication": false,
       "scope": {
-        "kind": "fixed",
-        "scope": "api"
+        "kind": "none"
       },
       "subject": "identity",
       "tierSemantics": "none",
       "title": "Revoke an own authorization window",
       "verification": "none",
-      "wave": "6"
+      "wave": "3A"
     },
     {
-      "basis": "maturation D-8, P7",
+      "basis": "maturation D-8 (2026-12-05): one fresh proof for an explicit set of own plans",
       "class": {
         "class": "read",
         "kind": "fixed"
       },
       "clientKinds": [
-        "web"
+        "web",
+        "cli"
       ],
       "effect": "read",
       "exclusivity": [],
@@ -4565,18 +4566,17 @@
       "mechanism": "none",
       "operationKind": false,
       "permission": {
-        "kind": "self"
+        "kind": "own_grant"
       },
       "reauthentication": false,
       "scope": {
-        "kind": "fixed",
-        "scope": "api"
+        "kind": "none"
       },
       "subject": "identity",
       "tierSemantics": "none",
       "title": "Combined impact of a set of own active plans",
       "verification": "none",
-      "wave": "6"
+      "wave": "3A"
     },
     {
       "basis": "identity.md, authorization.md (Wave 3A)",
@@ -9574,6 +9574,52 @@
       "status": 409,
       "title": "Batch approval refused",
       "type": "https://db.exponet.cloud/errors/approval-batch-refused"
+    },
+    {
+      "code": "AUTHORIZATION_WINDOW_REFUSED",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/AUTHORIZATION_WINDOW_REFUSED",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "planId": {
+            "anyOf": [
+              {
+                "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "pattern": "^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "enum": [
+              "digest_mismatch",
+              "critical_plan",
+              "not_own_plan",
+              "not_active",
+              "other_client",
+              "plan_stale"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "planId",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "group": "plans_and_operations",
+      "message": "No window was created; details name the first plan that cannot be listed (or none for the set) and why.",
+      "remediation": "Leave out the named plan (a critical plan, another person's plan, or one that is no longer active), read the combined impact again and create the window anew.",
+      "retryable": false,
+      "status": 409,
+      "title": "Authorization window refused",
+      "type": "https://db.exponet.cloud/errors/authorization-window-refused"
     },
     {
       "code": "APPROVAL_NOT_PENDING",

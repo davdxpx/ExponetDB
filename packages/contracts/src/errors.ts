@@ -282,6 +282,27 @@ export const ERRORS = {
       ]),
     }),
   },
+  AUTHORIZATION_WINDOW_REFUSED: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Authorization window refused',
+    message:
+      'No window was created; details name the first plan that cannot be listed (or none for the set) and why.',
+    remediation:
+      "Leave out the named plan (a critical plan, another person's plan, or one that is no longer active), read the combined impact again and create the window anew.",
+    details: z.strictObject({
+      planId: PlanIdSchema.nullable(),
+      reason: z.enum([
+        'digest_mismatch',
+        'critical_plan',
+        'not_own_plan',
+        'not_active',
+        'other_client',
+        'plan_stale',
+      ]),
+    }),
+  },
   APPROVAL_NOT_PENDING: {
     group: 'plans_and_operations',
     status: 409,

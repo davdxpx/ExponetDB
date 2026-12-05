@@ -126,3 +126,20 @@ checks.
   reaches it only with a redeemed receipt.
 - **[DECIDED]** Another signed-in person reads and confirms someone
   else's step-up as `NOT_FOUND` (tested with a second enrolled identity).
+
+## Addendum (maturation D-8, 2026-12-05): one step-up for a set of plans
+
+**[DECIDED]** A step-up may be bound to the creation of an authorization
+window (`authorization_window.create`) over a set of the person's own
+active CLI plans, each named by id and hash. Its binding is **version 2**
+(`exponetdb/step-up/v2`): the version 1 members with `planId`, `planHash`
+and `tokenId` empty, plus the set's digest
+(`exponetdb/authorization-window/v1` over the sorted `(planId, planHash)`
+pairs). Version 1 bindings (`plan.apply`, `node.enrollment_token.reveal`)
+are computed byte for byte as before. The receipt is redeemed by
+`POST /authorization-windows` for exactly that digest; the window then
+stands for the proof of each listed plan's apply
+([authorization.md §6.2](../../08-auth-and-security/authorization.md#62-authorization-windows-maturation-d-8-2026-12-05)).
+The browser page shows the bound action and the binding digest, not the
+plan list; the CLI shows the combined impact before it asks.
+
