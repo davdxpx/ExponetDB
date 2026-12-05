@@ -68,9 +68,9 @@ dialog was kept for secret material. Inline operations that start work
 
 ## 3. Gaps that need a backend or contract change (not done here)
 
-1. **Current memory limit is not readable.** `Cluster` (`GET /clusters/{id}`)
-   has no `memoryLimit`, so the page can declare it but not show what is
-   declared. Additive field on the cluster view (contracts first).
+1. ~~**Current memory limit is not readable.**~~ Resolved: the cluster read
+   carries `memoryLimit` since the merge of `origin/main`; the dialog names
+   the value declared today (§7).
 2. **No retirement preflight for a backup repository.** Open runs and
    restores block retirement (`repository_in_use`); the page shows the
    refusal with its details but cannot list them before. A preflight read
@@ -167,3 +167,39 @@ tests, all pass**; `packages/ui-patterns` shortcuts and states and
   `shell/not-found.tsx`, `packages/ui-data/src/editor/sql-editor.tsx`,
   `packages/ui-patterns/src/shortcuts/dom.ts`, `.../states/failed-read-state.tsx`,
   `.../readable.ts`.
+
+## 7. Review REV-WEB1 and walkthroughs UXT-4 and UXT-2: findings and resolution
+
+Ordered by the orchestrating session after the independent review REV-WEB1
+(verdict "merge after fixes", no P0) and the walkthroughs UXT-4 and UXT-2.
+`origin/main` was merged first (`082f71b`, clean); changes to shared files
+are additive. Every row is **IMPLEMENTED** and **TESTED LOCALLY** (vitest,
+typecheck, Biome); nothing here was re-run in a real browser.
+
+| Finding | Resolution | Commit |
+|---|---|---|
+| REV-WEB1 P1-1 "Plan rollback" on every applied migration; the refusal breaks the ledger row | The row menu reads the stored bundle when it opens and offers "Plan rollback" only when the applied revision (matched by digest, else the newest) has `down.sql`; otherwise the item is disabled with its reason. A row refusal renders as a `FailureReport` above the table, never in the cell. | `0d6a3f1` |
+| REV-WEB1 P1-2 Execution roles link and page for a person who cannot read them | The project header link shows only with `migrations.read` on the project; the page shows the not-permitted state when the person holds no binding, and also on a NOT_FOUND or PERMISSION_DENIED read. | `a887234` |
+| REV-WEB1 P1-3 Form dialogs lose the focus on cancel | `FormDialog` records the opening control during the render that opens it and returns the focus to it on close. The test fails without the fix. | `b1a941b` |
+| REV-WEB1 P2-1 Viewer sees a menu of disabled items and a permission sentence in every row | The ledger shows the permission note once above the table. A row offers its menu only when at least one action can apply, and a disabled item states its reason inside the item. | `0d6a3f1`, `a887234` |
+| REV-WEB1 P2-2 Typed-confirmation tests removed with P5 | New tests cover the Apply dialog. A high `node.revoke` applies only after its node id is typed exactly: a near miss, the wrong case and a trailing space are refused and nothing is sent. A critical `postgres.roles.apply` needs the cluster id and its effect typed. `confirmFactsOf` names the node or cluster id. | `cc12eef` |
+| REV-WEB1 P2-3 Permission checks ignore scope and tier | Added `holdsAt(me, permission, subject)`. A global binding covers everything. A product, project, environment or target binding covers subjects that name that scope. An empty subject means production authority, which only a global binding covers. The cluster administration, the execution roles actions and the recovery actions use it. | `a887234` |
+| REV-WEB1 P2-4 Memory limit preselects a value | Nothing is preselected and nothing can be sent until a value is chosen. The dialog names the value declared today from the cluster read's `memoryLimit` (which arrived with the main merge), says when none is declared (`null`), and says so when a server does not send it. | `a887234` and the memory-limit commit after `59a35a3` |
+| REV-WEB1 P2-5 Import analysis with no scratch target | The action is disabled with its reason when the project has no scratch target. A file that is not strict UTF-8 is refused before the request. | `0d6a3f1` |
+| REV-WEB1 P2-6 Repository lifecycle not exercised in a browser | **Open:** this needs a lab seed with an observed repository (LAB). The unit and page tests stay. | — |
+| REV-WEB1 P3-1 Polish | The ledger cell shows two outline buttons side by side. The filter is labeled "Not revoked", and "All, including …" is hidden when nothing is revoked. Added a plural key for bindings. Aliases and non-identifier refusal fields are drawn as untrusted text. Double submission is guarded with a ref. The purge says it affects every environment of the project. Its placement under a target tab stays; moving it to the project page is a WEB-2 shell question. | `a887234`, `cc12eef` |
+| REV-WEB1 P3-2 Shared-file risk | Documented in §4. Since then `test/fleet/support.tsx` and `test/infrastructure/support.tsx` gained `permissionScopes`, and `test/infrastructure/support.tsx` gained an operations map, `enrollOperation` and a cluster read in `test/wave9/support.tsx`. All are additive. | — |
+| UXT-4 a: a message for every error code | `messages/error-codes.ts` holds one `errorCode.<CODE>` key per code of the contracts `ERRORS` catalog (136), with the catalog's text. A test compares the keys and texts with the catalog both ways. `errorTextKey` falls back to it. | `ec0a98d` |
+| UXT-4 b: verification wording after nothing was applied | When apply is not applied or failed and verification is not applicable, the checklist says "Not run: nothing was applied, so the checks did not run." | `ec0a98d` |
+| UXT-4 c: revise or retry from the failed operation | The operation page shows "Revise" for each migration that was not applied. It opens the revise sheet for that migration and target and plans the next revision. | `d21bc92` |
+| UXT-4 d / UXT-2 F1: shortcuts in editors | The provider also checks the key's original target (`composedPath()[0]`). No letter shortcut or sequence (such as `g s`) fires in an input, a textarea, a contenteditable, the SQL editor's shadow root or the diff editor. | `7d3c7e0` |
+| UXT-4 e: session loss | When the page had a session, it leaves for `/login?returnTo=…&ended=1`. The sign-in page then says "Your session ended. Sign in again to return to the page you were on." and returns there after sign-in. | `59a35a3` |
+| UXT-2 F4: unqualified name refused with a generic message | Run and explain lead with "Write the schema of every table: customers has none. For example public.customers, or pg_catalog.customers for a system view." and keep the remediation. The rule itself is unchanged. | `6a9d8c9` |
+| UXT-2 F2: enrollment FAILED without a reason; "Reveal token" answers NOT_FOUND | Each applied enrollment reads its operation. "Reveal token" appears only for a succeeded enrollment within 30 minutes. A failed one shows its state, code and catalog text with a link to the operation. A running, expired or unreadable one offers no reveal. Refused plans and reveals render through `FailureReport`. The credential page no longer says "Your terminal shows when it is active". | `4df1316` |
+| UXT-2 F3: no explanation of the backup prerequisites | "Before a backup can run" on the target's Backups page lists each step as in place, missing or not known: a node agent serving the server (with links), the capabilities `backup.run@1`, `run.status@1` and `backup.list@1`, a repository in use, and the execution setting. The Web App cannot read that setting, so it is never shown as in place. The page also says what is not possible yet. The global page says how a cluster gets backups. | `9398427` |
+
+### 7.1 Left open from this round
+
+- **LAB:** a browser run of the repository lifecycle (P2-6) and of the screens above.
+- **Backend (MIG or AGT):** the server cannot read `EXPONETDB_BACKUP_EXECUTION`. A read that says which tiers may run backups would let the prerequisites panel show "in place". The operation read carries only `errorCode` for a failed enrollment and no details (for example which precondition failed).
+- **WEB-2:** where the project-wide revision purge belongs.

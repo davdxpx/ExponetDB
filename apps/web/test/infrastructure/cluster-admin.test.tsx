@@ -119,6 +119,26 @@ describe('the administration of a cluster', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('SCOPE_INSUFFICIENT')
   })
 
+  it('names the value declared today when the cluster read carries it, and still preselects nothing', async () => {
+    const user = userEvent.setup()
+    for (const [declared, text] of [
+      ['overcommit', 'Declared today: Strict overcommit on the host.'],
+      [null, 'No memory limit is declared for this cluster yet.'],
+      [undefined, 'This page cannot read the value declared today.'],
+    ] as const) {
+      const world = new World()
+      world.clusters = [declared === undefined ? cluster() : cluster({ memoryLimit: declared })]
+      mountApp(DETAIL, world)
+      await user.click(
+        within(await slot('memory-limit')).getByRole('button', { name: 'Declare memory limit' }),
+      )
+      const dialog = await screen.findByRole('dialog')
+      expect(dialog.querySelector('[data-declared]')).toHaveTextContent(text)
+      expect(within(dialog).getByLabelText('PostgreSQL runs with')).toHaveValue('')
+      cleanup()
+    }
+  })
+
   it('needs registry.manage for the whole installation, not for one product (REV-WEB1 P2-3)', async () => {
     const world = new World()
     world.permissionScopes.set('registry.manage', [

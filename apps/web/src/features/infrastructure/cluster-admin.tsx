@@ -68,8 +68,16 @@ function DeclareMemoryLimit({ cluster }: { readonly cluster: Cluster }): ReactNo
   const createPlan = useGuardedPlan()
   const notPermitted = useManageReason()
   const [open, setOpen] = useState(false)
-  // The cluster read does not carry the declared value: nothing is preselected (REV-WEB1 P2-4).
+  // Nothing is preselected (REV-WEB1 P2-4): the person states what is true on the host. The
+  // value declared today is named when the cluster read carries it (an older server does not).
   const [limit, setLimit] = useState<MemoryLimit | ''>('')
+  const declared = cluster.memoryLimit
+  const today =
+    declared === undefined
+      ? t('clusterAdmin.memory.current')
+      : declared === null
+        ? t('clusterAdmin.memory.never')
+        : t('clusterAdmin.memory.declared', { value: t(MEMORY_KEYS[declared]) })
   return (
     <>
       <ActionButton
@@ -108,9 +116,14 @@ function DeclareMemoryLimit({ cluster }: { readonly cluster: Cluster }): ReactNo
           ]}
           onChange={setLimit}
         />
-        <p className="m-0 text-xs text-foreground-light" data-hint={limit}>
-          {limit === '' ? t('clusterAdmin.memory.current') : t(MEMORY_HINT_KEYS[limit])}
+        <p className="m-0 text-xs text-foreground-light" data-declared={declared ?? 'none'}>
+          {today}
         </p>
+        {limit === '' ? null : (
+          <p className="m-0 text-xs text-foreground-light" data-hint={limit}>
+            {t(MEMORY_HINT_KEYS[limit])}
+          </p>
+        )}
       </FormDialog>
     </>
   )

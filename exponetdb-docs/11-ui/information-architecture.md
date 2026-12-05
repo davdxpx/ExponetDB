@@ -240,8 +240,10 @@ tier holds "Declare memory limit" (`planClusterMemoryLimit`, OD-68: a service
 limit, strict overcommit or none) and, for an external cluster only, "Adopt
 with the node agent" (`planClusterAgentAdoption`, OD-54: one way, with the
 acknowledgement and an optional node of the cluster's server); both need
-`registry.manage` at production and open the plan's review page. The current
-memory limit is not in the cluster read, so the page cannot show it
+`registry.manage` at production and open the plan's review page. The dialog
+names the value declared today from the cluster read's `memoryLimit` ("no
+memory limit is declared" when it is `null`; a server without the field is
+said not to tell) and preselects nothing
 ([report WEB-1](../14-roadmap/maturation/reports/WEB-1.md)).
 
 `/infrastructure/nodes/<id>`: agent status, capabilities, host metrics,
