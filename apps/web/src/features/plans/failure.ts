@@ -157,13 +157,13 @@ function factsOf(record: Readonly<Record<string, unknown>>, depth: number): Fail
   const facts: FailureFact[] = []
   for (const [field, raw] of Object.entries(record)) {
     if (raw === undefined) continue
-    const value = valueOf(field, raw, depth)
+    const value = factValueOf(field, raw, depth)
     if (value !== undefined) facts.push({ label: labelOf(field), value })
   }
   return facts
 }
 
-function valueOf(field: string, raw: unknown, depth: number): FailureValue | undefined {
+function factValueOf(field: string, raw: unknown, depth: number): FailureValue | undefined {
   if (raw === null) return { kind: 'text', text: t('refusal.none') }
   if (typeof raw === 'boolean') {
     return { kind: 'text', text: raw ? t('refusal.yes') : t('refusal.no') }
@@ -182,7 +182,7 @@ function valueOf(field: string, raw: unknown, depth: number): FailureValue | und
   if (Array.isArray(raw)) {
     const items = raw
       .slice(0, LIST_LIMIT)
-      .map((item) => valueOf(field, item, depth + 1))
+      .map((item) => factValueOf(field, item, depth + 1))
       .filter((item): item is FailureValue => item !== undefined)
     if (items.length === 0 && raw.length === 0) return { kind: 'text', text: t('refusal.none') }
     return { kind: 'list', items, more: Math.max(0, raw.length - LIST_LIMIT) }
@@ -221,4 +221,3 @@ function isMessageKey(key: string): key is MessageKey {
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
-

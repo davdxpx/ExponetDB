@@ -17,6 +17,7 @@ import { infrastructureMessages } from './messages/infrastructure.ts'
 import { oauthMessages } from './messages/oauth.ts'
 import { plansMessages } from './messages/plans.ts'
 import { projectsMessages } from './messages/projects.ts'
+import { refusalMessages } from './messages/refusals.ts'
 import { schemaMessages } from './messages/schema.ts'
 import { settingsMessages } from './messages/settings.ts'
 import { sqlMessages } from './messages/sql.ts'
@@ -24,7 +25,6 @@ import { targetMessages } from './messages/target.ts'
 import { targetOverviewMessages } from './messages/target-overview.ts'
 import { targetPageMessages } from './messages/target-pages.ts'
 import { wave9Messages } from './messages/wave9.ts'
-import { refusalMessages } from './messages/refusals.ts'
 
 const core = {
   'app.name': 'ExponetDB',
