@@ -33,6 +33,7 @@ import {
   readableValue,
   TierChip,
   UntrustedName,
+  UntrustedText,
   useLinkComponent,
 } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
@@ -42,7 +43,9 @@ import { describeError, type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsAt } from '../../lib/session/holds-at.ts'
 import { NotFoundPage } from '../../shell/not-found.tsx'
+import { DiscardButton } from '../migrations/discard.tsx'
 import { ReviseButton } from '../migrations/revise.tsx'
 import type { PageMessage } from '../plans/decision-actions.tsx'
 import { approvalQueueQuery, planQuery } from '../plans/keys.ts'
@@ -487,10 +490,11 @@ function OperationView({
       <PlanStepsBlock headingLevel={2} steps={stepsOf(operation)} />
       {operation.migrations === undefined || operation.migrations.length === 0 ? null : (
         <>
-          <MigrationProgressBlock migrations={operation.migrations} />
+          <MigrationProgressBlock migrations={operation.migrations} tier={operation.subject.tier} />
           <MigrationNextSteps
             migrations={operation.migrations}
             targetPath={operation.subject.targetPath}
+            targetId={operation.subject.targetId}
             projectId={plan === undefined ? undefined : planBundlesOf(plan)?.projectId}
           />
         </>
@@ -660,8 +664,11 @@ function OutcomeWords({
 
 function MigrationProgressBlock({
   migrations,
+  tier,
 }: {
   readonly migrations: readonly MigrationProgress[]
+  /** The operation's tier: production never keeps PostgreSQL's message (MIG F-09). */
+  readonly tier: string | null
 }): ReactNode {
   return (
     <PlanBlock
@@ -727,6 +734,35 @@ function MigrationProgressBlock({
                         {t(sqlstateMeaning(migration.sqlstate) as MessageKey)}
                       </span>
                     )}
+                    {migration.condition === undefined ? null : (
+                      <span className="text-xs text-foreground-light" data-condition="">
+                        {t('migrationFailure.condition')}{' '}
+                        <UntrustedName
+                          name={migration.condition}
+                          mono
+                          label={t('migrationFailure.condition')}
+                        />
+                      </span>
+                    )}
+                    {migration.serverMessage !== undefined ? (
+                      <span className="flex flex-col gap-0.5 text-xs" data-server-message="">
+                        <span className="text-foreground-light">
+                          {t('migrationFailure.serverMessage')}
+                        </span>
+                        <UntrustedText
+                          text={migration.serverMessage}
+                          maxLines={4}
+                          label={t('migrationFailure.serverMessage')}
+                        />
+                      </span>
+                    ) : migration.sqlstate !== null && tier === 'prod' ? (
+                      <span
+                        className="text-xs text-foreground-light"
+                        data-server-message-withheld=""
+                      >
+                        {t('migrationFailure.withheld')}
+                      </span>
+                    ) : null}
                   </span>
                 )}
               </TableCell>
@@ -746,16 +782,36 @@ function MigrationProgressBlock({
 function MigrationNextSteps({
   migrations,
   targetPath,
+  targetId,
   projectId,
 }: {
   readonly migrations: readonly MigrationProgress[]
   readonly targetPath: string | null
+  readonly targetId: string | null
   /** The plan's project, when the plan was read: "Revise" starts here (UXT-4 (c)). */
   readonly projectId: string | undefined
 }): ReactNode {
   const Link = useLinkComponent()
+  const me = useMe()
   const failed = migrations.filter((m) => m.errorCode !== null)
   if (failed.length === 0) return null
+  // The server names the next steps per migration (MIG F-09); an older server does not.
+  if (failed.some((m) => m.nextSteps !== undefined)) {
+    const mayDiscard =
+      projectId !== undefined &&
+      holdsAt(me, 'migrations.plan', {
+        projectId,
+        ...(targetId === null ? {} : { targetId }),
+      })
+    return (
+      <ServerNextSteps
+        failed={failed}
+        targetPath={targetPath}
+        projectId={projectId}
+        mayDiscard={mayDiscard}
+      />
+    )
+  }
   const partial = failed.some((m) => m.applyOutcome === 'partially_applied')
   const notApplied = failed.some((m) => m.applyOutcome === 'not_applied')
   if (!partial && !notApplied) return null
@@ -802,6 +858,96 @@ function MigrationNextSteps({
           )}
         </p>
       ) : null}
+    </PlanBlock>
+  )
+}
+
+/** The server's next steps of each failed migration, each as the action or link that does it. */
+function ServerNextSteps({
+  failed,
+  targetPath,
+  projectId,
+  mayDiscard,
+}: {
+  readonly failed: readonly MigrationProgress[]
+  readonly targetPath: string | null
+  readonly projectId: string | undefined
+  readonly mayDiscard: boolean
+}): ReactNode {
+  const Link = useLinkComponent()
+  const [discarded, setDiscarded] = useState('')
+  const pending =
+    targetPath === null ? undefined : targetHrefOf(targetPath, '/migrations?view=pending')
+  const history =
+    targetPath === null ? undefined : targetHrefOf(targetPath, '/migrations?view=history')
+  const environment = targetPath === null ? undefined : targetPathParts(targetPath)?.environment
+  const link = (href: string | undefined, key: MessageKey) =>
+    href === undefined ? null : (
+      <Link href={href} className="text-primary underline focus-ring">
+        {t(key)}
+      </Link>
+    )
+  return (
+    <PlanBlock title={t('sqlstate.next.title')} headingLevel={2} data-operation-block="next">
+      <p className="m-0 text-sm empty:hidden" role="status">
+        {discarded}
+      </p>
+      <ul className="m-0 flex list-none flex-col gap-4 p-0">
+        {failed.map((m) => {
+          const steps = m.nextSteps ?? []
+          return (
+            <li
+              key={m.migrationId}
+              className="flex flex-col gap-2 text-sm"
+              data-next-steps={m.migrationId}
+            >
+              <span className="font-medium">
+                {t('migrationFailure.steps.for')}{' '}
+                <UntrustedName name={m.name} label={t('changes.migrations.migration')} />
+              </span>
+              {steps.includes('retry') ? (
+                <p className="m-0" data-step="retry">
+                  {t('migrationFailure.step.retry')}{' '}
+                  {link(pending, 'migrationFailure.step.retryLink')}
+                </p>
+              ) : null}
+              {steps.includes('resume') ? (
+                <p className="m-0" data-step="resume">
+                  {t('migrationFailure.step.resume')}{' '}
+                  {link(history, 'migrationFailure.step.resumeLink')}
+                </p>
+              ) : null}
+              {steps.includes('revise') &&
+              projectId !== undefined &&
+              targetPath !== null &&
+              environment !== undefined ? (
+                <div className="flex flex-wrap items-center gap-2" data-step="revise">
+                  <span>{t('migrationFailure.step.revise')}</span>
+                  <ReviseButton
+                    projectId={projectId}
+                    migrationId={m.migrationId}
+                    name={m.name}
+                    targetPath={targetPath}
+                    environment={environment}
+                  />
+                </div>
+              ) : null}
+              {steps.includes('discard') && mayDiscard && projectId !== undefined ? (
+                <div className="flex flex-wrap items-center gap-2" data-step="discard">
+                  <span>{t('migrationFailure.step.discard')}</span>
+                  <DiscardButton
+                    projectId={projectId}
+                    migrationId={m.migrationId}
+                    name={m.name}
+                    notPermitted={undefined}
+                    onDone={setDiscarded}
+                  />
+                </div>
+              ) : null}
+            </li>
+          )
+        })}
+      </ul>
     </PlanBlock>
   )
 }
