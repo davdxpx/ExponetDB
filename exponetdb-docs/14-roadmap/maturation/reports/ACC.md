@@ -178,4 +178,16 @@ bundle `operation-expired-lease-cancel`) was merged in; the new bundle now depen
 
 ### 5.1 Results after the fixes
 
-Filled in from the runs on the final commit of this section (see §5.2).
+Runs on `8fd1e48` (this container, PostgreSQL test containers):
+
+| Check | Result |
+|---|---|
+| `packages/auth` integration | 156 passed (12 files) |
+| `packages/control-store` integration | 119 passed (10 files) |
+| `apps/server` integration (incl. the dispatch cases) | 435 passed (35 files) |
+| `apps/server` unit (incl. `dispatch-coverage`) | 223 passed |
+| `packages/contracts` | 222 passed |
+| `apps/web` | 2552 passed |
+| `bun run test:e2e` | 52 passed (10 files) |
+| `bun run --cwd apps/web build` | pass; entry 298.0 of 308.0 kB |
+| typecheck, `check`, `verify:generated`, `golden:history origin/main` | pass |
