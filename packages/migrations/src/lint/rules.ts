@@ -326,8 +326,8 @@ export const LINT_RULES = {
     'table_without_grant',
     'warn',
     'prod',
-    'A new table without an explicit GRANT in the same migration.',
-    'Grant exactly the privileges the application roles need; do not rely on default privileges.',
+    'A new table without an explicit GRANT in the same migration (or a later bundle of the same plan that depends on it).',
+    'Add GRANT … ON the table TO the application roles in up.sql of the same bundle (revise it: same id, next revision, if it is not applied anywhere yet), or in a dependent bundle planned together with it; do not rely on default privileges.',
   ),
   forbidden_schema: rule(
     'forbidden_schema',

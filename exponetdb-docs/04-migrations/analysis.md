@@ -108,6 +108,18 @@ Rule table excerpt (PostgreSQL 17):
 | `VACUUM FULL`, `CLUSTER` | `ACCESS EXCLUSIVE` | full rewrite | `critical` |
 | `REFRESH MATERIALIZED VIEW` | `ACCESS EXCLUSIVE` on the view | query duration | `high` |
 | `REFRESH MATERIALIZED VIEW CONCURRENTLY` | `EXCLUSIVE` | query duration | `medium` |
+
+**[DECIDED]** (maturation F-12, 2026-12-05) A lock on a table that a statement
+of the **same transactional bundle** created at or before it does not count
+towards the bundle's lock severity (and so not towards the plan's
+`facts.lockSeverity` and rule `migration.lock-risk`): until `COMMIT` the new
+table is invisible to every other session, so its locks wait for nobody. The
+statement keeps its lock in the analysis, marked `lock.onNewTable: true`. A
+table created by an **earlier** bundle of the same plan counts in full (that
+bundle committed; other sessions see it), and so does every lock of a
+non-transactional bundle. [OBSERVED] The parser records no lock for the
+referenced table of a `REFERENCES` clause inside `CREATE TABLE`; that is a
+gap of the statement analysis, not of this rule.
 | `GRANT`/`REVOKE` | none on data (catalog) | brief | `none` |
 | `CREATE TABLE`, `CREATE FUNCTION`, `CREATE VIEW` | none on existing relations (for views: `ACCESS SHARE` on referenced) | brief | `none` |
 
@@ -200,7 +212,30 @@ the statement analysis in `packages/postgres/src/parser/migration.ts`):
 - **Blocking.** A finding blocks a plan by its rule: `always`; on a
   production or unknown tier (`prod`); on a production tier when the table
   is non-trivial or its size is not known (`prod_large`, fail closed); or
-  never. Information never blocks. A project may lower a rule
+  never. Information never blocks.
+- **Level and blocking agree** (**[DECIDED]** maturation F-02,
+  2026-12-05, [D-MIG-1](../14-roadmap/maturation/decisions.md)). A finding that
+  blocks on the plan's tier is reported with level `error`, and its
+  configured level is kept in `escalatedFrom` (for example
+  `table_without_grant`: `warn` on staging, `error` with
+  `escalatedFrom: warn` on production). A finding with level `warn` or
+  `info` never blocks. Every finding also carries `blocksProduction`:
+  whether a production plan of the same bundle would refuse it. A staging
+  plan therefore already lists what production will refuse, the plan facts
+  count it (`productionBlockingFindings`, summary
+  `productionBlockingLints`) and rule `migration.lint-errors` passes on
+  staging with a message saying so; it does not deny the staging plan
+  (staging is where a change is tried). The production plan names the
+  blocking rules (`facts.blockingRules`) in the rule's message.
+- **`table_without_grant`** stays blocking on production (consumers
+  require an explicit grant on every new table). A `GRANT` on the table in
+  the same bundle, or in a **later bundle of the same request that depends
+  on it**, satisfies it (maturation F-03): the table exists without grants
+  between the two commits, which denies access rather than widening it. A
+  grant in an unordered bundle, in a bundle the table bundle depends on, or
+  in a bundle applied in a separate plan does not count. The message names
+  the fix (`GRANT … ON <table> TO <application role>;` in up.sql of the same
+  bundle). A project may lower a rule
   (`exponetdb.project.yaml` `lint.rules`); a lowered rule blocks only while
   it stays an error, and plans show the lowering. Rules the engine enforces
   are `fixed` and are never lowered: `forbidden_statement`, `parse_error`,

@@ -89,6 +89,7 @@ export {
 export { MigrationVerifyKind, planMigrationVerify } from './reverify.ts'
 export { MigrationRollbackKind, planMigrationRollback } from './rollback.ts'
 export { type ScratchCheckDeps, scratchCheck } from './scratch-check.ts'
+export { conditionOf } from './sqlstate.ts'
 export {
   fileDigest,
   type IngestedItem,

@@ -1657,10 +1657,13 @@ export type MigrationPlanRequest = {
 
 export type MigrationProgress = {
   readonly applyOutcome: "not_started" | "applied" | "not_applied" | "partially_applied" | "unknown"
+  readonly condition?: string
   readonly errorCode: string | null
   readonly gate?: MigrationGate
   readonly migrationId: string
   readonly name: string
+  readonly nextSteps?: ReadonlyArray<"revise" | "discard" | "retry" | "resume">
+  readonly serverMessage?: string
   readonly sqlstate: string | null
   readonly statementIndex: number | null
   readonly verificationOutcome: "not_applicable" | "pending" | "passed" | "failed" | "partial" | "error"

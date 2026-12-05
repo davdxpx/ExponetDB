@@ -18,7 +18,7 @@ import {
   type JsonValue,
   type MigrationId,
 } from '@exponetdb/kernel'
-import { type Layer, layerFrom } from '@exponetdb/migrations-engine'
+import { conditionOf, type Layer, layerFrom } from '@exponetdb/migrations-engine'
 import type { PlanRecord } from '@exponetdb/operations'
 
 /**
@@ -659,6 +659,7 @@ async function migrationProgress(q: Queryable, operationId: string) {
       throw new ViewError('operation')
     }
     const gate = l0Gate(r.json('gate'))
+    const failure = statementFailure(r.json('gate'), apply, errorCode, sqlstate)
     return [
       {
         migrationId: migrationId as never,
@@ -670,6 +671,7 @@ async function migrationProgress(q: Queryable, operationId: string) {
         errorCode:
           errorCode !== null && /^[A-Z][A-Z0-9_]{1,63}$/.test(errorCode) ? errorCode : null,
         ...(gate === undefined ? {} : { gate }),
+        ...(failure ?? {}),
       },
     ]
   })
@@ -695,3 +697,62 @@ function actorOf(kind: string, identityId: string | null, via: string): Actor | 
   }
   return { identityId, kind, via }
 }
+
+/**
+ * A failed statement explained (maturation F-09; failure-and-recovery.md §1.1): the condition
+ * name of its SQLSTATE, the message and hint the engine kept (nonprod only, redacted; untrusted
+ * text, as one `serverMessage` of at most 200 characters), and the ways forward. Only for a
+ * statement failure (`MIGRATION_EXECUTION_FAILED` or `MIGRATION_LOCK_TIMEOUT`); guard and gate
+ * failures keep their own shape.
+ */
+export function statementFailure(
+  gate: unknown,
+  apply: string,
+  errorCode: string | null,
+  sqlstate: string | null,
+):
+  | {
+      condition?: string
+      serverMessage?: string
+      nextSteps: ('revise' | 'discard' | 'retry' | 'resume')[]
+    }
+  | undefined {
+  if (errorCode !== 'MIGRATION_EXECUTION_FAILED' && errorCode !== 'MIGRATION_LOCK_TIMEOUT') {
+    return undefined
+  }
+  const stored =
+    typeof gate === 'object' && gate !== null && !Array.isArray(gate)
+      ? (gate as Record<string, unknown>)['failure']
+      : undefined
+  const f =
+    typeof stored === 'object' && stored !== null && !Array.isArray(stored)
+      ? (stored as Record<string, unknown>)
+      : {}
+  const text = (v: unknown) => (typeof v === 'string' && v.length > 0 ? v : undefined)
+  const condition = conditionOf(sqlstate)
+  if (condition === null && Object.keys(f).length === 0) return undefined
+  const message = text(f['message'])
+  const hint = text(f['hint'])
+  const serverMessage =
+    message === undefined && hint === undefined
+      ? undefined
+      : [message, hint === undefined ? undefined : `Hint: ${hint}`]
+          .filter((x) => x !== undefined)
+          .join(' ')
+          .slice(0, FAILURE_TEXT_MAX)
+  const transient =
+    errorCode === 'MIGRATION_LOCK_TIMEOUT' ||
+    (sqlstate !== null && (sqlstate.startsWith('40') || sqlstate === '55P03'))
+  return {
+    ...(condition === null ? {} : { condition }),
+    ...(serverMessage === undefined ? {} : { serverMessage }),
+    nextSteps:
+      apply === 'partially_applied'
+        ? ['resume']
+        : transient
+          ? ['retry', 'revise', 'discard']
+          : ['revise', 'discard', 'retry'],
+  }
+}
+
+const FAILURE_TEXT_MAX = 200

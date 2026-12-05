@@ -6,6 +6,7 @@ export {
   type LintFinding,
   type LintReport,
   lintBundles,
+  onNewTable,
   prepareLint,
   type Tier,
   type VerifyCheck,

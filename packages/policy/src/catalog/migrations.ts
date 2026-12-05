@@ -47,10 +47,23 @@ export interface MigrationFacts {
   readonly lockSeverity: string
   readonly nontransactional: boolean
   readonly blockingFindings: number
+  /** The lint rules whose findings block (maturation F-02); absent on older plans. */
+  readonly blockingRules?: readonly string[]
+  /** Findings a production plan of the same bundles would refuse (F-02); absent on older plans. */
+  readonly productionBlockingFindings?: number
   readonly consumerCode: number
   readonly requirementsUnmet: readonly string[]
   readonly evidence: EvidenceFact
   readonly lineage: LineageFact
+  /**
+   * On a lineage mismatch (maturation F-12): the migrations the evidence target had applied
+   * before this plan's first migration that the target lacks, and those only the target has.
+   * Both empty: the difference is outside the ledgers. Absent on older plans.
+   */
+  readonly lineageDifference?: {
+    readonly missingHere: readonly string[]
+    readonly onlyHere: readonly string[]
+  }
   readonly dependenciesVerified: boolean
   /** The failed dependencies the plan is a forward fix for (owner decision 2026-11-17); absent: none. */
   readonly forwardFixFor?: readonly string[]
@@ -107,7 +120,14 @@ export function migrationFacts(content: JsonValue | undefined): MigrationFacts |
     (f['targetMode'] !== undefined &&
       (typeof f['targetMode'] !== 'string' || !TARGET_MODES.has(f['targetMode']))) ||
     (f['forwardFixFor'] !== undefined &&
-      (!isJsonArray(f['forwardFixFor']) || !f['forwardFixFor'].every((r) => typeof r === 'string')))
+      (!isJsonArray(f['forwardFixFor']) ||
+        !f['forwardFixFor'].every((r) => typeof r === 'string'))) ||
+    (f['blockingRules'] !== undefined &&
+      (!isJsonArray(f['blockingRules']) ||
+        !f['blockingRules'].every((r) => typeof r === 'string'))) ||
+    (f['productionBlockingFindings'] !== undefined &&
+      typeof f['productionBlockingFindings'] !== 'number') ||
+    (f['lineageDifference'] !== undefined && lineageDifferenceOf(f['lineageDifference']) === null)
   ) {
     return undefined
   }
@@ -116,6 +136,13 @@ export function migrationFacts(content: JsonValue | undefined): MigrationFacts |
       ? {}
       : { targetMode: f['targetMode'] as 'managed' | 'observed' }),
     ...(f['forwardFixFor'] === undefined ? {} : { forwardFixFor: f['forwardFixFor'] as string[] }),
+    ...(f['blockingRules'] === undefined ? {} : { blockingRules: f['blockingRules'] as string[] }),
+    ...((d) => (d === null ? {} : { lineageDifference: d }))(
+      lineageDifferenceOf(f['lineageDifference']),
+    ),
+    ...(typeof f['productionBlockingFindings'] === 'number'
+      ? { productionBlockingFindings: f['productionBlockingFindings'] }
+      : {}),
     compatibility: f['compatibility'],
     lockSeverity: f['lockSeverity'],
     nontransactional: f['nontransactional'],
@@ -126,6 +153,51 @@ export function migrationFacts(content: JsonValue | undefined): MigrationFacts |
     lineage: f['lineage'] as LineageFact,
     dependenciesVerified: f['dependenciesVerified'],
     legacyProject: f['legacyProject'],
+  }
+}
+
+function lineageDifferenceOf(
+  v: JsonValue | undefined,
+): { readonly missingHere: readonly string[]; readonly onlyHere: readonly string[] } | null {
+  if (!isJsonObject(v)) return null
+  const missing = v['missingHere']
+  const only = v['onlyHere']
+  if (!isJsonArray(missing) || !missing.every((x) => typeof x === 'string')) return null
+  if (!isJsonArray(only) || !only.every((x) => typeof x === 'string')) return null
+  return { missingHere: missing as string[], onlyHere: only as string[] }
+}
+
+/** The lineage mismatch in words (maturation F-12): what production lacks or has extra. */
+function lineageMessage(d: MigrationFacts['lineageDifference']): {
+  message: string
+  remediation: string
+} {
+  const base = 'Production and the evidence target diverged before this migration'
+  if (d === undefined) {
+    return {
+      message: `${base}.`,
+      remediation:
+        'Compare the two ledgers (migration status of both targets) and run a drift check on production.',
+    }
+  }
+  const parts: string[] = []
+  if (d.missingHere.length > 0) {
+    parts.push(`applied on the evidence target but not on production: ${d.missingHere.join(', ')}`)
+  }
+  if (d.onlyHere.length > 0) {
+    parts.push(`applied on production only: ${d.onlyHere.join(', ')}`)
+  }
+  if (parts.length === 0) {
+    return {
+      message: `${base}: both ledgers list the same migrations, so objects changed outside migrations (drift).`,
+      remediation:
+        'Run a drift check on both targets; reconcile the change into a migration, or approve the plan knowingly.',
+    }
+  }
+  return {
+    message: `${base}; ${parts.join('; ')}.`,
+    remediation:
+      'Promote the missing migrations to production first (or include them in this plan), or discard the ones that will never reach production; otherwise an approver accepts the difference.',
   }
 }
 
@@ -178,14 +250,33 @@ export const migrationLintErrors: Rule = {
   evaluate({ request }) {
     const f = migrationFacts(request.content)
     if (f === undefined) return UNKNOWN
-    return f.blockingFindings === 0
-      ? { result: 'pass', message: 'No blocking finding.' }
-      : {
-          result: 'fail',
-          message: 'The bundles have blocking findings.',
-          facts: { blockingFindings: f.blockingFindings },
-          remediation: 'Fix the findings shown in the plan and plan again.',
-        }
+    const rules = f.blockingRules ?? []
+    if (f.blockingFindings === 0) {
+      const later = f.productionBlockingFindings ?? 0
+      // Maturation F-02: a staging plan says what the production plan will refuse.
+      return later > 0 && request.subject.tier !== 'prod'
+        ? {
+            result: 'pass',
+            message: `No blocking finding on this target; ${later} finding${later === 1 ? '' : 's'} will block the production plan of these bundles (see the lint findings marked blocksProduction).`,
+            facts: { productionBlockingFindings: later },
+            remediation:
+              'Fix them in the same bundle before it is applied anywhere: plan a new revision (same migration id) with the corrected files.',
+          }
+        : { result: 'pass', message: 'No blocking finding.' }
+    }
+    return {
+      result: 'fail',
+      message:
+        rules.length === 0
+          ? `The bundles have ${f.blockingFindings} blocking finding${f.blockingFindings === 1 ? '' : 's'}.`
+          : `The bundles have ${f.blockingFindings} blocking finding${f.blockingFindings === 1 ? '' : 's'}: ${rules.join(', ')}.`,
+      facts: {
+        blockingFindings: f.blockingFindings,
+        ...(rules.length === 0 ? {} : { rules: [...rules] }),
+      },
+      remediation:
+        'Read each finding in the plan analysis (change.analysis.perMigration[].lint: rule, message, file, line, remediation). Fix it in the same bundle: a bundle applied nowhere yet is revised under the same migration id (the next revision); a bundle already applied elsewhere needs a later bundle that depends on it, planned together with it, or the bundle is discarded and replaced.',
+    }
   },
 }
 
@@ -353,13 +444,24 @@ export const migrationFingerprintLineage: Rule = {
       if (f.legacyProject || f.lineage === 'match' || f.lineage === 'not_required') {
         return { result: 'not_applicable', message: 'Lineage matches or is shown as a warning.' }
       }
+      if (f.lineage === 'unknown') {
+        return {
+          result: 'unknown',
+          message:
+            'No fingerprint of the evidence target before this migration is known to compare with.',
+          facts: { lineage: f.lineage },
+        }
+      }
+      const d = f.lineageDifference
       return {
-        result: f.lineage === 'unknown' ? 'unknown' : 'fail',
-        message:
-          f.lineage === 'unknown'
-            ? 'No fingerprint of the evidence target before this migration is known to compare with.'
-            : 'Production and the evidence target diverged before this migration.',
-        facts: { lineage: f.lineage },
+        result: 'fail',
+        ...lineageMessage(d),
+        facts: {
+          lineage: f.lineage,
+          ...(d === undefined
+            ? {}
+            : { missingHere: [...d.missingHere], onlyHere: [...d.onlyHere] }),
+        },
       }
     })
   },
