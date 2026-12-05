@@ -373,6 +373,21 @@ same unchanged state (`apps/server/test/mcp-data.int.test.ts`).
 - The optional `detail` text column is captured for the **first failing row
   only**, truncated and passed through statement and value redaction. No other
   values are stored or returned.
+- **[DECIDED]** (D-MIG-5, maturation review REV-MIG round 2, 2026-12-05;
+  [OD-86](../00-product/open-decisions.md#od-86-verify-check-details-are-target-data))
+  A `detail` is a value read from the target's rows, so it follows the
+  data-read policy. On a target that is not nonprod, `firstFailure.detail` of
+  every layer (operation view over REST, the Web App and MCP; `migration.get`)
+  is returned only to a caller who may read that target's rows as `sql_query`
+  would: the `query.run` authorization (permission `data.read`, scope
+  `data.read:prod`, a restricted grant's targets) and an allowing `data.read`
+  rule (OD-13 (a): `humans_only`, so never an agent), and only when the target
+  has no column marked sensitive (a free-text value cannot be attributed to a
+  column, so masking cannot be applied). Everyone else gets the check name,
+  the counts and the outcome, with the detail replaced by the marker
+  `<withheld: row values need data.read on this production target>`. Nonprod
+  targets are unchanged. The detail is never part of an audit event or a log
+  line (the verification audit events carry outcomes only).
 
 Example:
 

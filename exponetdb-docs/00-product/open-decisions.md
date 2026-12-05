@@ -92,6 +92,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-71 | Wave 11: from an observed target to a managed one | **open** (reviews of ADR-0039, 2026-11-04); nothing is built | (a) a one-way adoption `observed → managed` of the same target onto a new placement: the marker is stamped and the generation raised, so the path and the target id stay (C-4); (b) reuse of the path only when every earlier target at it is observed and decommissioned | Wave 11 (entry condition) | yes, (a) recommended |
 | OD-72 | A production baseline that covers bundles applied outside ExponetDB | **resolved 2026-11-04** (owner, REOSA production session) | build it: the baseline of a target can name stored bundles whose effect the imported history already holds; they become ledger rows of their own, checked by the baseline's verification | REOSA production as a managed target (P2 below) | decided |
 | OD-73 | The worker's own catalog refresh | **resolved 2026-11-09** (owner) | the worker plans and accepts `backup.catalog.refresh` as the system every 5 minutes per cluster with an observed repository, one open refresh at a time | the protection state of REOSA production (no longer `unknown` for want of a refresh); `BACKUP_REQUIRED` at production approvals | decided |
+| OD-86 | Verify-check details are target data | **open** (provisional default taken 2026-12-05, D-MIG-5) | on production a failing check's `detail` only for a person who may read production rows (`data.read`, `humans_only` for agents, no sensitive columns on the target); a marker for everyone else; nonprod unchanged | nothing (the default is built) | yes |
 | OD-70 | Control Store disk and bundle ingest | **decided** 2026-11-02, see the section (verification campaign VC-001, S6-D2, C1-D2) | built for confirmation: every ingest audited, 64 MiB per identity per 24 h; open: the quota value, disk thresholds and a disk component in installation health, restart policy and a WAL volume, an audited purge of never-planned revisions despite the append-only rule, a general REST rate limit, P0 or P1 | confirm the built part; warn at 80 % and refuse ingest at 90 % from a configured volume size; purge only revisions no plan references, human-only with re-authentication; P1 |
 
 ---
@@ -2199,6 +2200,29 @@ History:
   `unknown` for want of a refresh; its ceiling stays `at_risk` until a lock probe and the
   sub-key check exist ([`protection.ts`](../../packages/backups/src/protection.ts)).
 
+
+## OD-86. Verify-check details are target data
+
+- **Added.** 2026-12-05 (maturation initiative, review REV-MIG round 2 of the
+  MIG workstream; pre-existing since Wave 6).
+- **Question.** Who may read the `detail` of a failing `verify.sql` check?
+  It is a value read from the target's rows (the first failing row), and it
+  was returned to everyone with `targets.read` (the operation view, REST,
+  Web App, MCP `operation_get` and the other tools that return an
+  operation, `migration.get`) on every tier, production included: a viewer
+  or an agent could read production values that `sql_query` would refuse
+  them (OD-13 (a)) or mask.
+- **Options.** (a) on production, only to a caller who may read the
+  target's rows as `sql_query` would, and only when the target has no
+  sensitive columns; a marker for everyone else; nonprod unchanged;
+  (b) (a) on every tier; (c) never store a `detail` (only the check name and
+  outcome), on every tier.
+- **Provisional default (D-MIG-5, built).** (a), see
+  [`verification.md` §4.4](../04-migrations/verification.md#44-result-contract).
+- **Recommendation.** (a); revisit (b) if nonprod targets hold copies of
+  real data.
+- **Blocks.** Nothing.
+- **Owner decision needed.** Yes.
 ## Decisions of the verification campaign fixes (2026-11-02, under the owner's delegation)
 
 On 2026-11-02 the owner told the fix session of the verification campaign of 2026-10-28

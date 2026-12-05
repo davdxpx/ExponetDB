@@ -55,6 +55,7 @@ import {
   targetIdsOf,
 } from '@exponetdb/registry'
 import type { CallerLike, Idempotency, RegistryHost } from './registry.ts'
+import { hasCheckDetail, withholdCheckDetails } from './views.ts'
 
 /**
  * The migration use cases of Wave 6 ([planning-and-apply.md §1](../../../exponetdb-docs/04-migrations/planning-and-apply.md#1-the-two-calls)):
@@ -69,9 +70,22 @@ export class MigrationUseCases {
   readonly #volumeBytes: number | undefined
 
   /** `volumeBytes`: the configured Control Store volume (OD-70 (b)); absent: not checked. */
-  constructor(host: RegistryHost, options: { readonly volumeBytes?: number | undefined } = {}) {
+  readonly #rowsReadable: (caller: CallerLike, target: TargetRecord) => Promise<boolean>
+
+  /**
+   * `volumeBytes`: the configured Control Store volume (OD-70 (b)); absent: not checked.
+   * `rowsReadable`: whether a caller may read a target's row values (D-MIG-5); absent: never.
+   */
+  constructor(
+    host: RegistryHost,
+    options: {
+      readonly volumeBytes?: number | undefined
+      readonly rowsReadable?: (caller: CallerLike, target: TargetRecord) => Promise<boolean>
+    } = {},
+  ) {
     this.#h = host
     this.#volumeBytes = options.volumeBytes
+    this.#rowsReadable = options.rowsReadable ?? (async () => false)
   }
 
   #services() {
@@ -540,7 +554,7 @@ export class MigrationUseCases {
   async detail(caller: CallerLike, ref: string, migrationId: string): Promise<MigrationDetail> {
     const { observation } = this.#services()
     const target = await this.#target('migration.get', caller, ref)
-    return (await migrationDetail(
+    const detail = (await migrationDetail(
       {
         store: this.#h.store,
         connector: observation.connector,
@@ -549,6 +563,16 @@ export class MigrationUseCases {
       target,
       migrationId,
     )) as unknown as MigrationDetail
+    // D-MIG-5: a failing check's detail is a value read from the target; on production it
+    // follows the data-read policy.
+    if (
+      target.tier === 'nonprod' ||
+      !hasCheckDetail(detail.verifications) ||
+      (await this.#rowsReadable(caller, target))
+    ) {
+      return detail
+    }
+    return { ...detail, verifications: withholdCheckDetails(detail.verifications) }
   }
 
   /**
