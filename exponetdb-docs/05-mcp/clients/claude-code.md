@@ -81,6 +81,7 @@ read-only tools (this list equals the tools with `readOnlyHint`, checked by
   "mcp__exponetdb__operation_list",
   "mcp__exponetdb__plan_explain",
   "mcp__exponetdb__plan_get",
+  "mcp__exponetdb__plan_list",
   "mcp__exponetdb__query_stats",
   "mcp__exponetdb__schema_diff",
   "mcp__exponetdb__schema_inspect",

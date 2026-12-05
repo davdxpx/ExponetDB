@@ -100,3 +100,33 @@ new text-free tools; catalog digests and replay transcripts re-recorded
   schema), `actions.ts` (one action), `routes.ts` (`AGENT_ROUTES`, `planId`
   query), `application.ts`, `api.ts`. A code added to `ERRORS` by another
   workstream needs an `ERROR_GUIDANCE` entry (the type check says so).
+
+## 6. Follow-up after the CI hand-over and UXT-5 (2026-12-05)
+
+Integration branch `xolo/eloquent-archimedes-17t124` merged in (no conflict).
+IMPLEMENTED, TESTED LOCALLY:
+
+| Input | Change |
+|---|---|
+| CI: misleading `DATA_READ_NOT_PERMITTED` text for OD-68 (b) | Guidance by `details.reason` (`byReason`): `target_memory_unlimited` → `ask_admin`, remediation names `exponetdb cluster declare-memory-limit`; without a reason it stays the `data.read` rule's text (contract test, `mcp-data.int`) |
+| UXT-5 F1 bundle format | The authoring-guide resource has a complete minimal `migration_plan` call and explains the execution role alias (`packages/migrations/test/guide-example.test.ts` validates it with the shared validator) |
+| UXT-5 F2 denied plan | Second line of the result text: `Blocked by: <rule ids>. Resolution fix_input: …`; a `require` plan names its requirements and rules. Stays a result (a denied plan is stored for explanation) |
+| UXT-5 F5 async failure | `OperationView.failure` `{code, message, remediation, changedBindings}` (a plan that went stale in the queue says what changed) |
+| UXT-5 F6 lost plan id | `plan_list` (over `GET /plans`, slim items: no change or rule texts) |
+| UXT-5 F11 repeated withdraw | Withdrawing again what its creator withdrew returns the plan (no audit write) instead of `PLAN_STALE` |
+| UXT-5 F12, item 10 | already covered: remediation on every code, `whoami` |
+
+Tests: `bun run typecheck` 29/29; check, boundaries, verify:generated, golden
+check/history (17 newly pinned tool versions), secrets pass; contracts 230,
+server unit 218, server integration 37 files / 447 pass (new cases in
+`mcp-lifecycle.int`); turbo test 28/29 (tokens: missing browser, as before).
+The whole-list budget (220 000) holds after shortening the wave M
+descriptions.
+
+**Not done, for the owner or other workstreams:** a project-defaults read
+(the execution role aliases; F1 says agents cannot learn them; `migration_lint`
+is offered only to grants covering both tiers, AGT-6), `migration_status`
+listing every known bundle as `pending` (F9, migrations engine), a client
+filter and `clientId` on operations (F7), `schema_diff` argument shape (F13),
+`target_get` ledger null (F15), plan-time approver and self-approval facts
+(F10, approval workstream).

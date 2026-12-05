@@ -147,4 +147,28 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
     expect(doc.errors.length).toBe(ERROR_CODES.length)
     for (const e of doc.errors) expect(RESOLUTION_KINDS).toContain(e.resolution)
   })
+
+  it('guides DATA_READ_NOT_PERMITTED by its reason: no memory limit is an administrator task', () => {
+    const memory = buildToolError('DATA_READ_NOT_PERMITTED', {
+      requestId,
+      details: { reason: 'target_memory_unlimited' },
+    })
+    expect(memory.ok).toBe(true)
+    if (!memory.ok) return
+    expect(memory.value.resolution).toEqual({ kind: 'ask_admin' })
+    expect(memory.value.remediation).toMatch(/declare-memory-limit/)
+    expect(memory.value.remediation).not.toMatch(/data\.read policy rule/)
+    // Without a reason it is the policy's refusal: a person runs the read.
+    const policy = buildToolError('DATA_READ_NOT_PERMITTED', { requestId })
+    expect(policy.ok && policy.value.resolution).toEqual({ kind: 'ask_human' })
+    expect(policy.ok && policy.value.remediation).toMatch(/data\.read policy rule/)
+    // Every reason a code's details allow that has guidance is a reason its schema accepts.
+    for (const code of ERROR_CODES) {
+      const byReason = (ERROR_GUIDANCE[code] as ErrorGuidance).byReason ?? {}
+      for (const reason of Object.keys(byReason)) {
+        const schema = (ERRORS[code] as ErrorDefinition).details
+        expect(schema?.safeParse({ reason }).success, `${code}/${reason}`).toBe(true)
+      }
+    }
+  })
 })

@@ -243,5 +243,81 @@ describe('lifecycle signals for agents', () => {
       operationId: queued.structuredContent?.['id'],
     })
     expect(canceled.structuredContent?.['state']).toBe('canceled')
+    // Leave the target as found: the stuck operation back to its real outcome, its domain free.
+    await w.db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query('DELETE FROM operations.operation_locks WHERE operation_id = $1', [stuck])
+      await c.query(
+        `UPDATE operations.operations SET state = 'succeeded', verification_outcome = 'passed'
+          WHERE operation_id = $1`,
+        [stuck],
+      )
+      await c.query('COMMIT')
+    })
+  })
+
+  it('a plan that went stale in the queue says what changed (UXT-5 F5)', async () => {
+    const first = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(newUlid(Date.now()), 'race_a')],
+      defaults: DEFAULTS,
+    })
+    const second = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(newUlid(Date.now() + 1), 'race_b')],
+      defaults: DEFAULTS,
+    })
+    // Both accepted against the same ledger; the second goes stale when the first ran.
+    const a = await agent.call('plan_apply', { planId: first.structuredContent?.['id'] })
+    const b = await agent.call('plan_apply', { planId: second.structuredContent?.['id'] })
+    await w.drive()
+    expect(await get(agent, a.structuredContent?.['id'])).toMatchObject({ state: 'succeeded' })
+    const stale = await get(agent, b.structuredContent?.['id'])
+    expect(stale).toMatchObject({
+      state: 'failed',
+      errorCode: 'PLAN_STALE',
+      failure: {
+        code: 'PLAN_STALE',
+        message: expect.stringContaining('no longer matches'),
+        remediation: expect.any(String),
+        changedBindings: expect.arrayContaining([expect.any(String)]),
+      },
+      resolution: { kind: 'replan' },
+    })
+  })
+
+  it('lists own active plans, withdraws twice without a false refusal (UXT-5 F6, F11)', async () => {
+    const planned = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(newUlid(Date.now()), 'listed_col')],
+      defaults: DEFAULTS,
+    })
+    const id = planned.structuredContent?.['id']
+    const listed = await agent.call('plan_list', { state: 'active', actor: 'self' })
+    expect(listed.isError, listed.content[0]?.text.slice(0, 300)).toBeUndefined()
+    const items = (listed.structuredContent?.['items'] ?? []) as Record<string, unknown>[]
+    const mine = items.find((p) => p['id'] === id)
+    expect(mine).toMatchObject({ state: 'active', decision: 'allow' })
+    // The list carries no change and no rule texts (plan_get has them).
+    expect(mine).not.toHaveProperty('change')
+    const once = await agent.call('plan_withdraw', { planId: id })
+    expect(once.structuredContent?.['state']).toBe('withdrawn')
+    const twice = await agent.call('plan_withdraw', { planId: id })
+    expect(twice.isError, twice.content[0]?.text.slice(0, 300)).toBeUndefined()
+    expect(twice.structuredContent?.['state']).toBe('withdrawn')
+  })
+
+  it('a denied plan names its blocking rules on top of the result (UXT-5 F2)', async () => {
+    const denied = await prodAgent.call('migration_plan', {
+      target: w.ids.productionTarget,
+      bundles: [columnBundle(newUlid(Date.now()), 'denied_col')],
+      defaults: DEFAULTS,
+    })
+    const text = denied.content[0]?.text ?? ''
+    expect(denied.structuredContent?.['decision']).toBe('deny')
+    expect(text.split('\n')[1]).toMatch(
+      /^Blocked by: .*migration\.staging-evidence.*Resolution fix_input: .*plan_explain pln_/,
+    )
   })
 })

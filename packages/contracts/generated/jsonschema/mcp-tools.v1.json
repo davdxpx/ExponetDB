@@ -5520,7 +5520,7 @@
           },
           "approval": {
             "additionalProperties": false,
-            "description": "Rejected and expired both cancel the operation and consume the plan; expiresAt is set while pending.",
+            "description": "Rejected or expired: plan consumed.",
             "properties": {
               "expiresAt": {
                 "anyOf": [
@@ -5576,7 +5576,7 @@
           },
           "blockedBy": {
             "additionalProperties": false,
-            "description": "The operation this one waits for is stuck; waiting alone does not help.",
+            "description": "Waits behind a stuck operation.",
             "properties": {
               "actor": {
                 "enum": [
@@ -5618,6 +5618,32 @@
                 "type": "null"
               }
             ]
+          },
+          "failure": {
+            "additionalProperties": false,
+            "properties": {
+              "changedBindings": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "remediation": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "type": "object"
           },
           "id": {
             "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
@@ -6729,7 +6755,7 @@
           },
           "approval": {
             "additionalProperties": false,
-            "description": "Rejected and expired both cancel the operation and consume the plan; expiresAt is set while pending.",
+            "description": "Rejected or expired: plan consumed.",
             "properties": {
               "expiresAt": {
                 "anyOf": [
@@ -6785,7 +6811,7 @@
           },
           "blockedBy": {
             "additionalProperties": false,
-            "description": "The operation this one waits for is stuck; waiting alone does not help.",
+            "description": "Waits behind a stuck operation.",
             "properties": {
               "actor": {
                 "enum": [
@@ -6827,6 +6853,32 @@
                 "type": "null"
               }
             ]
+          },
+          "failure": {
+            "additionalProperties": false,
+            "properties": {
+              "changedBindings": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "remediation": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "type": "object"
           },
           "id": {
             "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
@@ -7944,7 +7996,7 @@
           },
           "approval": {
             "additionalProperties": false,
-            "description": "Rejected and expired both cancel the operation and consume the plan; expiresAt is set while pending.",
+            "description": "Rejected or expired: plan consumed.",
             "properties": {
               "expiresAt": {
                 "anyOf": [
@@ -8000,7 +8052,7 @@
           },
           "blockedBy": {
             "additionalProperties": false,
-            "description": "The operation this one waits for is stuck; waiting alone does not help.",
+            "description": "Waits behind a stuck operation.",
             "properties": {
               "actor": {
                 "enum": [
@@ -8042,6 +8094,32 @@
                 "type": "null"
               }
             ]
+          },
+          "failure": {
+            "additionalProperties": false,
+            "properties": {
+              "changedBindings": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "remediation": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "type": "object"
           },
           "id": {
             "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
@@ -8693,7 +8771,7 @@
                 },
                 "approval": {
                   "additionalProperties": false,
-                  "description": "Rejected and expired both cancel the operation and consume the plan; expiresAt is set while pending.",
+                  "description": "Rejected or expired: plan consumed.",
                   "properties": {
                     "expiresAt": {
                       "anyOf": [
@@ -8749,7 +8827,7 @@
                 },
                 "blockedBy": {
                   "additionalProperties": false,
-                  "description": "The operation this one waits for is stuck; waiting alone does not help.",
+                  "description": "Waits behind a stuck operation.",
                   "properties": {
                     "actor": {
                       "enum": [
@@ -8791,6 +8869,32 @@
                       "type": "null"
                     }
                   ]
+                },
+                "failure": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "changedBindings": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 32,
+                      "type": "array"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "remediation": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
                 },
                 "id": {
                   "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
@@ -9313,7 +9417,7 @@
           },
           "approval": {
             "additionalProperties": false,
-            "description": "Rejected and expired both cancel the operation and consume the plan; expiresAt is set while pending.",
+            "description": "Rejected or expired: plan consumed.",
             "properties": {
               "expiresAt": {
                 "anyOf": [
@@ -9369,7 +9473,7 @@
           },
           "blockedBy": {
             "additionalProperties": false,
-            "description": "The operation this one waits for is stuck; waiting alone does not help.",
+            "description": "Waits behind a stuck operation.",
             "properties": {
               "actor": {
                 "enum": [
@@ -9411,6 +9515,32 @@
                 "type": "null"
               }
             ]
+          },
+          "failure": {
+            "additionalProperties": false,
+            "properties": {
+              "changedBindings": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "remediation": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "type": "object"
           },
           "id": {
             "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
@@ -12899,7 +13029,7 @@
         "readOnlyHint": true,
         "title": "Describe this grant"
       },
-      "description": "The calling credential: identity id, client, grant id, scopes, tiers and target restriction of this consent, and how many own operations wait for an approval (list them with operation_list {state: awaiting_approval, actor: self}). Contains no secret. What a call may do is still decided per call by roles, grant and policy.",
+      "description": "This grant: identity, client, grant id, scopes, tiers, target restriction and own operations awaiting approval. No secret; each call is still decided by roles, grant and policy.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
@@ -12908,10 +13038,10 @@
       "name": "whoami",
       "outputSchema": {
         "additionalProperties": false,
-        "description": "The calling credential: identity, client, grant, scopes and restrictions. What is allowed is still decided per call by the roles, the grant and the policy.",
+        "description": "The calling credential; what is allowed is still decided per call.",
         "properties": {
           "awaitingApproval": {
-            "description": "This caller's operations through this client that wait for a person's approval (list them with operation_list {state: awaiting_approval, actor: self}); at most 20 may wait at once.",
+            "description": "Own operations through this client awaiting approval (at most 20).",
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
@@ -13106,7 +13236,7 @@
         "readOnlyHint": true,
         "title": "Explain a plan decision"
       },
-      "description": "Why a stored plan is allowed, requires something or is denied: each requirement (approval, re-authentication, backup, window, break-glass) with the rules that impose it, who can satisfy it and how; the denying rules with their remediation; the next step as a resolution. Reads the plan's stored evaluation; evaluates and stores nothing.",
+      "description": "Why a stored plan is allowed, requires something or is denied: requirements with their rules, who satisfies each and how; denying rules with remediation; a resolution. Evaluates and stores nothing.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -13124,7 +13254,7 @@
       "name": "plan_explain",
       "outputSchema": {
         "additionalProperties": false,
-        "description": "Why a stored plan's decision is allow, require or deny, which rules caused each requirement, who can satisfy it, and the next step. Read only; evaluates nothing again.",
+        "description": "Why a stored plan's decision is what it is, and the next step.",
         "properties": {
           "decision": {
             "enum": [
@@ -13217,7 +13347,7 @@
                   "type": "string"
                 },
                 "satisfiedBy": {
-                  "description": "person: a person must act (approve, re-authenticate, use break-glass); admin: an administrator must provide something (a verified backup); agent: the caller can (apply inside the window).",
+                  "description": "person: approve, re-authenticate or break-glass; admin: e.g. a verified backup; agent: the caller can.",
                   "enum": [
                     "person",
                     "admin",
@@ -13332,6 +13462,482 @@
     },
     {
       "_meta": {
+        "cloud.exponet.db/action": "plan.list",
+        "cloud.exponet.db/toolVersion": 1
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List plans"
+      },
+      "description": "Plans this grant can see, newest first, without change and rule texts; filters target, kind, state, actor. A lost plan id: state active, actor self. operationId once applied.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "enum": [
+              "self",
+              "any"
+            ],
+            "type": "string"
+          },
+          "cursor": {
+            "description": "Opaque cursor from nextCursor of the previous page.",
+            "pattern": "^[A-Za-z0-9_-]{1,512}$",
+            "type": "string"
+          },
+          "kind": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "consumed",
+              "expired",
+              "invalidated",
+              "denied",
+              "withdrawn"
+            ],
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              {
+                "description": "Target path <product>/<project>/<environment>.",
+                "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                "type": "string"
+              }
+            ],
+            "description": "Target as tgt_ id or path <product>/<project>/<environment>."
+          }
+        },
+        "type": "object"
+      },
+      "name": "plan_list",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "actor": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "identityId": {
+                          "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "human",
+                            "service"
+                          ],
+                          "type": "string"
+                        },
+                        "via": {
+                          "description": "The client the identity acted through; a service account acts through `ci` (an API key or a machine grant).",
+                          "enum": [
+                            "web",
+                            "rest",
+                            "mcp",
+                            "cli",
+                            "ci"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "identityId",
+                        "kind",
+                        "via"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "identityId": {
+                          "type": "null"
+                        },
+                        "kind": {
+                          "const": "system",
+                          "type": "string"
+                        },
+                        "via": {
+                          "const": "system",
+                          "description": "ExponetDB itself (a worker reconciliation, such as suspending writes to a target whose identity marker no longer matches); never a person or a service account.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "identityId",
+                        "kind",
+                        "via"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "approvals": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "given": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "required": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "required",
+                    "given"
+                  ],
+                  "type": "object"
+                },
+                "class": {
+                  "enum": [
+                    "read",
+                    "low",
+                    "standard",
+                    "high",
+                    "critical"
+                  ],
+                  "type": "string"
+                },
+                "clientId": {
+                  "anyOf": [
+                    {
+                      "description": "Entity id `^cli_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "contentChecksum": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "decision": {
+                  "enum": [
+                    "allow",
+                    "require",
+                    "deny"
+                  ],
+                  "type": "string"
+                },
+                "expiresAt": {
+                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "id": {
+                  "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, installation.health.get).",
+                  "type": "string"
+                },
+                "kindVersion": {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "operationId": {
+                  "anyOf": [
+                    {
+                      "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Wave 8, additive: the operation that applied the plan (at most one per plan); null while the plan was not applied."
+                },
+                "overriddenRules": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "planHash": {
+                  "type": "string"
+                },
+                "requirements": {
+                  "items": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "count": {
+                            "maximum": 9007199254740991,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "kind": {
+                            "const": "approval",
+                            "type": "string"
+                          },
+                          "permission": {
+                            "const": "plans.approve",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "count",
+                          "permission"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "reauth",
+                            "type": "string"
+                          },
+                          "withinSeconds": {
+                            "maximum": 9007199254740991,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "withinSeconds"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "backup",
+                            "type": "string"
+                          },
+                          "newerThan": {
+                            "type": "string"
+                          },
+                          "verified": {
+                            "const": true,
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "newerThan",
+                          "verified"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "maintenance_window",
+                            "type": "string"
+                          },
+                          "windowId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "windowId"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "break_glass",
+                            "type": "string"
+                          },
+                          "rules": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "rules"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "state": {
+                  "enum": [
+                    "active",
+                    "consumed",
+                    "expired",
+                    "invalidated",
+                    "denied",
+                    "withdrawn"
+                  ],
+                  "type": "string"
+                },
+                "subject": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "clusterId": {
+                      "anyOf": [
+                        {
+                          "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "nodeId": {
+                      "anyOf": [
+                        {
+                          "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "targetId": {
+                      "anyOf": [
+                        {
+                          "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "targetPath": {
+                      "anyOf": [
+                        {
+                          "description": "Target path <product>/<project>/<environment>.",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "tier": {
+                      "anyOf": [
+                        {
+                          "description": "Authorization tier (C-24).",
+                          "enum": [
+                            "prod",
+                            "nonprod"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "targetId",
+                    "targetPath",
+                    "clusterId",
+                    "nodeId",
+                    "tier"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "kindVersion",
+                "class",
+                "state",
+                "planHash",
+                "createdAt",
+                "expiresAt",
+                "actor",
+                "clientId",
+                "subject",
+                "contentChecksum",
+                "decision",
+                "requirements",
+                "overriddenRules",
+                "approvals"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cursor for the next page, null on the last page."
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "title": "List plans",
+      "x-exponetdb": {
+        "limits": {
+          "defaultItems": 50,
+          "maxItems": 200
+        },
+        "rateClass": "read",
+        "restOperationId": "listPlans",
+        "status": "served",
+        "wave": "M"
+      }
+    },
+    {
+      "_meta": {
         "cloud.exponet.db/action": "migration.bundle.ingest",
         "cloud.exponet.db/toolVersion": 1
       },
@@ -13342,7 +13948,7 @@
         "readOnlyHint": false,
         "title": "Store migration bundles"
       },
-      "description": "Stores migration bundles of a project without planning (validated and hashed as by the REST API and the CLI), so migration_plan can name them by migrationIds instead of sending them inline. Changes no database; stored revisions are permanent and count against a daily quota. The same bytes again are unchanged. The project is a path <product>/<project> or a prj_ id.",
+      "description": "Stores bundles of a project without planning (validated as by REST and the CLI) for migration_plan migrationIds. Changes no database; revisions are permanent and count against a daily quota. Project: <product>/<project> or prj_ id.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -13549,7 +14155,7 @@
         "readOnlyHint": true,
         "title": "List stored bundles"
       },
-      "description": "The stored bundles of a project (newest revision of each, newest id first): migration id, name, apply checksum, revision, dependencies. Use the ids as migrationIds of migration_plan. The project is a path <product>/<project> or a prj_ id.",
+      "description": "Stored bundles of a project, newest first: id, name, checksum, revision, dependencies; ids for migration_plan migrationIds. Project: <product>/<project> or prj_ id.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -13679,7 +14285,7 @@
         "readOnlyHint": false,
         "title": "Plan resuming a migration"
       },
-      "description": "Plans continuing a non-transactional migration that stopped part-way on a target (the resolution replan of a partially applied operation), optionally with a cleanup of an invalid concurrent index. Creates a plan; changes no database. Apply it with plan_apply; production waits for a person.",
+      "description": "Plans continuing a non-transactional migration that stopped part-way, optionally cleaning an invalid concurrent index. Creates a plan; changes no database; apply with plan_apply.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -14581,7 +15187,7 @@
         "readOnlyHint": true,
         "title": "List drift checks"
       },
-      "description": "The history of drift checks of a target, newest first: status, fingerprints, counts by kind and who requested each. Run a new one with drift_check.",
+      "description": "Drift checks of a target, newest first: status, fingerprints, counts, who asked.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

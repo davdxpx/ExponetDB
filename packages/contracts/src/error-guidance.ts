@@ -10,6 +10,14 @@ export interface ErrorGuidance {
   readonly remediation?: string
   /** For `retry` and `wait`: a default poll interval when details give none. */
   readonly pollAfterSeconds?: number
+  /**
+   * Guidance that replaces the above when `details.reason` names a cause
+   * with a different fix (maturation AGT): the remediation and the class of
+   * that cause. The catalog's own remediation stays the text for no reason.
+   */
+  readonly byReason?: Readonly<
+    Record<string, { readonly resolution: ResolutionKind; readonly remediation: string }>
+  >
 }
 
 const ADMIN = 'ask_admin' as const
@@ -440,7 +448,17 @@ export const ERROR_GUIDANCE = {
     resolution: 'fix_input',
     remediation: 'Correct the SQL syntax (one statement, PostgreSQL dialect) and send it again.',
   },
-  DATA_READ_NOT_PERMITTED: { resolution: HUMAN },
+  DATA_READ_NOT_PERMITTED: {
+    resolution: HUMAN,
+    byReason: {
+      // OD-68 (b): the policy allows the read; the cluster has no declared memory limit.
+      target_memory_unlimited: {
+        resolution: ADMIN,
+        remediation:
+          "Not a policy decision: agents read no rows of a cluster without a declared memory limit (OD-68). An administrator declares the cluster's memory limit (cgroup or overcommit) with `exponetdb cluster declare-memory-limit <cluster>` or on the cluster page; until then a person can run the read.",
+      },
+    },
+  },
   STATEMENT_NOT_AVAILABLE: { resolution: 'none' },
   SAMPLE_STALE: {
     resolution: 'retry',
@@ -487,10 +505,32 @@ export function errorGuidance(code: ErrorCode): ErrorGuidance {
   return ERROR_GUIDANCE[code]
 }
 
-/** The one remediation of a code: the catalog's, else the guidance's. */
-export function remediationOf(code: ErrorCode): string | undefined {
+/** The guidance of a refusal's `details.reason`, when the code has one for it. */
+function reasonGuidance(
+  code: ErrorCode,
+  details: Readonly<Record<string, unknown>> | undefined,
+): { readonly resolution: ResolutionKind; readonly remediation: string } | undefined {
+  const reason = details?.['reason']
+  const byReason = (ERROR_GUIDANCE[code] as ErrorGuidance).byReason
+  return typeof reason === 'string' && byReason !== undefined && Object.hasOwn(byReason, reason)
+    ? byReason[reason]
+    : undefined
+}
+
+/**
+ * The one remediation of a refusal: the one of its `details.reason` when the
+ * guidance has one, else the catalog's, else the guidance's.
+ */
+export function remediationOf(
+  code: ErrorCode,
+  details?: Readonly<Record<string, unknown>> | undefined,
+): string | undefined {
   const own: ErrorDefinition = ERRORS[code]
-  return own.remediation ?? (ERROR_GUIDANCE[code] as ErrorGuidance).remediation
+  return (
+    reasonGuidance(code, details)?.remediation ??
+    own.remediation ??
+    (ERROR_GUIDANCE[code] as ErrorGuidance).remediation
+  )
 }
 
 /**
@@ -502,10 +542,11 @@ export function resolutionOf(
   details?: Readonly<Record<string, unknown>> | undefined,
 ): Resolution {
   const g = ERROR_GUIDANCE[code] as ErrorGuidance
+  const kind = reasonGuidance(code, details)?.resolution ?? g.resolution
   const after = details?.['retryAfterSeconds']
   const poll =
     typeof after === 'number' && Number.isInteger(after) && after >= 1
       ? Math.min(after, 3600)
       : g.pollAfterSeconds
-  return { kind: g.resolution, ...(poll === undefined ? {} : { pollAfterSeconds: poll }) }
+  return { kind, ...(poll === undefined ? {} : { pollAfterSeconds: poll }) }
 }

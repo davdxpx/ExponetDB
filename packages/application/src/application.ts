@@ -165,6 +165,7 @@ import {
   releaseIdempotent,
   requestVerificationRetry,
   type StoredActionClass,
+  sameCaller,
   transitionOperation,
   withdrawPlan,
 } from '@exponetdb/operations'
@@ -2776,14 +2777,15 @@ export class Application {
         { kind: 'plan', subject: subjectOf(plan) },
         plan.kind,
       )
-      await withdrawPlan(
-        tx,
-        planId,
-        registryOperationActor(actorFor(caller, plan.kind, plan.actionClass)),
-        {
-          clock: this.#d.policy.clock,
-        },
-      )
+      const actor = registryOperationActor(actorFor(caller, plan.kind, plan.actionClass))
+      // Maturation AGT (UXT-5 F11): withdrawing again what its creator already withdrew is the
+      // same answer, not a refusal (a retry after a lost answer); nothing is written again.
+      if (plan.state === 'withdrawn' && sameCaller(plan.actor, actor)) {
+        return planView(tx, plan)
+      }
+      await withdrawPlan(tx, planId, actor, {
+        clock: this.#d.policy.clock,
+      })
       const after = await readPlan(tx, planId)
       if (after === undefined) {
         throw new OperationError('PLAN_NOT_FOUND')

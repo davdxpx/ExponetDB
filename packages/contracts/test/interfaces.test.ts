@@ -318,6 +318,7 @@ describe('MCP tools', () => {
       // Maturation AGT: server facts, ids, digests and the plan's stored rule texts (as plan_get).
       'whoami',
       'plan_explain',
+      'plan_list',
       'bundle_ingest',
       'bundles_list',
       'migration_resume_plan',

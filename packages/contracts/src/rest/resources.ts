@@ -1450,11 +1450,20 @@ export const OperationApprovalSchema = z
     outcome: z.enum(['pending', 'approved', 'rejected', 'expired', 'withdrawn']),
     expiresAt: TimestampSchema.nullable(),
   })
-  .meta({
-    id: 'OperationApproval',
-    description:
-      'Rejected and expired both cancel the operation and consume the plan; expiresAt is set while pending.',
+  .meta({ id: 'OperationApproval', description: 'Rejected or expired: plan consumed.' })
+
+/** Maturation AGT (UXT-5 F5), additive: why an operation failed, as its refusal would have said. */
+export const OperationFailureSchema = z
+  .object({
+    code: z.string().regex(/^[A-Z][A-Z0-9_]{1,63}$/),
+    message: z.string().max(1024),
+    remediation: z.string().max(1024).optional(),
+    changedBindings: z
+      .array(z.string().regex(/^[a-zA-Z][a-zA-Z0-9.]{0,63}$/))
+      .max(32)
+      .optional(),
   })
+  .meta({ id: 'OperationFailure' })
 
 /** Maturation AGT, additive: a queued operation waits behind one that only a person can move on. */
 export const OperationBlockedBySchema = z
@@ -1463,10 +1472,7 @@ export const OperationBlockedBySchema = z
     state: z.enum(['needs_attention', 'needs_reconciliation']),
     actor: z.enum(['person', 'operator']),
   })
-  .meta({
-    id: 'OperationBlockedBy',
-    description: 'The operation this one waits for is stuck; waiting alone does not help.',
-  })
+  .meta({ id: 'OperationBlockedBy', description: 'Waits behind a stuck operation.' })
 
 export const OperationSchema = z
   .object({
@@ -1519,6 +1525,7 @@ export const OperationSchema = z
         description:
           "Part A follow-up 3, additive: the verification runs of a migration operation (the Control Store's mirror of the target's history), newest last, each with its failing expectations, so a failed verification says what failed.",
       }),
+    failure: OperationFailureSchema.optional(),
     approval: OperationApprovalSchema.optional(),
     blockedBy: OperationBlockedBySchema.optional(),
     resolution: ResolutionSchema.optional(),

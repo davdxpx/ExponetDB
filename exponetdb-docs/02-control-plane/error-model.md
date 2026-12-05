@@ -360,6 +360,12 @@ what is wrong but who acts next:
   carries both as well. The `exponetdb://guides/error-codes` resource lists
   the class per code. Kinds are an open set: a client treats an unknown kind
   as `ask_human`.
+- A code may guide by `details.reason` (`byReason`): the cause's own
+  remediation and class replace the code's. `DATA_READ_NOT_PERMITTED` with
+  `target_memory_unlimited` (OD-68 (b)) is `ask_admin`: an administrator
+  declares the cluster's memory limit; without a reason it stays the
+  `data.read` rule's refusal (`ask_human`). The error-codes resource lists
+  `byReason`.
 - The same `Resolution` structure is the `resolution` of an operation
   (`OperationView`, [`operations-engine.md`](./operations-engine.md)), so a
   client reads one field for refusals and for terminal or blocked states.

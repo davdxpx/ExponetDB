@@ -303,6 +303,14 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
   // Maturation AGT: where an agent stands, and the paths it lacked (tool-catalog.md §13).
   whoami: (app, caller) => app.currentCredential(caller),
   plan_explain: (app, caller, a) => app.planExplanation(caller, a.planId),
+  plan_list: (app, caller, a) =>
+    app.plans(caller, {
+      target: a.target,
+      kind: a.kind,
+      state: a.state,
+      actor: a.actor,
+      ...page(a),
+    }),
   bundle_ingest: (app, caller, a) =>
     app.migrations.ingestRef(caller, a.project, {
       bundles: a.bundles,
@@ -585,9 +593,36 @@ function serverLines(
     return lines
   }
   if (tool.output === MCP_TOOLS.find((t) => t.name === 'plan_get')?.output && id !== undefined) {
-    return [
+    const lines = [
       `Plan ${id} (${str('kind')}): decision ${str('decision')}, state ${str('state')}, plan hash ${str('planHash')}.${str('decision') === 'deny' ? ' The policy denies it; it cannot be applied.' : ' Apply it with plan_apply.'}`,
     ]
+    // Maturation AGT (UXT-5 F2): a denied plan is a result, not a refusal; its blockers go on top.
+    // Rule ids and requirement kinds are catalog values, never database or caller text.
+    const rules = Array.isArray(value['policyRules'])
+      ? (value['policyRules'] as Record<string, unknown>[])
+      : []
+    const ids = (severity: string) =>
+      rules
+        .filter((r) => r['severity'] === severity && typeof r['id'] === 'string')
+        .map((r) => String(r['id']))
+        .filter((r) => /^[a-z][a-z0-9_]*(\.[a-z0-9-]+)+$/.test(r))
+        .slice(0, 16)
+    if (str('decision') === 'deny') {
+      const blocking = ids('deny')
+      lines.push(
+        `Blocked by: ${blocking.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : blocking.join(', ')}. Resolution fix_input: change the bundle or the order of work and plan again; plan_explain ${id} gives each rule's remediation.`,
+      )
+    } else if (str('decision') === 'require') {
+      const requirements = Array.isArray(value['requirements'])
+        ? (value['requirements'] as Record<string, unknown>[])
+            .map((r) => r['kind'])
+            .filter((k): k is string => typeof k === 'string' && /^[a-z_]{1,32}$/.test(k))
+        : []
+      lines.push(
+        `It requires: ${requirements.join(', ') || 'nothing that can be met'}${ids('require').length === 0 ? '' : ` (rules ${ids('require').join(', ')})`}; plan_explain ${id} says who can satisfy each.`,
+      )
+    }
+    return lines
   }
   if (Array.isArray(value['items'])) {
     const next = value['nextCursor']
