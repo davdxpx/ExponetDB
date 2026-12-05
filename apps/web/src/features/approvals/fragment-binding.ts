@@ -30,11 +30,13 @@ export function useFragmentBinding(): string {
   }, [])
   // An in-app link changes the fragment through the router (pushState), which fires no
   // `hashchange`: the page then kept the previous subject (UXT-2 F6). The same reload applies,
-  // but only to a new subject on this page: a navigation to another page (the approvals link's
-  // redirect to its plan) changes the fragment too, before this page unmounts.
+  // but only on this page: a navigation to another page (the approvals link's redirect to its
+  // plan) changes the fragment too, before this page unmounts.
   const current = hash === '' ? '' : `#${hash.replace(/^#/, '')}`
   useEffect(() => {
-    if (pathname === page && current !== '' && current !== initial) pageReload.reload()
+    // A removed fragment reloads too (REV-DBX P3-6): the subject must not stay on screen under
+    // an address that no longer names it.
+    if (pathname === page && current !== initial) pageReload.reload()
   }, [pathname, page, current, initial])
   return initial
 }
