@@ -23,6 +23,7 @@ import { operationOf } from '../../lib/navigation/links.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { approvalQueueQuery, operationQuery } from '../plans/keys.ts'
 import { planPath } from '../plans/plan-model.ts'
+import { AuthorizationWindows } from './authorization-windows.tsx'
 import { BatchApproval } from './batch-approve.tsx'
 import { useFragmentBinding } from './fragment-binding.ts'
 
@@ -143,6 +144,7 @@ export function ApprovalsPage(): ReactNode {
             </ul>
           )}
         />
+        <AuthorizationWindows />
       </PageContainer>
     </>
   )
