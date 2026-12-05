@@ -228,6 +228,16 @@ function ClientTable({ clients }: { readonly clients: readonly OAuthClient[] }):
                   label={t('access.client.name')}
                 />
               </RowLink>
+              {/* The client_id tells look-alike names apart; cut here, whole on the client's page. */}
+              <div className="mt-0.5 text-xs text-foreground-light" data-slot="client-id">
+                <UntrustedName
+                  name={item.clientId}
+                  mono
+                  expandable={false}
+                  maxCodePoints={64}
+                  label={t('access.client.clientId')}
+                />
+              </div>
             </TableCell>
             <TableCell className="text-sm text-foreground-light">
               {registrationLabel(item.registration)}, {clientKindLabel(item.kind)}

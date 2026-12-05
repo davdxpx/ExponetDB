@@ -95,7 +95,9 @@ same layout (design-system.md §3 "Detail pages"): the name as the title with
 its state beside it, its key facts, its own sections, and one lifecycle block
 last (disable, enable, revoke, erase). The lists show one row per resource,
 whose name is a whole-row link to the page; the cards that expanded in place
-are gone. An id outside its grammar is "page not found" without a request;
+are gone. An OAuth client's row also shows its `client_id` under the name
+(untrusted text, cut at 64 characters with no "Show all"; whole on its page),
+so clients with look-alike names stay apart. An id outside its grammar is "page not found" without a request;
 the three paths are sign-in return targets
 (`apps/web/src/lib/navigation/links.ts`) and have a breadcrumb trail
 (Access, the list, the id). Erasing a person or a service account is a typed
