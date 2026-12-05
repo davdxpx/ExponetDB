@@ -125,6 +125,12 @@ describe('the analysis of a migration plan', () => {
           { index: 0, line: 1, kind: 'SELECT', lock: null, coverage: 'derived' },
           { index: 1, line: 2, kind: 'ALTER TABLE' },
           { index: 2, line: 3, kind: 'ALTER TABLE', lock: { mode: 'SHARE', severity: 'low' } },
+          {
+            index: 3,
+            line: 4,
+            kind: 'CREATE INDEX',
+            lock: { mode: 'SHARE', severity: 'medium', onNewTable: true },
+          },
         ],
       },
     )
@@ -132,6 +138,8 @@ describe('the analysis of a migration plan', () => {
       'none',
       null,
       { mode: 'SHARE', severity: 'low' },
+      // MIG F-12: kept, so the page can say it waits for nobody.
+      { mode: 'SHARE', severity: 'medium', onNewTable: true },
     ])
     // A field the server did not send stays not known.
     expect(migration.statements?.[1]?.rewrite).toBeUndefined()
