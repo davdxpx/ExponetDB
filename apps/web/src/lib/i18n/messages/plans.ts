@@ -325,6 +325,8 @@ export const plansMessages = {
   'windows.live': 'Your active authorization windows',
   'windows.plans': 'Your active plans to authorize',
   'windows.none': 'No authorization window is active.',
+  'windows.partial':
+    'Only your newest 50 active plans are listed; more exist. Withdraw or apply some to see the others.',
   'windows.noPlans': 'You have no active plan that a window could cover.',
   'windows.item': '{uses} of {max} plans applied; ends',
   'windows.revoke': 'Revoke',

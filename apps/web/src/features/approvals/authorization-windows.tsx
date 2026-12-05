@@ -186,17 +186,24 @@ export function AuthorizationWindows(): ReactNode {
           isEmpty: () => candidates.length === 0,
           content: <p className="m-0 text-sm">{t('windows.noPlans')}</p>,
         }}
-        ready={() => (
-          <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label={t('windows.plans')}>
-            {candidates.map((plan) => (
-              <PlanChoice
-                key={plan.id}
-                plan={plan}
-                selected={chosen.includes(plan.id)}
-                onSelect={(on) => toggle(plan.id, on)}
-              />
-            ))}
-          </ul>
+        ready={(page) => (
+          <>
+            {page.nextCursor === null || page.nextCursor === undefined ? null : (
+              <p role="note" className="m-0 text-sm text-foreground-light">
+                {t('windows.partial')}
+              </p>
+            )}
+            <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label={t('windows.plans')}>
+              {candidates.map((plan) => (
+                <PlanChoice
+                  key={plan.id}
+                  plan={plan}
+                  selected={chosen.includes(plan.id)}
+                  onSelect={(on) => toggle(plan.id, on)}
+                />
+              ))}
+            </ul>
+          </>
         )}
       />
       {count === 0 ? null : (
