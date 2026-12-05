@@ -63,6 +63,8 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // target_memory_unlimited; only the data reader's list holds it.
 // Re-pinned 2026-11-03 (ADR-0039): target_get at toolVersion 2, its result names the target's mode
 // (managed or observed) and its description the refusal TARGET_OBSERVED_ONLY; every list holds it.
+// Re-pinned 2026-12-05 (maturation F-3): audit_search at toolVersion 3, its events carry `access`
+// (who got what in an access change); every list holding audit_search changes.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 15,
@@ -70,19 +72,19 @@ const PINNED: Record<string, { tools: number; digest: string }> = {
   },
   'every read, nonprod': {
     tools: 19,
-    digest: 'sha256:046d87995fc3cdfcf99fe6c053ebc9ce8eefdebd8bad0f9ad87371e36841e385',
+    digest: 'sha256:3d12d771d247c3e5b5199c2e5949b08dd1db7c3c23cbd7723634ea8f6811f1ab',
   },
   'agent, nonprod': {
     tools: 25,
-    digest: 'sha256:0847a9ef57c7bd07d582cd062508ffdf8e0a21f73de274cfc626898fc36d35e8',
+    digest: 'sha256:b4d86424e7d93050da9a56038c6cda50248335d445e2b884078f19e4e320bfa8',
   },
   'agent, both tiers': {
     tools: 26,
-    digest: 'sha256:50fcbdcc122c6adba192d0eb97fff2ce0098a2d935bb50ce6abb7e0596132ffa',
+    digest: 'sha256:7c4ed073de747039d9ca9c2f1a49dd2f9a0700e47fc9461f26e4f8fa3617405a',
   },
   'data reader, nonprod': {
     tools: 22,
-    digest: 'sha256:d57c35b6d210680a88b9537c8e5ea60d0b3430f4a7cc5b7be7388dba048c65b1',
+    digest: 'sha256:5733b7bcbb04ae4fcd0db62a04b2d8f0f91ff3dcc0a9b729fbdb30e7317b3202',
   },
 }
 

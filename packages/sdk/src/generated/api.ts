@@ -4883,7 +4883,7 @@ export const OPERATIONS = {
   inspectNode: { method: "POST", path: "/nodes/{nodeId}/inspections", status: 202, wave: "5", action: "node.inspect", shape: "object" },
   inviteIdentity: { method: "POST", path: "/identities", status: 201, wave: "3A", action: "access.identity.invite", shape: "object" },
   lintMigrations: { method: "POST", path: "/projects/{projectId}/migrations/lint", status: 200, wave: "6", action: "migration.lint", shape: "object" },
-  listAccessReview: { method: "GET", path: "/access-review", status: 200, wave: "after 9", action: "access_review.list", shape: "paged" },
+  listAccessReview: { method: "GET", path: "/access-review", status: 200, wave: "maturation", action: "access_review.list", shape: "paged" },
   listApiKeys: { method: "GET", path: "/api-keys", status: 200, wave: "3B", action: "api_key.list", shape: "paged" },
   listApprovals: { method: "GET", path: "/approvals", status: 200, wave: "3A", action: "approval.list", shape: "object" },
   listBackupRepositories: { method: "GET", path: "/clusters/{clusterId}/backup-repositories", status: 200, wave: "9", action: "backup.repository.list", shape: "object" },

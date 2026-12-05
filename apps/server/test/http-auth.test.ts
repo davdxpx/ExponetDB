@@ -58,7 +58,11 @@ describe('served routes (Wave 2 and 4 to 9)', () => {
         .map(({ route }) => actionDefinition(route.action).wave),
     )
     for (const wave of servedWaves) {
-      expect(['2', '3A', '3B', '4', '5', '6', '7', '8', '9'], `wave ${wave}`).toContain(wave)
+      // 'maturation': routes built by the engineering maturation initiative (2026-12), not a wave.
+      expect(
+        ['2', '3A', '3B', '4', '5', '6', '7', '8', '9', 'maturation'],
+        `wave ${wave}`,
+      ).toContain(wave)
     }
   })
 
