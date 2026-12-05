@@ -715,6 +715,11 @@ export class MigrationApplyKind implements OperationKind {
       trustedExtensions: project.trustedExtensions,
       extensions: null,
     })
+    // STB-17: a worker that lost its lease writes nothing on the target either; its successor
+    // verifies again, so the target's history never holds a row of a superseded attempt.
+    if (!(await leaseHeld(this.#deps.store, ctx.operationId, ctx.leaseOwner))) {
+      throw new LeaseLost('the operation lease is no longer held')
+    }
     // The target's history first (append-only; the ledger row exists), then the mirror.
     const own =
       session ?? (await this.#deps.connector.forTarget(target, 'migrator', ctx.operationId)).session
