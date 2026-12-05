@@ -21,13 +21,13 @@ fix (the source change stashed) and failed, then passed with it.
 | SEC-10 `packages.apply_update` outside the production approval rule | P3 | IMPLEMENTED, TESTED LOCALLY | `ac6bad0` |
 | SEC-04 registry re-authentication window on the application clock | P3 | IMPLEMENTED, TESTED LOCALLY | `46023a8` |
 | SEC-06 no HSTS | P3 | IMPLEMENTED, TESTED LOCALLY | `206b7a7` |
-| SEC-07 plaintext Control Store accepted | P3 | IMPLEMENTED, TESTED LOCALLY; **deployment action needed** (below) | `a8032a1` |
+| SEC-07 plaintext Control Store accepted | P3 | IMPLEMENTED (staged: warn by default, `require` refuses, `disable` acknowledges), TESTED LOCALLY; refusal by default is **OD-82** | `a8032a1`, `edde3a2` |
 | SEC-05 open redirect through auto-approved OAuth clients | P3 | IMPLEMENTED, TESTED LOCALLY | `8ebcd71` |
 | SEC-03 four eyes through one's own agent | P3 | no behavior change; **OD-78** | `3d1ea4e` |
 | SEC-09 targeted lockout | P3 | no behavior change; **OD-79** | `3d1ea4e` |
 | SEC-08 permissive defaults | P3 | documented (threat model §3a); key lifetime **OD-80** | `3d1ea4e` |
 
-New open decisions: **OD-78, OD-79, OD-80, OD-81** (OD-74 to OD-77 are left to the break-glass
+New open decisions: **OD-78, OD-79, OD-80, OD-81, OD-82** (OD-74 to OD-77 are left to the break-glass
 report's proposals, as instructed).
 
 ## SEC-01: settings readable only from an allowlist
@@ -148,33 +148,50 @@ the internal listener or a plain-HTTP origin. No `preload`.
 `https`; `http://127.0.0.1`, `http://localhost`, unset and the internal listener do not);
 without the fix 1 failed. Docs: `deployment.md` §2, threat model T23.
 
-## SEC-07: Control Store transport
+## SEC-07: Control Store transport (staged rollout)
 
-**What changed** (`apps/server/src/config/env.ts`): a Control Store URL whose host is not
-loopback or a Unix socket must carry `sslmode=verify-full`; plaintext, `prefer`, `allow`
-(`tls_required`), `require`, `verify-ca` (`tls_verify_full_required`) refuse startup. The new
-variable `EXPONETDB_CONTROL_STORE_TLS=disable` (its only value) acknowledges plaintext on a
-private network, for every program that takes the URL. The CLI lab (`apps/cli/src/lab/stack.ts`,
-all env files) and `tooling/smoke/roles.sh` set it; the `deploy/env/*.env.example` files carry it.
+First built (`a8032a1`) as a refusal by default; changed after the orchestrating session's
+review (a P3 hygiene finding must not turn the next routine deploy of `reos-01` into an outage)
+into a staged, non-breaking rollout (commit `edde3a2`):
 
-**Deployment action (owner)**: the `reos-01` resources reach `exponetdb-control` over the Coolify
-network in plaintext. **Every Control Store resource there (serve, worker, gateway, migrate,
-audit-prune) must set `EXPONETDB_CONTROL_STORE_TLS=disable` before a release containing
-`a8032a1` is rolled out**, or the roles refuse to start (`deployment.md` §2 says so). An existing
-CLI lab created before this change needs its env files rewritten (`dev up` of a new lab).
+**What changed** (`apps/server/src/config/env.ts`, `composition/role.ts`): every program that
+takes `EXPONETDB_CONTROL_STORE_URL` classifies the connection as `local` (loopback or a Unix
+socket), `verified` (`sslmode=verify-full`), `acknowledged`, `plaintext` (no `sslmode`,
+`disable`, `prefer`, `allow`) or `unverified` (`require`, `verify-ca`).
+`EXPONETDB_CONTROL_STORE_TLS`:
+
+- **unset** (default): `plaintext` and `unverified` still start. Each role logs
+  `startup.control_store_transport` once (fields `component`, `reason`; never the URL), and its
+  degrading readiness check `control_store_transport` warns `control_store_plaintext` or
+  `control_store_unverified` (internal `/healthz/detail`; the role is `degraded`, HTTP 200,
+  never `not_ready`);
+- **`require`**: those URLs refuse startup (`tls_required`, `tls_verify_full_required`);
+- **`disable`**: plaintext on a private network is acknowledged; no warning, no finding.
+
+Loopback, Unix sockets and `verify-full` are unaffected by every setting. The CLI lab
+(`apps/cli/src/lab/stack.ts`), `tooling/smoke/roles.sh` and `deploy/env/*.env.example` set
+`disable` explicitly. Refusal by default is a planned breaking change: **OD-82**.
+
+**Deployment note (owner)**: no action is needed for the next deploy. Setting
+`EXPONETDB_CONTROL_STORE_TLS=disable` on the `reos-01` resources removes the warning and is
+needed before OD-82's refusal default ships.
 
 **Tests**
 
 ```text
 $ cd apps/server && bunx vitest run test/config.test.ts
-  18 passed (refused forms for serve, worker, migrate; verify-full, 127.0.0.1, localhost, ::1,
-  Unix socket and the opt-out accepted; a wrong opt-out value refused); without the fix 2 failed
-$ apps/server unit 222 passed; server.int and gateway.int 15 passed
-$ apps/cli unit 231 passed, typecheck clean
-$ bash tooling/smoke/roles.sh <runtime image>   # passed, see "Final checks"
+  20 passed: warn-by-default (plaintext and unverified URLs start, marked, for serve and
+  migrate), require -> refusal (serve, worker, migrate), disable -> acknowledged and no finding,
+  loopback, ::1, Unix socket and verify-full unaffected under every setting, a wrong value refused
+$ source /root/exdb-testenv.sh
+$ cd apps/server && bunx vitest run --config vitest.integration.config.ts test/server.int.test.ts test/gateway.int.test.ts
+  16 passed; new: serve with a plaintext transport starts, is degraded with HTTP 200, the
+  detail shows control_store_transport warn control_store_plaintext, exactly one startup warning
+  without the URL; with acknowledged, no warning and the check passes; the default serve run
+  shows the check passing. Without the role change: the new test failed
+$ apps/server unit 224 passed; apps/cli unit 231 passed
+$ bash tooling/smoke/roles.sh <runtime image>   # passed with disable, see "Final checks"
 ```
-
-Not done: reporting the transport condition in readiness (the discovery's optional suggestion).
 
 ## SEC-05: no open redirect at `/oauth/authorize`
 
@@ -239,7 +256,6 @@ $ bash tooling/smoke/roles.sh exponetdb:sec-smoke
 
 - MCP transport-level test of a node plan apply (no tool can create one; covered at the
   application level).
-- Readiness report of the Control Store transport (SEC-07 suggestion).
 - `mcpGrantable` of node scopes (OD-81), the four-eyes column (OD-78), the lockout change
   (OD-79), the production key ceiling (OD-80): owner decisions.
 - The full `bun run test:integration` and the lab/e2e/host suites were not run; the affected
