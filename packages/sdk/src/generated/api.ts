@@ -2781,6 +2781,8 @@ export type Role = {
 export type RoleBinding = {
   readonly createdAt: string
   readonly createdByOperationId: string | null
+  readonly endReason?: "operation" | "identity_erased" | "expired" | null
+  readonly expiresAt?: string | null
   readonly id: string
   readonly identityId: string
   readonly revokedAt: string | null
@@ -4462,8 +4464,11 @@ export interface Operations {
     readonly query: Record<string, never>
     readonly body: {
       readonly identityId: string
+      readonly purpose?: "incident"
+      readonly reason?: string
       readonly roleId: RoleId
       readonly scope: BindingScope
+      readonly validForMinutes?: number
     }
     readonly response: PlanView
   }

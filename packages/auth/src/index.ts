@@ -1,4 +1,5 @@
 export * from './access/apply.ts'
+export * from './access/expiry.ts'
 export * from './access/facts.ts'
 export * from './access/identities.ts'
 export * from './access/operations.ts'

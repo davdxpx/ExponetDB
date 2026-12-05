@@ -4,6 +4,7 @@ import {
   BindingScopeSchema,
   type BuiltInRoleId,
   isBuiltInRoleId,
+  ROLE_BINDING_EXPIRY,
   rolePermissions,
 } from '@exponetdb/contracts'
 import {
@@ -41,9 +42,10 @@ import {
   type RuleRegistry,
   resolveParams,
 } from '@exponetdb/policy'
-import { scopeColumns } from '../authorization/scope.ts'
+import { liveBinding, scopeColumns } from '../authorization/scope.ts'
 import { AuthError } from '../errors.ts'
 import { readIdentity } from '../identities.ts'
+import { expireLapsedBindings } from './expiry.ts'
 import { type AccessChange, accessFactProvider, computeAccessFacts } from './facts.ts'
 
 /**
@@ -138,7 +140,15 @@ export interface RoleBindingContent {
   readonly identityId: IdentityId
   readonly roleId: BuiltInRoleId
   readonly scope: BindingScope
+  /** The end of a time-bound binding (UTC, database clock at planning); absent: no end. */
+  readonly expiresAt?: string
+  /** The incident preset (maturation F-2): one target, a short end, a reason. */
+  readonly purpose?: 'incident'
+  /** Why the access is needed; untrusted text, stored and audited, never interpreted. */
+  readonly reason?: string
 }
+
+const UTC_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/
 
 export function roleBindingContent(plan: PlanRecord): RoleBindingContent | undefined {
   const content = contentOf(plan)
@@ -146,16 +156,30 @@ export function roleBindingContent(plan: PlanRecord): RoleBindingContent | undef
   const bindingId = content?.['bindingId']
   const identityId = content?.['identityId']
   const roleId = content?.['roleId']
+  const expiresAt = content?.['expiresAt']
+  const purpose = content?.['purpose']
+  const reason = content?.['reason']
   if (
     !scope.success ||
     !isId('rlb', bindingId) ||
     !isId('idn', identityId) ||
     typeof roleId !== 'string' ||
-    !isBuiltInRoleId(roleId)
+    !isBuiltInRoleId(roleId) ||
+    (expiresAt !== undefined && (typeof expiresAt !== 'string' || !UTC_TIME.test(expiresAt))) ||
+    (purpose !== undefined && purpose !== 'incident') ||
+    (reason !== undefined && typeof reason !== 'string')
   ) {
     return undefined
   }
-  return { bindingId, identityId, roleId, scope: scope.data }
+  return {
+    bindingId,
+    identityId,
+    roleId,
+    scope: scope.data,
+    ...(expiresAt === undefined ? {} : { expiresAt }),
+    ...(purpose === undefined ? {} : { purpose }),
+    ...(reason === undefined ? {} : { reason }),
+  }
 }
 
 function identityContent(plan: PlanRecord): IdentityId | undefined {
@@ -198,8 +222,8 @@ async function activeBinding(
   const { kind, id } = scopeColumns(scope)
   const { rows } = await q.query(
     'auth.binding.exists',
-    `SELECT 1 FROM auth.role_bindings WHERE identity_id = $1 AND role_id = $2 AND scope_kind = $3
-       AND coalesce(scope_id, '') = coalesce($4, '') AND state = 'active'`,
+    `SELECT 1 FROM auth.role_bindings b WHERE b.identity_id = $1 AND b.role_id = $2 AND b.scope_kind = $3
+       AND coalesce(b.scope_id, '') = coalesce($4, '') AND ${liveBinding('b')}`,
     [identityId, roleId, kind, id],
   )
   return rows.length > 0
@@ -208,20 +232,87 @@ async function activeBinding(
 async function rolesOf(q: Queryable, identityId: IdentityId): Promise<JsonValue[]> {
   const { rows } = await q.query(
     'auth.binding.of_identity',
-    `SELECT binding_id, role_id, scope_kind, scope_id FROM auth.role_bindings
-      WHERE identity_id = $1 AND state = 'active' ORDER BY binding_id`,
+    `SELECT b.binding_id, b.role_id, b.scope_kind, b.scope_id,
+            to_char(b.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS expires_at
+       FROM auth.role_bindings b
+      WHERE b.identity_id = $1 AND ${liveBinding('b')} ORDER BY b.binding_id`,
     [identityId],
   )
-  return rows.map((r) => ({
-    bindingId: r.text('binding_id'),
-    roleId: r.text('role_id'),
-    scopeKind: r.text('scope_kind'),
-    scopeId: r.textOrNull('scope_id'),
-  }))
+  return rows.map((r) => {
+    const expiresAt = r.textOrNull('expires_at')
+    return {
+      bindingId: r.text('binding_id'),
+      roleId: r.text('role_id'),
+      scopeKind: r.text('scope_kind'),
+      scopeId: r.textOrNull('scope_id'),
+      ...(expiresAt === null ? {} : { expiresAt }),
+    }
+  })
 }
 
 function sessionReauth(actor: PlanActor) {
   return { identityId: actor.identityId, reauthAt: actor.reauthAt }
+}
+
+/**
+ * The terms of a binding the server enforces before anything is read
+ * (authorization.md §3.2): the owner role never ends; the incident preset is
+ * one target, an incident role, an end within 24 hours and a reason.
+ */
+function checkBindingTerms(input: {
+  readonly roleId: BuiltInRoleId
+  readonly scope: BindingScope
+  readonly validForMinutes?: number | undefined
+  readonly purpose?: 'incident' | undefined
+  readonly reason?: string | undefined
+}): void {
+  const refuse = (path: string, message: string) => {
+    throw new AuthError('VALIDATION_FAILED', {
+      details: { errors: [{ path, code: 'invalid', message }] },
+    })
+  }
+  const minutes = input.validForMinutes
+  if (
+    minutes !== undefined &&
+    (!Number.isSafeInteger(minutes) ||
+      minutes < ROLE_BINDING_EXPIRY.minMinutes ||
+      minutes > ROLE_BINDING_EXPIRY.maxMinutes)
+  ) {
+    refuse('/validForMinutes', 'The end lies between 15 minutes and 365 days ahead.')
+  }
+  if (input.roleId === 'owner' && minutes !== undefined) {
+    refuse('/validForMinutes', 'The owner role is never time-bound.')
+  }
+  if (input.reason !== undefined && input.reason.length > 500) {
+    refuse('/reason', 'At most 500 characters.')
+  }
+  if (input.purpose === 'incident') {
+    if (input.scope.kind !== 'target') {
+      refuse('/scope', 'Incident access applies to one target.')
+    }
+    if (!(ROLE_BINDING_EXPIRY.incidentRoles as readonly string[]).includes(input.roleId)) {
+      refuse('/roleId', 'Incident access grants viewer, operator or developer.')
+    }
+    if (minutes === undefined || minutes > ROLE_BINDING_EXPIRY.incidentMaxMinutes) {
+      refuse('/validForMinutes', 'Incident access ends within 24 hours.')
+    }
+    if (input.reason === undefined || input.reason.trim() === '') {
+      refuse('/reason', 'Incident access needs a reason.')
+    }
+  }
+}
+
+/** The end `minutes` after now on the database clock, as the UTC text a plan stores. */
+async function endAfter(q: Queryable, minutes: number): Promise<string> {
+  const { rows } = await q.query(
+    'auth.binding.end_after',
+    `SELECT to_char((date_trunc('second', clock_timestamp()) + make_interval(mins => $1::int))
+              AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ends`,
+    [minutes],
+  )
+  const ends = rows[0]?.text('ends')
+  if (ends === undefined) throw new AuthError('INTERNAL')
+  return ends
 }
 
 export async function planRoleBindingCreate(
@@ -232,8 +323,12 @@ export async function planRoleBindingCreate(
     readonly identityId: IdentityId
     readonly roleId: BuiltInRoleId
     readonly scope: BindingScope
+    readonly validForMinutes?: number | undefined
+    readonly purpose?: 'incident' | undefined
+    readonly reason?: string | undefined
   },
 ): Promise<PlanRecord> {
+  checkBindingTerms(input)
   const identity = await readIdentity(tx, input.identityId)
   if (identity === undefined) {
     throw new AuthError('NOT_FOUND')
@@ -252,13 +347,24 @@ export async function planRoleBindingCreate(
   if (await activeBinding(tx, input.identityId, input.roleId, input.scope)) {
     throw new AuthError('BINDING_EXISTS')
   }
+  const expiresAt =
+    input.validForMinutes === undefined ? undefined : await endAfter(tx, input.validForMinutes)
+  const reason = input.reason?.trim()
   const content: RoleBindingContent = {
     bindingId: newId('rlb', context.clock.nowMs()),
     identityId: input.identityId,
     roleId: input.roleId,
     scope: input.scope,
+    ...(expiresAt === undefined ? {} : { expiresAt }),
+    ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
+    ...(reason === undefined || reason === '' ? {} : { reason }),
   }
-  const change: AccessChange = { kind: 'role_binding.create', ...input }
+  const change: AccessChange = {
+    kind: 'role_binding.create',
+    identityId: input.identityId,
+    roleId: input.roleId,
+    scope: input.scope,
+  }
   const facts = await computeAccessFacts(tx, actor.identityId, change)
   const before = await rolesOf(tx, input.identityId)
   const policy = await evaluateAccessPolicy(tx, context, {
@@ -286,8 +392,11 @@ export async function planRoleBindingCreate(
             roleId: content.roleId,
             scopeKind: scopeColumns(content.scope).kind,
             scopeId: scopeColumns(content.scope).id,
+            ...(expiresAt === undefined ? {} : { expiresAt }),
           },
         ],
+        // Time-bound access (authorization.md §3.2): null means the binding has no end.
+        expiresAt: expiresAt ?? null,
         permissionsGranted: [...rolePermissions(input.roleId)],
         // Without the registry, every non-target scope may cover production.
         coversProduction: input.scope.kind === 'target' ? 'unknown' : true,
@@ -680,6 +789,17 @@ export class RoleBindingCreateKind extends AccessKind {
     if (await activeBinding(this.store, content.identityId, content.roleId, content.scope)) {
       changed.push({ binding: 'bindingExists', expected: false, actual: true })
     }
+    // A plan applied after the end it names would create a binding that never grants.
+    if (content.expiresAt !== undefined) {
+      const { rows: end } = await this.store.query(
+        'auth.kind.binding_create.end',
+        'SELECT $1::timestamptz > clock_timestamp() AS ahead',
+        [content.expiresAt],
+      )
+      if (end[0]?.bool('ahead') !== true) {
+        changed.push({ binding: 'expiresAt', expected: 'in the future', actual: 'passed' })
+      }
+    }
     return changed
   }
 
@@ -690,12 +810,29 @@ export class RoleBindingCreateKind extends AccessKind {
     }
     const { kind, id } = scopeColumns(content.scope)
     return this.effect(async (tx) => {
+      // A lapsed binding of the same identity, role and scope still holds the
+      // one-active slot until the sweep marks it; mark it now (audited), so the
+      // new binding can take its place (authorization.md §3.2).
+      await expireLapsedBindings(tx, this.clock, {
+        identityId: content.identityId,
+        roleId: content.roleId,
+        scopeKind: kind,
+        scopeId: id,
+      })
       await tx.query(
         'auth.kind.binding_create.insert',
         `INSERT INTO auth.role_bindings (binding_id, identity_id, role_id, scope_kind, scope_id, state, origin,
-                                         created_by_operation_id, created_at)
-         VALUES ($1, $2, $3, $4, $5, 'active', 'operation', $6, clock_timestamp())`,
-        [content.bindingId, content.identityId, content.roleId, kind, id, ctx.operationId],
+                                         created_by_operation_id, created_at, expires_at)
+         VALUES ($1, $2, $3, $4, $5, 'active', 'operation', $6, clock_timestamp(), $7::timestamptz)`,
+        [
+          content.bindingId,
+          content.identityId,
+          content.roleId,
+          kind,
+          id,
+          ctx.operationId,
+          content.expiresAt ?? null,
+        ],
       )
       await this.audit(tx, ctx, {
         bindingId: content.bindingId,
@@ -703,6 +840,8 @@ export class RoleBindingCreateKind extends AccessKind {
         roleId: content.roleId,
         scopeKind: kind,
         scopeId: id,
+        expiresAt: content.expiresAt ?? null,
+        ...(content.purpose === undefined ? {} : { purpose: content.purpose }),
       })
       return true
     })

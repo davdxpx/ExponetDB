@@ -293,6 +293,47 @@ A test keeps this table, the code and the seeded rows equal.
 (the last is how "developer on all non-production environments of reosa" is
 expressed). Bindings are planned operations (`access.*`) with re-authentication.
 
+### 3.2 Time-bound bindings and incident access
+
+**[DECIDED]** (maturation initiative, 2026-12-05, finding F-2 of the
+[UXT-3 walkthrough](../14-roadmap/maturation/walkthroughs/UXT-3.md); bundle
+`role-binding-expiry`; default of [OD-95](../00-product/open-decisions.md#od-95-time-bound-access-defaults))
+A role binding may carry an **end** (`expiresAt`):
+
+- **Set at planning.** The binding plan (`POST /role-bindings`) takes
+  `validForMinutes` (15 minutes to 365 days); the server computes the end on
+  the database clock at planning and stores it in the plan content, so the
+  plan hash, the reviewer and the audit name the exact instant. Absent: no
+  end. The owner role never ends (refused at planning and by a Control Store
+  constraint), because the last-owner invariant must not lapse on a clock.
+- **Ignored at once.** Every reader of authority (`loadGrants`, the
+  binding-exists check, the binding list) treats a binding whose end has
+  passed (`expires_at <= clock_timestamp()`) as ended from that instant; the
+  list shows it `revoked` with `endReason: expired` and `revokedAt` equal to
+  its end, also before it is marked.
+- **Marked and audited by the worker.** The maintenance task
+  `access.bindings_expire` (every minute, at most 500 per run) marks lapsed
+  bindings `revoked` with reason `expired` and writes one
+  `access.role_binding.expired` event per binding (`system:worker`; the
+  identity, its pseudonymous label, role, scope, end; the target as subject
+  for a target scope) in the same transaction. A new binding planned into the
+  slot of a lapsed one marks it first, in the creating transaction.
+- **Guarded by the Control Store.** The end is written once by the creating
+  operation, lies after the creation time and at most 366 days ahead, and
+  never changes; the reason `expired` is admitted only once the end has
+  passed (trigger `role_bindings_expiry_guard`, `EXU06`).
+- **A plan that outlives its end** (applied after it) is stale: the binding
+  check `expiresAt` fails and apply answers `PLAN_STALE`.
+- **Incident preset** (`purpose: incident`, server-enforced): one target, the
+  role `viewer`, `operator` or `developer` (the only built-in roles below
+  `admin`; `developer` is the one that reads rows), an end within 24 hours and
+  a non-empty `reason` (at most 500 characters, untrusted, stored in the plan
+  and its audit). Anything else is `VALIDATION_FAILED`. A narrower "read rows
+  only" role does not exist yet ([OD-95](../00-product/open-decisions.md#od-95-time-bound-access-defaults)).
+- **Without an end** a binding that reaches production stays possible (owner
+  decision of the maturation order) and is flagged in the access review
+  ([§3.3](#33-access-review)).
+
 ## 4. OAuth scopes
 
 **[DECIDED]** Scopes are what a **client** may do on the identity's behalf. They

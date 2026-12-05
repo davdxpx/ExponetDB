@@ -12,7 +12,7 @@ import type { Queryable } from '@exponetdb/control-store'
 import { type IdentityId, isId } from '@exponetdb/kernel'
 import { readPolicySettings } from '@exponetdb/operations'
 import type { RuleRegistry } from '@exponetdb/policy'
-import { bindingScope, type Grant, loadGrants } from '../authorization/scope.ts'
+import { bindingScope, type Grant, liveBinding, loadGrants } from '../authorization/scope.ts'
 import { AuthError } from '../errors.ts'
 import { readIdentity } from '../identities.ts'
 import { type SessionContext, sessionView } from '../sessions.ts'
@@ -44,11 +44,19 @@ export async function listRoleBindings(
 ): Promise<RoleBindingView[]> {
   const { rows } = await q.query(
     'auth.bindings.list',
-    `SELECT binding_id, identity_id, role_id, scope_kind, scope_id, state, created_by_operation_id,
+    // A binding past its end reads as revoked (reason `expired`, ended at its end)
+    // from that instant on, before the worker's sweep marks it (authorization.md §3.2).
+    `SELECT binding_id, identity_id, role_id, scope_kind, scope_id, created_by_operation_id,
+            CASE WHEN ${liveBinding('b')} THEN 'active' ELSE 'revoked' END AS state,
+            CASE WHEN b.state = 'revoked' THEN b.revoke_reason
+                 WHEN b.expires_at <= clock_timestamp() THEN 'expired' END AS end_reason,
             to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
-            to_char(revoked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS revoked_at
-       FROM auth.role_bindings
-      WHERE ($1::text IS NULL OR identity_id = $1) AND ($2 OR state = 'active')
+            to_char(CASE WHEN b.revoke_reason = 'expired' OR (b.state = 'active' AND b.expires_at <= clock_timestamp())
+                         THEN b.expires_at ELSE b.revoked_at END
+                    AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS revoked_at,
+            to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS expires_at
+       FROM auth.role_bindings b
+      WHERE ($1::text IS NULL OR identity_id = $1) AND ($2 OR ${liveBinding('b')})
       ORDER BY created_at, binding_id`,
     [filter.identityId ?? null, filter.includeRevoked === true],
   )
@@ -59,13 +67,18 @@ export async function listRoleBindings(
     const scope = bindingScope(row.text('scope_kind'), row.textOrNull('scope_id'))
     const state = row.text('state')
     const operation = row.textOrNull('created_by_operation_id')
+    const endReason = row.textOrNull('end_reason')
     if (
       !isId('rlb', id) ||
       !isId('idn', identityId) ||
       !isBuiltInRoleId(roleId) ||
       scope === undefined ||
       (state !== 'active' && state !== 'revoked') ||
-      (operation !== null && !isId('op', operation))
+      (operation !== null && !isId('op', operation)) ||
+      (endReason !== null &&
+        endReason !== 'operation' &&
+        endReason !== 'identity_erased' &&
+        endReason !== 'expired')
     ) {
       throw new AuthError('INTERNAL')
     }
@@ -78,6 +91,8 @@ export async function listRoleBindings(
       createdAt: row.text('created_at'),
       createdByOperationId: operation,
       revokedAt: row.textOrNull('revoked_at'),
+      expiresAt: row.textOrNull('expires_at'),
+      endReason: state === 'active' ? null : endReason,
     }
   })
 }

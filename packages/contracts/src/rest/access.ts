@@ -185,7 +185,18 @@ export const RoleBindingViewSchema = z
     state: z.enum(['active', 'revoked']),
     createdAt: TimestampSchema,
     createdByOperationId: OperationIdSchema.nullable(),
-    revokedAt: TimestampSchema.nullable(),
+    revokedAt: TimestampSchema.nullable().meta({
+      description:
+        'When the binding stopped granting: the revocation time, or for an expired binding its end (`expiresAt`).',
+    }),
+    expiresAt: TimestampSchema.nullable().optional().meta({
+      description:
+        'The end of a time-bound binding (database clock; maturation F-2, additive). Null: no end. A binding past its end grants nothing and reads as `revoked` with `endReason` `expired`, also before the worker marks it.',
+    }),
+    endReason: z.enum(['operation', 'identity_erased', 'expired']).nullable().optional().meta({
+      description:
+        'Why a revoked binding ended (additive): removed by an operation, its identity erased, or its end passed. Null while active.',
+    }),
   })
   .meta({ id: 'RoleBinding' })
 
@@ -413,10 +424,39 @@ export const DisableIdentityRequestSchema = z.strictObject({
   reason: untrustedText(1000, 'Why; recorded in the audit, permanent.').optional(),
 })
 
+/** Bounds of a time-bound role binding (authorization.md §3.2; maturation F-2). */
+export const ROLE_BINDING_EXPIRY = {
+  /** The shortest end ahead of planning, so the plan (15 minutes) can still be applied. */
+  minMinutes: 15,
+  /** The longest end of any binding (the Control Store refuses more than 366 days). */
+  maxMinutes: 365 * 24 * 60,
+  /** The incident preset: one target, a reason, at most this long. */
+  incidentMaxMinutes: 24 * 60,
+  /** Roles the incident preset may grant: reads, on-call operation, data reads (developer). */
+  incidentRoles: ['viewer', 'operator', 'developer'] as const,
+} as const
+
 export const RoleBindingPlanRequestSchema = z.strictObject({
   identityId: IdentityIdSchema,
   roleId: RoleIdSchema,
   scope: BindingScopeSchema,
+  validForMinutes: z
+    .int()
+    .min(ROLE_BINDING_EXPIRY.minMinutes)
+    .max(ROLE_BINDING_EXPIRY.maxMinutes)
+    .optional()
+    .meta({
+      description:
+        'Time-bound binding (additive): the binding ends this many minutes after planning, on the database clock; the plan names the exact end (`expiresAt` in its content). Absent: no end. Never for the owner role.',
+    }),
+  purpose: z.enum(['incident']).optional().meta({
+    description:
+      'The incident preset (additive): one target, role viewer, operator or developer, `validForMinutes` at most 1440 and a `reason`; the server refuses anything else with VALIDATION_FAILED.',
+  }),
+  reason: untrustedText(
+    500,
+    'Why the access is needed (required with `purpose` incident): stored in the plan and its audit, never interpreted.',
+  ).optional(),
 })
 
 export const PolicySettingsPlanRequestSchema = z.strictObject({
