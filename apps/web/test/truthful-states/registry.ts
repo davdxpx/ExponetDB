@@ -89,6 +89,13 @@ export const COVERAGE: Record<string, Coverage> = {
     tests: ['admin/access-pages.test.tsx', 'admin/people-filters.test.tsx'],
   },
   'src/features/access/roles-page.tsx': { tests: ['admin/access-pages.test.tsx'] },
+  'src/features/access/access-review-page.tsx': {
+    tests: ['access/access-lifecycle.test.tsx'],
+    exempt: {
+      partial:
+        'GET /access-review answers one page (nextCursor is always null): the read is whole or failed',
+    },
+  },
   'src/features/account/factors-section.tsx': { tests: ACCOUNT },
   'src/features/account/grants-section.tsx': { tests: ACCOUNT },
   'src/features/account/pages.tsx': { tests: ACCOUNT },

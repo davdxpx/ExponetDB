@@ -1,0 +1,104 @@
+/**
+ * Messages of the access lifecycle (maturation workstream ACC): time-bound
+ * role bindings and incident access, the access review, who got what in the
+ * audit, the approval rules on the policies page and what an API key's last
+ * use says.
+ */
+export const accessLifecycleMessages = {
+  // ----- time-bound bindings and incident access (binding form) -----
+  'access.terms.ends': 'Access ends',
+  'access.terms.ends.hint':
+    'The end is set on the server clock when the plan is created and named in the plan. Access stops at that moment.',
+  'access.terms.ends.never': 'No end (stays until removed)',
+  'access.terms.ends.hours': 'After {hours} hours',
+  'access.terms.ends.hour': 'After 1 hour',
+  'access.terms.ends.days': 'After {days} days',
+  'access.terms.ends.ownerNever': 'The owner role never ends.',
+  'access.terms.incident': 'Incident access',
+  'access.terms.incident.hint':
+    'One target, viewer, operator or developer, at most 24 hours, with a reason. Developer is the role that reads rows.',
+  'access.terms.incident.reason': 'Reason (required)',
+  'access.terms.incident.reason.missing': 'Incident access needs a reason.',
+  'access.terms.incident.target': 'Incident access applies to one target: choose Target above.',
+  'access.terms.incident.role': 'Incident access grants viewer, operator or developer.',
+  'access.terms.noEnd.production':
+    'Without an end this access stays until someone removes it. It is flagged in the access review.',
+  'access.binding.untilLabel': 'Ends',
+
+  // ----- the access review -----
+  'access.review.title': 'Access review',
+  'access.review.description':
+    'Every role binding that reaches production right now: who holds it, where, who granted it, since and until when.',
+  'access.review.what': 'Access review list',
+  'access.review.list': 'Bindings that reach production',
+  'access.review.all': 'Show every live binding',
+  'access.review.production': 'Show production only',
+  'access.review.empty.title': 'No binding reaches production',
+  'access.review.empty.body':
+    'No live role binding covers a production scope. Owners always do; if none is listed, the read was cut.',
+  'access.review.column.who': 'Who',
+  'access.review.column.role': 'Role',
+  'access.review.column.scope': 'Where',
+  'access.review.column.grantedBy': 'Granted by',
+  'access.review.column.since': 'Since',
+  'access.review.column.until': 'Until',
+  'access.review.column.lastUsed': 'Last used',
+  'access.review.column.covers': 'Production targets now',
+  'access.review.until.never': 'No end',
+  'access.review.grantedBy.bootstrap': 'First-owner setup',
+  'access.review.lastUsed.notRecorded': 'Not recorded',
+  'access.review.covers.none': 'None registered yet',
+  'access.review.covers.count': '{count} targets',
+  'access.review.flag.no_end': 'No end',
+  'access.review.flag.global_scope': 'Everything',
+  'access.review.flag.owner_role': 'Owner',
+  'access.review.flag.service_account': 'Service account',
+  'access.review.observed': 'Read at {time}.',
+  'access.review.scope.global': 'Everything',
+  'access.review.lastUsed.hint':
+    'Use of a single binding is not recorded, so no time is shown instead of an invented one.',
+
+  // ----- who got what in the audit -----
+  'audit.details.access': 'Access change',
+  'audit.details.access.executor': 'Executed by {executor} for the actor.',
+  'audit.details.access.subject': 'Identity',
+  'audit.details.access.role': 'Role {role} at {scope}',
+  'audit.details.access.ends': 'Ends {time}',
+  'audit.details.access.noEnd': 'No end',
+  'audit.details.access.incident': 'Incident access',
+  'audit.details.access.key': 'API key',
+  'audit.details.access.account': 'Service account',
+  'audit.details.access.label': 'Label',
+  'audit.details.access.scopes': 'Scopes',
+  'audit.details.access.tiers': 'Tiers: {tiers}',
+  'audit.details.access.rule': 'Rule {rule}, revision {revision}',
+
+  // ----- approval rules on the policies page -----
+  'policies.approvals.title': 'Approvals',
+  'policies.approvals.description':
+    'Who may approve a plan, whether a person may approve their own, and which changes need an approval. These are the rules in effect now.',
+  'policies.approvals.approvers': 'Who may approve',
+  'policies.approvals.approvers.body':
+    'People holding {permission}: the roles {roles}. Agents and service accounts never approve.',
+  'policies.approvals.self': 'Approving your own plan',
+  'policies.approvals.self.allowed':
+    'Allowed, with an explicit acknowledgement. A critical plan waits {minutes} minutes after the approval and needs a fresh confirmation at apply.',
+  'policies.approvals.self.denied': 'Not allowed: another person must approve.',
+  'policies.approvals.source.default': 'Default',
+  'policies.approvals.source.setting': 'Set (revision {revision})',
+  'policies.approvals.required': 'Changes that need an approval',
+  'policies.approvals.required.none': 'No rule asks for an approval at the installation.',
+  'policies.approvals.required.count': '{count} approval(s)',
+  'policies.approvals.required.overrides': '{count} targets have their own setting.',
+  'policies.approvals.change': 'Who may change these rules',
+  'policies.approvals.change.owner':
+    'You are an owner: you may tighten and loosen them through a policy plan.',
+  'policies.approvals.change.other':
+    'Holders of {permission} may tighten them through a policy plan. Loosening (for example allowing self-approval) needs an owner.',
+  'policies.approvals.self.allow': 'Plan allowing self-approval',
+  'policies.approvals.self.forbid': 'Plan requiring another person',
+  'policies.approvals.self.loosenOwnerOnly': 'Only an owner can allow self-approval.',
+
+  // ----- API key last use -----
+  'access.keys.lastUse.client': 'Which client used it is not recorded.',
+} as const satisfies Readonly<Record<string, string>>
