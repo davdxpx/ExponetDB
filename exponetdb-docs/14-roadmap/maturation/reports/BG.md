@@ -4,7 +4,7 @@
 |---|---|
 | Workstream | BG (BG-A in [`../status.md`](../status.md)): backend of phases 1 to 3 of [`../discovery/break-glass.md`](../discovery/break-glass.md) §11 |
 | Branch | `feat/maturation-break-glass` (not merged; the orchestrating session integrates) |
-| Decisions applied | D-1 to D-6 of [`../decisions.md`](../decisions.md); new provisional D-13, D-14, D-15 (owner check: yes; renumber at integration if a parallel session took the numbers) |
+| Decisions applied | D-1 to D-6 of [`../decisions.md`](../decisions.md); new provisional D-17, D-18, D-19 (owner check: yes; renumbered from D-13 to D-15 when main took those) |
 | Accepts | nothing; every gate stays the owner's |
 | Labels | IMPLEMENTED, TESTED LOCALLY, NOT DONE, as in [`../README.md`](../README.md) |
 
@@ -54,12 +54,12 @@ Report §9 coverage: state machine and DB guards (revocation record, never twice
 
 ## 3. Not done (NOT DONE)
 
-- **Connection plans under a grant** (D-15, within proposed OD-76): the terminate statement excludes replication and backup sessions in SQL, so overriding `connections.replication-protect` can never take effect; owner question. The availability read still lists that rule as overridable for any tier.
+- **Connection plans under a grant** (D-19, within proposed OD-76): the terminate statement excludes replication and backup sessions in SQL, so overriding `connections.replication-protect` can never take effect; owner question. The availability read still lists that rule as overridable for any tier.
 - **Active-grant summary on REST and MCP target reads** and the agent hint on denied plans: the function exists (`BreakGlassUseCases.targetSummary`, contract `BreakGlassTargetSummarySchema`) but is not wired into target views (`application/src/views.ts` and the MCP tools belong to AGT). The plan's `policyRules[].overridableByBreakGlass` plus the availability read cover the UI.
 - **Daily re-notification of overdue reviews**: one `review_overdue` event per grant.
 - **Co-sign/veto window** (D-3, OD-75), out-of-band declaration (§8.10).
 - **E-mail as an outbox channel** stays the old per-person path behind OD-21; `notify.channels.kind = 'email'` exists in the schema only.
-- **Private-address check of webhook hosts** at delivery (D-14 residual).
+- **Private-address check of webhook hosts** at delivery (D-18 residual).
 - **A step-up bound to the activation content** (the receipt binds person, client and grant; 120 s, once).
 - **A formal finding for abandoned deliveries** (an in-product notification and an audit event are written instead).
 - **A deferred constraint requiring an activation for every new grant**: not added, so the existing tests that insert grants directly keep working; the application always writes one.

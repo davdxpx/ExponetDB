@@ -942,6 +942,7 @@ export const registryCommands: readonly CommandSpec[] = [
           ['System id', c.systemIdentifier],
           ['Confirmed', c.confirmedAt],
           ['Tier', c.derivedTier],
+          ['Memory limit', c.memoryLimit ?? null],
           ['Health', health(c.health, now)],
         ],
       },
@@ -1325,6 +1326,30 @@ export const registryCommands: readonly CommandSpec[] = [
     operation: 'planClusterDeclaredTier',
     params: (i) => ({ clusterId: arg(i, 'cluster') }),
     body: (i) => ({ declaredTier: tierOf(flag(i, 'tier') ?? '') }),
+    file: false,
+  }),
+  planCommand({
+    path: ['cluster', 'declare-memory-limit'],
+    summary:
+      'Plan declaring whether a cluster’s PostgreSQL runs under a memory limit (OD-68): without cgroup or overcommit, agents read no rows of its targets and people are warned.',
+    description:
+      'cgroup: the PostgreSQL service runs under a memory limit (a container or systemd limit); overcommit: the host runs vm.overcommit_memory=2; none: neither. Declare only what is true of the host. The same rules as the REST API: registry.manage:prod whichever value; applying it (--apply or plan apply) needs a fresh re-authentication.',
+    group: 'registry',
+    args: [{ name: 'cluster', description: 'A cluster id.', required: true }],
+    flags: [
+      {
+        name: 'limit',
+        type: 'enum',
+        values: ['cgroup', 'overcommit', 'none'],
+        description: 'The declared memory limit.',
+        required: true,
+      },
+    ],
+    action: 'registry.cluster.declare_memory_limit.plan',
+    scopes: MANAGE,
+    operation: 'planClusterMemoryLimit',
+    params: (i) => ({ clusterId: arg(i, 'cluster') }),
+    body: (i) => ({ memoryLimit: String(i.flags['limit']) }),
     file: false,
   }),
   planCommand({
