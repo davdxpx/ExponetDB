@@ -117,6 +117,8 @@ export interface EnrollmentToken {
   readonly tokenId: string
   readonly serverId: string
   readonly createdAt: string
+  /** The operation that applied the plan, when the read names one (its state says whether a token exists). */
+  readonly operationId: string | null
 }
 
 function record(value: unknown): Readonly<Record<string, unknown>> | undefined {
@@ -138,10 +140,53 @@ export function enrollmentTokensOf(plans: readonly PlanRead[]): EnrollmentToken[
     const tokenId = content?.['tokenId']
     const serverId = content?.['serverId']
     if (isTokenId(tokenId) && isServerId(serverId)) {
-      tokens.push({ planId: plan.id, tokenId, serverId, createdAt: plan.createdAt })
+      const operationId = typeof plan.operationId === 'string' ? plan.operationId : null
+      tokens.push({ planId: plan.id, tokenId, serverId, createdAt: plan.createdAt, operationId })
     }
   }
   return tokens
+}
+
+/** How long the person who applied `node.enroll` may reveal its token (control-plane.md §4). */
+export const REVEAL_WINDOW_MS = 30 * 60_000
+
+/**
+ * What the server page may offer for one applied enrollment plan, from its operation (maturation
+ * DBX, UXT-2 F2): a token exists only once `node.enroll` succeeded, and is revealable only within
+ * 30 minutes of that. Every other state says why there is nothing to reveal.
+ */
+export type TokenOffer =
+  | { readonly kind: 'reading' }
+  | { readonly kind: 'unreadable' }
+  | { readonly kind: 'running' }
+  | { readonly kind: 'failed'; readonly code: string | null; readonly reason: string | undefined }
+  | { readonly kind: 'revealable'; readonly until: string }
+  | { readonly kind: 'window_over' }
+
+export function tokenOffer(
+  operation:
+    | {
+        readonly state: string
+        readonly updatedAt: string
+        readonly errorCode: string | null
+        readonly errorReason?: string | undefined
+      }
+    | undefined,
+  readFailed: boolean,
+  nowMs: number,
+): TokenOffer {
+  if (operation === undefined) return readFailed ? { kind: 'unreadable' } : { kind: 'reading' }
+  if (operation.state === 'succeeded') {
+    const until = Date.parse(operation.updatedAt) + REVEAL_WINDOW_MS
+    if (!Number.isFinite(until)) return { kind: 'unreadable' }
+    return until > nowMs
+      ? { kind: 'revealable', until: new Date(until).toISOString() }
+      : { kind: 'window_over' }
+  }
+  if (['failed', 'canceled', 'verification_failed', 'needs_attention'].includes(operation.state)) {
+    return { kind: 'failed', code: operation.errorCode, reason: operation.errorReason }
+  }
+  return { kind: 'running' }
 }
 
 /** The host commands of node-runbook.md §3, with the token in a file of mode 0600 (never on a command line). */

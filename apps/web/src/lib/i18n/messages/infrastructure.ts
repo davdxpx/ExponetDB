@@ -200,6 +200,20 @@ export const infrastructureMessages = {
   'infra.enroll.tokens.server': 'Server',
   'infra.enroll.tokens.planned': 'Planned',
   'infra.enroll.tokens.revealed': 'Revealed. It is not shown again.',
+  'infra.enroll.tokens.until': 'Revealable until',
+  'infra.enroll.tokens.failed': 'The enrollment failed ({code}).',
+  'infra.enroll.tokens.noCode': 'no error code',
+  'infra.enroll.tokens.noToken': 'No token was created, so there is nothing to reveal.',
+  'infra.enroll.tokens.openOperation': 'Open the operation',
+  'infra.enroll.tokens.running':
+    'The enrollment is still running; its token can be revealed once it succeeds.',
+  'infra.enroll.tokens.windowOver':
+    'The 30 minutes to reveal this token have passed. Plan the enrollment again for a new token.',
+  'infra.enroll.tokens.unreadable':
+    'The state of this enrollment could not be read, so no reveal is offered.',
+  'infra.enroll.tokens.reading': 'Reading the state of this enrollment.',
+  'infra.enroll.tokens.gone':
+    'The server no longer reveals this token: it was revealed already, its 30 minutes passed, or another person applied the plan. Plan the enrollment again for a new token.',
   'infra.enroll.tokens.window':
     'A token can be revealed once, within 30 minutes after its plan was applied. After that, plan the enrollment again.',
   'infra.enroll.token.region': 'Enrollment token',

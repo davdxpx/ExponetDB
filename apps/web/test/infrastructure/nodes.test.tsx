@@ -8,6 +8,8 @@ import { secretExposure } from '../security/secret-scan.ts'
 import {
   BIDI,
   cacheText,
+  ENROLL_OP,
+  enrollOperation,
   enrollPlan,
   job,
   mountApp,
@@ -280,7 +282,7 @@ describe('the enrollment token', () => {
       return found
     })
     expect(within(item).getByRole('link', { name: SERVER })).toBeInTheDocument()
-    await user.click(within(item).getByRole('button', { name: 'Reveal token' }))
+    await user.click(await within(item).findByRole('button', { name: 'Reveal token' }))
     await confirmWithCode(user)
 
     const shown = await screen.findByRole('region', { name: 'Enrollment token' })
@@ -315,9 +317,11 @@ describe('the enrollment token', () => {
       return found
     })
     expect(screen.queryByText(TOKEN)).toBeNull()
-    await user.click(within(again).getByRole('button', { name: 'Reveal token' }))
+    await user.click(await within(again).findByRole('button', { name: 'Reveal token' }))
     await waitFor(() =>
-      expect(document.getElementById('node-enrollments')?.textContent).toContain('NOT_FOUND'),
+      expect(document.getElementById('node-enrollments')?.textContent).toContain(
+        'The server no longer reveals this token',
+      ),
     )
     expect(screen.queryByText(TOKEN)).toBeNull()
   })
@@ -332,7 +336,7 @@ describe('the enrollment token', () => {
       if (!(found instanceof HTMLElement)) throw new Error('no token item')
       return found
     })
-    await user.click(within(item).getByRole('button', { name: 'Reveal token' }))
+    await user.click(await within(item).findByRole('button', { name: 'Reveal token' }))
     expect(await screen.findByText(TOKEN)).toBeInTheDocument()
     await (router as unknown as { navigate: (o: { href: string }) => Promise<void> }).navigate({
       href: '/infrastructure/nodes',
@@ -344,6 +348,56 @@ describe('the enrollment token', () => {
     })
     await screen.findByRole('heading', { level: 1, name: 'acme-db-01' })
     expect(screen.queryByText(TOKEN)).toBeNull()
+  })
+
+  it('offers no reveal for a failed enrollment, names why and links the operation (UXT-2 F2)', async () => {
+    const world = new World()
+    world.enrollPlans = [enrollPlan()]
+    world.operations.set(
+      ENROLL_OP,
+      enrollOperation({
+        state: 'failed',
+        applyOutcome: 'not_applied',
+        verificationOutcome: 'not_applicable',
+        errorCode: 'PRECONDITION_FAILED',
+        errorReason: 'node_pki_not_initialized',
+      }),
+    )
+    mountApp(`/infrastructure/servers/${SERVER}`, world)
+    const offer = await waitFor(() => {
+      const found = document.querySelector('[data-token-offer="failed"]')
+      if (!(found instanceof HTMLElement)) throw new Error('no offer yet')
+      return found
+    })
+    expect(offer).toHaveTextContent('PRECONDITION_FAILED')
+    expect(offer).toHaveTextContent(/agent PKI of this installation is not initialized/)
+    expect(offer).toHaveTextContent('No token was created')
+    expect(within(offer).getByRole('link', { name: 'Open the operation' })).toHaveAttribute(
+      'href',
+      `/changes/operations/${ENROLL_OP}`,
+    )
+    expect(screen.queryByRole('button', { name: 'Reveal token' })).toBeNull()
+  })
+
+  it('offers no reveal while the enrollment runs, nor after its 30 minutes', async () => {
+    const world = new World()
+    world.enrollPlans = [enrollPlan()]
+    world.operations.set(ENROLL_OP, enrollOperation({ state: 'running' }))
+    const first = mountApp(`/infrastructure/servers/${SERVER}`, world)
+    await waitFor(() =>
+      expect(document.querySelector('[data-token-offer="running"]')).not.toBeNull(),
+    )
+    expect(screen.queryByRole('button', { name: 'Reveal token' })).toBeNull()
+    first.unmount()
+    world.operations.set(
+      ENROLL_OP,
+      enrollOperation({ updatedAt: new Date(Date.now() - 31 * 60_000).toISOString() }),
+    )
+    mountApp(`/infrastructure/servers/${SERVER}`, world)
+    await waitFor(() =>
+      expect(document.querySelector('[data-token-offer="window_over"]')).not.toBeNull(),
+    )
+    expect(screen.queryByRole('button', { name: 'Reveal token' })).toBeNull()
   })
 
   it('shows a failed read of the enrollment plans as failed, not as "no tokens"', async () => {
