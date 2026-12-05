@@ -105,9 +105,13 @@ describe('MigrationUseCases', () => {
     const cases = all.filter((m) => !m.name.startsWith('#') && m.name !== 'constructor')
     expect(cases.length).toBeGreaterThanOrEqual(7)
     for (const { name, body: method } of cases) {
-      expect(/this\.#(?:target|project)\(|this\.#h\.plan\(/.test(method), name).toBe(true)
+      expect(/this\.#(?:target|project|projectRead)\(|this\.#h\.plan\(/.test(method), name).toBe(
+        true,
+      )
     }
-    for (const gate of ['#target', '#project']) {
+    // `#projectRead` (maturation F-07) admits, may pass on a target of the project, and otherwise
+    // ends in the project's own authorization (its refusal).
+    for (const gate of ['#target', '#project', '#projectRead']) {
       const method = all.find((m) => m.name === gate)?.body ?? ''
       expect(method, gate).toContain('this.#h.admit(')
       expect(method, gate).toContain('this.#h.authorize(')
