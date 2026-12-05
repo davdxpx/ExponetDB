@@ -388,13 +388,12 @@ operation. Today it is latent: no planner exists, and the agent answers `capabil
 ## 5. Known residuals (cross-referenced, not re-raised)
 
 - **D-D1-1** (re-authentication for `critical` plans on nonprod) and **D-D1-2** (service accounts
-  reach low-class actions on prod with no approval: `connections.cancel`, `backup.verify`,
+  reach low-class prod actions with no approval: `connections.cancel`, `backup.verify`,
   `backup.catalog.refresh`, `node.inspect`) wait for the owner.
-- **D-D1-3** (lookup before authorization): plan and operation ids at apply, withdraw, approve and
-  reject answer 404 for unknown and 403 for foreign. This is a documented existence oracle
-  (`error-model.md:365`); `plan.get` already conceals.
-- **D-D1-4** (the CLI counts as a person for `data.read`): an AI agent that shells out to the CLI
-  with the user's token is not an "agent" under OD-13. The exposure exists only through consent.
+- **D-D1-3** (lookup before authorization): apply, withdraw, approve and reject answer 404 for an
+  unknown id and 403 for a foreign one, a documented existence oracle (`error-model.md:365`).
+- **D-D1-4**: the CLI counts as a person for `data.read`, so an agent that shells out to the CLI
+  is not an "agent" under OD-13. The exposure exists only through consent.
 - **T24** (consent phishing under `open` registration): accepted. SEC-05 adds the redirect angle.
 - **W9-04 F-1**: the regression test for plan views without backup location fields is pending.
   R-VIEW-1 (`registry.endpoint.add` plans readable with `nodes.read`) predates Wave 9.
@@ -423,20 +422,15 @@ operation. Today it is latent: no planner exists, and the agent answers `capabil
 [OBSERVED] Logs pass two filters: a field allowlist, with only declared, typed fields written, and
 then the `redact.ts` denylist. The denylist covers private keys, URL credentials, `Authorization`
 and `Cookie`, bearer tokens, JWTs, every `ex??_` token prefix, TOTP URIs and secrets, recovery
-codes, cloud keys, `key=value` secrets, SQL `PASSWORD '...'`, and IP addresses.
+codes, cloud keys, `key=value` secrets, SQL `PASSWORD '...'`, and IP addresses. Problem responses
+use typed details; anything unmapped becomes `INTERNAL` with only a `requestId`
+(`apps/server/src/interfaces/http/request.ts:272-291`). Log lines use `describeError`.
 
-Problem responses go through `buildProblem` with typed details. Anything unmapped becomes
-`INTERNAL` with only a `requestId` (`apps/server/src/interfaces/http/request.ts:272-291`). Log lines
-use `describeError`.
-
-Role passwords are set as SCRAM verifiers. The verifier operation (`postgres.roles.verifier.set`)
-stores them write-only. MCP marks database-originated text as untrusted. No path was found that
-sends a credential, token or verifier to the audit, MCP output or REST bodies.
-
-The one secret exposure found is **content**, not plumbing: SEC-01 returns a secret stored in a
-target's settings as query data. Redaction cannot see it, because masking is by column name.
-
-[OBSERVED] Required scan: `bun run secrets` found no secrets in 3446 tracked files (§8).
+Role passwords are set as SCRAM verifiers, stored write-only by `postgres.roles.verifier.set`. MCP
+marks database-originated text as untrusted. No path was found that sends a credential, token or
+verifier to the audit, MCP output or REST bodies. The one exposure found is **content**, not
+plumbing: SEC-01 returns a secret stored in a target's settings as query data, which masking by
+column name cannot see. `bun run secrets` is clean (§8).
 
 ## 8. Required commands (task 6)
 
