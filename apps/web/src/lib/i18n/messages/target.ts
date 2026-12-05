@@ -1,5 +1,7 @@
 /** Messages of the target layout (`src/features/target/`). */
 export const targetMessages = {
+  'target.notFound.hint':
+    'If you expected a database at this address, you may not have access to its environment. Ask an owner or administrator of this installation to check your role.',
   'target.read.what': 'Target',
   'target.health.what': 'Target health',
   'target.feature.default': 'This page',
