@@ -140,6 +140,14 @@ are computed byte for byte as before. The receipt is redeemed by
 `POST /authorization-windows` for exactly that digest; the window then
 stands for the proof of each listed plan's apply
 ([authorization.md §6.2](../../08-auth-and-security/authorization.md#62-authorization-windows-maturation-d-8-2026-12-05)).
-The browser page shows the bound action and the binding digest, not the
-plan list; the CLI shows the combined impact before it asks.
+**[DECIDED]** (maturation review REV-APR P1-1, P2-1) The browser page shows
+what the confirmation is for, from the server's own records and never from
+text the CLI sent: the bound action in words, the binding digest, and the
+combined impact of the plans (count, tiers, classes, targets, destructive
+changes, the set digest and each plan in one sentence with its facts). A
+window step-up's set is kept beside the step-up (`stepup.step_up_plans`,
+written in its creating transaction, never changed); a `plan.apply`
+step-up shows its one plan the same way. A confirmation that authorizes
+plans the page cannot show is not offered; window creation checks that
+the stored set is the request's.
 

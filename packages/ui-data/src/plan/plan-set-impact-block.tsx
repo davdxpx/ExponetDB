@@ -2,6 +2,7 @@ import { AlertTriangle } from '@exponetdb/icons'
 import { type HeadingLevel, UntrustedName } from '@exponetdb/ui-patterns'
 import type { ReactNode } from 'react'
 
+import { PlanChangeSummary } from './plan-change-summary.tsx'
 import { FullCode } from './shared.tsx'
 
 /**
@@ -28,6 +29,16 @@ export interface PlanSetImpactItemView {
   readonly lockSeverity: string | null
   /** `true`, `false` or `null` (not stated); anything else is not stated. */
   readonly destructive?: unknown
+  /** The plan in one sentence with its facts, where the server gives it (REV-APR P1-1). */
+  readonly summary?: {
+    readonly sentence: string
+    readonly facts: readonly {
+      readonly name: string
+      readonly label: string
+      readonly value: string
+      readonly data: boolean
+    }[]
+  }
 }
 
 export interface PlanSetImpactView {
@@ -62,6 +73,7 @@ const REASONS: Readonly<Record<string, string>> = {
   tiers_differ: 'The plans are on different tiers.',
   not_awaiting_approval: 'An operation no longer waits for approval.',
   too_many: 'A batch holds at most 25 operations.',
+  policy_change: 'A policy change is never covered by an authorization window.',
 }
 
 const VIA: Readonly<Record<string, string>> = {
@@ -133,6 +145,10 @@ export function PlanSetImpactBlock({
         </div>
       )}
       <dl className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)]">
+        <dt className="text-foreground-lighter">Set digest</dt>
+        <dd className="m-0">
+          <FullCode text={impact.digest} />
+        </dd>
         <dt className="text-foreground-lighter">Plans</dt>
         <dd className="m-0">{impact.count}</dd>
         <dt className="text-foreground-lighter">Tiers</dt>
@@ -213,6 +229,28 @@ export function PlanSetImpactBlock({
           </ul>
         </dd>
       </dl>
+      {impact.items.some((item) => item.summary !== undefined) ? (
+        <ol className="m-0 flex list-none flex-col gap-2 p-0" aria-label="the plans in words">
+          {impact.items.map((item) => (
+            <li key={item.planId} data-plan={item.planId} className="flex min-w-0 flex-col gap-1">
+              {item.summary === undefined ? (
+                <UntrustedName name={item.kind} mono label="kind" />
+              ) : (
+                <PlanChangeSummary
+                  sentence={item.summary.sentence}
+                  facts={item.summary.facts.map((f) => ({ ...f, untrusted: f.data }))}
+                  title={`Plan ${item.planId}`}
+                  headingLevel={headingLevel === 6 ? 6 : ((headingLevel + 1) as 4)}
+                />
+              )}
+              <p className="m-0 text-xs text-foreground-light">
+                Class <UntrustedName name={item.class} mono label="class" />, tier{' '}
+                {item.tier ?? 'not known (treated as production)'}
+              </p>
+            </li>
+          ))}
+        </ol>
+      ) : null}
       <details>
         <summary className="cursor-pointer">The {impact.count} plan hashes</summary>
         <ul className="m-0 flex list-none flex-col gap-1 p-0 pt-2" aria-label="plan hashes">

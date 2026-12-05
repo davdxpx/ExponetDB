@@ -27,6 +27,10 @@ describe('step-up binding digests', () => {
       tokenId: null,
     }
     expect(stepUpBindingDigest(apply)).toBe(v1(apply))
+    // Literal vectors (REV-APR P3-5): stable whatever the formula's implementation.
+    expect(stepUpBindingDigest(apply)).toBe(
+      'sha256:146e10309c874cb69b522f50b3043bacd09e7a1222429c5af14531098ec43c3c',
+    )
     const reveal: StepUpBinding = {
       ...BASE,
       action: 'node.enrollment_token.reveal',
@@ -35,6 +39,9 @@ describe('step-up binding digests', () => {
       tokenId: 'ent_01M46VP9A1J9EGS4ZYVCFC16NQ',
     }
     expect(stepUpBindingDigest(reveal)).toBe(v1(reveal))
+    expect(stepUpBindingDigest(reveal)).toBe(
+      'sha256:2b4bf85c2021327c2998d126ffd6559a478e3e0d4d62ef95c96a99540a3e121a',
+    )
   })
 
   it('binds a window step-up to its plan set with version 2', () => {

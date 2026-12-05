@@ -381,7 +381,12 @@ cluster (for `node.config.update`, of the node's server): the stricter of the
 derived and the declared tier (**[DECIDED]** maturation D-10, rule version 3;
 a declared `nonprod` cluster without a live target is nonprod), as the
 registry reports it at planning, at acceptance and again before the worker
-starts the operation; an unknown tier counts as production. A plan whose cluster became
+starts the operation; an unknown tier counts as production. Operator note
+(review REV-APR P3-7, accepted residual of D-10): the declaration is what
+the registry knows; a cluster declared `nonprod` that physically holds
+unregistered production data, or the data of a decommissioned production
+target, is still nonprod for node rules. Declare `prod` on any cluster
+that may hold production data, whether or not a target is placed. A plan whose cluster became
 production after planning is stale at apply, and a queued operation whose
 tier or approvals changed before it started fails as `PLAN_STALE` without
 a job (the worker's dispatch admission,

@@ -79,7 +79,7 @@ actions in the `own_grant` allowlist); none was skipped or weakened.
 
 ## 5. Limits and open points for the owner
 
-1. The browser step-up page for a window shows the bound action and the binding digest, not the plan list; the CLI shows the combined impact before it asks.
+1. ~~The browser step-up page for a window shows only the bound action~~: fixed for REV-APR P1-1 (§8); the page shows the server's combined impact of the plans, each in words, and the binding digest.
 2. The batch dialog asks for no typed path (a checklist instead); the typed path is a misclick guard only and the server binds every hash and the digest of the shown impact.
 3. A window covers `plan.apply` only: never an approval, never a cooling period, never a critical plan.
 4. D-12 treats unknown tier as production for CLI applies (fail closed); a fresh staging cluster declared `nonprod` is nonprod.
@@ -107,7 +107,7 @@ this workstream's area. `origin/main` (PR #79) is merged into the branch.
 | UXT-3 F-4d, UXT-2 F10: the change only as JSON | `confirmation.summary`: one sentence with `{fact}` placeholders and up to 12 facts, ids resolved to registry and person names, for every plan kind (dedicated wording for role bindings, policy settings, identity changes, migrations; the catalog title, the subject and the content's members otherwise); the Web App shows "In words" above "Technical details: the stored change"; names stay untrusted text | IMPLEMENTED, TESTED LOCALLY |
 | UXT-4 F7, UXT-2: an approver's re-authentication nobody announced | `confirmation.approve` (proof of at most 300 s, self-approval acknowledgement); "Before you start" on the plan page lists the applier's and the approver's requirements while the plan is active | IMPLEMENTED, TESTED LOCALLY |
 | UXT-3 F-13: no step-up for a production role binding and an API key | verified: with the proof aged past 300 s both answer `REAUTH_REQUIRED`, and the apply passes after a fresh proof; the walkthrough had just signed in (`http-approval-ux.int.test.ts`) | TESTED LOCALLY, no defect |
-| UXT-2 F5: miscalibrated classes | recorded, not applied: OD-90 (declaring a nonprod cluster tier), OD-91 (decommissioning a nonprod target), OD-92 (a confirmation for credential submissions), OD-93 (the approver's second typed path), OD-94 ("Plan this again" after a failure); decision D-17 of [`decisions.md`](../decisions.md) | PLANNED (owner) |
+| UXT-2 F5: miscalibrated classes | recorded, not applied: OD-90 (declaring a nonprod cluster tier), OD-91 (decommissioning a nonprod target), OD-92 (a confirmation for credential submissions), OD-93 (the approver's second typed path), OD-94 ("Plan this again" after a failure); decision D-20 of [`decisions.md`](../decisions.md) | PLANNED (owner) |
 
 Measured counts of UXT-4 (actions are clicks, typed confirmations and
 re-authentications as the walkthrough counted them):

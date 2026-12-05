@@ -902,7 +902,8 @@ export async function approveBatch(
     true,
   )
   const first = reasons[0]
-  if (first !== undefined && first !== 'too_many') {
+  // `policy_change` concerns windows only; alikeReasons never names it for a batch.
+  if (first !== undefined && first !== 'too_many' && first !== 'policy_change') {
     const named =
       first === 'critical_plan'
         ? entries.find((e) => e.plan.actionClass === 'critical')?.operation.operationId

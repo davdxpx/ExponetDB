@@ -9602,7 +9602,8 @@
               "not_own_plan",
               "not_active",
               "other_client",
-              "plan_stale"
+              "plan_stale",
+              "policy_change"
             ],
             "type": "string"
           }

@@ -38,10 +38,18 @@ export function planSetDigest(
   return `sha256:${createHash('sha256').update(bytes.value).digest('hex')}`
 }
 
-/** The family a kind belongs to for batching: its first segment (`migration`, `target`, `postgres`, …). */
+/**
+ * The family a kind belongs to for batching: its first segment (`migration`, `target`,
+ * `postgres`, …), except access changes, whose family is the whole kind (REV-APR P3-6): a
+ * batch of role grants never carries a policy change or an identity erasure among them.
+ */
 export function kindFamily(kind: string): string {
+  if (kind.startsWith('access.')) return kind
   return kind.split('.')[0] ?? kind
 }
+
+/** Kinds an authorization window never covers: a policy change asks for its own proof (REV-APR P3-6). */
+export const NOT_WINDOWABLE: ReadonlySet<string> = new Set(['access.policy_settings.update'])
 
 const TARGET_PATH = /^[a-z][a-z0-9-]{0,38}\/[a-z][a-z0-9-]{0,38}\/[a-z][a-z0-9-]{0,38}$/
 const LOCKS = ['none', 'low', 'medium', 'high', 'critical', 'unknown'] as const
@@ -157,10 +165,12 @@ export function planSetImpact(
     else known.count += 1
   }
   const batch = purpose === 'exponetdb/approval-batch/v1'
-  // A window may span kinds, classes and tiers (it records the strongest); it never lists a critical plan.
-  const reasons = alikeReasons(entries, batch).filter(
+  // A window may span kinds, classes and tiers (it records the strongest); it never lists a critical
+  // plan or a policy change.
+  const reasons: PlanSetImpact['alike']['reasons'][number][] = alikeReasons(entries, batch).filter(
     (r) => batch || r === 'critical_plan' || r === 'too_many',
   )
+  if (!batch && entries.some((e) => NOT_WINDOWABLE.has(e.plan.kind))) reasons.push('policy_change')
   return {
     count: items.length,
     digest: planSetDigest(purpose, items),

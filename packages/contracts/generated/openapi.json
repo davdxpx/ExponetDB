@@ -5504,6 +5504,31 @@
             ],
             "description": "A critical plan's self-approval cooling period (database clock) before its actor applies again; null when none applies."
           },
+          "coveredByWindow": {
+            "anyOf": [
+              {
+                "properties": {
+                  "expiresAt": {
+                    "maxLength": 40,
+                    "type": "string"
+                  },
+                  "windowId": {
+                    "maxLength": 64,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "windowId",
+                  "expiresAt"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A live authorization window of the caller that covers this plan's apply now (REV-APR P3-2): the proof is then not asked again; the apply matches it again on the database clock."
+          },
           "humanOnly": {
             "description": "Only a person may apply it (a critical plan or a human-only kind).",
             "type": "boolean"
@@ -5605,49 +5630,7 @@
             "type": "object"
           },
           "summary": {
-            "properties": {
-              "facts": {
-                "items": {
-                  "properties": {
-                    "data": {
-                      "description": "The value is registry or person data (or a value from the plan): render it as untrusted text.",
-                      "type": "boolean"
-                    },
-                    "label": {
-                      "maxLength": 64,
-                      "type": "string"
-                    },
-                    "name": {
-                      "maxLength": 64,
-                      "type": "string"
-                    },
-                    "value": {
-                      "maxLength": 200,
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "name",
-                    "label",
-                    "value",
-                    "data"
-                  ],
-                  "type": "object"
-                },
-                "maxItems": 12,
-                "type": "array"
-              },
-              "sentence": {
-                "description": "The change in one sentence, ExponetDB's own text with `{name}` placeholders for the facts; never contains a name itself.",
-                "maxLength": 300,
-                "type": "string"
-              }
-            },
-            "required": [
-              "sentence",
-              "facts"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/PlanSummary"
           },
           "typed": {
             "description": "What the Web App asks to be typed before applying (a misclick guard by class; the server binds the plan hash, not the text).",
@@ -16721,7 +16704,8 @@
                     "classes_differ",
                     "tiers_differ",
                     "not_awaiting_approval",
-                    "too_many"
+                    "too_many",
+                    "policy_change"
                   ],
                   "type": "string"
                 },
@@ -17634,6 +17618,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "summary": {
+            "$ref": "#/components/schemas/PlanSummary",
+            "description": "The plan in one sentence with its facts (REV-APR P1-1): present where a person confirms the set, such as a step-up page."
+          },
           "targetId": {
             "anyOf": [
               {
@@ -17705,6 +17693,51 @@
           "withdrawn"
         ],
         "type": "string"
+      },
+      "PlanSummary": {
+        "properties": {
+          "facts": {
+            "items": {
+              "properties": {
+                "data": {
+                  "description": "The value is registry or person data (or a value from the plan): render it as untrusted text.",
+                  "type": "boolean"
+                },
+                "label": {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "name": {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "value": {
+                  "maxLength": 200,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "label",
+                "value",
+                "data"
+              ],
+              "type": "object"
+            },
+            "maxItems": 12,
+            "type": "array"
+          },
+          "sentence": {
+            "description": "The change in one sentence, ExponetDB's own text with `{name}` placeholders for the facts; never contains a name itself.",
+            "maxLength": 300,
+            "type": "string"
+          }
+        },
+        "required": [
+          "sentence",
+          "facts"
+        ],
+        "type": "object"
       },
       "PlanView": {
         "properties": {
@@ -23495,6 +23528,16 @@
               {
                 "pattern": "^sha256:[0-9a-f]{64}$",
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plans": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanSetImpact"
               },
               {
                 "type": "null"

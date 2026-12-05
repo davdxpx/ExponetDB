@@ -39,4 +39,19 @@ describe('what applying needs, from the server', () => {
     ).toBe('Applying needs nothing more.')
     expect(requirementsLine(plan())).toBeUndefined()
   })
+
+  it('names a live authorization window instead of asking for a step-up (REV-APR P3-2)', () => {
+    expect(
+      requirementsLine(
+        plan({
+          proof: { required: true, withinSeconds: 300, sources: ['cli_production'] },
+          approvals: 0,
+          coolingSeconds: null,
+          coveredByWindow: { windowId: 'awn_x', expiresAt: '2026-12-05T22:00:00.000000Z' },
+        }),
+      ),
+    ).toBe(
+      'Applying needs: no step-up: authorization window awn_x covers it until 2026-12-05T22:00:00.000000Z.',
+    )
+  })
 })
