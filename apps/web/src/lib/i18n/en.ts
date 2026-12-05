@@ -9,6 +9,7 @@ import { accessMessages } from './messages/access.ts'
 import { accessAdminMessages } from './messages/access-admin.ts'
 import { accountMessages } from './messages/account.ts'
 import { auditMessages } from './messages/audit.ts'
+import { backupPrerequisitesMessages } from './messages/backup-prerequisites.ts'
 import { changesMessages } from './messages/changes.ts'
 import { clusterAdminMessages } from './messages/cluster-admin.ts'
 import { connectSheetMessages } from './messages/connect-sheet.ts'
@@ -149,6 +150,7 @@ export const CATALOG_PARTS = {
   planLint: planLintMessages,
   errorCodes: errorCodeMessages,
   nodeEnrollment: nodeEnrollmentMessages,
+  backupPrerequisites: backupPrerequisitesMessages,
 } as const
 
 export const en = {
@@ -183,6 +185,7 @@ export const en = {
   ...planLintMessages,
   ...errorCodeMessages,
   ...nodeEnrollmentMessages,
+  ...backupPrerequisitesMessages,
 } as const
 
 export type MessageKey = keyof typeof en

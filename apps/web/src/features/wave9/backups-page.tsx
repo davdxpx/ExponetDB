@@ -30,6 +30,7 @@ import {
   RefreshCatalog,
   VerifyBackup,
 } from './backup-actions.tsx'
+import { BackupPrerequisites } from './backup-prerequisites.tsx'
 import {
   catalogQuery,
   clusterFindingsQuery,
@@ -170,6 +171,7 @@ function ClusterBackups({
             </div>
           )}
         />
+        <BackupPrerequisites clusterId={clusterId} />
         <div className="flex flex-col gap-3" data-slot="backup-actions">
           <h3 className="m-0 text-sm font-medium">{t('wave9.actions.title')}</h3>
           <p className="m-0 text-xs text-foreground-light">{t('wave9.actions.note')}</p>
