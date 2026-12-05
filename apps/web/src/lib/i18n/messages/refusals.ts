@@ -47,6 +47,7 @@ export const refusalMessages = {
   'refusal.field.message': 'Message',
   'refusal.field.method': 'Method',
   'refusal.field.migrationId': 'Migration',
+  'refusal.field.migrationIds': 'Migrations',
   'refusal.field.missing': 'Missing',
   'refusal.field.name': 'Name',
   'refusal.field.newerThan': 'Newer than',
@@ -57,6 +58,7 @@ export const refusalMessages = {
   'refusal.field.path': 'Field',
   'refusal.field.pinned': 'Pinned',
   'refusal.field.planId': 'Plan',
+  'refusal.field.planIds': 'Plans',
   'refusal.field.position': 'Position',
   'refusal.field.reason': 'Reason',
   'refusal.field.recordedOid': 'Recorded database',
@@ -75,6 +77,7 @@ export const refusalMessages = {
   'refusal.field.statementIndex': 'Statement',
   'refusal.field.status': 'Status',
   'refusal.field.targetId': 'Target',
+  'refusal.field.targetIds': 'Targets',
   'refusal.field.total': 'Total',
   'refusal.field.unrecorded': 'Not recorded by ExponetDB',
   'refusal.field.usedBytes': 'Used (bytes)',
@@ -84,4 +87,8 @@ export const refusalMessages = {
   'refusal.reason.no_down_sql': 'No down.sql',
   'refusal.reason.dependents_applied': 'A later migration that depends on it is applied',
   'refusal.reason.not_latest': 'It is not the latest applied migration',
+  // MIGRATION_BUNDLE_NOT_DISCARDABLE (MIG D-MIG-3).
+  'refusal.reason.applied': 'It is applied on a target',
+  'refusal.reason.in_use': 'A plan or operation uses it',
+  'refusal.reason.dependents': 'Other migrations depend on it',
 } as const satisfies Readonly<Record<string, string>>

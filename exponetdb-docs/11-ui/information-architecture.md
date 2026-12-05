@@ -678,6 +678,14 @@ the server added on `feat/maturation-migration-authoring`
   statement number, line and column, the message and the remediation as
   untrusted text. Blocking findings come first, then those that will block
   production; the summary counts both.
+- **Discard a pending migration.** Each pending row offers "Discard" beside
+  "Revise" to a person who may plan migrations on the target
+  (`POST /projects/{p}/bundles/{m}/discard`, optional reason up to 500
+  characters, re-authentication when asked). The dialog says that nothing runs
+  on a database and that a new revision brings the migration back; a refusal
+  (`MIGRATION_BUNDLE_NOT_DISCARDABLE`) names its reason (applied on a target,
+  used by a plan or operation, depended on) and the ids. Below the pending
+  list, "Discarded migrations" lists `discarded[]` with revision and time.
 
 ## 6. States every page must render
 
