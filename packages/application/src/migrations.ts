@@ -4,6 +4,7 @@ import type {
   BundleFile,
   BundleIngestRequest,
   BundleIngestResult,
+  BundleSummary,
   BundleView,
   ImportReport,
   MigrationDetail,
@@ -148,6 +149,76 @@ export class MigrationUseCases {
         status: i.status,
       })),
     } as unknown as BundleIngestResult
+  }
+
+  /**
+   * `migration.bundle.ingest` for a project path or id (maturation AGT, the
+   * `bundle_ingest` tool): resolves a path like `migration_lint`, then the
+   * same ingest as REST and the CLI.
+   */
+  async ingestRef(
+    caller: CallerLike,
+    projectRef: string,
+    request: BundleIngestRequest,
+  ): Promise<BundleIngestResult> {
+    return this.ingest(
+      caller,
+      await this.#projectRef('migration.bundle.ingest', caller, projectRef),
+      request,
+    )
+  }
+
+  /**
+   * `migration.bundle.get` as a list (maturation AGT, `listBundles`): the
+   * newest revision of each stored bundle of a project, newest id first,
+   * paged by migration id. Metadata only, never a file's text.
+   */
+  async bundles(
+    caller: CallerLike,
+    projectRef: string,
+    request: { readonly limit?: number | undefined; readonly cursor?: string | undefined },
+  ): Promise<{ items: BundleSummary[]; nextCursor: string | null }> {
+    const projectId = await this.#projectRef('migration.bundle.get', caller, projectRef)
+    await this.#project('migration.bundle.get', caller, projectId)
+    const limit = Math.min(Math.max(request.limit ?? 50, 1), 200)
+    const after =
+      request.cursor !== undefined && /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(request.cursor)
+        ? request.cursor
+        : null
+    const { rows } = await this.#h.store.query(
+      'application.migrations.bundles',
+      `SELECT DISTINCT ON (migration_id) migration_id, revision, name, checksum, transactional, depends_on,
+              to_char(ingested_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS ingested_at
+         FROM migrations.bundle_revisions
+        WHERE project_id = $1 AND ($2::text IS NULL OR migration_id < $2)
+        ORDER BY migration_id DESC, revision DESC
+        LIMIT $3`,
+      [projectId, after, limit + 1],
+    )
+    const items = rows.slice(0, limit).map((r) => ({
+      migrationId: r.text('migration_id'),
+      name: r.text('name'),
+      checksum: r.text('checksum'),
+      revision: r.int('revision'),
+      transactional: r.bool('transactional'),
+      dependsOn: r.textArray('depends_on'),
+      ingestedAt: r.text('ingested_at'),
+    })) as unknown as BundleSummary[]
+    const last = items.at(-1)
+    return {
+      items,
+      nextCursor: rows.length > limit && last !== undefined ? last.migrationId : null,
+    }
+  }
+
+  /** A project path `<product>/<project>` or a `prj_` id, resolved after admitting `action`. */
+  async #projectRef(action: string, caller: CallerLike, ref: string): Promise<string> {
+    const path = /^([a-z][a-z0-9-]{0,38})\/([a-z][a-z0-9-]{0,38})$/.exec(ref)
+    if (path === null) return ref
+    await this.#h.admit(this.#h.store, action, caller)
+    const project = await getProjectByPath(this.#h.store, path[1] ?? '', path[2] ?? '')
+    if (project === undefined) throw new RegistryError('NOT_FOUND')
+    return project.projectId
   }
 
   /**

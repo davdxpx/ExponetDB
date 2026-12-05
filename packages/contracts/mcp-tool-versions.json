@@ -12,9 +12,21 @@
     "backups_list": {
       "1": "sha256:acb62130afd094f2a3ac5890199ca5195eacb06a92c9acc2fc77ae3827606676"
     },
+    "bundle_ingest": {
+      "1": "sha256:133681c8471d9eabd0dc4659639b44ce7124bff1b76a0dd4d469bd8fbb5b42ca"
+    },
+    "bundles_list": {
+      "1": "sha256:f4c1d78694aff25ded9e275cc6d2c30da799cf7edb8a6c9c2187ed413e662db8"
+    },
     "drift_check": {
       "1": "sha256:110af1efe4fab3224c9ba9e12ea946eb971264233b2d7c748181f53aa4a2f8a9",
       "2": "sha256:a8b55f66dbf6e30661a4dce205428c7a30c4ca450b67849d8c2b84d31b3bee30"
+    },
+    "drift_checks_list": {
+      "1": "sha256:397cb1ad8065c209bfeaf2e238beaa91c93298c30878a6b425146a22f3f9b351"
+    },
+    "findings_list": {
+      "1": "sha256:6fd2d730ab9cb00e83ceada44e50515a0edf993763facd3fb453da3b9ac6a38f"
     },
     "locks_list": {
       "1": "sha256:844cef6385b9f319b265653e5046ae9e928b2cc59d8a0d1fcae4f183b75d4ffa"
@@ -25,11 +37,14 @@
     },
     "migration_plan": {
       "1": "sha256:9913b368cf31551bae1c06a84cc0b190534d24a3c7133898c45f6385cb795a97",
-      "2": "sha256:21badd95aa59b05695dca26185b732a0ba31ee13b0a7b428ed0241fd6f38764a"
+      "2": "sha256:22f701e52d55f3664ccda55aec9e6f83c545e91f10105175991da03c9fb3ef86"
+    },
+    "migration_resume_plan": {
+      "1": "sha256:2de1e3d6e1053ef1bf804c0a3f6cab478ff4a3ee631c261690cdee7f27397c89"
     },
     "migration_rollback_plan": {
       "1": "sha256:4dc8fa3873271d7f0db884094190b1e7e56167a9d890c9798e1a6b2c2a35b47e",
-      "2": "sha256:5833f5cee18321eb271b3cfd62d7711d8dca822b8469097371764fc6d31e2d24"
+      "2": "sha256:17d069fbe77e549c3037aff4a5f547b63647fd49a1615d5d69973ad319dac656"
     },
     "migration_status": {
       "1": "sha256:be282add172a7073eee9b1d267365acd8be5e658de2680563524e67b80953941"
@@ -38,7 +53,7 @@
       "1": "sha256:59a96beabfd8af71b500a6e0e4e6598dc71dd538c815dd79c333cf6b39c557bc",
       "2": "sha256:cb563049633e52a25fd49505a529a4a09e11a432d1dc7432191108fe5280b39e",
       "3": "sha256:e2dfcf6c1c32a7646623cd38f577d35ec0d13fce62583c6b4cf786685233c34a",
-      "4": "sha256:890d0e5b0272532c84fe8f06e145a673071c844198f7be661761dfc37f8ca1d8"
+      "4": "sha256:92a48d0ef1c8c5f283ab3c514ed8c905d231cdbed13dffe9d74e56cdb4c1277d"
     },
     "node_status": {
       "1": "sha256:5ce5e89de9a38e507679facd491d531d4400fb73971c52573c0d25071ea993f0"
@@ -49,30 +64,33 @@
     "operation_cancel": {
       "1": "sha256:d4308e25245595ccc516ef2f18f6093acc7017efdb9d4d18a8cdf4a0958c91b7",
       "2": "sha256:fdf641bc46839bb7ce30ed5fa733fdaa5988d000fba4161b482611b8f676a9cf",
-      "3": "sha256:7191be2de2cf655408c820c9910407568c1ce45900f4816c6d3e1da8ac9f6317"
+      "3": "sha256:455fc2310a0d4c05de7bf44ec3937aaf50e32ab554aef60c35ac8c5a9a1f8027"
     },
     "operation_get": {
       "1": "sha256:43aa85ff3deb6d052db95c6109015f88f2a0771696ca3b2e5b5c8775593c1cea",
       "2": "sha256:cfcf799eb8c9ab3419be6e61347d9f43d5f5728f6b740d6e855b1192291bb23f",
-      "3": "sha256:94a5ae0c456ae9aec60ff4d25e1a6d4df3ed5d9f46d729035d958ae859bd3046"
+      "3": "sha256:43c5f1cf2f2013d5ae2d6294f1a570432a61d7319500730eed42aef113eb79c7"
     },
     "operation_list": {
       "1": "sha256:b783524ed5a2a7721235e2e0a9d9f3e25f92bebfdb201322d66af3e883de5d11",
       "2": "sha256:2e8211a52be92cd7a04bfbfe4844ab2cfb65265329cd5837c89f8430e0e57387",
-      "3": "sha256:28bec96cada811551ab04b9dbe8cb6e4e5f4c0175897b7a38008f119888c26ba"
+      "3": "sha256:69dafca65596e2d3000835dbebdb448848f7771d2ee94ec0abc4a4a2a703f674"
     },
     "plan_apply": {
       "1": "sha256:9410372b44b11338a8c4b45a418cd7f8fb96d7cbc1aeb0a9b40a9597fc2c48e5",
       "2": "sha256:9f58394d4c01fae43277c302932db113ac8d54649142f5fc46f3305155969f56",
-      "3": "sha256:40560ecd9baece0149434c44fcd58dfb2c31261f5c6337e2dd4a3c3736dd6fe4"
+      "3": "sha256:d48703070398fc47940768e0ad6eb75d05193c4c5f9fb21a24c697a3cd1f66fa"
+    },
+    "plan_explain": {
+      "1": "sha256:585d0592c023d86d6decb10d13e3541b63799d8ff4a30f31eec467adaf8fa158"
     },
     "plan_get": {
       "1": "sha256:a5091d63484c11f2dbb5c2ec5e368dad2499085932f8dc5407ae3c715c12f345",
-      "2": "sha256:2cda1abbf95f5b4557d7eaa6bbb319402a092e502647f80790d2e16a84d7014b"
+      "2": "sha256:4a8ce2f4dcb668975949a78ecaab1630555ccafcc2bd72e650b25483f0673acd"
     },
     "plan_withdraw": {
       "1": "sha256:30a5273e3a5c87e2029a98be15829f685ccbffba708f1236a6752f8ca9234656",
-      "2": "sha256:cdb2eb3eb5fa474d7ecdf320d1048c738601ebef640b0c1c41d14d28ec993457"
+      "2": "sha256:5d55ea2451d583d0d212fa9a0f0ffcddee4458ac6209503fafe2b2a4c7e550ce"
     },
     "query_stats": {
       "1": "sha256:7f0bcd8f95ec04bba40e686708add16ef8f72012c448baa8ca02b21b59424398"
@@ -111,6 +129,9 @@
     },
     "targets_list": {
       "1": "sha256:e9f4eb6913587795853b616ea1c45da9e1728b0f3ecea69123d400c201e78cbf"
+    },
+    "whoami": {
+      "1": "sha256:77bd13d758a2ab1e8ac5ce0956092df1ae876c59489e0c806fbb92053c7c02e7"
     }
   }
 }

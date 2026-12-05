@@ -78,6 +78,7 @@ import {
   actionDefinition,
   type BindingScope,
   type BuiltInRoleId,
+  type CallerCredential,
   type ClientRegistrationResponse,
   type ConsentView,
   type CreationOptions,
@@ -98,6 +99,7 @@ import {
   type OAuthClientView,
   type OAuthResource,
   OperationSchema,
+  type PlanExplanation,
   type PlanView,
   PlanViewSchema,
   type PolicySettingsView,
@@ -197,6 +199,7 @@ import {
 import { SavedQueryUseCases } from './saved-queries.ts'
 import { classifySubmittedSql } from './sql-classification.ts'
 import {
+  explainPlan,
   type OperationRead,
   type OperationView,
   operationRead,
@@ -1176,6 +1179,63 @@ export class Application {
       lowerBound: capped,
       lowerBoundReason: capped ? 'scan_limit' : null,
     }
+  }
+
+  /**
+   * `credential.current.get` (maturation AGT, `whoami`): the calling
+   * credential as the server sees it, no secret. A person's Web App session
+   * answers with its own identity and no grant.
+   */
+  async currentCredential(caller: Caller): Promise<CallerCredential> {
+    await this.#authorize(this.#d.auth.store, 'credential.current.get', caller, INSTALLATION)
+    const principal = principalOf(caller)
+    if (principal.kind === 'anonymous') throw new AuthError('UNAUTHENTICATED')
+    const delegated = principal.kind === 'delegated' ? principal : undefined
+    const credential = delegated?.delegation.credential
+    const clientId = credential?.type === 'access_token' ? credential.clientId : null
+    const { rows } = await this.#d.auth.store.query(
+      'application.credential.awaiting',
+      `SELECT count(*)::int AS n FROM operations.operations
+        WHERE state = 'awaiting_approval' AND actor_id = $1 AND client_kind = $2
+          AND client_id IS NOT DISTINCT FROM $3`,
+      [principal.identityId, principal.client, clientId],
+    )
+    const restrictions = delegated?.delegation.restrictions
+    return {
+      identity: {
+        identityId: principal.identityId,
+        kind: delegated === undefined ? 'human' : delegated.identityKind,
+      },
+      client: { kind: principal.client, clientId },
+      credential: {
+        type: credential === undefined ? 'session' : credential.type,
+        grantId: credential?.type === 'access_token' ? credential.grantId : null,
+      },
+      resource: delegated === undefined ? 'web' : delegated.delegation.resource,
+      scopes: delegated === undefined ? [] : [...delegated.delegation.scopes].sort(),
+      restrictions:
+        restrictions === undefined
+          ? { tiers: ['nonprod', 'prod'], targets: { kind: 'all' } }
+          : {
+              tiers: [...restrictions.tiers].sort(),
+              targets:
+                restrictions.targets.kind === 'list'
+                  ? { kind: 'list', targetIds: [...restrictions.targets.targetIds].slice(0, 200) }
+                  : { kind: 'all' },
+            },
+      awaitingApproval: rows[0]?.int('n') ?? 0,
+    } as CallerCredential
+  }
+
+  /**
+   * `plan_explain` (maturation AGT): the read of `plan.get`, explained from
+   * the plan's own stored policy evaluation; evaluates and stores nothing.
+   */
+  async planExplanation(caller: Caller, planId: string): Promise<PlanExplanation> {
+    const read = await this.plan(caller, planId)
+    const plan = await readPlan(this.#d.auth.store, planId)
+    if (plan === undefined) throw new OperationError('PLAN_NOT_FOUND')
+    return explainPlan(read, plan.body, principalOf(caller).client)
   }
 
   async installation(caller: Caller): Promise<Installation> {

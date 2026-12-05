@@ -69,6 +69,9 @@ read-only tools (this list equals the tools with `readOnlyHint`, checked by
   "mcp__exponetdb__advisors_run",
   "mcp__exponetdb__audit_search",
   "mcp__exponetdb__backups_list",
+  "mcp__exponetdb__bundles_list",
+  "mcp__exponetdb__drift_checks_list",
+  "mcp__exponetdb__findings_list",
   "mcp__exponetdb__locks_list",
   "mcp__exponetdb__migration_lint",
   "mcp__exponetdb__migration_status",
@@ -76,6 +79,7 @@ read-only tools (this list equals the tools with `readOnlyHint`, checked by
   "mcp__exponetdb__nodes_list",
   "mcp__exponetdb__operation_get",
   "mcp__exponetdb__operation_list",
+  "mcp__exponetdb__plan_explain",
   "mcp__exponetdb__plan_get",
   "mcp__exponetdb__query_stats",
   "mcp__exponetdb__schema_diff",
@@ -88,7 +92,8 @@ read-only tools (this list equals the tools with `readOnlyHint`, checked by
   "mcp__exponetdb__table_stats",
   "mcp__exponetdb__target_get",
   "mcp__exponetdb__target_health",
-  "mcp__exponetdb__targets_list"
+  "mcp__exponetdb__targets_list",
+  "mcp__exponetdb__whoami"
 ] } }
 ```
 <!-- read-only-allow-list:end -->

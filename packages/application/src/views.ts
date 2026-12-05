@@ -4,6 +4,7 @@ import {
   isActionId,
   type OperationRead,
   type OperationView,
+  type PlanExplanation,
   type PlanRead,
   type PlanView,
   type PolicyRuleResult,
@@ -921,5 +922,140 @@ export function resolutionOfOperation(o: {
         kind: 'ask_human',
         reason: 'It failed after a change may have been applied; a person must inspect it.',
       }
+  }
+}
+
+type Requirement = PlanView['requirements'][number]
+type ExplainedRequirement = PlanExplanation['requirements'][number]
+
+/** Who can satisfy each requirement kind, and how (fixed server text). */
+const SATISFY: Record<
+  Requirement['kind'],
+  (agent: boolean) => Pick<ExplainedRequirement, 'satisfiedBy' | 'howToSatisfy'>
+> = {
+  approval: () => ({
+    satisfiedBy: 'person',
+    howToSatisfy:
+      'A person with plans.approve approves the operation in the Web App after plan_apply (the operation waits in awaiting_approval with an approval link, at most 4 hours).',
+  }),
+  reauth: (agent) => ({
+    satisfiedBy: 'person',
+    howToSatisfy: agent
+      ? 'A fresh proof of presence of the person behind the grant; an agent cannot give it. Ask your human to apply through the Web App or the CLI.'
+      : 'Re-authenticate (passkey or TOTP) shortly before applying.',
+  }),
+  backup: () => ({
+    satisfiedBy: 'admin',
+    howToSatisfy:
+      'A verified backup newer than the required age must exist (an administrator runs and verifies it), then plan again.',
+  }),
+  maintenance_window: () => ({
+    satisfiedBy: 'agent',
+    howToSatisfy: 'Apply inside the named maintenance window.',
+  }),
+  break_glass: () => ({
+    satisfiedBy: 'person',
+    howToSatisfy:
+      'Only a person with an active break-glass grant re-plans it under that grant; an agent never activates or uses break-glass.',
+  }),
+}
+
+/**
+ * The explanation of a stored plan's decision (maturation AGT,
+ * `plan_explain`): its requirements with the rules that impose them, the
+ * denying rules, the warnings, and the next step, from the plan's own
+ * stored policy evaluation only.
+ */
+export function explainPlan(
+  read: PlanRead,
+  body: Readonly<Record<string, JsonValue>>,
+  client: string,
+): PlanExplanation {
+  const agent = client !== 'web' && client !== 'cli'
+  const policy = body['policy']
+  const stored = isJsonObject(policy) && isJsonArray(policy['rules']) ? policy['rules'] : []
+  const imposed = new Map<string, Set<string>>()
+  const denials: PlanExplanation['denials'] = []
+  const warnings: PlanExplanation['warnings'] = []
+  for (const r of stored) {
+    if (!isJsonObject(r) || typeof r['id'] !== 'string') continue
+    const id = r['id'].slice(0, 128)
+    const result = r['result']
+    const message = String(r['message'] ?? '').slice(0, 1024)
+    if (result !== 'fail' && result !== 'unknown') continue
+    if (
+      r['severity'] === 'deny' ||
+      (r['severity'] === 'require' && !isJsonArray(r['requirements']))
+    ) {
+      denials.push({
+        rule: id,
+        result,
+        message,
+        ...(typeof r['remediation'] === 'string'
+          ? { remediation: r['remediation'].slice(0, 1024) }
+          : {}),
+        overridableByBreakGlass: r['overridableByBreakGlass'] === true,
+      })
+    } else if (r['severity'] === 'warn') {
+      warnings.push({ rule: id, message })
+    } else if (r['severity'] === 'require' && isJsonArray(r['requirements'])) {
+      for (const q of r['requirements']) {
+        if (isJsonObject(q) && typeof q['kind'] === 'string') {
+          const set = imposed.get(q['kind']) ?? new Set<string>()
+          set.add(id)
+          imposed.set(q['kind'], set)
+        }
+      }
+    }
+  }
+  const requirements = read.requirements.slice(0, 16).map((q) => ({
+    kind: q.kind,
+    imposedBy: [...(imposed.get(q.kind) ?? [])].slice(0, 32),
+    ...SATISFY[q.kind](agent),
+  }))
+  const consumed = read.state !== 'active'
+  const resolution: PlanExplanation['resolution'] =
+    read.decision === 'deny'
+      ? denials.some((d) => d.result === 'unknown') && denials.every((d) => d.result === 'unknown')
+        ? {
+            kind: 'retry',
+            pollAfterSeconds: 60,
+            reason: 'A rule could not be evaluated (unknown); plan again later.',
+          }
+        : {
+            kind: 'fix_input',
+            reason:
+              'The policy denies the plan; it never becomes appliable. Change the change or the order of work so the denying rules pass, then plan again.',
+          }
+      : consumed
+        ? {
+            kind: 'none',
+            reason: `The plan is ${read.state}${read.operationId == null ? '' : `; its operation is ${read.operationId}`}.`,
+          }
+        : requirements.some((q) => q.satisfiedBy !== 'agent' && q.kind !== 'approval')
+          ? {
+              kind: requirements.some((q) => q.satisfiedBy === 'admin') ? 'ask_admin' : 'ask_human',
+              reason:
+                'A requirement only a person or an administrator can satisfy must be met before applying.',
+            }
+          : {
+              kind: 'none',
+              reason:
+                read.decision === 'require'
+                  ? 'Apply it with plan_apply; it then waits for the approval, and you give the approval link to your human.'
+                  : 'Apply it with plan_apply before it expires.',
+            }
+  return {
+    planId: read.id,
+    kind: read.kind,
+    state: read.state,
+    decision: read.decision,
+    tier: read.subject.tier,
+    expiresAt: read.expiresAt,
+    operationId: read.operationId ?? null,
+    requirements,
+    denials: denials.slice(0, 64),
+    warnings: warnings.slice(0, 64),
+    resolution,
   }
 }

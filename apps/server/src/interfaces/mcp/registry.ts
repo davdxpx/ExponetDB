@@ -300,6 +300,36 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
   backups_list: (app, caller, a) => app.backups.catalog(caller, a.cluster, { limit: a.limit }),
   nodes_list: (app, caller, a) => app.nodes.nodes(caller, page(a)),
   node_status: (app, caller, a) => app.nodes.node(caller, a.node),
+  // Maturation AGT: where an agent stands, and the paths it lacked (tool-catalog.md §13).
+  whoami: (app, caller) => app.currentCredential(caller),
+  plan_explain: (app, caller, a) => app.planExplanation(caller, a.planId),
+  bundle_ingest: (app, caller, a) =>
+    app.migrations.ingestRef(caller, a.project, {
+      bundles: a.bundles,
+      ...(a.defaults === undefined ? {} : { defaults: a.defaults }),
+      ...(a.source === undefined ? {} : { source: a.source }),
+    }),
+  bundles_list: (app, caller, a) => app.migrations.bundles(caller, a.project, page(a)),
+  migration_resume_plan: (app, caller, a) =>
+    app.migrations.planResume(
+      caller,
+      a.target,
+      a.migrationId,
+      { ...(a.cleanup === undefined ? {} : { cleanup: a.cleanup }) },
+      idempotency('migration_resume_plan', a),
+    ),
+  findings_list: (app, caller, a) =>
+    app.registry.targetFindings(
+      caller,
+      a.target,
+      {
+        includeResolved: a.includeResolved === true,
+        ...(a.kind === undefined ? {} : { kind: a.kind }),
+        ...(a.severity === undefined ? {} : { severity: a.severity }),
+      },
+      page(a),
+    ),
+  drift_checks_list: (app, caller, a) => app.registry.driftChecks(caller, a.target, page(a)),
   audit_search: (app, caller, a) =>
     app.auditEvents(caller, {
       from: a.from,

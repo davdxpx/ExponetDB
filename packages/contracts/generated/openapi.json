@@ -631,6 +631,7 @@
             "description": "Registered action kind.",
             "enum": [
               "installation.get",
+              "credential.current.get",
               "installation.health.get",
               "product.list",
               "product.get",
@@ -4820,6 +4821,216 @@
         },
         "required": [
           "note"
+        ],
+        "type": "object"
+      },
+      "CallerCredential": {
+        "description": "The calling credential: identity, client, grant, scopes and restrictions. What is allowed is still decided per call by the roles, the grant and the policy.",
+        "properties": {
+          "awaitingApproval": {
+            "description": "This caller's operations through this client that wait for a person's approval (list them with operation_list {state: awaiting_approval, actor: self}); at most 20 may wait at once.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "client": {
+            "properties": {
+              "clientId": {
+                "anyOf": [
+                  {
+                    "description": "Entity id `^cli_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "pattern": "^cli_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "web",
+                  "cli",
+                  "mcp",
+                  "ci"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "clientId"
+            ],
+            "type": "object"
+          },
+          "credential": {
+            "properties": {
+              "grantId": {
+                "anyOf": [
+                  {
+                    "description": "Entity id `^grt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "pattern": "^grt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": {
+                "enum": [
+                  "access_token",
+                  "api_key",
+                  "session"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "grantId"
+            ],
+            "type": "object"
+          },
+          "identity": {
+            "properties": {
+              "identityId": {
+                "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "human",
+                  "service"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "identityId",
+              "kind"
+            ],
+            "type": "object"
+          },
+          "resource": {
+            "enum": [
+              "mcp",
+              "api",
+              "web"
+            ],
+            "type": "string"
+          },
+          "restrictions": {
+            "properties": {
+              "targets": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "kind": {
+                        "const": "all",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "kind": {
+                        "const": "list",
+                        "type": "string"
+                      },
+                      "targetIds": {
+                        "items": {
+                          "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                          "type": "string"
+                        },
+                        "maxItems": 200,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "targetIds"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "tiers": {
+                "items": {
+                  "description": "Authorization tier (C-24).",
+                  "enum": [
+                    "prod",
+                    "nonprod"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 2,
+                "type": "array"
+              }
+            },
+            "required": [
+              "tiers",
+              "targets"
+            ],
+            "type": "object"
+          },
+          "scopes": {
+            "items": {
+              "description": "OAuth scope; tiered scopes end in :prod or :nonprod.",
+              "enum": [
+                "targets.read",
+                "schema.read",
+                "diagnostics.read",
+                "data.read:nonprod",
+                "data.read:prod",
+                "migrations.read",
+                "migrations.plan",
+                "migrations.apply:nonprod",
+                "migrations.apply:prod",
+                "connections.operate:nonprod",
+                "connections.operate:prod",
+                "backups.read",
+                "backups.run",
+                "restore.plan",
+                "nodes.read",
+                "nodes.plan",
+                "nodes.operate:nonprod",
+                "nodes.operate:prod",
+                "audit.read",
+                "api",
+                "registry.manage",
+                "access.read",
+                "access.manage",
+                "policy.manage",
+                "restore.execute",
+                "plans.approve",
+                "operations.recover",
+                "breakglass.activate",
+                "diagnostics.read_sensitive",
+                "data.read_sensitive",
+                "migrations.import",
+                "schema.manage"
+              ],
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          }
+        },
+        "required": [
+          "identity",
+          "client",
+          "credential",
+          "resource",
+          "scopes",
+          "restrictions",
+          "awaitingApproval"
         ],
         "type": "object"
       },
@@ -10525,6 +10736,69 @@
         ],
         "type": "object"
       },
+      "MigrationBundleSummary": {
+        "properties": {
+          "checksum": {
+            "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+            "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "dependsOn": {
+            "items": {
+              "anyOf": [
+                {
+                  "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                {
+                  "description": "Baseline node baseline:<slug>.",
+                  "maxLength": 73,
+                  "pattern": "^baseline:[a-z0-9]+(-[a-z0-9]+)*$",
+                  "type": "string"
+                }
+              ]
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "ingestedAt": {
+            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "migrationId": {
+            "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "name": {
+            "description": "Kebab-case slug, at most 64 characters; not hashed.",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "transactional": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "migrationId",
+          "name",
+          "checksum",
+          "revision",
+          "transactional",
+          "dependsOn",
+          "ingestedAt"
+        ],
+        "type": "object"
+      },
       "MigrationDetail": {
         "properties": {
           "appliedAt": {
@@ -14095,6 +14369,7 @@
             "description": "Registered action kind.",
             "enum": [
               "installation.get",
+              "credential.current.get",
               "installation.health.get",
               "product.list",
               "product.get",
@@ -15038,6 +15313,7 @@
             "description": "Registered action kind.",
             "enum": [
               "installation.get",
+              "credential.current.get",
               "installation.health.get",
               "product.list",
               "product.get",
@@ -15956,6 +16232,7 @@
             "description": "Registered action kind.",
             "enum": [
               "installation.get",
+              "credential.current.get",
               "installation.health.get",
               "product.list",
               "product.get",
@@ -16406,6 +16683,7 @@
             "description": "Registered action kind.",
             "enum": [
               "installation.get",
+              "credential.current.get",
               "installation.health.get",
               "product.list",
               "product.get",
@@ -31313,6 +31591,79 @@
         "x-exponetdb-wave": "8"
       }
     },
+    "/me/credential": {
+      "get": {
+        "operationId": "getCurrentCredential",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallerCredential"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "targets.read"
+            ]
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "The calling credential: identity, client, grant or key, scopes, tier and target restrictions, and how many own operations wait for an approval. No secret.",
+        "tags": [
+          "me"
+        ],
+        "x-exponetdb-action": "credential.current.get",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M"
+      }
+    },
     "/me/factors": {
       "get": {
         "operationId": "listMyFactors",
@@ -35967,6 +36318,137 @@
       }
     },
     "/projects/{projectId}/bundles": {
+      "get": {
+        "operationId": "listBundles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "description": "Entity id `^prj_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "pattern": "^prj_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,512}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/MigrationBundleSummary"
+                      },
+                      "type": "array"
+                    },
+                    "nextCursor": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[A-Za-z0-9_-]{1,512}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Cursor for the next page, null on the last page."
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "migrations.read"
+            ]
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "The stored bundles of a project, the newest revision of each, newest id first.",
+        "tags": [
+          "projects"
+        ],
+        "x-exponetdb-action": "migration.bundle.get",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "6"
+      },
       "post": {
         "operationId": "ingestBundles",
         "parameters": [

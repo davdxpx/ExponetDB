@@ -568,6 +568,14 @@ const REAUTH: Partial<ActionDefinition> = { reauthentication: true, reauthWithin
 export const ACTIONS = {
   // ----- reads behind the Wave 1 REST and MCP read contracts -----
   'installation.get': read('Get installation', 'installation', 'targets.read', { wave: '2' }),
+  // Maturation AGT (2026-12-05): the calling credential describes itself (whoami); any client
+  // that can read targets, never another identity's grant.
+  'credential.current.get': read(
+    'Describe the calling credential: identity, client, grant, scopes and restrictions',
+    'installation',
+    'targets.read',
+    { wave: 'M', basis: 'tool-catalog.md §13 (maturation AGT)' },
+  ),
   'installation.health.get': read('Get Control Plane health', 'installation', 'nodes.read', {
     wave: '2',
   }),

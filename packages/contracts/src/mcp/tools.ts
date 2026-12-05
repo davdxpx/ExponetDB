@@ -20,14 +20,25 @@ import {
 } from '../common.ts'
 import { BundleSubmissionSchema } from '../manifest/bundle.ts'
 import { ProjectDefaultsSchema } from '../manifest/project.ts'
-import { MIGRATION_REQUEST_LIMITS, SourceClaimSchema } from '../rest/migrations.ts'
+import {
+  BundleSummarySchema,
+  CallerCredentialSchema,
+  PlanExplanationSchema,
+} from '../rest/agent.ts'
+import {
+  BundleIngestResultSchema,
+  MIGRATION_REQUEST_LIMITS,
+  SourceClaimSchema,
+} from '../rest/migrations.ts'
 import {
   AdvisorCategorySchema,
   AdvisorRunSchema,
   AuditEventSchema,
   BackupCatalogSchema,
   DriftCheckSchema,
+  DriftCheckSummarySchema,
   ExplainResultSchema,
+  FindingSchema,
   LockGraphSchema,
   McpMigrationStatusSchema,
   MigrationLintResultSchema,
@@ -117,7 +128,7 @@ export interface ToolContract {
   readonly output: z.ZodType
   readonly limits: ToolLimits
   /** The wave that serves it. */
-  readonly wave: '7' | '9'
+  readonly wave: '7' | '9' | 'M'
   readonly status: ToolStatus
   readonly rateClass: ToolRateClass
   /** Its input may carry migration bundles: the large request body tier (16 MiB). */
@@ -906,6 +917,144 @@ export const MCP_TOOLS = [
     output: pageSchema(AuditEventSchema),
     limits: { maxItems: 500, defaultItems: 100 },
     wave: '7',
+    status: 'served',
+    rateClass: 'read',
+  },
+  // ----- Maturation AGT (2026-12-05): where an agent stands, and the paths it lacked -----
+  {
+    name: 'whoami',
+    toolVersion: 1,
+    title: 'Describe this grant',
+    description:
+      'The calling credential: identity id, client, grant id, scopes, tiers and target restriction of this consent, and how many own operations wait for an approval (list them with operation_list {state: awaiting_approval, actor: self}). Contains no secret. What a call may do is still decided per call by roles, grant and policy.',
+    action: 'credential.current.get',
+    restOperationId: 'getCurrentCredential',
+    annotations: RO,
+    input: z.strictObject({}),
+    output: CallerCredentialSchema,
+    limits: {},
+    wave: 'M',
+    status: 'served',
+    rateClass: 'read',
+  },
+  {
+    name: 'plan_explain',
+    toolVersion: 1,
+    title: 'Explain a plan decision',
+    description:
+      "Why a stored plan is allowed, requires something or is denied: each requirement (approval, re-authentication, backup, window, break-glass) with the rules that impose it, who can satisfy it and how; the denying rules with their remediation; the next step as a resolution. Reads the plan's stored evaluation; evaluates and stores nothing.",
+    action: 'plan.get',
+    restOperationId: 'getPlan',
+    annotations: RO,
+    input: z.strictObject({ planId: PlanIdSchema }),
+    output: PlanExplanationSchema,
+    limits: {},
+    wave: 'M',
+    status: 'served',
+    rateClass: 'read',
+  },
+  {
+    name: 'bundle_ingest',
+    toolVersion: 1,
+    title: 'Store migration bundles',
+    description:
+      'Stores migration bundles of a project without planning (validated and hashed as by the REST API and the CLI), so migration_plan can name them by migrationIds instead of sending them inline. Changes no database; stored revisions are permanent and count against a daily quota. The same bytes again are unchanged. The project is a path <product>/<project> or a prj_ id.',
+    action: 'migration.bundle.ingest',
+    restOperationId: 'ingestBundles',
+    annotations: SETTLES,
+    input: z.strictObject({
+      project: z
+        .string()
+        .regex(/^(prj_[0-7][0-9A-HJKMNP-TV-Z]{25}|[a-z][a-z0-9-]{0,38}\/[a-z][a-z0-9-]{0,38})$/),
+      bundles: z.array(BundleSubmissionSchema).min(1).max(MIGRATION_REQUEST_LIMITS.bundles),
+      defaults: ProjectDefaultsSchema.optional(),
+      source: SourceClaimSchema.optional(),
+    }),
+    output: BundleIngestResultSchema,
+    limits: { maxItems: MIGRATION_REQUEST_LIMITS.bundles },
+    wave: 'M',
+    status: 'served',
+    rateClass: 'plan',
+    bundleBody: true,
+  },
+  {
+    name: 'bundles_list',
+    toolVersion: 1,
+    title: 'List stored bundles',
+    description:
+      'The stored bundles of a project (newest revision of each, newest id first): migration id, name, apply checksum, revision, dependencies. Use the ids as migrationIds of migration_plan. The project is a path <product>/<project> or a prj_ id.',
+    action: 'migration.bundle.get',
+    restOperationId: 'listBundles',
+    annotations: RO,
+    input: z.strictObject({
+      project: z
+        .string()
+        .regex(/^(prj_[0-7][0-9A-HJKMNP-TV-Z]{25}|[a-z][a-z0-9-]{0,38}\/[a-z][a-z0-9-]{0,38})$/),
+      limit: limit(200, 50),
+      cursor,
+    }),
+    output: pageSchema(BundleSummarySchema),
+    limits: { maxItems: 200, defaultItems: 50 },
+    wave: 'M',
+    status: 'served',
+    rateClass: 'read',
+  },
+  {
+    name: 'migration_resume_plan',
+    toolVersion: 1,
+    title: 'Plan resuming a migration',
+    description:
+      'Plans continuing a non-transactional migration that stopped part-way on a target (the resolution replan of a partially applied operation), optionally with a cleanup of an invalid concurrent index. Creates a plan; changes no database. Apply it with plan_apply; production waits for a person.',
+    action: 'migration.resume.plan',
+    restOperationId: 'planMigrationResume',
+    annotations: RECORDS,
+    input: z.strictObject({
+      target,
+      migrationId,
+      cleanup: z.boolean().optional(),
+      idempotencyKey,
+    }),
+    output: McpPlanSchema,
+    limits: {},
+    wave: 'M',
+    status: 'served',
+    rateClass: 'plan',
+  },
+  {
+    name: 'findings_list',
+    toolVersion: 1,
+    title: 'List findings',
+    description: `Open (and, on request, resolved) findings of a target: drift, advisor and health findings with severity, state and times. Accepting drift is a person's decision in the Web App.${UNTRUSTED_NOTE}`,
+    action: 'target.finding.list',
+    restOperationId: 'listTargetFindings',
+    annotations: RO_OPEN,
+    input: z.strictObject({
+      target,
+      includeResolved: z.boolean().optional(),
+      kind: z.enum(['drift', 'health']).optional(),
+      severity: z.enum(['info', 'warning', 'critical']).optional(),
+      limit: limit(200, 50),
+      cursor,
+    }),
+    output: pageSchema(FindingSchema),
+    limits: { maxItems: 200, defaultItems: 50 },
+    wave: 'M',
+    status: 'served',
+    rateClass: 'read',
+  },
+  {
+    name: 'drift_checks_list',
+    toolVersion: 1,
+    title: 'List drift checks',
+    description:
+      'The history of drift checks of a target, newest first: status, fingerprints, counts by kind and who requested each. Run a new one with drift_check.',
+    action: 'target.finding.list',
+    restOperationId: 'listDriftChecks',
+    annotations: RO,
+    input: z.strictObject({ target, limit: limit(200, 50), cursor }),
+    output: pageSchema(DriftCheckSummarySchema),
+    limits: { maxItems: 200, defaultItems: 50 },
+    wave: 'M',
     status: 'served',
     rateClass: 'read',
   },

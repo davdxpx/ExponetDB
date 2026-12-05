@@ -35,6 +35,39 @@
       "wave": "2"
     },
     {
+      "basis": "tool-catalog.md §13 (maturation AGT)",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli",
+        "mcp",
+        "ci"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "credential.current.get",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "targets.read"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "targets.read"
+      },
+      "subject": "installation",
+      "tierSemantics": "none",
+      "title": "Describe the calling credential: identity, client, grant, scopes and restrictions",
+      "verification": "none",
+      "wave": "M"
+    },
+    {
       "basis": "resources.md, tool-catalog.md",
       "class": {
         "class": "read",

@@ -251,6 +251,38 @@ would read production data through `verify.sql` without the approval
 |---|---|---|---|---|---|---|
 | `audit_search` | `audit.read` | RO | filters (time, target, action, actor `self` or `any` (absent = any, as REST), result, `client` (`cli_…`), `grant` (`grt_…`), Wave 7 for runbook RB-11), cursor | audit events (pseudonymized actors; `denial` names the action, reason and tool of an `authz.denied`); a restricted grant without a target sees the events of the targets it covers, never installation-wide ones. **[OBSERVED]** (Wave 8 completion) The REST route also filters by `identity` (an `idn_…` id); the tool has no such input (REST only) | `GET /audit-events` | 7, served |
 
+## 10a. Agent orientation (maturation AGT)
+
+**[DECIDED]** (maturation initiative, workstream AGT, 2026-12-05; provisional
+per [`decisions.md`](../14-roadmap/maturation/decisions.md)) Seven tools of
+wave `M` close the dead ends the [agent-experience discovery](../14-roadmap/maturation/discovery/agent-experience.md)
+found. Each calls the use case of its REST route (C-9):
+
+| Tool | Scope | Ann. | Input | Output | REST | Wave |
+|---|---|---|---|---|---|---|
+| `whoami` | `targets.read` | RO | none | identity id and kind, client kind and id, grant id, resource, scopes, tier and target restriction, own operations awaiting approval; no secret | `GET /me/credential` | M, served |
+| `plan_explain` | as `plan_get` | RO | `planId` | why the stored decision is allow, require or deny: each requirement with the rules that impose it, who satisfies it (person, admin, agent) and how; denying rules with remediation; warnings; `resolution`. From the plan's stored evaluation; evaluates and stores nothing | `GET /plans/{id}` | M, served |
+| `bundle_ingest` | `migrations.plan` | I | `project` (path or `prj_`), `bundles[]`, optional `defaults`, `source` (claimed) | per bundle: migration id, name, apply checksum, revision, `stored`/`unchanged`/… (the same ingest as REST and the CLI: validation, hashing, the 64 MiB daily quota, the audit event `migration.bundle.ingested`) | `POST /projects/{id}/bundles` | M, served |
+| `bundles_list` | `migrations.read` | RO | `project` (path or `prj_`), `limit`, `cursor` | stored bundles, newest revision each, newest id first; no file text | `GET /projects/{id}/bundles` | M, served |
+| `migration_resume_plan` | `migrations.plan` | — | `target`, `migrationId`, optional `cleanup`, `idempotencyKey` | a resume plan for a non-transactional migration that stopped part-way; applied with `plan_apply` (production: a person approves) | `POST /targets/{id}/migrations/{mid}/resume-plans` | M, served |
+| `findings_list` | `diagnostics.read` | RO | `target`, optional `includeResolved`, `kind`, `severity`, `limit`, `cursor` | findings (drift, advisor, health) with severity and state; summaries may quote object names (untrusted) | `GET /targets/{id}/findings` | M, served |
+| `drift_checks_list` | `diagnostics.read` | RO | `target`, `limit`, `cursor` | the history of drift checks (status, fingerprints, counts, who asked) | `GET /targets/{id}/drift-checks` | M, served |
+
+**[DECIDED]** Agent ingest is consistent with the safety model
+([`../08-auth-and-security/ai-agent-safety.md` §1, §7](../08-auth-and-security/ai-agent-safety.md)):
+`migration.bundle.ingest` was always open to MCP clients in the action
+registry (a `record` action, `migrations.plan`, every client kind), and
+`migration_plan` already ingests inline bundles; ingest only stores
+untrusted content, validated and hashed by the same code, under the same
+quota and audit, and never plans or applies anything. Planning stays a
+separate call. The tool body limit is the 16 MiB of the bundle-carrying
+tools (§3 of [`architecture.md`](./architecture.md)); larger sets go in
+several calls.
+
+Not offered: a verification retry (§5 note), drift acceptance (a person's
+plan, `drift.accept.plan` is human-only), and a pre-flight of a plan that
+is not stored (OD to come; `plan_explain` explains a stored plan only).
+
 ## 11. Resources
 
 MCP **resources** expose reference material agents need to use the tools well
