@@ -550,6 +550,20 @@ function deciderOf(caller: Caller): oauth.Decider {
     : oauth.delegatedDecider(caller.principal)
 }
 
+/** The Web App session or a person's delegated OAuth grant behind a caller (REV-BG N-2). */
+function credentialOf(caller: Caller): { session: string | null; grant: string | null } {
+  if (caller.kind === 'session') {
+    return { session: caller.session.sessionId, grant: null }
+  }
+  const p = caller.principal
+  const credential = p.delegation.credential
+  return p.identityKind === 'human' &&
+    credential.type === 'access_token' &&
+    credential.grantKind === 'delegated'
+    ? { session: null, grant: credential.grantId }
+    : { session: null, grant: null }
+}
+
 function idempotencyPrincipal(caller: Caller): string {
   return `idn:${identityOf(caller)}`
 }
@@ -686,6 +700,7 @@ export class Application {
         dispatch: (pending) => dispatchNotifications(deps.auth.store, deps.auth.channel, pending),
       },
       principal: (caller) => idempotencyPrincipal(caller as Caller),
+      credential: (caller) => credentialOf(caller as Caller),
       publicOrigin: deps.auth.config.publicOrigin,
     })
   }

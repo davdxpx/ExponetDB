@@ -92,6 +92,11 @@ export interface BreakGlassDeps {
   readonly notifier: BreakGlassNotifier
   /** The idempotency principal of a caller (`idn:<id>`). */
   principal(caller: CallerLike): string
+  /**
+   * The credential a caller came with (REV-BG N-2): its Web App session, or the OAuth grant of a
+   * person's delegated client; null for both for anything else.
+   */
+  credential(caller: CallerLike): { readonly session: string | null; readonly grant: string | null }
   /** The installation's public origin, for the webhook payload and the agents' hint. */
   readonly publicOrigin: string
 }
@@ -329,7 +334,7 @@ export class BreakGlassUseCases {
             'SELECT pg_advisory_xact_lock($1::int, $2::int)',
             [EXDB_LOCK_NAMESPACE, lockKey2(`breakglass/activate/${identityId}`)],
           )
-          if (!(await lockActiveOwner(tx, identityId))) {
+          if (!(await lockActiveOwner(tx, this.#d.credential(caller), identityId))) {
             throw new AuthError('PERMISSION_DENIED')
           }
           const external =
@@ -1677,23 +1682,34 @@ export function activationSummary(
     durationMinutes: request.durationMinutes ?? DEFAULT_MINUTES,
     maxUses: request.maxUses ?? DEFAULT_USES,
     incidentRef: request.incidentRef ?? null,
+    basedOnPlanId: request.basedOnPlanId ?? null,
     degraded: request.acknowledgeDegradedNotification === true,
     reasonLength: [...request.reason].length,
   }
 }
 
 /**
- * Locks the person's owner bindings, then the identity, for share, in the order the erase path
- * takes them, and answers whether the person is still an active owner (REV-BG F-1): an access
- * change that ends either waits for this transaction and then sees (and revokes) its grants, or
- * commits first and this activation refuses.
+ * Locks the person's owner bindings, the identity and the credential of the request (the Web App
+ * session or the CLI's OAuth grant), for share, in the order the erase and sign-out paths take
+ * them, and answers whether the person is still an active owner and the credential still live
+ * (REV-BG F-1, N-2): an access change, a sign-out everywhere, a recovery or a grant revocation
+ * either waits for this transaction and then sees (and revokes) its grants, or commits first and
+ * this activation refuses. Any other principal is refused.
  */
-async function lockActiveOwner(tx: Tx, identityId: string): Promise<boolean> {
+async function lockActiveOwner(
+  tx: Tx,
+  credential: { readonly session: string | null; readonly grant: string | null },
+  identityId: string,
+): Promise<boolean> {
+  const { session, grant } = credential
+  if ((session === null) === (grant === null)) {
+    return false
+  }
   // The bundle's function takes the locks: serve holds no lock right on access rows itself.
   const { rows } = await tx.query(
     'application.breakglass.lock_active_owner',
-    'SELECT breakglass.lock_active_owner($1) AS ok',
-    [identityId],
+    'SELECT breakglass.lock_active_owner($1, $2, $3) AS ok',
+    [identityId, session, grant],
   )
   return rows[0]?.bool('ok') === true
 }

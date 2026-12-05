@@ -1110,6 +1110,9 @@ export const StepUpSchema = z
         durationMinutes: z.int(),
         maxUses: z.int(),
         incidentRef: z.string().max(64).nullable(),
+        basedOnPlanId: PlanIdSchema.nullable().optional().meta({
+          description: 'The plan the activation was asked from, shown so the person sees it.',
+        }),
         degraded: z.boolean(),
         reasonLength: z.int(),
       })
