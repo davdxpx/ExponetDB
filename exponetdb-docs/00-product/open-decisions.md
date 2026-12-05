@@ -2176,6 +2176,32 @@ History:
   `unknown` for want of a refresh; its ceiling stays `at_risk` until a lock probe and the
   sub-key check exist ([`protection.ts`](../../packages/backups/src/protection.ts)).
 
+## OD-78. Worker concurrency lanes
+
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream STAB, finding STB-07; the
+  number is provisional until the initiative integrates its branches).
+- **Question.** The worker runs one operation at a time; a node job or a catalog refresh holds
+  every other operation of the installation, on every target, for minutes. Should the worker
+  run several lanes, with long node and backup kinds kept out of at least one lane?
+- **Options.** (a) N lanes in one worker (default 4), a `long` lane filter by kind, pool raised
+  ([ADR-0041](../01-architecture/adr/0041-worker-lanes-and-refresh-growth.md) §1). (b) Run
+  several worker processes instead (no code change; more containers and logins). (c) Keep one
+  operation at a time and shorten the waits.
+- **Default if undecided.** (c) as today: nothing changes.
+
+## OD-79. Retention of system refresh operations
+
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream STAB, finding STB-10; the
+  number is provisional).
+- **Question.** Since OD-73 about 288 system refresh operations per cluster per day are
+  recorded, each with a plan, events and audit; `data-retention.md` keeps operations that
+  changed something permanently, and nothing prunes them (VC-041). How are they bounded?
+- **Options.** (a) A retention class for succeeded system refreshes (30 days, bounds 7 to 400;
+  audit kept). (b) Record a refresh that changes nothing as an aggregated observation instead
+  of an operation. (c) Keep everything and size the Control Store disk for it (OD-70)
+  ([ADR-0041](../01-architecture/adr/0041-worker-lanes-and-refresh-growth.md) §2).
+- **Default if undecided.** (c): nothing is deleted.
+
 ## Decisions of the verification campaign fixes (2026-11-02, under the owner's delegation)
 
 On 2026-11-02 the owner told the fix session of the verification campaign of 2026-10-28
