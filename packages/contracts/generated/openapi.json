@@ -5294,6 +5294,120 @@
         },
         "type": "object"
       },
+      "ConfirmationRequirements": {
+        "properties": {
+          "approvals": {
+            "description": "Human approvals the operation waits for after the apply.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "coolingSeconds": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A critical plan's self-approval cooling period (database clock) before its actor applies again; null when none applies."
+          },
+          "humanOnly": {
+            "description": "Only a person may apply it (a critical plan or a human-only kind).",
+            "type": "boolean"
+          },
+          "proof": {
+            "properties": {
+              "required": {
+                "type": "boolean"
+              },
+              "sources": {
+                "description": "Why: the kind always asks for a fresh proof (`action`), or a policy rule requires one (`policy`).",
+                "items": {
+                  "enum": [
+                    "action",
+                    "policy"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 2,
+                "type": "array"
+              },
+              "withinSeconds": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "required",
+              "withinSeconds",
+              "sources"
+            ],
+            "type": "object"
+          },
+          "ruleIds": {
+            "description": "The stored rules that did not pass (fail, unknown): where the requirements come from.",
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "selfApproveInOneStep": {
+            "description": "The plan's own person may apply and self-approve in one request from the Web App (D-7: non-critical, exactly one approval, self-approval allowed).",
+            "type": "boolean"
+          },
+          "typed": {
+            "description": "What the Web App asks to be typed before applying (a misclick guard by class; the server binds the plan hash, not the text).",
+            "enum": [
+              "none",
+              "path",
+              "path_and_effect"
+            ],
+            "type": "string"
+          },
+          "why": {
+            "items": {
+              "enum": [
+                "kind_requires_proof",
+                "policy_requires_proof",
+                "policy_requires_approval",
+                "critical_self_approval_cooling",
+                "critical_human_only",
+                "class_typed_path",
+                "class_typed_effect",
+                "policy_requires_other"
+              ],
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
+          }
+        },
+        "required": [
+          "proof",
+          "approvals",
+          "coolingSeconds",
+          "humanOnly",
+          "typed",
+          "selfApproveInOneStep",
+          "why",
+          "ruleIds"
+        ],
+        "type": "object"
+      },
       "ConnectionCancelRequest": {
         "additionalProperties": false,
         "properties": {
@@ -15885,6 +15999,10 @@
                 "type": "null"
               }
             ]
+          },
+          "confirmation": {
+            "$ref": "#/components/schemas/ConfirmationRequirements",
+            "description": "What applying this plan will require (proof, approvals, cooling, typed text, one-step self-approval) and why, computed by the server; present on `GET /plans/{planId}`."
           },
           "contentChecksum": {
             "pattern": "^sha256:[0-9a-f]{64}$",

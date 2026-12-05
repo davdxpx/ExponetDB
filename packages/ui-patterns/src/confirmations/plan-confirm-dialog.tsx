@@ -39,6 +39,12 @@ export interface PlanConfirmFacts {
    * Required for `critical`: without it the plan cannot be confirmed here.
    */
   readonly effect?: string
+  /**
+   * What the server says is typed (`PlanRead.confirmation.typed`, maturation
+   * P4). It can only add to what the class asks: the stricter of the two
+   * applies, so a missing or lighter value never lowers the ladder.
+   */
+  readonly typed?: 'none' | 'path' | 'path_and_effect'
 }
 
 export interface PlanConfirmDialogProps extends Omit<ConfirmDialogBaseProps, 'tier'> {
@@ -91,6 +97,7 @@ function factsOf(plan: PlanConfirmFacts): PlanConfirmFacts {
     planClass: plan.planClass,
     targetPath: plan.targetPath,
     ...(plan.effect === undefined ? {} : { effect: plan.effect }),
+    ...(plan.typed === undefined ? {} : { typed: plan.typed }),
   }
 }
 
@@ -107,8 +114,10 @@ function PlanConfirmBody({
   const shown = confirmed ?? factsOf(plan)
   // A plan always has a tier; a missing or unknown one is production (fails closed).
   const tier: PlanTier = shown.tier === 'nonprod' ? 'nonprod' : 'prod'
-  const typedNeeded = shown.planClass !== 'low' && shown.planClass !== 'standard'
-  const critical = shown.planClass === 'critical'
+  const typedNeeded =
+    (shown.planClass !== 'low' && shown.planClass !== 'standard') ||
+    (shown.typed !== undefined && shown.typed !== 'none')
+  const critical = shown.planClass === 'critical' || shown.typed === 'path_and_effect'
   const effect = shown.effect ?? ''
   const effectMissing = critical && effect.trim() === ''
   const bindingKey = JSON.stringify([shown.planHash, shown.tier, shown.planClass, effect])

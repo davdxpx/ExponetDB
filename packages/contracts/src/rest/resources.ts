@@ -1378,6 +1378,68 @@ export const SubjectRefSchema = z
   })
   .meta({ id: 'SubjectRef' })
 
+// ----- maturation P4 (workstream APR): server-computed confirmation requirements -----
+
+/**
+ * What applying (and approving) a plan will require, as the server derives it
+ * from the plan's stored decision, its kind, its class and the current
+ * self-approval policy. Interfaces render it instead of deriving their own
+ * ladder; it never lowers a requirement: the server checks every one again
+ * when the request comes.
+ */
+export const ConfirmationRequirementsSchema = z
+  .object({
+    proof: z.object({
+      required: z.boolean(),
+      withinSeconds: z.int().min(1).nullable(),
+      sources: z
+        .array(z.enum(['action', 'policy']))
+        .max(2)
+        .meta({
+          description:
+            'Why: the kind always asks for a fresh proof (`action`), or a policy rule requires one (`policy`).',
+        }),
+    }),
+    approvals: z.int().min(0).meta({
+      description: 'Human approvals the operation waits for after the apply.',
+    }),
+    coolingSeconds: z.int().min(0).nullable().meta({
+      description:
+        "A critical plan's self-approval cooling period (database clock) before its actor applies again; null when none applies.",
+    }),
+    humanOnly: z.boolean().meta({
+      description: 'Only a person may apply it (a critical plan or a human-only kind).',
+    }),
+    typed: z.enum(['none', 'path', 'path_and_effect']).meta({
+      description:
+        'What the Web App asks to be typed before applying (a misclick guard by class; the server binds the plan hash, not the text).',
+    }),
+    selfApproveInOneStep: z.boolean().meta({
+      description:
+        "The plan's own person may apply and self-approve in one request from the Web App (D-7: non-critical, exactly one approval, self-approval allowed).",
+    }),
+    why: z
+      .array(
+        z.enum([
+          'kind_requires_proof',
+          'policy_requires_proof',
+          'policy_requires_approval',
+          'critical_self_approval_cooling',
+          'critical_human_only',
+          'class_typed_path',
+          'class_typed_effect',
+          'policy_requires_other',
+        ]),
+      )
+      .max(8),
+    ruleIds: z.array(z.string().max(128)).max(64).meta({
+      description:
+        'The stored rules that did not pass (fail, unknown): where the requirements come from.',
+    }),
+  })
+  .meta({ id: 'ConfirmationRequirements' })
+export type ConfirmationRequirements = z.infer<typeof ConfirmationRequirementsSchema>
+
 /**
  * A plan as read through REST and MCP. The kind-specific `content` and
  * `analysis` shapes are added with the wave that implements each kind (Wave 6
@@ -2671,6 +2733,11 @@ export const PlanReadSchema = PlanViewSchema.extend({
   operationId: OperationIdSchema.nullable().optional().meta({
     description:
       'Wave 8, additive: the operation that applied the plan (at most one per plan); null while the plan was not applied.',
+  }),
+  // maturation P4 (workstream APR), additive; the REST read of one plan only (not MCP, not lists).
+  confirmation: ConfirmationRequirementsSchema.optional().meta({
+    description:
+      'What applying this plan will require (proof, approvals, cooling, typed text, one-step self-approval) and why, computed by the server; present on `GET /plans/{planId}`.',
   }),
 }).meta({ id: 'PlanRead' })
 

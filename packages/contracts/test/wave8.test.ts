@@ -10,6 +10,7 @@ import {
   AVATAR_MAX_BYTES,
   AvatarRefSchema,
   buildOpenApi,
+  ConfirmationRequirementsSchema,
   contractJsonSchema,
   DriftAcceptRequestSchema,
   DriftCheckSummarySchema,
@@ -515,7 +516,11 @@ describe('Wave 8 response fields', () => {
   it('add operationId and retryable to the REST reads only, as optional fields', () => {
     const planProps = names(PlanReadSchema)
     const viewProps = names(PlanViewSchema)
-    expect([...planProps].filter((n) => !viewProps.has(n))).toEqual(['operationId'])
+    // Maturation P4 adds `confirmation` to the REST plan read, optional and outside MCP as well.
+    const confirmationProps = names(ConfirmationRequirementsSchema)
+    const extra = [...planProps].filter((n) => !viewProps.has(n))
+    expect(extra.slice(0, 2)).toEqual(['operationId', 'confirmation'])
+    expect(extra.slice(2).every((n) => confirmationProps.has(n))).toBe(true)
     const opProps = names(OperationReadSchema)
     const baseProps = names(OperationSchema)
     expect([...opProps].filter((n) => !baseProps.has(n))).toEqual(['retryable'])
@@ -526,6 +531,7 @@ describe('Wave 8 response fields', () => {
       return (def[ref]?.required ?? (root['required'] as string[] | undefined) ?? []) as string[]
     }
     expect(required(PlanReadSchema)).not.toContain('operationId')
+    expect(required(PlanReadSchema)).not.toContain('confirmation')
     expect(required(OperationReadSchema)).not.toContain('retryable')
     // The MCP tools announce the base views: neither field is in any tool.
     for (const tool of MCP_TOOL_LIST) {
@@ -534,6 +540,7 @@ describe('Wave 8 response fields', () => {
         ...propertyNames(contractJsonSchema(tool.input, { io: 'input' })),
       ])
       expect(all.has('retryable'), tool.name).toBe(false)
+      expect(all.has('confirmation'), tool.name).toBe(false)
       expect(all.has('operationId') && tool.output === PlanViewSchema, tool.name).toBe(false)
     }
   })
