@@ -374,3 +374,175 @@ P2-1 (partial non-transactional discard), P2-2 (discard after plan), P3-6.
 | Scratch reproduction (PostgreSQL 17; not committed) | 4 scenarios: P1-1, P1-2, P2-1, P2-2 reproduced as quoted above |
 
 Developed by @davdxpx
+
+## Round 2: re-review of the fixes (`f7c40be`)
+
+| | |
+|---|---|
+| Reviewed | `feat/maturation-migration-authoring` at `f7c40be` (the merge of `origin/main` `ba7e293` and the commit `fix(migrations): REV-MIG findings …`), diff against `a340ad0` |
+| Method | Code read of every changed file; scratch integration tests on PostgreSQL 17, not committed; the suites and repository checks below |
+
+### Verdict, round 2
+
+**Merge after fixes: one P1 remains (P1-1b).** P1-2, P2-1 and P2-2 are fixed,
+and I confirmed that by reproduction. Of the P3s, P3-2, P3-3, P3-5 and P3-6 are
+fixed; P3-1 and P3-4 are recorded as decisions in MIG's own D-MIG-1 and D-MIG-3,
+which still carry an owner check. The contract change is safe against `main`.
+Separately, I found a pre-existing channel for row values (PRE-1). MIG did not
+cause it and it does not block this merge, but it is the same class as P1-2 and
+needs an owner decision.
+
+| Id | Sev | Status | Short |
+|---|---|---|---|
+| P1-1b | P1 | CONFIRMED, end to end | An unqualified `CREATE TEMP TABLE big (…)` counts as creating `public.big`: later locks on the live `public.big` are treated as new-table locks, and a production plan with ACCESS EXCLUSIVE + SHARE on a live table is allowed with no `migration.lock-risk` approval |
+| PRE-1 | P1 (pre-existing, Wave 6) | CONFIRMED | A failing `verify.sql` check's `detail` column (any query result, author-chosen) is stored and returned on the operation view (`verifications[].runtime.firstFailure.detail`) to `targets.read` holders, on every tier |
+| P1-2 | — | FIXED, verified | No message, hint or DETAIL is read, stored, logged or returned |
+| P2-1 | — | FIXED, verified | Discard refused with `reason: partially_applied` |
+| P2-2 | — | FIXED, verified | Shared/exclusive advisory lock in the same transaction as the plan; `PLAN_STALE` at accept/execute |
+
+### P1-1b `CREATE TEMP TABLE` with the name of a live table (CONFIRMED)
+
+**Where.** `createsNewTable` (`packages/migrations/src/lint/lint.ts`, after
+`onNewTable`) excludes `IF NOT EXISTS` and conditional constructs only. The
+parser's `createTable`/`rangeVar` (`packages/postgres/src/parser/migration.ts:413-419`,
+`:1495-1500`) ignores `relpersistence`. An unqualified temporary table
+therefore gets `createdTable = { schema: null, name: 'big' }`, which
+`onNewTable` and the `created` set resolve through `searchPath[0]` to
+`public.big`. PostgreSQL creates it in `pg_temp_N` instead, so the real
+`public.big` is untouched by the CREATE and fully visible to other sessions.
+
+**Scenario.** `public.big` exists on staging and production. The bundle
+
+```sql
+CREATE TEMP TABLE big (id bigint NOT NULL, c int, secret text, tc int);
+GRANT SELECT ON big TO PUBLIC;
+ALTER TABLE public.big ADD COLUMN tc int;
+CREATE INDEX big_tc ON public.big (c);
+```
+
+(the temporary table's columns copy `public.big` as it will be after the
+bundle, so the structural verification "columns exactly as created" checks
+the real table and passes; the GRANT on the temporary table satisfies
+`table_without_grant` by the same key).
+
+**Evidence** (scratch integration test, PostgreSQL 17, `rv` world as in
+`authoring.int.test.ts`; production target with evidence from staging):
+
+```
+temp staging:    {"decision":"allow","state":"succeeded","v":"passed"}   (verification 9 checks, 0 failed)
+temp prod plan:  {"decision":"allow","sev":"none","failing":[]}          (no rule fails, no approval)
+temp prod apply: {"state":"succeeded"}
+```
+
+Locks recorded on the production plan: `["high",["public.big"],true]` for both
+the ALTER and the CREATE INDEX (`onNewTable: true`). For comparison, the same
+ALTER and CREATE INDEX without the temp line gives `lockSeverity: high` and
+`migration.lock-risk: fail` (one approval). The `create_index_without_concurrently`
+size check is skipped the same way, because the `created` set treats the table
+as new and therefore small.
+
+Other forms tried, all correctly **not** treated as new (lock severity stays
+`high`, lock-risk fails): `CREATE TABLE IF NOT EXISTS` (the fix), `public."BIG"` vs
+`public.BIG` (case folding), unqualified `"public.big"` (a dotted quoted
+name), a same-named table in another schema, `CREATE TABLE … AS SELECT`
+(also `uncovered_statement`), a CREATE inside `DO` (no `createdTable`).
+`CREATE UNLOGGED TABLE big` is treated as new but fails at run time on an
+existing table, so it cannot be exploited. `SET LOCAL search_path` is
+forbidden (`engine_setting`), so the search path cannot be moved inside a bundle.
+
+**Fix.** Make `createdTable` carry the persistence, and let `createsNewTable`
+reject temporary tables (or resolve them to `pg_temp` so they never match a
+permanent table). Better still, forbid `CREATE TEMP TABLE` in bundles: a
+migration's temporary table does not outlive its session, and verification
+of it is meaningless. Add the scenario above (production plan keeps
+`migration.lock-risk` failing) to `authoring-majors.int.test.ts`. Also check
+the verification expectation builder (`verification.ts:357-362`), which
+resolves the same `createdTable` to `searchPath[0]`: the "columns exactly as
+created" check verified `public.big` for a statement that never touched it.
+
+### PRE-1 `verify.sql` `detail` returns row values (pre-existing, CONFIRMED)
+
+Not introduced by MIG (Wave 6 behavior, `packages/postgres/src/checks.ts:98-106`,
+`redactDetail`; `packages/application/src/views.ts` `operationVerifications`,
+`contractLayer`). A check such as
+
+```sql
+-- check: x
+SELECT false AS ok, (SELECT secret FROM public.big LIMIT 1) AS detail;
+```
+
+stores `{"firstFailure":{"name":"x","detail":"TopSecretValue-x"}}` in
+`migrations.verification_mirror.runtime`, and the operation view returns it to
+anyone with `targets.read` (REST and MCP `operation_get`). It works on
+production too, because `verify.sql` runs there after the apply. It is the
+same class as P1-2: a value channel that does not need `data.read` and skips
+sensitive-column masking. Not a merge blocker for this change. It needs an
+owner decision, for example: keep `detail` only when it is a catalog
+identifier, or return it only to `data.read` holders and never to agents.
+Suggest an entry in `PRE-WAVE-11-REVIEW.md` or a new OD.
+
+### Verification of the other fixes
+
+- **P1-2.** `executor.ts` no longer reads `error.server.message`/`hint`. The
+  only remaining reader of `TargetError.server` is `position`
+  (`executor.ts:298, 491, 726`). `withStatementFailure` stores
+  `{ condition }` only. The target's `nontx_failed` event carries
+  `statementIndex`, `sqlstate` and `gate` (an L0 summary, no target data). Worker
+  logs use `describeError`, which logs a `SafeError`'s fixed catalog message
+  (`TargetError` passes `MESSAGES[code]`, and the driver cause is dropped). Audit
+  gets `errorCode` and `applyOutcome` only. No path to the message remains in
+  MIG's code. PRE-1 is a separate, older channel.
+- **P2-1.** Reproduced again: the partially applied
+  non-transactional bundle is refused with `MIGRATION_BUNDLE_NOT_DISCARDABLE`
+  `reason: partially_applied`, `targetIds: [<staging>]`. The resume plan now
+  names its rule (`resume_cleanup_required`, P3-5).
+- **P2-2.** Reproduced again: a plan made, then a discard
+  row for its revision, then apply: refused with `PLAN_STALE`. Concurrency:
+  the planner takes `pg_advisory_xact_lock_shared` in `readLive` on the
+  same Control Store transaction that `createPlan` commits
+  (`planner.ts:819`, `:1155`), and discard takes the exclusive lock. Six
+  concurrent plan/discard pairs (`Promise.allSettled`) all serialized
+  (discard first, plan refused `bundle_discarded`, nothing applied). I could
+  not force the other order with promises, but the lock modes make it safe
+  by construction: a plan that holds the shared lock commits before the
+  discard reads `in_use`. The resume planner takes the same lock and refuses
+  a discarded id.
+- **Contract and MCP versions.** `serverMessage` existed only on this branch
+  (never on `main`), so removing it is not a breaking change against any
+  released contract. The tool versions it re-pins (`operation_get`/`list`/`cancel` 3,
+  `plan_apply` 3, `migration_verify` 4) are absent from
+  `origin/main:packages/contracts/mcp-tool-versions.json`. `golden:history
+  origin/main`: 41 versions unchanged, 5 newly pinned. The `nextSteps`
+  value `fix_forward` and the error reason `partially_applied` are additions
+  to enums that are new on this branch. Residual: the branch changed the
+  digests of not-yet-released versions after first pinning them, which is
+  harmless as long as no build of the earlier branch head was deployed (none
+  is recorded).
+- **Smaller fixes.** `appliedSomewhere` (`views.ts`) is not scoped by project; migration
+  ids are ULIDs, so this is harmless (P3, no action). The `sql.classify`
+  narrowing now matches `#projectRead`.
+
+### Commands, round 2 (2026-12-05, on `f7c40be`)
+
+| Command | Result |
+|---|---|
+| `bun run typecheck` | pass |
+| `bun run check` | 2 484 files, no fixes |
+| `bun run boundaries` | hold (44 components) |
+| `bun run golden:check` | 16 files, all locked |
+| `bun run golden:history origin/main` | intact against `ba7e293`; 453 vectors unchanged; 21 frozen bundles byte-identical; 41 MCP tool versions unchanged, 5 newly pinned |
+| `bun run verify:generated` | 10 files up to date |
+| `bun run secrets` | no secrets in 3 511 tracked files |
+| `packages/migrations` unit | 415 passed |
+| `packages/migrations-engine` unit | 91 passed |
+| `packages/application` unit | 85 passed |
+| `packages/contracts` unit | 222 passed |
+| `packages/control-store` `immutable-bundles.test.ts` | 3 passed |
+| `apps/server` `mcp-catalog.test.ts` | 7 passed |
+| `packages/migrations-engine` integration (all files) | 24 files, 275 passed (includes `authoring-majors.int.test.ts` on 16, 17, 18) |
+| `apps/server` integration `http-migrations`, `http-migration-authoring`, `mcp`, `mcp-plans` | 4 files, 56 passed |
+| Scratch reproductions (PostgreSQL 17, not committed) | P1-1b reproduced end to end; 8 other forms not exploitable; PRE-1 reproduced; P2-1 and P2-2 now refused |
+
+Note: the local test containers had stopped during this session (exit 255);
+I restarted them with `docker start` before the runs. No real host was
+contacted.
