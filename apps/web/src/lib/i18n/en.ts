@@ -27,6 +27,7 @@ import { repositoryLifecycleMessages } from './messages/repository-lifecycle.ts'
 import { schemaMessages } from './messages/schema.ts'
 import { settingsMessages } from './messages/settings.ts'
 import { sqlMessages } from './messages/sql.ts'
+import { sqlstateMessages } from './messages/sqlstate.ts'
 import { targetMessages } from './messages/target.ts'
 import { targetOverviewMessages } from './messages/target-overview.ts'
 import { targetPageMessages } from './messages/target-pages.ts'
@@ -141,6 +142,7 @@ export const CATALOG_PARTS = {
   migrationRecovery: migrationRecoveryMessages,
   draftExecution: draftExecutionMessages,
   migrationRevise: migrationReviseMessages,
+  sqlstate: sqlstateMessages,
 } as const
 
 export const en = {
@@ -171,6 +173,7 @@ export const en = {
   ...migrationRecoveryMessages,
   ...draftExecutionMessages,
   ...migrationReviseMessages,
+  ...sqlstateMessages,
 } as const
 
 export type MessageKey = keyof typeof en
