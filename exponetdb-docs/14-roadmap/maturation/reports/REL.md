@@ -4,9 +4,9 @@
 |---|---|
 | Workstream | REL (session under the orchestrating session `session_01LmQmg8gLiqSdebuY1cBSWF`) |
 | Branch | `feat/maturation-release-process` (no pull request opened; the orchestrating session opens it) |
-| Base | `6e01db9` (decisions D-13 to D-16) on `main` `f7e630c4` |
+| Base | `6e01db9` (decisions D-13 to D-16) on `main` `f7e630c4`; `origin/main` (`ba7e293b`, #79) merged in after the review |
 | Design frame | [D-13 to D-16](../decisions.md) |
-| State | **IMPLEMENTED, TESTED LOCALLY, NOT EXECUTED on GitHub**: no workflow of this branch has run on GitHub yet; nothing was applied to the repository (no tags, releases, labels, environments, secrets or rulesets) |
+| State | **IMPLEMENTED, TESTED LOCALLY, INDEPENDENTLY REVIEWED (REV-REL: merge after fixes; every P1 and P2 finding resolved, §7), NOT EXECUTED on GitHub**: no workflow of this branch has run on GitHub yet; nothing was applied to the repository (no tags, releases, labels, environments, secrets or rulesets) |
 
 ## 1. What exists
 
@@ -16,7 +16,7 @@
 | Release workflow | `.github/workflows/release.yml` | versioning.md §5 |
 | Node agent version file | `agent/node/VERSION` (0.7.1); `packaging/build.sh` reads it when no version is given | versioning.md §2 |
 | PR checks (labels, title, sections, provenance, frozen history, stacked, constitution exception line, one updated comment) | `tooling/pr/{quality,main}.ts`; `.github/workflows/pr-quality.yml` (job `PR checks`) | [`12-operations/pull-requests.md`](../../../12-operations/pull-requests.md) §3 |
-| Labels (67) and their sync on change, weekly and by hand | `.github/labels.yml`, `tooling/pr/labels.ts`, `.github/workflows/label-sync.yml` | pull-requests.md §4 |
+| Labels (74) and their sync on change, weekly and by hand | `.github/labels.yml`, `tooling/pr/labels.ts`, `.github/workflows/label-sync.yml` | pull-requests.md §4 |
 | PR template | `.github/pull_request_template.md` | pull-requests.md §3 |
 | Issue forms (bug, feature, open decision, follow-up, tech debt, security hardening, ops), blank issues off, private reporting link | `.github/ISSUE_TEMPLATE/` | pull-requests.md §6 |
 | CI: `ci-ok` aggregate, `changes` (docs-only skip of heavy jobs), `workflows` (pinned actionlint, labels.yml), Bun download cache | `.github/workflows/ci.yml`, `tooling/ci/changes.ts` | pull-requests.md §5 |
@@ -55,19 +55,22 @@ brief, not on a reading of REOSA's code.
 
 ## 3. Owner steps (none was done here)
 
-1. Install exponet-bot on `davdxpx/ExponetDB` (Contents read/write, Issues
-   read, Pull requests read, Actions read, Metadata read).
-2. Environment `release`: no required reviewers, deployment branch `main`;
-   variable `BOT_CLIENT_ID`, secret `BOT_APP_KEY`.
-3. After the merge of this branch: `release` → `bootstrap` on the merge commit
-   (`components` `all`, first with `dry_run`). Until then every release run is
-   red with the explanation (by design).
-4. Run `label-sync` once by hand (creates the 67 labels; existing labels are
-   updated, none deleted without `prune`).
-5. Apply the ruleset (`rulesets/main.json`, replace `EXPONET_BOT_APP_ID`).
-   Before that, the `github.token` fallback can move `main`; after it, only the
-   app can.
-6. Optionally enable Dependabot alerts (no pull requests; pull-requests.md §8).
+In this order ([`versioning.md` §9](../../../12-operations/versioning.md#9-owner-steps-in-this-order)):
+
+1. Merge settings: merge commits only, default message "pull request title".
+2. Install exponet-bot (Contents read/write, Issues read, Pull requests read,
+   Actions read, Metadata read).
+3. Before the merge: environment `release` with deployment branches limited
+   to `main`, variable `BOT_CLIENT_ID`, secret `BOT_APP_KEY` (the preflight
+   refuses to run without the protected environment).
+4. `main` green (after #79).
+5. Merge; at once `release` → `bootstrap` on the merge commit, dry run first.
+6. Set `RELEASE_TRAIN=on` (until then the automatic runs stop, green, with a
+   notice; manual runs work).
+7. Run `label-sync` once (74 labels; none deleted without `prune`).
+8. After a first cut by the app: apply the ruleset (`rulesets/main.json`,
+   replace `EXPONET_BOT_APP_ID`).
+9. Optionally enable Dependabot alerts (no pull requests).
 
 ## 4. Decisions taken inside the frame (for review)
 
@@ -75,9 +78,14 @@ brief, not on a reading of REOSA's code.
   node-agent 0.7.1 (the version deployed on 2026-11-05), sdk 1.0.0-alpha.1.
 - The SDK is a component but cut only by hand (pre-release, not published);
   a pre-release only counts its last number up.
-- While 0.x, `breaking` raises the minor; the label `version: major` is the
-  only way to 1.0.0.
-- Immediate cuts release only the components the urgent merge touches.
+- While 0.x, `breaking` raises the minor; the label `major: <component>` is
+  the only way to 1.0.0 (on a pre-release it ends the pre-release);
+  `breaking: <component>` narrows a breaking change.
+- Immediate cuts release the automatic components with a pending urgent
+  merge, derived from all pending merges (not from the triggering event).
+- A lockfile change counts only through the changed packages of a
+  component's run-time closure; root `package.json` and tsconfig files do
+  not count.
 - Cuts require a green `ci` push run of the newest non-release commit
   (`RELEASE_REQUIRE_CI=false` switches it off, with a warning).
 - Path rules come from the run-time workspace closure (`dependencies`,
@@ -97,7 +105,7 @@ brief, not on a reading of REOSA's code.
 
 | Command | Result |
 |---|---|
-| `bunx vitest run` in `tooling` (incl. the new `release-train`, `release-cli`, `pr-quality`, `workflows` tests) | 267 passed |
+| `bunx vitest run` in `tooling` (incl. the new `release-train`, `release-cli`, `pr-quality`, `workflows` tests) | 278 passed (after the review fixes) |
 | `apps/cli`: `vitest run test/foundation.test.ts` | 38 passed |
 | `bun run check` (Biome) | green, 2493 files |
 | `bun run typecheck` (turbo, 29 tasks) | green |
@@ -106,7 +114,7 @@ brief, not on a reading of REOSA's code.
 | `bun run golden:check`, `golden:history origin/main` | green |
 | `bun run golden:history 6e556f6…` | **not run**: the commit is not in this shallow clone (environment, not a change) |
 | `bun run verify:generated`, `bun run third-party` | green |
-| actionlint v1.7.7 over every workflow | clean |
+| actionlint v1.7.7 over every workflow, with shellcheck 0.11.0 | clean (one SC2209 in the new preflight fixed) |
 | `agent/node/packaging/build.sh` without a version | builds 0.7.1 from `agent/node/VERSION` |
 | `bun run release plan` on this clone | red as designed: no base tags yet, with the bootstrap hint |
 | simulation on a scratch clone with base tags 12 merges back | plan and `cut --dry-run` show bundled minor releases with grouped changelogs |
@@ -123,14 +131,41 @@ against the real service, rulesets). The integration tests, browser, image,
 Go and host jobs were not run here (no code they exercise changed except the
 CLI test above and `build.sh`'s default version).
 
-## 6. Open
+## 6. Open (after the review)
 
-- First real run after the merge (owner steps 1 to 4); then check one draft,
-  one dry-run cut and one real cut.
+- First real run on GitHub (REV-REL P2-7): the draft pull request runs `ci`,
+  `pr-quality` and the workflow lint; after the merge, one draft, one dry-run
+  cut and one real cut.
 - Attaching the node agent archive (`build.sh` output) to its GitHub release
   is manual **[PLANNED]**.
-- Each release run uses the environment `release` and so records a
-  deployment entry in the repository's environments view; if that is noise,
-  the owner can drop the environment and keep the two credentials as
-  repository variable and secret (the workflow then needs only
-  `environment:` removed).
+- Each release run records a deployment of the environment `release`
+  (GitHub's behavior; documented in versioning.md §5).
+- Labels are read at the cut (REV-REL P3-2, by design): a label added to a
+  closed pull request changes the next cut. Freezing labels at merge time
+  stays a possible follow-up.
+- Within the `release-cut` group a pending manual cut can still be replaced
+  by a newer pending cut; it then shows as cancelled and is run again by hand
+  (versioning.md §5).
+
+## 7. Review REV-REL and resolution
+
+Review: `exponetdb-docs/14-roadmap/maturation/reviews/REV-REL.md` (branch
+`feat/maturation-review-rel`), verdict "merge after fixes".
+
+| Finding | Resolution | Where |
+|---|---|---|
+| P1-1 shared concurrency group: a pending immediate (security) cut can be cancelled | **Fixed.** Drafts (`release-drafts`) and cuts (`release-cut`) are separate groups; an immediate cut is derived from every pending urgent merge, so whichever cut run survives releases it; a drafts run never re-creates a draft for a version a cut just tagged. "Never cancelled" claims corrected in versioning.md §5 and ci.yml | `release.yml`, `train.ts` `decideCut`, `main.ts` `refreshDrafts` |
+| P1-2 merges recognized only by the subject `<title> (#N)` | **Fixed.** Each first-parent commit is attributed through `GET /commits/{sha}/pulls` (`merge_commit_sha`); its title and labels count. A change touching a component without an attributable pull request is a workflow warning in every run and a **Warning** line in the draft, never a collapsed "not counted". Merge settings added to the owner steps | `main.ts` `withPullRequests`, `train.ts` `classify`, `unattributed`, `renderWarnings` |
+| P2-1 tag created but release not published: release lost, draft deleted | **Fixed.** A tagged release commit without a published release is finished by the next cut; drafts are matched by tag name, and a draft whose tag exists is never reused or deleted | `main.ts` `buildPlan`, `pendingDrafts`, `publish` |
+| P2-2 `version: major` on `1.0.0-alpha.1` gives `2.0.0`, and applies to every touched component | **Fixed.** `major: <component>` replaces `version: major` (per component); on a pre-release it ends the pre-release (`1.0.0`); `breaking: <component>` narrows `!`/`breaking` | `semver.ts`, `train.ts`, `labels.yml` |
+| P2-3 root `package.json`/`bun.lock` release image and CLI for tooling changes | **Fixed (decided).** Root files are no component paths; a `bun.lock` change counts per changed package entry, only for components whose run-time closure (resolved in `bun.lock`) contains it; tsconfig files do not count | `components.ts` `parseLock`, `lockClosure`; `git.ts` `lockKeys` |
+| P2-4 fallback refused by a ruleset reported as "main kept moving" | **Fixed.** After a 422/409 the train reads `main`; unchanged means a rule: red with GitHub's message and the fallback hint, no retry | `main.ts` `cut` |
+| P2-5 provenance: false positives on product names, false negative on commit bodies | **Fixed.** One attribution set for title, description and commits; product names and `claude.ai/oauth/…` allowed; "written by Claude" in a commit body is red | `quality.ts` `ATTRIBUTION` |
+| P2-6 red runs until the bootstrap; environment auto-created unprotected | **Fixed.** A preflight job (no environment) refuses a missing environment or one that allows more than `main`; automatic triggers run only with `RELEASE_TRAIN=on` | `release.yml` `preflight` |
+| P2-7 no workflow has run on GitHub; actionlint without shellcheck | **Partly.** actionlint now ran with shellcheck 0.11.0 (one SC2209 fixed). The first GitHub run needs the pull request (the orchestrating session opens it) | — |
+| P2-8 the CI gate blocks every cut while `main` is red | **Documented** (versioning.md §4 and owner step 4); no code change, by the orchestrator's decision | `versioning.md` |
+| P3-1 titles unescaped; drafts matched by body text | **Fixed.** Titles escaped (`<`, `>`, `&`, `@`, backticks, newlines); drafts matched by tag name | `train.ts` `escapeText`, `main.ts` |
+| P3-2 labels read at cut time | **Accepted** (by design; follow-up possible, §6) | — |
+| P3-3 `security` sticky after a retitle | **Fixed** as a warning that says what the label still does (also for `breaking`) | `quality.ts` |
+| P3-4 required checks are self-attesting | **Documented** (pull-requests.md §7) | — |
+| P3-5 ruleset path in pr-quality.yml; lowercase exception line; version tag overwritten; deployment noise; build.sh override; `%`/CR escaping | **Fixed**, except the deployment records (documented): comment corrected, case-insensitive check, publish-image refuses a published version tag, build.sh refuses a release version other than `VERSION`, workflow command escaping | `pr-quality.yml`, `quality.ts`, `publish-image.yml`, `build.sh`, `main.ts` |
