@@ -327,12 +327,45 @@ export async function verifyCredentialLogin(
   }
 }
 
+/** The hand-over of a new password to a cluster role (credentials-and-roles.md §5). */
+export type HandOverMode = 'staged' | 'node'
+
+/**
+ * Where a staged rotation applies (REV-DBX P2-1): external clusters. An agent-managed cluster
+ * rotates through the node (`credential.rotate`), so a person's hand-over there is never staged.
+ * The one rule the verification round and the credential read both use.
+ */
+export function handOverMode(managementMode: string): HandOverMode {
+  return managementMode === 'external' ? 'staged' : 'node'
+}
+
+/** How long a staged hand-over waits for the change on the cluster. */
+export const STAGED_WAIT_MS = 86_400_000
+/** The worker's credential round (the task `registry.credentials.verify`). */
+export const CREDENTIAL_ROUND_MS = 30_000
+/** A staged hand-over is tried at every round this long after its submission… */
+export const STAGED_FAST_MS = 10 * 60_000
+/** …and then once in each window of this length. */
+export const STAGED_SLOW_MS = 5 * 60_000
+
+/** Whether a staged hand-over of this age is tried in this round (stateless: by its age). */
+export function stagedCheckDue(ageMs: number, roundMs: number): boolean {
+  return ageMs <= STAGED_FAST_MS || ageMs % STAGED_SLOW_MS < roundMs
+}
+
+/** When a staged hand-over submitted at `submittedAt` stops waiting. */
+export function stagedWaitUntil(submittedAt: string): string {
+  return new Date(Date.parse(submittedAt) + STAGED_WAIT_MS).toISOString()
+}
+
 export interface VerificationTaskDeps {
   readonly store: ControlStore
   readonly connector: Connector
   readonly clock: Clock
   /** How long a credential may wait for an unreachable cluster (default one day). */
   readonly maxPendingMs?: number
+  /** The round's interval, for the staged backoff (default 30 s). */
+  readonly roundMs?: number
   /**
    * A pending credential another owner decides (a password ExponetDB set
    * itself through the node, Wave 5 correction F4), with the active
@@ -390,19 +423,25 @@ async function verifyOne(
         (await recordActivation(deps.store, deps.clock, credential, owner.replaces)) === 'activated'
       return { credentialId: credential.credentialId, state: activated ? 'active' : 'pending' }
     }
-    const login = await verifyCredentialLogin(deps.connector, deps.store, credential)
     const age = deps.clock.nowMs() - Date.parse(credential.submittedAt)
-    const maxPending = deps.maxPendingMs ?? 86_400_000
+    const maxPending = deps.maxPendingMs ?? STAGED_WAIT_MS
     // A staged rotation (maturation DBX, UXT-2 F7): a new password handed over while another one
-    // of the role is active waits for the person to change it on the cluster; the active one keeps
-    // working until then. A refused login is "not changed yet", not a failure, until the wait ends.
-    const result =
-      login.status === 'failed' &&
-      login.failureCode === 'authentication_failed' &&
-      (await hasOtherActive(deps.store, credential))
+    // of the role is active on an external cluster waits for the person to change it on the
+    // cluster; the active one keeps working until then. A refused login is "not changed yet", not
+    // a failure, until the wait ends. It is tried at every round for the first 10 minutes, then
+    // about every 5 minutes (REV-DBX P3-1: no known-wrong login every 30 s for a day).
+    const staged = await hasOtherActive(deps.store, credential)
+    if (staged && age <= maxPending && !stagedCheckDue(age, deps.roundMs ?? CREDENTIAL_ROUND_MS)) {
+      return { credentialId: credential.credentialId, state: 'pending' }
+    }
+    const login = await verifyCredentialLogin(deps.connector, deps.store, credential)
+    const refused = login.status === 'failed' && login.failureCode === 'authentication_failed'
+    const result: VerificationResult =
+      staged && refused
         ? age > maxPending
-          ? login
-          : ({ status: 'pending', reason: 'awaiting_cluster_change' } as const)
+          ? // Distinct from a wrong first password: the change on the cluster was never seen.
+            { status: 'failed', failureCode: 'cluster_change_not_seen' }
+          : { status: 'pending', reason: 'awaiting_cluster_change' }
         : login
     const final =
       result.status === 'pending' && age > maxPending
@@ -424,12 +463,13 @@ async function verifyOne(
 async function hasOtherActive(q: Queryable, credential: CredentialRecord): Promise<boolean> {
   const { rows } = await q.query(
     'registry.credentials.other_active',
-    `SELECT 1 FROM registry.credentials c JOIN registry.clusters k ON k.cluster_id = c.cluster_id
+    `SELECT k.management_mode FROM registry.credentials c JOIN registry.clusters k ON k.cluster_id = c.cluster_id
       WHERE c.cluster_id = $1 AND c.access_role = $2 AND c.state = 'active'
-        AND c.credential_id <> $3 AND k.management_mode = 'external'`,
+        AND c.credential_id <> $3`,
     [credential.clusterId, credential.accessRole, credential.credentialId],
   )
-  return rows.length > 0
+  const mode = rows[0]?.text('management_mode')
+  return mode !== undefined && handOverMode(mode) === 'staged'
 }
 
 /**

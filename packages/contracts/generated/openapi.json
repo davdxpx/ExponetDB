@@ -5526,6 +5526,43 @@
         ],
         "type": "string"
       },
+      "CredentialHandOver": {
+        "properties": {
+          "fastCheckSeconds": {
+            "description": "A staged version is tried at every round this long after it was handed over…",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mode": {
+            "description": "staged (external cluster): hand the new password over first, it waits while the active one keeps working, then change it on the cluster; node (agent-managed): a rotation is the plan credential.rotate, the node sets the password; a person hands over only a first password.",
+            "enum": [
+              "staged",
+              "node"
+            ],
+            "type": "string"
+          },
+          "slowCheckSeconds": {
+            "description": "…then once in each window of this length.",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "waitSeconds": {
+            "description": "How long a staged version waits.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mode",
+          "waitSeconds",
+          "fastCheckSeconds",
+          "slowCheckSeconds"
+        ],
+        "type": "object"
+      },
       "CredentialSubmission": {
         "additionalProperties": false,
         "properties": {
@@ -5573,7 +5610,8 @@
               "role_attributes",
               "cluster_identity_mismatch",
               "not_verified",
-              "not_applied"
+              "not_applied",
+              "cluster_change_not_seen"
             ]
           },
           "id": {
@@ -5630,6 +5668,20 @@
             "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
+          },
+          "waitUntil": {
+            "anyOf": [
+              {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Maturation DBX, additive: for a pending version of a staged rotation (another version of the role is active, the cluster is external), when it stops waiting for the change on the cluster and fails with cluster_change_not_seen; null otherwise."
           }
         },
         "required": [
@@ -27825,6 +27877,10 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "handOver": {
+                      "$ref": "#/components/schemas/CredentialHandOver",
+                      "description": "Maturation DBX, additive: how a new password reaches this cluster, from the same rule the verification round uses."
+                    },
                     "items": {
                       "items": {
                         "$ref": "#/components/schemas/CredentialView"

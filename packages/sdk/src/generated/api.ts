@@ -798,6 +798,13 @@ export type ConnectionTerminateRequest = {
 
 export type ControlPlaneHealthState = "operational" | "degraded" | "down"
 
+export type CredentialHandOver = {
+  readonly fastCheckSeconds: number
+  readonly mode: "staged" | "node"
+  readonly slowCheckSeconds: number
+  readonly waitSeconds: number
+}
+
 export type CredentialSubmission = {
   readonly password: string
 }
@@ -814,6 +821,7 @@ export type CredentialView = {
   readonly submittedBy: string
   readonly verifiedAt: string | null
   readonly version: number
+  readonly waitUntil?: string | null
 }
 
 export type DatabaseRegisterRequest = {
@@ -4061,6 +4069,7 @@ export interface Operations {
     readonly query: Record<string, never>
     readonly body: never
     readonly response: {
+      readonly handOver?: CredentialHandOver
       readonly items: readonly CredentialView[]
       readonly truncated: boolean
     }

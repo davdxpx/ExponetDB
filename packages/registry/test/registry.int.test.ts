@@ -33,7 +33,11 @@ import {
   type RegistryActor,
   RegistryError,
   registryChains,
+  STAGED_FAST_MS,
+  STAGED_SLOW_MS,
+  stagedCheckDue,
   verifyCredentialLogin,
+  verifyPendingCredentials,
 } from '../src/index.ts'
 import {
   accept,
@@ -299,6 +303,61 @@ describe('external cluster: register, observer credential, confirmation', () => 
         credentialId: back.credentialId,
         state: 'active',
       })
+    }
+  })
+
+  it('tries a staged version at every round for 10 minutes, then about every 5 (REV-DBX P3-1)', () => {
+    const round = 30_000
+    expect(stagedCheckDue(0, round)).toBe(true)
+    expect(stagedCheckDue(STAGED_FAST_MS, round)).toBe(true)
+    const later = Array.from({ length: 120 }, (_, i) => STAGED_FAST_MS + (i + 1) * round)
+    const due = later.filter((age) => stagedCheckDue(age, round)).length
+    // One hour of rounds after the first 10 minutes: one try per 5-minute window.
+    expect(due).toBe((120 * round) / STAGED_SLOW_MS)
+  })
+
+  it('leaves a recourse when an expired staged version is set on the cluster after all (REV-DBX P2-2)', async () => {
+    const setOnCluster = (pw: string) =>
+      withSuperuser(pg17, 'postgres', (c) =>
+        c.query(`ALTER ROLE exponetdb_reader PASSWORD ${c.escapeLiteral(pw)}`),
+      )
+    const round = (maxPendingMs?: number) =>
+      verifyPendingCredentials({
+        store: h.worker,
+        connector: h.workerConnector,
+        clock: { nowMs: () => Date.now() },
+        ...(maxPendingMs === undefined ? {} : { maxPendingMs }),
+      })
+    const late = 'late-staged-password-0123456789'
+    const expired = await submit(h, a, ids.cluster, 'reader', late)
+    // The wait ends without the change: a distinct code, the active version kept.
+    expect(await round(0)).toContainEqual({ credentialId: expired.credentialId, state: 'failed' })
+    let list = await listCredentials(h.worker, ids.cluster)
+    expect(list.find((c) => c.credentialId === expired.credentialId)?.failureCode).toBe(
+      'cluster_change_not_seen',
+    )
+    try {
+      // The hazard: the expired version's statement is run anyway; the active password breaks.
+      await setOnCluster(late)
+      const active = list.find((c) => c.accessRole === 'reader' && c.state === 'active')
+      if (active === undefined) throw new Error('no active reader')
+      expect(await verifyCredentialLogin(h.workerConnector, h.worker, active)).toEqual({
+        status: 'failed',
+        failureCode: 'authentication_failed',
+      })
+      // The recourse: a new staged hand-over waits although the active one is broken, and its
+      // statement repairs the role at the next round.
+      const fresh = 'recourse-reader-password-0123456789'
+      const repair = await submit(h, a, ids.cluster, 'reader', fresh)
+      expect(await round()).toContainEqual({ credentialId: repair.credentialId, state: 'pending' })
+      await setOnCluster(fresh)
+      expect(await round()).toContainEqual({ credentialId: repair.credentialId, state: 'active' })
+      list = await listCredentials(h.worker, ids.cluster)
+      expect(list.find((c) => c.credentialId === active.credentialId)?.state).toBe('retired')
+    } finally {
+      const back = await submit(h, a, ids.cluster, 'reader')
+      await setOnCluster(password('reader'))
+      expect(await round()).toContainEqual({ credentialId: back.credentialId, state: 'active' })
     }
   })
 

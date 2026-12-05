@@ -367,7 +367,7 @@ export const plansMessages = {
   'credentials.rotate.2':
     'Run the statement the page shows on the cluster. From then on PostgreSQL accepts only the new password for {role}.',
   'credentials.rotate.3':
-    'Within 30 seconds the worker signs in with the new password, makes it active and retires the old one. Until then ExponetDB reads that need {role} can fail for at most that time.',
+    'The worker signs in with the new password, makes it active and retires the old one: at the next round in the first 10 minutes after the hand-over (every 30 seconds), later within about 5 minutes. Until then ExponetDB reads that need {role} can fail.',
   'credentials.order':
     'This cluster is not confirmed yet: hand over the observer password first, then confirm the cluster on its page. The other roles can be handed over after the confirmation.',
   'credentials.role.afterConfirm': '{role} (after the cluster is confirmed)',
@@ -377,7 +377,14 @@ export const plansMessages = {
     'This cluster is retired; it takes no passwords. Nothing was stored.',
   'credentials.statement.title': 'Run this on the cluster',
   'credentials.statement.rotate':
-    'It switches the role to the new password (as a SCRAM verifier derived in this browser). The old password stops working at that moment; the worker switches within 30 seconds.',
+    'It switches the role to the password of version {version} (as a SCRAM verifier derived in this browser). The old password stops working at that moment; the worker switches within the check interval. Run it only while this statement is shown: it is hidden as soon as version {version} is no longer waiting.',
+  'credentials.statement.deadline': 'Version waits for this change until',
+  'credentials.statement.gone':
+    'The statement of version {version} was hidden because that version is now {state}. Do not run a copy of it: the cluster would get a password ExponetDB no longer holds. Hand over a new password to rotate again.',
+  'credentials.node.title': 'This cluster is managed by a node agent',
+  'credentials.node.body':
+    'A new password for {role} is set through the node, not by hand: use "Rotate" on the cluster page. It plans credential.rotate; the node sets the password and the worker checks it, so nobody types or sees it.',
+  'credentials.node.link': "Open the cluster's credentials",
   'credentials.statement.copy': 'Copy statement',
   'credentials.statement.copied': 'Statement copied',
   'credentials.statement.hide': 'Hide statement',

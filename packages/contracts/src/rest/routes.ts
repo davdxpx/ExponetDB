@@ -160,6 +160,7 @@ import {
   ClusterMemoryLimitRequestSchema,
   ClusterRegisterRequestSchema,
   ClusterRetireRequestSchema,
+  CredentialHandOverSchema,
   CredentialSubmissionSchema,
   CredentialViewSchema,
   DatabaseRegisterRequestSchema,
@@ -2124,7 +2125,14 @@ export const REGISTRY_ROUTES = [
     pathParams: clusterParams,
     response: {
       status: 200,
-      schema: z.object({ items: z.array(CredentialViewSchema), truncated: z.boolean() }),
+      schema: z.object({
+        items: z.array(CredentialViewSchema),
+        truncated: z.boolean(),
+        handOver: CredentialHandOverSchema.optional().meta({
+          description:
+            'Maturation DBX, additive: how a new password reaches this cluster, from the same rule the verification round uses.',
+        }),
+      }),
     },
     errors: ['NOT_FOUND'],
   },
