@@ -93,7 +93,10 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     description: 'the TypeScript SDK (pre-release, not published to a registry)',
     workspaceRoots: ['packages/sdk'],
     extraPaths: [],
-    versionFiles: [{ kind: 'package-json', path: 'packages/sdk/package.json' }],
+    versionFiles: [
+      { kind: 'package-json', path: 'packages/sdk/package.json' },
+      { kind: 'ts-const', path: 'packages/sdk/src/client.ts', name: 'SDK_VERSION' },
+    ],
     changelog: 'packages/sdk/CHANGELOG.md',
     automatic: false,
     latest: false,
