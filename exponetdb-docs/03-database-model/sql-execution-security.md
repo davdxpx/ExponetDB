@@ -79,11 +79,48 @@ is refused with `QUERY_NOT_READ_ONLY` and the hint to use a migration.
    `_pg_user_mappings` (`SECRET_CATALOG_RELATIONS` in
    `packages/postgres/src/parser/admission.ts`; for `data.read` and
    `verify.sql` alike).
+   **[DECIDED]** (maturation initiative SEC-01, 2026-12-05) **Settings are
+   read only from an allowlist.** A database- or role-level setting (`ALTER
+   DATABASE … SET`, `ALTER ROLE … [IN DATABASE …] SET`) reaches the reader's
+   session, and Supabase-origin databases commonly hold a signing secret
+   there (`app.settings.jwt_secret`); before this change `SHOW <name>` and
+   `current_setting('<name>')` returned it to any `data.read` caller, agents
+   included, unmasked (reproduced on PostgreSQL 17). Now, for `data.read` and
+   `verify.sql` alike:
+   - `SHOW <name>` is admitted only for a readable built-in setting
+     (`READABLE_SETTINGS` in `packages/postgres/src/parser/allowlist.ts`:
+     version, encoding, locale, session, timeout, resource, planner and WAL
+     values that are never a credential; compared case-insensitively).
+     `SHOW ALL`, every custom (dotted) setting and built-ins that can carry a
+     password (`primary_conninfo`, `ssl_passphrase_command`) are refused;
+   - `current_setting(…)` is admitted only when its first argument is a
+     string constant (optionally cast to `text`) naming a readable built-in;
+     a computed name, a column, `VARIADIC` or a named argument is refused, and
+     so is the attribute form `t.current_setting`;
+   - the settings views `pg_settings`, `pg_file_settings`,
+     `pg_hba_file_rules` and `pg_ident_file_mappings` join the denied
+     relations (an extension-registered custom setting is visible in
+     `pg_settings`); `pg_show_all_settings()`,
+     `pg_show_all_file_settings()` and `set_config()` were never on the
+     function allowlist;
+   - the role catalogs' copies of `pg_db_role_setting`
+     (`pg_roles.rolconfig`, `pg_user.useconfig`) are refused by column name,
+     and a `*` or whole-row reference in a statement that reads `pg_roles` or
+     `pg_user` is refused (`row_to_json(r)`, `r.*`, `TABLE`); other columns of
+     the role views stay readable.
+   The refusal is `QUERY_CONSTRUCT_UNSUPPORTED` with the audit reason
+   `setting` (`relation_secret` for the views). `pg_options_to_table()` stays
+   allowed: it only reshapes an option array the caller can already read.
+   [OBSERVED] Residual: a function-level setting (`ALTER FUNCTION … SET`)
+   stays readable through `pg_proc.proconfig` and `pg_get_functiondef()`,
+   which security reviews need (the `search_path` of a `SECURITY DEFINER`
+   function); a secret kept there is not protected by the parser.
    **[DECIDED]** (test campaign TC-014) A `data.read` relation must be written
    with its schema, because the session's `search_path` is empty by design (a
    fixed search path would make the meaning of a bare name depend on state the
    caller cannot see). System views are readable when qualified:
-   `pg_catalog.pg_stat_activity`, `pg_catalog.pg_settings`, `public.<table>`;
+   `pg_catalog.pg_stat_activity`, `pg_catalog.pg_stat_database`, `public.<table>`
+   (`pg_catalog.pg_settings` was readable here until SEC-01 denied it, below);
    a table in another schema that bears a system view's name is its own relation.
    A bare name is refused with `QUERY_CONSTRUCT_UNSUPPORTED` (audit reason
    `relation_unqualified`) whose `construct` now says what to write, for example
@@ -517,6 +554,12 @@ Control Store bundle `01M4V1SQ7K2D9QHRZ5XW0BN3EA_saved-queries`)
   DEFINER` function that writes, `COPY … TO PROGRAM`, `SELECT pg_sleep(1e6)`,
   `; DROP TABLE` (second statement), comment and dollar-quote tricks: all refused
   or contained.
+- Settings (SEC-01): a database-level and a role-level custom setting holding a
+  canary are set on PostgreSQL 16, 17 and 18; no `SHOW`, `current_setting`,
+  settings view, settings function or role-catalog form returns either canary,
+  for an agent or a person, as a query or `EXPLAIN`
+  (`packages/diagnostics/test/settings-leak.int.test.ts`; the grammar cases in
+  `packages/postgres/test/admission.test.ts`).
 - Hostile identifiers in catalog data never break engine SQL (round-trip property
   tests of every escaper against `quote_ident`/`quote_literal` on a live server).
 - Cancellation hits only the intended backend (pid + backend_start).

@@ -2,8 +2,11 @@ import {
   isAllowedFunction,
   isAllowedOperator,
   isAllowedType,
+  isReadableSetting,
   isWholeRowCallable,
   READ_NODES,
+  SETTING_BEARING_RELATIONS,
+  SETTING_COLUMNS,
 } from './allowlist.ts'
 import type { SupportedMajor } from './majors.ts'
 import {
@@ -80,6 +83,8 @@ export type AdmissionReason =
   | 'output_columns'
   | 'explain_option'
   | 'size_argument'
+  /** A setting outside the readable built-ins, or a column or row that holds role settings (SEC-01). */
+  | 'setting'
 
 export interface RelationRef {
   readonly schema: string | null
@@ -138,7 +143,9 @@ const CATALOG_SCHEMAS = new Set(['pg_catalog', 'information_schema'])
  * spelling: password verifiers (`pg_authid`, `pg_shadow`), options of user
  * mappings and subscriptions (they can carry passwords), per-role settings,
  * and the sampled values of every column (`pg_statistic` and its views,
- * which would also bypass column masking). The reader and the verifier are
+ * which would also bypass column masking), and every view of settings and
+ * configuration files (`pg_settings`, `pg_file_settings`, `pg_hba_file_rules`,
+ * `pg_ident_file_mappings`): a custom setting can hold a secret (SEC-01). The reader and the verifier are
  * members of `pg_read_all_data`, which PostgreSQL lets read every relation,
  * system catalogs included ([`sql-execution-security.md` §5](../../../../exponetdb-docs/03-database-model/sql-execution-security.md)).
  * Unqualified names count as `pg_catalog`: it is searched first.
@@ -158,6 +165,10 @@ export const SECRET_CATALOG_RELATIONS: ReadonlyMap<string, ReadonlySet<string>> 
       'pg_stats',
       'pg_stats_ext',
       'pg_stats_ext_exprs',
+      'pg_settings',
+      'pg_file_settings',
+      'pg_hba_file_rules',
+      'pg_ident_file_mappings',
     ]),
   ],
   ['information_schema', new Set(['user_mapping_options', 'user_mappings', '_pg_user_mappings'])],
@@ -295,6 +306,35 @@ function rangeName(type: string, body: JsonNode): string | undefined {
   return type === 'RangeSubselect' || type === 'JoinExpr' ? aliasName : undefined
 }
 
+/** The functions that read a setting by name (SEC-01). */
+const SETTING_FUNCTIONS = new Set(['current_setting'])
+
+/**
+ * A call of a setting reader admitted only when its first argument is a
+ * string constant (optionally cast to `text`) naming a readable built-in
+ * setting; returns the refused name, or `undefined` when admitted.
+ */
+function settingCallRefusal(body: JsonNode): string | undefined {
+  if (body['func_variadic'] === true || body['agg_star'] === true) return '?'
+  const args = Array.isArray(body['args']) ? body['args'] : []
+  let first = nodeType(args[0])
+  if (first?.type === 'TypeCast') {
+    const typeName = first.body['typeName'] as JsonNode | undefined
+    const parts = names(typeName?.['names'])
+    const castName = parts?.[parts.length - 1]
+    if (castName !== 'text' || typeName?.['arrayBounds'] !== undefined) return '?'
+    first = nodeType(first.body['arg'])
+  }
+  const value =
+    first?.type === 'A_Const' &&
+    typeof first.body['sval'] === 'object' &&
+    first.body['sval'] !== null
+      ? (first.body['sval'] as JsonNode)['sval']
+      : undefined
+  if (typeof value !== 'string') return '?'
+  return isReadableSetting(value) ? undefined : value
+}
+
 /** Checks one statement body (a read) node by node. */
 function checkTree(
   major: SupportedMajor,
@@ -309,6 +349,8 @@ function checkTree(
   // reference into a function in FROM may name.
   const rangeRefs = new Set<string>()
   const functionRefs = new Map<string, Set<string>>()
+  // A relation that exposes role settings in a column (SEC-01): its `*` and whole row are refused.
+  let settingBearing = false
   let refusal: Refusal | undefined
   const at = (body: JsonNode) => {
     const position = location(body, indexOf)
@@ -321,6 +363,14 @@ function checkTree(
     }
     const name = rangeName(type, body)
     if (name !== undefined) rangeRefs.add(name)
+    if (
+      type === 'RangeVar' &&
+      typeof body['relname'] === 'string' &&
+      SETTING_BEARING_RELATIONS.has(body['relname']) &&
+      (body['schemaname'] === undefined || body['schemaname'] === 'pg_catalog')
+    ) {
+      settingBearing = true
+    }
     if (type === 'RangeFunction') {
       const named = functionColumns(body)
       if (named === undefined) {
@@ -379,6 +429,16 @@ function checkTree(
         })
         return false
       }
+      if (builtin && SETTING_FUNCTIONS.has(name)) {
+        const setting = settingCallRefusal(body)
+        if (setting !== undefined) {
+          refusal = refuse('QUERY_CONSTRUCT_UNSUPPORTED', 'setting', {
+            construct: `${qualified}(${setting})`,
+            ...at(body),
+          })
+          return false
+        }
+      }
       collected.functions.add(parts?.length === 1 ? `pg_catalog.${qualified}` : qualified)
     }
     if (type === 'A_Expr') {
@@ -409,6 +469,28 @@ function checkTree(
       if (field !== undefined) {
         refusal = refuse('QUERY_CONSTRUCT_UNSUPPORTED', 'field_selection', {
           construct: String(field.body['sval'] ?? '?'),
+          ...at(body),
+        })
+        return false
+      }
+    }
+    // Role settings by column, or by the `*` or whole row of a relation that carries them, and
+    // a setting reader called as `t.current_setting` (SEC-01).
+    if (type === 'ColumnRef' && Array.isArray(body['fields'])) {
+      const fields = body['fields'].map(nodeType)
+      const last = fields[fields.length - 1]
+      const lastName = last?.type === 'String' ? last.body['sval'] : undefined
+      const star = last?.type === 'A_Star'
+      const wholeRow =
+        fields.length === 1 && typeof lastName === 'string' && rangeRefs.has(lastName)
+      if (
+        (typeof lastName === 'string' &&
+          (SETTING_COLUMNS.has(lastName) ||
+            (fields.length >= 2 && SETTING_FUNCTIONS.has(lastName)))) ||
+        (settingBearing && (star || wholeRow))
+      ) {
+        refusal = refuse('QUERY_CONSTRUCT_UNSUPPORTED', 'setting', {
+          construct: star ? '*' : String(lastName),
           ...at(body),
         })
         return false
@@ -553,6 +635,11 @@ export function admitReadSync(major: SupportedMajor, text: string): Admission {
   let statementClass: 'select' | 'values' | 'table' | 'show' | 'explain'
   let analyze = false
   if (stmt.type === 'VariableShowStmt') {
+    // SEC-01: only readable built-ins; `SHOW ALL` and every custom setting are refused.
+    const name = typeof stmt.node['name'] === 'string' ? stmt.node['name'] : ''
+    if (!isReadableSetting(name)) {
+      return refuse('QUERY_CONSTRUCT_UNSUPPORTED', 'setting', { construct: name, statement: 0 })
+    }
     return {
       ok: true,
       major,
