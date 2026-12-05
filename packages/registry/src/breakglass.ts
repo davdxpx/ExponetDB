@@ -794,3 +794,41 @@ export async function siblingGrants(q: Queryable, grantId: string): Promise<stri
   )
   return rows.map((r) => r.text('grant_id'))
 }
+
+/**
+ * Whether a person may use the grant on the target now, at the database's clock (REV-SEC R-05):
+ * the person's own, on the target, not revoked, not expired, not used up. Planning and acceptance
+ * use this; the application clock never decides a grant's end.
+ */
+export async function grantUsableNow(
+  q: Queryable,
+  grantId: string,
+  identityId: string,
+  targetId: string,
+): Promise<boolean> {
+  const { rows } = await q.query(
+    'registry.breakglass.usable_now',
+    `SELECT 1 FROM breakglass.grants
+      WHERE grant_id = $1 AND identity_id = $2 AND target_id = $3
+        AND revoked_at IS NULL AND expires_at > clock_timestamp()
+        AND (max_uses IS NULL OR uses < max_uses)`,
+    [grantId, identityId, targetId],
+  )
+  return rows.length === 1
+}
+
+/** Whether a re-authentication time is at most `seconds` old at the database's clock. */
+export async function proofFreshNow(
+  q: Queryable,
+  reauthAt: string | null,
+  seconds: number,
+): Promise<boolean> {
+  if (reauthAt === null || !Number.isFinite(Date.parse(reauthAt))) return false
+  const { rows } = await q.query(
+    'registry.breakglass.proof_fresh',
+    `SELECT $1::timestamptz <= clock_timestamp()
+            AND clock_timestamp() - $1::timestamptz <= make_interval(secs => $2) AS fresh`,
+    [reauthAt, seconds],
+  )
+  return rows[0]?.bool('fresh') === true
+}

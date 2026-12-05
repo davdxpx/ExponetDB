@@ -719,7 +719,9 @@ Wave 6 notification rule above ("refused without a channel"):
   `IDEMPOTENCY_KEY_REUSED`.
 - **Use needs a fresh proof.** Accepting a plan whose decision overrides
   rules needs the activator's re-authentication or CLI step-up within 300 s
-  (`REAUTH_REQUIRED` otherwise); the use is counted with its plan and
+  (`REAUTH_REQUIRED` otherwise); the proof's age and the grant's end are
+  judged at the database clock in planning, acceptance, dispatch and the
+  worker, never at the application clock (REV-SEC R-05); the use is counted with its plan and
   operation (`breakglass.uses`).
 - **Dispatch admission.** For every kind, a plan made under a grant starts
   (and a migration operation starts each further migration) only while the
