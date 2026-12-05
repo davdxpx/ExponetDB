@@ -3,7 +3,7 @@
 # title as a changelog entry, the template's sections on ready pull requests,
 # provenance (CLAUDE.md "Git") and frozen history, with one comment that is
 # updated in place. The job "PR checks" is a required check of the proposed
-# ruleset (.github/rulesets/main.json).
+# ruleset (exponetdb-docs/12-operations/rulesets/main.json).
 #
 # `pull_request`, never `pull_request_target`: the code of the pull request
 # runs with a token of the pull request's own permissions; a pull request from

@@ -216,26 +216,31 @@ const CONSTITUTION_EXCEPTION = /^Constitution-Exception: C-\d+: .+; expires: .+;
 // ---------------------------------------------------------------------------
 // Provenance (CLAUDE.md "Git": the owner is the author; the app exponet-bot only cuts releases)
 
-const TEXT_PROVENANCE: readonly (readonly [RegExp, string])[] = [
-  [/\bClaude\b(?!\.md)/, 'names an AI assistant ("Claude")'],
-  [/claude\.(?:ai|com)/i, 'links an AI assistant session or site'],
-  [/\bsession_[0-9A-Za-z]{8,}/, 'carries a session identifier'],
-  [/^\s*Co-Authored-By:/im, 'carries a Co-Authored-By trailer'],
-  [/noreply@anthropic\.com/i, 'carries an assistant e-mail address'],
-  [/\bAnthropic\b/, 'names an assistant vendor'],
-  [/🤖|Generated with \[/, 'carries a "generated with" badge'],
+/**
+ * Attribution, not names (CLAUDE.md "Git"): no assistant or bot as author or
+ * co-author, no session links or ids, no "generated with" badges. Product
+ * facts stay allowed: MCP clients such as "Claude Desktop", the vendor's
+ * name, its OAuth client metadata URLs (`claude.ai/oauth/…`) and the file
+ * name `CLAUDE.md`. The same set applies to the title, the description and
+ * every commit message.
+ */
+export const ATTRIBUTION: readonly (readonly [RegExp, string])[] = [
+  [
+    /^\s*Co-Authored-By:.*(?:claude|anthropic|\[bot\]|noreply@)/im,
+    'a Co-Authored-By trailer of an assistant or a bot',
+  ],
+  [/^\s*Claude-Session:/im, 'a session trailer'],
+  [/claude\.ai\/code\b/i, 'a link to an assistant session'],
+  [/\bsession_[0-9A-Za-z]{16,}\b/, 'a session identifier'],
+  [/noreply@anthropic\.com/i, "an assistant's e-mail address"],
+  [/🤖|Generated (?:with|by) \[?Claude/i, 'a "generated with" badge'],
+  [
+    /\b(?:written|generated|authored|created|coded|developed|co-authored) (?:by|with) (?:Claude|an AI assistant)\b/i,
+    'an assistant named as an author',
+  ],
 ]
 
 const MACHINE_AUTHOR = /claude|anthropic|\[bot\]|noreply@github\.com$/i
-const COMMIT_TRAILERS: readonly (readonly [RegExp, string])[] = [
-  [
-    /^Co-Authored-By:.*(?:claude|anthropic|\[bot\]|noreply)/im,
-    'a Co-Authored-By trailer of an assistant or bot',
-  ],
-  [/^Claude-Session:/im, 'a session trailer'],
-  [/claude\.ai\/code/i, 'a session link'],
-  [/Generated with \[Claude/i, 'a "generated with" line'],
-]
 
 export const OWNER = { name: '𝕏0L0™', email: 'davdxpx@gmail.com' } as const
 
@@ -249,15 +254,15 @@ export function provenanceFindings(
     ['title', title],
     ['description', body],
   ] as const) {
-    for (const [re, what] of TEXT_PROVENANCE) {
+    for (const [re, what] of ATTRIBUTION) {
       if (re.test(text)) {
-        out.push({ level: 'error', check: 'provenance', message: `The ${where} ${what}.` })
+        out.push({ level: 'error', check: 'provenance', message: `The ${where} carries ${what}.` })
       }
     }
   }
   for (const c of commits) {
     const short = c.sha.slice(0, 7)
-    for (const [re, what] of COMMIT_TRAILERS) {
+    for (const [re, what] of ATTRIBUTION) {
       if (re.test(c.message)) {
         out.push({
           level: 'error',
@@ -309,6 +314,23 @@ export function evaluate(input: PrInput): PrResult {
   const security = title?.type === 'security'
   if (title?.breaking === true) sticky.add('breaking')
   if (security) sticky.add('security')
+  // Sticky labels outlive a retitle; say what they still do (review P3-3).
+  if (title !== undefined && !security && input.labels.includes('security')) {
+    findings.push({
+      level: 'warning',
+      check: 'labels',
+      message:
+        'The label `security` is set but the title is not `security:`: the merge is still released at once and listed under Security. Remove the label if that is not meant.',
+    })
+  }
+  if (title !== undefined && !title.breaking && input.labels.includes('breaking')) {
+    findings.push({
+      level: 'warning',
+      check: 'labels',
+      message:
+        'The label `breaking` is set but the title has no `!`: every component the change touches gets a breaking release (narrow it with `breaking: <component>`).',
+    })
+  }
 
   // Areas, size, risk
   for (const a of areasOf(paths)) derived.add(`area: ${a}`)
@@ -391,7 +413,7 @@ export function evaluate(input: PrInput): PrResult {
   // Constitution exceptions
   for (const line of input.body.split('\n')) {
     const l = line.trim()
-    if (l.startsWith('Constitution-Exception:') && !CONSTITUTION_EXCEPTION.test(l)) {
+    if (/^constitution[- ]exception\s*:/i.test(l) && !CONSTITUTION_EXCEPTION.test(l)) {
       findings.push({
         level: 'error',
         check: 'constitution',
