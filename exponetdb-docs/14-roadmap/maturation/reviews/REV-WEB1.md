@@ -286,7 +286,7 @@ adopted repository before merge.
 | `bun run --cwd apps/web typecheck` | pass |
 | `vitest run` on the 13 touched web test files/dirs | 51 files, 787 tests, pass |
 | `vitest run` in `packages/ui-patterns` | 91 files, 1146 tests, pass |
-| `vitest run` full `apps/web` suite | running at the time of this commit; result added in a follow-up commit |
+| `vitest run` full `apps/web` suite | 174 files, 2557 tests, pass |
 | `bun run check` (Biome, 2497 files) | pass |
 | `bun run ui-safety` | holds (1102 files, 1 documented exception) |
 | `bun run third-party` | holds (171 copied files registered and reviewed) |
