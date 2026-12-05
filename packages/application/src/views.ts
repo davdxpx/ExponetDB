@@ -770,3 +770,37 @@ async function appliedSomewhere(q: Queryable, migrationId: string): Promise<bool
   )
   return rows[0]?.bool('applied') ?? false
 }
+
+/** What a verify-check detail reads to a caller who may not read the target's rows (D-MIG-5). */
+export const WITHHELD_DETAIL = '<withheld: row values need data.read on this production target>'
+
+interface DetailLayers {
+  readonly structural: VerificationLayer
+  readonly runtime: VerificationLayer
+  readonly engine: VerificationLayer
+}
+
+/** Whether any layer of the runs carries a check detail (a value read from the target). */
+export function hasCheckDetail(runs: readonly DetailLayers[] | undefined): boolean {
+  return (runs ?? []).some((r) =>
+    [r.structural, r.runtime, r.engine].some((l) => (l.firstFailure?.detail ?? null) !== null),
+  )
+}
+
+/**
+ * The runs with every check detail replaced by {@link WITHHELD_DETAIL} (D-MIG-5, review REV-MIG
+ * round 2): a failing verify.sql check's detail is a value read from the target's rows, so on
+ * production it follows the data-read policy. The check name, the counts and the outcomes stay.
+ */
+export function withholdCheckDetails<T extends DetailLayers>(runs: readonly T[]): T[] {
+  const layer = (l: VerificationLayer): VerificationLayer =>
+    l.firstFailure === null || l.firstFailure.detail === null
+      ? l
+      : { ...l, firstFailure: { ...l.firstFailure, detail: WITHHELD_DETAIL } }
+  return runs.map((r) => ({
+    ...r,
+    structural: layer(r.structural),
+    runtime: layer(r.runtime),
+    engine: layer(r.engine),
+  }))
+}
