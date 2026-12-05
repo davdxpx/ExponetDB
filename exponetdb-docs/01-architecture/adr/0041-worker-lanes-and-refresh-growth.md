@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed** (maturation workstream STAB, 2026-12-05); nothing here is built; the owner decides [OD-78](../../00-product/open-decisions.md#od-78-worker-concurrency-lanes) and [OD-79](../../00-product/open-decisions.md#od-79-retention-of-system-refresh-operations) |
+| Status | **Proposed** (maturation workstream STAB, 2026-12-05); nothing here is built; the owner decides [OD-83](../../00-product/open-decisions.md#od-83-worker-concurrency-lanes) and [OD-84](../../00-product/open-decisions.md#od-84-retention-of-system-refresh-operations) |
 | Date | 2026-12-05 |
 | Builds on | [`operations-engine.md` §4.2](../../02-control-plane/operations-engine.md#42-workers-and-leases), [`data-retention.md`](../../02-control-plane/data-retention.md), OD-73 |
 | Findings | STB-07 and STB-10 of the [stability discovery](../../14-roadmap/maturation/discovery/stability.md) |
@@ -56,7 +56,7 @@ are no different from two worker processes, which the engine already supports.
 
 ### 2. Growth of system refreshes (STB-10)
 
-Two options for the owner (OD-79):
+Two options for the owner (OD-84):
 
 - **(a) Retention class.** A new data class "system refresh operations that succeeded" (actor
   `system:worker`, kind `backup.catalog.refresh`, state `succeeded`): plan, events, job rows
@@ -84,6 +84,6 @@ Either way the operation progress read gets a `LIMIT` and a cursor.
 
 | Piece | State |
 |---|---|
-| Lanes | PLANNED (OD-78) |
-| Retention of system refreshes | PLANNED (OD-79); not built because no retention rule allows deleting these records |
+| Lanes | PLANNED (OD-83) |
+| Retention of system refreshes | PLANNED (OD-84); not built because no retention rule allows deleting these records |
 | `LIMIT` on the progress read | PLANNED |
