@@ -174,11 +174,14 @@ function Health({ health }: { readonly health: InstallationHealth }): ReactNode 
           </span>
         ) : null}
       </p>
-      <ul id="installation-components" className="flex flex-col gap-2">
+      <ul
+        id="installation-components"
+        className="m-0 flex list-none flex-col divide-y divide-border p-0"
+      >
         {health.components.map((component) => (
           <li
             key={component.component}
-            className="flex flex-col gap-1 rounded-md border border-default p-3"
+            className="flex flex-col gap-1 py-3"
             data-component={component.component}
             data-state={component.state}
           >
