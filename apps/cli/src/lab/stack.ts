@@ -471,6 +471,16 @@ const NODE_ROOT_KEY = 'node-root.key'
  * other secrets (0600); it never enters the Control Store.
  */
 async function initAgentPki(env: LabEnv, lab: LabRecord): Promise<void> {
+  // REV-DBX P3-7: a PKI that exists in the store although the lab has no key file (init committed,
+  // writing the key file failed) is never initialized again, which `node-pki init` refuses; the lab
+  // records it and goes on without the root key, which only a re-issue of the PKI would need.
+  if (await pkiInStore(env, lab)) {
+    env.progress(
+      'agent PKI: already initialized in the Control Store; its root key file is missing',
+    )
+    await writeSecret(env.paths, NODE_PKI_MARKER, 'initialized; root key not kept by the lab\n')
+    return
+  }
   env.progress('agent PKI: node-pki init (login exdb_worker) for the lab gateway')
   const split = '--EXDB-LAB-SPLIT--'
   const host = gatewayHost(env.labId)
@@ -488,12 +498,34 @@ async function initAgentPki(env: LabEnv, lab: LabRecord): Promise<void> {
   await writeSecret(env.paths, NODE_ROOT_KEY, out.slice(at + split.length + 1))
 }
 
-/** True when this lab's agent PKI was initialized by the lab (its root key is kept). */
+/** Marks a lab whose PKI exists in the store without a kept root key (REV-DBX P3-7). */
+const NODE_PKI_MARKER = 'node-pki.initialized'
+
+/** True when this lab's agent PKI is set up: its root key is kept, or the marker says it exists. */
 async function hasAgentPki(env: LabEnv): Promise<boolean> {
-  return readSecret(env.paths, NODE_ROOT_KEY).then(
-    () => true,
-    () => false,
+  for (const name of [NODE_ROOT_KEY, NODE_PKI_MARKER]) {
+    if (
+      await readSecret(env.paths, name).then(
+        () => true,
+        () => false,
+      )
+    )
+      return true
+  }
+  return false
+}
+
+/** Whether the Control Store already holds job keys (`node-pki job-key list`, worker login). */
+async function pkiInStore(env: LabEnv, lab: LabRecord): Promise<boolean> {
+  const out = await imageCommand(
+    env,
+    lab,
+    'node-pki job-key list',
+    'exec node /app/bin/exponetdb.mjs node-pki job-key list',
+    { network: true, envFile: join(env.paths.secrets, 'node-pki.env') },
   )
+  const keys = (JSON.parse(out) as { readonly keys?: readonly unknown[] }).keys
+  return Array.isArray(keys) && keys.length > 0
 }
 
 async function startProcesses(env: LabEnv, lab: LabRecord): Promise<LabRecord> {
