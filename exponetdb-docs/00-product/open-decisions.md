@@ -2247,11 +2247,13 @@ History:
 
 ## OD-81. Node scopes at MCP consent
 
-- **Status.** OPEN (2026-12-05, maturation SEC-02). **[DECIDED]** (built in the same change, as a
-  consequence of [OD-29](#od-29-node-changes-by-machine-callers-through-mcp-g5-follow-up-f9) (c)):
-  the engine refuses an MCP client `node.plan`, `node.inspect` and every `nodes.operate` kind,
-  also through `plan.apply`, `plan.withdraw` and `operation.cancel`. Open is only the consent
-  side.
+- **Status.** OPEN (2026-12-05, maturation SEC-02). Built in the same change: the engine
+  refuses an MCP client `node.plan` and every `nodes.operate` kind, also through `plan.apply`,
+  `plan.withdraw` and `operation.cancel` (**[DECIDED]** by
+  [OD-29](#od-29-node-changes-by-machine-callers-through-mcp-g5-follow-up-f9) (c), now enforced
+  by the engine), and `node.inspect`, a read job (**[PROPOSED]**: OD-29 (c) names plans and
+  applies; no MCP tool calls `node.inspect`, the owner confirms the tightening). Open is the
+  consent side.
 - **Question.** `nodes.plan` (`delegable`) and `nodes.operate:nonprod`/`:prod` (`tiered`) are
   still MCP-grantable, so the consent page can offer an MCP client scopes that now grant it
   nothing on a node. Should consent stop offering them?
@@ -2265,8 +2267,8 @@ History:
 
 ## OD-82. Refusing an unverified Control Store connection by default
 
-- **Status.** OPEN (2026-12-05, maturation SEC-07). **[DECIDED]** for this release (staged,
-  after the orchestrating session's review): a Control Store URL to another host that does not
+- **Status.** OPEN (2026-12-05, maturation SEC-07). **[PROPOSED]** for this release, built
+  (staged, taken by the orchestrating session after its review; owner check pending): a Control Store URL to another host that does not
   verify the server starts with a startup warning and the readiness finding
   `control_store_plaintext` or `control_store_unverified`; `EXPONETDB_CONTROL_STORE_TLS=require`
   refuses it, `disable` acknowledges plaintext on a private network

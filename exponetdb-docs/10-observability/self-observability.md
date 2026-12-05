@@ -136,9 +136,9 @@ judgement and an enrollment token's reveal window are taken from the database's 
 worker keeps its belief about its operation lease on the monotonic clock, so a stepped or
 skewed process clock neither stretches a plan's life nor flaps the nodes nor decides the lease.
 
-**[DECIDED]** (maturation SEC-07, staged) Every role's readiness has the degrading check
+**[PROPOSED]** (maturation SEC-07, staged; built, owner check pending) Every role's readiness has the degrading check
 `control_store_transport`: it warns `control_store_plaintext` (no TLS) or
-`control_store_unverified` (`sslmode=require` or `verify-ca`) when the role reaches a Control
+`control_store_unverified` (TLS that skips the certificate or name check, as the `pg` driver reads the URL) when the role reaches a Control
 Store on another host without verifying the server and without
 `EXPONETDB_CONTROL_STORE_TLS=disable`; the role also logs `startup.control_store_transport`
 once at startup with the same reason (never the URL). The role stays `degraded`, never
