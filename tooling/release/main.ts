@@ -317,11 +317,7 @@ async function refreshDrafts(
   // (review REV-REL N-3). Updates never send `draft`.
   const stillPendingDraft = async (r: Release): Promise<boolean> => {
     const fresh = await gh.getRelease(r.id)
-    return (
-      fresh !== undefined &&
-      fresh.draft &&
-      (await gh.getRef(`tags/${fresh.tag_name}`)) === undefined
-    )
+    return fresh?.draft === true && (await gh.getRef(`tags/${fresh.tag_name}`)) === undefined
   }
   for (const p of pendings) {
     const spec = componentSpec(p.component)
