@@ -26,6 +26,11 @@ describe('the administration of a cluster', () => {
       within(await slot('memory-limit')).getByRole('button', { name: 'Declare memory limit' }),
     )
     const dialog = await screen.findByRole('dialog', { name: 'Declare the memory limit' })
+    // Nothing is preselected: the page cannot read the declared value (REV-WEB1 P2-4).
+    expect(within(dialog).getByLabelText('PostgreSQL runs with')).toHaveValue('')
+    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
+    expect(within(dialog).getByText('Choose what is true on the host.')).toBeVisible()
+    expect(world.changes).toHaveLength(0)
     await user.selectOptions(within(dialog).getByLabelText('PostgreSQL runs with'), 'overcommit')
     expect(within(dialog).getByText('The host runs vm.overcommit_memory=2.')).toBeVisible()
     await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
@@ -109,8 +114,21 @@ describe('the administration of a cluster', () => {
       within(await slot('memory-limit')).getByRole('button', { name: 'Declare memory limit' }),
     )
     const dialog = await screen.findByRole('dialog')
+    await user.selectOptions(within(dialog).getByLabelText('PostgreSQL runs with'), 'none')
     await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('SCOPE_INSUFFICIENT')
+  })
+
+  it('needs registry.manage for the whole installation, not for one product (REV-WEB1 P2-3)', async () => {
+    const world = new World()
+    world.permissionScopes.set('registry.manage', [
+      { kind: 'product', productId: 'prd_01M4S9000000000000000000P1' },
+    ])
+    mountApp(DETAIL, world)
+    const button = within(await slot('memory-limit')).getByRole('button', {
+      name: 'Declare memory limit',
+    })
+    expect(button).toBeDisabled()
   })
 
   it('names the missing permission and offers nothing on a retired cluster', async () => {

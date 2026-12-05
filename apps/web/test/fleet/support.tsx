@@ -202,6 +202,8 @@ export type Permission = ResponseOf<'getMe'>['effectivePermissions'][number]['pe
 export class World {
   /** The permissions the signed-in person holds (at any scope); none by default. */
   permissions: Permission[] = []
+  /** The scopes of a permission in `me`; a permission not here is held globally. */
+  readonly permissionScopes = new Map<Permission, unknown[]>()
   fleet: Fleet = fleetFixture()
   findings: FleetFinding[] = []
   findingsNextCursor: string | null = null
@@ -343,7 +345,7 @@ function me(world: World) {
     bindings: [],
     effectivePermissions: world.permissions.map((permission) => ({
       permission,
-      scopes: [{ kind: 'global' }],
+      scopes: world.permissionScopes.get(permission) ?? [{ kind: 'global' }],
     })),
   }
 }

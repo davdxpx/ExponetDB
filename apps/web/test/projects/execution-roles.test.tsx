@@ -145,7 +145,7 @@ describe('the execution roles page', () => {
   it('shows revoked exceptions with show=all and links the filter in the address', async () => {
     mountApp(`${PAGE}?show=all`, world())
     expect(await screen.findByText('old_role')).toBeVisible()
-    expect(screen.getByRole('link', { name: 'In force' })).toHaveAttribute('href', PAGE)
+    expect(screen.getByRole('link', { name: 'Not revoked' })).toHaveAttribute('href', PAGE)
   })
 
   it('plans the bindings of an environment and opens the plan', async () => {
@@ -269,7 +269,7 @@ describe('the execution roles page', () => {
     mountApp(PAGE, world({ projectId: PROJECT, defaults: {}, environments: [], exceptions: [] }))
     expect(await screen.findByText('The project defines no execution role alias.')).toBeVisible()
     expect(screen.getAllByText('The project has no environment yet.').length).toBeGreaterThan(0)
-    expect(screen.getByText('No exception is in force.')).toBeVisible()
+    expect(screen.getByText('No exception is declared.')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Declare an exception' })).toBeDisabled()
   })
 
@@ -280,6 +280,48 @@ describe('the execution roles page', () => {
     mountApp(PAGE, w)
     expect(await screen.findByText(/is not in the projects this page reads/)).toBeVisible()
     expect(w.gets('/execution-roles')).toHaveLength(0)
+  })
+
+  it('is neither linked nor read for a person whose binding covers one environment only (REV-WEB1 P1-2)', async () => {
+    const w = world()
+    w.permissionScopes.set('migrations.read', [{ kind: 'environment', environmentId: STAGING }])
+    mountApp('/p/shop/platform', w)
+    await screen.findByRole('heading', { level: 1, name: /Platform/ })
+    expect(screen.queryByRole('link', { name: 'Execution roles' })).toBeNull()
+    cleanup()
+    const direct = world()
+    direct.permissionScopes.set('migrations.read', [
+      { kind: 'environment', environmentId: STAGING },
+    ])
+    mountApp(PAGE, direct)
+    expect(
+      await screen.findByRole('heading', { name: /execution roles/i, level: 2 }),
+    ).toBeInTheDocument()
+    expect(document.querySelector('[data-state="not-permitted"]')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(direct.gets('/execution-roles')).toHaveLength(0)
+  })
+
+  it('says not permitted, not "try again", when the server hides the read', async () => {
+    const w = world()
+    w.failures.set('execution-roles', { status: 404, code: 'NOT_FOUND', message: 'Not found.' })
+    mountApp(PAGE, w)
+    await waitFor(() =>
+      expect(document.querySelector('[data-state="not-permitted"]')).not.toBeNull(),
+    )
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
+  it('offers a change only in an environment registry.manage covers (REV-WEB1 P2-3)', async () => {
+    const w = world()
+    w.permissionScopes.set('registry.manage', [{ kind: 'environment', environmentId: STAGING }])
+    mountApp(PAGE, w)
+    const staging = await screen.findByRole('region', { name: /^staging/ })
+    expect(within(staging).getByRole('button', { name: 'Change roles' })).toBeEnabled()
+    const production = screen.getByRole('region', { name: /^production/ })
+    expect(within(production).getByRole('button', { name: 'Change roles' })).toBeDisabled()
+    // The production exception cannot be revoked by a staging-only binding.
+    expect(screen.getByRole('button', { name: 'Revoke' })).toBeDisabled()
   })
 
   it('is linked from the project home', async () => {

@@ -290,6 +290,32 @@ describe('the import analysis', () => {
   })
 })
 
+describe('the import analysis without a usable input (REV-WEB1 P2-5)', () => {
+  it('is disabled with the reason when the project has no nonprod target besides this one', async () => {
+    const w = world()
+    w.update('shop/platform/development', { tier: 'prod' })
+    mountOps(page('import'), w)
+    const button = await screen.findByRole('button', { name: 'Plan an import analysis' })
+    await waitFor(() => expect(button).toBeDisabled())
+    expect(button).toHaveAccessibleDescription(/there is none/)
+  })
+
+  it('refuses a file that is not UTF-8 instead of replaying replaced bytes', async () => {
+    const user = userEvent.setup()
+    mountOps(page('import'), world())
+    const button = await screen.findByRole('button', { name: 'Plan an import analysis' })
+    await waitFor(() => expect(button).toBeEnabled())
+    await user.click(button)
+    const dialog = await screen.findByRole('dialog', { name: 'Plan a legacy import analysis' })
+    await user.upload(within(dialog).getByLabelText('Legacy SQL files'), [
+      new File([new Uint8Array([0x63, 0xff, 0xfe, 0x3b])], '0001_a.sql'),
+    ])
+    await user.type(within(dialog).getByLabelText('Baseline name'), 'legacy')
+    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
+    expect(await within(dialog).findByText(/could not be read as UTF-8/)).toBeVisible()
+  })
+})
+
 describe('purging bundle revisions', () => {
   it('plans the purge with a reason from the timeline', async () => {
     const user = userEvent.setup()

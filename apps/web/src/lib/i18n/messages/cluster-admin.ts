@@ -17,6 +17,10 @@ export const clusterAdminMessages = {
   'clusterAdmin.memory.body':
     'Declare what is true on the host; ExponetDB does not change the host. The plan opens for review; nothing changes until it is applied.',
   'clusterAdmin.memory.field': 'PostgreSQL runs with',
+  'clusterAdmin.memory.unchosen': 'Choose what is true on the host',
+  'clusterAdmin.memory.choose': 'Choose what is true on the host.',
+  'clusterAdmin.memory.current':
+    'This page cannot read the value declared today. Declaring the same value again is refused as no change.',
   'clusterAdmin.memory.cgroup': 'A memory limit on the service',
   'clusterAdmin.memory.overcommit': 'Strict overcommit on the host',
   'clusterAdmin.memory.none': 'No memory limit',

@@ -4,9 +4,11 @@ import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
+import { useMe } from '../../lib/session/guard.tsx'
+import { holdsAt } from '../../lib/session/holds-at.ts'
 import { useGuardedPlan } from '../targets/plan-request.ts'
 import { FormDialog } from '../wave9/form-dialog.tsx'
-import { ActionButton, SelectField, useHolds } from '../wave9/parts.tsx'
+import { ActionButton, SelectField } from '../wave9/parts.tsx'
 import { nodesQuery } from './keys.ts'
 import { nodeIsTerminal } from './model.ts'
 
@@ -40,9 +42,10 @@ export function ClusterAdministration({ cluster }: { readonly cluster: Cluster }
   )
 }
 
+/** Production authority over the registry whatever the cluster's tier: only a global binding covers it. */
 function useManageReason(): string | undefined {
-  const holds = useHolds()
-  return holds('registry.manage')
+  const me = useMe()
+  return holdsAt(me, 'registry.manage', {})
     ? undefined
     : t('clusterAdmin.notPermitted', { permission: 'registry.manage' })
 }
@@ -65,14 +68,15 @@ function DeclareMemoryLimit({ cluster }: { readonly cluster: Cluster }): ReactNo
   const createPlan = useGuardedPlan()
   const notPermitted = useManageReason()
   const [open, setOpen] = useState(false)
-  const [limit, setLimit] = useState<MemoryLimit>('cgroup')
+  // The cluster read does not carry the declared value: nothing is preselected (REV-WEB1 P2-4).
+  const [limit, setLimit] = useState<MemoryLimit | ''>('')
   return (
     <>
       <ActionButton
         label={t('clusterAdmin.memory.declare')}
         disabledReason={notPermitted}
         onClick={() => {
-          setLimit('cgroup')
+          setLimit('')
           setOpen(true)
         }}
         data-action="memory-limit"
@@ -83,23 +87,29 @@ function DeclareMemoryLimit({ cluster }: { readonly cluster: Cluster }): ReactNo
         title={t('clusterAdmin.memory.dialog')}
         description={t('clusterAdmin.memory.body')}
         submitLabel={t('clusterAdmin.plan')}
+        problem={limit === '' ? t('clusterAdmin.memory.choose') : undefined}
         onSubmit={() =>
-          createPlan(() =>
-            client.operation('planClusterMemoryLimit', {
-              params: { clusterId: cluster.id },
-              body: { memoryLimit: limit },
-            }),
-          )
+          limit === ''
+            ? Promise.resolve()
+            : createPlan(() =>
+                client.operation('planClusterMemoryLimit', {
+                  params: { clusterId: cluster.id },
+                  body: { memoryLimit: limit },
+                }),
+              )
         }
       >
-        <SelectField
+        <SelectField<MemoryLimit | ''>
           label={t('clusterAdmin.memory.field')}
           value={limit}
-          options={MEMORY_LIMITS.map((value) => ({ value, label: t(MEMORY_KEYS[value]) }))}
+          options={[
+            { value: '', label: t('clusterAdmin.memory.unchosen') },
+            ...MEMORY_LIMITS.map((value) => ({ value, label: t(MEMORY_KEYS[value]) })),
+          ]}
           onChange={setLimit}
         />
         <p className="m-0 text-xs text-foreground-light" data-hint={limit}>
-          {t(MEMORY_HINT_KEYS[limit])}
+          {limit === '' ? t('clusterAdmin.memory.current') : t(MEMORY_HINT_KEYS[limit])}
         </p>
       </FormDialog>
     </>

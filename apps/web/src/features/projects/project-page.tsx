@@ -18,6 +18,8 @@ import type { ReactNode } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
+import { useMe } from '../../lib/session/guard.tsx'
+import { holdsAt } from '../../lib/session/holds-at.ts'
 import { projectHref } from '../../shell/navigation.ts'
 import { NotFoundPage } from '../../shell/not-found.tsx'
 import { TargetConnectButton } from '../connect/target-connect-sheet.tsx'
@@ -111,6 +113,7 @@ function ProjectHeader({
   readonly row: ProjectRow | undefined
 }): ReactNode {
   const Link = useLinkComponent()
+  const me = useMe()
   return (
     <PageHeader size="large">
       <PageHeaderMeta>
@@ -146,11 +149,17 @@ function ProjectHeader({
               {t('targets.title')}
             </Link>
           </Button>
-          <Button asChild size="small" variant="default">
-            <Link href={`${projectHref(product, project)}/execution-roles`}>
-              {t('executionRoles.title')}
-            </Link>
-          </Button>
+          {row !== undefined &&
+          holdsAt(me, 'migrations.read', {
+            productId: row.project.productId,
+            projectId: row.project.id,
+          }) ? (
+            <Button asChild size="small" variant="default">
+              <Link href={`${projectHref(product, project)}/execution-roles`}>
+                {t('executionRoles.title')}
+              </Link>
+            </Button>
+          ) : null}
           <TargetConnectButton product={product} project={project} />
         </PageHeaderAside>
       </PageHeaderMeta>

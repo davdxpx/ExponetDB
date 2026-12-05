@@ -11,11 +11,18 @@ import {
   Label,
   Textarea,
 } from '@exponetdb/ui'
-import { type ActionFailure, UntrustedName, useNavigate } from '@exponetdb/ui-patterns'
+import {
+  type ActionFailure,
+  readableValue,
+  UntrustedName,
+  useNavigate,
+} from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
 import { type ChangeEvent, type ReactNode, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
+import { useMe } from '../../lib/session/guard.tsx'
+import { holdsAt } from '../../lib/session/holds-at.ts'
 import { failureOf } from '../plans/failure.ts'
 import { environmentsQuery } from '../target/keys.ts'
 import { useTargetScope } from '../target/scope.tsx'
@@ -44,10 +51,30 @@ import {
  * A plan opens its review page; nothing is applied here.
  */
 
-function useNotPermitted(): (
-  permission: Parameters<ReturnType<typeof useHolds>>[0],
-) => string | undefined {
+type Permission = Parameters<ReturnType<typeof useHolds>>[0]
+
+/**
+ * Whether the session holds a permission at a scope that covers this target (its product,
+ * project, environment or itself; REV-WEB1 P2-3). Before the target is read, any scope counts;
+ * the server decides every request.
+ */
+function useTargetHolds(): (permission: Permission) => boolean {
+  const me = useMe()
   const holds = useHolds()
+  const target = readableValue(useTargetScope().read)
+  return (permission) =>
+    target === undefined
+      ? holds(permission)
+      : holdsAt(me, permission, {
+          productId: target.productId,
+          projectId: target.projectId,
+          environmentId: target.environmentId,
+          targetId: target.id,
+        })
+}
+
+function useNotPermitted(): (permission: Permission) => string | undefined {
+  const holds = useTargetHolds()
   return (permission) =>
     holds(permission) ? undefined : t('migrationRecovery.notPermitted', { permission })
 }
@@ -221,7 +248,7 @@ function DisabledAwareItem(props: {
  * when the person holds neither, instead of a disabled menu in every row (REV-WEB1 P2-1).
  */
 export function useRecoveryNote(): string | undefined {
-  const holds = useHolds()
+  const holds = useTargetHolds()
   return holds('migrations.plan') || holds('migrations.apply')
     ? undefined
     : t('migrationRecovery.actions.notPermitted')
@@ -429,6 +456,7 @@ export function ImportAnalysisAction(): ReactNode {
   const [baseline, setBaseline] = useState('')
   const [files, setFiles] = useState<readonly LegacyFile[]>([])
   const [reading, setReading] = useState(false)
+  const [fileProblem, setFileProblem] = useState<string | undefined>(undefined)
   const [ledgers, setLedgers] = useState<ReadonlySet<Ledger>>(new Set())
   const chosenScratch = scratches.find((target) => target.path === scratch)?.path
   const filesIssue = legacyFilesProblem(files)
@@ -439,17 +467,28 @@ export function ImportAnalysisAction(): ReactNode {
         ? t('migrationRecovery.import.baseline.invalid')
         : reading
           ? t('migrationRecovery.import.files.reading')
-          : filesIssue !== undefined
-            ? t(FILES_PROBLEM_KEYS[filesIssue])
-            : undefined
+          : fileProblem !== undefined
+            ? fileProblem
+            : filesIssue !== undefined
+              ? t(FILES_PROBLEM_KEYS[filesIssue])
+              : undefined
   const choose = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const list = [...(event.target.files ?? [])]
     setReading(true)
+    setFileProblem(undefined)
     try {
+      // Decoded strictly: a file that is not UTF-8 is refused, never replayed with replaced bytes.
+      const decoder = new TextDecoder('utf-8', { fatal: true })
       const read = await Promise.all(
-        list.map(async (file) => ({ name: file.name, text: await file.text() })),
+        list.map(async (file) => ({
+          name: file.name,
+          text: decoder.decode(await file.arrayBuffer()),
+        })),
       )
       setFiles(sortLegacyFiles(read))
+    } catch {
+      setFiles([])
+      setFileProblem(t('migrationRecovery.import.files.unreadable'))
     } finally {
       setReading(false)
     }
@@ -464,7 +503,12 @@ export function ImportAnalysisAction(): ReactNode {
     <>
       <ActionButton
         label={t('migrationRecovery.import')}
-        disabledReason={reason}
+        disabledReason={
+          reason ??
+          (targets.data !== undefined && scratches.length === 0
+            ? t('migrationRecovery.import.scratch.noneExists')
+            : undefined)
+        }
         onClick={() => {
           setScratch(scratches[0]?.path ?? '')
           setBaseline('')
