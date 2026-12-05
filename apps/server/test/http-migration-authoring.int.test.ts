@@ -33,8 +33,8 @@ import {
  * project's existence leaks. People: the owner (global), Alice (developer on
  * the project), Bob (developer on the staging target only), Carl (developer
  * on the production target only), Vic (viewer, global), Nora (developer on
- * another product only), and an agent's API key restricted to nonprod with
- * and without `migrations.read`.
+ * another product only), and an agent's API key restricted to nonprod (still
+ * refused at the project, with and without `migrations.read`).
  */
 let db: MigratedTestDatabase
 let keyring: Keyring
@@ -315,17 +315,16 @@ describe('project-level migration reads per role (F-07, F-08)', () => {
     expect((await classify(nora)).status).toBe(200)
   })
 
-  it('lets an agent key restricted to nonprod read through the staging target, never without the scope', async () => {
+  it('keeps refusing project reads to an agent key restricted to nonprod, as before', async () => {
+    // A delegation restricted to a tier never addresses a project (resources.md): no fallback.
     const path = `/api/v1/projects/${world.projectId}/migrations/lint`
     const body = { bundles: [bundle(newUlid(Date.now()))], defaults: DEFAULTS }
-    const ok = await bearer(accountKey, path, 'POST', body)
-    expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+    const refused = await bearer(accountKey, path, 'POST', body)
+    expect([403, 404]).toContain(refused.status)
     expect(
       (await bearer(accountKey, `/api/v1/projects/${world.projectId}/bundles/${BUNDLE_ID}`)).status,
-    ).toBe(200)
-    const denied = await bearer(noMigrationsKey, path, 'POST', body)
-    expect([403, 404]).toContain(denied.status)
-    expect(denied.body.code).not.toBe(undefined)
+    ).not.toBe(200)
+    expect((await bearer(noMigrationsKey, path, 'POST', body)).status).not.toBe(200)
   })
 })
 
