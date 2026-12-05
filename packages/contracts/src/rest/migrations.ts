@@ -782,8 +782,13 @@ export const MigrationVerifyRequestSchema = z
   })
   .meta({ id: 'MigrationVerifyRequest' })
 
+const PlanUnderGrantMember = BreakGlassGrantIdSchema.optional().meta({
+  description:
+    "Plan under the caller's own active break-glass grant on this target (maturation BG): the overridable rules it names are overridden where they allow it; nothing else is.",
+})
+
 export const MigrationRollbackRequestSchema = z
-  .strictObject({})
+  .strictObject({ breakGlassGrantId: PlanUnderGrantMember })
   .meta({ id: 'MigrationRollbackRequest' })
 
 export const MigrationResumeRequestSchema = z
@@ -792,6 +797,7 @@ export const MigrationResumeRequestSchema = z
       description:
         'Plan a cleanup of the failed statement’s leftovers (an invalid concurrent index) before continuing.',
     }),
+    breakGlassGrantId: PlanUnderGrantMember,
   })
   .meta({ id: 'MigrationResumeRequest' })
 

@@ -758,6 +758,16 @@ Wave 6 notification rule above ("refused without a channel"):
   their own planned operations (`notify.channel.create`,
   `notify.channel.change`); the endpoint and signing secret are one sealed
   secret of the secrets store.
+- **Reach.** Migration apply, rollback (a lossy rollback without a fresh
+  backup) and resume plan requests take `breakGlassGrantId`, checked the same
+  way (the caller's own usable grant on the target, never MCP or a service
+  account). Connection plans do not (D-15: the terminate statement protects
+  replication and backup sessions whatever the policy decides).
+- **Availability.** `GET /me/break-glass-availability?plan|target` answers,
+  with the activation's own rules and without writing, whether the person
+  could activate now, the refusals with and without the degraded
+  acknowledgement, a usable grant, and for a denied migration plan the
+  re-plan request (walkthrough UXT-4).
 - **Agents (D-6).** No route above is an MCP tool; agents never activate,
   use or revoke a grant and never read a reason. `BREAK_GLASS_REQUIRED`
   names the way out for their human.

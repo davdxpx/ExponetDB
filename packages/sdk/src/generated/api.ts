@@ -1856,10 +1856,13 @@ export type MigrationProgress = {
 }
 
 export type MigrationResumeRequest = {
+  readonly breakGlassGrantId?: string
   readonly cleanup?: boolean
 }
 
-export type MigrationRollbackRequest = Record<string, never>
+export type MigrationRollbackRequest = {
+  readonly breakGlassGrantId?: string
+}
 
 export type MigrationSourceClaim = {
   readonly commit: string
