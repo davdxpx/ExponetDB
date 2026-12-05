@@ -1,6 +1,6 @@
 import { appendAuditEvent } from '@exponetdb/audit'
 import type { AuditEventInput } from '@exponetdb/contracts'
-import type { Row, Tx } from '@exponetdb/control-store'
+import { ControlStoreError, type Row, type Tx } from '@exponetdb/control-store'
 import {
   type Clock,
   InvariantError,
@@ -110,10 +110,28 @@ function phaseOf(from: OperationState, to: OperationState): Phase {
   }
 }
 
+/**
+ * Audit events a caller appends later in the same transaction (STB-03, STB-04). The audit append
+ * takes the installation-wide chain lock until COMMIT, so a transaction that still takes domain
+ * rows or reads a target afterwards appends last: the one lock order is domain rows first, the
+ * chain lock last, and nothing waits on the chain while a target answers.
+ */
+export type DeferredAudit = AuditEventInput[]
+
+export async function appendDeferredAudit(
+  tx: Tx,
+  deferred: DeferredAudit,
+  options: { readonly clock: Clock },
+): Promise<void> {
+  for (const event of deferred.splice(0)) {
+    await appendAuditEvent(tx, event, options)
+  }
+}
+
 export async function transitionOperation(
   tx: Tx,
   t: Transition,
-  options: { readonly clock: Clock },
+  options: { readonly clock: Clock; readonly deferAudit?: DeferredAudit },
 ): Promise<OperationRecord> {
   if (!canTransition(t.from, t.to)) {
     throw new OperationError('operation_transition_invalid')
@@ -142,17 +160,28 @@ export async function transitionOperation(
   }
   const finished = isTerminal(t.to)
   // A finished operation holds no lease. Only leased (worker) operations
-  // have one to clear; serve's grants do not include the lease columns.
-  const clearLease = finished && before.leaseOwner !== null
-  const updated = await tx.query(
-    clearLease ? 'operations.operation.transition_final' : 'operations.operation.transition',
-    `UPDATE operations.operations
-        SET state = $2, apply_outcome = $3, verification_outcome = $4
-            ${clearLease ? ', lease_owner = NULL, lease_expires_at = NULL' : ''}
-      WHERE operation_id = $1
-      RETURNING ${OPERATION_COLUMNS}`,
-    [t.operationId, t.to, apply, verification],
-  )
+  // have one to clear; serve's grants do not include the lease columns. A
+  // person's cancel of a queued operation whose lease ran out (STB-02) leaves
+  // the clearing to the guard (bundle operation-expired-lease-cancel).
+  const clearLease = finished && before.leaseOwner !== null && t.actor.kind === 'system'
+  const updated = await tx
+    .query(
+      clearLease ? 'operations.operation.transition_final' : 'operations.operation.transition',
+      `UPDATE operations.operations
+          SET state = $2, apply_outcome = $3, verification_outcome = $4
+              ${clearLease ? ', lease_owner = NULL, lease_expires_at = NULL' : ''}
+        WHERE operation_id = $1
+        RETURNING ${OPERATION_COLUMNS}`,
+      [t.operationId, t.to, apply, verification],
+    )
+    .catch((error: unknown) => {
+      // STB-02, REV-STAB F3: serve's change of an operation a worker holds under a live lease is
+      // refused by the guard; that is a lost race with the worker (the caller may retry), so it
+      // is the conflict `operation_state_changed`. Every other guard refusal stays an error.
+      if (workerHoldsIt(error))
+        throw new OperationError('operation_state_changed', { cause: error })
+      throw error
+    })
   const afterRow = updated.rows[0]
   if (afterRow === undefined) {
     throw new OperationError('operation_state_changed')
@@ -197,27 +226,40 @@ export async function transitionOperation(
     }
   }
   const phase = phaseOf(t.from, t.to)
-  await appendAuditEvent(
-    tx,
-    {
-      action: 'operation.state_changed',
-      phase,
-      actor: auditActor(t.actor),
-      refs: {
-        operationId: t.operationId,
-        ...(before.planId === null ? {} : { planId: before.planId }),
-      },
-      result: {
-        status: phase === 'failed' ? 'failed' : 'succeeded',
-        applyOutcome: apply,
-        verificationOutcome: verification,
-        ...(t.errorCode === undefined ? {} : { errorCode: t.errorCode }),
-      },
-      changes: { kind: before.kind, from: t.from, to: t.to },
+  const audit: AuditEventInput = {
+    action: 'operation.state_changed',
+    phase,
+    actor: auditActor(t.actor),
+    refs: {
+      operationId: t.operationId,
+      ...(before.planId === null ? {} : { planId: before.planId }),
     },
-    { clock: options.clock },
-  )
+    result: {
+      status: phase === 'failed' ? 'failed' : 'succeeded',
+      applyOutcome: apply,
+      verificationOutcome: verification,
+      ...(t.errorCode === undefined ? {} : { errorCode: t.errorCode }),
+    },
+    changes: { kind: before.kind, from: t.from, to: t.to },
+  }
+  if (options.deferAudit !== undefined) {
+    options.deferAudit.push(audit)
+  } else {
+    await appendAuditEvent(tx, audit, { clock: options.clock })
+  }
   return operationFromRow(afterRow)
+}
+
+/** The guard's refusals of a change to an operation a worker holds (`EXO02`, and `EXO01` for its lease). */
+function workerHoldsIt(error: unknown): boolean {
+  if (!(error instanceof ControlStoreError)) return false
+  if (error.sqlstate === 'EXO02') return true
+  const cause = error.cause
+  return (
+    error.sqlstate === 'EXO01' &&
+    cause instanceof Error &&
+    cause.message === 'a finished operation holds no lease'
+  )
 }
 
 export async function readOperation(

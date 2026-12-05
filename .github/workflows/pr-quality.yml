@@ -1,0 +1,51 @@
+# PR checks (exponetdb-docs/12-operations/pull-requests.md): derived labels
+# (type, area, size, risk, bundle, contracts, frozen-touch, stacked), the
+# title as a changelog entry, the template's sections on ready pull requests,
+# provenance (CLAUDE.md "Git") and frozen history, with one comment that is
+# updated in place. The job "PR checks" is a required check of the proposed
+# ruleset (exponetdb-docs/12-operations/rulesets/main.json).
+#
+# `pull_request`, never `pull_request_target`: the code of the pull request
+# runs with a token of the pull request's own permissions; a pull request from
+# a fork gets a read-only token, so its labels and comment are skipped with a
+# warning and only the verdict counts.
+name: pr-quality
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-quality-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: PR checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          # The frozen-history check reads the base commit.
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install (lockfile must be current)
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: PR checks
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun run pr:quality

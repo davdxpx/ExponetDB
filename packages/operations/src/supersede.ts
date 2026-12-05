@@ -4,7 +4,12 @@ import { WORKER_ACTOR } from './actors.ts'
 import type { OperationKind } from './kinds.ts'
 import { expandDomains, heldLocks } from './locks.ts'
 import type { PlanRecord } from './plans.ts'
-import { OPERATION_COLUMNS, operationFromRow, transitionOperation } from './transitions.ts'
+import {
+  type DeferredAudit,
+  OPERATION_COLUMNS,
+  operationFromRow,
+  transitionOperation,
+} from './transitions.ts'
 
 /** A plan names a handful of operations; more is not a recovery. */
 const MAX_NAMED = 16
@@ -29,7 +34,7 @@ export async function closeSuperseded(
   supersededBy: OperationId,
   kind: OperationKind,
   plan: PlanRecord,
-  options: { readonly clock: Clock },
+  options: { readonly clock: Clock; readonly deferAudit?: DeferredAudit },
 ): Promise<void> {
   const named = (kind.supersedes?.(plan) ?? []).slice(0, MAX_NAMED)
   if (named.length === 0) return
