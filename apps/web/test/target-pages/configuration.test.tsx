@@ -185,7 +185,7 @@ describe('the configuration page', () => {
       postgres.querySelector('[data-setting="shared_buffers"] [data-pending-restart]'),
     ).not.toBeNull()
     expect(postgres.querySelector('[data-setting="shared_buffers"]')).toHaveTextContent(
-      'after a restart',
+      'After a restart',
     )
     expect(
       postgres.querySelector('[data-setting="primary_conninfo"] [data-withheld]'),

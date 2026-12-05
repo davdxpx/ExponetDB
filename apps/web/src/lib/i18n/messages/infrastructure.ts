@@ -202,7 +202,7 @@ export const infrastructureMessages = {
   'infra.enroll.tokens.revealed': 'Revealed. It is not shown again.',
   'infra.enroll.tokens.until': 'Revealable until',
   'infra.enroll.tokens.failed': 'The enrollment failed ({code}).',
-  'infra.enroll.tokens.noCode': 'no error code',
+  'infra.enroll.tokens.noCode': 'No error code',
   'infra.enroll.tokens.noToken': 'No token was created, so there is nothing to reveal.',
   'infra.enroll.tokens.openOperation': 'Open the operation',
   'infra.enroll.tokens.running':
@@ -311,7 +311,7 @@ export const infrastructureMessages = {
     "Enter the password of one of ExponetDB's own roles on this cluster on the credentials page. It is write-only.",
   'infra.cluster.credentials.link': 'Set the {role} password',
   'infra.cluster.credentials.rotateLink': 'Rotate the {role} password',
-  'infra.cluster.credentials.afterConfirm': 'after the cluster is confirmed',
+  'infra.cluster.credentials.afterConfirm': 'After the cluster is confirmed',
   'infra.cluster.credentials.order':
     'First set the observer password, then confirm the cluster; the other roles follow after the confirmation.',
 
