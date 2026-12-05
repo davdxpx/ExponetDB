@@ -286,6 +286,8 @@ export class World {
   /** The page after `clustersNextCursor`. */
   clustersNextPage: Cluster[] = []
   nodesNextCursor: string | null = null
+  /** The page after `nodesNextCursor`. */
+  nodesNextPage: Node[] = []
   databasesTruncated = false
   endpointsTruncated = false
   clusters: Cluster[] = [cluster()]
@@ -422,8 +424,15 @@ function read(world: World, p: string, url: URL): Response {
     return json(200, { items: world.endpoints, truncated: world.endpointsTruncated })
   }
   if (p === '/api/v1/targets') return json(200, { items: world.targets, nextCursor: null })
-  if (p === '/api/v1/nodes')
+  if (p === '/api/v1/nodes') {
+    if (
+      world.nodesNextCursor !== null &&
+      url.searchParams.get('cursor') === world.nodesNextCursor
+    ) {
+      return json(200, { items: world.nodesNextPage, nextCursor: null })
+    }
     return json(200, { items: world.nodes, nextCursor: world.nodesNextCursor })
+  }
   if (p === '/api/v1/nodes/certificates') return json(200, world.certs)
   m = /^\/api\/v1\/nodes\/([^/]+)$/.exec(p)
   if (m !== null) {

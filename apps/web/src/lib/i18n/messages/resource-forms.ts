@@ -45,6 +45,7 @@ export const resourceFormMessages = {
   // ----- clusters -----
   'infra.clusters.new': 'Register cluster',
   'infra.clusters.loadMore': 'Load more clusters',
+  'infra.nodes.loadMore': 'Load more nodes',
   'infra.clusters.declared': 'Declared: {tier}',
   'infra.register.missing': 'Registering a cluster needs the permission registry.manage.',
 } as const satisfies Readonly<Record<string, string>>
