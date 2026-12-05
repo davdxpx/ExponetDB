@@ -319,6 +319,7 @@ describe('MCP tools', () => {
       'whoami',
       'plan_explain',
       'plan_list',
+      'migration_validate',
       'bundle_ingest',
       'bundles_list',
       'migration_resume_plan',

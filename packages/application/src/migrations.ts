@@ -13,6 +13,8 @@ import type {
   MigrationPlanRequest,
   MigrationStatus,
   MigrationStream,
+  MigrationValidateRequest,
+  MigrationValidation,
   OperationView,
   PlanView,
   ScratchCheck,
@@ -48,6 +50,7 @@ import {
   getProject,
   getProjectByPath,
   isObserved,
+  projectExecutionRoles,
   RegistryError,
   type TargetRecord,
 } from '@exponetdb/registry'
@@ -149,6 +152,37 @@ export class MigrationUseCases {
         status: i.status,
       })),
     } as unknown as BundleIngestResult
+  }
+
+  /**
+   * `migration.validate` (maturation AGT, UXT-5 F1): decided on the target, so
+   * a grant restricted to targets or a tier can learn the aliases its bundle
+   * names and lint it. The lint is the project lint (`migration.lint`);
+   * reads no target database and stores nothing.
+   */
+  async validate(
+    caller: CallerLike,
+    ref: string,
+    request: MigrationValidateRequest,
+  ): Promise<MigrationValidation> {
+    const target = await this.#target('migration.validate', caller, ref)
+    const roles = await projectExecutionRoles(this.#h.store, target.projectId)
+    const environment = roles.environments.find((e) => e.environmentId === target.environmentId)
+    const aliases = Object.keys(environment?.effective ?? roles.defaults)
+      .sort()
+      .slice(0, 64)
+    const bundles = request.bundles ?? []
+    const lint =
+      bundles.length === 0
+        ? null
+        : await lintProject(this.#h.store, target.projectId, {
+            bundles,
+            ...(request.defaults === undefined ? {} : { defaults: request.defaults }),
+            ...(request.postgresMajor === undefined
+              ? {}
+              : { postgresMajor: request.postgresMajor }),
+          })
+    return { targetId: target.targetId, executionRoleAliases: aliases, lint } as MigrationValidation
   }
 
   /**

@@ -23,6 +23,7 @@ import { ProjectDefaultsSchema } from '../manifest/project.ts'
 import {
   BundleSummarySchema,
   CallerCredentialSchema,
+  MigrationValidationSchema,
   PlanExplanationSchema,
 } from '../rest/agent.ts'
 import {
@@ -276,7 +277,7 @@ const McpPlanSchema = PlanReadSchema
 export const MCP_TOOLS = [
   {
     name: 'targets_list',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'List targets',
     description:
       'Lists the targets the grant can see, with path, tier, state and a health summary with its source and time. Filters by product, project, environment, tier and state. Use the path or tgt_ id of a result as the target of the other tools.',
@@ -300,7 +301,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'target_get',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Get target',
     description:
       'Target detail: environment, tier, generation, mode (an observed target is read only and refuses writes and row reads with TARGET_OBSERVED_ONLY), placement summary without addresses, ledger head, open findings. The target is a path <product>/<project>/<environment> or a tgt_ id from targets_list.' +
@@ -317,7 +318,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'target_health',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Target health',
     description:
       'Health state of a target with named conditions, probes, node and backup state, each with its source and time. A failed read is an error, never a healthy state.' +
@@ -334,7 +335,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'schema_inspect',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Inspect schema',
     description:
       'Without object: the schema overview of a target with counts and the fingerprint. With object (schema.name, or schema.function(arguments) for a function, the arguments as schema_search returns them) and kind: the object detail (columns, constraints, indexes, policies, grants, triggers, sizes). Function bodies, view definitions and policy expressions are withheld unless include names them; long catalog text is cut and the cut fields are listed.' +
@@ -385,7 +386,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'schema_search',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Search schema',
     description: `Finds the objects of a target whose name contains a pattern, optionally of given kinds.${UNTRUSTED_NOTE}`,
     action: 'schema.search',
@@ -406,7 +407,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'schema_diff',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Diff schemas',
     description: `Structural diff of two targets (or stored fingerprints), grouped by object class; for example staging against production.${UNTRUSTED_NOTE}`,
     action: 'schema.diff',
@@ -421,7 +422,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'drift_check',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Check drift',
     description:
       "Runs a drift check on a target and returns the findings by kind with triage buckets. Changes no database; the findings are recorded in ExponetDB's own store as the target's drift history." +
@@ -439,7 +440,7 @@ export const MCP_TOOLS = [
   {
     name: 'sql_query',
     // 2: OD-68 (b), the result's warnings (target_memory_unlimited).
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Run read-only SQL',
     description:
       'Runs exactly one read-only statement on a target in a read-only transaction and returns typed rows (capped, truncation shown). Writes are refused: schema and data changes go through migration_plan. Requires data.read for the target tier; on production targets row reads may be limited to humans.' +
@@ -465,7 +466,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'sql_explain',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Explain read-only SQL',
     description:
       'EXPLAIN of one read-only statement on a target: the redacted plan and a summary (cost, rows, sequential scans). Agents get EXPLAIN without ANALYZE. Requires data.read for the target tier.' +
@@ -492,7 +493,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'sql_cancel',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Cancel a running query',
     description:
       'Cancels one of your own running sql_query or sql_explain calls, named by the queryId you gave it; exactly that query stops. When none of yours with that id is running (it ended, or never started) the answer is finished. Requires data.read for the target tier.',
@@ -537,7 +538,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_status',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Migration status',
     description:
       'Applied and pending migrations of a target with their verification status, read live from the target ledger; applied and verified are separate.' +
@@ -709,6 +710,9 @@ export const MCP_TOOLS = [
       kind: z.string().max(64).optional(),
       state: OperationStateSchema.optional(),
       actor: z.enum(['self', 'any']).optional(),
+      client: OAuthClientIdSchema.optional().meta({
+        description: 'Only operations requested through this client (cli_ id; whoami names yours).',
+      }),
       planId: PlanIdSchema.optional().meta({
         description:
           'Only the operation that applied this plan (at most one): find it after a lost plan_apply answer.',
@@ -739,7 +743,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'sessions_list',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'List sessions',
     description:
       'Database sessions of a target with pid, backend start, role, application, state, wait event, ages and a redacted, shortened statement.' +
@@ -762,7 +766,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'locks_list',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'List locks',
     description:
       'Lock graph of a target with waiting-to-blocking chains; ExponetDB lock holders are named.' +
@@ -779,7 +783,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'query_stats',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Statement statistics',
     description:
       'Normalized statements with metrics; CAPABILITY_UNAVAILABLE when pg_stat_statements is absent.' +
@@ -802,7 +806,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'table_stats',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Table statistics',
     description:
       'Table and index sizes, scans, dead tuples, vacuum and analyze times, bloat estimate, unused, duplicate or invalid indexes, xid age.' +
@@ -823,7 +827,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'advisors_run',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Run advisors',
     description:
       "Runs the live security, performance, operations and change-safety advisors on a target and returns their findings with remediation. Changes no database; the run and its findings are recorded in ExponetDB's own store as the target's advisor history." +
@@ -843,7 +847,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'backups_list',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'List backups',
     description:
       'Backups of a cluster as its engine lists them, with verification state, WAL coverage, measured RPO and RTO, the last drill and why the cluster is not protected; no location, key or credential.' +
@@ -860,7 +864,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'nodes_list',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'List nodes',
     description:
       'Nodes with state, versions and last heartbeat. Reading only: node changes are not offered through MCP.',
@@ -876,7 +880,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'node_status',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Node status',
     description:
       'Capabilities, host metrics, PostgreSQL service status, certificate expiry and pending restart of a node (nod_ id from nodes_list).' +
@@ -893,7 +897,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'audit_search',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Search audit',
     description:
       'Audit events with pseudonymized actors, filtered by time, target, action, actor, result, client and grant; paged, no bulk export. Changes, data reads (sql_query, sql_explain) and refusals of high-risk actions are audited; other reads and refusals are not.' +
@@ -959,7 +963,7 @@ export const MCP_TOOLS = [
     toolVersion: 1,
     title: 'List plans',
     description:
-      'Plans this grant can see, newest first, without change and rule texts; filters target, kind, state, actor. A lost plan id: state active, actor self. operationId once applied.',
+      'Plans this grant can see, newest first (plan_get has the details); filters target, kind, state, actor. A lost plan id: state active, actor self.',
     action: 'plan.list',
     restOperationId: 'listPlans',
     annotations: RO,
@@ -971,11 +975,46 @@ export const MCP_TOOLS = [
       limit: limit(200, 50),
       cursor,
     }),
-    output: pageSchema(PlanReadSchema.omit({ change: true, policyRules: true })),
+    output: pageSchema(
+      PlanReadSchema.pick({
+        id: true,
+        kind: true,
+        state: true,
+        decision: true,
+        subject: true,
+        createdAt: true,
+        expiresAt: true,
+        clientId: true,
+        approvals: true,
+        operationId: true,
+      }),
+    ),
     limits: { maxItems: 200, defaultItems: 50 },
     wave: 'M',
     status: 'served',
     rateClass: 'read',
+  },
+  {
+    name: 'migration_validate',
+    toolVersion: 1,
+    title: 'Validate migrations',
+    description:
+      'For a target: the execution role aliases it resolves (for defaults.role) and, with bundles, every lint finding at once. Reads no database, stores nothing; the authoring guide resource has a minimal bundle.',
+    action: 'migration.validate',
+    restOperationId: 'validateMigrations',
+    annotations: RO,
+    input: z.strictObject({
+      target,
+      bundles: z.array(BundleSubmissionSchema).max(50).optional(),
+      defaults: ProjectDefaultsSchema.optional(),
+      postgresMajor: z.union([z.literal(16), z.literal(17), z.literal(18)]).optional(),
+    }),
+    output: MigrationValidationSchema,
+    limits: { maxItems: 50 },
+    wave: 'M',
+    status: 'served',
+    rateClass: 'read',
+    bundleBody: true,
   },
   {
     name: 'bundle_ingest',

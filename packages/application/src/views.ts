@@ -339,7 +339,7 @@ export async function operationView(
   const { rows } = await q.query(
     'application.operation.view',
     `SELECT o.operation_id, o.kind, o.plan_id, o.state, o.apply_outcome, o.verification_outcome,
-            o.actor_kind, o.actor_id, o.client_kind,
+            o.actor_kind, o.actor_id, o.client_kind, o.client_id,
             to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
             to_char(o.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,
             p.target_id, p.tier,
@@ -482,6 +482,9 @@ export async function operationView(
       errorCode,
       approval?.outcome,
     ),
+    clientId: isId('cli', row.textOrNull('client_id'))
+      ? (row.textOrNull('client_id') as never)
+      : null,
     ...failureOf(operationState, errorCode, row.json('changed_bindings')),
     ...(approval === undefined ? {} : { approval }),
     ...(blockedBy === undefined ? {} : { blockedBy }),
@@ -980,6 +983,7 @@ export function explainPlan(
   read: PlanRead,
   body: Readonly<Record<string, JsonValue>>,
   client: string,
+  approval: { readonly selfApproval: boolean | null } = { selfApproval: null },
 ): PlanExplanation {
   const agent = client !== 'web' && client !== 'cli'
   const policy = body['policy']
@@ -1022,6 +1026,13 @@ export function explainPlan(
     kind: q.kind,
     imposedBy: [...(imposed.get(q.kind) ?? [])].slice(0, 32),
     ...SATISFY[q.kind](agent),
+    ...(q.kind === 'approval'
+      ? {
+          selfApproval: approval.selfApproval,
+          applyBefore: read.expiresAt,
+          approvalWindowSeconds: APPROVAL_WINDOW_SECONDS,
+        }
+      : {}),
   }))
   const consumed = read.state !== 'active'
   const resolution: PlanExplanation['resolution'] =

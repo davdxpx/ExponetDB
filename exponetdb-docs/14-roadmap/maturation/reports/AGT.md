@@ -130,3 +130,40 @@ listing every known bundle as `pending` (F9, migrations engine), a client
 filter and `clientId` on operations (F7), `schema_diff` argument shape (F13),
 `target_get` ledger null (F15), plan-time approver and self-approval facts
 (F10, approval workstream).
+
+## 7. Review REV-AGT and the remaining UXT-5 items (2026-12-05)
+
+`origin/main` (#79) was already contained. Every finding of
+[REV-AGT](../reviews/REV-AGT.md) and every open UXT-5 item the orchestrator
+listed, with its resolution:
+
+| Finding | Resolution | Where | Test |
+|---|---|---|---|
+| REV P1-1 whoami refuses project-scoped people | `credential.current.get` passes the engine's admission (permission at any scope) instead of installation scope | `application.ts` `currentCredential` | `mcp-agent-tools.int` (project-bound developer, MCP and REST) |
+| REV P2-1 PERMISSION_DENIED always ask_admin | `byReason`: `human_only`, `client_kind`, `grant_restriction` → `ask_human`; `tier_unknown` → `ask_admin`; `role` keeps `ask_admin` | `error-guidance.ts` | `error-guidance.test` |
+| REV P2-2 missing unit tests, weak assertions | unit tests for `explainedDenial`, `approvalOf`, `nextActionOf` (canceled), `resolutionOfOperation`, `failureOf`, `explainPlan`, `withVerificationResults`; real production plan for the cross-tier case; exact resume code (`NOT_FOUND`) | `packages/application/test/agent-views.test.ts`, `apps/server/test/mcp-verification-results.test.ts`, `mcp-agent-tools.int` | as named |
+| REV P2-3 classes contradicting remediation or `retryable` | `MIGRATION_DEPENDENCY_UNVERIFIED`, `MIGRATION_INCOMPLETE`, `NODE_OBSERVATION_STALE`, `MAINTENANCE_WINDOW_REQUIRED` → `replan`; `OPERATION_CONFLICT`, `AUDIT_CLOCK_SKEW` → `retry`; `TOKEN_EXPIRED` → `fix_input`; `APPROVAL_COOLING_PERIOD`, `CLIENT_METADATA_INVALID` keep `retry` with corrected text | `error-guidance.ts` | `retryable ⇔ kind ∈ {retry, wait}` for every code and reason, no whitelist; no "repeat" in a `wait` |
+| REV P3-1 consent-widening wording | "Report it to your human; a wider consent is their decision, and only if the task needs it" | `error-guidance.ts` | — |
+| REV P3-2 plan_explain `none` for "apply now" | kept `none` (nothing blocks); the reason says "Apply it with plan_apply", documented | `views.ts`, tool-catalog §10a | `agent-views.test` |
+| REV P3-3 tool-list headroom | shared descriptions shortened; `plan_list` items slim; served list 208 484 / 220 000 (5.2 %), Wave 7 147 825; cap not raised | contracts | `mcp-tools.test` |
+| REV P3-4 duplicate window SQL, summary on every tool, bundle cursor, nextAction change | `approvalWindowStart()` shared by the expiry job and the read; summary only on `operation_get`; malformed cursor `VALIDATION_FAILED`; the `nextAction` change is stated here and in resources.md | `approval-window.ts`, `registry.ts`, `migrations.ts` | operations integration, unit |
+| UXT-5 F1 bundle format undiscoverable | `migration_validate` (target-scoped, so restricted grants may use it): execution role aliases and every lint finding at once; the guide has a validated minimal bundle | new route `POST /targets/{id}/migrations/validate` | `mcp-agent-tools.int`, `guide-example.test` |
+| UXT-5 F2 denied plan as a success | the creating tool answers `PLAN_DENIED` with `planId`, `details.rules`, `fix_input`; blockers on line 2 | `registry.ts` | `mcp-plans.int`, `mcp-lifecycle.int` |
+| UXT-5 F5 failed operation without reason | `failure {code, message, remediation, changedBindings}` | `views.ts` | `mcp-lifecycle.int` |
+| UXT-5 F6 lost plan id | `plan_list` | `tools.ts` | `mcp-lifecycle.int` |
+| UXT-5 F7 clients indistinguishable | `clientId` on operations, `client` filter (MCP and REST) | `views.ts`, `application.ts` | `mcp-agent-tools.int` |
+| UXT-5 F9 every bundle pending | `pending[].planned` | `migrations-engine/reads.ts` | `mcp-agent-tools.int` |
+| UXT-5 F10 approval facts at plan time | `selfApproval`, `applyBefore`, `approvalWindowSeconds` on the approval requirement of `plan_explain` | `application.ts`, `views.ts` | `agent-views.test`, `mcp-agent-tools.int` |
+| UXT-5 F11 repeated withdraw | idempotent for the creator | `application.ts` | `mcp-lifecycle.int` |
+
+Behavior changes to state in the pull request: `nextAction` of an operation
+canceled by a rejected or expired approval is `replan` (was `none`);
+`migration_plan` and its siblings answer a denied plan as `PLAN_DENIED`
+over MCP (REST unchanged); a repeated withdraw returns the plan. Still
+open: who approves stays a permission, not people (no identities listed);
+`migration_lint` itself stays project-scoped (AGT-6); F13 and F15 are outside
+this workstream.
+
+Tests at this head: typecheck, check, boundaries, verify:generated, golden
+check and history, secrets; contracts 231, application 90, server unit 221,
+server integration 37 files / 451, all pass.

@@ -169,9 +169,10 @@ import {
   transitionOperation,
   withdrawPlan,
 } from '@exponetdb/operations'
-import { PolicyEngine } from '@exponetdb/policy'
+import { approvalSelfApproval, PolicyEngine, resolveParams } from '@exponetdb/policy'
 import {
   applyRegistryPlan,
+  findTarget,
   getProject,
   type RegistryAcceptContext,
   type RegistryActor,
@@ -1249,7 +1250,28 @@ export class Application {
       }
       const operations = await operationsOfPlans(tx, [plan.planId])
       const read = planRead(await planView(tx, plan), operations.get(plan.planId))
-      return explainPlan(read, plan.body, principalOf(caller).client)
+      // UXT-5 F10: whether the person behind this plan may approve it themselves, from the
+      // effective parameter of approval.self-approval at the plan's target (null: not knowable).
+      let selfApproval: boolean | null = null
+      const target =
+        read.subject.targetId === null ? undefined : await findTarget(tx, read.subject.targetId)
+      if (target !== undefined) {
+        const scope = {
+          productId: target.productId,
+          projectId: target.projectId,
+          environmentId: target.environmentId,
+          targetId: target.targetId,
+        }
+        const params = resolveParams(
+          approvalSelfApproval,
+          await readPolicySettings(tx, scope),
+          scope,
+        )
+        if (params.ok && typeof params.value['allowed'] === 'boolean') {
+          selfApproval = params.value['allowed']
+        }
+      }
+      return explainPlan(read, plan.body, principalOf(caller).client, { selfApproval })
     })
   }
 
@@ -1580,6 +1602,7 @@ export class Application {
       readonly state?: string | undefined
       readonly actor?: 'self' | 'any' | undefined
       readonly planId?: string | undefined
+      readonly client?: string | undefined
       readonly limit?: number | undefined
       readonly cursor?: string | undefined
     },
@@ -1608,6 +1631,7 @@ export class Application {
             AND ($4::text IS NULL OR o.actor_id = $4)
             AND ($5::text IS NULL OR o.operation_id < $5)
             AND ($7::text IS NULL OR o.plan_id = $7)
+            AND ($8::text IS NULL OR o.client_id = $8)
           ORDER BY o.operation_id DESC
           LIMIT $6`,
         [
@@ -1618,6 +1642,7 @@ export class Application {
           after,
           SCAN_LIMIT + 1,
           query.planId ?? null,
+          query.client ?? null,
         ],
       )
       let scanned = 0

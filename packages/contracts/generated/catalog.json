@@ -68,6 +68,39 @@
       "wave": "M"
     },
     {
+      "basis": "tool-catalog.md §10a (maturation AGT, UXT-5 F1)",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli",
+        "mcp",
+        "ci"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "migration.validate",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "migrations.read"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "migrations.read"
+      },
+      "subject": "target",
+      "tierSemantics": "none",
+      "title": "Validate bundles for a target: its execution role aliases and the lint findings",
+      "verification": "none",
+      "wave": "M"
+    },
+    {
       "basis": "resources.md, tool-catalog.md",
       "class": {
         "class": "read",
@@ -9166,7 +9199,7 @@
             "type": "array"
           },
           "planId": {
-            "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "pln_ id (ULID).",
             "pattern": "^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           }
@@ -9240,7 +9273,26 @@
     },
     {
       "code": "PLAN_DENIED",
-      "details": null,
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/PLAN_DENIED",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "rules": {
+            "items": {
+              "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9-]+)+$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "type": "array"
+          }
+        },
+        "required": [
+          "rules"
+        ],
+        "type": "object"
+      },
       "group": "plans_and_operations",
       "message": "The policy decision for this plan is deny; the plan exists for explanation only.",
       "retryable": false,
@@ -9268,7 +9320,7 @@
         "additionalProperties": false,
         "properties": {
           "planId": {
-            "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "pln_ id (ULID).",
             "pattern": "^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           }
@@ -9316,7 +9368,7 @@
         "additionalProperties": false,
         "properties": {
           "notBefore": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
@@ -9455,7 +9507,7 @@
         "additionalProperties": false,
         "properties": {
           "blockingOperationId": {
-            "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "op_ id (ULID).",
             "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           }
@@ -9647,7 +9699,7 @@
                     "type": "string"
                   },
                   "targetId": {
-                    "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "tgt_ id (ULID).",
                     "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                     "type": "string"
                   }
@@ -12118,13 +12170,13 @@
         "additionalProperties": false,
         "properties": {
           "databaseNow": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
           },
           "headAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"

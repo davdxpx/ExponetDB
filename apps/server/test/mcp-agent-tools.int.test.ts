@@ -28,6 +28,12 @@ function columnBundle(id: string, column: string) {
   })
 }
 
+/** The problem body of a refused tool call (the JSON line of its text). */
+function refusalBody(result: { content: { text?: string }[] }): Record<string, unknown> {
+  const line = (result.content[0]?.text ?? '').split('\n').find((l) => l.startsWith('{'))
+  return JSON.parse(line ?? '{}') as Record<string, unknown>
+}
+
 beforeAll(async () => {
   w = await mcpWorld('exdb_it_mcp_agent_tools')
   clientId = await w.mcpClient('Orientation Agent')
@@ -180,7 +186,8 @@ describe('agent orientation tools', () => {
       bundles: [columnBundle(unproven, 'unproven_col')],
       defaults: DEFAULTS,
     })
-    const why = await prodAgent.call('plan_explain', { planId: denied.structuredContent?.['id'] })
+    expect(denied.content[0]?.text).toMatch(/^Refused: PLAN_DENIED\./)
+    const why = await prodAgent.call('plan_explain', { planId: refusalBody(denied)['planId'] })
     expect(why.structuredContent).toMatchObject({
       decision: 'deny',
       resolution: { kind: 'fix_input' },
@@ -280,5 +287,77 @@ describe('agent orientation tools', () => {
     const cli = await w.apiToken(['targets.read'], ['nonprod'], person)
     const rest = await w.rest(cli, 'GET', '/api/v1/me/credential')
     expect(rest.status, rest.text).toBe(200)
+  })
+
+  it('validates bundles for a target a nonprod grant covers: aliases and every lint finding (UXT-5 F1)', async () => {
+    const bare = await agent.call('migration_validate', { target: w.ids.stagingTarget })
+    expect(bare.isError, bare.content[0]?.text.slice(0, 300)).toBeUndefined()
+    expect(bare.structuredContent).toMatchObject({ lint: null })
+    expect(bare.structuredContent?.['executionRoleAliases']).toContain(DEFAULTS.role)
+    const linted = await agent.call('migration_validate', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(newUlid(Date.now()), 'validated_col')],
+      defaults: DEFAULTS,
+    })
+    expect(linted.isError, linted.content[0]?.text.slice(0, 300)).toBeUndefined()
+    const lint = linted.structuredContent?.['lint'] as { bundles: unknown[] } | null
+    expect(lint?.bundles).toHaveLength(1)
+    // Production is outside this grant: answered like an unknown target.
+    const hidden = await agent.call('migration_validate', { target: w.ids.productionTarget })
+    expect(hidden.content[0]?.text).toMatch(/^Refused: TARGET_NOT_FOUND\./)
+  })
+
+  it('operations name their client and filter by it; pending ids say whether they are planned (UXT-5 F7, F9)', async () => {
+    const me = (await agent.call('whoami', {})).structuredContent ?? {}
+    const myClient = (me['client'] as { clientId: string }).clientId
+    const id = newUlid(Date.now())
+    const planned = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(id, 'client_col')],
+      defaults: DEFAULTS,
+    })
+    const status = await agent.call('migration_status', { target: w.ids.stagingTarget })
+    const pending = (status.structuredContent?.['pending'] ?? []) as {
+      migrationId: string
+      planned: boolean
+    }[]
+    expect(pending.find((p) => p.migrationId === id)?.planned).toBe(true)
+    expect(pending.every((p) => typeof p.planned === 'boolean')).toBe(true)
+    const applied = await agent.call('plan_apply', { planId: planned.structuredContent?.['id'] })
+    expect(applied.structuredContent?.['clientId']).toBe(myClient)
+    await w.drive()
+    const mine = await agent.call('operation_list', { client: myClient })
+    const ids = (mine.structuredContent?.['items'] ?? []) as { id: string; clientId: string }[]
+    expect(ids.map((o) => o.id)).toContain(applied.structuredContent?.['id'])
+    expect(ids.every((o) => o.clientId === myClient)).toBe(true)
+    const other = await agent.call('operation_list', { client: `cli_${newUlid(Date.now())}` })
+    expect(other.structuredContent?.['items']).toEqual([])
+  })
+
+  it('plan_explain names self-approval, the apply deadline and the approval window (UXT-5 F10)', async () => {
+    const id = newUlid(Date.now())
+    const staged = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(id, 'deadline_col')],
+      defaults: DEFAULTS,
+    })
+    await agent.call('plan_apply', { planId: staged.structuredContent?.['id'] })
+    await w.drive()
+    const prod = await prodAgent.call('migration_plan', {
+      target: w.ids.productionTarget,
+      migrationIds: [id],
+      defaults: DEFAULTS,
+    })
+    const explained = await prodAgent.call('plan_explain', {
+      planId: prod.structuredContent?.['id'],
+    })
+    expect(explained.structuredContent?.['requirements']).toEqual([
+      expect.objectContaining({
+        kind: 'approval',
+        selfApproval: true,
+        applyBefore: prod.structuredContent?.['expiresAt'],
+        approvalWindowSeconds: 14_400,
+      }),
+    ])
   })
 })

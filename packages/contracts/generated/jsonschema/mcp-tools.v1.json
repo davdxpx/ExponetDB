@@ -5,7 +5,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "target.list",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -71,7 +71,7 @@
               "additionalProperties": false,
               "properties": {
                 "environmentId": {
-                  "description": "Entity id `^env_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "env_ id (ULID).",
                   "type": "string"
                 },
                 "generation": {
@@ -85,12 +85,12 @@
                       "additionalProperties": false,
                       "properties": {
                         "observedAt": {
-                          "description": "RFC 3339 UTC timestamp ending in Z.",
+                          "description": "RFC 3339, UTC (Z).",
                           "format": "date-time",
                           "type": "string"
                         },
                         "source": {
-                          "description": "Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).",
+                          "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
                           "minLength": 1,
                           "type": "string",
                           "x-extensible-enum": [
@@ -127,7 +127,7 @@
                   "description": "null until the first sample; never shown as healthy."
                 },
                 "id": {
-                  "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "tgt_ id (ULID).",
                   "type": "string"
                 },
                 "path": {
@@ -135,11 +135,11 @@
                   "type": "string"
                 },
                 "productId": {
-                  "description": "Entity id `^prd_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "prd_ id (ULID).",
                   "type": "string"
                 },
                 "projectId": {
-                  "description": "Entity id `^prj_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "prj_ id (ULID).",
                   "type": "string"
                 },
                 "state": {
@@ -209,7 +209,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "target.get",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": false,
@@ -225,7 +225,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -269,7 +269,7 @@
             "type": "object"
           },
           "environmentId": {
-            "description": "Entity id `^env_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "env_ id (ULID).",
             "type": "string"
           },
           "generation": {
@@ -283,12 +283,12 @@
                 "additionalProperties": false,
                 "properties": {
                   "observedAt": {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
                   "source": {
-                    "description": "Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).",
+                    "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
                     "minLength": 1,
                     "type": "string",
                     "x-extensible-enum": [
@@ -325,7 +325,7 @@
             "description": "null until the first sample; never shown as healthy."
           },
           "id": {
-            "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "tgt_ id (ULID).",
             "type": "string"
           },
           "ledger": {
@@ -341,7 +341,7 @@
                   "lastAppliedAt": {
                     "anyOf": [
                       {
-                        "description": "RFC 3339 UTC timestamp ending in Z.",
+                        "description": "RFC 3339, UTC (Z).",
                         "format": "date-time",
                         "type": "string"
                       },
@@ -361,12 +361,12 @@
                     ]
                   },
                   "observedAt": {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
                   "source": {
-                    "description": "Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).",
+                    "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
                     "minLength": 1,
                     "type": "string",
                     "x-extensible-enum": [
@@ -415,7 +415,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "clusterId": {
-                    "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "cls_ id (ULID).",
                     "type": "string"
                   },
                   "clusterName": {
@@ -459,7 +459,7 @@
                     ]
                   },
                   "since": {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   }
@@ -482,11 +482,11 @@
             "description": "Placement summary; addresses and credentials are never part of it (C-4, C-20)."
           },
           "productId": {
-            "description": "Entity id `^prd_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "prd_ id (ULID).",
             "type": "string"
           },
           "projectId": {
-            "description": "Entity id `^prj_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "prj_ id (ULID).",
             "type": "string"
           },
           "state": {
@@ -538,7 +538,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "target.health.get",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -554,7 +554,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -582,12 +582,12 @@
                 "additionalProperties": false,
                 "properties": {
                   "observedAt": {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
                   "source": {
-                    "description": "Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).",
+                    "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
                     "minLength": 1,
                     "type": "string",
                     "x-extensible-enum": [
@@ -669,7 +669,7 @@
                 "endpointId": {
                   "anyOf": [
                     {
-                      "description": "Entity id `^end_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "description": "end_ id (ULID).",
                       "type": "string"
                     },
                     {
@@ -679,7 +679,7 @@
                   "description": "The client path the condition was observed on, when it is path-specific."
                 },
                 "observedAt": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -738,16 +738,16 @@
                 "additionalProperties": false,
                 "properties": {
                   "nodeId": {
-                    "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "nod_ id (ULID).",
                     "type": "string"
                   },
                   "observedAt": {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
                   "source": {
-                    "description": "Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).",
+                    "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
                     "minLength": 1,
                     "type": "string",
                     "x-extensible-enum": [
@@ -788,7 +788,7 @@
             "description": "Host agent state, separate from the database state (C-29); null for external clusters."
           },
           "observedAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -815,7 +815,7 @@
                     "id": {
                       "anyOf": [
                         {
-                          "description": "Entity id `^end_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "end_ id (ULID).",
                           "type": "string"
                         },
                         {
@@ -862,7 +862,7 @@
                   ]
                 },
                 "observedAt": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -908,7 +908,7 @@
             "type": "array"
           },
           "source": {
-            "description": "Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).",
+            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
             "minLength": 1,
             "type": "string",
             "x-extensible-enum": [
@@ -931,7 +931,7 @@
             "type": "string"
           },
           "targetId": {
-            "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "tgt_ id (ULID).",
             "type": "string"
           },
           "unknownBecause": {
@@ -981,7 +981,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "schema.object.get",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -1036,7 +1036,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -1278,7 +1278,7 @@
                     ]
                   },
                   "observedAt": {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -1474,7 +1474,7 @@
                     ]
                   },
                   "source": {
-                    "description": "Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).",
+                    "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
                     "minLength": 1,
                     "type": "string",
                     "x-extensible-enum": [
@@ -1541,7 +1541,7 @@
                     ]
                   },
                   "observedAt": {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -1592,7 +1592,7 @@
                     "type": "array"
                   },
                   "source": {
-                    "description": "Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).",
+                    "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
                     "minLength": 1,
                     "type": "string",
                     "x-extensible-enum": [
@@ -1604,7 +1604,7 @@
                     ]
                   },
                   "targetId": {
-                    "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "tgt_ id (ULID).",
                     "type": "string"
                   },
                   "visibility": {
@@ -1740,7 +1740,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "schema.search",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -1797,7 +1797,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -1933,7 +1933,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "schema.diff",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -1954,7 +1954,7 @@
                   "target": {
                     "anyOf": [
                       {
-                        "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                        "description": "tgt_ id (ULID).",
                         "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                         "type": "string"
                       },
@@ -1995,7 +1995,7 @@
                   "target": {
                     "anyOf": [
                       {
-                        "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                        "description": "tgt_ id (ULID).",
                         "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                         "type": "string"
                       },
@@ -2509,7 +2509,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "drift.check",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": false,
@@ -2525,7 +2525,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -2559,7 +2559,7 @@
             ]
           },
           "checkedAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -2681,7 +2681,7 @@
                 "explainedByOperationId": {
                   "anyOf": [
                     {
-                      "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "description": "op_ id (ULID).",
                       "type": "string"
                     },
                     {
@@ -2690,7 +2690,7 @@
                   ]
                 },
                 "id": {
-                  "description": "Entity id `^fnd_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "fnd_ id (ULID).",
                   "type": "string"
                 },
                 "object": {
@@ -2730,7 +2730,7 @@
             "type": "array"
           },
           "id": {
-            "description": "Entity id `^smp_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "smp_ id (ULID).",
             "type": "string"
           },
           "status": {
@@ -2746,7 +2746,7 @@
             ]
           },
           "targetId": {
-            "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "tgt_ id (ULID).",
             "type": "string"
           },
           "truncated": {
@@ -2781,7 +2781,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "query.run",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": false,
@@ -2836,7 +2836,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -2892,7 +2892,7 @@
             "type": "integer"
           },
           "queryId": {
-            "description": "Entity id `^qry_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "qry_ id (ULID).",
             "type": "string"
           },
           "rlsRelations": {
@@ -3063,7 +3063,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "query.explain",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -3117,7 +3117,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -3219,7 +3219,7 @@
             "untrusted": true
           },
           "queryId": {
-            "description": "Entity id `^qry_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "qry_ id (ULID).",
             "type": "string"
           },
           "summary": {
@@ -3307,7 +3307,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "query.cancel",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -3321,14 +3321,14 @@
         "additionalProperties": false,
         "properties": {
           "queryId": {
-            "description": "Entity id `^qry_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "qry_ id (ULID).",
             "pattern": "^qry_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -3360,7 +3360,7 @@
             "type": "string"
           },
           "queryId": {
-            "description": "Entity id `^qry_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "qry_ id (ULID).",
             "type": "string"
           }
         },
@@ -3728,7 +3728,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.status.get",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -3744,7 +3744,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -3771,7 +3771,7 @@
               "additionalProperties": false,
               "properties": {
                 "appliedAt": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -3801,7 +3801,7 @@
                 "operationId": {
                   "anyOf": [
                     {
-                      "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "description": "op_ id (ULID).",
                       "type": "string"
                     },
                     {
@@ -3836,7 +3836,7 @@
                     "verifiedAt": {
                       "anyOf": [
                         {
-                          "description": "RFC 3339 UTC timestamp ending in Z.",
+                          "description": "RFC 3339, UTC (Z).",
                           "format": "date-time",
                           "type": "string"
                         },
@@ -3912,7 +3912,7 @@
             "additionalProperties": false,
             "properties": {
               "checkedAt": {
-                "description": "RFC 3339 UTC timestamp ending in Z.",
+                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               },
@@ -3927,7 +3927,7 @@
             "type": "object"
           },
           "observedAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -3947,6 +3947,10 @@
                   "description": "Migration name.",
                   "type": "string",
                   "untrusted": true
+                },
+                "planned": {
+                  "description": "UXT-5 F9: true when an active plan or an unfinished operation for this target names it; false: only known in the project.",
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -3959,7 +3963,7 @@
             "type": "array"
           },
           "source": {
-            "description": "Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).",
+            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
             "minLength": 1,
             "type": "string",
             "x-extensible-enum": [
@@ -3971,7 +3975,7 @@
             ]
           },
           "targetId": {
-            "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "tgt_ id (ULID).",
             "type": "string"
           }
         },
@@ -4151,7 +4155,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -4179,7 +4183,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "identityId": {
-                    "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "idn_ id (ULID).",
                     "type": "string"
                   },
                   "kind": {
@@ -4190,7 +4194,7 @@
                     "type": "string"
                   },
                   "via": {
-                    "description": "The client the identity acted through; a service account acts through `ci` (an API key or a machine grant).",
+                    "description": "The client the identity acted through (ci: a service account).",
                     "enum": [
                       "web",
                       "rest",
@@ -4220,7 +4224,7 @@
                   },
                   "via": {
                     "const": "system",
-                    "description": "ExponetDB itself (a worker reconciliation, such as suspending writes to a target whose identity marker no longer matches); never a person or a service account.",
+                    "description": "ExponetDB itself (a worker), no identity.",
                     "type": "string"
                   }
                 },
@@ -4255,7 +4259,7 @@
           },
           "change": {
             "additionalProperties": false,
-            "description": "Content and analysis of the plan: the exact change and its analysis (access, registry, target and node kinds; Wave 6: the migration kinds, whose content names bundles by digest and never carries SQL text).",
+            "description": "The exact change and its analysis; migration content names bundles by digest, never SQL.",
             "properties": {
               "analysis": {
                 "anyOf": [
@@ -4421,7 +4425,7 @@
           "clientId": {
             "anyOf": [
               {
-                "description": "Entity id `^cli_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "cli_ id (ULID).",
                 "type": "string"
               },
               {
@@ -4433,7 +4437,7 @@
             "type": "string"
           },
           "createdAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -4446,16 +4450,16 @@
             "type": "string"
           },
           "expiresAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
           "id": {
-            "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "pln_ id (ULID).",
             "type": "string"
           },
           "kind": {
-            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, installation.health.get).",
+            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, migration.validate).",
             "type": "string"
           },
           "kindVersion": {
@@ -4466,14 +4470,14 @@
           "operationId": {
             "anyOf": [
               {
-                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "op_ id (ULID).",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Wave 8, additive: the operation that applied the plan (at most one per plan); null while the plan was not applied."
+            "description": "The operation that applied the plan; null before."
           },
           "overriddenRules": {
             "items": {
@@ -4485,7 +4489,7 @@
             "type": "string"
           },
           "policyRules": {
-            "description": "Wave 6: the rules that did not pass (fail, unknown, warn) with their message, remediation and whether break-glass may override them; why a plan is denied or what it requires.",
+            "description": "The rules that did not pass (fail, unknown, warn), with remediation.",
             "items": {
               "additionalProperties": false,
               "description": "A rule result without its facts: facts stay in the plan, never in an error (no arbitrary objects on the wire).",
@@ -4658,7 +4662,7 @@
               "clusterId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "cls_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -4669,7 +4673,7 @@
               "nodeId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "nod_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -4680,7 +4684,7 @@
               "targetId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "tgt_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -4786,7 +4790,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -4815,7 +4819,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "identityId": {
-                    "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "idn_ id (ULID).",
                     "type": "string"
                   },
                   "kind": {
@@ -4826,7 +4830,7 @@
                     "type": "string"
                   },
                   "via": {
-                    "description": "The client the identity acted through; a service account acts through `ci` (an API key or a machine grant).",
+                    "description": "The client the identity acted through (ci: a service account).",
                     "enum": [
                       "web",
                       "rest",
@@ -4856,7 +4860,7 @@
                   },
                   "via": {
                     "const": "system",
-                    "description": "ExponetDB itself (a worker reconciliation, such as suspending writes to a target whose identity marker no longer matches); never a person or a service account.",
+                    "description": "ExponetDB itself (a worker), no identity.",
                     "type": "string"
                   }
                 },
@@ -4891,7 +4895,7 @@
           },
           "change": {
             "additionalProperties": false,
-            "description": "Content and analysis of the plan: the exact change and its analysis (access, registry, target and node kinds; Wave 6: the migration kinds, whose content names bundles by digest and never carries SQL text).",
+            "description": "The exact change and its analysis; migration content names bundles by digest, never SQL.",
             "properties": {
               "analysis": {
                 "anyOf": [
@@ -5057,7 +5061,7 @@
           "clientId": {
             "anyOf": [
               {
-                "description": "Entity id `^cli_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "cli_ id (ULID).",
                 "type": "string"
               },
               {
@@ -5069,7 +5073,7 @@
             "type": "string"
           },
           "createdAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -5082,16 +5086,16 @@
             "type": "string"
           },
           "expiresAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
           "id": {
-            "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "pln_ id (ULID).",
             "type": "string"
           },
           "kind": {
-            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, installation.health.get).",
+            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, migration.validate).",
             "type": "string"
           },
           "kindVersion": {
@@ -5102,14 +5106,14 @@
           "operationId": {
             "anyOf": [
               {
-                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "op_ id (ULID).",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Wave 8, additive: the operation that applied the plan (at most one per plan); null while the plan was not applied."
+            "description": "The operation that applied the plan; null before."
           },
           "overriddenRules": {
             "items": {
@@ -5121,7 +5125,7 @@
             "type": "string"
           },
           "policyRules": {
-            "description": "Wave 6: the rules that did not pass (fail, unknown, warn) with their message, remediation and whether break-glass may override them; why a plan is denied or what it requires.",
+            "description": "The rules that did not pass (fail, unknown, warn), with remediation.",
             "items": {
               "additionalProperties": false,
               "description": "A rule result without its facts: facts stay in the plan, never in an error (no arbitrary objects on the wire).",
@@ -5294,7 +5298,7 @@
               "clusterId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "cls_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -5305,7 +5309,7 @@
               "nodeId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "nod_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -5316,7 +5320,7 @@
               "targetId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "tgt_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -5424,7 +5428,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -5454,7 +5458,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "identityId": {
-                    "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "idn_ id (ULID).",
                     "type": "string"
                   },
                   "kind": {
@@ -5465,7 +5469,7 @@
                     "type": "string"
                   },
                   "via": {
-                    "description": "The client the identity acted through; a service account acts through `ci` (an API key or a machine grant).",
+                    "description": "The client the identity acted through (ci: a service account).",
                     "enum": [
                       "web",
                       "rest",
@@ -5495,7 +5499,7 @@
                   },
                   "via": {
                     "const": "system",
-                    "description": "ExponetDB itself (a worker reconciliation, such as suspending writes to a target whose identity marker no longer matches); never a person or a service account.",
+                    "description": "ExponetDB itself (a worker), no identity.",
                     "type": "string"
                   }
                 },
@@ -5525,7 +5529,7 @@
               "expiresAt": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -5586,7 +5590,7 @@
                 "type": "string"
               },
               "operationId": {
-                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "op_ id (ULID).",
                 "type": "string"
               },
               "state": {
@@ -5604,8 +5608,19 @@
             ],
             "type": "object"
           },
+          "clientId": {
+            "anyOf": [
+              {
+                "description": "cli_ id (ULID).",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "createdAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -5646,15 +5661,15 @@
             "type": "object"
           },
           "id": {
-            "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "op_ id (ULID).",
             "type": "string"
           },
           "kind": {
-            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, installation.health.get).",
+            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, migration.validate).",
             "type": "string"
           },
           "lastEventId": {
-            "description": "Wave 6, additive: the newest event of the operation (monotonic); a watcher that sees it unchanged knows nothing happened since.",
+            "description": "The newest event id; unchanged means nothing happened.",
             "type": "string"
           },
           "migrations": {
@@ -5684,7 +5699,7 @@
                 },
                 "gate": {
                   "additionalProperties": false,
-                  "description": "Additive: what the pre-commit gate (L0) found when it rolled the migration back with VERIFICATION_FAILED. Absent when no L0 failure was recorded.",
+                  "description": "What the pre-commit gate (L0) found when it rolled the migration back.",
                   "properties": {
                     "checks": {
                       "description": "Assertions the gate ran.",
@@ -5772,7 +5787,7 @@
             "type": "array"
           },
           "nextAction": {
-            "description": "Wave 6, additive: what a person does next, derived from the state and the outcomes. `wait`: the server is still working (queued, running, verifying, reconciling); `approve`: an approval is pending; `inspect`: needs attention, a person decides; `resume`: a non-transactional migration stopped part-way (an explicit resume plan); `forward_fix`: applied but verification failed (never a rollback by default); `replan`: nothing was applied, fix the cause and plan again; `none`: finished.",
+            "description": "What a person does next (resources.md, Operations).",
             "enum": [
               "none",
               "wait",
@@ -5785,14 +5800,14 @@
             "type": "string"
           },
           "observedAt": {
-            "description": "Wave 6, additive: when the server read this state (the Control Store clock).",
+            "description": "When the server read this state.",
             "format": "date-time",
             "type": "string"
           },
           "planId": {
             "anyOf": [
               {
-                "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "pln_ id (ULID).",
                 "type": "string"
               },
               {
@@ -5852,7 +5867,7 @@
                 "finishedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -5872,7 +5887,7 @@
                 "startedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -5909,7 +5924,7 @@
               "clusterId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "cls_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -5920,7 +5935,7 @@
               "nodeId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "nod_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -5931,7 +5946,7 @@
               "targetId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "tgt_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -5976,7 +5991,7 @@
             "type": "object"
           },
           "updatedAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -5997,7 +6012,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "operationId": {
-                    "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "op_ id (ULID).",
                     "type": "string"
                   }
                 },
@@ -6056,7 +6071,7 @@
         "additionalProperties": false,
         "properties": {
           "planId": {
-            "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "pln_ id (ULID).",
             "pattern": "^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           }
@@ -6076,7 +6091,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "identityId": {
-                    "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "idn_ id (ULID).",
                     "type": "string"
                   },
                   "kind": {
@@ -6087,7 +6102,7 @@
                     "type": "string"
                   },
                   "via": {
-                    "description": "The client the identity acted through; a service account acts through `ci` (an API key or a machine grant).",
+                    "description": "The client the identity acted through (ci: a service account).",
                     "enum": [
                       "web",
                       "rest",
@@ -6117,7 +6132,7 @@
                   },
                   "via": {
                     "const": "system",
-                    "description": "ExponetDB itself (a worker reconciliation, such as suspending writes to a target whose identity marker no longer matches); never a person or a service account.",
+                    "description": "ExponetDB itself (a worker), no identity.",
                     "type": "string"
                   }
                 },
@@ -6152,7 +6167,7 @@
           },
           "change": {
             "additionalProperties": false,
-            "description": "Content and analysis of the plan: the exact change and its analysis (access, registry, target and node kinds; Wave 6: the migration kinds, whose content names bundles by digest and never carries SQL text).",
+            "description": "The exact change and its analysis; migration content names bundles by digest, never SQL.",
             "properties": {
               "analysis": {
                 "anyOf": [
@@ -6318,7 +6333,7 @@
           "clientId": {
             "anyOf": [
               {
-                "description": "Entity id `^cli_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "cli_ id (ULID).",
                 "type": "string"
               },
               {
@@ -6330,7 +6345,7 @@
             "type": "string"
           },
           "createdAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -6343,16 +6358,16 @@
             "type": "string"
           },
           "expiresAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
           "id": {
-            "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "pln_ id (ULID).",
             "type": "string"
           },
           "kind": {
-            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, installation.health.get).",
+            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, migration.validate).",
             "type": "string"
           },
           "kindVersion": {
@@ -6363,14 +6378,14 @@
           "operationId": {
             "anyOf": [
               {
-                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "op_ id (ULID).",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Wave 8, additive: the operation that applied the plan (at most one per plan); null while the plan was not applied."
+            "description": "The operation that applied the plan; null before."
           },
           "overriddenRules": {
             "items": {
@@ -6382,7 +6397,7 @@
             "type": "string"
           },
           "policyRules": {
-            "description": "Wave 6: the rules that did not pass (fail, unknown, warn) with their message, remediation and whether break-glass may override them; why a plan is denied or what it requires.",
+            "description": "The rules that did not pass (fail, unknown, warn), with remediation.",
             "items": {
               "additionalProperties": false,
               "description": "A rule result without its facts: facts stay in the plan, never in an error (no arbitrary objects on the wire).",
@@ -6555,7 +6570,7 @@
               "clusterId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "cls_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -6566,7 +6581,7 @@
               "nodeId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "nod_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -6577,7 +6592,7 @@
               "targetId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "tgt_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -6668,7 +6683,7 @@
         "additionalProperties": false,
         "properties": {
           "planId": {
-            "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "pln_ id (ULID).",
             "pattern": "^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           }
@@ -6689,7 +6704,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "identityId": {
-                    "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "idn_ id (ULID).",
                     "type": "string"
                   },
                   "kind": {
@@ -6700,7 +6715,7 @@
                     "type": "string"
                   },
                   "via": {
-                    "description": "The client the identity acted through; a service account acts through `ci` (an API key or a machine grant).",
+                    "description": "The client the identity acted through (ci: a service account).",
                     "enum": [
                       "web",
                       "rest",
@@ -6730,7 +6745,7 @@
                   },
                   "via": {
                     "const": "system",
-                    "description": "ExponetDB itself (a worker reconciliation, such as suspending writes to a target whose identity marker no longer matches); never a person or a service account.",
+                    "description": "ExponetDB itself (a worker), no identity.",
                     "type": "string"
                   }
                 },
@@ -6760,7 +6775,7 @@
               "expiresAt": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -6821,7 +6836,7 @@
                 "type": "string"
               },
               "operationId": {
-                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "op_ id (ULID).",
                 "type": "string"
               },
               "state": {
@@ -6839,8 +6854,19 @@
             ],
             "type": "object"
           },
+          "clientId": {
+            "anyOf": [
+              {
+                "description": "cli_ id (ULID).",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "createdAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -6881,15 +6907,15 @@
             "type": "object"
           },
           "id": {
-            "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "op_ id (ULID).",
             "type": "string"
           },
           "kind": {
-            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, installation.health.get).",
+            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, migration.validate).",
             "type": "string"
           },
           "lastEventId": {
-            "description": "Wave 6, additive: the newest event of the operation (monotonic); a watcher that sees it unchanged knows nothing happened since.",
+            "description": "The newest event id; unchanged means nothing happened.",
             "type": "string"
           },
           "migrations": {
@@ -6919,7 +6945,7 @@
                 },
                 "gate": {
                   "additionalProperties": false,
-                  "description": "Additive: what the pre-commit gate (L0) found when it rolled the migration back with VERIFICATION_FAILED. Absent when no L0 failure was recorded.",
+                  "description": "What the pre-commit gate (L0) found when it rolled the migration back.",
                   "properties": {
                     "checks": {
                       "description": "Assertions the gate ran.",
@@ -7007,7 +7033,7 @@
             "type": "array"
           },
           "nextAction": {
-            "description": "Wave 6, additive: what a person does next, derived from the state and the outcomes. `wait`: the server is still working (queued, running, verifying, reconciling); `approve`: an approval is pending; `inspect`: needs attention, a person decides; `resume`: a non-transactional migration stopped part-way (an explicit resume plan); `forward_fix`: applied but verification failed (never a rollback by default); `replan`: nothing was applied, fix the cause and plan again; `none`: finished.",
+            "description": "What a person does next (resources.md, Operations).",
             "enum": [
               "none",
               "wait",
@@ -7020,14 +7046,14 @@
             "type": "string"
           },
           "observedAt": {
-            "description": "Wave 6, additive: when the server read this state (the Control Store clock).",
+            "description": "When the server read this state.",
             "format": "date-time",
             "type": "string"
           },
           "planId": {
             "anyOf": [
               {
-                "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "pln_ id (ULID).",
                 "type": "string"
               },
               {
@@ -7087,7 +7113,7 @@
                 "finishedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -7107,7 +7133,7 @@
                 "startedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -7144,7 +7170,7 @@
               "clusterId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "cls_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -7155,7 +7181,7 @@
               "nodeId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "nod_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -7166,7 +7192,7 @@
               "targetId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "tgt_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -7211,7 +7237,7 @@
             "type": "object"
           },
           "updatedAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -7232,7 +7258,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "operationId": {
-                    "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "op_ id (ULID).",
                     "type": "string"
                   }
                 },
@@ -7291,7 +7317,7 @@
         "additionalProperties": false,
         "properties": {
           "planId": {
-            "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "pln_ id (ULID).",
             "pattern": "^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           }
@@ -7311,7 +7337,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "identityId": {
-                    "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "idn_ id (ULID).",
                     "type": "string"
                   },
                   "kind": {
@@ -7322,7 +7348,7 @@
                     "type": "string"
                   },
                   "via": {
-                    "description": "The client the identity acted through; a service account acts through `ci` (an API key or a machine grant).",
+                    "description": "The client the identity acted through (ci: a service account).",
                     "enum": [
                       "web",
                       "rest",
@@ -7352,7 +7378,7 @@
                   },
                   "via": {
                     "const": "system",
-                    "description": "ExponetDB itself (a worker reconciliation, such as suspending writes to a target whose identity marker no longer matches); never a person or a service account.",
+                    "description": "ExponetDB itself (a worker), no identity.",
                     "type": "string"
                   }
                 },
@@ -7387,7 +7413,7 @@
           },
           "change": {
             "additionalProperties": false,
-            "description": "Content and analysis of the plan: the exact change and its analysis (access, registry, target and node kinds; Wave 6: the migration kinds, whose content names bundles by digest and never carries SQL text).",
+            "description": "The exact change and its analysis; migration content names bundles by digest, never SQL.",
             "properties": {
               "analysis": {
                 "anyOf": [
@@ -7553,7 +7579,7 @@
           "clientId": {
             "anyOf": [
               {
-                "description": "Entity id `^cli_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "cli_ id (ULID).",
                 "type": "string"
               },
               {
@@ -7565,7 +7591,7 @@
             "type": "string"
           },
           "createdAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -7578,16 +7604,16 @@
             "type": "string"
           },
           "expiresAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
           "id": {
-            "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "pln_ id (ULID).",
             "type": "string"
           },
           "kind": {
-            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, installation.health.get).",
+            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, migration.validate).",
             "type": "string"
           },
           "kindVersion": {
@@ -7598,14 +7624,14 @@
           "operationId": {
             "anyOf": [
               {
-                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "op_ id (ULID).",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Wave 8, additive: the operation that applied the plan (at most one per plan); null while the plan was not applied."
+            "description": "The operation that applied the plan; null before."
           },
           "overriddenRules": {
             "items": {
@@ -7617,7 +7643,7 @@
             "type": "string"
           },
           "policyRules": {
-            "description": "Wave 6: the rules that did not pass (fail, unknown, warn) with their message, remediation and whether break-glass may override them; why a plan is denied or what it requires.",
+            "description": "The rules that did not pass (fail, unknown, warn), with remediation.",
             "items": {
               "additionalProperties": false,
               "description": "A rule result without its facts: facts stay in the plan, never in an error (no arbitrary objects on the wire).",
@@ -7790,7 +7816,7 @@
               "clusterId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "cls_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -7801,7 +7827,7 @@
               "nodeId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "nod_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -7812,7 +7838,7 @@
               "targetId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "tgt_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -7903,7 +7929,7 @@
         "additionalProperties": false,
         "properties": {
           "operationId": {
-            "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "op_ id (ULID).",
             "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
@@ -7930,7 +7956,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "identityId": {
-                    "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "idn_ id (ULID).",
                     "type": "string"
                   },
                   "kind": {
@@ -7941,7 +7967,7 @@
                     "type": "string"
                   },
                   "via": {
-                    "description": "The client the identity acted through; a service account acts through `ci` (an API key or a machine grant).",
+                    "description": "The client the identity acted through (ci: a service account).",
                     "enum": [
                       "web",
                       "rest",
@@ -7971,7 +7997,7 @@
                   },
                   "via": {
                     "const": "system",
-                    "description": "ExponetDB itself (a worker reconciliation, such as suspending writes to a target whose identity marker no longer matches); never a person or a service account.",
+                    "description": "ExponetDB itself (a worker), no identity.",
                     "type": "string"
                   }
                 },
@@ -8001,7 +8027,7 @@
               "expiresAt": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -8062,7 +8088,7 @@
                 "type": "string"
               },
               "operationId": {
-                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "op_ id (ULID).",
                 "type": "string"
               },
               "state": {
@@ -8080,8 +8106,19 @@
             ],
             "type": "object"
           },
+          "clientId": {
+            "anyOf": [
+              {
+                "description": "cli_ id (ULID).",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "createdAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -8122,15 +8159,15 @@
             "type": "object"
           },
           "id": {
-            "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "op_ id (ULID).",
             "type": "string"
           },
           "kind": {
-            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, installation.health.get).",
+            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, migration.validate).",
             "type": "string"
           },
           "lastEventId": {
-            "description": "Wave 6, additive: the newest event of the operation (monotonic); a watcher that sees it unchanged knows nothing happened since.",
+            "description": "The newest event id; unchanged means nothing happened.",
             "type": "string"
           },
           "migrations": {
@@ -8160,7 +8197,7 @@
                 },
                 "gate": {
                   "additionalProperties": false,
-                  "description": "Additive: what the pre-commit gate (L0) found when it rolled the migration back with VERIFICATION_FAILED. Absent when no L0 failure was recorded.",
+                  "description": "What the pre-commit gate (L0) found when it rolled the migration back.",
                   "properties": {
                     "checks": {
                       "description": "Assertions the gate ran.",
@@ -8248,7 +8285,7 @@
             "type": "array"
           },
           "nextAction": {
-            "description": "Wave 6, additive: what a person does next, derived from the state and the outcomes. `wait`: the server is still working (queued, running, verifying, reconciling); `approve`: an approval is pending; `inspect`: needs attention, a person decides; `resume`: a non-transactional migration stopped part-way (an explicit resume plan); `forward_fix`: applied but verification failed (never a rollback by default); `replan`: nothing was applied, fix the cause and plan again; `none`: finished.",
+            "description": "What a person does next (resources.md, Operations).",
             "enum": [
               "none",
               "wait",
@@ -8261,14 +8298,14 @@
             "type": "string"
           },
           "observedAt": {
-            "description": "Wave 6, additive: when the server read this state (the Control Store clock).",
+            "description": "When the server read this state.",
             "format": "date-time",
             "type": "string"
           },
           "planId": {
             "anyOf": [
               {
-                "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "pln_ id (ULID).",
                 "type": "string"
               },
               {
@@ -8328,7 +8365,7 @@
                 "finishedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -8348,7 +8385,7 @@
                 "startedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -8385,7 +8422,7 @@
               "clusterId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "cls_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -8396,7 +8433,7 @@
               "nodeId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "nod_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -8407,7 +8444,7 @@
               "targetId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "tgt_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -8452,7 +8489,7 @@
             "type": "object"
           },
           "updatedAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -8523,7 +8560,7 @@
                       "type": "array"
                     },
                     "finishedAt": {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -8572,7 +8609,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "operationId": {
-                    "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "op_ id (ULID).",
                     "type": "string"
                   }
                 },
@@ -8637,6 +8674,11 @@
             ],
             "type": "string"
           },
+          "client": {
+            "description": "Only operations requested through this client (cli_ id; whoami names yours).",
+            "pattern": "^cli_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
           "cursor": {
             "description": "Opaque cursor from nextCursor of the previous page.",
             "pattern": "^[A-Za-z0-9_-]{1,512}$",
@@ -8675,7 +8717,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -8705,7 +8747,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "identityId": {
-                          "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "idn_ id (ULID).",
                           "type": "string"
                         },
                         "kind": {
@@ -8716,7 +8758,7 @@
                           "type": "string"
                         },
                         "via": {
-                          "description": "The client the identity acted through; a service account acts through `ci` (an API key or a machine grant).",
+                          "description": "The client the identity acted through (ci: a service account).",
                           "enum": [
                             "web",
                             "rest",
@@ -8746,7 +8788,7 @@
                         },
                         "via": {
                           "const": "system",
-                          "description": "ExponetDB itself (a worker reconciliation, such as suspending writes to a target whose identity marker no longer matches); never a person or a service account.",
+                          "description": "ExponetDB itself (a worker), no identity.",
                           "type": "string"
                         }
                       },
@@ -8776,7 +8818,7 @@
                     "expiresAt": {
                       "anyOf": [
                         {
-                          "description": "RFC 3339 UTC timestamp ending in Z.",
+                          "description": "RFC 3339, UTC (Z).",
                           "format": "date-time",
                           "type": "string"
                         },
@@ -8837,7 +8879,7 @@
                       "type": "string"
                     },
                     "operationId": {
-                      "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "description": "op_ id (ULID).",
                       "type": "string"
                     },
                     "state": {
@@ -8855,8 +8897,19 @@
                   ],
                   "type": "object"
                 },
+                "clientId": {
+                  "anyOf": [
+                    {
+                      "description": "cli_ id (ULID).",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "createdAt": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -8897,15 +8950,15 @@
                   "type": "object"
                 },
                 "id": {
-                  "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "op_ id (ULID).",
                   "type": "string"
                 },
                 "kind": {
-                  "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, installation.health.get).",
+                  "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, migration.validate).",
                   "type": "string"
                 },
                 "lastEventId": {
-                  "description": "Wave 6, additive: the newest event of the operation (monotonic); a watcher that sees it unchanged knows nothing happened since.",
+                  "description": "The newest event id; unchanged means nothing happened.",
                   "type": "string"
                 },
                 "migrations": {
@@ -8935,7 +8988,7 @@
                       },
                       "gate": {
                         "additionalProperties": false,
-                        "description": "Additive: what the pre-commit gate (L0) found when it rolled the migration back with VERIFICATION_FAILED. Absent when no L0 failure was recorded.",
+                        "description": "What the pre-commit gate (L0) found when it rolled the migration back.",
                         "properties": {
                           "checks": {
                             "description": "Assertions the gate ran.",
@@ -9023,7 +9076,7 @@
                   "type": "array"
                 },
                 "nextAction": {
-                  "description": "Wave 6, additive: what a person does next, derived from the state and the outcomes. `wait`: the server is still working (queued, running, verifying, reconciling); `approve`: an approval is pending; `inspect`: needs attention, a person decides; `resume`: a non-transactional migration stopped part-way (an explicit resume plan); `forward_fix`: applied but verification failed (never a rollback by default); `replan`: nothing was applied, fix the cause and plan again; `none`: finished.",
+                  "description": "What a person does next (resources.md, Operations).",
                   "enum": [
                     "none",
                     "wait",
@@ -9036,14 +9089,14 @@
                   "type": "string"
                 },
                 "observedAt": {
-                  "description": "Wave 6, additive: when the server read this state (the Control Store clock).",
+                  "description": "When the server read this state.",
                   "format": "date-time",
                   "type": "string"
                 },
                 "planId": {
                   "anyOf": [
                     {
-                      "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "description": "pln_ id (ULID).",
                       "type": "string"
                     },
                     {
@@ -9103,7 +9156,7 @@
                       "finishedAt": {
                         "anyOf": [
                           {
-                            "description": "RFC 3339 UTC timestamp ending in Z.",
+                            "description": "RFC 3339, UTC (Z).",
                             "format": "date-time",
                             "type": "string"
                           },
@@ -9123,7 +9176,7 @@
                       "startedAt": {
                         "anyOf": [
                           {
-                            "description": "RFC 3339 UTC timestamp ending in Z.",
+                            "description": "RFC 3339, UTC (Z).",
                             "format": "date-time",
                             "type": "string"
                           },
@@ -9160,7 +9213,7 @@
                     "clusterId": {
                       "anyOf": [
                         {
-                          "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "cls_ id (ULID).",
                           "type": "string"
                         },
                         {
@@ -9171,7 +9224,7 @@
                     "nodeId": {
                       "anyOf": [
                         {
-                          "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "nod_ id (ULID).",
                           "type": "string"
                         },
                         {
@@ -9182,7 +9235,7 @@
                     "targetId": {
                       "anyOf": [
                         {
-                          "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "tgt_ id (ULID).",
                           "type": "string"
                         },
                         {
@@ -9227,7 +9280,7 @@
                   "type": "object"
                 },
                 "updatedAt": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -9248,7 +9301,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "operationId": {
-                          "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "op_ id (ULID).",
                           "type": "string"
                         }
                       },
@@ -9330,7 +9383,7 @@
         "additionalProperties": false,
         "properties": {
           "operationId": {
-            "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "op_ id (ULID).",
             "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           }
@@ -9351,7 +9404,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "identityId": {
-                    "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "idn_ id (ULID).",
                     "type": "string"
                   },
                   "kind": {
@@ -9362,7 +9415,7 @@
                     "type": "string"
                   },
                   "via": {
-                    "description": "The client the identity acted through; a service account acts through `ci` (an API key or a machine grant).",
+                    "description": "The client the identity acted through (ci: a service account).",
                     "enum": [
                       "web",
                       "rest",
@@ -9392,7 +9445,7 @@
                   },
                   "via": {
                     "const": "system",
-                    "description": "ExponetDB itself (a worker reconciliation, such as suspending writes to a target whose identity marker no longer matches); never a person or a service account.",
+                    "description": "ExponetDB itself (a worker), no identity.",
                     "type": "string"
                   }
                 },
@@ -9422,7 +9475,7 @@
               "expiresAt": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -9483,7 +9536,7 @@
                 "type": "string"
               },
               "operationId": {
-                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "op_ id (ULID).",
                 "type": "string"
               },
               "state": {
@@ -9501,8 +9554,19 @@
             ],
             "type": "object"
           },
+          "clientId": {
+            "anyOf": [
+              {
+                "description": "cli_ id (ULID).",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "createdAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -9543,15 +9607,15 @@
             "type": "object"
           },
           "id": {
-            "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "op_ id (ULID).",
             "type": "string"
           },
           "kind": {
-            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, installation.health.get).",
+            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, migration.validate).",
             "type": "string"
           },
           "lastEventId": {
-            "description": "Wave 6, additive: the newest event of the operation (monotonic); a watcher that sees it unchanged knows nothing happened since.",
+            "description": "The newest event id; unchanged means nothing happened.",
             "type": "string"
           },
           "migrations": {
@@ -9581,7 +9645,7 @@
                 },
                 "gate": {
                   "additionalProperties": false,
-                  "description": "Additive: what the pre-commit gate (L0) found when it rolled the migration back with VERIFICATION_FAILED. Absent when no L0 failure was recorded.",
+                  "description": "What the pre-commit gate (L0) found when it rolled the migration back.",
                   "properties": {
                     "checks": {
                       "description": "Assertions the gate ran.",
@@ -9669,7 +9733,7 @@
             "type": "array"
           },
           "nextAction": {
-            "description": "Wave 6, additive: what a person does next, derived from the state and the outcomes. `wait`: the server is still working (queued, running, verifying, reconciling); `approve`: an approval is pending; `inspect`: needs attention, a person decides; `resume`: a non-transactional migration stopped part-way (an explicit resume plan); `forward_fix`: applied but verification failed (never a rollback by default); `replan`: nothing was applied, fix the cause and plan again; `none`: finished.",
+            "description": "What a person does next (resources.md, Operations).",
             "enum": [
               "none",
               "wait",
@@ -9682,14 +9746,14 @@
             "type": "string"
           },
           "observedAt": {
-            "description": "Wave 6, additive: when the server read this state (the Control Store clock).",
+            "description": "When the server read this state.",
             "format": "date-time",
             "type": "string"
           },
           "planId": {
             "anyOf": [
               {
-                "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "pln_ id (ULID).",
                 "type": "string"
               },
               {
@@ -9749,7 +9813,7 @@
                 "finishedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -9769,7 +9833,7 @@
                 "startedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -9806,7 +9870,7 @@
               "clusterId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "cls_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -9817,7 +9881,7 @@
               "nodeId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "nod_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -9828,7 +9892,7 @@
               "targetId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "tgt_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -9873,7 +9937,7 @@
             "type": "object"
           },
           "updatedAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -9894,7 +9958,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "operationId": {
-                    "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "op_ id (ULID).",
                     "type": "string"
                   }
                 },
@@ -9939,7 +10003,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "session.list",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -9974,7 +10038,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -10002,7 +10066,7 @@
             "type": "integer"
           },
           "observedAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -10016,14 +10080,14 @@
                   "untrusted": true
                 },
                 "backendStart": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
                 "exponetdbOperationId": {
                   "anyOf": [
                     {
-                      "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "description": "op_ id (ULID).",
                       "type": "string"
                     },
                     {
@@ -10051,7 +10115,7 @@
                 "queryStart": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -10181,7 +10245,7 @@
             "type": "array"
           },
           "source": {
-            "description": "Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).",
+            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
             "minLength": 1,
             "type": "string",
             "x-extensible-enum": [
@@ -10193,7 +10257,7 @@
             ]
           },
           "targetId": {
-            "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "tgt_ id (ULID).",
             "type": "string"
           },
           "truncated": {
@@ -10225,7 +10289,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "lock.list",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -10241,7 +10305,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -10264,12 +10328,12 @@
         "additionalProperties": false,
         "properties": {
           "observedAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
           "source": {
-            "description": "Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).",
+            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
             "minLength": 1,
             "type": "string",
             "x-extensible-enum": [
@@ -10281,7 +10345,7 @@
             ]
           },
           "targetId": {
-            "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "tgt_ id (ULID).",
             "type": "string"
           },
           "truncated": {
@@ -10303,7 +10367,7 @@
                 "exponetdbOperationId": {
                   "anyOf": [
                     {
-                      "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "description": "op_ id (ULID).",
                       "type": "string"
                     },
                     {
@@ -10334,7 +10398,7 @@
                 "waitingSince": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -10380,7 +10444,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "query_stats.list",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -10394,7 +10458,7 @@
         "additionalProperties": false,
         "properties": {
           "from": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
@@ -10418,7 +10482,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -10431,7 +10495,7 @@
             "description": "Target as tgt_ id or path <product>/<project>/<environment>."
           },
           "to": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
@@ -10447,7 +10511,7 @@
         "additionalProperties": false,
         "properties": {
           "observedAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -10461,12 +10525,12 @@
                   "additionalProperties": false,
                   "properties": {
                     "from": {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
                     "to": {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     }
@@ -10498,7 +10562,7 @@
               "lastSampleAt": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -10513,7 +10577,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "at": {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -10558,7 +10622,7 @@
             "type": "object"
           },
           "source": {
-            "description": "Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).",
+            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
             "minLength": 1,
             "type": "string",
             "x-extensible-enum": [
@@ -10721,7 +10785,7 @@
             "type": "array"
           },
           "targetId": {
-            "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "tgt_ id (ULID).",
             "type": "string"
           },
           "truncated": {
@@ -10731,12 +10795,12 @@
             "additionalProperties": false,
             "properties": {
               "from": {
-                "description": "RFC 3339 UTC timestamp ending in Z.",
+                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               },
               "to": {
-                "description": "RFC 3339 UTC timestamp ending in Z.",
+                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               }
@@ -10773,7 +10837,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "table_stats.list",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -10799,7 +10863,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -10891,12 +10955,12 @@
             "type": "array"
           },
           "observedAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
           "source": {
-            "description": "Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).",
+            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
             "minLength": 1,
             "type": "string",
             "x-extensible-enum": [
@@ -10910,7 +10974,7 @@
           "statsSince": {
             "anyOf": [
               {
-                "description": "RFC 3339 UTC timestamp ending in Z.",
+                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               },
@@ -10955,7 +11019,7 @@
                 "lastAnalyzeAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -10967,7 +11031,7 @@
                 "lastAutoanalyzeAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -10979,7 +11043,7 @@
                 "lastAutovacuumAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -10991,7 +11055,7 @@
                 "lastVacuumAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -11052,7 +11116,7 @@
             "type": "array"
           },
           "targetId": {
-            "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "tgt_ id (ULID).",
             "type": "string"
           },
           "truncated": {
@@ -11084,7 +11148,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "advisor.run",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -11118,7 +11182,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -11193,7 +11257,7 @@
                 "findingId": {
                   "anyOf": [
                     {
-                      "description": "Entity id `^fnd_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "description": "fnd_ id (ULID).",
                       "type": "string"
                     },
                     {
@@ -11249,11 +11313,11 @@
             "type": "array"
           },
           "id": {
-            "description": "Entity id `^adv_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "adv_ id (ULID).",
             "type": "string"
           },
           "ranAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -11287,7 +11351,7 @@
             "type": "array"
           },
           "targetId": {
-            "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "tgt_ id (ULID).",
             "type": "string"
           }
         },
@@ -11312,7 +11376,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "backup.list",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -11326,7 +11390,7 @@
         "additionalProperties": false,
         "properties": {
           "cluster": {
-            "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "cls_ id (ULID).",
             "pattern": "^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
@@ -11391,7 +11455,7 @@
                 "finishedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -11401,12 +11465,12 @@
                   ]
                 },
                 "firstSeenAt": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
                 "id": {
-                  "description": "Entity id `^bkp_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "bkp_ id (ULID).",
                   "type": "string"
                 },
                 "kind": {
@@ -11419,7 +11483,7 @@
                   "type": "string"
                 },
                 "lastSeenAt": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -11456,7 +11520,7 @@
                   ]
                 },
                 "repositoryId": {
-                  "description": "Entity id `^bkr_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "bkr_ id (ULID).",
                   "type": "string"
                 },
                 "repositorySizeBytes": {
@@ -11484,7 +11548,7 @@
                   ]
                 },
                 "startedAt": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -11522,7 +11586,7 @@
                     "verifiedAt": {
                       "anyOf": [
                         {
-                          "description": "RFC 3339 UTC timestamp ending in Z.",
+                          "description": "RFC 3339, UTC (Z).",
                           "format": "date-time",
                           "type": "string"
                         },
@@ -11564,13 +11628,13 @@
             "type": "array"
           },
           "clusterId": {
-            "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "cls_ id (ULID).",
             "type": "string"
           },
           "lastDrillAt": {
             "anyOf": [
               {
-                "description": "RFC 3339 UTC timestamp ending in Z.",
+                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               },
@@ -11590,7 +11654,7 @@
             ]
           },
           "observedAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -11616,7 +11680,7 @@
                   "lastPassedAt": {
                     "anyOf": [
                       {
-                        "description": "RFC 3339 UTC timestamp ending in Z.",
+                        "description": "RFC 3339, UTC (Z).",
                         "format": "date-time",
                         "type": "string"
                       },
@@ -11645,7 +11709,7 @@
               "lastVerifiedBackupAt": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
@@ -11660,12 +11724,12 @@
                     "additionalProperties": false,
                     "properties": {
                       "from": {
-                        "description": "RFC 3339 UTC timestamp ending in Z.",
+                        "description": "RFC 3339, UTC (Z).",
                         "format": "date-time",
                         "type": "string"
                       },
                       "to": {
-                        "description": "RFC 3339 UTC timestamp ending in Z.",
+                        "description": "RFC 3339, UTC (Z).",
                         "format": "date-time",
                         "type": "string"
                       }
@@ -11770,7 +11834,7 @@
                   "drillAt": {
                     "anyOf": [
                       {
-                        "description": "RFC 3339 UTC timestamp ending in Z.",
+                        "description": "RFC 3339, UTC (Z).",
                         "format": "date-time",
                         "type": "string"
                       },
@@ -11782,7 +11846,7 @@
                   "drillId": {
                     "anyOf": [
                       {
-                        "description": "Entity id `^drl_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                        "description": "drl_ id (ULID).",
                         "type": "string"
                       },
                       {
@@ -11861,7 +11925,7 @@
                   "type": "string"
                 },
                 "id": {
-                  "description": "Entity id `^bkr_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "bkr_ id (ULID).",
                   "type": "string"
                 },
                 "layer": {
@@ -11912,7 +11976,7 @@
                 "reconciledAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -11948,7 +12012,7 @@
             "type": "array"
           },
           "source": {
-            "description": "Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).",
+            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
             "minLength": 1,
             "type": "string",
             "x-extensible-enum": [
@@ -11982,7 +12046,7 @@
                     "at": {
                       "anyOf": [
                         {
-                          "description": "RFC 3339 UTC timestamp ending in Z.",
+                          "description": "RFC 3339, UTC (Z).",
                           "format": "date-time",
                           "type": "string"
                         },
@@ -12022,12 +12086,12 @@
                   "type": "array"
                 },
                 "observedAt": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
                 "repositoryId": {
-                  "description": "Entity id `^bkr_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "bkr_ id (ULID).",
                   "type": "string"
                 },
                 "timeline": {
@@ -12041,7 +12105,7 @@
                     "at": {
                       "anyOf": [
                         {
-                          "description": "RFC 3339 UTC timestamp ending in Z.",
+                          "description": "RFC 3339, UTC (Z).",
                           "format": "date-time",
                           "type": "string"
                         },
@@ -12080,12 +12144,12 @@
                 "additionalProperties": false,
                 "properties": {
                   "from": {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   },
                   "to": {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "type": "string"
                   }
@@ -12134,7 +12198,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "node.list",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -12214,13 +12278,13 @@
                   ]
                 },
                 "id": {
-                  "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "nod_ id (ULID).",
                   "type": "string"
                 },
                 "lastHeartbeatAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -12242,7 +12306,7 @@
                   ]
                 },
                 "serverId": {
-                  "description": "Entity id `^srv_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "srv_ id (ULID).",
                   "type": "string"
                 },
                 "state": {
@@ -12307,7 +12371,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "node.get",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -12321,7 +12385,7 @@
         "additionalProperties": false,
         "properties": {
           "node": {
-            "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "nod_ id (ULID).",
             "pattern": "^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           }
@@ -12386,7 +12450,7 @@
                 "clusterId": {
                   "anyOf": [
                     {
-                      "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "description": "cls_ id (ULID).",
                       "type": "string"
                     },
                     {
@@ -12408,7 +12472,7 @@
                 "serverCertificateExpiresAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -12462,13 +12526,13 @@
             ]
           },
           "id": {
-            "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "nod_ id (ULID).",
             "type": "string"
           },
           "lastHeartbeatAt": {
             "anyOf": [
               {
-                "description": "RFC 3339 UTC timestamp ending in Z.",
+                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               },
@@ -12480,7 +12544,7 @@
           "nodeCertificateExpiresAt": {
             "anyOf": [
               {
-                "description": "RFC 3339 UTC timestamp ending in Z.",
+                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "type": "string"
               },
@@ -12490,7 +12554,7 @@
             ]
           },
           "observedAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -12507,11 +12571,11 @@
             ]
           },
           "serverId": {
-            "description": "Entity id `^srv_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "srv_ id (ULID).",
             "type": "string"
           },
           "source": {
-            "description": "Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).",
+            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
             "minLength": 1,
             "type": "string",
             "x-extensible-enum": [
@@ -12566,7 +12630,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "audit.search",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": false,
@@ -12601,7 +12665,7 @@
             "type": "string"
           },
           "from": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
@@ -12626,12 +12690,12 @@
             "type": "string"
           },
           "target": {
-            "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "tgt_ id (ULID).",
             "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
           "to": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
@@ -12656,7 +12720,7 @@
                     "identityId": {
                       "anyOf": [
                         {
-                          "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "idn_ id (ULID).",
                           "type": "string"
                         },
                         {
@@ -12692,7 +12756,7 @@
                         "clientId": {
                           "anyOf": [
                             {
-                              "description": "Entity id `^cli_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                              "description": "cli_ id (ULID).",
                               "type": "string"
                             },
                             {
@@ -12703,7 +12767,7 @@
                         "grantId": {
                           "anyOf": [
                             {
-                              "description": "Entity id `^grt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                              "description": "grt_ id (ULID).",
                               "type": "string"
                             },
                             {
@@ -12725,7 +12789,7 @@
                         "sessionId": {
                           "anyOf": [
                             {
-                              "description": "Entity id `^ses_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                              "description": "ses_ id (ULID).",
                               "type": "string"
                             },
                             {
@@ -12783,11 +12847,11 @@
                   "description": "For `authz.denied` (a denied high-risk action): the denied action, the reason code and the MCP tool it came through; never an argument value. Null for every other event."
                 },
                 "id": {
-                  "description": "Entity id `^aud_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "aud_ id (ULID).",
                   "type": "string"
                 },
                 "occurredAt": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -12820,7 +12884,7 @@
                     "jobId": {
                       "anyOf": [
                         {
-                          "description": "Entity id `^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "job_ id (ULID).",
                           "type": "string"
                         },
                         {
@@ -12831,7 +12895,7 @@
                     "operationId": {
                       "anyOf": [
                         {
-                          "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "op_ id (ULID).",
                           "type": "string"
                         },
                         {
@@ -12852,7 +12916,7 @@
                     "planId": {
                       "anyOf": [
                         {
-                          "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "pln_ id (ULID).",
                           "type": "string"
                         },
                         {
@@ -12903,7 +12967,7 @@
                     "clusterId": {
                       "anyOf": [
                         {
-                          "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "cls_ id (ULID).",
                           "type": "string"
                         },
                         {
@@ -12914,7 +12978,7 @@
                     "nodeId": {
                       "anyOf": [
                         {
-                          "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "nod_ id (ULID).",
                           "type": "string"
                         },
                         {
@@ -12925,7 +12989,7 @@
                     "targetId": {
                       "anyOf": [
                         {
-                          "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "tgt_ id (ULID).",
                           "type": "string"
                         },
                         {
@@ -13052,7 +13116,7 @@
               "clientId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^cli_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "cli_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -13082,7 +13146,7 @@
               "grantId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^grt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "grt_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -13109,7 +13173,7 @@
             "additionalProperties": false,
             "properties": {
               "identityId": {
-                "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "idn_ id (ULID).",
                 "type": "string"
               },
               "kind": {
@@ -13161,7 +13225,7 @@
                       },
                       "targetIds": {
                         "items": {
-                          "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "tgt_ id (ULID).",
                           "type": "string"
                         },
                         "maxItems": 200,
@@ -13241,7 +13305,7 @@
         "additionalProperties": false,
         "properties": {
           "planId": {
-            "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "pln_ id (ULID).",
             "pattern": "^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           }
@@ -13300,7 +13364,7 @@
             "type": "array"
           },
           "expiresAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -13318,13 +13382,23 @@
             ]
           },
           "planId": {
-            "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "pln_ id (ULID).",
             "type": "string"
           },
           "requirements": {
             "items": {
               "additionalProperties": false,
               "properties": {
+                "applyBefore": {
+                  "description": "RFC 3339, UTC (Z).",
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "approvalWindowSeconds": {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
                 "howToSatisfy": {
                   "type": "string"
                 },
@@ -13354,6 +13428,16 @@
                     "agent"
                   ],
                   "type": "string"
+                },
+                "selfApproval": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -13472,7 +13556,7 @@
         "readOnlyHint": true,
         "title": "List plans"
       },
-      "description": "Plans this grant can see, newest first, without change and rule texts; filters target, kind, state, actor. A lost plan id: state active, actor self. operationId once applied.",
+      "description": "Plans this grant can see, newest first (plan_get has the details); filters target, kind, state, actor. A lost plan id: state active, actor self.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -13512,7 +13596,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -13535,66 +13619,6 @@
             "items": {
               "additionalProperties": false,
               "properties": {
-                "actor": {
-                  "anyOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "identityId": {
-                          "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
-                          "type": "string"
-                        },
-                        "kind": {
-                          "enum": [
-                            "human",
-                            "service"
-                          ],
-                          "type": "string"
-                        },
-                        "via": {
-                          "description": "The client the identity acted through; a service account acts through `ci` (an API key or a machine grant).",
-                          "enum": [
-                            "web",
-                            "rest",
-                            "mcp",
-                            "cli",
-                            "ci"
-                          ],
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "identityId",
-                        "kind",
-                        "via"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "identityId": {
-                          "type": "null"
-                        },
-                        "kind": {
-                          "const": "system",
-                          "type": "string"
-                        },
-                        "via": {
-                          "const": "system",
-                          "description": "ExponetDB itself (a worker reconciliation, such as suspending writes to a target whose identity marker no longer matches); never a person or a service account.",
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "identityId",
-                        "kind",
-                        "via"
-                      ],
-                      "type": "object"
-                    }
-                  ]
-                },
                 "approvals": {
                   "additionalProperties": false,
                   "properties": {
@@ -13615,20 +13639,10 @@
                   ],
                   "type": "object"
                 },
-                "class": {
-                  "enum": [
-                    "read",
-                    "low",
-                    "standard",
-                    "high",
-                    "critical"
-                  ],
-                  "type": "string"
-                },
                 "clientId": {
                   "anyOf": [
                     {
-                      "description": "Entity id `^cli_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "description": "cli_ id (ULID).",
                       "type": "string"
                     },
                     {
@@ -13636,11 +13650,8 @@
                     }
                   ]
                 },
-                "contentChecksum": {
-                  "type": "string"
-                },
                 "createdAt": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -13653,152 +13664,29 @@
                   "type": "string"
                 },
                 "expiresAt": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
                 "id": {
-                  "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "pln_ id (ULID).",
                   "type": "string"
                 },
                 "kind": {
-                  "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, installation.health.get).",
+                  "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, migration.validate).",
                   "type": "string"
-                },
-                "kindVersion": {
-                  "maximum": 9007199254740991,
-                  "minimum": 1,
-                  "type": "integer"
                 },
                 "operationId": {
                   "anyOf": [
                     {
-                      "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "description": "op_ id (ULID).",
                       "type": "string"
                     },
                     {
                       "type": "null"
                     }
                   ],
-                  "description": "Wave 8, additive: the operation that applied the plan (at most one per plan); null while the plan was not applied."
-                },
-                "overriddenRules": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "planHash": {
-                  "type": "string"
-                },
-                "requirements": {
-                  "items": {
-                    "oneOf": [
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "count": {
-                            "maximum": 9007199254740991,
-                            "minimum": 1,
-                            "type": "integer"
-                          },
-                          "kind": {
-                            "const": "approval",
-                            "type": "string"
-                          },
-                          "permission": {
-                            "const": "plans.approve",
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "kind",
-                          "count",
-                          "permission"
-                        ],
-                        "type": "object"
-                      },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "kind": {
-                            "const": "reauth",
-                            "type": "string"
-                          },
-                          "withinSeconds": {
-                            "maximum": 9007199254740991,
-                            "minimum": 1,
-                            "type": "integer"
-                          }
-                        },
-                        "required": [
-                          "kind",
-                          "withinSeconds"
-                        ],
-                        "type": "object"
-                      },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "kind": {
-                            "const": "backup",
-                            "type": "string"
-                          },
-                          "newerThan": {
-                            "type": "string"
-                          },
-                          "verified": {
-                            "const": true,
-                            "type": "boolean"
-                          }
-                        },
-                        "required": [
-                          "kind",
-                          "newerThan",
-                          "verified"
-                        ],
-                        "type": "object"
-                      },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "kind": {
-                            "const": "maintenance_window",
-                            "type": "string"
-                          },
-                          "windowId": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "kind",
-                          "windowId"
-                        ],
-                        "type": "object"
-                      },
-                      {
-                        "additionalProperties": false,
-                        "properties": {
-                          "kind": {
-                            "const": "break_glass",
-                            "type": "string"
-                          },
-                          "rules": {
-                            "items": {
-                              "type": "string"
-                            },
-                            "type": "array"
-                          }
-                        },
-                        "required": [
-                          "kind",
-                          "rules"
-                        ],
-                        "type": "object"
-                      }
-                    ]
-                  },
-                  "type": "array"
+                  "description": "The operation that applied the plan; null before."
                 },
                 "state": {
                   "enum": [
@@ -13817,7 +13705,7 @@
                     "clusterId": {
                       "anyOf": [
                         {
-                          "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "cls_ id (ULID).",
                           "type": "string"
                         },
                         {
@@ -13828,7 +13716,7 @@
                     "nodeId": {
                       "anyOf": [
                         {
-                          "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "nod_ id (ULID).",
                           "type": "string"
                         },
                         {
@@ -13839,7 +13727,7 @@
                     "targetId": {
                       "anyOf": [
                         {
-                          "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "tgt_ id (ULID).",
                           "type": "string"
                         },
                         {
@@ -13887,19 +13775,12 @@
               "required": [
                 "id",
                 "kind",
-                "kindVersion",
-                "class",
                 "state",
-                "planHash",
+                "decision",
+                "subject",
                 "createdAt",
                 "expiresAt",
-                "actor",
                 "clientId",
-                "subject",
-                "contentChecksum",
-                "decision",
-                "requirements",
-                "overriddenRules",
                 "approvals"
               ],
               "type": "object"
@@ -13932,6 +13813,389 @@
         },
         "rateClass": "read",
         "restOperationId": "listPlans",
+        "status": "served",
+        "wave": "M"
+      }
+    },
+    {
+      "_meta": {
+        "cloud.exponet.db/action": "migration.validate",
+        "cloud.exponet.db/toolVersion": 1
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Validate migrations"
+      },
+      "description": "For a target: the execution role aliases it resolves (for defaults.role) and, with bundles, every lint finding at once. Reads no database, stores nothing; the authoring guide resource has a minimal bundle.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "bundles": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "directory": {
+                  "description": "Bundle directory name <ULID>_<name>.",
+                  "maxLength": 91,
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}_[a-z0-9]+(-[a-z0-9]+)*$",
+                  "type": "string"
+                },
+                "files": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "down.sql": {
+                      "description": "Exact text of down.sql (UTF-8, at most 4194304 bytes).",
+                      "maxLength": 4194304,
+                      "type": "string",
+                      "untrusted": true
+                    },
+                    "migration.yaml": {
+                      "description": "Exact text of migration.yaml (UTF-8, at most 65536 bytes).",
+                      "maxLength": 65536,
+                      "type": "string",
+                      "untrusted": true
+                    },
+                    "up.sql": {
+                      "description": "Exact text of up.sql (UTF-8, at most 4194304 bytes).",
+                      "maxLength": 4194304,
+                      "type": "string",
+                      "untrusted": true
+                    },
+                    "verify.sql": {
+                      "description": "Exact text of verify.sql (UTF-8, at most 524288 bytes).",
+                      "maxLength": 524288,
+                      "type": "string",
+                      "untrusted": true
+                    }
+                  },
+                  "required": [
+                    "migration.yaml",
+                    "up.sql"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "directory",
+                "files"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "defaults": {
+            "additionalProperties": false,
+            "properties": {
+              "lockTimeout": {
+                "description": "Duration such as 5s, 10m, 1h30m or 250ms, between 1 ms and 6 h.",
+                "minLength": 2,
+                "pattern": "^(?:(0|[1-9][0-9]{0,8})h)?(?:(0|[1-9][0-9]{0,8})m)?(?:(0|[1-9][0-9]{0,8})s)?(?:(0|[1-9][0-9]{0,8})ms)?$",
+                "type": "string"
+              },
+              "role": {
+                "description": "Execution role alias defined in the project configuration.",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                "type": "string"
+              },
+              "searchPath": {
+                "items": {
+                  "description": "PostgreSQL schema name (1 to 63 bytes, no control characters).",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              "statementTimeout": {
+                "description": "Duration such as 5s, 10m, 1h30m or 250ms, between 1 ms and 6 h.",
+                "minLength": 2,
+                "pattern": "^(?:(0|[1-9][0-9]{0,8})h)?(?:(0|[1-9][0-9]{0,8})m)?(?:(0|[1-9][0-9]{0,8})s)?(?:(0|[1-9][0-9]{0,8})ms)?$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "postgresMajor": {
+            "anyOf": [
+              {
+                "const": 16,
+                "type": "number"
+              },
+              {
+                "const": 17,
+                "type": "number"
+              },
+              {
+                "const": 18,
+                "type": "number"
+              }
+            ]
+          },
+          "target": {
+            "anyOf": [
+              {
+                "description": "tgt_ id (ULID).",
+                "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              {
+                "description": "Target path <product>/<project>/<environment>.",
+                "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                "type": "string"
+              }
+            ],
+            "description": "Target as tgt_ id or path <product>/<project>/<environment>."
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "type": "object"
+      },
+      "name": "migration_validate",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "executionRoleAliases": {
+            "description": "Aliases this target resolves; name one as defaults.role or execution.role.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "lint": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "bundles": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "bundleDigest": {
+                          "anyOf": [
+                            {
+                              "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "checksum": {
+                          "anyOf": [
+                            {
+                              "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "directory": {
+                          "type": "string"
+                        },
+                        "findings": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "blocking": {
+                                "type": "boolean"
+                              },
+                              "code": {
+                                "enum": [
+                                  "MIGRATION_STATEMENT_FORBIDDEN",
+                                  "VERIFY_CONSTRUCT_UNSUPPORTED"
+                                ],
+                                "type": "string"
+                              },
+                              "file": {
+                                "anyOf": [
+                                  {
+                                    "enum": [
+                                      "migration.yaml",
+                                      "up.sql",
+                                      "verify.sql",
+                                      "down.sql"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "level": {
+                                "enum": [
+                                  "error",
+                                  "warn",
+                                  "info"
+                                ],
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "rule": {
+                                "type": "string"
+                              },
+                              "statementIndex": {
+                                "anyOf": [
+                                  {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "rule",
+                              "level",
+                              "blocking",
+                              "message",
+                              "file",
+                              "statementIndex"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "migrationId": {
+                          "anyOf": [
+                            {
+                              "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "rollbackDigest": {
+                          "anyOf": [
+                            {
+                              "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "sourceDigest": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "verifyDigest": {
+                          "anyOf": [
+                            {
+                              "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "directory",
+                        "migrationId",
+                        "checksum",
+                        "verifyDigest",
+                        "rollbackDigest",
+                        "bundleDigest",
+                        "sourceDigest",
+                        "findings"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "graph": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "errors": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "migrationIds": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "migrationIds"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "valid": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "valid",
+                      "errors"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "bundles",
+                  "graph"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetId": {
+            "description": "tgt_ id (ULID).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "targetId",
+          "executionRoleAliases",
+          "lint"
+        ],
+        "type": "object"
+      },
+      "title": "Validate migrations",
+      "x-exponetdb": {
+        "bundleBody": true,
+        "limits": {
+          "maxItems": 50
+        },
+        "rateClass": "read",
+        "restOperationId": "validateMigrations",
         "status": "served",
         "wave": "M"
       }
@@ -14209,7 +14473,7 @@
                   "type": "array"
                 },
                 "ingestedAt": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -14305,7 +14569,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -14334,7 +14598,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "identityId": {
-                    "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "idn_ id (ULID).",
                     "type": "string"
                   },
                   "kind": {
@@ -14345,7 +14609,7 @@
                     "type": "string"
                   },
                   "via": {
-                    "description": "The client the identity acted through; a service account acts through `ci` (an API key or a machine grant).",
+                    "description": "The client the identity acted through (ci: a service account).",
                     "enum": [
                       "web",
                       "rest",
@@ -14375,7 +14639,7 @@
                   },
                   "via": {
                     "const": "system",
-                    "description": "ExponetDB itself (a worker reconciliation, such as suspending writes to a target whose identity marker no longer matches); never a person or a service account.",
+                    "description": "ExponetDB itself (a worker), no identity.",
                     "type": "string"
                   }
                 },
@@ -14410,7 +14674,7 @@
           },
           "change": {
             "additionalProperties": false,
-            "description": "Content and analysis of the plan: the exact change and its analysis (access, registry, target and node kinds; Wave 6: the migration kinds, whose content names bundles by digest and never carries SQL text).",
+            "description": "The exact change and its analysis; migration content names bundles by digest, never SQL.",
             "properties": {
               "analysis": {
                 "anyOf": [
@@ -14576,7 +14840,7 @@
           "clientId": {
             "anyOf": [
               {
-                "description": "Entity id `^cli_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "cli_ id (ULID).",
                 "type": "string"
               },
               {
@@ -14588,7 +14852,7 @@
             "type": "string"
           },
           "createdAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
@@ -14601,16 +14865,16 @@
             "type": "string"
           },
           "expiresAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
           },
           "id": {
-            "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "pln_ id (ULID).",
             "type": "string"
           },
           "kind": {
-            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, installation.health.get).",
+            "description": "Registered action kind. One of the values of the ExponetDB catalog (for example installation.get, credential.current.get, migration.validate).",
             "type": "string"
           },
           "kindVersion": {
@@ -14621,14 +14885,14 @@
           "operationId": {
             "anyOf": [
               {
-                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "op_ id (ULID).",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Wave 8, additive: the operation that applied the plan (at most one per plan); null while the plan was not applied."
+            "description": "The operation that applied the plan; null before."
           },
           "overriddenRules": {
             "items": {
@@ -14640,7 +14904,7 @@
             "type": "string"
           },
           "policyRules": {
-            "description": "Wave 6: the rules that did not pass (fail, unknown, warn) with their message, remediation and whether break-glass may override them; why a plan is denied or what it requires.",
+            "description": "The rules that did not pass (fail, unknown, warn), with remediation.",
             "items": {
               "additionalProperties": false,
               "description": "A rule result without its facts: facts stay in the plan, never in an error (no arbitrary objects on the wire).",
@@ -14813,7 +15077,7 @@
               "clusterId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "cls_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -14824,7 +15088,7 @@
               "nodeId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "nod_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -14835,7 +15099,7 @@
               "targetId": {
                 "anyOf": [
                   {
-                    "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "tgt_ id (ULID).",
                     "type": "string"
                   },
                   {
@@ -14957,7 +15221,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -14988,12 +15252,12 @@
                   "type": "string"
                 },
                 "firstSeenAt": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
                 "id": {
-                  "description": "Entity id `^fnd_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "fnd_ id (ULID).",
                   "type": "string"
                 },
                 "kind": {
@@ -15008,7 +15272,7 @@
                   ]
                 },
                 "lastSeenAt": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -15048,7 +15312,7 @@
                 "resolvedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "type": "string"
                     },
@@ -15081,7 +15345,7 @@
                     "clusterId": {
                       "anyOf": [
                         {
-                          "description": "Entity id `^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "cls_ id (ULID).",
                           "type": "string"
                         },
                         {
@@ -15092,7 +15356,7 @@
                     "nodeId": {
                       "anyOf": [
                         {
-                          "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "nod_ id (ULID).",
                           "type": "string"
                         },
                         {
@@ -15103,7 +15367,7 @@
                     "targetId": {
                       "anyOf": [
                         {
-                          "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "tgt_ id (ULID).",
                           "type": "string"
                         },
                         {
@@ -15205,7 +15469,7 @@
           "target": {
             "anyOf": [
               {
-                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "description": "tgt_ id (ULID).",
                 "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
               },
@@ -15308,7 +15572,7 @@
                   ]
                 },
                 "finishedAt": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -15319,7 +15583,7 @@
                   "type": "integer"
                 },
                 "id": {
-                  "description": "Entity id `^smp_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "smp_ id (ULID).",
                   "type": "string"
                 },
                 "requestedBy": {
@@ -15342,7 +15606,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "identityId": {
-                          "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "description": "idn_ id (ULID).",
                           "type": "string"
                         },
                         "kind": {
@@ -15359,7 +15623,7 @@
                   ]
                 },
                 "startedAt": {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "type": "string"
                 },
@@ -15376,7 +15640,7 @@
                   ]
                 },
                 "targetId": {
-                  "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "description": "tgt_ id (ULID).",
                   "type": "string"
                 }
               },

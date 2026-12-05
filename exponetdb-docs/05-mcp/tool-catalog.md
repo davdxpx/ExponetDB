@@ -263,6 +263,7 @@ found, and the [UXT-5 walkthrough](../14-roadmap/maturation/walkthroughs/UXT-5.m
 | `whoami` | `targets.read` | RO | none | identity id and kind, client kind and id, grant id, resource, scopes, tier and target restriction, own operations awaiting approval; no secret | `GET /me/credential` | M, served |
 | `plan_explain` | as `plan_get` | RO | `planId` | why the stored decision is allow, require or deny: each requirement with the rules that impose it, who satisfies it (person, admin, agent) and how; denying rules with remediation; warnings; `resolution`. From the plan's stored evaluation; evaluates and stores nothing | `GET /plans/{id}` | M, served |
 | `plan_list` | as `plan_get` | RO | filters: `target`, `kind`, `state`, `actor` (`self` or `any`), `limit`, `cursor` | plans without change and rule texts, each with `operationId` once applied; finds a plan whose id was lost (UXT-5 F6) | `GET /plans` | M, served |
+| `migration_validate` | `migrations.read` | RO | `target`, optional `bundles[]` (≤ 50), `defaults`, `postgresMajor` | the execution role aliases the target resolves and, with bundles, every lint finding at once; decided on the target, so a restricted grant can use it (UXT-5 F1) | `POST /targets/{id}/migrations/validate` | M, served |
 | `bundle_ingest` | `migrations.plan` | I | `project` (path or `prj_`), `bundles[]`, optional `defaults`, `source` (claimed) | per bundle: migration id, name, apply checksum, revision, `stored`/`unchanged`/… (the same ingest as REST and the CLI: validation, hashing, the 64 MiB daily quota, the audit event `migration.bundle.ingested`) | `POST /projects/{id}/bundles` | M, served |
 | `bundles_list` | `migrations.read` | RO | `project` (path or `prj_`), `limit`, `cursor` | stored bundles, newest revision each, newest id first; no file text | `GET /projects/{id}/bundles` | M, served |
 | `migration_resume_plan` | `migrations.plan` | — | `target`, `migrationId`, optional `cleanup`, `idempotencyKey` | a resume plan for a non-transactional migration that stopped part-way; applied with `plan_apply` (production: a person approves) | `POST /targets/{id}/migrations/{mid}/resume-plans` | M, served |
@@ -295,6 +296,26 @@ cluster's memory limit (`exponetdb cluster declare-memory-limit`), not the
 The authoring guide resource has a complete minimal bundle (validated by
 `packages/migrations/test/guide-example.test.ts`) and explains the execution
 role alias.
+
+**[DECIDED]** (REV-AGT and UXT-5 rest, 2026-12-05) A plan that
+`migration_plan`, `migration_rollback_plan` or `migration_resume_plan` just
+created and the policy denies answers the refusal `PLAN_DENIED` (`isError`)
+with the stored plan's id as `planId`, `details.rules` (the denying rule ids)
+and `resolution: fix_input`; its second text line repeats the blockers.
+The plan stays readable (`plan_get`, `plan_explain`); REST keeps answering
+201 with the plan. `plan_explain` puts `selfApproval` (the effective
+parameter of `approval.self-approval` at the target, `null` when not
+knowable), `applyBefore` (the plan's expiry) and `approvalWindowSeconds`
+on an approval requirement; who may approve stays a permission
+(`plans.approve` at the target), never a list of people. `migration_status`
+marks each pending id `planned` (an active plan or an unfinished operation
+for this target names it) apart from ids only known in the project.
+`whoami` passes the engine's admission phase (`targets.read` at any scope),
+so a person bound at one project can describe its own grant. The shared
+descriptions of timestamps, entity ids and the observation source were
+shortened so the served list keeps headroom under its bound (208 484 of
+220 000 characters; the Wave 7 subset 147 825, under its old 150 000); the
+tools whose definitions changed were re-versioned.
 
 **[DECIDED]** Descriptions and server instructions name the recovery path
 (after a lost `plan_apply` answer: the same `planId` again, or

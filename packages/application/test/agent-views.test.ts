@@ -219,6 +219,7 @@ describe('explainPlan', () => {
         { id: 'migration.ok', result: 'pass', severity: 'deny', message: 'Fine.' },
       ]),
       'mcp',
+      { selfApproval: true },
     )
     expect(out.requirements).toEqual([
       {
@@ -226,6 +227,9 @@ describe('explainPlan', () => {
         imposedBy: ['migration.agent-production'],
         satisfiedBy: 'person',
         howToSatisfy: expect.stringContaining('plans.approve'),
+        selfApproval: true,
+        applyBefore: '2026-12-05T10:15:00.000000Z',
+        approvalWindowSeconds: 4 * 3600,
       },
     ])
     expect(out.warnings).toEqual([{ rule: 'migration.lock-risk', message: 'Locks.' }])
