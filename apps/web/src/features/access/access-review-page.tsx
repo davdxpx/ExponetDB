@@ -11,12 +11,13 @@ import {
   TimestampInfo,
   UntrustedName,
 } from '@exponetdb/ui-patterns'
-import { queryOptions, useQuery } from '@tanstack/react-query'
+import { infiniteQueryOptions, useInfiniteQuery } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
 import type { ApiClient, ResponseOf } from '../../lib/api/client.ts'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
+import { LoadMore } from '../target-ops/paged.tsx'
 import { ListView } from './list-view.tsx'
 import { roleLabel } from './people-model.ts'
 
@@ -24,11 +25,23 @@ type Review = ResponseOf<'listAccessReview'>
 type Item = Review['items'][number]
 type Reach = 'production' | 'all'
 
+/** REV-ACC R-2: the review page by page ("Load more"); a page says when more exist. */
+export const ACCESS_REVIEW_PAGE = 200
+
 export function accessReviewQuery(client: ApiClient, reach: Reach) {
-  return queryOptions({
+  return infiniteQueryOptions({
     queryKey: ['access', 'review', reach] as const,
-    queryFn: ({ signal }) =>
-      client.operation('listAccessReview', { query: { reach, limit: 500 }, signal }),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ signal, pageParam }) =>
+      client.operation('listAccessReview', {
+        query: {
+          reach,
+          limit: ACCESS_REVIEW_PAGE,
+          ...(pageParam === undefined ? {} : { cursor: pageParam }),
+        },
+        signal,
+      }),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   })
 }
 
@@ -49,8 +62,30 @@ const FLAG_KEYS = {
 export function AccessReviewPage(): ReactNode {
   const { client } = useApi()
   const [reach, setReach] = useState<Reach>('production')
-  const review = useQuery(accessReviewQuery(client, reach))
-  const readable = toReadable(review)
+  const review = useInfiniteQuery(accessReviewQuery(client, reach))
+  const pages = review.data?.pages
+  // The pages loaded so far as one read; "more exist" until the last page's cursor is null.
+  const readable = toReadable(
+    {
+      data:
+        pages === undefined
+          ? undefined
+          : {
+              items: pages.flatMap((page) => page.items),
+              nextCursor: pages.at(-1)?.nextCursor ?? null,
+              observedAt: pages[0]?.observedAt ?? '',
+            },
+      error: review.error,
+      isError: review.isError,
+      dataUpdatedAt: review.dataUpdatedAt,
+    },
+    {
+      missing: (value) =>
+        value.nextCursor === null
+          ? undefined
+          : [t('access.review.more', { count: String(value.items.length) })],
+    },
+  )
   return (
     <>
       <PageHeader>
@@ -83,7 +118,7 @@ export function AccessReviewPage(): ReactNode {
             emptyTitle={t('access.review.empty.title')}
             emptyDescription={t('access.review.empty.body')}
             onRetry={() => void review.refetch()}
-            busy={review.isFetching}
+            busy={review.isFetching && !review.isFetchingNextPage}
           >
             {(value) => (
               <div className="flex flex-col gap-3">
@@ -95,6 +130,12 @@ export function AccessReviewPage(): ReactNode {
                     <ReviewCard key={item.binding.id} item={item} />
                   ))}
                 </ul>
+                <LoadMore
+                  more={value.nextCursor !== null}
+                  loading={review.isFetchingNextPage}
+                  onLoad={() => void review.fetchNextPage()}
+                  label={t('access.review.loadMore')}
+                />
               </div>
             )}
           </ListView>

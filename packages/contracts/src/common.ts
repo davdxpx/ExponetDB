@@ -251,3 +251,16 @@ export function hasControlCharacter(value: string): boolean {
   }
   return false
 }
+
+/**
+ * A caller-supplied reason with its surrounding white space and every format
+ * character (`\p{Cf}`: zero-width space and joiner, direction marks, soft
+ * hyphen) removed; `undefined` when what is left holds no letter or digit
+ * (REV-ACC R-5). Server and Web App check required reasons with this one
+ * normalization.
+ */
+export function meaningfulText(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined
+  const cleaned = text.replace(/\p{Cf}/gu, '').trim()
+  return /[\p{L}\p{N}]/u.test(cleaned) ? cleaned : undefined
+}

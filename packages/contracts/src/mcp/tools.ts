@@ -829,7 +829,7 @@ export const MCP_TOOLS = [
     toolVersion: 3,
     title: 'Search audit',
     description:
-      'Audit events with pseudonymized actors, filtered by time, target, action, actor, result, client and grant; paged, no bulk export. Changes, data reads (sql_query, sql_explain) and refusals of high-risk actions are audited; other reads and refusals are not.' +
+      'Audit events with pseudonymized actors, filtered by time, target, action, actor, result, client and grant; paged, no bulk export. Changes, data reads (sql_query, sql_explain) and refusals of high-risk actions are audited; other reads and refusals are not. Access changes carry `access` (who got what); since v3 their actor is the applier, the worker is access.executor.' +
       UNTRUSTED_NOTE,
     action: 'audit.search',
     restOperationId: 'searchAuditEvents',

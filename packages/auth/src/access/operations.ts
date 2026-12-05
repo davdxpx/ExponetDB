@@ -5,6 +5,7 @@ import {
   BindingScopeSchema,
   type BuiltInRoleId,
   isBuiltInRoleId,
+  meaningfulText,
   ROLE_BINDING_EXPIRY,
   rolePermissions,
 } from '@exponetdb/contracts'
@@ -279,7 +280,7 @@ function checkBindingTerms(input: {
       minutes < ROLE_BINDING_EXPIRY.minMinutes ||
       minutes > ROLE_BINDING_EXPIRY.maxMinutes)
   ) {
-    refuse('/validForMinutes', 'The end lies between 15 minutes and 365 days ahead.')
+    refuse('/validForMinutes', 'The end lies between 30 minutes and 365 days ahead.')
   }
   if (input.roleId === 'owner' && minutes !== undefined) {
     refuse('/validForMinutes', 'The owner role is never time-bound.')
@@ -297,7 +298,7 @@ function checkBindingTerms(input: {
     if (minutes === undefined || minutes > ROLE_BINDING_EXPIRY.incidentMaxMinutes) {
       refuse('/validForMinutes', 'Incident access ends within 24 hours.')
     }
-    if (input.reason === undefined || input.reason.trim() === '') {
+    if (meaningfulText(input.reason) === undefined) {
       refuse('/reason', 'Incident access needs a reason.')
     }
   }
@@ -350,7 +351,7 @@ export async function planRoleBindingCreate(
   }
   const expiresAt =
     input.validForMinutes === undefined ? undefined : await endAfter(tx, input.validForMinutes)
-  const reason = input.reason?.trim()
+  const reason = meaningfulText(input.reason)
   const content: RoleBindingContent = {
     bindingId: newId('rlb', context.clock.nowMs()),
     identityId: input.identityId,

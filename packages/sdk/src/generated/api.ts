@@ -3,7 +3,7 @@
 
 export type AccessReview = {
   readonly items: readonly AccessReviewItem[]
-  readonly nextCursor: null
+  readonly nextCursor: string | null
   readonly observedAt: string
 }
 

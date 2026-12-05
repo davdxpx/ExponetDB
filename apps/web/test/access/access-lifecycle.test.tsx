@@ -14,7 +14,6 @@ import {
   PLAN,
   plan,
   problem,
-  T0,
   World,
 } from '../admin/support.tsx'
 
@@ -95,7 +94,7 @@ describe('the access review', () => {
                     flags: ['no_end', 'global_scope', 'owner_role'],
                   }),
                 ],
-          observedAt: T0,
+          observedAt: new Date().toISOString(),
           nextCursor: null,
         },
       }
@@ -136,7 +135,10 @@ describe('the access review', () => {
     world.on('GET', '/api/v1/access-review', () =>
       fail
         ? problem(503, 'CONTROL_PLANE_DEGRADED', 'Down.')
-        : { status: 200, json: { items: [reviewItem()], observedAt: T0, nextCursor: null } },
+        : {
+            status: 200,
+            json: { items: [reviewItem()], observedAt: new Date().toISOString(), nextCursor: null },
+          },
     )
     const view = mountApp('/access/review', world)
     await waitFor(() => expect(document.querySelectorAll('#access-review > li')).toHaveLength(1))
@@ -148,9 +150,54 @@ describe('the access review', () => {
     expect(document.querySelectorAll('#access-review > li')).toHaveLength(1)
   })
 
+  it('shows a cut list as partial and loads the next page with the cursor (REV-ACC R-2)', async () => {
+    const user = userEvent.setup()
+    const world = new World()
+    world.on('GET', '/api/v1/access-review', (request) =>
+      request.search.get('cursor') === 'ar1_next'
+        ? {
+            status: 200,
+            json: {
+              items: [
+                reviewItem({
+                  binding: binding({
+                    id: 'rbd_01JZ0000000000000000000007',
+                    roleId: 'viewer',
+                    scope: { kind: 'target', targetId: TARGET },
+                    expiresAt: null,
+                    endReason: null,
+                  }),
+                }),
+              ],
+              observedAt: new Date().toISOString(),
+              nextCursor: null,
+            },
+          }
+        : {
+            status: 200,
+            json: {
+              items: [reviewItem()],
+              observedAt: new Date().toISOString(),
+              nextCursor: 'ar1_next',
+            },
+          },
+    )
+    mountApp('/access/review', world)
+    expect(await screen.findByText('Showing part of Access review list')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Load more bindings' }))
+    await waitFor(() => expect(document.querySelectorAll('#access-review > li')).toHaveLength(2))
+    expect(screen.queryByText('Showing part of Access review list')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Load more bindings' })).toBeNull()
+    expect(world.reads('/api/v1/access-review').map((r) => r.search.get('limit'))).toContain('200')
+  })
+
   it('shows empty only after a successful read', async () => {
     const world = new World()
-    world.on('GET', '/api/v1/access-review', { items: [], observedAt: T0, nextCursor: null })
+    world.on('GET', '/api/v1/access-review', {
+      items: [],
+      observedAt: new Date().toISOString(),
+      nextCursor: null,
+    })
     mountApp('/access/review', world)
     expect(await screen.findByText('No binding reaches production')).toBeInTheDocument()
   })
@@ -203,10 +250,47 @@ describe('time-bound and incident bindings', () => {
     fireEvent.change(within(form).getByLabelText('Target ID'), { target: { value: TARGET } })
     await user.click(within(form).getByRole('button', { name: 'Create plan to bind role' }))
     expect(await within(form).findByText('Incident access needs a reason.')).toBeInTheDocument()
+    // REV-ACC R-5: zero-width characters alone are no reason.
+    fireEvent.change(within(form).getByLabelText('Reason (required)'), {
+      target: { value: '\u200B\u200D' },
+    })
+    await user.click(within(form).getByRole('button', { name: 'Create plan to bind role' }))
+    expect(await within(form).findByText('Incident access needs a reason.')).toBeInTheDocument()
     expect(world.changes).toEqual([])
     fireEvent.change(within(form).getByLabelText('Reason (required)'), {
       target: { value: '  INC-42 rows ' },
     })
+    await user.click(within(form).getByRole('button', { name: 'Create plan to bind role' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
+  })
+})
+
+describe('the binding form never blocks silently (REV-ACC R-6)', () => {
+  it('drops the incident terms when the role becomes owner, and plans the owner binding', async () => {
+    const user = userEvent.setup()
+    const world = new World()
+    world.on('GET', '/api/v1/identities', { items: [identity()], nextCursor: null })
+    world.on('GET', '/api/v1/role-bindings', { items: [], nextCursor: null })
+    world.on('GET', '/api/v1/roles', ROLES)
+    world.on('POST', '/api/v1/role-bindings', (request) => {
+      expect(request.body).toEqual({
+        identityId: OTHER,
+        roleId: 'owner',
+        scope: { kind: 'global' },
+      })
+      return { status: 201, json: plan() }
+    })
+    const { router } = mountApp(`/access/people/${OTHER}`, world)
+    const form = await screen.findByRole('form', { name: 'Plan a role binding' })
+    await user.click(within(form).getByLabelText('Incident access'))
+    await user.click(within(form).getByRole('button', { name: 'Create plan to bind role' }))
+    // A problem the reason field does not hold is named next to the button.
+    expect(form.querySelector('[data-slot="binding-terms-problem"]')).toHaveTextContent(
+      /applies to one target/,
+    )
+    await user.selectOptions(within(form).getByLabelText('Role'), 'owner')
+    expect(within(form).queryByLabelText('Incident access')).toBeNull()
+    expect(form.querySelector('[data-slot="binding-terms-problem"]')).toBeNull()
     await user.click(within(form).getByRole('button', { name: 'Create plan to bind role' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
   })

@@ -156,6 +156,9 @@ completed by the human in the Web App (approval URL pattern: the
   name, the UTC day and the end of the key id; maturation F-14), mandatory
   expiry (at most 365 days); last use recorded at most every 5 minutes, the
   using client is not recorded (the view says so: `lastUse`); REST API only.
+  A key's label and a service account's name are written into the
+  append-only audit and an erasure does not reach them; the Web App asks for
+  no personal data at both inputs (REV-ACC R-8).
 - Neither a scope nor a key gives a permission: a service account with no
   role binding is refused everything, whatever its grant lists.
 - Disabling or erasing the service identity ends its grants and API keys
