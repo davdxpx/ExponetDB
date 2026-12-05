@@ -118,7 +118,11 @@ function ContextBar({ target }: { readonly target: TargetRoute }): ReactNode {
           </BreadcrumbItem>
         </BreadcrumbList>
       </Breadcrumb>
-      <TargetHealthChip read={read.readable} />
+      {/* On a phone the environment name needs the room (UXT-1 F-15: it shrank to "s."); the
+          overview and the command menu still show health there. */}
+      <span className="contents max-md:hidden">
+        <TargetHealthChip read={read.readable} />
+      </span>
     </>
   )
 }
@@ -155,7 +159,8 @@ function EnvironmentSwitcher(props: {
         >
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="sr-only">{t('target.bar.environment')}</span>{' '}
-            <span className="truncate">{target.environment}</span> <TierMark tier={tier} />
+            <span className="min-w-[6ch] truncate">{target.environment}</span>{' '}
+            <TierMark tier={tier} />
           </span>
         </Button>
       </DropdownMenuTrigger>
