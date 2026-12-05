@@ -12,10 +12,21 @@
 #
 # Only the official checkout action is used (pinned like every action, see
 # ci.yml); the image is built, tested and pushed with the runner's Docker.
+#
+# Releases (versioning.md §8): the release train never runs this workflow.
+# To publish the image of a release, run it by hand with the input `release`
+# (e.g. `exponetdb@0.3.0`): it builds that tag's commit and pushes the commit
+# tag and the version tag (`:0.3.0`), after checking that the image's version
+# (apps/server/package.json) is the released one. Never `latest`.
 name: publish-image
 
 on:
   workflow_dispatch:
+    inputs:
+      release:
+        description: 'Optional release tag to publish, e.g. exponetdb@0.3.0 (empty: the selected branch head)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -36,33 +47,73 @@ jobs:
       contents: read
       packages: write
     steps:
+      - name: Release tag
+        id: release
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          if [ -z "${RELEASE}" ]; then
+            echo "ref=" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if ! printf '%s' "${RELEASE}" | grep -Eq '^exponetdb@[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::${RELEASE} is not a release tag exponetdb@<version>"
+            exit 1
+          fi
+          {
+            echo "ref=refs/tags/${RELEASE}"
+            echo "version=${RELEASE#exponetdb@}"
+          } >> "${GITHUB_OUTPUT}"
+
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+          ref: ${{ steps.release.outputs.ref }}
+
+      # The commit actually checked out (a release tag's commit, or the branch head).
+      - name: Commit and version
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          commit="$(git rev-parse HEAD)"
+          echo "COMMIT=${commit}" >> "${GITHUB_ENV}"
+          if [ -n "${VERSION}" ]; then
+            declared="$(jq -r .version apps/server/package.json)"
+            if [ "${declared}" != "${VERSION}" ]; then
+              echo "::error::apps/server/package.json says ${declared}, the release tag says ${VERSION}"
+              exit 1
+            fi
+            echo "VERSION=${VERSION}" >> "${GITHUB_ENV}"
+          fi
 
       # Same build as the `image` job of ci.yml: base images are pinned by
       # digest in the Dockerfile, the commit is the only input that varies.
       - name: Build the image
-        run: docker build --build-arg EXPONETDB_BUILD_COMMIT="${GITHUB_SHA}" -t "${IMAGE}:${GITHUB_SHA}" .
+        run: docker build --build-arg EXPONETDB_BUILD_COMMIT="${COMMIT}" -t "${IMAGE}:${COMMIT}" .
 
       - name: Image runs as a non-root user
-        run: test "$(docker image inspect "${IMAGE}:${GITHUB_SHA}" --format '{{.Config.User}}')" = node
+        run: test "$(docker image inspect "${IMAGE}:${COMMIT}" --format '{{.Config.User}}')" = node
 
       # The image that is pushed is the image that was tested.
       - name: Role-start smoke test (bootstrap, migrate, serve, worker, gateway, shutdown)
-        run: bash tooling/smoke/roles.sh "${IMAGE}:${GITHUB_SHA}"
+        run: bash tooling/smoke/roles.sh "${IMAGE}:${COMMIT}"
 
       - name: Push to ghcr.io
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           printf '%s' "${REGISTRY_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
-          docker push "${IMAGE}:${GITHUB_SHA}"
-          digest="$(docker image inspect "${IMAGE}:${GITHUB_SHA}" --format '{{index .RepoDigests 0}}')"
+          docker push "${IMAGE}:${COMMIT}"
+          if [ -n "${VERSION:-}" ]; then
+            docker tag "${IMAGE}:${COMMIT}" "${IMAGE}:${VERSION}"
+            docker push "${IMAGE}:${VERSION}"
+          fi
+          digest="$(docker image inspect "${IMAGE}:${COMMIT}" --format '{{index .RepoDigests 0}}')"
           {
             echo "### Image"
             echo
-            echo "- tag: \`${IMAGE}:${GITHUB_SHA}\`"
+            echo "- tag: \`${IMAGE}:${COMMIT}\`"
+            if [ -n "${VERSION:-}" ]; then echo "- release tag: \`${IMAGE}:${VERSION}\`"; fi
             echo "- digest: \`${digest}\`"
           } >> "${GITHUB_STEP_SUMMARY}"
 
@@ -78,7 +129,7 @@ jobs:
             echo "::warning::no anonymous token for ${repo}; treated as private, check the package settings once"
             exit 0
           fi
-          status="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${token}" -H "Accept: ${accept}" "https://ghcr.io/v2/${repo}/manifests/${GITHUB_SHA}")"
+          status="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${token}" -H "Accept: ${accept}" "https://ghcr.io/v2/${repo}/manifests/${COMMIT}")"
           if [ "${status}" = 200 ]; then
             echo "::error::${IMAGE} is public (anonymous read returned 200). Set the package to private: https://github.com/users/davdxpx/packages/container/exponetdb/settings"
             exit 1
