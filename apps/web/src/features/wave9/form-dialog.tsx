@@ -9,7 +9,7 @@ import {
   DialogTitle,
 } from '@exponetdb/ui'
 import { type ActionFailure, FailureReport } from '@exponetdb/ui-patterns'
-import { type FormEvent, type ReactNode, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, type RefObject, useRef, useState } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
 import { failureOf } from '../plans/failure.ts'
 
@@ -34,6 +34,11 @@ export function FormDialog(props: {
   readonly onSubmit: () => Promise<unknown>
   /** Told about a failure before it is shown (to remember a refusal). */
   readonly onFailure?: (error: unknown) => void
+  /**
+   * Where the focus goes on close when the element that opened the dialog is gone, such as a
+   * menu item that unmounted with its menu (REV-WEB1 R2-1): usually the menu's trigger.
+   */
+  readonly returnFocusTo?: RefObject<HTMLElement | null>
   readonly children: ReactNode
 }): ReactNode {
   const [error, setError] = useState<ActionFailure | undefined>(undefined)
@@ -90,8 +95,9 @@ export function FormDialog(props: {
             active instanceof HTMLElement && active !== document.body ? active : null
         }}
         onCloseAutoFocus={(event) => {
-          const target = returnTo.current
+          const recorded = returnTo.current
           returnTo.current = null
+          const target = recorded?.isConnected ? recorded : (props.returnFocusTo?.current ?? null)
           if (target?.isConnected) {
             event.preventDefault()
             target.focus()

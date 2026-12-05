@@ -18,7 +18,7 @@ import {
   useNavigate,
 } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
-import { type ChangeEvent, type ReactNode, useId, useState } from 'react'
+import { type ChangeEvent, type ReactNode, type RefObject, useId, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { useMe } from '../../lib/session/guard.tsx'
@@ -143,6 +143,7 @@ export function LedgerRowActions({
   const notPermitted = useNotPermitted()
   const [menuOpen, setMenuOpen] = useState(false)
   const [verifying, setVerifying] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = useState(false)
   const verifyReason = notPermitted('migrations.apply')
   const rollbackPermission = notPermitted('migrations.plan')
@@ -185,6 +186,7 @@ export function LedgerRowActions({
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
           <Button
+            ref={trigger}
             type="button"
             variant="outline"
             size="tiny"
@@ -218,6 +220,7 @@ export function LedgerRowActions({
         onOpenChange={setVerifying}
         entry={entry}
         targetPath={targetPath}
+        returnFocusTo={trigger}
       />
     </>
   )
@@ -259,6 +262,8 @@ function VerifyDialog(props: {
   readonly onOpenChange: (open: boolean) => void
   readonly entry: LedgerEntry
   readonly targetPath: string
+  /** The row's "Actions" trigger: the menu item that opened the dialog is gone when it closes. */
+  readonly returnFocusTo: RefObject<HTMLElement | null>
 }): ReactNode {
   const { client } = useApi()
   const start = useInlineOperation()
@@ -267,6 +272,7 @@ function VerifyDialog(props: {
     <FormDialog
       open={props.open}
       onOpenChange={props.onOpenChange}
+      returnFocusTo={props.returnFocusTo}
       title={t('migrationRecovery.verify.title')}
       description={t('migrationRecovery.verify.body')}
       submitLabel={t('migrationRecovery.verify.submit')}
