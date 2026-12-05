@@ -703,6 +703,8 @@ interface Draft {
   expectations: Expectation[]
   /** null: derived when expectations exist; false: partly derived. */
   underivedParts: boolean
+  /** Creates only session-private state (a temporary table): nothing persistent to verify. */
+  sessionOnly: boolean
   details: {
     -readonly [K in keyof Omit<
       StatementDetails,
@@ -726,6 +728,7 @@ function draft(kind: string): Draft {
     conditionalForm: false,
     expectations: [],
     underivedParts: false,
+    sessionOnly: false,
     details: {},
   }
 }
@@ -1492,6 +1495,34 @@ function createFunction(d: Draft, body: JsonNode): void {
   d.compatibility.push(bool(body['replace']) ? 'potentially_breaking' : 'additive')
 }
 
+/**
+ * Whether a created relation is temporary: `TEMP`, `TEMPORARY` or `LOCAL TEMP` (relpersistence
+ * `t`), or created in a `pg_temp` schema. A temporary table is session-private and gone at the end
+ * of the session: it is never a created persistent table, never an expectation of the migration,
+ * and an unqualified name of it does not resolve through the migration's search path (review
+ * REV-MIG round 2, P1-1b).
+ */
+function isTemporary(value: unknown, rel: { schema: string | null; name: string }): boolean {
+  const n = nodeType(value)
+  const body = n?.type === 'RangeVar' ? n.body : obj(value)
+  return (
+    str(body['relpersistence']) === 't' ||
+    (rel.schema !== null && /^pg_temp(_\d+)?$/.test(rel.schema))
+  )
+}
+
+/** A temporary table: an object in `pg_temp`, no `createdTable`, no expectation. */
+function temporaryTable(
+  d: Draft,
+  rel: { schema: string | null; name: string },
+  kind: string,
+): void {
+  d.kind = kind
+  d.objects.push({ kind: 'table', schema: 'pg_temp', name: rel.name, action: 'create' })
+  d.compatibility.push('additive')
+  d.sessionOnly = true
+}
+
 function createTable(d: Draft, body: JsonNode, rel: { schema: string | null; name: string }): void {
   const ifNotExists = bool(body['if_not_exists'])
   d.kind = `CREATE TABLE${ifNotExists ? ' IF NOT EXISTS' : ''}`
@@ -1755,6 +1786,10 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
         d.underivedParts = true
         return d
       }
+      if (isTemporary(body['relation'], rel)) {
+        temporaryTable(d, rel, 'CREATE TEMP TABLE')
+        return d
+      }
       createTable(d, body, rel)
       return d
     }
@@ -1969,6 +2004,11 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       const matview = body['objtype'] === 'OBJECT_MATVIEW'
       d.kind = matview ? 'CREATE MATERIALIZED VIEW' : 'CREATE TABLE AS'
       if (bool(body['if_not_exists'])) d.conditionalForm = true
+      if (rel !== null && !matview && isTemporary(into['rel'], rel)) {
+        temporaryTable(d, rel, 'CREATE TEMP TABLE AS')
+        d.underivedParts = true
+        return d
+      }
       if (rel !== null) {
         d.objects.push({ kind: matview ? 'materialized_view' : 'table', ...rel, action: 'create' })
         d.expectations.push({
@@ -2408,11 +2448,15 @@ export function analyzeMigrationSql(
     if (d.compatibility.length === 0) d.compatibility.push('unknown')
     const at = positions[index] ?? { line: 1, column: 1, byteOffset: 0 }
     const coverage: Coverage =
-      d.expectations.length === 0
-        ? 'underived'
-        : d.underivedParts || d.procedural
+      d.expectations.length === 0 && d.sessionOnly
+        ? d.underivedParts || d.procedural
           ? 'partly_derived'
           : 'derived'
+        : d.expectations.length === 0
+          ? 'underived'
+          : d.underivedParts || d.procedural
+            ? 'partly_derived'
+            : 'derived'
     statements.push({
       index,
       type: statement.type,
