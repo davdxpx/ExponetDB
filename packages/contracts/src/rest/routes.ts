@@ -212,6 +212,8 @@ import {
   OperationReadSchema,
   OperationSchema,
   OperationStateSchema,
+  PgRoleListSchema,
+  PgSettingListSchema,
   PlanReadSchema,
   PlanStateSchema,
   PlanViewSchema,
@@ -931,6 +933,28 @@ export const ROUTES = [
     action: 'lock.list',
     pathParams: targetParams,
     response: { status: 200, schema: LockGraphSchema },
+    errors: LIVE_TARGET_ERRORS,
+  },
+  {
+    operationId: 'listTargetSettings',
+    method: 'get',
+    path: '/targets/{target}/settings',
+    summary:
+      'The PostgreSQL settings of the target cluster (pg_settings), read live as the observer; values that can carry a secret are withheld (maturation DBX).',
+    action: 'pg_setting.list',
+    pathParams: targetParams,
+    response: { status: 200, schema: PgSettingListSchema },
+    errors: LIVE_TARGET_ERRORS,
+  },
+  {
+    operationId: 'listTargetRoles',
+    method: 'get',
+    path: '/targets/{target}/roles',
+    summary:
+      'The roles of the target cluster (pg_roles): attributes and memberships, never a password (maturation DBX).',
+    action: 'pg_role.list',
+    pathParams: targetParams,
+    response: { status: 200, schema: PgRoleListSchema },
     errors: LIVE_TARGET_ERRORS,
   },
   {

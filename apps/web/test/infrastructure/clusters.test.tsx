@@ -389,9 +389,7 @@ describe('the cluster page', () => {
 
   it('offers only the observer before an external cluster is confirmed, and says the order', async () => {
     const world = new World()
-    world.clusters = [
-      cluster({ managementMode: 'external', serverId: null, state: 'pending' }),
-    ]
+    world.clusters = [cluster({ managementMode: 'external', serverId: null, state: 'pending' })]
     mountApp(DETAIL, world)
     expect(
       await screen.findByRole('link', { name: 'Set the observer password' }),

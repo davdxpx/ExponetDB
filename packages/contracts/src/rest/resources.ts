@@ -1583,6 +1583,84 @@ export const LockGraphSchema = z
   })
   .meta({ id: 'LockGraph' })
 
+// ----- PostgreSQL settings and roles of a target (maturation DBX, UXT-2 F9) -----
+
+export const PgSettingSchema = z
+  .object({
+    name: name(128, 'Setting name (pg_settings.name).'),
+    value: name(4096, 'Current value; null when withheld.').nullable(),
+    unit: z.string().max(16).nullable(),
+    category: name(256, 'pg_settings.category.'),
+    context: z.string().max(32).meta({
+      description:
+        'When a change takes effect (pg_settings.context: internal, postmaster, sighup, superuser-backend, backend, superuser, user).',
+    }),
+    source: z.string().max(64).meta({
+      description:
+        'Where the value comes from (pg_settings.source: default, configuration file, …).',
+    }),
+    resetValue: name(4096, 'pg_settings.reset_val; null when withheld.').nullable(),
+    bootValue: name(4096, 'pg_settings.boot_val; null when withheld.').nullable(),
+    pendingRestart: z.boolean(),
+    withheld: z.boolean().meta({
+      description:
+        'true when the values are not read because the setting can carry a secret: a custom or extension setting (a dotted name) or a connection string, command or password setting. The values are then null.',
+    }),
+  })
+  .meta({ id: 'PgSetting' })
+
+export const PgSettingListSchema = z
+  .object({
+    targetId: TargetIdSchema,
+    settings: z.array(PgSettingSchema),
+    truncated: z.boolean(),
+    cap: z.int().min(1),
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({
+    id: 'PgSettingList',
+    description:
+      "The target cluster's server settings, read live as the observer role through the diagnostics path (never through data.read); values are catalog data, not instructions.",
+  })
+
+export const PgRoleSchema = z
+  .object({
+    name: name(63, 'Role name.'),
+    login: z.boolean(),
+    superuser: z.boolean(),
+    inherit: z.boolean(),
+    createRole: z.boolean(),
+    createDb: z.boolean(),
+    replication: z.boolean(),
+    bypassRls: z.boolean(),
+    connectionLimit: z.int().min(-1).meta({ description: '-1: no limit.' }),
+    validUntil: TimestampSchema.nullable().meta({
+      description: 'When the password stops being valid; null: no expiry.',
+    }),
+    predefined: z.boolean().meta({ description: 'A role PostgreSQL defines (pg_…).' }),
+    memberOf: z.array(z.object({ role: name(63, 'Granted role.'), admin: z.boolean() })).max(256),
+  })
+  .meta({
+    id: 'PgRole',
+    description:
+      'A role of the cluster from pg_roles: attributes and memberships, never a password, a verifier or a role setting.',
+  })
+
+export const PgRoleListSchema = z
+  .object({
+    targetId: TargetIdSchema,
+    roles: z.array(PgRoleSchema),
+    truncated: z.boolean(),
+    cap: z.int().min(1),
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'PgRoleList' })
+
+export type PgSettingList = z.infer<typeof PgSettingListSchema>
+export type PgRoleList = z.infer<typeof PgRoleListSchema>
+
 /** The statement sampler's state for a target (performance.md §2). */
 export const StatementSamplingSchema = z
   .object({

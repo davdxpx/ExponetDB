@@ -147,7 +147,8 @@ State values: **built** (merged in the Wave 8 completion with its tests),
 | Product and project filters, copy path and id, remembered view | UI gap | built |
 | "Needs attention" on the fleet overview | UI gap | built (reads the target list, up to five pages of 200; a server-side "worst first" read would be cheaper: open) |
 | Cluster, PostgreSQL version and findings in the targets list | API gap | open (fields on the target summary) |
-| Target size, PostgreSQL settings read, CA download, `pg_hba` view, topology | API gap | open or owner |
+| Target size, CA download, `pg_hba` view, topology | API gap | open or owner |
+| PostgreSQL settings read, cluster roles read | built (maturation DBX): `GET /targets/{id}/settings`, `/roles` on the Configuration page | done |
 | Region, compute, pause, transfer, custom domains, compliance add-ons, ORM snippets with secrets | non-goal | non-goal |
 
 ### 3.7 Migrations, changes and plan review
