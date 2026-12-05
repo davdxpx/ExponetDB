@@ -1,0 +1,109 @@
+# Report BG: break-glass v2 backend
+
+| | |
+|---|---|
+| Workstream | BG (BG-A in [`../status.md`](../status.md)): backend of phases 1 to 3 of [`../discovery/break-glass.md`](../discovery/break-glass.md) §11 |
+| Branch | `feat/maturation-break-glass` (not merged; the orchestrating session integrates) |
+| Decisions applied | D-1 to D-6 of [`../decisions.md`](../decisions.md); new provisional D-13, D-14, D-15 (owner check: yes; renumber at integration if a parallel session took the numbers) |
+| Accepts | nothing; every gate stays the owner's |
+| Labels | IMPLEMENTED, TESTED LOCALLY, NOT DONE, as in [`../README.md`](../README.md) |
+
+## 1. Implemented (IMPLEMENTED, TESTED LOCALLY)
+
+| Finding | What changed | Where |
+|---|---|---|
+| BG-5 (P1) reason > 256 characters gave HTTP 500 | The activation audit binds the reason by `reasonSha256` and `reasonLength`; the grant keeps the text | `packages/application/src/breakglass.ts` |
+| BG-1 (P0) activation impossible on a real installation | Activation works with an enabled webhook channel (`external`) or, without one, in **acknowledged degraded mode** (D-2: `acknowledgeDegradedNotification: true`, capped at 30 min / 3 uses); refused otherwise with `BREAK_GLASS_NOTIFICATION_DEGRADED`; an owner can require a channel (`breakglass.notification-minimum.degradedAllowed`) | application, policy |
+| D-1 never silent | One transaction: activation (`breakglass.activations`), one frozen grant per target, audit event per grant (activation id, risk tier, mode, incident ref, policy decision, reason digest), in-product notification to the person and every active owner (`notify.notifications`), external deliveries queued (`notify.deliveries`). No audit, no grant (tested by revoking the audit insert right) | bundle `notification-outbox`, registry `notify.ts` |
+| BG-2 (P1) no revocation | Own (`POST /me/break-glass-grants/{id}/revoke`), owner/admin (`POST /break-glass-grants/{id}/revoke`), emergency stop (`POST /break-glass-grants/revoke-all`); no re-authentication. A revocation row sets the frozen `revoked_at` through its own trigger; a direct `UPDATE revoked_at` is refused at commit; never twice | bundle `breakglass-lifecycle` |
+| BG-6 grants survive access changes | **System revocation in the same transaction** (database triggers): identity disabled or erased, last active owner binding ended, other sessions ended by recovery; sign-out-everywhere revokes explicitly in its transaction (also with no other session open); the worker audits it and stops the work | bundle triggers, `auth/src/ceremonies/self-service.ts` |
+| BG-3 (P1) expiry/revocation did not stop accepted work | Revocation invalidates the grant's active plans and cancels its operations awaiting approval or queued (unclaimed) with `BREAK_GLASS_GRANT_ENDED`. The **dispatch admission** (every kind) refuses a plan under a revoked or expired grant at the DB clock, at dispatch, at execution start and before each further migration (E27 hook) | `application/src/dispatch.ts`, `operations/src/driver.ts`, `migrations-engine/src/kind.ts`, `registry/src/breakglass.ts` |
+| BG-4 (P1) use without fresh proof | Accepting a plan whose decision overrides rules needs the activator's re-authentication or CLI step-up within 300 s (`REAUTH_REQUIRED`); the use is recorded with plan and operation (`breakglass.uses`) | `registry/src/apply.ts` |
+| BG-7 idempotency | `Idempotency-Key` on both activation routes (replay; another body is `IDEMPOTENCY_KEY_REUSED`, 422) | application |
+| refusal audit | Every activation refusal after authorization: `breakglass.activation_refused` (digest only) | application |
+| BG-10 one delivery attempt | Outbox: worker task `notify.deliver` (15 s) posts signed webhooks (`exponetdb-signature: t=…,v1=HMAC-SHA256("t.body")`, `exponetdb-delivery`), no redirects, 10 s timeout, retries 1/2/5/10/30/60 min then hourly, abandons after 72 h with an in-product notification to owners and admins and `notification.delivery_abandoned`. Payload: event, activation and grants (target, tier, end), rules, risk tier, mode, incident ref, installation URL; never reason, note or secret | registry `notify.ts`, `apps/server/src/composition/worker-tasks.ts` |
+| channels | Webhook channels only through planned, audited operations (`notify.channel.create`, `notify.channel.change`; owner/admin, re-auth 300 s); endpoint and secret sealed together in the secrets store (consumer `worker`), only the host stored and shown; a change is announced on every channel enabled before it; serve cannot write channels | registry `notify-kinds.ts` |
+| lifecycle worker | Task `breakglass.lifecycle` (1 min): `expired` once (plans invalidated, work stopped, audited), system revocations audited, `review_due`, `review_overdue` (parameter, audited, announced), escalation after 15 min to every owner and admin when nobody but the activator acknowledged | registry `breakglass-lifecycle.ts` |
+| phase 3: multi-target, incident ref, tiers | `POST /break-glass-activations` (1 to 5 targets, one grant each, linked); `incidentRef`; `basedOnPlanId`; `Rule.breakGlass = { risk, tiers }` on the five overridable rules; `BREAK_GLASS_RULE_NOT_APPLICABLE` | policy, contracts |
+| phase 3: abuse controls | Rules evaluated by the policy engine for `breakglass.activate`: `breakglass.one-active`, `.rate`, `.review-backlog`, `.notification-minimum`, `.scope` (§8.6/§8.7 defaults as parameters, D-5); refusals `BREAK_GLASS_ALREADY_ACTIVE`, `_LIMIT_REACHED`, `_REVIEW_OVERDUE`, `_NOTIFICATION_DEGRADED` | `packages/policy/src/catalog/breakglass.ts` |
+| BG-9 review | `reviewState` (`pending`, `due`, `overdue`, `done`), `reviewOverdueAt`; independent review for v2 grants while another owner/admin exists (`BREAK_GLASS_REVIEW_NOT_INDEPENDENT`); a review waits until no operation under the grant is running; `selfReviewed` in the audit | registry, application |
+| reads | Grant detail with timeline (`GET /break-glass-grants/{id}`), own grants, in-product inbox and acknowledgement, channel list, **availability** (`GET /me/break-glass-availability?plan|target`, walkthrough UXT-4) | contracts `rest/breakglass.ts` |
+| BG-8 reach | `breakGlassGrantId` on rollback and resume plan requests (shared planner check `planGrant`) | migrations-engine |
+| CLI step-up | `breakglass.activate` is a step-up action (bundle widens the `stepup.step_ups` action CHECK); the activation matches and redeems the receipt in its transaction | auth, application |
+| agents | `BREAK_GLASS_REQUIRED` remediation names the human path; no new route is an MCP tool; reasons never in notifications, payloads or audit | contracts |
+| race bug found by the tests | Losing concurrent acceptance threw `BREAK_GLASS_REQUIRED` without its required details → HTTP 500; fixed | `registry/src/apply.ts` |
+| docs drift (report §5) | `operations-engine.md` §8 (overridable set, expiry, banner status, v2 section), `staging-production-policy.md` §4 (D-4), `policy-engine.md` (`node.packages-soak` marked not implemented; activation rules), `audit.md` actions, `authorization.md` §6, `incident-model.md` §5, `threat-model.md` T22, `error-model.md`, `resources.md`, `domain-model.md` prefixes; OD-21 pointer to D-1/D-2 (not resolved) | `exponetdb-docs/` |
+
+## 2. Tested (TESTED LOCALLY, real PostgreSQL 17 Control Store and 16/17/18 targets)
+
+`source /root/exdb-testenv.sh` first. Results of the last run on the branch head:
+
+| Command | Result |
+|---|---|
+| `bun run --cwd apps/server vitest run --config vitest.integration.config.ts test/http-breakglass.int.test.ts` | 38 passed |
+| `… test/http-migrations.int.test.ts` | 29 passed (incl. "break-glass v2 end to end (UXT-4)": availability → degraded grant → re-plan → `REAUTH_REQUIRED` without fresh proof → accept → approve → verified run; revoke cancels the waiting operation and invalidates the other plan; expiry while awaiting approval → dispatch `BREAK_GLASS_GRANT_ENDED`; two concurrent applies under a one-use grant → exactly one) |
+| `… test/http-stepup.int.test.ts` | 7 passed (CLI activation through a confirmed step-up, receipt spent once, own revoke from the CLI) |
+| `… test/mcp-adversarial.int.test.ts test/mcp-plans.int.test.ts` | 39 passed |
+| `bun run --cwd packages/control-store vitest run --config vitest.integration.config.ts` | 118 passed (both bundles apply and verify from empty and on the G3B upgrade path) |
+| `bun run --cwd packages/{operations,auth,migrations-engine} vitest run --config vitest.integration.config.ts` | 50, 145, 261 passed |
+| `bun run --cwd packages/registry vitest run --config vitest.integration.config.ts` | 54 of 56 in the combined run; the 2 failures (`bootstrap.int.test.ts`, observer bootstrap on PG 16/18) passed 9 of 9 when rerun alone: interference between suites sharing the target clusters, not this change |
+| unit: `kernel` 196, `contracts` 222, `policy` 133 (new `breakglass-rules.test.ts`), `registry` 12, `operations` 14, `auth` 125, `application` 79, `migrations-engine` 88, `apps/server` 219 | all passed |
+| `bun run typecheck`, `bun run check`, `bun run boundaries`, `bun run golden:check`, `bun run verify:generated`, `bun run secrets` | pass (see §5 for the final run) |
+
+Report §9 coverage: state machine and DB guards (revocation record, never twice, insert-only lifecycle tables, channel and delivery guards) yes; parallel acceptances yes (N = 2, k = 1: the suite's serve pool of 5 connections bounds N); expiry on the DB clock yes; revocation races: revoke before accept (accept refused) and accept-then-revoke (waiting operation canceled) yes, revoke **during** a running multi-migration operation covered by the dispatch admission hook only (no deterministic mid-run test); fresh proof yes; reason lengths yes; idempotency yes; dependency failures: no channel, channel down (503, retry, backoff), unreachable (abandonment), audit write failure, worker stopped (deliveries wait in the outbox) yes; abuse limits yes; reach: rollback/resume compile and pass existing suites, **no dedicated end-to-end test**; agents: existing adversarial suite green, no new MCP surface.
+
+## 3. Not done (NOT DONE)
+
+- **Connection plans under a grant** (D-15, proposed OD-78): the terminate statement excludes replication and backup sessions in SQL, so overriding `connections.replication-protect` can never take effect; owner question. The availability read still lists that rule as overridable for any tier.
+- **Active-grant summary on REST and MCP target reads** and the agent hint on denied plans: the function exists (`BreakGlassUseCases.targetSummary`, contract `BreakGlassTargetSummarySchema`) but is not wired into target views (`application/src/views.ts` and the MCP tools belong to AGT). The plan's `policyRules[].overridableByBreakGlass` plus the availability read cover the UI.
+- **Daily re-notification of overdue reviews**: one `review_overdue` event per grant.
+- **Co-sign/veto window** (D-3, OD-75), out-of-band declaration (§8.10).
+- **E-mail as an outbox channel** stays the old per-person path behind OD-21; `notify.channels.kind = 'email'` exists in the schema only.
+- **Private-address check of webhook hosts** at delivery (D-14 residual).
+- **A step-up bound to the activation content** (the receipt binds person, client and grant; 120 s, once).
+- **A formal finding for abandoned deliveries** (an in-product notification and an audit event are written instead).
+- **A deferred constraint requiring an activation for every new grant**: not added, so the existing tests that insert grants directly keep working; the application always writes one.
+- Web App and CLI commands (BG-B).
+
+## 4. Contract summary for the UI and CLI session
+
+**Routes** (`/api/v1`; none is an MCP tool):
+
+| Route | Action | Who | Notes |
+|---|---|---|---|
+| `POST /targets/{target}/break-glass-grants` | `breakglass.activate` | owner, human, re-auth 120 s or CLI step-up | body: `rules`, `reason` (20–2000), `durationMinutes?` (default 30), `maxUses?` (default 1), `incidentRef?`, `basedOnPlanId?`, `acknowledgeDegradedNotification?`; `Idempotency-Key`; 201 `BreakGlassGrant` (+ `activationId`, `riskTier`, `notificationMode`, `incidentRef`, `notifications`) |
+| `POST /break-glass-activations` | `breakglass.activate` | same, on every target | body as above + `targets` (1–5); 201 `BreakGlassActivation { activationId, riskTier, notificationMode, incidentRef, grants[], notifications { inProduct, deliveriesQueued } }` |
+| `GET /me/break-glass-availability?plan=…` or `?target=…` | `me.breakglass.availability` | the person, Web App | `permitted`, `rules[] { id, overridable, applicable, riskTier }`, `riskTier`, `notification { enabledChannels, degradedAllowed }`, `modes.external/degraded { possible, refusals[] { code, details, remediation } }`, `caps`, `usableGrant`, `replan { method, path, body { migrationIds, defaults, breakGlassGrantId } }`, `activateUrl` |
+| `GET /break-glass-grants?state&review&reviewState&target&cursor&limit` | `breakglass.list` | owner/admin | items now carry `activation`, `revocation`, `reviewState`, `reviewOverdueAt`, `independentReviewRequired` (optional members) |
+| `GET /break-glass-grants/{grant}` | `breakglass.read` | owner/admin | `BreakGlassGrantDetail { grant, siblings, plans, uses, deliveries, acknowledgements, timeline[], observedAt }` |
+| `POST /break-glass-grants/{grant}/revoke` | `breakglass.revoke` | owner/admin, no re-auth | body `{ reason? }` (≤ 500); 200 record; ended → `CONFLICT` |
+| `POST /break-glass-grants/revoke-all` | `breakglass.revoke` | owner/admin | body `{ reason, target? }`; 200 `{ revoked[], plansInvalidated, operationsStopped, observedAt }` |
+| `POST /break-glass-grants/{grant}/review` | `breakglass.review` | owner/admin, re-auth 300 s | adds `BREAK_GLASS_REVIEW_NOT_INDEPENDENT`; `CONFLICT` while an operation under the grant runs |
+| `GET /me/break-glass-grants?state` | `me.breakglass.list` | the person, Web App | own grants |
+| `POST /me/break-glass-grants/{grant}/revoke` | `breakglass.revoke_own` | the person (Web App or CLI), no re-auth | |
+| `GET /me/notifications?state=unacknowledged|all` | `me.notifications.list` | the person | `{ items[] { notificationId, kind, createdAt, acknowledgedAt, subject }, unacknowledged }` — the banner source |
+| `POST /me/notifications/{notification}/acknowledge` | `me.notifications.acknowledge` | the person | once; repeat answers the first |
+| `GET /notification-channels` | `notify.channel.list` | owner/admin | no URL path, no secret |
+| `POST /notification-channels` | `notify.channel.create.plan` | owner/admin, re-auth 300 s | `{ kind: 'webhook', name, webhookEndpoint, secret }` → `PlanView` (apply with `POST /plans/{id}/apply`) |
+| `POST /notification-channels/{channel}/change-plans` | `notify.channel.change.plan` | same | `{ state?, webhookEndpoint?, secret? }` (endpoint and secret together) |
+| `POST /targets/{t}/migrations/{id}/rollback-plans`, `…/resume-plans` | unchanged | | body accepts `breakGlassGrantId` |
+| `POST /step-ups` | `step_up.request` | CLI | `action: 'breakglass.activate'` (no `planId`/`tokenId`) |
+
+**Error codes** (new; all 409): `BREAK_GLASS_GRANT_ENDED { grantId, state }`, `BREAK_GLASS_ALREADY_ACTIVE { grantIds }`, `BREAK_GLASS_LIMIT_REACHED { limit, max, riskTier? }`, `BREAK_GLASS_REVIEW_OVERDUE { grantIds }`, `BREAK_GLASS_NOTIFICATION_DEGRADED { enabledChannels, degradedAllowed }`, `BREAK_GLASS_REVIEW_NOT_INDEPENDENT`, `BREAK_GLASS_RULE_NOT_APPLICABLE { rules }`; each has a remediation. `BREAK_GLASS_REQUIRED` gained a remediation. `BREAK_GLASS_UNAVAILABLE` remains for `rule_not_overridable` and `grant_not_usable`; `notification_channel_not_configured` is no longer returned.
+
+**Audit actions:** `breakglass.activated`, `.activation_refused`, `.used` (+ `useNo`), `.revoked`, `.expired`, `.escalated`, `.review_overdue`, `.reviewed` (+ `selfReviewed`), `notification.acknowledged`, `notification.delivery_abandoned`, `notify.channel.create`, `notify.channel.change`.
+
+**Policy rules (owner-only parameter changes):** `breakglass.one-active`, `.rate`, `.review-backlog`, `.notification-minimum`, `.scope`.
+
+## 5. Final verification run (branch head before this report's commit, 2026-12-05)
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` | pass (29 tasks) |
+| `bun run boundaries` | boundaries hold (44 components) |
+| `bun run golden:check` | golden vectors intact (16 files) |
+| `bun run secrets` | no secrets in 3477 tracked files |
+| `bun run verify:generated` | up to date (10 files) |
+| `bun run check` | no findings (2480 files) |
+| unit: kernel 196, contracts 222, policy 133, registry 12, operations 14, auth 125, application 79, migrations-engine 88, apps/server 219 | all passed |
+| integration: http-breakglass 38, http-migrations 29, http-stepup 7, mcp-adversarial 28, control-store 118 | all passed |
