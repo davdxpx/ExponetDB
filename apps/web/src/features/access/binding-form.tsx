@@ -4,6 +4,13 @@ import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { usePlanAction } from '../../lib/api/plan-action.ts'
 import { t } from '../../lib/i18n/i18n.ts'
+import {
+  type BindingTerms,
+  BindingTermsFields,
+  incidentProblem,
+  NO_TERMS,
+  termsBody,
+} from './binding-terms.tsx'
 import { Field, NativeSelect } from './fields.tsx'
 import { rolesQuery } from './people-keys.ts'
 import {
@@ -46,6 +53,8 @@ export function BindingForm({
   const [kind, setKind] = useState<ScopeKind>('global')
   const [scopeId, setScopeId] = useState('')
   const [error, setError] = useState<string | undefined>()
+  const [terms, setTerms] = useState<BindingTerms>(NO_TERMS)
+  const [termsError, setTermsError] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
   const inFlight = useRef(false)
 
@@ -61,13 +70,23 @@ export function BindingForm({
       return
     }
     setError(undefined)
+    const problem = incidentProblem(terms, role, kind)
+    setTermsError(problem)
+    if (problem !== undefined) return
     if (inFlight.current) return
     inFlight.current = true
     setBusy(true)
     line.clear()
     try {
       await createPlan(() =>
-        client.operation('planRoleBinding', { body: { identityId, roleId: role, scope } }),
+        client.operation('planRoleBinding', {
+          body: {
+            identityId,
+            roleId: role,
+            scope,
+            ...(role === 'owner' ? {} : termsBody(terms)),
+          },
+        }),
       )
     } catch (failure) {
       line.fail(failure)
@@ -140,6 +159,16 @@ export function BindingForm({
           </Field>
         </div>
       )}
+      <BindingTermsFields
+        idBase={id}
+        role={role}
+        terms={terms}
+        problem={termsError}
+        onChange={(next) => {
+          setTerms(next)
+          setTermsError(undefined)
+        }}
+      />
       <div>
         <Button type="submit" variant="default" size="small" loading={busy}>
           {t('people.binding.submit')}
