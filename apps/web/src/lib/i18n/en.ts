@@ -24,6 +24,7 @@ import { targetMessages } from './messages/target.ts'
 import { targetOverviewMessages } from './messages/target-overview.ts'
 import { targetPageMessages } from './messages/target-pages.ts'
 import { wave9Messages } from './messages/wave9.ts'
+import { refusalMessages } from './messages/refusals.ts'
 
 const core = {
   'app.name': 'ExponetDB',
@@ -127,6 +128,7 @@ export const CATALOG_PARTS = {
   accessAdmin: accessAdminMessages,
   audit: auditMessages,
   settings: settingsMessages,
+  refusals: refusalMessages,
 } as const
 
 export const en = {
@@ -150,6 +152,7 @@ export const en = {
   ...accessAdminMessages,
   ...auditMessages,
   ...settingsMessages,
+  ...refusalMessages,
 } as const
 
 export type MessageKey = keyof typeof en
