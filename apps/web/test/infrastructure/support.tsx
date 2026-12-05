@@ -326,6 +326,12 @@ export class World {
   readonly retirements = new Map<string, unknown>()
   /** The reveal answers once; a second reveal is refused like an unknown token. */
   revealed = false
+  /**
+   * `GET /enrollment-tokens` (maturation DBX): the token of `enrollPlan` as the server lists it.
+   * `auto` follows the reveal (revealable, then revealed); `none` lists no token of the caller.
+   */
+  tokenState: 'auto' | 'none' | 'revealable' | 'reveal_window_over' | 'used' | 'expired' = 'auto'
+  tokenRevealUntil = new Date(Date.now() + 20 * 60_000).toISOString()
   /** Answers that fail, by a substring of `METHOD path` (first match wins). */
   readonly failures = new Map<string, FailureSpec>()
   /** Paths (`METHOD /api/v1/...`, exact) that never answer. */
@@ -453,6 +459,28 @@ function read(world: World, p: string, url: URL): Response {
       items: world.credentialItems,
       truncated: false,
       handOver: { mode, waitSeconds: 86_400, fastCheckSeconds: 600, slowCheckSeconds: 300 },
+    })
+  }
+  if (p === '/api/v1/enrollment-tokens') {
+    const state =
+      world.tokenState === 'auto' ? (world.revealed ? 'revealed' : 'revealable') : world.tokenState
+    return json(200, {
+      items:
+        state === 'none'
+          ? []
+          : [
+              {
+                tokenId: TOKEN_ID,
+                serverId: SERVER,
+                operationId: ENROLL_OP,
+                state,
+                revealUntil: world.tokenRevealUntil,
+                expiresAt: null,
+              },
+            ],
+      truncated: false,
+      source: 'live',
+      observedAt: new Date().toISOString(),
     })
   }
   m = /^\/api\/v1\/operations\/([^/]+)$/.exec(p)

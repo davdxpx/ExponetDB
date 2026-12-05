@@ -113,8 +113,13 @@ remediation, [error-model.md §4.2](../02-control-plane/error-model.md#42-instal
 the gateway listens (`EXPONETDB_GATEWAY_LISTEN`) at the address given to
 `node-pki init`, the server record is active and has no live node. A token
 exists only after the operation succeeded; the Web App's server and nodes
-pages read each applied enrollment plan's operation and offer "Reveal
-token" only when it succeeded less than 30 minutes ago. A failed enrollment
+pages read the caller's own tokens (`GET /enrollment-tokens`, REV-DBX P3-4:
+only tokens whose reveal belongs to the caller, with the server's
+`revealUntil`) and offer "Reveal token" only for one the server lists as
+revealable, until that time, saying that only the applier can reveal it; a
+token revealed elsewhere shows as revealed, a used or expired one says so,
+and a succeeded enrollment without a token of the caller says another
+person applied it. A failed enrollment
 shows its error code, its reason in words and a link to the operation; a
 running one says it runs; a refused reveal (`NOT_FOUND`, which says nothing
 about tokens of others) is explained as "revealed already, window over, or

@@ -631,12 +631,9 @@ export const CredentialHandOverSchema = z
         'staged (external cluster): hand the new password over first, it waits while the active one keeps working, then change it on the cluster; node (agent-managed): a rotation is the plan credential.rotate, the node sets the password; a person hands over only a first password.',
     }),
     waitSeconds: z.int().min(0).meta({ description: 'How long a staged version waits.' }),
-    fastCheckSeconds: z
-      .int()
-      .min(0)
-      .meta({
-        description: 'A staged version is tried at every round this long after it was handed over…',
-      }),
+    fastCheckSeconds: z.int().min(0).meta({
+      description: 'A staged version is tried at every round this long after it was handed over…',
+    }),
     slowCheckSeconds: z
       .int()
       .min(1)

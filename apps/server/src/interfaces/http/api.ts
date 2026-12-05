@@ -1642,6 +1642,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         idempotency(call),
       ),
     ),
+  listEnrollmentTokens: async (app, call) => value(await app.nodes.tokens(caller(call))),
   revealEnrollmentToken: async (app, call) =>
     value(
       await app.nodes.revealToken(

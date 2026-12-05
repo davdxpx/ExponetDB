@@ -2,7 +2,7 @@ import type { EnrollmentTokenReveal } from '@exponetdb/sdk/operations'
 import { Button, copyToClipboard, toast } from '@exponetdb/ui'
 import { Admonition, ObservedTime, ReadableView, useLinkComponent } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
-import { type ReactNode, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { withReauth } from '../../lib/api/reauth.ts'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
@@ -11,7 +11,7 @@ import { toReadable } from '../../lib/query/readable.ts'
 import { operationDetailQuery } from '../changes/keys.ts'
 import { errorReasonTextKey, operationPath } from '../changes/model.ts'
 import { usePlanRequest } from './actions.ts'
-import { enrollmentPlansQuery } from './keys.ts'
+import { enrollmentPlansQuery, enrollmentTokensQuery } from './keys.ts'
 import {
   ENROLL_COMMANDS,
   type EnrollmentToken,
@@ -202,14 +202,28 @@ function TokenAction({
 }): ReactNode {
   const { client } = useApi()
   const Link = useLinkComponent()
+  const tokens = useQuery(enrollmentTokensQuery(client))
+  const status = tokens.data?.items.find((item) => item.tokenId === token.tokenId)
   const operation = useQuery({
     ...operationDetailQuery(client, token.operationId ?? ''),
-    enabled: token.operationId !== null,
+    enabled: token.operationId !== null && status === undefined && tokens.isSuccess,
   })
-  const offer: TokenOffer =
-    token.operationId === null
-      ? { kind: 'unreadable' }
-      : tokenOffer(operation.data, operation.isError, Date.now())
+  // Re-render when the server's window ends, so the button never outlives it (REV-DBX P3-7).
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (status?.state !== 'revealable') return
+    const left = Date.parse(status.revealUntil) - Date.now()
+    if (!(left > 0)) return
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(left + 50, 2_147_000_000))
+    return () => clearTimeout(timer)
+  }, [status])
+  const offer: TokenOffer = tokenOffer(
+    status,
+    tokens.isSuccess ? 'ok' : tokens.isError ? 'failed' : 'reading',
+    operation.data,
+    operation.isError || token.operationId === null,
+    now,
+  )
   const href = token.operationId === null ? undefined : operationPath(token.operationId)
   const opLink =
     href === undefined ? null : (
@@ -225,8 +239,33 @@ function TokenAction({
             {t('infra.enroll.reveal')}
           </Button>
           <span className="text-xs text-foreground-light">
-            {t('infra.enroll.tokens.until')} <ObservedTime observedAt={offer.until} />
+            {t('infra.enroll.tokens.until')} <ObservedTime observedAt={offer.until} />.{' '}
+            {t('infra.enroll.tokens.onlyYou')}
           </span>
+        </span>
+      )
+    case 'revealed':
+      return (
+        <span className="text-xs text-foreground-light" data-token-offer="revealed">
+          {t('infra.enroll.tokens.revealed')}
+        </span>
+      )
+    case 'used':
+      return (
+        <span className="text-xs text-foreground-light" data-token-offer="used">
+          {t('infra.enroll.tokens.used')}
+        </span>
+      )
+    case 'expired':
+      return (
+        <span className="text-xs text-foreground-light" data-token-offer="expired">
+          {t('infra.enroll.tokens.expired')}
+        </span>
+      )
+    case 'not_yours':
+      return (
+        <span className="text-xs text-foreground-light" data-token-offer="not_yours">
+          {t('infra.enroll.tokens.notYours')} {opLink}
         </span>
       )
     case 'failed': {

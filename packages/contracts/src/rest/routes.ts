@@ -199,6 +199,7 @@ import {
   DriftCheckSchema,
   DriftCheckSummarySchema,
   EnrollmentTokenRevealSchema,
+  EnrollmentTokenStatusListSchema,
   EnvironmentSchema,
   ExplainRequestSchema,
   ExplainResultSchema,
@@ -2231,6 +2232,17 @@ export const NODE_ROUTES = [
     body: z.strictObject({}),
     response: planned,
     errors: ['CSRF_FAILED', 'IDEMPOTENCY_KEY_REUSED', 'NOT_FOUND', 'NODE_ALREADY_ENROLLED'],
+  },
+  {
+    operationId: 'listEnrollmentTokens',
+    method: 'get',
+    path: '/enrollment-tokens',
+    summary:
+      "The caller's own enrollment tokens with the server's reveal window (maturation DBX): which one the caller may reveal now; never a secret.",
+    action: 'node.enrollment_token.list',
+    pathParams: noParams,
+    response: { status: 200, schema: EnrollmentTokenStatusListSchema },
+    errors: [],
   },
   {
     operationId: 'revealEnrollmentToken',

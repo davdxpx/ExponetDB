@@ -3653,6 +3653,37 @@
       "wave": "5"
     },
     {
+      "basis": "control-plane.md §4 (maturation DBX): only tokens whose reveal belongs to the caller",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "node.enrollment_token.list",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "registry.manage"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "registry.manage"
+      },
+      "subject": "installation",
+      "tierSemantics": "production",
+      "title": "List the caller's own enrollment tokens and their reveal window",
+      "verification": "none",
+      "wave": "M"
+    },
+    {
       "basis": "control-plane.md §4: the identity that applied node.enroll reveals the token once, with a fresh re-authentication, within 30 minutes; the secret exists only in that response. Applied: issued at once (redeem hash for the gateway, bind key for the worker); verified: the worker binds the node that redeemed it",
       "class": {
         "class": "low",
