@@ -210,7 +210,7 @@ All after `source /root/exdb-testenv.sh`, at `ce84d9e` plus no change.
 | `apps/server`: `npx vitest run` | 18 files, 223 passed |
 | `apps/server` integration: `http-migrations`, `http-nodes`, `http-backups`, `agent-e2e`, `node-operations` | 5 files, 66 passed |
 | `apps/server` integration: 14 admission-wired copies (scratch, deleted) | 13 files pass (211 tests); `node-lifecycle` 4 failed, see F6 |
-| `apps/server` integration, whole config | see the addendum below |
+| `apps/server`: `npx vitest run --config vitest.integration.config.ts` (whole config) | 35 files, 432 passed |
 | `bun run typecheck` | pass |
 | `bun run check` | no findings (2477 files) |
 | `bun run boundaries` | boundaries hold (44 components) |
