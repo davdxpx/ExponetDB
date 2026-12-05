@@ -1219,9 +1219,12 @@ describe('the cluster settings and roles of a target (maturation DBX, UXT-2 F9)'
         })
       }
       expect(JSON.stringify(list)).not.toContain(secret)
-      // The read's own session settings show what a new session gets, not the read's timeouts.
-      const timeout = list.settings.find((s) => s.name === 'statement_timeout')
-      expect(timeout?.value).not.toBe('5000')
+      // The read's own session settings are never shown as the cluster's (truthful reads).
+      expect(list.settings.find((s) => s.name === 'statement_timeout')).toMatchObject({
+        source: 'read_session',
+        value: null,
+        resetValue: null,
+      })
     } finally {
       await runAsSuperuser(pg17, 'postgres', [
         `ALTER DATABASE "${databaseName}" RESET app.settings_jwt_secret`,

@@ -15988,7 +15988,7 @@
             ]
           },
           "source": {
-            "description": "Where the value comes from (pg_settings.source: default, configuration file, …).",
+            "description": "Where the value comes from (pg_settings.source: default, configuration file, database, …); read_session when ExponetDB's own read session set it (its connection options, the observer role's settings, the diagnostic timeouts): the cluster's value is not visible to that session, so value and resetValue are null.",
             "maxLength": 64,
             "type": "string"
           },

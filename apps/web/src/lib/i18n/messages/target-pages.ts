@@ -437,7 +437,9 @@ const configurationMessages = {
   'configuration.postgres.withheld': 'Withheld (can carry a secret)',
   'configuration.postgres.noValue': 'No value',
   'configuration.postgres.pendingRestart': 'Changed; waits for a restart',
-  'configuration.postgres.sourceSession': 'Default for new sessions',
+  'configuration.postgres.sourceSession': "ExponetDB's read session",
+  'configuration.postgres.readSession':
+    "Not visible: ExponetDB's read session sets this itself, so the cluster's value cannot be read from it",
   'configuration.postgres.context.internal': 'Never (fixed when built)',
   'configuration.postgres.context.postmaster': 'After a restart',
   'configuration.postgres.context.sighup': 'After a reload',
