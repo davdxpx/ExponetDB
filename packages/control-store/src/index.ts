@@ -44,6 +44,7 @@ export {
 export {
   AUDIT_CHAIN_LOCK,
   BOOTSTRAP_OWNER_LOCK,
+  EXDB_HASHED_LOCK_NAMESPACE,
   EXDB_LOCK_NAMESPACE,
   lockKey2,
   MIGRATE_LOCK,
@@ -53,8 +54,10 @@ export {
   checkTaskName,
   claimDueTask,
   finishTask,
+  overdueTasks,
   registerTasks,
   releaseTasks,
+  renewTask,
   type TaskOutcome,
   type TaskState,
   taskStates,
