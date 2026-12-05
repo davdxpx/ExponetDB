@@ -2716,7 +2716,10 @@ export class MigrationBaselineKind implements OperationKind {
     }
   }
 
-  async checkBindings(plan: PlanRecord): Promise<readonly ChangedBinding[]> {
+  async checkBindings(
+    plan: PlanRecord,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<readonly ChangedBinding[]> {
     let c: BaselineContent
     try {
       c = baselineContentOf(plan)
@@ -2744,6 +2747,10 @@ export class MigrationBaselineKind implements OperationKind {
         'observer',
         `bindings/${target.targetId}`,
       )
+      // REV-STAB F4: a check the start abandoned (its deadline) stops reading the target.
+      const stop = () => void opened.session.close().catch(() => undefined)
+      if (options.signal?.aborted === true) stop()
+      options.signal?.addEventListener('abort', stop, { once: true })
       try {
         const live = await opened.session.readOnly((rtx) => liveState(rtx, project.scope))
         const changed: ChangedBinding[] = []
@@ -3015,8 +3022,35 @@ export class MigrationBaselineKind implements OperationKind {
         })
         const rows = await opened.session.readOnly((rtx) => readLedgerRows(rtx))
         const row = rows.find((r) => r.migrationId === c.baselineId)
-        if (row === undefined) return 'not_applied'
-        return row.operationId === ctx.operationId ? 'applied' : 'not_applied'
+        if (row === undefined || row.operationId !== ctx.operationId) return 'not_applied'
+        // STB-15: the target shows this baseline, so what execute would have recorded after its
+        // COMMIT is recorded here: the mirror and the report's `baselined` state, so the import
+        // report never stays `open` and offers a second baseline.
+        await fenced(
+          {
+            store: this.#deps.store,
+            operationId: ctx.operationId,
+            leaseOwner: ctx.leaseOwner,
+          },
+          'migrations.baseline.reconciled',
+          async (tx) => {
+            await writeMirror(tx, {
+              targetId: target.targetId,
+              generation: c.target.generation,
+              rows,
+              ledgerStateHash: ledgerHashOf(rows, c.baselineId),
+              baselineId: c.baselineId,
+            })
+            await tx.query(
+              'migrations.baseline.report',
+              `UPDATE migrations.import_reports
+                  SET state = 'baselined', baseline_operation_id = $2, baselined_at = clock_timestamp()
+                WHERE report_id = $1 AND state = 'open'`,
+              [c.reportId, ctx.operationId],
+            )
+          },
+        )
+        return 'applied'
       } finally {
         await release?.().catch(() => undefined)
         await opened.session.close()
