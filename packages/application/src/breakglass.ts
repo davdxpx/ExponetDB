@@ -580,10 +580,7 @@ export class BreakGlassUseCases {
     query: { readonly target?: string | undefined; readonly plan?: string | undefined },
   ): Promise<BreakGlassAvailability> {
     const identityId = this.#h.identityOf(caller)
-    await this.#h.authorize(this.#h.store, 'me.breakglass.availability', caller, {
-      kind: 'self',
-      identityId,
-    })
+    await this.#h.admit(this.#h.store, 'me.breakglass.availability', caller)
     const policy = this.#h.services?.plans.policy
     if (policy === undefined) throw new RegistryError('INTERNAL')
     const q = this.#h.store
@@ -608,6 +605,11 @@ export class BreakGlassUseCases {
     }
     const target = ref === undefined ? undefined : await findTarget(q, ref)
     if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
+    // Anyone who may read the target may ask; `permitted` answers whether they could activate.
+    await this.#h.authorize(q, 'me.breakglass.availability', caller, {
+      kind: 'target',
+      targetId: target.targetId,
+    })
     const permitted = await this.#h.allowed(q, 'breakglass.revoke_own', caller, {
       kind: 'target',
       targetId: target.targetId,
@@ -1011,10 +1013,7 @@ export class BreakGlassUseCases {
     caller: CallerLike,
     query: { readonly state?: BreakGlassGrantState | undefined } & PageRequest,
   ): Promise<BreakGlassGrantList> {
-    await this.#h.authorize(this.#h.store, 'me.breakglass.list', caller, {
-      kind: 'self',
-      identityId: this.#h.identityOf(caller),
-    })
+    await this.#h.authorize(this.#h.store, 'me.breakglass.list', caller, INSTALLATION)
     return this.#page({ ...query, identityId: this.#h.identityOf(caller) })
   }
 
@@ -1243,10 +1242,7 @@ export class BreakGlassUseCases {
     caller: CallerLike,
     query: { readonly state?: 'unacknowledged' | 'all' | undefined } & PageRequest,
   ): Promise<NotificationList> {
-    await this.#h.authorize(this.#h.store, 'me.notifications.list', caller, {
-      kind: 'self',
-      identityId: this.#h.identityOf(caller),
-    })
+    await this.#h.authorize(this.#h.store, 'me.notifications.list', caller, INSTALLATION)
     const page = await listInbox(this.#h.store, this.#h.identityOf(caller), {
       state: query.state ?? 'unacknowledged',
       after: decodeCursor(query.cursor),
@@ -1263,10 +1259,7 @@ export class BreakGlassUseCases {
   }
 
   async acknowledge(caller: CallerLike, notificationId: string) {
-    await this.#h.authorize(this.#h.store, 'me.notifications.acknowledge', caller, {
-      kind: 'self',
-      identityId: this.#h.identityOf(caller),
-    })
+    await this.#h.authorize(this.#h.store, 'me.notifications.acknowledge', caller, INSTALLATION)
     const identityId = this.#h.identityOf(caller)
     const actor = this.#h.planActor(caller)
     return this.#h.store.transaction('application.notifications.acknowledge', async (tx) => {

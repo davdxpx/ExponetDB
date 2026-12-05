@@ -33295,6 +33295,11 @@
         },
         "security": [
           {
+            "oauth2": [
+              "targets.read"
+            ]
+          },
+          {
             "session": []
           }
         ],
@@ -33390,6 +33395,11 @@
           }
         },
         "security": [
+          {
+            "oauth2": [
+              "breakglass.activate"
+            ]
+          },
           {
             "session": []
           }
@@ -33842,6 +33852,11 @@
         },
         "security": [
           {
+            "oauth2": [
+              "policy.manage"
+            ]
+          },
+          {
             "session": []
           }
         ],
@@ -33922,6 +33937,11 @@
           }
         },
         "security": [
+          {
+            "oauth2": [
+              "policy.manage"
+            ]
+          },
           {
             "session": []
           }

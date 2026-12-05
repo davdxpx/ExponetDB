@@ -264,8 +264,7 @@ export const ERRORS = {
     retryable: false,
     title: 'Break-glass required',
     message: 'Only a break-glass grant can override the listed rules.',
-    remediation:
-      'Only a person can activate break-glass, in the Web App (Settings, Break-glass) or with exponetdb break-glass activate, and plan again under the grant; an agent hands the plan to its human and never uses a grant.',
+    remediation: 'A person activates break-glass and plans again under the grant; agents cannot.',
     details: z.strictObject({ rules: z.array(z.string().max(128)).min(1).max(32) }),
   },
   BREAK_GLASS_UNAVAILABLE: {
