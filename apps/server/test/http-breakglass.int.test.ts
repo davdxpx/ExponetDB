@@ -7,6 +7,10 @@ import { KindRegistry, processNextOperation } from '@exponetdb/operations'
 import {
   announceAbandoned,
   attemptDueDeliveries,
+  grantUsable,
+  grantUsableNow,
+  proofFreshNow,
+  readBreakGlassGrant,
   runBreakGlassLifecycle,
 } from '@exponetdb/registry'
 import {
@@ -1699,5 +1703,38 @@ describe('the audit invariant', () => {
       c.query('SELECT count(*)::int AS n FROM breakglass.grants'),
     )
     expect(after.rows[0]?.n).toBe(before.rows[0]?.n)
+  })
+})
+
+describe('the database clock decides (REV-SEC R-05)', () => {
+  it('judges a grant expired and a proof stale at the database clock, whatever the application clock says', async () => {
+    const serve = storeOf(db, 'exdb_serve')
+    // Ended a minute ago at the database clock.
+    const ended = await grant({ ageMinutes: 31, durationMinutes: 30, target: nonprodTarget })
+    const stored = await readBreakGlassGrant(serve, ended)
+    if (stored === undefined) throw new Error('grant')
+    // An application clock two hours behind would still call it usable.
+    const skewed = Date.now() - 2 * 3600 * 1000
+    expect(grantUsable(stored, owner.identityId, nonprodTarget, skewed)).toBe(true)
+    expect(await grantUsableNow(serve, ended, owner.identityId, nonprodTarget)).toBe(false)
+    const active = await grant({ durationMinutes: 30, target: nonprodTarget })
+    expect(await grantUsableNow(serve, active, owner.identityId, nonprodTarget)).toBe(true)
+    expect(await grantUsableNow(serve, active, admin.identityId, nonprodTarget)).toBe(false)
+    // A proof 301 s old at the database clock is stale; 10 s old is fresh; a future one is not.
+    const at = async (secondsAgo: number) => {
+      const r = await db.asSuperuser((c) =>
+        c.query(
+          `SELECT to_char((clock_timestamp() - make_interval(secs => $1)) AT TIME ZONE 'UTC',
+                  'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS t`,
+          [secondsAgo],
+        ),
+      )
+      return String(r.rows[0]?.t)
+    }
+    expect(await proofFreshNow(serve, await at(301), 300)).toBe(false)
+    expect(await proofFreshNow(serve, await at(10), 300)).toBe(true)
+    expect(await proofFreshNow(serve, await at(-600), 300)).toBe(false)
+    expect(await proofFreshNow(serve, null, 300)).toBe(false)
+    await revokeAll()
   })
 })
