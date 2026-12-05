@@ -8,14 +8,16 @@ import {
   DialogSection,
   DialogTitle,
 } from '@exponetdb/ui'
+import { type ActionFailure, FailureReport } from '@exponetdb/ui-patterns'
 import { type FormEvent, type ReactNode, useRef, useState } from 'react'
-import { describeError, t } from '../../lib/i18n/i18n.ts'
+import { t } from '../../lib/i18n/i18n.ts'
+import { failureOf } from '../plans/failure.ts'
 
 /**
  * A dialog with a form whose submit asks the server for something (a plan,
  * an attestation): it runs once while pending, keeps the dialog open with the
- * failure (catalog text and code, never an exception), and closes when the
- * request succeeded. `validate` names the first problem of the input, which
+ * failure (catalog text, remediation, the refusal's labeled details and the
+ * code, never an exception), and closes when the request succeeded. `validate` names the first problem of the input, which
  * blocks the submit and is said next to the button. Nothing here applies a
  * change: a plan opens its review page, where a person applies it.
  */
@@ -34,7 +36,7 @@ export function FormDialog(props: {
   readonly onFailure?: (error: unknown) => void
   readonly children: ReactNode
 }): ReactNode {
-  const [error, setError] = useState<string | undefined>(undefined)
+  const [error, setError] = useState<ActionFailure | undefined>(undefined)
   const [pending, setPending] = useState(false)
   const [tried, setTried] = useState(false)
   const inFlight = useRef(false)
@@ -61,7 +63,7 @@ export function FormDialog(props: {
       props.onOpenChange(false)
     } catch (failure) {
       props.onFailure?.(failure)
-      setError(describeError(failure))
+      setError(failureOf(failure))
     } finally {
       inFlight.current = false
       setPending(false)
@@ -83,11 +85,8 @@ export function FormDialog(props: {
                 {props.problem}
               </p>
             ) : null}
-            {error === undefined ? null : (
-              <p role="alert" className="m-0 text-sm text-destructive" data-failure="">
-                {error}
-              </p>
-            )}
+            {/* A destructive alert is announced at once (role="alert"). */}
+            {error === undefined ? null : <FailureReport failure={error} />}
           </DialogSection>
           <DialogFooter>
             <Button
