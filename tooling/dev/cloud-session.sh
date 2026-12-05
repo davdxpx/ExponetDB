@@ -40,7 +40,8 @@ say "node $(node --version), bun $(bun --version)"
 # 2. Docker daemon.
 if ! docker info >/dev/null 2>&1; then
   say "starting dockerd"
-  (nohup dockerd >/tmp/dockerd.log 2>&1 &)
+  # setsid: the daemon must outlive this script and any timeout around it.
+  setsid nohup dockerd >/tmp/dockerd.log 2>&1 </dev/null &
   for _ in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 1; done
   docker info >/dev/null 2>&1 || { say "dockerd did not start; see /tmp/dockerd.log"; exit 1; }
 fi
@@ -48,6 +49,25 @@ fi
 # 3. Dependencies.
 bun install >/dev/null
 say "dependencies installed"
+
+# 3b. Chromium for the pinned Playwright. Cloud containers ship a preinstalled
+# Chromium under $PLAYWRIGHT_BROWSERS_PATH whose build can differ from the one
+# the repository's playwright-core pins, and the Playwright download host is
+# not reachable from every network. Map the pinned headless-shell path to the
+# preinstalled binary (development only; CI installs the pinned build).
+browsers="${PLAYWRIGHT_BROWSERS_PATH:-}"
+pinned_json="$(find node_modules/.bun -path '*playwright-core/browsers.json' 2>/dev/null | head -n 1)"
+if [ -n "$browsers" ] && [ -n "$pinned_json" ] && [ -d "$browsers" ]; then
+  rev="$(bun -e "const b=require('./${pinned_json}').browsers.find(x=>x.name==='chromium-headless-shell');console.log(b?b.revision:'')")"
+  want="$browsers/chromium_headless_shell-${rev}/chrome-linux/headless_shell"
+  have="$(find "$browsers" -maxdepth 3 -type f -name chrome-headless-shell -path '*chromium_headless_shell-*' 2>/dev/null | head -n 1)"
+  if [ -n "$rev" ] && [ ! -e "$want" ] && [ -n "$have" ]; then
+    mkdir -p "$(dirname "$want")"
+    ln -sfn "$have" "$want"
+    touch "$browsers/chromium_headless_shell-${rev}/INSTALLATION_COMPLETE"
+    say "mapped Playwright headless shell ${rev} to the preinstalled $(basename "$(dirname "$(dirname "$have")")")"
+  fi
+fi
 
 # 4. Containers for the integration tests.
 bash tooling/dev/control-store.sh >/dev/null

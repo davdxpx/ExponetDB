@@ -362,6 +362,29 @@ export const NotificationListSchema = z
  * A webhook endpoint: an https URL with a DNS host name; no credentials, no fragment, no IP
  * literal and no `localhost` (the server posts to it, so it must not name an internal address).
  */
+/** Host suffixes of internal names and wildcard DNS services that resolve to any address (REV-BG F-5). */
+export const WEBHOOK_REFUSED_HOST_SUFFIXES = [
+  '.localhost',
+  '.local',
+  '.localdomain',
+  '.internal',
+  '.intranet',
+  '.lan',
+  '.home.arpa',
+  '.nip.io',
+  '.sslip.io',
+  '.xip.io',
+  '.localtest.me',
+  '.lvh.me',
+] as const
+
+/** Whether a webhook host name is acceptable before resolution: no internal or metadata name. */
+export function webhookHostAllowed(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/\.$/, '')
+  if (h === 'localhost' || h.startsWith('metadata') || h.includes('.metadata.')) return false
+  return !WEBHOOK_REFUSED_HOST_SUFFIXES.some((s) => h.endsWith(s) || h === s.slice(1))
+}
+
 export const WebhookEndpointSchema = z
   .url({
     protocol: /^https$/,
@@ -372,9 +395,19 @@ export const WebhookEndpointSchema = z
   .refine((v) => !/^https:\/\/[^/]*@/.test(v) && !v.includes('#'), {
     message: 'No credentials or fragment in the endpoint.',
   })
+  .refine((v) => webhookHostAllowed(new URL(v).hostname), {
+    message: 'Internal, metadata and wildcard-DNS host names are refused.',
+  })
+  .refine(
+    (v) => {
+      const port = new URL(v).port
+      return port === '' || port === '443'
+    },
+    { message: 'Only port 443.' },
+  )
   .meta({
     description:
-      'The https endpoint the signed POST goes to: a DNS host name (no IP literal, no localhost), no credentials, no fragment.',
+      'The https endpoint the signed POST goes to: a public DNS host name on port 443 (no IP literal, no localhost or internal suffix such as .local/.internal, no metadata host, no wildcard DNS such as nip.io), no credentials, no fragment. The worker also refuses, at delivery, a name that resolves to a private, loopback, link-local, CGNAT or other special address.',
   })
 
 export const NotificationChannelSchema = z

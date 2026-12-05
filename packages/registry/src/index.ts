@@ -27,10 +27,12 @@ export {
   countBreakGlassUse,
   eventsOfGrant,
   grantUsable,
+  grantUsableNow,
   listBreakGlassGrants,
   openBreakGlassGrants,
   planBreakGlass,
   plansUnderGrant,
+  proofFreshNow,
   REVIEW_OVERDUE_DAYS,
   readBreakGlassGrant,
   readBreakGlassRecord,
@@ -285,3 +287,4 @@ export {
   targetSummaryView,
   targetView,
 } from './views.ts'
+export { WebhookAddressRefused, webhookAddressRefused, webhookFetch } from './webhook-fetch.ts'

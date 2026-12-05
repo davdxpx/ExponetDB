@@ -629,7 +629,7 @@ describe('break-glass activation from the CLI (maturation BG)', () => {
   it('needs a browser-confirmed step-up bound to the person and the grant, redeemed once', async () => {
     const world = await registryWorld(db)
     const target = await placeTarget(db, world, 'prod')
-    const token = await cliToken(`${SCOPES} breakglass.activate`)
+    const token = await cliToken(`${SCOPES} breakglass.activate policy.manage`)
     const body = {
       rules: ['migration.staging-evidence'],
       reason: 'Staging is unreachable; the hotfix is planned from the CLI.',
@@ -637,12 +637,37 @@ describe('break-glass activation from the CLI (maturation BG)', () => {
     }
     const bare = await cli(token, 'POST', `/api/v1/targets/${target}/break-glass-grants`, body)
     expect(bare.body.code).toBe('REAUTH_REQUIRED')
+    // A step-up for an activation must name the activation it confirms (REV-BG F-3).
+    const unbound = await cli(token, 'POST', '/api/v1/step-ups', { action: 'breakglass.activate' })
+    expect([unbound.status, unbound.body.code]).toEqual([422, 'VALIDATION_FAILED'])
     const requested = await cli(token, 'POST', '/api/v1/step-ups', {
       action: 'breakglass.activate',
+      activation: { targets: [target], request: body },
     })
     expect(requested.status, JSON.stringify(requested.body)).toBe(201)
+    // The confirmation page sees what is confirmed, never the reason.
+    const shown = await owner.browser.call('GET', `/api/v1/step-ups/${requested.body.id}`)
+    expect(shown.body.activation).toMatchObject({
+      targets: [{ targetId: target, tier: 'prod' }],
+      rules: ['migration.staging-evidence'],
+      durationMinutes: 30,
+      maxUses: 1,
+      degraded: true,
+      reasonLength: body.reason.length,
+    })
+    expect(JSON.stringify(shown.body)).not.toContain(body.reason)
     await reauth()
     expect((await confirm(requested.body.id, requested.body.userCode)).status).toBe(200)
+    // Other content than confirmed (here more uses) finds no receipt: an agent driving the CLI
+    // cannot choose what is activated after the person confirmed.
+    const swapped = await cli(
+      token,
+      'POST',
+      `/api/v1/targets/${target}/break-glass-grants`,
+      { ...body, maxUses: 3 },
+      requested.body.id,
+    )
+    expect(swapped.body.code).toBe('REAUTH_REQUIRED')
     const granted = await cli(
       token,
       'POST',
@@ -667,6 +692,29 @@ describe('break-glass activation from the CLI (maturation BG)', () => {
       requested.body.id,
     )
     expect(again.body.code).toBe('REAUTH_REQUIRED')
+    // The person's own reads work from the CLI (break-glass list, availability, notifications).
+    const own = await cli(token, 'GET', '/api/v1/me/break-glass-grants')
+    expect(own.status, JSON.stringify(own.body)).toBe(200)
+    expect(own.body.items.map((g: { grantId: string }) => g.grantId)).toContain(
+      granted.body.grantId,
+    )
+    const availability = await cli(
+      token,
+      'GET',
+      `/api/v1/me/break-glass-availability?target=${target}`,
+    )
+    expect(availability.status, JSON.stringify(availability.body)).toBe(200)
+    expect(availability.body.permitted).toBe(true)
+    const inbox = await cli(token, 'GET', '/api/v1/me/notifications')
+    expect(inbox.status, JSON.stringify(inbox.body)).toBe(200)
+    const mine = inbox.body.items.find(
+      (n: { subject: { grantId: string } }) => n.subject.grantId === granted.body.grantId,
+    )
+    expect(mine).toBeDefined()
+    expect(
+      (await cli(token, 'POST', `/api/v1/me/notifications/${mine.notificationId}/acknowledge`))
+        .status,
+    ).toBe(200)
     // Revoking the own grant needs no step-up.
     const revoked = await cli(
       token,
