@@ -548,8 +548,14 @@ func TestPglab(t *testing.T) {
 	out, _ := canon.Canonicalize(list)
 	t.Logf("backup.list: %s", out)
 	fmt.Fprintf(&l.log, "backup.list: %s\n", out)
+	// The engine version is the installed binary's own report, not a constant: the lab
+	// installs pgBackRest from PGDG, whose patch release moves (2.60.0, then 2.60.1).
+	engineVersion := strings.TrimPrefix(strings.TrimSpace(l.as("/usr/bin/pgbackrest", "version")), "pgBackRest ")
+	if engineVersion == "" || strings.ContainsAny(engineVersion, " \n") {
+		t.Fatalf("pgbackrest version: unreadable %q", engineVersion)
+	}
 	for _, want := range []string{`"label":"` + full + `"`, `"label":"` + incr + `"`, `"kind":"incremental"`, `"systemIdentifier":"` + l.sysid() + `"`,
-		`"cipher":"aes-256-cbc"`, `"engineVersion":"2.60.0"`, `"postgresMajor":17`, `"status":"ok"`} {
+		`"cipher":"aes-256-cbc"`, `"engineVersion":"` + engineVersion + `"`, `"postgresMajor":17`, `"status":"ok"`} {
 		if !strings.Contains(string(out), want) {
 			t.Fatalf("backup.list lacks %s", want)
 		}
