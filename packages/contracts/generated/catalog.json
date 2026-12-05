@@ -922,6 +922,72 @@
       "wave": "4"
     },
     {
+      "basis": "sql-execution-security.md §1 (engine-authored introspection; maturation DBX)",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli",
+        "mcp",
+        "ci"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "pg_setting.list",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "diagnostics.read"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "diagnostics.read"
+      },
+      "subject": "target",
+      "tierSemantics": "none",
+      "title": "List the PostgreSQL settings of a target",
+      "verification": "none",
+      "wave": "M"
+    },
+    {
+      "basis": "sql-execution-security.md §1 (engine-authored introspection; maturation DBX)",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli",
+        "mcp",
+        "ci"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "pg_role.list",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "diagnostics.read"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "diagnostics.read"
+      },
+      "subject": "target",
+      "tierSemantics": "none",
+      "title": "List the roles of a target cluster",
+      "verification": "none",
+      "wave": "M"
+    },
+    {
       "basis": "resources.md, tool-catalog.md",
       "class": {
         "class": "read",

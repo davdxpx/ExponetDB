@@ -38,6 +38,8 @@ import type {
   FleetFinding,
   LockGraph,
   OperationView,
+  PgRoleList,
+  PgSettingList,
   PlanView,
   Product,
   ProductCreateRequest,
@@ -86,6 +88,8 @@ import {
   listFleetFindings,
   listSchemaObjectsView,
   listSessions,
+  listTargetRoles,
+  listTargetSettings,
   lockGraph,
   openFindingCount,
   planDriftAccept,
@@ -1404,5 +1408,17 @@ export class RegistryUseCases {
   async locks(caller: CallerLike, ref: string): Promise<LockGraph> {
     const target = await this.#authorizedTarget('lock.list', caller, ref)
     return lockGraph(this.#services().observation, target)
+  }
+
+  // ----- the cluster's settings and roles (maturation DBX, UXT-2 F9) -----
+
+  async settings(caller: CallerLike, ref: string): Promise<PgSettingList> {
+    const target = await this.#authorizedTarget('pg_setting.list', caller, ref)
+    return listTargetSettings(this.#services().observation, target)
+  }
+
+  async clusterRoles(caller: CallerLike, ref: string): Promise<PgRoleList> {
+    const target = await this.#authorizedTarget('pg_role.list', caller, ref)
+    return listTargetRoles(this.#services().observation, target)
   }
 }

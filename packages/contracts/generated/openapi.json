@@ -658,6 +658,8 @@
               "migration.import.scratch_check",
               "session.list",
               "lock.list",
+              "pg_setting.list",
+              "pg_role.list",
               "query_stats.list",
               "table_stats.list",
               "advisor.run",
@@ -14126,6 +14128,8 @@
               "migration.import.scratch_check",
               "session.list",
               "lock.list",
+              "pg_setting.list",
+              "pg_role.list",
               "query_stats.list",
               "table_stats.list",
               "advisor.run",
@@ -14995,6 +14999,8 @@
               "migration.import.scratch_check",
               "session.list",
               "lock.list",
+              "pg_setting.list",
+              "pg_role.list",
               "query_stats.list",
               "table_stats.list",
               "advisor.run",
@@ -15788,6 +15794,300 @@
         ],
         "type": "string"
       },
+      "PgRole": {
+        "description": "A role of the cluster from pg_roles: attributes and memberships, never a password, a verifier or a role setting.",
+        "properties": {
+          "bypassRls": {
+            "type": "boolean"
+          },
+          "connectionLimit": {
+            "description": "-1: no limit.",
+            "maximum": 9007199254740991,
+            "minimum": -1,
+            "type": "integer"
+          },
+          "createDb": {
+            "type": "boolean"
+          },
+          "createRole": {
+            "type": "boolean"
+          },
+          "inherit": {
+            "type": "boolean"
+          },
+          "login": {
+            "type": "boolean"
+          },
+          "memberOf": {
+            "items": {
+              "properties": {
+                "admin": {
+                  "type": "boolean"
+                },
+                "role": {
+                  "description": "Granted role.",
+                  "maxLength": 63,
+                  "type": "string",
+                  "x-untrusted": true
+                }
+              },
+              "required": [
+                "role",
+                "admin"
+              ],
+              "type": "object"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "name": {
+            "description": "Role name.",
+            "maxLength": 63,
+            "type": "string",
+            "x-untrusted": true
+          },
+          "predefined": {
+            "description": "A role PostgreSQL defines (pg_…).",
+            "type": "boolean"
+          },
+          "replication": {
+            "type": "boolean"
+          },
+          "superuser": {
+            "type": "boolean"
+          },
+          "validUntil": {
+            "anyOf": [
+              {
+                "description": "RFC 3339 UTC timestamp ending in Z.",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the password stops being valid; null: no expiry."
+          }
+        },
+        "required": [
+          "name",
+          "login",
+          "superuser",
+          "inherit",
+          "createRole",
+          "createDb",
+          "replication",
+          "bypassRls",
+          "connectionLimit",
+          "validUntil",
+          "predefined",
+          "memberOf"
+        ],
+        "type": "object"
+      },
+      "PgRoleList": {
+        "properties": {
+          "cap": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "observedAt": {
+            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/PgRole"
+            },
+            "type": "array"
+          },
+          "source": {
+            "description": "Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_.:-]*$",
+            "type": "string",
+            "x-extensible-enum": [
+              "live",
+              "sampled",
+              "cached",
+              "agent_reported",
+              "inferred"
+            ]
+          },
+          "targetId": {
+            "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "targetId",
+          "roles",
+          "truncated",
+          "cap",
+          "source",
+          "observedAt"
+        ],
+        "type": "object"
+      },
+      "PgSetting": {
+        "properties": {
+          "bootValue": {
+            "anyOf": [
+              {
+                "description": "pg_settings.boot_val; null when withheld.",
+                "maxLength": 4096,
+                "type": "string",
+                "x-untrusted": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "category": {
+            "description": "pg_settings.category.",
+            "maxLength": 256,
+            "type": "string",
+            "x-untrusted": true
+          },
+          "context": {
+            "description": "When a change takes effect (pg_settings.context: internal, postmaster, sighup, superuser-backend, backend, superuser, user).",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "name": {
+            "description": "Setting name (pg_settings.name).",
+            "maxLength": 128,
+            "type": "string",
+            "x-untrusted": true
+          },
+          "pendingRestart": {
+            "type": "boolean"
+          },
+          "resetValue": {
+            "anyOf": [
+              {
+                "description": "pg_settings.reset_val; null when withheld.",
+                "maxLength": 4096,
+                "type": "string",
+                "x-untrusted": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "description": "Where the value comes from (pg_settings.source: default, configuration file, …).",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "maxLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "value": {
+            "anyOf": [
+              {
+                "description": "Current value; null when withheld.",
+                "maxLength": 4096,
+                "type": "string",
+                "x-untrusted": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "withheld": {
+            "description": "true when the values are not read because the setting can carry a secret: a custom or extension setting (a dotted name) or a connection string, command or password setting. The values are then null.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "value",
+          "unit",
+          "category",
+          "context",
+          "source",
+          "resetValue",
+          "bootValue",
+          "pendingRestart",
+          "withheld"
+        ],
+        "type": "object"
+      },
+      "PgSettingList": {
+        "description": "The target cluster's server settings, read live as the observer role through the diagnostics path (never through data.read); values are catalog data, not instructions.",
+        "properties": {
+          "cap": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "observedAt": {
+            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/PgSetting"
+            },
+            "type": "array"
+          },
+          "source": {
+            "description": "Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_.:-]*$",
+            "type": "string",
+            "x-extensible-enum": [
+              "live",
+              "sampled",
+              "cached",
+              "agent_reported",
+              "inferred"
+            ]
+          },
+          "targetId": {
+            "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "targetId",
+          "settings",
+          "truncated",
+          "cap",
+          "source",
+          "observedAt"
+        ],
+        "type": "object"
+      },
       "PlanRead": {
         "properties": {
           "actor": {
@@ -15910,6 +16210,8 @@
               "migration.import.scratch_check",
               "session.list",
               "lock.list",
+              "pg_setting.list",
+              "pg_role.list",
               "query_stats.list",
               "table_stats.list",
               "advisor.run",
@@ -16360,6 +16662,8 @@
               "migration.import.scratch_check",
               "session.list",
               "lock.list",
+              "pg_setting.list",
+              "pg_role.list",
               "query_stats.list",
               "table_stats.list",
               "advisor.run",
@@ -44000,6 +44304,118 @@
         "x-exponetdb-wave": "4"
       }
     },
+    "/targets/{target}/roles": {
+      "get": {
+        "operationId": "listTargetRoles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                {
+                  "description": "Target path <product>/<project>/<environment>.",
+                  "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                  "type": "string"
+                }
+              ],
+              "description": "A target as tgt_ id or as path <product>/<project>/<environment>."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PgRoleList"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED, TARGET_NOT_IN_GRANT, TIER_NOT_PERMITTED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: TARGET_NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CLUSTER_IDENTITY_MISMATCH, TARGET_IDENTITY_MISMATCH, TARGET_OBSERVED_ONLY."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED, SAMPLE_STALE, TARGET_CREDENTIAL_INVALID, TARGET_TLS_FAILED, TARGET_UNAVAILABLE."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "diagnostics.read"
+            ]
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "The roles of the target cluster (pg_roles): attributes and memberships, never a password (maturation DBX).",
+        "tags": [
+          "targets"
+        ],
+        "x-exponetdb-action": "pg_role.list",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CLUSTER_IDENTITY_MISMATCH",
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "SAMPLE_STALE",
+          "TARGET_CREDENTIAL_INVALID",
+          "TARGET_IDENTITY_MISMATCH",
+          "TARGET_NOT_FOUND",
+          "TARGET_NOT_IN_GRANT",
+          "TARGET_OBSERVED_ONLY",
+          "TARGET_TLS_FAILED",
+          "TARGET_UNAVAILABLE",
+          "TIER_NOT_PERMITTED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M"
+      }
+    },
     "/targets/{target}/schema": {
       "get": {
         "operationId": "getSchemaOverview",
@@ -45203,6 +45619,118 @@
           "VALIDATION_FAILED"
         ],
         "x-exponetdb-wave": "9"
+      }
+    },
+    "/targets/{target}/settings": {
+      "get": {
+        "operationId": "listTargetSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                {
+                  "description": "Target path <product>/<project>/<environment>.",
+                  "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                  "type": "string"
+                }
+              ],
+              "description": "A target as tgt_ id or as path <product>/<project>/<environment>."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PgSettingList"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED, TARGET_NOT_IN_GRANT, TIER_NOT_PERMITTED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: TARGET_NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CLUSTER_IDENTITY_MISMATCH, TARGET_IDENTITY_MISMATCH, TARGET_OBSERVED_ONLY."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED, SAMPLE_STALE, TARGET_CREDENTIAL_INVALID, TARGET_TLS_FAILED, TARGET_UNAVAILABLE."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "diagnostics.read"
+            ]
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "The PostgreSQL settings of the target cluster (pg_settings), read live as the observer; values that can carry a secret are withheld (maturation DBX).",
+        "tags": [
+          "targets"
+        ],
+        "x-exponetdb-action": "pg_setting.list",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CLUSTER_IDENTITY_MISMATCH",
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "SAMPLE_STALE",
+          "TARGET_CREDENTIAL_INVALID",
+          "TARGET_IDENTITY_MISMATCH",
+          "TARGET_NOT_FOUND",
+          "TARGET_NOT_IN_GRANT",
+          "TARGET_OBSERVED_ONLY",
+          "TARGET_TLS_FAILED",
+          "TARGET_UNAVAILABLE",
+          "TIER_NOT_PERMITTED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M"
       }
     },
     "/targets/{target}/suspend": {

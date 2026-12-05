@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import { dataReadOf } from '../../src/features/configuration/data-read.ts'
@@ -157,15 +158,68 @@ describe('the configuration page', () => {
       'href',
       '/settings/policies',
     )
-    const roles = await section('Cluster roles')
+    const roles = await section("ExponetDB's credentials on this cluster")
     const table = await within(roles).findByRole('table', {
       name: 'Roles of the cluster of this target',
     })
     expect(within(table).getByText('exdb_reader')).toBeInTheDocument()
     const postgres = await section('PostgreSQL settings')
     expect(
-      within(postgres).getByText('PostgreSQL settings are not readable here yet'),
+      await within(postgres).findByRole('table', { name: 'PostgreSQL settings of this database' }),
     ).toBeInTheDocument()
+  })
+
+  it('shows the live settings with their source and time, withholds secrets and filters (UXT-2 F9)', async () => {
+    const user = userEvent.setup()
+    mountOps(PAGE, world())
+    const postgres = await section('PostgreSQL settings')
+    await within(postgres).findByRole('table', { name: 'PostgreSQL settings of this database' })
+    // Changed from the default only, by default: work_mem, shared_buffers, primary_conninfo.
+    expect(postgres.querySelector('[data-setting="work_mem"]')).toHaveTextContent('8192 kB')
+    expect(postgres.querySelector('[data-setting="max_connections"]')).toBeNull()
+    expect(
+      postgres.querySelector('[data-setting="shared_buffers"] [data-pending-restart]'),
+    ).not.toBeNull()
+    expect(postgres.querySelector('[data-setting="shared_buffers"]')).toHaveTextContent(
+      'after a restart',
+    )
+    expect(
+      postgres.querySelector('[data-setting="primary_conninfo"] [data-withheld]'),
+    ).not.toBeNull()
+    expect(within(postgres).getByText(/Live/)).toBeInTheDocument()
+    await user.click(within(postgres).getByLabelText('Only settings that differ from the default'))
+    expect(postgres.querySelector('[data-setting="max_connections"]')).not.toBeNull()
+    await user.type(within(postgres).getByLabelText('Filter by name or category'), 'work')
+    expect(postgres.querySelector('[data-setting="max_connections"]')).toBeNull()
+    expect(postgres.querySelector('[data-setting="work_mem"]')).not.toBeNull()
+  })
+
+  it('shows the roles of the cluster with attributes and memberships, pg_ roles on request', async () => {
+    const user = userEvent.setup()
+    mountOps(PAGE, world())
+    const roles = await section('Roles of the cluster')
+    await within(roles).findByRole('table', { name: 'Roles of the cluster of this database' })
+    expect(roles.querySelector('[data-pg-role="postgres"]')).toHaveTextContent(
+      'SUPERUSER LOGIN CREATEROLE REPLICATION',
+    )
+    expect(roles.querySelector('[data-pg-role="exponetdb_observer"]')).toHaveTextContent(
+      'pg_monitor',
+    )
+    expect(roles.querySelector('[data-pg-role="exponetdb_observer"]')).toHaveTextContent(
+      'At most 5 connections',
+    )
+    expect(roles.querySelector('[data-pg-role="pg_monitor"]')).toBeNull()
+    await user.click(within(roles).getByLabelText("Show PostgreSQL's own roles (pg_…)"))
+    expect(roles.querySelector('[data-pg-role="pg_monitor"]')).not.toBeNull()
+  })
+
+  it('shows a failed settings read as failed, never as "no settings"', async () => {
+    const w = world()
+    w.fail('GET', /\/settings$/, 503, 'TARGET_UNAVAILABLE')
+    mountOps(PAGE, w)
+    const postgres = await section('PostgreSQL settings')
+    expect(await within(postgres).findByText(/Could not read/)).toBeInTheDocument()
+    expect(within(postgres).queryByRole('table')).toBeNull()
   })
 
   it('shows the setting configured for the target', async () => {
@@ -252,7 +306,7 @@ describe('the configuration page', () => {
       truncated: false,
     })
     mountOps(PAGE, w)
-    const roles = await section('Cluster roles')
+    const roles = await section("ExponetDB's credentials on this cluster")
     await within(roles).findByRole('table', { name: 'Roles of the cluster of this target' })
     const page = document.body
     expect(page.querySelector('script')).toBeNull()
@@ -264,7 +318,7 @@ describe('the configuration page', () => {
   it('shows an old read of the policy and of the roles as stale, with their age and a refresh', async () => {
     const w = world()
     const { queryClient } = mountOps(PAGE, w)
-    const roles = await section('Cluster roles')
+    const roles = await section("ExponetDB's credentials on this cluster")
     await within(roles).findByRole('table', { name: 'Roles of the cluster of this target' })
     w.fail('GET', POLICY, 400, 'VALIDATION_FAILED')
     w.fail('GET', CREDENTIALS, 400, 'VALIDATION_FAILED')
@@ -277,7 +331,7 @@ describe('the configuration page', () => {
     expect(document.querySelector('[data-state="stale"]')?.textContent).toMatch(/Observed/)
     expect(screen.getAllByRole('button', { name: 'Refresh' }).length).toBeGreaterThanOrEqual(2)
     expect(
-      within(await section('Cluster roles')).getByRole('table', {
+      within(await section("ExponetDB's credentials on this cluster")).getByRole('table', {
         name: 'Roles of the cluster of this target',
       }),
     ).toBeVisible()
@@ -287,14 +341,14 @@ describe('the configuration page', () => {
     const cut = world()
     cut.on('GET', CREDENTIALS, { items: [], truncated: true })
     mountOps(PAGE, cut)
-    const roles = await section('Cluster roles')
+    const roles = await section("ExponetDB's credentials on this cluster")
     expect(await within(roles).findByText('More roles exist than this list shows.')).toBeVisible()
     cleanup()
 
     const empty = world()
     empty.on('GET', CREDENTIALS, { items: [], truncated: false })
     mountOps(PAGE, empty)
-    const none = await section('Cluster roles')
+    const none = await section("ExponetDB's credentials on this cluster")
     expect(await within(none).findByText(/found no cluster roles/i)).toBeVisible()
     expect(within(none).queryByText(/Could not read/)).toBeNull()
   })

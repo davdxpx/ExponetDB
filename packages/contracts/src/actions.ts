@@ -644,6 +644,20 @@ export const ACTIONS = {
   ),
   'session.list': read('List sessions', 'target', 'diagnostics.read'),
   'lock.list': read('List locks', 'target', 'diagnostics.read'),
+  // Maturation DBX (UXT-2 F9): the cluster's settings and roles, through the diagnostics path.
+  'pg_setting.list': read(
+    'List the PostgreSQL settings of a target',
+    'target',
+    'diagnostics.read',
+    {
+      wave: 'M',
+      basis: 'sql-execution-security.md §1 (engine-authored introspection; maturation DBX)',
+    },
+  ),
+  'pg_role.list': read('List the roles of a target cluster', 'target', 'diagnostics.read', {
+    wave: 'M',
+    basis: 'sql-execution-security.md §1 (engine-authored introspection; maturation DBX)',
+  }),
   'query_stats.list': read('List statement statistics', 'target', 'diagnostics.read', {
     wave: '9',
   }),

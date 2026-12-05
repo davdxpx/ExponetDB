@@ -1961,6 +1961,10 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     )
   },
   getLockGraph: async (app, call) => value(await app.registry.locks(caller(call), target(call))),
+  listTargetSettings: async (app, call) =>
+    value(await app.registry.settings(caller(call), target(call))),
+  listTargetRoles: async (app, call) =>
+    value(await app.registry.clusterRoles(caller(call), target(call))),
   // ----- Wave 9 Part B: statement and table statistics, advisors, findings, session actions -----
   getQueryStats: async (app, call) => {
     const order = field(call.query, 'order')
