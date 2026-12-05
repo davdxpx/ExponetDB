@@ -1,10 +1,12 @@
 import '@testing-library/jest-dom/vitest'
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import { pageReload } from '../../src/features/approvals/fragment-binding.ts'
 import {
   BIDI,
+  HASH,
   hostileItem,
   hostilePlan,
   mountApp,
@@ -183,4 +185,144 @@ describe('the approvals queue', () => {
     await screen.findByRole('list', { name: 'Operations waiting for approval' })
     expect(await axeViolations(document.body)).toEqual([])
   })
+
+  it('approves selected alike operations in one decision after showing their combined impact (D-9)', async () => {
+    const world = new World()
+    world.queue = [
+      hostileItem(),
+      hostileItem({ operationId: OTHER_OP, planId: OTHER_PLAN, actorClient: 'web', ownPlan: true }),
+      hostileItem({
+        operationId: 'op_01M4S9000000000000000000CC',
+        planId: 'pln_01M4S9000000000000000000CC',
+        class: 'critical',
+      }),
+    ]
+    world.impact = (ids) => impactFor(ids)
+    mountApp('/approvals', world)
+    const list = await screen.findByRole('list', { name: 'Operations waiting for approval' })
+    const cards = list.querySelectorAll('li.card[data-operation]')
+    // A critical plan is approved on its own page: no checkbox.
+    expect(
+      within(cards[2] as HTMLElement).queryByRole('checkbox', {
+        name: 'Select for a batch approval',
+      }),
+    ).toBeNull()
+    expect(
+      within(cards[2] as HTMLElement).getByText(/Critical plans are approved one by one/),
+    ).toBeInTheDocument()
+    await userEvent.click(
+      within(cards[0] as HTMLElement).getByRole('checkbox', {
+        name: 'Select for a batch approval',
+      }),
+    )
+    await userEvent.click(
+      within(cards[1] as HTMLElement).getByRole('checkbox', {
+        name: 'Select for a batch approval',
+      }),
+    )
+    const impact = await screen.findByRole('region', {
+      name: 'Combined impact of the selected operations',
+    })
+    // Untrusted text from the plans is shown inert, never as markup.
+    expect(impact.querySelector('b')).toBeNull()
+    expect(within(impact).getByText(/2 production, 0 non-production/)).toBeInTheDocument()
+    expect(await axeViolations(document.body)).toEqual([])
+    await userEvent.click(screen.getByRole('button', { name: 'Approve 2 selected' }))
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Approve 2 operations in one decision',
+    })
+    for (const box of within(dialog).getAllByRole('checkbox')) await userEvent.click(box)
+    expect(await axeViolations(dialog)).toEqual([])
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Approve all 2' }))
+    await waitFor(() => expect(world.posts('/approvals/batch-approve')).toHaveLength(1))
+    const sent = world.posts('/approvals/batch-approve')[0]?.body as Record<string, unknown>
+    // The hashes and the digest exactly as the server's combined impact named them.
+    expect(sent).toEqual({
+      items: [
+        { operationId: OP, planHash: HASH },
+        { operationId: OTHER_OP, planHash: HASH },
+      ],
+      digest: DIGEST,
+      acknowledgeSelfApproval: true,
+      acknowledgeActors: true,
+    })
+    expect(await screen.findByText('Approved 2 operations in one decision.')).toBeInTheDocument()
+  })
+
+  it('offers no batch decision for a set the server says is not alike', async () => {
+    const world = new World()
+    world.queue = [hostileItem(), hostileItem({ operationId: OTHER_OP, planId: OTHER_PLAN })]
+    world.impact = (ids) => ({
+      ...impactFor(ids),
+      alike: { ok: false, reasons: ['tiers_differ'] },
+    })
+    mountApp('/approvals', world)
+    const list = await screen.findByRole('list', { name: 'Operations waiting for approval' })
+    for (const card of list.querySelectorAll('li.card[data-operation]')) {
+      await userEvent.click(
+        within(card as HTMLElement).getByRole('checkbox', { name: 'Select for a batch approval' }),
+      )
+    }
+    expect(
+      (await screen.findAllByText('The plans are on different tiers.')).length,
+    ).toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: 'Approve 2 selected' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    expect(world.posts('/approvals/batch-approve')).toEqual([])
+  })
 })
+
+const DIGEST = `sha256:${'d'.repeat(64)}`
+
+function impactFor(ids: readonly string[]) {
+  return {
+    count: ids.length,
+    digest: DIGEST,
+    items: ids.map((operationId, i) => ({
+      planId: i === 0 ? PLAN : OTHER_PLAN,
+      planHash: HASH,
+      operationId,
+      kind: 'migration.apply',
+      class: 'high',
+      tier: 'prod',
+      actor: {
+        identityId: 'idn_01M4S9000000000000000000ID',
+        kind: 'human',
+        via: i === 0 ? 'mcp' : 'web',
+      },
+      clientId: null,
+      targetId: null,
+      targetPath: null,
+      clusterId: null,
+      nodeId: null,
+      lockSeverity: 'low',
+      destructive: false,
+      evidence: 'present',
+      requiredApprovals: 1,
+    })),
+    targets: [{ id: 'tgt_01M4S9000000000000000000TT', path: `shop/<b>x</b>${BIDI}` }],
+    clusters: [],
+    nodes: [],
+    classes: { high: ids.length },
+    tiers: { prod: ids.length, nonprod: 0, unknown: 0 },
+    kinds: [{ kind: 'migration.apply', count: ids.length }],
+    lockSeverities: { low: ids.length },
+    destructive: { yes: 0, no: ids.length, unknown: 0 },
+    evidence: { present: ids.length },
+    actors: [
+      {
+        actor: { identityId: 'idn_01M4S9000000000000000000ID', kind: 'human', via: 'mcp' },
+        clientId: null,
+        count: 1,
+      },
+      {
+        actor: { identityId: 'idn_01M4S9000000000000000000ID', kind: 'human', via: 'web' },
+        clientId: null,
+        count: 1,
+      },
+    ],
+    alike: { ok: true, reasons: [] },
+  }
+}

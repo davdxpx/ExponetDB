@@ -103,6 +103,8 @@ export class World {
     notBefore: '2026-10-13T08:05:00.000Z',
   })
   submitVersion = 2
+  /** What `GET /approvals/impact` answers (maturation P7); a 404 when unset. */
+  impact: ((operationIds: readonly string[]) => unknown) | undefined = undefined
 
   /** The requests that were not the session read. */
   get apiRequests(): Sent[] {
@@ -177,6 +179,22 @@ export function answer(world: World, sent: Sent): Response {
     return json(403, { code: 'REAUTH_REQUIRED', message: 'Confirm it is you.' })
   }
   if (p === '/api/v1/approvals' && method === 'GET') return json(200, { items: world.queue })
+  if (p === '/api/v1/approvals/impact' && method === 'GET') {
+    const ids = (url.searchParams.get('operations') ?? '').split(',')
+    const answer = world.impact?.(ids)
+    return answer === undefined ? NOT_FOUND() : json(200, answer)
+  }
+  if (p === '/api/v1/approvals/batch-approve' && method === 'POST') {
+    const body = sent.body as { items: { operationId: string; planHash: string }[]; digest: string }
+    return json(200, {
+      digest: body.digest,
+      items: body.items.map((item) => ({
+        operationId: item.operationId,
+        state: 'queued',
+        approval: world.approvalAnswer(item.operationId, item),
+      })),
+    })
+  }
   let m = /^\/api\/v1\/approvals\/([^/]+)\/(approve|reject)$/.exec(p)
   if (m !== null && method === 'POST') {
     const body = sent.body as { planHash: string }
