@@ -10,6 +10,7 @@
 **/*.keyring.json
 .exdb-dev-superuser
 .exdb-dev-s3-secret
+.exdb-walkthrough
 exponetdb-docs
 agent
 Dockerfile

@@ -14,3 +14,5 @@ coverage/
 .exdb-dev-targets/
 .exdb-dev-node/
 test-results/
+.exdb-walkthrough/
+.claude/worktrees/
