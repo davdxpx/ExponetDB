@@ -29,11 +29,7 @@ import {
   pruneIdempotencyKeys,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
-import {
-  announceAbandoned,
-  attemptDueDeliveries,
-  runBreakGlassLifecycle,
-} from '@exponetdb/registry'
+import { attemptDueDeliveries, runBreakGlassLifecycle, webhookFetch } from '@exponetdb/registry'
 import { type Keyring, rewrapBatch } from '@exponetdb/secrets'
 import type { AuditExportConfig } from '../config/env.ts'
 import { type OperationalCounts, operationalGauges, readOperationalCounts } from './ops-metrics.ts'
@@ -328,10 +324,10 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
     intervalSeconds: 15,
     run: async (ctx) => {
       const run = await attemptDueDeliveries(ctx.store, ctx.keyring, {
-        fetch: (url, init) => fetch(url, init),
+        // Resolved, checked and pinned to a public address (REV-BG F-5).
+        fetch: webhookFetch,
         clock: ctx.runtime.clock,
       })
-      await announceAbandoned(ctx.store, ctx.runtime.clock, run.abandoned)
       if (run.failed > 0 || run.abandoned.length > 0) {
         ctx.runtime.logger.warn('notify.deliveries_failed', {
           failed: run.failed,

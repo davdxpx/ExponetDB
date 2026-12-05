@@ -159,6 +159,7 @@ import {
   SlugSchema,
   SqlClassificationRequestSchema,
   StepUpIdSchema,
+  StepUpRequestSchema,
   TargetRefSchema,
   TargetRegisterRequestSchema,
   TargetStateChangeRequestSchema,
@@ -742,12 +743,13 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     )
   },
   requestStepUp: async (app, call) => {
-    const body = call.body as { action: string; planId?: string; tokenId?: string }
+    const body = StepUpRequestSchema.parse(call.body)
     return value(
       await app.requestStepUp(caller(call), {
         action: body.action,
         planId: body.planId,
         tokenId: body.tokenId,
+        activation: body.activation,
       }),
     )
   },

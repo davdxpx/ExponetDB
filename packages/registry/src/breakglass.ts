@@ -38,6 +38,15 @@ export interface BreakGlassGrant {
   readonly reviewedAt: string | null
 }
 
+/**
+ * The grant's holder is still an active owner (REV-BG F-1): checked at every use, so a grant that
+ * outlived its holder's disablement or owner removal in a race can still never be used.
+ */
+const HOLDER_ACTIVE = (alias: string) => `EXISTS (SELECT FROM auth.identities hi
+      WHERE hi.identity_id = ${alias}.identity_id AND hi.state = 'active')
+  AND EXISTS (SELECT FROM auth.role_bindings hb
+      WHERE hb.identity_id = ${alias}.identity_id AND hb.role_id = 'owner' AND hb.state = 'active')`
+
 const COLUMNS = `grant_id, identity_id, target_id, to_jsonb(rules) AS rules, reason,
   to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
   to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires_at,
@@ -530,15 +539,21 @@ export async function revokeBreakGlassGrant(
 /** The grants that have not ended by time or revocation, optionally of one target or one identity. */
 export async function openBreakGlassGrants(
   q: Queryable,
-  filter: { readonly targetId?: string | undefined; readonly identityId?: string | undefined },
+  filter: {
+    readonly targetId?: string | undefined
+    readonly identityId?: string | undefined
+    /** Only grants whose holder is still an active owner (the ones that can still be used). */
+    readonly usableByHolder?: boolean | undefined
+  },
 ): Promise<BreakGlassGrant[]> {
   const { rows } = await q.query(
     'registry.breakglass.open',
-    `SELECT ${COLUMNS} FROM breakglass.grants
+    `SELECT ${COLUMNS} FROM breakglass.grants g
       WHERE revoked_at IS NULL AND expires_at > clock_timestamp()
         AND ($1::text IS NULL OR target_id = $1) AND ($2::text IS NULL OR identity_id = $2)
+        AND (NOT $3::boolean OR (${HOLDER_ACTIVE('g')}))
       ORDER BY grant_id`,
-    [filter.targetId ?? null, filter.identityId ?? null],
+    [filter.targetId ?? null, filter.identityId ?? null, filter.usableByHolder === true],
   )
   return rows.map(grantOf)
 }
@@ -559,10 +574,11 @@ export async function countBreakGlassUse(
 ): Promise<number | undefined> {
   const { rows } = await tx.query(
     'registry.breakglass.use',
-    `UPDATE breakglass.grants SET uses = uses + 1
+    `UPDATE breakglass.grants g SET uses = uses + 1
       WHERE grant_id = $1 AND identity_id = $2 AND target_id = $3
         AND revoked_at IS NULL AND expires_at > clock_timestamp()
         AND (max_uses IS NULL OR uses < max_uses)
+        AND ${HOLDER_ACTIVE('g')}
      RETURNING uses`,
     [input.grantId, input.identityId, input.targetId],
   )
@@ -587,9 +603,11 @@ export async function breakGlassGrantEnded(
 ): Promise<{ readonly state: 'revoked' | 'expired' } | undefined> {
   const { rows } = await q.query(
     'registry.breakglass.ended',
-    `SELECT CASE WHEN revoked_at IS NOT NULL THEN 'revoked'
-                 WHEN expires_at <= clock_timestamp() THEN 'expired' END AS ended
-       FROM breakglass.grants WHERE grant_id = $1`,
+    // A holder who is no longer an active owner ends the grant as if revoked (REV-BG F-1).
+    `SELECT CASE WHEN g.revoked_at IS NOT NULL THEN 'revoked'
+                 WHEN g.expires_at <= clock_timestamp() THEN 'expired'
+                 WHEN NOT (${HOLDER_ACTIVE('g')}) THEN 'revoked' END AS ended
+       FROM breakglass.grants g WHERE g.grant_id = $1`,
     [grantId],
   )
   const row = rows[0]
@@ -808,10 +826,11 @@ export async function grantUsableNow(
 ): Promise<boolean> {
   const { rows } = await q.query(
     'registry.breakglass.usable_now',
-    `SELECT 1 FROM breakglass.grants
+    `SELECT 1 FROM breakglass.grants g
       WHERE grant_id = $1 AND identity_id = $2 AND target_id = $3
         AND revoked_at IS NULL AND expires_at > clock_timestamp()
-        AND (max_uses IS NULL OR uses < max_uses)`,
+        AND (max_uses IS NULL OR uses < max_uses)
+        AND ${HOLDER_ACTIVE('g')}`,
     [grantId, identityId, targetId],
   )
   return rows.length === 1

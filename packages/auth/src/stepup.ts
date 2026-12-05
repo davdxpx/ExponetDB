@@ -80,6 +80,7 @@ const ts = (expr: string, alias: string) =>
   `to_char((${expr}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ${alias}`
 
 const COLUMNS = `s.step_up_id, s.identity_id, s.client_id, s.grant_id, s.action, s.plan_id, s.plan_hash, s.token_id,
+  s.activation_summary,
   s.binding_digest, s.user_code_hash, s.state, s.attempts,
   ${ts('s.expires_at', 'expires_at')}, ${ts('s.receipt_expires_at', 'receipt_expires_at')}, ${ts('s.reauth_at', 'reauth_at')},
   (s.expires_at <= clock_timestamp()) AS expired,
@@ -113,6 +114,7 @@ function viewOf(row: Row, origin: string, userCode: string | null): StepUpView {
     clientName: row.textOrNull('client_name'),
     expiresAt: row.text('expires_at'),
     receiptExpiresAt: row.textOrNull('receipt_expires_at'),
+    activation: (row.json('activation_summary') ?? null) as StepUpView['activation'],
   }
 }
 
@@ -141,6 +143,8 @@ export async function createStepUp(
   binding: StepUpBinding,
   actor: { readonly label: string },
   origin: string,
+  /** For `breakglass.activate`: what the person confirms, shown on the confirmation page. */
+  activationSummary?: Record<string, unknown>,
 ): Promise<StepUpView> {
   const stepUpId = newId('stu', deps.clock.nowMs())
   const userCode = newUserCode()
@@ -149,8 +153,8 @@ export async function createStepUp(
     'auth.step_up.insert',
     // One clock reading for both times: the table checks the expiry against the creation.
     `INSERT INTO stepup.step_ups (step_up_id, identity_id, client_id, grant_id, action, plan_id, plan_hash, token_id,
-                                  binding_digest, user_code_hash, created_at, expires_at)
-     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now.t, now.t + make_interval(secs => $11::int)
+                                  binding_digest, user_code_hash, created_at, expires_at, activation_summary)
+     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now.t, now.t + make_interval(secs => $11::int), $12::jsonb
        FROM (SELECT clock_timestamp() AS t) now`,
     [
       stepUpId,
@@ -164,6 +168,7 @@ export async function createStepUp(
       digest,
       tokenHash('user_code', normalizeUserCode(userCode) ?? ''),
       STEP_UP_SECONDS,
+      activationSummary === undefined ? null : JSON.stringify(activationSummary),
     ],
   )
   await appendAuditEvent(

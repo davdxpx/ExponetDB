@@ -15111,7 +15111,7 @@
             "type": "string"
           },
           "webhookEndpoint": {
-            "description": "The https endpoint the signed POST goes to: a DNS host name (no IP literal, no localhost), no credentials, no fragment.",
+            "description": "The https endpoint the signed POST goes to: a public DNS host name on port 443 (no IP literal, no localhost or internal suffix such as .local/.internal, no metadata host, no wildcard DNS such as nip.io), no credentials, no fragment. The worker also refuses, at delivery, a name that resolves to a private, loopback, link-local, CGNAT or other special address.",
             "format": "uri",
             "maxLength": 512,
             "type": "string"
@@ -15138,7 +15138,7 @@
             "writeOnly": true
           },
           "webhookEndpoint": {
-            "description": "The https endpoint the signed POST goes to: a DNS host name (no IP literal, no localhost), no credentials, no fragment.",
+            "description": "The https endpoint the signed POST goes to: a public DNS host name on port 443 (no IP literal, no localhost or internal suffix such as .local/.internal, no metadata host, no wildcard DNS such as nip.io), no credentials, no fragment. The worker also refuses, at delivery, a name that resolves to a private, loopback, link-local, CGNAT or other special address.",
             "format": "uri",
             "maxLength": 512,
             "type": "string"
@@ -23613,6 +23613,95 @@
             "maxLength": 64,
             "type": "string"
           },
+          "activation": {
+            "anyOf": [
+              {
+                "properties": {
+                  "degraded": {
+                    "type": "boolean"
+                  },
+                  "durationMinutes": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "incidentRef": {
+                    "anyOf": [
+                      {
+                        "maxLength": 64,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "maxUses": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "reasonLength": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "rules": {
+                    "items": {
+                      "maxLength": 128,
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "targets": {
+                    "items": {
+                      "properties": {
+                        "path": {
+                          "description": "Target path <product>/<project>/<environment>.",
+                          "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                          "type": "string"
+                        },
+                        "targetId": {
+                          "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                          "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                          "type": "string"
+                        },
+                        "tier": {
+                          "description": "Authorization tier (C-24).",
+                          "enum": [
+                            "prod",
+                            "nonprod"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "targetId",
+                        "path",
+                        "tier"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "targets",
+                  "rules",
+                  "durationMinutes",
+                  "maxUses",
+                  "incidentRef",
+                  "degraded",
+                  "reasonLength"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a break-glass activation step-up confirms, for the confirmation page (never the reason)."
+          },
           "bindingDigest": {
             "pattern": "^sha256:[0-9a-f]{64}$",
             "type": "string"
@@ -23725,6 +23814,40 @@
           "action": {
             "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
             "type": "string"
+          },
+          "activation": {
+            "additionalProperties": false,
+            "description": "For `breakglass.activate` (required): the exact activation the person confirms. The receipt is bound to a digest of the targets, rules, duration, uses, incident reference, mode, based-on plan and the reason (by its digest); an activation with any other content is refused (REV-BG F-3).",
+            "properties": {
+              "request": {
+                "$ref": "#/components/schemas/BreakGlassActivateRequest"
+              },
+              "targets": {
+                "items": {
+                  "anyOf": [
+                    {
+                      "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                      "type": "string"
+                    },
+                    {
+                      "description": "Target path <product>/<project>/<environment>.",
+                      "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                      "type": "string"
+                    }
+                  ],
+                  "description": "A target as tgt_ id or as path <product>/<project>/<environment>."
+                },
+                "maxItems": 5,
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "targets",
+              "request"
+            ],
+            "type": "object"
           },
           "planId": {
             "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",

@@ -3426,6 +3426,19 @@ export type StatementSampling = {
 
 export type StepUp = {
   readonly action: string
+  readonly activation?: ({
+    readonly degraded: boolean
+    readonly durationMinutes: number
+    readonly incidentRef: string | null
+    readonly maxUses: number
+    readonly reasonLength: number
+    readonly rules: readonly string[]
+    readonly targets: ReadonlyArray<{
+      readonly path: string
+      readonly targetId: string
+      readonly tier: "prod" | "nonprod"
+    }>
+  }) | null
   readonly bindingDigest: string
   readonly clientName: string | null
   readonly expiresAt: string
@@ -3443,6 +3456,10 @@ export type StepUpConfirmRequest = {
 
 export type StepUpRequest = {
   readonly action: string
+  readonly activation?: {
+    readonly request: BreakGlassActivateRequest
+    readonly targets: readonly string[]
+  }
   readonly planId?: string
   readonly tokenId?: string
 }

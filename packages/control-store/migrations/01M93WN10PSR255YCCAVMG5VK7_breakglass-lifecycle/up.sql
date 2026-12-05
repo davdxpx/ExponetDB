@@ -142,11 +142,13 @@ CREATE FUNCTION breakglass.revoke_for_identity(p_identity text, p_cause text) RE
 DECLARE
   n integer;
 BEGIN
+  -- A manual revocation committed meanwhile wins; the access change never fails over it (REV-BG F-8).
   INSERT INTO breakglass.revocations (grant_id, revoked_by, kind, cause)
   SELECT g.grant_id, NULL, 'system', p_cause
     FROM breakglass.grants g
    WHERE g.identity_id = p_identity AND g.revoked_at IS NULL AND g.expires_at > clock_timestamp()
-   ORDER BY g.grant_id;
+   ORDER BY g.grant_id
+  ON CONFLICT (grant_id) DO NOTHING;
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n;
 END
@@ -210,3 +212,36 @@ GRANT INSERT ON breakglass.revocations, breakglass.events TO exdb_worker;
 ALTER TABLE stepup.step_ups DROP CONSTRAINT step_ups_action_check;
 ALTER TABLE stepup.step_ups ADD CONSTRAINT step_ups_action_check
   CHECK (action IN ('plan.apply', 'node.enrollment_token.reveal', 'breakglass.activate'));
+
+-- The CLI step-up of an activation shows the person what they confirm (REV-BG F-3): targets,
+-- rules, duration, uses, incident reference and the mode, never the reason; the binding carries a
+-- digest of the whole activation request in plan_hash.
+ALTER TABLE stepup.step_ups ADD COLUMN activation_summary jsonb
+  CHECK (activation_summary IS NULL OR (jsonb_typeof(activation_summary) = 'object'
+                                        AND octet_length(activation_summary::text) <= 4096));
+ALTER TABLE stepup.step_ups ADD CONSTRAINT step_ups_activation_summary
+  CHECK ((action = 'breakglass.activate') = (activation_summary IS NOT NULL AND plan_hash IS NOT NULL));
+
+-- An activation locks its person's owner bindings, then the identity, for share, in the order the
+-- erase path takes them, and learns whether the person is still an active owner (REV-BG F-1): an
+-- access change that ends either waits for the activation and then sees (and revokes) its grants,
+-- or commits first and the activation refuses. serve may lock no access row itself; this function
+-- locks exactly these rows and answers one boolean.
+CREATE FUNCTION breakglass.lock_active_owner(p_identity text) RETURNS boolean
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  owner_active boolean := false;
+  identity_state text;
+  b record;
+BEGIN
+  FOR b IN SELECT rb.state FROM auth.role_bindings rb
+            WHERE rb.identity_id = p_identity AND rb.role_id = 'owner'
+            ORDER BY rb.binding_id FOR SHARE LOOP
+    owner_active := owner_active OR b.state = 'active';
+  END LOOP;
+  SELECT i.state INTO identity_state FROM auth.identities i WHERE i.identity_id = p_identity FOR SHARE;
+  RETURN owner_active AND identity_state = 'active';
+END
+$fn$;
+REVOKE ALL ON FUNCTION breakglass.lock_active_owner(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION breakglass.lock_active_owner(text) TO exdb_serve;
