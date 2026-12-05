@@ -32,6 +32,8 @@ export function withoutCode(view: StepUp): StepUpView {
     receiptExpiresAt: view.receiptExpiresAt,
     state: view.state,
     verificationUri: view.verificationUri,
+    // What a break-glass activation step-up confirms (never the reason).
+    ...(view.activation === undefined ? {} : { activation: view.activation }),
   }
 }
 

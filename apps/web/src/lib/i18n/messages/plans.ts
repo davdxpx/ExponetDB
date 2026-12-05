@@ -316,6 +316,12 @@ export const plansMessages = {
   'stepUp.action': 'Action',
   'stepUp.action.planApply': 'Apply a plan',
   'stepUp.action.enrollmentReveal': 'Reveal a node enrollment token once',
+  'stepUp.action.breakGlass': 'Activate break-glass',
+  'stepUp.breakGlass': 'Break-glass to confirm',
+  'stepUp.breakGlass.limits':
+    'For {minutes} minutes, at most {uses, plural, one {# use} other {# uses}}.',
+  'stepUp.breakGlass.degraded':
+    'Degraded notification mode: only the in-product notification tells the owners.',
   'stepUp.planHash': 'Plan hash',
   'stepUp.expires': 'Expires',
   'stepUp.expires.unknown': 'Time not known',

@@ -113,6 +113,37 @@ describe('the step-up page', () => {
     expect(screen.queryByText('Plan hash')).toBeNull()
   })
 
+  it('shows the break-glass activation a step-up confirms (targets, rules, limits, mode), never a reason', async () => {
+    const w = world({
+      action: 'breakglass.activate',
+      planHash: null,
+      activation: {
+        targets: [
+          { targetId: 'tgt_01M4S9000000000000000000AC', path: 'shop/app/production', tier: 'prod' },
+        ],
+        rules: ['migration.staging-evidence'],
+        durationMinutes: 30,
+        maxUses: 1,
+        incidentRef: 'INC-4711',
+        degraded: true,
+        reasonLength: 58,
+      },
+    } as Partial<StepUp>)
+    await open(w)
+    const shown = await waitFor(() => {
+      const element = document.getElementById('step-up-break-glass')
+      if (element === null) throw new Error('no activation yet')
+      return element
+    })
+    expect(document.getElementById('step-up-action')?.textContent).toBe('Activate break-glass')
+    expect(shown.textContent).toContain('shop/app/production (prod)')
+    expect(shown.textContent).toContain('migration.staging-evidence')
+    expect(shown.textContent).toContain('For 30 minutes, at most 1 use.')
+    expect(shown.textContent).toContain('Degraded notification mode')
+    expect(shown.textContent).toContain('INC-4711')
+    expect(await axeViolations(document.body)).toEqual([])
+  })
+
   it('sends the typed code, empties the field before the request and says it is done', async () => {
     const user = userEvent.setup()
     const w = world()
