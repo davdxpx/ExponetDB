@@ -1,0 +1,57 @@
+# Labels from .github/labels.yml (pull-requests.md §4). Runs when the file
+# changes on main, every Monday (a label edited or deleted by hand comes back)
+# and by hand, with an optional dry run and pruning of unlisted labels.
+name: label-sync
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/labels.yml]
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only print what would change
+        type: boolean
+        default: false
+      prune:
+        description: Delete labels that labels.yml does not list
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: label-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Label sync
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      # The script imports only Node built-ins and tooling/release/github.ts: no install needed.
+      - name: Sync
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          PRUNE: ${{ inputs.prune }}
+        run: |
+          args=(sync)
+          if [ "${DRY_RUN:-false}" = true ]; then args+=(--dry-run); fi
+          if [ "${PRUNE:-false}" = true ]; then args+=(--prune); fi
+          bun tooling/pr/labels.ts "${args[@]}"
