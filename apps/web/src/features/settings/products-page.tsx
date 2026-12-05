@@ -22,6 +22,7 @@ import { ListView } from '../access/list-view.tsx'
 import { loadedPages } from '../access/paged-list.ts'
 import { LoadMore } from '../target-ops/paged.tsx'
 import { type Product, productPagesQuery, SETTINGS_PAGE_LIMIT } from './keys.ts'
+import { DISPLAY_NAME, SLUG } from './registry-names.ts'
 import { SettingsFrame } from './settings-frame.tsx'
 
 /**
@@ -31,8 +32,6 @@ import { SettingsFrame } from './settings-frame.tsx'
  * (`POST /products`, needs `registry.manage`), its review page opens and
  * nothing exists until it is applied. Display names are untrusted text.
  */
-export const SLUG = /^[a-z][a-z0-9-]{0,38}$/
-export const DISPLAY_NAME = /^[^\p{Cc}]{1,120}$/u
 
 export function ProductsPage(): ReactNode {
   const { client } = useApi()

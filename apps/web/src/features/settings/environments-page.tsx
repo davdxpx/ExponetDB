@@ -31,7 +31,7 @@ import {
   productsQuery,
   SETTINGS_PAGE_LIMIT,
 } from './keys.ts'
-import { DISPLAY_NAME, SLUG } from './products-page.tsx'
+import { DISPLAY_NAME, SLUG } from './registry-names.ts'
 import { SettingsFrame } from './settings-frame.tsx'
 
 /**

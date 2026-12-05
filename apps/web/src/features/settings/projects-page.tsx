@@ -36,7 +36,6 @@ import {
   projectQuery,
   SETTINGS_PAGE_LIMIT,
 } from './keys.ts'
-import { DISPLAY_NAME, SLUG } from './products-page.tsx'
 import {
   type DiffRow,
   draftOf,
@@ -47,6 +46,8 @@ import {
   schemasProblem,
   skippedEvidence,
 } from './project-model.ts'
+import type { ProjectsSearch } from './projects-search.ts'
+import { DISPLAY_NAME, SLUG } from './registry-names.ts'
 import { SettingsFrame } from './settings-frame.tsx'
 
 /**
@@ -61,19 +62,6 @@ import { SettingsFrame } from './settings-frame.tsx'
  * shows, before the plan exists, what it would change against what the
  * registry holds now. Names are untrusted text.
  */
-export interface ProjectsSearch {
-  /** The project whose edit sheet is open (`prj_…`). */
-  readonly edit?: string
-}
-
-const PROJECT_ID = /^prj_[0-7][0-9A-HJKMNP-TV-Z]{25}$/
-
-/** The validated search of the page (the router's `validateSearch`): an unknown shape is dropped. */
-export function projectsSearch(raw: Readonly<Record<string, unknown>>): ProjectsSearch {
-  const edit = raw['edit']
-  return typeof edit === 'string' && PROJECT_ID.test(edit) ? { edit } : {}
-}
-
 export function ProjectsPage({
   search = {},
   onSearch = () => undefined,

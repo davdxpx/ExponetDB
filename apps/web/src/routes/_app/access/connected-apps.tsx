@@ -1,8 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
-import {
-  ConnectedAppsPage,
-  connectedAppsSearch,
-} from '../../../features/access/connected-apps-page.tsx'
+import { ConnectedAppsPage } from '../../../features/access/connected-apps-page.tsx'
+import { connectedAppsSearch } from '../../../features/access/connected-apps-search.ts'
 
 /** `/access/connected-apps[?state=…]`: connected applications of every person (`GET /grants`). */
 export const Route = createFileRoute('/_app/access/connected-apps')({
