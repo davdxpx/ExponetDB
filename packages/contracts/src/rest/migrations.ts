@@ -1073,10 +1073,7 @@ export const StepUpRequestSchema = z
       .regex(/^ent_[0-7][0-9A-HJKMNP-TV-Z]{25}$/)
       .optional(),
     activation: z
-      .strictObject({
-        targets: z.array(TargetRefSchema).min(1).max(5),
-        request: z.lazy(() => BreakGlassActivateRequestSchema),
-      })
+      .lazy(() => BreakGlassActivationBindingSchema)
       .optional()
       .meta({
         description:
@@ -1084,6 +1081,17 @@ export const StepUpRequestSchema = z
       }),
   })
   .meta({ id: 'StepUpRequest' })
+
+/**
+ * The exact break-glass activation a proof confirms (REV-BG F-3 and its Web follow-up): the CLI's
+ * step-up and the Web App's re-authentication both bind it by its digest.
+ */
+export const BreakGlassActivationBindingSchema = z
+  .strictObject({
+    targets: z.array(TargetRefSchema).min(1).max(5),
+    request: z.lazy(() => BreakGlassActivateRequestSchema),
+  })
+  .meta({ id: 'BreakGlassActivationBinding' })
 
 export const StepUpSchema = z
   .object({
@@ -1110,6 +1118,9 @@ export const StepUpSchema = z
         durationMinutes: z.int(),
         maxUses: z.int(),
         incidentRef: z.string().max(64).nullable(),
+        basedOnPlanId: PlanIdSchema.nullable().optional().meta({
+          description: 'The plan the activation was asked from, shown so the person sees it.',
+        }),
         degraded: z.boolean(),
         reasonLength: z.int(),
       })

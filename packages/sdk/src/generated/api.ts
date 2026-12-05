@@ -641,6 +641,11 @@ export type BreakGlassActivation = {
   readonly riskTier: BreakGlassRiskTier
 }
 
+export type BreakGlassActivationBinding = {
+  readonly request: BreakGlassActivateRequest
+  readonly targets: readonly string[]
+}
+
 export type BreakGlassActivationRequest = {
   readonly acknowledgeDegradedNotification?: boolean
   readonly basedOnPlanId?: string
@@ -660,6 +665,24 @@ export type BreakGlassAvailability = {
     readonly maxMinutes: number
     readonly maxUses: number
   }) | null
+  readonly capsByRiskTier?: {
+    readonly critical: ({
+      readonly maxMinutes: number
+      readonly maxUses: number
+    }) | null
+    readonly degraded: ({
+      readonly maxMinutes: number
+      readonly maxUses: number
+    }) | null
+    readonly elevated: ({
+      readonly maxMinutes: number
+      readonly maxUses: number
+    }) | null
+    readonly high: ({
+      readonly maxMinutes: number
+      readonly maxUses: number
+    }) | null
+  }
   readonly modes: {
     readonly degraded: {
       readonly possible: boolean
@@ -3427,6 +3450,7 @@ export type StatementSampling = {
 export type StepUp = {
   readonly action: string
   readonly activation?: ({
+    readonly basedOnPlanId?: string | null
     readonly degraded: boolean
     readonly durationMinutes: number
     readonly incidentRef: string | null
@@ -3456,10 +3480,7 @@ export type StepUpConfirmRequest = {
 
 export type StepUpRequest = {
   readonly action: string
-  readonly activation?: {
-    readonly request: BreakGlassActivateRequest
-    readonly targets: readonly string[]
-  }
+  readonly activation?: BreakGlassActivationBinding
   readonly planId?: string
   readonly tokenId?: string
 }

@@ -222,26 +222,99 @@ ALTER TABLE stepup.step_ups ADD COLUMN activation_summary jsonb
 ALTER TABLE stepup.step_ups ADD CONSTRAINT step_ups_activation_summary
   CHECK ((action = 'breakglass.activate') = (activation_summary IS NOT NULL AND plan_hash IS NOT NULL));
 
--- An activation locks its person's owner bindings, then the identity, for share, in the order the
--- erase path takes them, and learns whether the person is still an active owner (REV-BG F-1): an
--- access change that ends either waits for the activation and then sees (and revokes) its grants,
--- or commits first and the activation refuses. serve may lock no access row itself; this function
--- locks exactly these rows and answers one boolean.
-CREATE FUNCTION breakglass.lock_active_owner(p_identity text) RETURNS boolean
+-- An activation locks its person's owner bindings, then the identity, then the credential the
+-- request came with (the Web App session or the CLI's OAuth grant), for share, in the order the
+-- erase and sign-out paths take them, and learns whether the person is still an active owner and
+-- that credential still live (REV-BG F-1, N-2): an access change, a sign-out everywhere, a
+-- recovery or a grant revocation either waits for the activation and then sees (and revokes) its
+-- grants, or commits first and the activation refuses. A session is live while it is not revoked,
+-- not expired and of the identity's current session epoch; a grant while it is active and not
+-- expired. Exactly one of the two credentials is named. serve may lock no access row itself; this
+-- function locks exactly these rows and answers one boolean.
+CREATE FUNCTION breakglass.lock_active_owner(p_identity text, p_session text, p_grant text)
+  RETURNS boolean
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $fn$
 DECLARE
   owner_active boolean := false;
   identity_state text;
+  identity_epoch integer;
+  credential_live boolean := false;
   b record;
 BEGIN
+  IF (p_session IS NULL) = (p_grant IS NULL) THEN
+    RETURN false;
+  END IF;
   FOR b IN SELECT rb.state FROM auth.role_bindings rb
             WHERE rb.identity_id = p_identity AND rb.role_id = 'owner'
             ORDER BY rb.binding_id FOR SHARE LOOP
     owner_active := owner_active OR b.state = 'active';
   END LOOP;
-  SELECT i.state INTO identity_state FROM auth.identities i WHERE i.identity_id = p_identity FOR SHARE;
-  RETURN owner_active AND identity_state = 'active';
+  SELECT i.state, i.session_epoch INTO identity_state, identity_epoch
+    FROM auth.identities i WHERE i.identity_id = p_identity FOR SHARE;
+  IF p_session IS NOT NULL THEN
+    SELECT s.revoked_at IS NULL AND s.absolute_expires_at > clock_timestamp()
+           AND s.session_epoch = identity_epoch
+      INTO credential_live
+      FROM auth.web_sessions s
+     WHERE s.session_id = p_session AND s.identity_id = p_identity FOR SHARE;
+  ELSE
+    SELECT g.state = 'active' AND g.revoked_at IS NULL AND g.expires_at > clock_timestamp()
+      INTO credential_live
+      FROM oauth.grants g
+     WHERE g.grant_id = p_grant AND g.identity_id = p_identity AND g.kind = 'delegated'
+       FOR SHARE;
+  END IF;
+  RETURN owner_active AND identity_state = 'active' AND coalesce(credential_live, false);
 END
 $fn$;
-REVOKE ALL ON FUNCTION breakglass.lock_active_owner(text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION breakglass.lock_active_owner(text) TO exdb_serve;
+REVOKE ALL ON FUNCTION breakglass.lock_active_owner(text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION breakglass.lock_active_owner(text, text, text) TO exdb_serve;
+
+-- A Web App activation's proof (REV-BG follow-up of F-3): the re-authentication that confirms an
+-- activation names its content, and the proof is bound to the activation digest (the same
+-- digest the CLI's step-up binds). The activation consumes exactly one unused proof of its own
+-- session with that digest, made at most 300 seconds earlier on the database clock; a proof for
+-- other content, an older or a used one is refused. A proof is written once and used once.
+CREATE TABLE breakglass.activation_proofs (
+  reauth_event_id text        PRIMARY KEY REFERENCES auth.reauth_events (reauth_event_id) ON DELETE RESTRICT,
+  session_id      text        NOT NULL REFERENCES auth.web_sessions (session_id) ON DELETE RESTRICT,
+  identity_id     text        NOT NULL REFERENCES auth.identities (identity_id) ON DELETE RESTRICT,
+  digest          text        NOT NULL CHECK (digest ~ '^sha256:[0-9a-f]{64}$'),
+  created_at      timestamptz NOT NULL DEFAULT clock_timestamp(),
+  used_at         timestamptz,
+  activation_id   text        REFERENCES breakglass.activations (activation_id) ON DELETE RESTRICT,
+  CHECK ((used_at IS NULL) = (activation_id IS NULL))
+);
+CREATE INDEX activation_proofs_open ON breakglass.activation_proofs (session_id, digest)
+  WHERE used_at IS NULL;
+
+CREATE FUNCTION breakglass.activation_proof_guard() RETURNS trigger
+  LANGUAGE plpgsql SET search_path = '' AS $fn$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.used_at IS NOT NULL THEN
+      RAISE EXCEPTION 'an activation proof is written unused' USING ERRCODE = '23514';
+    END IF;
+    IF NOT EXISTS (SELECT FROM auth.reauth_events r
+                    WHERE r.reauth_event_id = NEW.reauth_event_id
+                      AND r.session_id = NEW.session_id AND r.identity_id = NEW.identity_id) THEN
+      RAISE EXCEPTION 'an activation proof names its own re-authentication' USING ERRCODE = '23514';
+    END IF;
+    NEW.created_at := clock_timestamp();
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'UPDATE' AND OLD.used_at IS NULL AND NEW.used_at IS NOT NULL
+     AND (to_jsonb(NEW) - ARRAY['used_at', 'activation_id'])
+         = (to_jsonb(OLD) - ARRAY['used_at', 'activation_id']) THEN
+    NEW.used_at := clock_timestamp();
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'an activation proof is used once and never changes otherwise'
+    USING ERRCODE = '55000';
+END
+$fn$;
+REVOKE ALL ON FUNCTION breakglass.activation_proof_guard() FROM PUBLIC;
+CREATE TRIGGER activation_proofs_guard BEFORE INSERT OR UPDATE OR DELETE ON breakglass.activation_proofs
+  FOR EACH ROW EXECUTE FUNCTION breakglass.activation_proof_guard();
+GRANT SELECT, INSERT ON breakglass.activation_proofs TO exdb_serve;
+GRANT UPDATE (used_at, activation_id) ON breakglass.activation_proofs TO exdb_serve;
