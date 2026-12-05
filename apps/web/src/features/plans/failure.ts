@@ -152,11 +152,15 @@ export function refusalFacts(details: unknown): readonly FailureFact[] {
   return isRecord(details) ? factsOf(details, 0) : []
 }
 
+/** A field name the page may spell out as a label: a plain identifier, nothing else (REV-WEB1 P3). */
+const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/
+
 function factsOf(record: Readonly<Record<string, unknown>>, depth: number): FailureFact[] {
   if (depth > MAX_DEPTH) return []
   const facts: FailureFact[] = []
   for (const [field, raw] of Object.entries(record)) {
-    if (raw === undefined) continue
+    // A key is server text too: one that is not a plain identifier is not drawn as a label.
+    if (raw === undefined || !FIELD_NAME.test(field)) continue
     const value = factValueOf(field, raw, depth)
     if (value !== undefined) facts.push({ label: labelOf(field), value })
   }

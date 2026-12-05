@@ -307,7 +307,9 @@ function ProjectMap({ roles }: { readonly roles: ProjectExecutionRoles }): React
             <TableBody>
               {aliases.map((alias) => (
                 <TableRow key={alias}>
-                  <TableCell className="font-mono text-sm">{alias}</TableCell>
+                  <TableCell className="text-sm">
+                    <UntrustedName name={alias} mono label={t('executionRoles.column.alias')} />
+                  </TableCell>
                   <TableCell className="text-sm">
                     <RoleName role={roles.defaults[alias]} />
                   </TableCell>
@@ -397,7 +399,9 @@ function EnvironmentRoles({
             <TableBody>
               {rows.map((row) => (
                 <TableRow key={row.alias} data-alias={row.alias}>
-                  <TableCell className="font-mono text-sm">{row.alias}</TableCell>
+                  <TableCell className="text-sm">
+                    <UntrustedName name={row.alias} mono label={t('executionRoles.column.alias')} />
+                  </TableCell>
                   <TableCell className="text-sm">
                     <RoleName role={row.effective} />
                   </TableCell>
@@ -508,8 +512,8 @@ function ChangeBindings({
       >
         {aliases.map((alias) => (
           <div key={alias} className="flex flex-col gap-1">
-            <Label htmlFor={`${id}-${alias}`} className="font-mono">
-              {alias}
+            <Label htmlFor={`${id}-${alias}`}>
+              <UntrustedName name={alias} mono expandable={false} />
             </Label>
             <Input
               id={`${id}-${alias}`}

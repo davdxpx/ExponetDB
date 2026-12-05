@@ -6,7 +6,7 @@ import {
   TierChip,
   UntrustedName,
 } from '@exponetdb/ui-patterns'
-import { type FormEvent, type ReactNode, useId, useState } from 'react'
+import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { useMe } from '../../lib/session/guard.tsx'
@@ -139,14 +139,16 @@ function ReasonedPlan({
   const [reason, setReason] = useState('')
   const [problem, setProblem] = useState<ReasonProblem | undefined>(undefined)
   const [pending, setPending] = useState(false)
+  const inFlight = useRef(false)
   const [failure, setFailure] = useState<ActionFailure | undefined>(undefined)
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (pending) return
+    if (inFlight.current) return
     const found = reasonCodeProblem(reason, true)
     setProblem(found)
     if (found !== undefined) return
+    inFlight.current = true
     setPending(true)
     setFailure(undefined)
     try {
@@ -159,6 +161,7 @@ function ReasonedPlan({
     } catch (error) {
       setFailure(failureOf(error))
     } finally {
+      inFlight.current = false
       setPending(false)
     }
   }

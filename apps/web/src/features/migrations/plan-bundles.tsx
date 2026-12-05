@@ -1,6 +1,6 @@
 import { Button } from '@exponetdb/ui'
 import { type ActionFailure, FailureReport, TierChip } from '@exponetdb/ui-patterns'
-import { type ReactNode, useId, useState } from 'react'
+import { type ReactNode, useId, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { usePlanAction } from '../../lib/api/plan-action.ts'
 import { t } from '../../lib/i18n/i18n.ts'
@@ -98,6 +98,8 @@ export function PlanBundlesAction({
   const createPlan = usePlanAction()
   const hintId = useId()
   const [pending, setPending] = useState(false)
+  // A ref, not the state: two presses in one frame see the same stale state (REV-WEB1 P3).
+  const inFlight = useRef(false)
   const [failure, setFailure] = useState<ActionFailure | undefined>(undefined)
   const production = tier !== 'nonprod'
   const valid = bundles.filter((bundle) => isMigrationId(bundle.migrationId))
@@ -107,7 +109,8 @@ export function PlanBundlesAction({
   const label = t('promote.plan.button', { environment })
 
   const plan = async (): Promise<void> => {
-    if (pending || unavailable) return
+    if (inFlight.current || unavailable) return
+    inFlight.current = true
     setPending(true)
     setFailure(undefined)
     try {
@@ -120,6 +123,7 @@ export function PlanBundlesAction({
     } catch (error) {
       setFailure(failureOf(error))
     } finally {
+      inFlight.current = false
       setPending(false)
     }
   }

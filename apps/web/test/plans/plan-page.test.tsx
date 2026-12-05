@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import {
   BIDI,
+  CLUSTER,
   HASH,
   hostileItem,
   hostilePlan,
@@ -687,6 +688,74 @@ describe('the plan review page', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Apply plan' }))
     await waitFor(() => expect(world.posts(`/plans/${PLAN}/apply`)).toHaveLength(1))
     expect(await screen.findByText(`Operation ${OP} is queued.`)).toHaveClass('status')
+  })
+
+  // REV-WEB1 P2-2: P5 removed the typed dialog before creating a node or role plan; the typed
+  // subject (and, for critical, the effect) is asked at Apply. These prove it on the plan page.
+  it('applies a high node plan only after its node id is typed exactly', async () => {
+    const user = userEvent.setup()
+    const world = new World()
+    const NODE = 'nod_01M4S9000000000000000000AN'
+    world.plans.set(
+      PLAN,
+      nodeEnrollPlan({
+        kind: 'node.revoke',
+        class: 'high',
+        subject: { targetId: null, targetPath: null, clusterId: null, nodeId: NODE, tier: 'prod' },
+        change: { content: { nodeId: NODE }, analysis: {} },
+      }),
+    )
+    mountApp(`/changes/plans/${PLAN}`, world)
+    const header = await pageHeader()
+    await user.click(await within(header).findByRole('button', { name: 'Apply' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Apply this plan?' })
+    const action = within(dialog).getByRole('button', { name: 'Apply plan' })
+    const field = within(dialog).getByLabelText(/To confirm, type/)
+    for (const wrong of [NODE.slice(0, -1), NODE.toUpperCase(), `${NODE} `]) {
+      await user.clear(field)
+      await user.type(field, wrong)
+      await user.click(action)
+      expect(action).toHaveAttribute('aria-disabled', 'true')
+    }
+    expect(world.posts(`/plans/${PLAN}/apply`)).toHaveLength(0)
+    await user.clear(field)
+    await user.type(field, NODE)
+    await user.click(action)
+    await waitFor(() => expect(world.posts(`/plans/${PLAN}/apply`)).toHaveLength(1))
+  })
+
+  it('applies a critical role plan only after the cluster id and the effect are typed', async () => {
+    const user = userEvent.setup()
+    const world = new World()
+    world.plans.set(
+      PLAN,
+      nodeEnrollPlan({
+        kind: 'postgres.roles.apply',
+        class: 'critical',
+        subject: {
+          targetId: null,
+          targetPath: null,
+          clusterId: CLUSTER,
+          nodeId: 'nod_01M4S9000000000000000000AN',
+          tier: 'nonprod',
+        },
+        change: { content: { clusterId: CLUSTER }, analysis: {} },
+      }),
+    )
+    mountApp(`/changes/plans/${PLAN}`, world)
+    const header = await pageHeader()
+    await user.click(await within(header).findByRole('button', { name: 'Apply' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Apply this plan?' })
+    const action = within(dialog).getByRole('button', { name: 'Apply plan' })
+    const fields = within(dialog).getAllByRole('textbox')
+    expect(fields).toHaveLength(2)
+    await user.type(fields[0] as HTMLElement, CLUSTER)
+    await user.click(action)
+    expect(action).toHaveAttribute('aria-disabled', 'true')
+    expect(world.posts(`/plans/${PLAN}/apply`)).toHaveLength(0)
+    await user.type(fields[1] as HTMLElement, `postgres.roles.apply ${CLUSTER}`)
+    await user.click(action)
+    await waitFor(() => expect(world.posts(`/plans/${PLAN}/apply`)).toHaveLength(1))
   })
 
   it('rejects from the header through a confirmation with the shown hash', async () => {
