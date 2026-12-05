@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
@@ -251,6 +251,35 @@ describe('the execution roles page', () => {
     mountApp(PAGE, w)
     expect(await screen.findByText(/Down\./)).toBeVisible()
     expect(screen.queryByText('Project map')).toBeNull()
+  })
+
+  it('shows an earlier read as stale after a refresh failed (old), keeping the roles', async () => {
+    const w = world()
+    const { queryClient } = mountApp(PAGE, w)
+    await screen.findByRole('heading', { level: 2, name: 'Project map' })
+    w.failures.set('execution-roles', { status: 500, code: 'INTERNAL', message: 'Down.' })
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ['projects', PROJECT, 'execution-roles'] })
+    })
+    await waitFor(() => expect(document.querySelector('[data-state="stale"]')).not.toBeNull())
+    expect(screen.getByRole('heading', { level: 2, name: 'Project map' })).toBeVisible()
+  })
+
+  it('says no alias, no environment and no exception only after a successful read (empty)', async () => {
+    mountApp(PAGE, world({ projectId: PROJECT, defaults: {}, environments: [], exceptions: [] }))
+    expect(await screen.findByText('The project defines no execution role alias.')).toBeVisible()
+    expect(screen.getAllByText('The project has no environment yet.').length).toBeGreaterThan(0)
+    expect(screen.getByText('No exception is in force.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Declare an exception' })).toBeDisabled()
+  })
+
+  it('says the project is beyond the projects read when that read was cut (partial)', async () => {
+    const w = world()
+    w.projects = []
+    w.projectsMore = true
+    mountApp(PAGE, w)
+    expect(await screen.findByText(/is not in the projects this page reads/)).toBeVisible()
+    expect(w.gets('/execution-roles')).toHaveLength(0)
   })
 
   it('is linked from the project home', async () => {

@@ -97,11 +97,12 @@ describe('recovery from the migration history', () => {
     ).toEqual({})
   })
 
-  it('shows why a rollback is refused, with the dependents the server names', async () => {
+  it('shows why a rollback is refused, with the reason and migration the server names', async () => {
     const user = userEvent.setup()
     const w = world()
     w.fail('POST', /rollback-plans$/, 409, 'MIGRATION_ROLLBACK_BLOCKED', {
-      dependents: [ulid(2)],
+      migrationId: ulid(1),
+      reason: 'dependents_applied',
     })
     mountOps(page(), w)
     const r = await row(1)
@@ -109,8 +110,8 @@ describe('recovery from the migration history', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Plan rollback' }))
     const alert = await within(r).findByRole('alert')
     expect(alert).toHaveTextContent('MIGRATION_ROLLBACK_BLOCKED')
-    expect(alert).toHaveTextContent('Dependents')
-    expect(alert).toHaveTextContent(ulid(2))
+    expect(alert).toHaveTextContent('Dependents applied')
+    expect(alert).toHaveTextContent(ulid(1))
   })
 
   it('starts a verification after asking and opens its operation', async () => {
