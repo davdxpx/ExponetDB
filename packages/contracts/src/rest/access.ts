@@ -200,6 +200,55 @@ export const RoleBindingViewSchema = z
   })
   .meta({ id: 'RoleBinding' })
 
+/**
+ * One row of the access review (maturation F-2, authorization.md §3.3): a live
+ * role binding that reaches production, who holds it, who granted it, since
+ * and until when, and which production targets it covers now. Per-binding use
+ * is not recorded: `lastUsedAt` is null and `lastUseRecorded` false, truthfully.
+ */
+export const AccessReviewItemSchema = z
+  .object({
+    binding: RoleBindingViewSchema,
+    identity: z.object({
+      id: IdentityIdSchema,
+      kind: z.enum(['human', 'service']),
+      label: z.string().regex(/^(?:human|service) #[1-9][0-9]{0,9}$/),
+      displayName: untrustedText(128, 'Display name; null when unset or erased.').nullable(),
+      state: z.enum(['invited', 'active']),
+    }),
+    scopeName: z
+      .string()
+      .max(160)
+      .nullable()
+      .meta({ description: 'The registry name of the scope (a path or slugs); null for global.' }),
+    grantedBy: z.object({
+      identityId: IdentityIdSchema.nullable(),
+      label: z
+        .string()
+        .regex(/^(?:human|service) #[1-9][0-9]{0,9}$/)
+        .nullable(),
+    }),
+    productionTargets: z.object({
+      count: z.int().min(0),
+      paths: z.array(z.string().max(160)).max(50),
+    }),
+    lastUsedAt: z.null(),
+    lastUseRecorded: z.literal(false),
+    flags: z.array(z.enum(['no_end', 'global_scope', 'owner_role', 'service_account'])).meta({
+      description:
+        'Why a reviewer should look: no end, the global scope, the owner role, a machine identity.',
+    }),
+  })
+  .meta({ id: 'AccessReviewItem' })
+
+export const AccessReviewSchema = z
+  .object({
+    items: z.array(AccessReviewItemSchema),
+    observedAt: TimestampSchema,
+    nextCursor: z.null(),
+  })
+  .meta({ id: 'AccessReview' })
+
 export const SessionViewSchema = z
   .object({
     id: SessionIdSchema,
@@ -482,6 +531,8 @@ export const SessionRevokeResultSchema = z
 export type FactorSummaryView = z.infer<typeof FactorSummarySchema>
 export type IdentityView = z.infer<typeof IdentityViewSchema>
 export type RoleBindingView = z.infer<typeof RoleBindingViewSchema>
+export type AccessReviewItem = z.infer<typeof AccessReviewItemSchema>
+export type AccessReview = z.infer<typeof AccessReviewSchema>
 export type SessionView = z.infer<typeof SessionViewSchema>
 export type FactorView = z.infer<typeof FactorViewSchema>
 export type EffectivePermission = z.infer<typeof EffectivePermissionSchema>

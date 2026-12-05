@@ -626,6 +626,15 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       }),
     )
   },
+  listAccessReview: async (app, call) => {
+    const reach = field(call.query, 'reach')
+    return value(
+      await app.accessReview(caller(call), {
+        reach: reach === 'production' || reach === 'all' ? reach : undefined,
+        limit: limitOf(call.query),
+      }),
+    )
+  },
   planRoleBinding: async (app, call) =>
     value(
       await app.planRoleBinding(

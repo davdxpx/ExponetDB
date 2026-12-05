@@ -7,6 +7,7 @@ import {
   listRoleBindings,
   loadGrants,
   planRoleBindingCreate,
+  planRoleBindingDelete,
   type SessionContext,
 } from '../src/index.ts'
 import {
@@ -305,5 +306,37 @@ describe('time-bound role bindings', () => {
     )
     expect(owner).toBe('23514')
     expect(await row(bindingId)).toMatchObject({ state: 'active', revoke_reason: null })
+  })
+
+  it('removing a binding names the person who applied, the worker as executor, and who lost what where', async () => {
+    const [binding] = await listRoleBindings(h.deps.store, { identityId: idn(ops.identityId) })
+    if (binding === undefined) throw new Error('no binding')
+    const p = await h.deps.store.transaction('test.plan', (tx) =>
+      planRoleBindingDelete(tx, a.context, ownerSession, binding.id),
+    )
+    const applied = await apply(h, a, ownerSession, p)
+    if (applied.status !== 'accepted') throw new Error('refused')
+    expect(await work(h, a, applied.operation.operationId)).toMatchObject({ state: 'succeeded' })
+    const [event] = await h.db.asSuperuser(
+      async (c) =>
+        (
+          await c.query(
+            `SELECT event::jsonb AS e FROM audit.audit_events WHERE action = 'access.role_binding.delete'`,
+          )
+        ).rows,
+    )
+    expect(event?.e).toMatchObject({
+      actor: { kind: 'human', identityId: owner.identityId, label: 'human #1' },
+      subject: { targetId: TARGET },
+      changes: {
+        executor: 'system:worker',
+        bindingId: binding.id,
+        identityId: ops.identityId,
+        roleId: 'operator',
+        scopeKind: 'target',
+        scopeId: TARGET,
+      },
+    })
+    expect(event?.e.changes.expiresAt).toMatch(/Z$/)
   })
 })

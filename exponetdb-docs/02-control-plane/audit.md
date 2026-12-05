@@ -131,6 +131,38 @@ client key, e-mail address or client address; a DCR requester appears only
 as a keyed pseudonym. Token issuance and refresh are not audited one by one
 (the grant is the unit of authority).
 
+**[DECIDED]** (maturation initiative, 2026-12-05, finding F-3 of the UXT-3
+walkthrough; no change of `exponetdb.audit/v1` or `ac1`, only values of
+existing members) **Who did what to whom in access changes.**
+
+- The completion events of access changes the worker executes
+  (`access.role_binding.create`, `access.role_binding.delete`,
+  `access.policy_settings.update`, `access.identity.enable`,
+  `access.identity.erase`) name the **person who applied the plan** as
+  `actor` (the operation's actor, `human #n`) with the operation's `client`;
+  the worker is named in `changes.executor` (`system:worker`). Before, the
+  actor was `system:worker` and the person appeared only in
+  `operation.accepted`.
+- A role-binding event carries the subject identity (`identityId`, its
+  pseudonymous `identityLabel`), `roleId`, `scopeKind`, `scopeId` and
+  `expiresAt`; for a target scope the event's `subject` is the target (id,
+  path, tier). The incident preset's reason is the event's `reason`. A
+  removal names the same facts of the binding it ended. A policy-setting
+  event names the rule, the revision and its scope.
+- `access.role_binding.expired` (worker, `system:worker`): a time-bound
+  binding past its end was marked; the same facts as a removal
+  ([`../08-auth-and-security/authorization.md` §3.2](../08-auth-and-security/authorization.md#32-time-bound-bindings-and-incident-access)).
+- `service_account.created` names the account (`serviceAccountId`, its
+  `serviceAccountLabel` and its `name`); `api_key.created` names the key
+  (`apiKeyId`, never the key), the account (`serviceAccountId`,
+  `serviceAccountLabel`), the key's `label` and its `scopes`, `tiers`,
+  `targets` and `lifetimeDays`; `api_key.revoked` names the key, the
+  account and the label.
+- The REST and MCP read projection carries these facts in the additive
+  member `access` (`AuditAccessDetail`: ids, pseudonymous labels, role,
+  scope, end, key label, scopes, rule, executor), null for other events; the
+  rest of `changes` stays out of the read projection as before (§6).
+
 Read-only requests (listing targets, schema inspection, diagnostics) are **not**
 audited individually; they are covered by request logs with shorter retention.
 `data.read` and raw-statement views are the exceptions because they reveal data.
