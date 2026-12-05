@@ -191,9 +191,15 @@ export class GitHub {
   }
 
   /** The pull requests whose merge produced a commit. */
-  pullsOfCommit(
-    sha: string,
-  ): Promise<{ number: number; title: string; labels: Label[]; merged_at: string | null }[]> {
+  pullsOfCommit(sha: string): Promise<
+    {
+      number: number
+      title: string
+      labels: Label[]
+      merged_at: string | null
+      merge_commit_sha: string | null
+    }[]
+  > {
     return this.request('GET', this.r(`/commits/${sha}/pulls`))
   }
 

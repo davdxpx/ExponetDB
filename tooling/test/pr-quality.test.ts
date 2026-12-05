@@ -19,8 +19,9 @@ import {
   sections,
   sizeOf,
 } from '../pr/quality.ts'
+import { COMPONENT_IDS } from '../release/components.ts'
 import { TYPES } from '../release/conventional.ts'
-import { LABEL } from '../release/train.ts'
+import { breakingLabel, LABEL, majorLabel } from '../release/train.ts'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -287,6 +288,7 @@ describe('labels.yml', () => {
       ...DERIVED_FLAGS,
       ...STICKY_FLAGS,
       ...Object.values(LABEL),
+      ...COMPONENT_IDS.flatMap((c) => [majorLabel(c), breakingLabel(c)]),
     ]
     const forms = readdirSync(`${ROOT}.github/ISSUE_TEMPLATE`).filter(
       (f) => f.endsWith('.yml') && f !== 'config.yml',

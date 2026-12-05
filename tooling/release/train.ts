@@ -16,17 +16,27 @@ export interface Change {
   readonly files: readonly string[]
   /** Labels of the merged pull request; empty when unknown or none. */
   readonly labels: readonly string[]
+  /**
+   * The pull request whose merge made this commit, resolved through the API
+   * (`GET /commits/{sha}/pulls`); its title is the changelog entry whatever
+   * the merge subject says. Absent without a token or for a direct push.
+   */
+  readonly pr?: { readonly number: number; readonly title: string } | undefined
 }
 
 export const LABEL = {
   breaking: 'breaking',
   security: 'security',
-  versionMajor: 'version: major',
   versionMinor: 'version: minor',
   releaseNow: 'release: now',
   releaseHold: 'release: hold',
   skipChangelog: 'changelog: skip',
 } as const
+
+/** `major: <component>`: the deliberate next major of one component (the only way to 1.0.0). */
+export const majorLabel = (c: ComponentId) => `major: ${c}`
+/** `breaking: <component>`: narrows a breaking change to the components named. */
+export const breakingLabel = (c: ComponentId) => `breaking: ${c}`
 
 export type Section = 'Breaking' | 'Security' | 'Features' | 'Fixes' | 'Performance'
 export const SECTIONS: readonly Section[] = [
@@ -45,23 +55,46 @@ export interface Classified {
   readonly section: Section | undefined
   /** Why a change does not count (not a Conventional Commit title, release commit, skip label). */
   readonly ignored: string | undefined
+  /**
+   * The change touches the component but no pull request with a valid title
+   * could be attributed to it: reported as a warning in every run and draft,
+   * never dropped silently.
+   */
+  readonly unattributed: boolean
 }
 
-export function classify(change: Change): Classified {
-  const base = { change, forceMajor: false, section: undefined }
+/** The text classified: the pull request's title when known, else the commit subject. */
+export function entryText(change: Change): string {
+  return change.pr === undefined ? change.subject : `${change.pr.title} (#${change.pr.number})`
+}
+
+const COMPONENT_IDS_FOR_LABELS: readonly ComponentId[] = ['exponetdb', 'cli', 'node-agent', 'sdk']
+
+/** How one change moves one component's version. */
+export function classify(change: Change, component?: ComponentId): Classified {
+  const base = { change, forceMajor: false, section: undefined, unattributed: false }
   if (isReleaseSubject(change.subject)) {
     return { ...base, title: undefined, level: 'none', ignored: 'release commit' }
   }
-  const parsed = parseTitle(change.subject, { merge: true })
+  const parsed = parseTitle(entryText(change), { merge: true })
   if (!parsed.ok) {
-    return { ...base, title: undefined, level: 'none', ignored: parsed.problem }
+    const why =
+      change.pr === undefined
+        ? `no pull request found for this commit, and its subject is not a changelog entry (${parsed.problem})`
+        : `the title of #${change.pr.number} is not a changelog entry (${parsed.problem})`
+    return { ...base, title: undefined, level: 'none', ignored: why, unattributed: true }
   }
   const title = parsed.title
   const has = (l: string) => change.labels.includes(l)
   if (has(LABEL.skipChangelog)) {
     return { ...base, title, level: 'none', ignored: `label "${LABEL.skipChangelog}"` }
   }
-  const breaking = title.breaking || has(LABEL.breaking)
+  // Scoped breaking labels narrow "!" and "breaking" to the components they name.
+  const scopedBreaking = COMPONENT_IDS_FOR_LABELS.filter((c) => has(breakingLabel(c)))
+  const breaking =
+    scopedBreaking.length > 0
+      ? component !== undefined && scopedBreaking.includes(component)
+      : title.breaking || has(LABEL.breaking)
   const security = title.type === 'security' || has(LABEL.security)
   const levels: BumpLevel[] = [TYPES[title.type]]
   if (breaking) levels.push('major')
@@ -79,12 +112,13 @@ export function classify(change: Change): Classified {
           : title.type === 'perf'
             ? 'Performance'
             : undefined
+  const forceMajor = component !== undefined && has(majorLabel(component))
   return {
-    change,
+    ...base,
     title,
     level,
-    forceMajor: has(LABEL.versionMajor),
-    section: level === 'none' ? undefined : section,
+    forceMajor,
+    section: level === 'none' ? (forceMajor ? 'Features' : undefined) : section,
     ignored: undefined,
   }
 }
@@ -106,6 +140,11 @@ export function isPending(p: Pending): boolean {
   return p.next !== p.current
 }
 
+/** Changes of a pending release that could not be attributed to a pull request (warnings). */
+export function unattributed(p: Pending): readonly Classified[] {
+  return p.uncounted.filter((c) => c.unattributed)
+}
+
 /** The pending release of one component, from the changes since its base tag (oldest first). */
 export function pendingFor(
   component: ComponentId,
@@ -115,9 +154,10 @@ export function pendingFor(
 ): Pending {
   const touching = changes
     .filter((c) => componentsForPaths(rules, c.files).includes(component))
-    .map(classify)
-  const counted = touching.filter((c) => c.level !== 'none' || c.forceMajor)
-  const uncounted = touching.filter((c) => !(c.level !== 'none' || c.forceMajor))
+    .map((c) => classify(c, component))
+  const counts = (c: Classified) => c.level !== 'none' || c.forceMajor
+  const counted = touching.filter(counts)
+  const uncounted = touching.filter((c) => !counts(c))
   const level = maxLevel(counted.map((c) => c.level))
   const forceMajor = counted.some((c) => c.forceMajor)
   const version = mustParseVersion(current, component)
@@ -138,20 +178,37 @@ export interface RepoRef {
   readonly repository: string | undefined
 }
 
+/**
+ * Pull request titles are reviewed but still text: no HTML, no comment
+ * markers, no mentions and no code spans reach a changelog or release body.
+ */
+export function escapeText(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/@/g, '@​')
+    .replace(/`/g, "'")
+    .replace(/[\r\n]+/g, ' ')
+}
+
+function ref(c: Classified, repo: RepoRef): string {
+  const pr = c.change.pr?.number ?? c.title?.pr
+  if (pr !== undefined) {
+    return repo.repository === undefined
+      ? `#${pr}`
+      : `[#${pr}](https://github.com/${repo.repository}/pull/${pr})`
+  }
+  return repo.repository === undefined
+    ? c.change.sha.slice(0, 7)
+    : `[${c.change.sha.slice(0, 7)}](https://github.com/${repo.repository}/commit/${c.change.sha})`
+}
+
 function entryLine(c: Classified, repo: RepoRef): string {
   const t = c.title
-  const text = t === undefined ? c.change.subject : t.description
-  const scope = t?.scope === undefined ? '' : `**${t.scope}:** `
-  const pr = t?.pr
-  const ref =
-    pr !== undefined
-      ? repo.repository === undefined
-        ? `#${pr}`
-        : `[#${pr}](https://github.com/${repo.repository}/pull/${pr})`
-      : repo.repository === undefined
-        ? c.change.sha.slice(0, 7)
-        : `[${c.change.sha.slice(0, 7)}](https://github.com/${repo.repository}/commit/${c.change.sha})`
-  return `- ${scope}${text} (${ref})`
+  const text = escapeText(t === undefined ? entryText(c.change) : t.description)
+  const scope = t?.scope === undefined ? '' : `**${escapeText(t.scope)}:** `
+  return `- ${scope}${text} (${ref(c, repo)})`
 }
 
 /** The grouped changelog of a pending release, newest entry first within a section. */
@@ -163,9 +220,22 @@ export function renderSections(p: Pending, repo: RepoRef, heading = '###'): stri
     out.push(`${heading} ${section}`, '', ...entries.map((c) => entryLine(c, repo)), '')
   }
   if (p.forceMajor && !p.counted.some((c) => c.section === 'Breaking')) {
-    out.unshift('A deliberate major release (label `version: major`).', '')
+    out.unshift(`A deliberate major release (label \`${majorLabel(p.component)}\`).`, '')
   }
   return out.join('\n').trimEnd()
+}
+
+/** The warning block for changes that touch a component but have no attributable pull request. */
+export function renderWarnings(p: Pending, repo: RepoRef): string {
+  const list = unattributed(p)
+  if (list.length === 0) return ''
+  return [
+    `**Warning: ${list.length} change${list.length === 1 ? '' : 's'} not attributed to a pull request with a changelog title; not counted.** Check them; a fix shipped this way is missing from the version and the changelog.`,
+    '',
+    ...list.map(
+      (c) => `- ${escapeText(c.change.subject)} (${ref(c, repo)}): ${escapeText(c.ignored ?? '')}`,
+    ),
+  ].join('\n')
 }
 
 /** The CHANGELOG.md section and GitHub release body of a cut. */
@@ -185,8 +255,6 @@ export interface CutRequest {
   readonly trigger: Trigger
   /** Manual cuts: the components asked for; `undefined` means every pending one. */
   readonly requested?: readonly ComponentId[] | undefined
-  /** Immediate cuts: the change (merge) that asked for it. */
-  readonly urgent?: Change | undefined
 }
 
 export type CutDecision =
@@ -202,22 +270,28 @@ export type CutDecision =
   | { readonly kind: 'refuse'; readonly reason: string }
 
 /** Whether a merge asks for an immediate cut (`release: now`, `security`, or a security title). */
-export function isUrgent(change: Change): boolean {
-  const c = classify(change)
+export function isUrgent(c: Classified): boolean {
+  const labels = c.change.labels
   return (
     c.ignored === undefined &&
-    (change.labels.includes(LABEL.releaseNow) ||
-      change.labels.includes(LABEL.security) ||
+    (labels.includes(LABEL.releaseNow) ||
+      labels.includes(LABEL.security) ||
       c.title?.type === 'security')
   )
 }
 
+/**
+ * The decision of a run. An immediate cut is derived from the pending merges
+ * themselves (any counted merge labeled `release: now` or `security`, or
+ * titled `security:`), not from the event that started the run: GitHub may
+ * cancel a pending run of the group, and whichever cut run survives still
+ * releases every urgent merge (versioning.md §4).
+ */
 export function decideCut(
   request: CutRequest,
   pendings: readonly Pending[],
   specs: readonly ComponentSpec[],
   hold: Hold,
-  rules: readonly PathRules[],
 ): CutDecision {
   const pending = pendings.filter(isPending)
   const automatic = new Set(specs.filter((s) => s.automatic).map((s) => s.id))
@@ -259,12 +333,12 @@ export function decideCut(
     }
   }
 
+  for (const p of pending.filter((p) => !automatic.has(p.component))) {
+    notices.push(`${p.component} ${p.next} is pending but only cut by hand`)
+  }
+
   if (request.trigger === 'schedule') {
     const due = pending.filter((p) => automatic.has(p.component))
-    const manualOnly = pending.filter((p) => !automatic.has(p.component))
-    for (const p of manualOnly) {
-      notices.push(`${p.component} ${p.next} is pending but only cut by hand`)
-    }
     if (due.length === 0) {
       return { kind: 'skip', reason: 'nothing is pending in the automatic components', notices }
     }
@@ -276,22 +350,27 @@ export function decideCut(
     }
   }
 
-  const urgent = request.urgent
-  if (urgent === undefined || !isUrgent(urgent)) {
-    return { kind: 'skip', reason: 'the merge does not ask for an immediate release', notices }
-  }
-  const touched = componentsForPaths(rules, urgent.files)
-  const due = pending.filter((p) => touched.includes(p.component) && automatic.has(p.component))
+  const due = pending.filter((p) => automatic.has(p.component) && p.counted.some(isUrgent))
   if (due.length === 0) {
     return {
-      kind: 'refuse',
-      reason: `"${urgent.subject}" asks for an immediate release, but no automatic component it touches has a pending version (check its title type and paths)`,
+      kind: 'skip',
+      reason: 'no pending merge asks for an immediate release (`release: now`, `security`)',
+      notices,
     }
   }
+  const why = [
+    ...new Set(
+      due.flatMap((p) =>
+        p.counted
+          .filter(isUrgent)
+          .map((c) => `#${c.change.pr?.number ?? c.title?.pr ?? c.change.sha.slice(0, 7)}`),
+      ),
+    ),
+  ]
   return {
     kind: 'cut',
     components: due.map((p) => p.component),
-    reason: `immediate release asked for by "${urgent.subject}"`,
+    reason: `immediate release asked for by ${why.join(', ')}`,
     notices,
   }
 }
@@ -305,12 +384,16 @@ export function renderPlan(pendings: readonly Pending[], repo: RepoRef): string 
       : `${p.component}: ${p.current}, nothing pending`
     lines.push(`### ${head}`, '')
     if (isPending(p)) lines.push(renderSections(p, repo, '####'), '')
-    if (p.uncounted.length > 0) {
+    const warnings = renderWarnings(p, repo)
+    if (warnings.length > 0) lines.push(warnings, '')
+    const quiet = p.uncounted.filter((c) => !c.unattributed)
+    if (quiet.length > 0) {
       lines.push(
-        '<details><summary>Not counted</summary>',
+        '<details><summary>Not counted (no version change by type or label)</summary>',
         '',
-        ...p.uncounted.map(
-          (c) => `- ${c.change.subject}${c.ignored === undefined ? '' : ` — ${c.ignored}`}`,
+        ...quiet.map(
+          (c) =>
+            `- ${escapeText(entryText(c.change))}${c.ignored === undefined ? '' : ` — ${c.ignored}`}`,
         ),
         '',
         '</details>',

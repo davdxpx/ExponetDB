@@ -83,10 +83,18 @@ function fakeGitHub(options: {
   holdIssues?: { number: number; title: string }[]
   labels?: Record<number, string[]>
   rejectRefUpdates?: number
+  /** A merge subject → its pull request (default: a subject `<title> (#N)`). */
+  pulls?: Record<string, { number: number; title: string }>
+  /** Refs that exist (`tags/x@1`, `heads/main`) and their commits. */
+  refs?: Record<string, string>
+  /** A refusal of every move of main (a ruleset), with this message. */
+  refuseRefUpdates?: string
 }) {
   const calls: Call[] = []
   const releases: Record<string, unknown>[] = []
   let rejections = options.rejectRefUpdates ?? 0
+  // A rejected move of main stands for another merge that landed meanwhile.
+  let moved = false
   let nextId = 1
   const json = (status: number, body: unknown) =>
     new Response(body === undefined ? '' : JSON.stringify(body), { status })
@@ -104,6 +112,23 @@ function fakeGitHub(options: {
       )
     }
     if (method === 'GET' && path === '/issues') return json(200, options.holdIssues ?? [])
+    if (method === 'GET' && /^\/commits\/[0-9a-f]{40}\/pulls$/.test(path)) {
+      const sha = path.split('/')[2] ?? ''
+      const subject = git(work, 'log', '-1', '--format=%s', sha)
+      const m = / \(#(\d+)\)$/.exec(subject)
+      const pr =
+        options.pulls?.[subject] ??
+        (m === null ? undefined : { number: Number(m[1]), title: subject.slice(0, m.index) })
+      if (pr === undefined) return json(200, [])
+      return json(200, [
+        {
+          ...pr,
+          merged_at: '2026-12-05T00:00:00Z',
+          merge_commit_sha: sha,
+          labels: (options.labels?.[pr.number] ?? []).map((name) => ({ name })),
+        },
+      ])
+    }
     if (method === 'GET' && path.startsWith('/actions/workflows/ci.yml/runs')) {
       const ci = options.ci ?? { status: 'completed', conclusion: 'success' }
       return json(200, { workflow_runs: [{ ...ci, html_url: 'https://ci.example.invalid/run' }] })
@@ -115,14 +140,27 @@ function fakeGitHub(options: {
       return json(201, { sha: 'c'.repeat(40), verification: { verified: true } })
     }
     if (method === 'PATCH' && path === '/git/refs/heads/main') {
+      if (options.refuseRefUpdates !== undefined) {
+        return json(422, { message: options.refuseRefUpdates })
+      }
       if (rejections > 0) {
         rejections -= 1
+        moved = true
         return json(422, { message: 'Update is not a fast forward' })
       }
       return json(200, {})
     }
-    if (method === 'GET' && path.startsWith('/git/ref/tags/'))
-      return json(404, { message: 'Not Found' })
+    if (method === 'GET' && path.startsWith('/git/ref/')) {
+      const ref = decodeURIComponent(path.slice('/git/ref/'.length))
+      let sha = options.refs?.[ref]
+      if (ref === 'heads/main' && sha === undefined) {
+        sha = moved ? 'f'.repeat(40) : git(work, 'rev-parse', 'HEAD')
+        moved = false
+      }
+      return sha === undefined
+        ? json(404, { message: 'Not Found' })
+        : json(200, { object: { sha } })
+    }
     if (method === 'POST' && path === '/git/refs') return json(201, {})
     if (method === 'GET' && path === '/releases') return json(200, releases)
     if (method === 'POST' && path === '/releases') {
@@ -290,10 +328,13 @@ describe('the release train', () => {
   it('cuts at once for a merge labeled "release: now", only the components it touches', async () => {
     tagBase()
     commit('fix(server): later (#2)', { 'apps/server/src/a.ts': 'export {}\n' })
-    const urgent = commit('fix(cli): urgent (#3)', { 'apps/cli/src/a.ts': 'export {}\n' })
+    commit('fix(cli): urgent (#3)', { 'apps/cli/src/a.ts': 'export {}\n' })
+    // A later merge whose run would have replaced a pending immediate run:
+    // the urgent merge is still found among the pending ones.
+    commit('docs: later (#4)', { 'docs/a.md': 'x\n' })
     const gh = fakeGitHub({ labels: { 3: ['release: now'] } })
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    const code = await main(['cut', '--trigger', 'immediate', '--sha', urgent], env(), {
+    const code = await main(['cut', '--trigger', 'immediate'], env(), {
       root: work,
       fetch: gh.fetch,
     })
@@ -361,5 +402,82 @@ describe('the release train', () => {
     vi.restoreAllMocks()
     expect(code).toBe(1)
     expect(out).toContain('apps/cli/package.json says 0.9.0 but the base tag is cli@0.6.0')
+  })
+
+  it('attributes "Merge pull request #N from …" merges through the API and warns about the rest', async () => {
+    tagBase()
+    commit('Merge pull request #7 from davdxpx/fix/token', { 'apps/cli/src/a.ts': 'export {}\n' })
+    commit('Merge branch hotfix', { 'apps/cli/src/b.ts': 'export {}\n' })
+    const gh = fakeGitHub({
+      pulls: {
+        'Merge pull request #7 from davdxpx/fix/token': {
+          number: 7,
+          title: 'fix(cli): refuse an expired token',
+        },
+      },
+    })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const code = await main(['drafts'], env(), { root: work, fetch: gh.fetch })
+    const out = log.mock.calls.flat().join('\n')
+    vi.restoreAllMocks()
+    expect(code).toBe(0)
+    expect(gh.releases.map((r) => r['tag_name'])).toEqual(['cli@0.6.1'])
+    const body = String(gh.releases[0]?.['body'])
+    expect(body).toContain('**cli:** refuse an expired token ([#7]')
+    expect(body).toContain('**Warning: 1 change not attributed')
+    expect(out).toContain('warning: cli: 1 change not attributed')
+  })
+
+  it('reports a ruleset refusal as what it is, without retrying', async () => {
+    tagBase()
+    commit('fix(cli): a fix (#2)', { 'apps/cli/src/a.ts': 'export {}\n' })
+    const gh = fakeGitHub({ refuseRefUpdates: 'Repository rule violations found' })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const code = await main(
+      ['cut', '--trigger', 'schedule', '--fetch'],
+      env({ RELEASE_IDENTITY: 'fallback' }),
+      {
+        root: work,
+        fetch: gh.fetch,
+      },
+    )
+    const out = log.mock.calls.flat().join('\n')
+    vi.restoreAllMocks()
+    expect(code).toBe(1)
+    expect(out).toContain('GitHub refused to move main')
+    expect(out).toContain('Repository rule violations found')
+    expect(out).toContain('github.token fallback')
+    expect(gh.calls.filter((c) => c.path === '/git/commits' && c.method === 'POST')).toHaveLength(1)
+  })
+
+  it('publishes a release whose tag landed but whose release did not, and keeps its draft', async () => {
+    tagBase()
+    commit('fix(cli): a fix (#2)', { 'apps/cli/src/a.ts': 'export {}\n' })
+    const release = commit('chore(release): cli@0.6.1 [skip ci]', {
+      'apps/cli/package.json': pkg('@x/cli', '0.6.1', { '@x/sdk': 'workspace:*' }),
+      'apps/cli/src/version.ts': "export const CLI_VERSION = '0.6.1'\n",
+      'apps/cli/CHANGELOG.md':
+        '# Changelog: CLI\n\n## 0.6.1 (2026-12-06)\n\n### Fixes\n\n- a fix\n',
+    })
+    git(work, 'tag', 'cli@0.6.1', release)
+    git(work, 'push', '-q', 'origin', 'cli@0.6.1')
+    const gh = fakeGitHub({ refs: { 'tags/cli@0.6.1': release } })
+    // The draft of the interrupted run is still there.
+    gh.releases.push({ id: 99, tag_name: 'cli@0.6.1', draft: true, body: 'pending', html_url: 'x' })
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    // A drafts run first: it must not delete the draft of a tagged version.
+    expect(await main(['drafts'], env(), { root: work, fetch: gh.fetch })).toBe(0)
+    expect(gh.releases.map((r) => [r['tag_name'], r['draft']])).toEqual([['cli@0.6.1', true]])
+    const code = await main(['cut', '--trigger', 'schedule'], env(), {
+      root: work,
+      fetch: gh.fetch,
+    })
+    vi.restoreAllMocks()
+    expect(code).toBe(0)
+    expect(gh.calls.filter((c) => c.path === '/git/refs' && c.method === 'POST')).toEqual([])
+    expect(gh.releases.map((r) => [r['id'], r['tag_name'], r['draft']])).toEqual([
+      [99, 'cli@0.6.1', false],
+    ])
+    expect(String(gh.releases[0]?.['body'])).toContain('- a fix')
   })
 })

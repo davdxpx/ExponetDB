@@ -8,12 +8,11 @@ import {
   componentSpec,
   isComponentId,
   type PathRules,
-  pathRules,
-  readWorkspaces,
+  readPathRules,
 } from './components.ts'
-import { isReleaseSubject, parseTitle } from './conventional.ts'
+import { isReleaseSubject } from './conventional.ts'
 import { prependChangelog, readVersion, writeVersion } from './files.ts'
-import { changeAt, findBaseTag, Git } from './git.ts'
+import { findBaseTag, Git } from './git.ts'
 import { GitHub, GitHubError, type Release } from './github.ts'
 import { compareVersions, mustParseVersion } from './semver.ts'
 import {
@@ -29,7 +28,9 @@ import {
   renderPlan,
   renderRelease,
   renderSections,
+  renderWarnings,
   type Trigger,
+  unattributed,
 } from './train.ts'
 
 /**
@@ -37,9 +38,9 @@ import {
  *
  *   bun run release plan [--json]                 what the next cut would do (read-only)
  *   bun run release drafts                         refresh the draft releases (pending versions)
- *   bun run release cut --trigger <t> [options]    cut releases (schedule | immediate | manual)
+ *   bun run release cut --trigger <t> [options]    cut releases (schedule | immediate | manual;
+ *                                                  immediate releases every pending urgent merge)
  *       --components a,b|all   manual: the components to cut (default: every pending one)
- *       --sha <commit>         immediate: the merge that asked for the release
  *       --dry-run              compute and print, change nothing
  *   bun run release bootstrap <commit> [--components a,b] [--dry-run]
  *                                                  create the base tags deliberately
@@ -68,8 +69,8 @@ interface Context {
   readonly rules: readonly PathRules[]
   readonly env: NodeJS.ProcessEnv
   readonly out: string[]
-  /** Labels per pull request number, read once per run. */
-  readonly labels: Map<number, readonly string[]>
+  /** The merged pull request of a commit (`null`: none), read once per run. */
+  readonly pulls: Map<string, { number: number; title: string; labels: string[] } | null>
 }
 
 function log(ctx: Context, line = ''): void {
@@ -78,9 +79,14 @@ function log(ctx: Context, line = ''): void {
 }
 
 function notice(ctx: Context, kind: 'notice' | 'warning' | 'error', text: string): void {
-  if (ctx.env['GITHUB_ACTIONS'] === 'true') console.log(`::${kind}::${text.replace(/\n/g, '%0A')}`)
+  if (ctx.env['GITHUB_ACTIONS'] === 'true') console.log(`::${kind}::${escapeCommand(text)}`)
   else console.log(`${kind}: ${text}`)
   ctx.out.push(`> **${kind}:** ${text}`)
+}
+
+/** GitHub's escaping of a workflow command's message (`%`, CR, LF). */
+export function escapeCommand(text: string): string {
+  return text.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
 }
 
 function summary(ctx: Context): void {
@@ -115,21 +121,41 @@ function fetchMain(ctx: Context): void {
   ])
 }
 
-async function withLabels(ctx: Context, changes: readonly Change[]): Promise<Change[]> {
+/**
+ * Attributes each commit to the pull request whose merge made it
+ * (`GET /commits/{sha}/pulls`, the pull request whose `merge_commit_sha` is the
+ * commit) and takes its title and labels, whatever the merge subject says
+ * ("Merge pull request #N from …", an edited message). Without a token only a
+ * subject `<title> (#N)` can be read; anything else is reported as
+ * unattributed (train.ts `unattributed`).
+ */
+async function withPullRequests(ctx: Context, changes: readonly Change[]): Promise<Change[]> {
+  const gh = ctx.gh
   const out: Change[] = []
   for (const c of changes) {
-    const t = parseTitle(c.subject, { merge: true })
-    const pr = t.ok ? t.title.pr : undefined
-    if (pr === undefined || ctx.gh === undefined) {
+    if (gh === undefined || isReleaseSubject(c.subject)) {
       out.push(c)
       continue
     }
-    let labels = ctx.labels.get(pr)
-    if (labels === undefined) {
-      labels = await ctx.gh.labelsOf(pr)
-      ctx.labels.set(pr, labels)
+    let found = ctx.pulls.get(c.sha)
+    if (found === undefined) {
+      const pulls = await gh.pullsOfCommit(c.sha)
+      const merged = pulls.find((p) => p.merge_commit_sha === c.sha && p.merged_at !== null)
+      found =
+        merged === undefined
+          ? null
+          : {
+              number: merged.number,
+              title: merged.title,
+              labels: merged.labels.map((l) => l.name),
+            }
+      ctx.pulls.set(c.sha, found)
     }
-    out.push({ ...c, labels })
+    out.push(
+      found === null
+        ? c
+        : { ...c, pr: { number: found.number, title: found.title }, labels: found.labels },
+    )
   }
   return out
 }
@@ -164,6 +190,7 @@ async function buildPlan(ctx: Context, head: string, only?: readonly ComponentId
   const pendings: Pending[] = []
   const problems: { component: ComponentId; message: string }[] = []
   const interrupted: { component: ComponentId; version: string; sha: string }[] = []
+  const releases = ctx.gh === undefined ? undefined : await ctx.gh.listReleases()
   for (const spec of COMPONENTS) {
     if (only !== undefined && !only.includes(spec.id)) continue
     try {
@@ -201,7 +228,18 @@ async function buildPlan(ctx: Context, head: string, only?: readonly ComponentId
         })
         continue
       }
-      const changes = await withLabels(ctx, ctx.git.changes(base.base.sha, head))
+      // A release commit tagged but never published (the run failed between
+      // the tag and the release): finished by the next cut, never dropped.
+      const baseSubject = ctx.git.run(['log', '-1', '--format=%s', base.base.sha]).trim()
+      if (
+        releases !== undefined &&
+        isReleaseSubject(baseSubject) &&
+        baseSubject.includes(base.base.tag) &&
+        !releases.some((r) => !r.draft && r.tag_name === base.base.tag)
+      ) {
+        interrupted.push({ component: spec.id, version: base.base.version, sha: base.base.sha })
+      }
+      const changes = await withPullRequests(ctx, ctx.git.changes(base.base.sha, head))
       pendings.push(pendingFor(spec.id, base.base.version, changes, ctx.rules))
     } catch (e) {
       if (e instanceof ReleaseError) problems.push({ component: spec.id, message: e.message })
@@ -226,6 +264,23 @@ async function readHold(ctx: Context): Promise<Hold> {
 
 const DRAFT_MARKER = (id: ComponentId) => `<!-- exponetdb-release-train:draft:${id} -->`
 
+/** A local tag (main and the tags are fetched at the start of every run). */
+function hasTag(ctx: Context, tag: string): boolean {
+  return ctx.git.tryRun(['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`]) !== undefined
+}
+
+/**
+ * The pending drafts of a component: drafts whose tag `<component>@…` does not
+ * exist yet (a draft whose tag exists belongs to an interrupted cut and is
+ * published by the next cut, never reused or deleted). Matched by tag name,
+ * never by body text, which carries pull request titles.
+ */
+function pendingDrafts(ctx: Context, releases: readonly Release[], id: ComponentId): Release[] {
+  return releases.filter(
+    (r) => r.draft && r.tag_name.startsWith(`${id}@`) && !hasTag(ctx, r.tag_name),
+  )
+}
+
 function draftBody(p: Pending, hold: Hold, ctx: Context): string {
   const spec = componentSpec(p.component)
   const when = !spec.automatic
@@ -238,6 +293,7 @@ function draftBody(p: Pending, hold: Hold, ctx: Context): string {
     '',
     renderSections(p, ctx.repo),
     '',
+    ...(renderWarnings(p, ctx.repo).length > 0 ? [renderWarnings(p, ctx.repo), ''] : []),
     DRAFT_MARKER(p.component),
   ].join('\n')
 }
@@ -252,12 +308,15 @@ async function refreshDrafts(
   const releases = await gh.listReleases()
   for (const p of pendings) {
     const spec = componentSpec(p.component)
-    const drafts = releases.filter(
-      (r) => r.draft && (r.body ?? '').includes(DRAFT_MARKER(p.component)),
-    )
+    const drafts = pendingDrafts(ctx, releases, p.component)
     if (!isPending(p)) {
       for (const d of drafts) await gh.deleteRelease(d.id)
       if (drafts.length > 0) log(ctx, `- ${p.component}: nothing pending, draft removed`)
+      continue
+    }
+    // A cut that ran after this run fetched main already released this version.
+    if (await gh.getRef(`tags/${p.component}@${p.next}`)) {
+      log(ctx, `- ${p.component}: ${p.next} was released meanwhile; draft left to the next run`)
       continue
     }
     const input = {
@@ -293,7 +352,9 @@ async function publish(
     prerelease: mustParseVersion(version, component).pre.length > 0,
     make_latest: spec.latest ? ('true' as const) : ('false' as const),
   }
-  const draft = releases.find((r) => r.draft && (r.body ?? '').includes(DRAFT_MARKER(component)))
+  const draft =
+    releases.find((r) => r.draft && r.tag_name === input.tag_name) ??
+    pendingDrafts(ctx, releases, component)[0]
   if (draft === undefined) await gh.createRelease(input)
   else await gh.updateRelease(draft.id, input)
 }
@@ -413,6 +474,19 @@ function commitMessage(
   ].join('\n')
 }
 
+/** Changes that touch a component without an attributable pull request: a warning, never silent. */
+function warnUnattributed(ctx: Context, plan: Plan): void {
+  for (const p of plan.pendings) {
+    const list = unattributed(p)
+    if (list.length === 0) continue
+    notice(
+      ctx,
+      'warning',
+      `${p.component}: ${list.length} change${list.length === 1 ? '' : 's'} not attributed to a pull request with a changelog title, not counted: ${list.map((c) => c.change.sha.slice(0, 7)).join(', ')} (see the plan)`,
+    )
+  }
+}
+
 /** Components that could not be planned make the run red after the healthy ones were handled. */
 function reportProblems(ctx: Context, plan: Plan): number {
   for (const p of plan.problems) notice(ctx, 'error', p.message)
@@ -422,7 +496,6 @@ function reportProblems(ctx: Context, plan: Plan): number {
 interface CutOptions {
   readonly trigger: Trigger
   readonly requested: readonly ComponentId[] | undefined
-  readonly sha: string | undefined
   readonly dryRun: boolean
   readonly fetch: boolean
 }
@@ -457,22 +530,18 @@ async function cut(ctx: Context, o: CutOptions): Promise<number> {
       )
     }
     const hold = await readHold(ctx)
-    const urgent =
-      o.sha === undefined
-        ? undefined
-        : await withLabels(ctx, [changeAt(ctx.git, ctx.git.resolve(o.sha))])
     const decision = decideCut(
-      { trigger: o.trigger, requested: o.requested, urgent: urgent?.[0] },
+      { trigger: o.trigger, requested: o.requested },
       plan.pendings,
       COMPONENTS,
       hold,
-      ctx.rules,
     )
     log(ctx, `## Release train: ${o.trigger}${o.dryRun ? ' (dry run)' : ''}`)
     log(ctx)
     log(ctx, `main at \`${head.slice(0, 12)}\`.`)
     log(ctx)
     for (const n of 'notices' in decision ? decision.notices : []) notice(ctx, 'notice', n)
+    warnUnattributed(ctx, plan)
     if (decision.kind === 'refuse') {
       notice(ctx, 'error', decision.reason)
       return 1
@@ -532,16 +601,22 @@ async function cut(ctx: Context, o: CutOptions): Promise<number> {
     try {
       await gh.updateRef(`heads/${BRANCH}`, commit.sha)
     } catch (e) {
-      if (
-        e instanceof GitHubError &&
-        (e.status === 422 || e.status === 409) &&
-        attempt < MAX_ATTEMPTS
-      ) {
-        notice(ctx, 'notice', `main moved while cutting (attempt ${attempt}); planning again`)
-        if (!o.fetch) throw new ReleaseError('main moved; rerun with --fetch to retry')
-        continue
+      if (!(e instanceof GitHubError) || (e.status !== 422 && e.status !== 409)) throw e
+      // Retry only when main really moved; anything else (a ruleset refusing
+      // the github.token fallback, a protected branch) is reported as it is.
+      const now = await gh.getRef(`heads/${BRANCH}`)
+      if (now === head) {
+        throw new ReleaseError(
+          `GitHub refused to move main to the release commit (${e.status}): ${e.message}.` +
+            (fallback
+              ? ' The release ran with the github.token fallback; a ruleset on main lets only exponet-bot bypass it: install the app and set BOT_CLIENT_ID / BOT_APP_KEY in environment "release" (versioning.md §6).'
+              : ' Check the rulesets of main: exponet-bot must be a bypass actor (pull-requests.md §7).'),
+        )
       }
-      throw e
+      if (attempt >= MAX_ATTEMPTS) break
+      notice(ctx, 'notice', `main moved while cutting (attempt ${attempt}); planning again`)
+      if (!o.fetch) throw new ReleaseError('main moved; rerun with --fetch to retry')
+      continue
     }
     log(ctx)
     log(
@@ -662,10 +737,10 @@ export async function main(
     git: new Git(root),
     gh,
     repo: { repository },
-    rules: pathRules(readWorkspaces(root)),
+    rules: readPathRules(root),
     env,
     out: [],
-    labels: new Map(),
+    pulls: new Map(),
   }
   try {
     const fetch = flag(args, '--fetch')
@@ -679,9 +754,10 @@ export async function main(
           notice(
             ctx,
             'notice',
-            'no GITHUB_TOKEN: pull request labels (breaking, security, version: …) are not read',
+            'no GITHUB_TOKEN: pull requests are not resolved; only merge subjects "<title> (#N)" count and labels (breaking, security, major: …) are not read',
           )
         }
+        warnUnattributed(ctx, plan)
         if (json) {
           console.log(JSON.stringify(plan, null, 2))
         } else {
@@ -719,6 +795,7 @@ export async function main(
           for (const p of plan.problems) notice(ctx, 'error', p.message)
           return 1
         }
+        warnUnattributed(ctx, plan)
         const hold = await readHold(ctx)
         if (!dryRun) await refreshDrafts(ctx, plan.pendings, hold)
         log(ctx)
@@ -731,13 +808,10 @@ export async function main(
           throw new ReleaseError('--trigger must be schedule, immediate or manual')
         }
         const requested = parseComponents(option(args, '--components'))
-        const sha = option(args, '--sha')
-        if (trigger === 'immediate' && sha === undefined)
-          throw new ReleaseError('--trigger immediate needs --sha')
         if (trigger !== 'manual' && requested !== undefined) {
           throw new ReleaseError('--components is for manual cuts only')
         }
-        return await cut(ctx, { trigger, requested, sha, dryRun, fetch })
+        return await cut(ctx, { trigger, requested, dryRun, fetch })
       }
       case 'bootstrap': {
         const only = parseComponents(option(args, '--components'))
