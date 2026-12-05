@@ -460,7 +460,8 @@ worker verifies every 30 s):
   refused submission (`REGISTRY_CONFLICT`, `cluster_not_confirmed`) is
   explained in words.
 - *Staged rotation* (an active version exists): hand the new password over
-  **first**. While another version of the role is active, a refused login
+  **first**. On an external cluster, while another version of the role is
+  active (an agent-managed cluster rotates through the node), a refused login
   keeps the new one `pending` ("waits for the change on the cluster") for at
   most a day instead of failing it, and the old one stays active. After the
   submission the page shows `ALTER ROLE exponetdb_<role> PASSWORD

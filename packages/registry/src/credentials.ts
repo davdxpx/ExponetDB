@@ -30,8 +30,8 @@ import { type CredentialRecord, credentialFrom, ts } from './records.ts'
  * transaction; a definite failure fails it with a reason; an unreachable
  * cluster leaves it pending for the next round (at most a day).
  *
- * Staged rotation (maturation DBX): while another credential of the role is
- * active, a refused password means the person has not changed it on the
+ * Staged rotation (maturation DBX): on an external cluster, while another
+ * credential of the role is active, a refused password means the person has not changed it on the
  * cluster yet; it stays pending (at most a day, then fails with
  * `authentication_failed`) and is activated at the first round after the
  * change, so ExponetDB's logins break for at most one round (30 s).
@@ -416,12 +416,17 @@ async function verifyOne(
   }
 }
 
-/** Whether another credential of the same cluster role is active (the pending one replaces it). */
+/**
+ * Whether the pending credential is a staged rotation: another credential of the same role is
+ * active on an external cluster. An agent-managed cluster rotates through the node
+ * (`credential.rotate`), so a refused password there fails as before.
+ */
 async function hasOtherActive(q: Queryable, credential: CredentialRecord): Promise<boolean> {
   const { rows } = await q.query(
     'registry.credentials.other_active',
-    `SELECT 1 FROM registry.credentials
-      WHERE cluster_id = $1 AND access_role = $2 AND state = 'active' AND credential_id <> $3`,
+    `SELECT 1 FROM registry.credentials c JOIN registry.clusters k ON k.cluster_id = c.cluster_id
+      WHERE c.cluster_id = $1 AND c.access_role = $2 AND c.state = 'active'
+        AND c.credential_id <> $3 AND k.management_mode = 'external'`,
     [credential.clusterId, credential.accessRole, credential.credentialId],
   )
   return rows.length > 0
