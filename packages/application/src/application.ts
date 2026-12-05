@@ -1232,10 +1232,22 @@ export class Application {
    * the plan's own stored policy evaluation; evaluates and stores nothing.
    */
   async planExplanation(caller: Caller, planId: string): Promise<PlanExplanation> {
-    const read = await this.plan(caller, planId)
-    const plan = await readPlan(this.#d.auth.store, planId)
-    if (plan === undefined) throw new OperationError('PLAN_NOT_FOUND')
-    return explainPlan(read, plan.body, principalOf(caller).client)
+    return this.#d.auth.store.transaction('application.plan.explain', async (tx) => {
+      const plan = isId('pln', planId) ? await readPlan(tx, planId) : undefined
+      // The same rule as plan.get: readable with the read permission of its kind, never by id alone.
+      if (
+        plan === undefined ||
+        !(await this.#mayRead(tx, caller, 'plan.get', plan.kind, {
+          kind: 'plan',
+          subject: subjectOf(plan),
+        }))
+      ) {
+        throw new OperationError('PLAN_NOT_FOUND')
+      }
+      const operations = await operationsOfPlans(tx, [plan.planId])
+      const read = planRead(await planView(tx, plan), operations.get(plan.planId))
+      return explainPlan(read, plan.body, principalOf(caller).client)
+    })
   }
 
   async installation(caller: Caller): Promise<Installation> {
