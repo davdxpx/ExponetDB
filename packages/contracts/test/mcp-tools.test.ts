@@ -168,9 +168,7 @@ describe('MCP tool definitions on the wire', () => {
     const served9 = MCP_SERVED_TOOL_LIST.filter((t) => t.wave === '9').map((t) => t.name)
     expect(served9.sort()).toEqual(['advisors_run', 'backups_list', 'query_stats', 'table_stats'])
     // The maturation initiative (2026-12, workstream AGT) adds agent tools of its own wave.
-    const servedM = MCP_SERVED_TOOL_LIST.filter((t) => (t.wave as string) === 'M').map(
-      (t) => t.name,
-    )
+    const servedM = MCP_SERVED_TOOL_LIST.filter((t) => t.wave === 'M').map((t) => t.name)
     expect(MCP_SERVED_TOOL_LIST.length).toBeLessThanOrEqual(
       wave7.length + served9.length + servedM.length,
     )

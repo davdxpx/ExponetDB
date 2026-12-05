@@ -65,26 +65,29 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // (managed or observed) and its description the refusal TARGET_OBSERVED_ONLY; every list holds it.
 // Re-pinned 2026-12-05 (maturation AGT): the plan and operation tools carry operationId, approval,
 // blockedBy, resolution, operation_get bounded verification results, operation_list a planId filter.
+// Re-pinned 2026-12-05 (maturation AGT, wave M): whoami, plan_explain, findings_list, drift_checks_list
+// for every reader; bundles_list, bundle_ingest and migration_resume_plan where migrations scopes are held
+// (the project tools only for a grant covering both tiers: a restricted grant never covers a project).
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
-    tools: 15,
-    digest: 'sha256:fbb0fa336aa11e0d293dc484a778a75430eb31e76bf6cc7d1941dac6e73959bd',
+    tools: 19,
+    digest: 'sha256:d3a68523dc817a5dc2c245fd03e1c00b982fa78964eade77cf8469dd3204a982',
   },
   'every read, nonprod': {
-    tools: 19,
-    digest: 'sha256:992e1dc695a11668432ecae00943b8d530039f94b0ea9bfcb59dc070ef1ae7bb',
+    tools: 23,
+    digest: 'sha256:674b068576149931b583b3407636094eb2a7f5b6b7e3fe168353e09a8747b47c',
   },
   'agent, nonprod': {
-    tools: 25,
-    digest: 'sha256:0087a999998d779d3171f85857b18ea8820f90536321eb46f25843226554a2eb',
+    tools: 30,
+    digest: 'sha256:9ebaf8e39393bf85a628b2726bbcac4a13789feb0dce76594614a339bd275b39',
   },
   'agent, both tiers': {
-    tools: 26,
-    digest: 'sha256:746037ff15b58b808b4d79ebcdf2998c563b6ce3c1be848c82d5d9ce2594ecb6',
+    tools: 33,
+    digest: 'sha256:bda762107e2a1411e8d829239a52e0177d27d9c317c16a55be480706b8dfb75f',
   },
   'data reader, nonprod': {
-    tools: 22,
-    digest: 'sha256:f2f76ae21928bd9376de44e09c2bb458eafdd3c803fe6cae5f08f437dcf09b55',
+    tools: 26,
+    digest: 'sha256:6d96a8ecb1a036bb4572ead7d9a966e3d880cb2596815a1df4bedebcfc72e678',
   },
 }
 

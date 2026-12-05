@@ -85,6 +85,7 @@ import {
   SessionRevokeResultSchema,
   SessionViewSchema,
 } from './access.ts'
+import { BundleSummarySchema, CallerCredentialSchema } from './agent.ts'
 import {
   BackupOverviewSchema,
   BackupPolicyBodySchema,
@@ -3001,6 +3002,32 @@ const BACKUP_ROUTES: readonly RouteContract[] = [
   },
 ]
 
+/** Maturation AGT (2026-12-05): the reads an agent needs to know where it stands (tool-catalog.md §13). */
+export const AGENT_ROUTES = [
+  {
+    operationId: 'getCurrentCredential',
+    method: 'get',
+    path: '/me/credential',
+    summary:
+      'The calling credential: identity, client, grant or key, scopes, tier and target restrictions, and how many own operations wait for an approval. No secret.',
+    action: 'credential.current.get',
+    pathParams: noParams,
+    response: { status: 200, schema: CallerCredentialSchema },
+    errors: [],
+  },
+  {
+    operationId: 'listBundles',
+    method: 'get',
+    path: '/projects/{projectId}/bundles',
+    summary: 'The stored bundles of a project, the newest revision of each, newest id first.',
+    action: 'migration.bundle.get',
+    pathParams: projectParams,
+    query: z.strictObject(page(200, 50)),
+    response: { status: 200, schema: pageSchema(BundleSummarySchema) },
+    errors: ['NOT_FOUND'],
+  },
+] as const satisfies readonly RouteContract[]
+
 export const ROUTE_LIST: readonly RouteContract[] = [
   ...ROUTES,
   ...REGISTRY_ROUTES,
@@ -3008,4 +3035,5 @@ export const ROUTE_LIST: readonly RouteContract[] = [
   ...MIGRATION_ROUTES,
   ...STEP_UP_ROUTES,
   ...BACKUP_ROUTES,
+  ...AGENT_ROUTES,
 ]

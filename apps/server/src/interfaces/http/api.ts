@@ -1444,6 +1444,16 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         MigrationLintRequestSchema.parse(call.body),
       ),
     ),
+  // Maturation AGT: the stored bundles of a project, and the calling credential (whoami).
+  listBundles: async (app, call) =>
+    value(
+      await app.migrations.bundles(
+        caller(call),
+        ProjectIdSchema.parse(field(call.params, 'projectId')),
+        pageOf(call.query),
+      ),
+    ),
+  getCurrentCredential: async (app, call) => value(await app.currentCredential(caller(call))),
   getBundle: async (app, call) =>
     value(
       await app.migrations.bundle(
