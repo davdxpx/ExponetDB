@@ -1,0 +1,205 @@
+-- Break-glass v2 lifecycle (break-glass.md §8.3). Owner: exdb_migrate. Every table here is
+-- insert-only; nothing is updated or deleted. The frozen breakglass.grants keeps its guard: a
+-- revocation sets revoked_at once, through the trigger of breakglass.revocations only.
+
+-- An activation: one person, one reason, 1 to 5 targets (one grant per target).
+CREATE TABLE breakglass.activations (
+  activation_id     text        PRIMARY KEY CHECK (activation_id ~ '^bga_[0-7][0-9A-HJKMNP-TV-Z]{25}$'),
+  identity_id       text        NOT NULL REFERENCES auth.identities (identity_id) ON DELETE RESTRICT,
+  incident_ref      text        CHECK (incident_ref IS NULL OR incident_ref ~ '^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,63}$'),
+  risk_tier         text        NOT NULL CHECK (risk_tier IN ('elevated', 'high', 'critical')),
+  notification_mode text        NOT NULL CHECK (notification_mode IN ('external', 'degraded_acknowledged')),
+  client_kind       text        NOT NULL CHECK (client_kind IN ('web', 'cli')),
+  reauth_at         timestamptz,
+  based_on_plan_id  text        CHECK (based_on_plan_id IS NULL OR based_on_plan_id ~ '^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$'),
+  reason_sha256     text        NOT NULL CHECK (reason_sha256 ~ '^sha256:[0-9a-f]{64}$'),
+  target_count      integer     NOT NULL CHECK (target_count BETWEEN 1 AND 5),
+  created_at        timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX activations_by_identity ON breakglass.activations (identity_id, created_at);
+
+CREATE TABLE breakglass.grant_activation (
+  grant_id      text PRIMARY KEY REFERENCES breakglass.grants (grant_id) ON DELETE RESTRICT,
+  activation_id text NOT NULL REFERENCES breakglass.activations (activation_id) ON DELETE RESTRICT
+);
+CREATE INDEX grant_activation_by_activation ON breakglass.grant_activation (activation_id);
+
+-- A revocation. kind system has no person; a person's revocation names who.
+CREATE TABLE breakglass.revocations (
+  grant_id    text        PRIMARY KEY REFERENCES breakglass.grants (grant_id) ON DELETE RESTRICT,
+  revoked_by  text        REFERENCES auth.identities (identity_id) ON DELETE RESTRICT,
+  kind        text        NOT NULL CHECK (kind IN ('self', 'owner', 'admin', 'system')),
+  cause       text        NOT NULL CHECK (cause IN ('manual', 'emergency_stop', 'identity_disabled',
+                                                    'identity_erased', 'role_removed', 'sessions_revoked')),
+  reason      text        CHECK (reason IS NULL OR char_length(reason) BETWEEN 1 AND 500),
+  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  CHECK ((kind = 'system') = (revoked_by IS NULL)),
+  CHECK ((kind = 'system') = (cause IN ('identity_disabled', 'identity_erased', 'role_removed', 'sessions_revoked')))
+);
+
+-- The uses of a grant: one row per counted use, numbered as the grant counted it.
+CREATE TABLE breakglass.uses (
+  grant_id     text        NOT NULL REFERENCES breakglass.grants (grant_id) ON DELETE RESTRICT,
+  use_no       integer     NOT NULL CHECK (use_no >= 1),
+  plan_id      text        NOT NULL REFERENCES operations.plans (plan_id) ON DELETE RESTRICT,
+  operation_id text        NOT NULL UNIQUE REFERENCES operations.operations (operation_id) ON DELETE RESTRICT,
+  used_at      timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (grant_id, use_no)
+);
+
+-- Lifecycle events: once-only kinds are unique per grant.
+CREATE TABLE breakglass.events (
+  event_id bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  grant_id text        NOT NULL REFERENCES breakglass.grants (grant_id) ON DELETE RESTRICT,
+  kind     text        NOT NULL CHECK (kind IN ('expired', 'review_due', 'review_overdue', 'escalated',
+                                                'plans_invalidated', 'operations_stopped', 'revocation_audited')),
+  at       timestamptz NOT NULL DEFAULT clock_timestamp(),
+  detail   jsonb       NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(detail) = 'object' AND octet_length(detail::text) <= 4096)
+);
+CREATE UNIQUE INDEX events_once ON breakglass.events (grant_id, kind)
+  WHERE kind IN ('expired', 'review_due', 'review_overdue', 'escalated', 'revocation_audited');
+CREATE INDEX events_by_grant ON breakglass.events (grant_id, event_id);
+
+-- Insert-only, with the database's clock.
+CREATE FUNCTION breakglass.lifecycle_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $fn$
+BEGIN
+  IF TG_OP <> 'INSERT' THEN
+    RAISE EXCEPTION 'break-glass lifecycle records are never changed or deleted' USING ERRCODE = 'EXO11';
+  END IF;
+  IF TG_TABLE_NAME = 'activations' THEN
+    NEW.created_at := clock_timestamp();
+  ELSIF TG_TABLE_NAME = 'revocations' THEN
+    NEW.recorded_at := clock_timestamp();
+  ELSIF TG_TABLE_NAME = 'uses' THEN
+    NEW.used_at := clock_timestamp();
+    IF NOT EXISTS (SELECT FROM breakglass.grants g WHERE g.grant_id = NEW.grant_id AND g.uses = NEW.use_no) THEN
+      RAISE EXCEPTION 'a use is recorded with the use count the grant counted' USING ERRCODE = 'EXO11';
+    END IF;
+  ELSIF TG_TABLE_NAME = 'events' THEN
+    NEW.at := clock_timestamp();
+  END IF;
+  RETURN NEW;
+END
+$fn$;
+REVOKE ALL ON FUNCTION breakglass.lifecycle_guard() FROM PUBLIC;
+CREATE TRIGGER activations_guard BEFORE INSERT OR UPDATE OR DELETE ON breakglass.activations
+  FOR EACH ROW EXECUTE FUNCTION breakglass.lifecycle_guard();
+CREATE TRIGGER grant_activation_guard BEFORE INSERT OR UPDATE OR DELETE ON breakglass.grant_activation
+  FOR EACH ROW EXECUTE FUNCTION breakglass.lifecycle_guard();
+CREATE TRIGGER revocations_guard BEFORE INSERT OR UPDATE OR DELETE ON breakglass.revocations
+  FOR EACH ROW EXECUTE FUNCTION breakglass.lifecycle_guard();
+CREATE TRIGGER uses_guard BEFORE INSERT OR UPDATE OR DELETE ON breakglass.uses
+  FOR EACH ROW EXECUTE FUNCTION breakglass.lifecycle_guard();
+CREATE TRIGGER events_guard BEFORE INSERT OR UPDATE OR DELETE ON breakglass.events
+  FOR EACH ROW EXECUTE FUNCTION breakglass.lifecycle_guard();
+CREATE TRIGGER activations_no_truncate BEFORE TRUNCATE ON breakglass.activations
+  FOR EACH STATEMENT EXECUTE FUNCTION control.reject_change();
+CREATE TRIGGER grant_activation_no_truncate BEFORE TRUNCATE ON breakglass.grant_activation
+  FOR EACH STATEMENT EXECUTE FUNCTION control.reject_change();
+CREATE TRIGGER revocations_no_truncate BEFORE TRUNCATE ON breakglass.revocations
+  FOR EACH STATEMENT EXECUTE FUNCTION control.reject_change();
+CREATE TRIGGER uses_no_truncate BEFORE TRUNCATE ON breakglass.uses
+  FOR EACH STATEMENT EXECUTE FUNCTION control.reject_change();
+CREATE TRIGGER events_no_truncate BEFORE TRUNCATE ON breakglass.events
+  FOR EACH STATEMENT EXECUTE FUNCTION control.reject_change();
+
+-- A revocation sets the grant's revoked_at to its own time, once: a grant already revoked (or a
+-- revocation of an unknown grant) refuses the revocation. Owned by exdb_migrate, so the worker
+-- (whose access changes revoke grants) needs no update right on the frozen table.
+CREATE FUNCTION breakglass.revocation_apply() RETURNS trigger LANGUAGE plpgsql
+  SECURITY DEFINER SET search_path = '' AS $fn$
+BEGIN
+  UPDATE breakglass.grants SET revoked_at = NEW.recorded_at
+   WHERE grant_id = NEW.grant_id AND revoked_at IS NULL;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'the grant is unknown or already revoked' USING ERRCODE = 'EXO11';
+  END IF;
+  RETURN NEW;
+END
+$fn$;
+REVOKE ALL ON FUNCTION breakglass.revocation_apply() FROM PUBLIC;
+CREATE TRIGGER revocations_apply AFTER INSERT ON breakglass.revocations
+  FOR EACH ROW EXECUTE FUNCTION breakglass.revocation_apply();
+
+-- No revocation of a grant without its revocation record (checked at commit).
+CREATE FUNCTION breakglass.revoked_needs_record() RETURNS trigger LANGUAGE plpgsql
+  SECURITY DEFINER SET search_path = '' AS $fn$
+BEGIN
+  IF NEW.revoked_at IS NOT NULL AND OLD.revoked_at IS NULL
+     AND NOT EXISTS (SELECT FROM breakglass.revocations r WHERE r.grant_id = NEW.grant_id) THEN
+    RAISE EXCEPTION 'a grant is revoked only by a revocation record' USING ERRCODE = 'EXO11';
+  END IF;
+  RETURN NULL;
+END
+$fn$;
+REVOKE ALL ON FUNCTION breakglass.revoked_needs_record() FROM PUBLIC;
+CREATE CONSTRAINT TRIGGER grants_revoked_needs_record AFTER UPDATE OF revoked_at ON breakglass.grants
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION breakglass.revoked_needs_record();
+
+-- System revocation: every grant of the identity that is not revoked and not yet expired ends.
+CREATE FUNCTION breakglass.revoke_for_identity(p_identity text, p_cause text) RETURNS integer
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $fn$
+DECLARE
+  n integer;
+BEGIN
+  INSERT INTO breakglass.revocations (grant_id, revoked_by, kind, cause)
+  SELECT g.grant_id, NULL, 'system', p_cause
+    FROM breakglass.grants g
+   WHERE g.identity_id = p_identity AND g.revoked_at IS NULL AND g.expires_at > clock_timestamp()
+   ORDER BY g.grant_id;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END
+$fn$;
+REVOKE ALL ON FUNCTION breakglass.revoke_for_identity(text, text) FROM PUBLIC;
+
+CREATE FUNCTION breakglass.on_identity_change() RETURNS trigger LANGUAGE plpgsql
+  SECURITY DEFINER SET search_path = '' AS $fn$
+BEGIN
+  IF NEW.state = 'disabled' AND OLD.state IS DISTINCT FROM 'disabled' THEN
+    PERFORM breakglass.revoke_for_identity(NEW.identity_id, 'identity_disabled');
+  ELSIF NEW.state = 'erased' AND OLD.state IS DISTINCT FROM 'erased' THEN
+    PERFORM breakglass.revoke_for_identity(NEW.identity_id, 'identity_erased');
+  END IF;
+  RETURN NULL;
+END
+$fn$;
+REVOKE ALL ON FUNCTION breakglass.on_identity_change() FROM PUBLIC;
+CREATE TRIGGER identities_breakglass_revoke AFTER UPDATE OF state ON auth.identities
+  FOR EACH ROW EXECUTE FUNCTION breakglass.on_identity_change();
+
+-- Activation is owner-only: removing the identity's last active owner binding ends its grants.
+CREATE FUNCTION breakglass.on_binding_change() RETURNS trigger LANGUAGE plpgsql
+  SECURITY DEFINER SET search_path = '' AS $fn$
+BEGIN
+  IF OLD.state = 'active' AND NEW.state <> 'active' AND NEW.role_id = 'owner'
+     AND NOT EXISTS (SELECT FROM auth.role_bindings b
+                      WHERE b.identity_id = NEW.identity_id AND b.role_id = 'owner' AND b.state = 'active') THEN
+    PERFORM breakglass.revoke_for_identity(NEW.identity_id, 'role_removed');
+  END IF;
+  RETURN NULL;
+END
+$fn$;
+REVOKE ALL ON FUNCTION breakglass.on_binding_change() FROM PUBLIC;
+CREATE TRIGGER role_bindings_breakglass_revoke AFTER UPDATE OF state ON auth.role_bindings
+  FOR EACH ROW EXECUTE FUNCTION breakglass.on_binding_change();
+
+-- Signing out everywhere, or a recovery, ends the person's grants (a stolen session must not keep one).
+CREATE FUNCTION breakglass.on_sessions_revoked() RETURNS trigger LANGUAGE plpgsql
+  SECURITY DEFINER SET search_path = '' AS $fn$
+BEGIN
+  IF OLD.revoke_reason IS NULL AND NEW.revoke_reason IN ('others_revoked', 'recovery', 'out_of_band_recovery') THEN
+    PERFORM breakglass.revoke_for_identity(NEW.identity_id, 'sessions_revoked');
+  END IF;
+  RETURN NULL;
+END
+$fn$;
+REVOKE ALL ON FUNCTION breakglass.on_sessions_revoked() FROM PUBLIC;
+CREATE TRIGGER web_sessions_breakglass_revoke AFTER UPDATE OF revoke_reason ON auth.web_sessions
+  FOR EACH ROW EXECUTE FUNCTION breakglass.on_sessions_revoked();
+
+GRANT SELECT ON breakglass.activations, breakglass.grant_activation, breakglass.revocations,
+                breakglass.uses, breakglass.events TO exdb_serve, exdb_worker;
+GRANT INSERT ON breakglass.activations, breakglass.grant_activation, breakglass.revocations,
+                breakglass.uses, breakglass.events TO exdb_serve;
+GRANT INSERT ON breakglass.revocations, breakglass.events TO exdb_worker;

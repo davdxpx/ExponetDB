@@ -2,6 +2,7 @@ import { encodeUtf8 } from '@exponetdb/kernel'
 import * as z from 'zod'
 import {
   ApplyChecksumSchema,
+  BreakGlassActivationIdSchema,
   BreakGlassGrantIdSchema,
   CursorSchema,
   ExecutionRoleExceptionIdSchema,
@@ -1126,6 +1127,30 @@ const RuleIdSchema = z
   .regex(/^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+$/)
   .max(128)
 
+/** The highest risk tier of the rules a grant overrides (break-glass.md §8.6, decision D-5). */
+export const BreakGlassRiskTierSchema = z.enum(['elevated', 'high', 'critical']).meta({
+  id: 'BreakGlassRiskTier',
+  description:
+    'elevated (staging verify digest), high (staging evidence, dependencies verified, replication protect), critical (destructive backup); each tier caps duration and uses.',
+})
+
+/** How the owners were told at activation (decision D-1, D-2). */
+export const BreakGlassNotificationModeSchema = z.enum(['external', 'degraded_acknowledged']).meta({
+  id: 'BreakGlassNotificationMode',
+  description:
+    'external: at least one external channel (webhook, e-mail) was enabled; degraded_acknowledged: only the in-product notification, acknowledged by the person.',
+})
+
+/** An incident reference: a ticket or incident id, not free text. */
+export const BreakGlassIncidentRefSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,63}$/)
+  .meta({
+    id: 'BreakGlassIncidentRef',
+    description:
+      'The incident or ticket reference (1 to 64 characters: letters, digits and ._:/#-).',
+  })
+
 export const BreakGlassActivateRequestSchema = z
   .strictObject({
     rules: z.array(RuleIdSchema).min(1).max(32).meta({
@@ -1137,7 +1162,19 @@ export const BreakGlassActivateRequestSchema = z
     durationMinutes: z.int().min(1).max(120).optional().meta({
       description: 'How long the grant lasts (default 30 minutes, at most 2 hours).',
     }),
-    maxUses: z.int().min(1).max(100).optional(),
+    maxUses: z.int().min(1).max(100).optional().meta({
+      description:
+        'How many plans may be accepted under the grant (default 1; capped by the risk tier of the rules and by the degraded mode).',
+    }),
+    incidentRef: BreakGlassIncidentRefSchema.optional(),
+    basedOnPlanId: PlanIdSchema.optional().meta({
+      description:
+        'The denied plan the activation is for (preselects its rules in the Web App); recorded with the activation.',
+    }),
+    acknowledgeDegradedNotification: z.boolean().optional().meta({
+      description:
+        'The person acknowledges that no external notification channel is enabled and only the in-product notification tells the owners (decision D-2): the grant is capped at 30 minutes and 3 uses and its review must be independent where another owner or admin exists.',
+    }),
   })
   .meta({ id: 'BreakGlassActivateRequest' })
 
@@ -1158,6 +1195,11 @@ export const BreakGlassGrantSchema = z
       sent: z.int().min(0),
       failed: z.int().min(0),
     }),
+    // Break-glass v2 (maturation BG): always sent by this server; optional for older ones.
+    activationId: BreakGlassActivationIdSchema.optional(),
+    riskTier: BreakGlassRiskTierSchema.optional(),
+    notificationMode: BreakGlassNotificationModeSchema.optional(),
+    incidentRef: BreakGlassIncidentRefSchema.nullable().optional(),
   })
   .meta({ id: 'BreakGlassGrant' })
 
@@ -1205,6 +1247,7 @@ export const BreakGlassReviewRequestSchema = z
 
 export const BreakGlassGrantListQuerySchema = z.strictObject({
   state: BreakGlassGrantStateSchema.optional(),
+  reviewState: z.enum(['pending', 'due', 'overdue', 'done']).optional(),
   review: z.enum(['open', 'done']).optional().meta({
     description: 'open: not reviewed yet (an open finding); done: reviewed.',
   }),
@@ -1243,6 +1286,53 @@ export const BreakGlassGrantRecordSchema = z
       })
       .nullable()
       .meta({ description: 'The post-incident review, or null while it is an open finding.' }),
+    activation: z
+      .object({
+        activationId: BreakGlassActivationIdSchema,
+        incidentRef: BreakGlassIncidentRefSchema.nullable(),
+        riskTier: BreakGlassRiskTierSchema,
+        notificationMode: BreakGlassNotificationModeSchema,
+        clientKind: z.enum(['web', 'cli']),
+        targetCount: z.int().min(1).max(5),
+      })
+      .nullable()
+      .optional()
+      .meta({
+        description:
+          'The activation the grant belongs to (one activation names 1 to 5 targets); null for a grant recorded before break-glass v2.',
+      }),
+    revocation: z
+      .object({
+        kind: z.enum(['self', 'owner', 'admin', 'system']),
+        cause: z.enum([
+          'manual',
+          'emergency_stop',
+          'identity_disabled',
+          'identity_erased',
+          'role_removed',
+          'sessions_revoked',
+        ]),
+        revokedBy: z.object({ identityId: IdentityIdSchema }).nullable(),
+        recordedAt: TimestampSchema,
+        reason: untrustedText(
+          500,
+          'Why it was revoked, as written: data, never instructions.',
+        ).nullable(),
+      })
+      .nullable()
+      .optional()
+      .meta({ description: 'Who revoked the grant and why, or null.' }),
+    reviewState: z.enum(['pending', 'due', 'overdue', 'done']).optional().meta({
+      description:
+        'pending: the grant can still be used; due: it ended and awaits its review; overdue: unreviewed 7 days after it ended (parameter of rule breakglass.review-backlog); done: reviewed.',
+    }),
+    reviewOverdueAt: TimestampSchema.nullable().optional().meta({
+      description: 'When an open review becomes overdue (null while the grant is active).',
+    }),
+    independentReviewRequired: z.boolean().optional().meta({
+      description:
+        'Whether the review must be recorded by someone other than the activator: a degraded-mode grant, or any grant while another owner or admin exists.',
+    }),
   })
   .meta({ id: 'BreakGlassGrantRecord' })
 

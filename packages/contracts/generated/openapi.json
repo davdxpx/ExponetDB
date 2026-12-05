@@ -864,6 +864,17 @@
               "statement.raw.get",
               "breakglass.list",
               "breakglass.review",
+              "breakglass.revoke_own",
+              "breakglass.revoke",
+              "breakglass.read",
+              "me.breakglass.list",
+              "me.notifications.list",
+              "me.notifications.acknowledge",
+              "notify.channel.create.plan",
+              "notify.channel.change.plan",
+              "notify.channel.list",
+              "notify.channel.create",
+              "notify.channel.change",
               "query.history.list",
               "saved_query.list",
               "saved_query.get",
@@ -4434,13 +4445,26 @@
       "BreakGlassActivateRequest": {
         "additionalProperties": false,
         "properties": {
+          "acknowledgeDegradedNotification": {
+            "description": "The person acknowledges that no external notification channel is enabled and only the in-product notification tells the owners (decision D-2): the grant is capped at 30 minutes and 3 uses and its review must be independent where another owner or admin exists.",
+            "type": "boolean"
+          },
+          "basedOnPlanId": {
+            "description": "The denied plan the activation is for (preselects its rules in the Web App); recorded with the activation.",
+            "pattern": "^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
           "durationMinutes": {
             "description": "How long the grant lasts (default 30 minutes, at most 2 hours).",
             "maximum": 120,
             "minimum": 1,
             "type": "integer"
           },
+          "incidentRef": {
+            "$ref": "#/components/schemas/BreakGlassIncidentRef"
+          },
           "maxUses": {
+            "description": "How many plans may be accepted under the grant (default 1; capped by the risk tier of the rules and by the degraded mode).",
             "maximum": 100,
             "minimum": 1,
             "type": "integer"
@@ -4469,8 +4493,149 @@
         ],
         "type": "object"
       },
+      "BreakGlassActivation": {
+        "properties": {
+          "activationId": {
+            "description": "Entity id `^bga_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "pattern": "^bga_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/BreakGlassGrant"
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "type": "array"
+          },
+          "incidentRef": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BreakGlassIncidentRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notificationMode": {
+            "$ref": "#/components/schemas/BreakGlassNotificationMode"
+          },
+          "notifications": {
+            "properties": {
+              "deliveriesQueued": {
+                "description": "External deliveries queued in the outbox (retried until delivered).",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "inProduct": {
+                "description": "In-product notifications written in the activation transaction.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "inProduct",
+              "deliveriesQueued"
+            ],
+            "type": "object"
+          },
+          "riskTier": {
+            "$ref": "#/components/schemas/BreakGlassRiskTier"
+          }
+        },
+        "required": [
+          "activationId",
+          "riskTier",
+          "notificationMode",
+          "incidentRef",
+          "grants",
+          "notifications"
+        ],
+        "type": "object"
+      },
+      "BreakGlassActivationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "acknowledgeDegradedNotification": {
+            "description": "The person acknowledges that no external notification channel is enabled and only the in-product notification tells the owners (decision D-2): the grant is capped at 30 minutes and 3 uses and its review must be independent where another owner or admin exists.",
+            "type": "boolean"
+          },
+          "basedOnPlanId": {
+            "description": "The denied plan the activation is for (preselects its rules in the Web App); recorded with the activation.",
+            "pattern": "^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "durationMinutes": {
+            "description": "How long the grant lasts (default 30 minutes, at most 2 hours).",
+            "maximum": 120,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "incidentRef": {
+            "$ref": "#/components/schemas/BreakGlassIncidentRef"
+          },
+          "maxUses": {
+            "description": "How many plans may be accepted under the grant (default 1; capped by the risk tier of the rules and by the degraded mode).",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reason": {
+            "description": "Why, stored verbatim and shown with every use (at least 20 characters).",
+            "maxLength": 2000,
+            "minLength": 20,
+            "type": "string"
+          },
+          "rules": {
+            "description": "The policy rule ids to override; only rules marked overridable by break-glass.",
+            "items": {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)+$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "type": "array"
+          },
+          "targets": {
+            "description": "The targets, named explicitly (1 to 5; no cluster or wildcard): one frozen grant per target, linked by the activation.",
+            "items": {
+              "anyOf": [
+                {
+                  "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                {
+                  "description": "Target path <product>/<project>/<environment>.",
+                  "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                  "type": "string"
+                }
+              ],
+              "description": "A target as tgt_ id or as path <product>/<project>/<environment>."
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "rules",
+          "reason",
+          "targets"
+        ],
+        "type": "object"
+      },
       "BreakGlassGrant": {
         "properties": {
+          "activationId": {
+            "description": "Entity id `^bga_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "pattern": "^bga_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
           "createdAt": {
             "description": "RFC 3339 UTC timestamp ending in Z.",
             "format": "date-time",
@@ -4488,6 +4653,16 @@
             "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
+          "incidentRef": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BreakGlassIncidentRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "maxUses": {
             "anyOf": [
               {
@@ -4499,6 +4674,9 @@
                 "type": "null"
               }
             ]
+          },
+          "notificationMode": {
+            "$ref": "#/components/schemas/BreakGlassNotificationMode"
           },
           "notifications": {
             "properties": {
@@ -4555,6 +4733,9 @@
               }
             ]
           },
+          "riskTier": {
+            "$ref": "#/components/schemas/BreakGlassRiskTier"
+          },
           "rules": {
             "items": {
               "maxLength": 128,
@@ -4586,6 +4767,246 @@
           "revokedAt",
           "reviewedAt",
           "notifications"
+        ],
+        "type": "object"
+      },
+      "BreakGlassGrantDetail": {
+        "properties": {
+          "acknowledgements": {
+            "items": {
+              "properties": {
+                "acknowledgedAt": {
+                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
+                "identityId": {
+                  "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "identityId",
+                "acknowledgedAt"
+              ],
+              "type": "object"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "deliveries": {
+            "items": {
+              "properties": {
+                "attempts": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "channelId": {
+                  "description": "Entity id `^nch_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "pattern": "^nch_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                "deliveryId": {
+                  "description": "Entity id `^ndl_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "pattern": "^ndl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                "event": {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "lastErrorCode": {
+                  "anyOf": [
+                    {
+                      "maxLength": 64,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sentAt": {
+                  "anyOf": [
+                    {
+                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "status": {
+                  "enum": [
+                    "pending",
+                    "sent",
+                    "failed",
+                    "abandoned"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "deliveryId",
+                "channelId",
+                "event",
+                "status",
+                "attempts",
+                "lastErrorCode",
+                "sentAt"
+              ],
+              "type": "object"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "grant": {
+            "$ref": "#/components/schemas/BreakGlassGrantRecord"
+          },
+          "observedAt": {
+            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "plans": {
+            "items": {
+              "properties": {
+                "createdAt": {
+                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
+                "kind": {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                "planId": {
+                  "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "pattern": "^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                "state": {
+                  "maxLength": 32,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "planId",
+                "kind",
+                "state",
+                "createdAt"
+              ],
+              "type": "object"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "siblings": {
+            "description": "The other grants of the same activation (one per further target).",
+            "items": {
+              "description": "Entity id `^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            "maxItems": 4,
+            "type": "array"
+          },
+          "timeline": {
+            "items": {
+              "$ref": "#/components/schemas/BreakGlassTimelineEntry"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "uses": {
+            "items": {
+              "properties": {
+                "operation": {
+                  "properties": {
+                    "applyOutcome": {
+                      "maxLength": 32,
+                      "type": "string"
+                    },
+                    "errorCode": {
+                      "anyOf": [
+                        {
+                          "maxLength": 64,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "state": {
+                      "maxLength": 32,
+                      "type": "string"
+                    },
+                    "verificationOutcome": {
+                      "maxLength": 32,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "applyOutcome",
+                    "verificationOutcome",
+                    "errorCode"
+                  ],
+                  "type": "object"
+                },
+                "operationId": {
+                  "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                "planId": {
+                  "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "pattern": "^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                "useNo": {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "usedAt": {
+                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "useNo",
+                "planId",
+                "operationId",
+                "usedAt",
+                "operation"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "required": [
+          "grant",
+          "siblings",
+          "plans",
+          "uses",
+          "deliveries",
+          "acknowledgements",
+          "timeline",
+          "observedAt"
         ],
         "type": "object"
       },
@@ -4644,6 +5065,60 @@
             ],
             "type": "object"
           },
+          "activation": {
+            "anyOf": [
+              {
+                "properties": {
+                  "activationId": {
+                    "description": "Entity id `^bga_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "pattern": "^bga_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                    "type": "string"
+                  },
+                  "clientKind": {
+                    "enum": [
+                      "web",
+                      "cli"
+                    ],
+                    "type": "string"
+                  },
+                  "incidentRef": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/BreakGlassIncidentRef"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "notificationMode": {
+                    "$ref": "#/components/schemas/BreakGlassNotificationMode"
+                  },
+                  "riskTier": {
+                    "$ref": "#/components/schemas/BreakGlassRiskTier"
+                  },
+                  "targetCount": {
+                    "maximum": 5,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "activationId",
+                  "incidentRef",
+                  "riskTier",
+                  "notificationMode",
+                  "clientKind",
+                  "targetCount"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The activation the grant belongs to (one activation names 1 to 5 targets); null for a grant recorded before break-glass v2."
+          },
           "createdAt": {
             "description": "RFC 3339 UTC timestamp ending in Z.",
             "format": "date-time",
@@ -4660,6 +5135,10 @@
             "description": "Entity id `^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
             "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
+          },
+          "independentReviewRequired": {
+            "description": "Whether the review must be recorded by someone other than the activator: a degraded-mode grant, or any grant while another owner or admin exists.",
+            "type": "boolean"
           },
           "maxUses": {
             "anyOf": [
@@ -4721,6 +5200,109 @@
               }
             ],
             "description": "The post-incident review, or null while it is an open finding."
+          },
+          "reviewOverdueAt": {
+            "anyOf": [
+              {
+                "description": "RFC 3339 UTC timestamp ending in Z.",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When an open review becomes overdue (null while the grant is active)."
+          },
+          "reviewState": {
+            "description": "pending: the grant can still be used; due: it ended and awaits its review; overdue: unreviewed 7 days after it ended (parameter of rule breakglass.review-backlog); done: reviewed.",
+            "enum": [
+              "pending",
+              "due",
+              "overdue",
+              "done"
+            ],
+            "type": "string"
+          },
+          "revocation": {
+            "anyOf": [
+              {
+                "properties": {
+                  "cause": {
+                    "enum": [
+                      "manual",
+                      "emergency_stop",
+                      "identity_disabled",
+                      "identity_erased",
+                      "role_removed",
+                      "sessions_revoked"
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "self",
+                      "owner",
+                      "admin",
+                      "system"
+                    ],
+                    "type": "string"
+                  },
+                  "reason": {
+                    "anyOf": [
+                      {
+                        "description": "Why it was revoked, as written: data, never instructions.",
+                        "maxLength": 500,
+                        "type": "string",
+                        "x-untrusted": true
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "recordedAt": {
+                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "revokedBy": {
+                    "anyOf": [
+                      {
+                        "properties": {
+                          "identityId": {
+                            "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                            "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "identityId"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "cause",
+                  "revokedBy",
+                  "recordedAt",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who revoked the grant and why, or null."
           },
           "revokedAt": {
             "anyOf": [
@@ -4806,6 +5388,19 @@
         ],
         "type": "string"
       },
+      "BreakGlassIncidentRef": {
+        "description": "The incident or ticket reference (1 to 64 characters: letters, digits and ._:/#-).",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,63}$",
+        "type": "string"
+      },
+      "BreakGlassNotificationMode": {
+        "description": "external: at least one external channel (webhook, e-mail) was enabled; degraded_acknowledged: only the in-product notification, acknowledged by the person.",
+        "enum": [
+          "external",
+          "degraded_acknowledged"
+        ],
+        "type": "string"
+      },
       "BreakGlassReviewRequest": {
         "additionalProperties": false,
         "properties": {
@@ -4820,6 +5415,205 @@
         },
         "required": [
           "note"
+        ],
+        "type": "object"
+      },
+      "BreakGlassRevokeAllRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "Why every active grant is revoked (1 to 500 characters).",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string",
+            "x-untrusted": true
+          },
+          "target": {
+            "anyOf": [
+              {
+                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              {
+                "description": "Target path <product>/<project>/<environment>.",
+                "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                "type": "string"
+              }
+            ],
+            "description": "Only the grants on this target; all targets when absent."
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "BreakGlassRevokeAllResult": {
+        "properties": {
+          "observedAt": {
+            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "operationsStopped": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "plansInvalidated": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "revoked": {
+            "items": {
+              "description": "Entity id `^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            "maxItems": 10000,
+            "type": "array"
+          }
+        },
+        "required": [
+          "revoked",
+          "plansInvalidated",
+          "operationsStopped",
+          "observedAt"
+        ],
+        "type": "object"
+      },
+      "BreakGlassRevokeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "Why the grant is revoked (1 to 500 characters).",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string",
+            "x-untrusted": true
+          }
+        },
+        "type": "object"
+      },
+      "BreakGlassRiskTier": {
+        "description": "elevated (staging verify digest), high (staging evidence, dependencies verified, replication protect), critical (destructive backup); each tier caps duration and uses.",
+        "enum": [
+          "elevated",
+          "high",
+          "critical"
+        ],
+        "type": "string"
+      },
+      "BreakGlassTimelineEntry": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "properties": {
+                  "identityId": {
+                    "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "identityId"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person, or null for the system (the worker, a database trigger)."
+          },
+          "at": {
+            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "Bounded facts of the entry (states, counts, codes); never a reason.",
+            "propertyNames": {
+              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$",
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "kind": {
+            "enum": [
+              "activated",
+              "planned",
+              "used",
+              "revoked",
+              "expired",
+              "plans_invalidated",
+              "operations_stopped",
+              "review_due",
+              "review_overdue",
+              "escalated",
+              "notified",
+              "delivered",
+              "delivery_failed",
+              "delivery_abandoned",
+              "acknowledged",
+              "reviewed"
+            ],
+            "type": "string"
+          },
+          "operationId": {
+            "anyOf": [
+              {
+                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "planId": {
+            "anyOf": [
+              {
+                "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "pattern": "^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "kind",
+          "actor",
+          "planId",
+          "operationId",
+          "detail"
         ],
         "type": "object"
       },
@@ -13638,6 +14432,439 @@
         ],
         "type": "object"
       },
+      "Notification": {
+        "properties": {
+          "acknowledgedAt": {
+            "anyOf": [
+              {
+                "description": "RFC 3339 UTC timestamp ending in Z.",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "breakglass.activated",
+              "breakglass.escalated",
+              "breakglass.revoked",
+              "breakglass.review_due",
+              "breakglass.review_overdue",
+              "notification.delivery_abandoned"
+            ],
+            "type": "string"
+          },
+          "notificationId": {
+            "description": "Entity id `^ntf_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "pattern": "^ntf_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "subject": {
+            "properties": {
+              "activatedBy": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "identityId": {
+                        "description": "Entity id `^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                        "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "identityId"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "activationId": {
+                "anyOf": [
+                  {
+                    "description": "Entity id `^bga_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "pattern": "^bga_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "expiresAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "grantId": {
+                "anyOf": [
+                  {
+                    "description": "Entity id `^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "notificationMode": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/BreakGlassNotificationMode"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "riskTier": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/BreakGlassRiskTier"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "rules": {
+                "items": {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              "targetId": {
+                "anyOf": [
+                  {
+                    "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "targetPath": {
+                "anyOf": [
+                  {
+                    "description": "Target path <product>/<project>/<environment>.",
+                    "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tier": {
+                "anyOf": [
+                  {
+                    "description": "Authorization tier (C-24).",
+                    "enum": [
+                      "prod",
+                      "nonprod"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "grantId",
+              "activationId",
+              "targetId",
+              "targetPath",
+              "tier",
+              "rules",
+              "expiresAt",
+              "activatedBy",
+              "riskTier",
+              "notificationMode"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "notificationId",
+          "kind",
+          "createdAt",
+          "acknowledgedAt",
+          "subject"
+        ],
+        "type": "object"
+      },
+      "NotificationChannel": {
+        "properties": {
+          "changedAt": {
+            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "changedByOperationId": {
+            "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "channelId": {
+            "description": "Entity id `^nch_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "pattern": "^nch_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "endpointHost": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The host of a webhook endpoint (the full URL and the signing secret are never returned)."
+          },
+          "kind": {
+            "enum": [
+              "webhook",
+              "email"
+            ],
+            "type": "string"
+          },
+          "lastDelivery": {
+            "anyOf": [
+              {
+                "properties": {
+                  "at": {
+                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "errorCode": {
+                    "anyOf": [
+                      {
+                        "maxLength": 64,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "sent",
+                      "failed",
+                      "abandoned"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status",
+                  "at",
+                  "errorCode"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "enabled",
+              "disabled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "channelId",
+          "kind",
+          "name",
+          "endpointHost",
+          "state",
+          "revision",
+          "changedByOperationId",
+          "changedAt",
+          "lastDelivery"
+        ],
+        "type": "object"
+      },
+      "NotificationChannelChangeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "secret": {
+            "description": "The HMAC-SHA256 signing secret (32 to 256 visible ASCII characters): sealed into the secrets store when the plan is made, never stored in the plan and never returned.",
+            "pattern": "^[!-~]{32,256}$",
+            "type": "string",
+            "writeOnly": true
+          },
+          "state": {
+            "enum": [
+              "enabled",
+              "disabled"
+            ],
+            "type": "string"
+          },
+          "webhookEndpoint": {
+            "description": "The https endpoint the signed POST goes to: a DNS host name (no IP literal, no localhost), no credentials, no fragment.",
+            "format": "uri",
+            "maxLength": 512,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "NotificationChannelCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "webhook",
+            "type": "string"
+          },
+          "name": {
+            "description": "A label of the channel (1 to 64 characters).",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$",
+            "type": "string"
+          },
+          "secret": {
+            "description": "The HMAC-SHA256 signing secret (32 to 256 visible ASCII characters): sealed into the secrets store when the plan is made, never stored in the plan and never returned.",
+            "pattern": "^[!-~]{32,256}$",
+            "type": "string",
+            "writeOnly": true
+          },
+          "webhookEndpoint": {
+            "description": "The https endpoint the signed POST goes to: a DNS host name (no IP literal, no localhost), no credentials, no fragment.",
+            "format": "uri",
+            "maxLength": 512,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "webhookEndpoint",
+          "secret"
+        ],
+        "type": "object"
+      },
+      "NotificationChannelList": {
+        "properties": {
+          "enabledExternal": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NotificationChannel"
+            },
+            "maxItems": 32,
+            "type": "array"
+          },
+          "observedAt": {
+            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "source": {
+            "const": "live",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "enabledExternal",
+          "source",
+          "observedAt"
+        ],
+        "type": "object"
+      },
+      "NotificationList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Notification"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{1,512}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observedAt": {
+            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "source": {
+            "const": "live",
+            "type": "string"
+          },
+          "unacknowledged": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "unacknowledged",
+          "nextCursor",
+          "source",
+          "observedAt"
+        ],
+        "type": "object"
+      },
       "OAuthClient": {
         "properties": {
           "activeGrantCount": {
@@ -14322,6 +15549,17 @@
               "statement.raw.get",
               "breakglass.list",
               "breakglass.review",
+              "breakglass.revoke_own",
+              "breakglass.revoke",
+              "breakglass.read",
+              "me.breakglass.list",
+              "me.notifications.list",
+              "me.notifications.acknowledge",
+              "notify.channel.create.plan",
+              "notify.channel.change.plan",
+              "notify.channel.list",
+              "notify.channel.create",
+              "notify.channel.change",
               "query.history.list",
               "saved_query.list",
               "saved_query.get",
@@ -15181,6 +16419,17 @@
               "statement.raw.get",
               "breakglass.list",
               "breakglass.review",
+              "breakglass.revoke_own",
+              "breakglass.revoke",
+              "breakglass.read",
+              "me.breakglass.list",
+              "me.notifications.list",
+              "me.notifications.acknowledge",
+              "notify.channel.create.plan",
+              "notify.channel.change.plan",
+              "notify.channel.list",
+              "notify.channel.create",
+              "notify.channel.change",
               "query.history.list",
               "saved_query.list",
               "saved_query.get",
@@ -16096,6 +17345,17 @@
               "statement.raw.get",
               "breakglass.list",
               "breakglass.review",
+              "breakglass.revoke_own",
+              "breakglass.revoke",
+              "breakglass.read",
+              "me.breakglass.list",
+              "me.notifications.list",
+              "me.notifications.acknowledge",
+              "notify.channel.create.plan",
+              "notify.channel.change.plan",
+              "notify.channel.list",
+              "notify.channel.create",
+              "notify.channel.change",
               "query.history.list",
               "saved_query.list",
               "saved_query.get",
@@ -16546,6 +17806,17 @@
               "statement.raw.get",
               "breakglass.list",
               "breakglass.review",
+              "breakglass.revoke_own",
+              "breakglass.revoke",
+              "breakglass.read",
+              "me.breakglass.list",
+              "me.notifications.list",
+              "me.notifications.acknowledge",
+              "notify.channel.create.plan",
+              "notify.channel.change.plan",
+              "notify.channel.list",
+              "notify.channel.create",
+              "notify.channel.change",
               "query.history.list",
               "saved_query.list",
               "saved_query.get",
@@ -17061,6 +18332,13 @@
               "APPROVAL_DUPLICATE",
               "BREAK_GLASS_REQUIRED",
               "BREAK_GLASS_UNAVAILABLE",
+              "BREAK_GLASS_GRANT_ENDED",
+              "BREAK_GLASS_ALREADY_ACTIVE",
+              "BREAK_GLASS_LIMIT_REACHED",
+              "BREAK_GLASS_REVIEW_OVERDUE",
+              "BREAK_GLASS_NOTIFICATION_DEGRADED",
+              "BREAK_GLASS_REVIEW_NOT_INDEPENDENT",
+              "BREAK_GLASS_RULE_NOT_APPLICABLE",
               "OPERATION_NOT_FOUND",
               "OPERATION_CONFLICT",
               "OPERATION_NOT_CANCELABLE",
@@ -25062,6 +26340,106 @@
         "x-exponetdb-wave": "9"
       }
     },
+    "/break-glass-activations": {
+      "post": {
+        "operationId": "activateBreakGlassOnTargets",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BreakGlassActivationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakGlassActivation"
+                }
+              }
+            },
+            "description": "Created."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, REAUTH_REQUIRED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED, TARGET_NOT_IN_GRANT, TIER_NOT_PERMITTED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: TARGET_NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: BREAK_GLASS_ALREADY_ACTIVE, BREAK_GLASS_LIMIT_REACHED, BREAK_GLASS_NOTIFICATION_DEGRADED, BREAK_GLASS_REVIEW_OVERDUE, BREAK_GLASS_RULE_NOT_APPLICABLE, BREAK_GLASS_UNAVAILABLE."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: IDEMPOTENCY_KEY_REUSED, VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "breakglass.activate"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Activate break-glass on 1 to 5 named targets at once: one grant per target, linked by the activation; the same checks, caps and notifications as the single-target activation (Idempotency-Key honored).",
+        "tags": [
+          "break-glass-activations"
+        ],
+        "x-exponetdb-action": "breakglass.activate",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "BREAK_GLASS_ALREADY_ACTIVE",
+          "BREAK_GLASS_LIMIT_REACHED",
+          "BREAK_GLASS_NOTIFICATION_DEGRADED",
+          "BREAK_GLASS_REVIEW_OVERDUE",
+          "BREAK_GLASS_RULE_NOT_APPLICABLE",
+          "BREAK_GLASS_UNAVAILABLE",
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "IDEMPOTENCY_KEY_REUSED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "REAUTH_REQUIRED",
+          "TARGET_NOT_FOUND",
+          "TARGET_NOT_IN_GRANT",
+          "TIER_NOT_PERMITTED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "6"
+      }
+    },
     "/break-glass-grants": {
       "get": {
         "operationId": "listBreakGlassGrants",
@@ -25072,6 +26450,20 @@
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/BreakGlassGrantState"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reviewState",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pending",
+                "due",
+                "overdue",
+                "done"
+              ],
+              "type": "string"
             }
           },
           {
@@ -25199,6 +26591,178 @@
         "x-exponetdb-wave": "8"
       }
     },
+    "/break-glass-grants/revoke-all": {
+      "post": {
+        "operationId": "revokeAllBreakGlassGrants",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BreakGlassRevokeAllRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakGlassRevokeAllResult"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: TARGET_NOT_FOUND."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "policy.manage"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Emergency stop: revoke every grant that has not ended (optionally on one target), with everything under them that has not started.",
+        "tags": [
+          "break-glass-grants"
+        ],
+        "x-exponetdb-action": "breakglass.revoke",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TARGET_NOT_FOUND",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M-BG"
+      }
+    },
+    "/break-glass-grants/{grant}": {
+      "get": {
+        "operationId": "getBreakGlassGrant",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant",
+            "required": true,
+            "schema": {
+              "description": "Entity id `^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakGlassGrantDetail"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "policy.manage"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "One grant with its activation, revocation, review state and timeline: the plans made under it, its uses with their operations and outcomes, the external deliveries and acknowledgements of its notifications.",
+        "tags": [
+          "break-glass-grants"
+        ],
+        "x-exponetdb-action": "breakglass.read",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M-BG"
+      }
+    },
     "/break-glass-grants/{grant}/review": {
       "post": {
         "operationId": "reviewBreakGlassGrant",
@@ -25249,7 +26813,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: CONFLICT."
+            "description": "Error codes: BREAK_GLASS_REVIEW_NOT_INDEPENDENT, CONFLICT."
           },
           "422": {
             "$ref": "#/components/responses/Problem",
@@ -25280,6 +26844,7 @@
         "x-exponetdb-action": "breakglass.review",
         "x-exponetdb-action-class": "read",
         "x-exponetdb-errors": [
+          "BREAK_GLASS_REVIEW_NOT_INDEPENDENT",
           "CONFLICT",
           "CONTROL_PLANE_DEGRADED",
           "CSRF_FAILED",
@@ -25295,6 +26860,108 @@
           "VALIDATION_FAILED"
         ],
         "x-exponetdb-wave": "8"
+      }
+    },
+    "/break-glass-grants/{grant}/revoke": {
+      "post": {
+        "operationId": "revokeBreakGlassGrant",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant",
+            "required": true,
+            "schema": {
+              "description": "Entity id `^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BreakGlassRevokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakGlassGrantRecord"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONFLICT."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "policy.manage"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Revoke a grant (an owner or admin, no re-authentication: reducing privilege is never blocked): its active plans are invalidated and its operations that have not started are canceled in the same transaction; a running multi-migration operation starts no further migration.",
+        "tags": [
+          "break-glass-grants"
+        ],
+        "x-exponetdb-action": "breakglass.revoke",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONFLICT",
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M-BG"
       }
     },
     "/clusters": {
@@ -31183,6 +32850,203 @@
         "x-exponetdb-wave": "8"
       }
     },
+    "/me/break-glass-grants": {
+      "get": {
+        "operationId": "listMyBreakGlassGrants",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/BreakGlassGrantState"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,512}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakGlassGrantList"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, SESSION_EXPIRED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "The caller's own grants, newest first, with their state, review state and caps.",
+        "tags": [
+          "me"
+        ],
+        "x-exponetdb-action": "me.breakglass.list",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "SESSION_EXPIRED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M-BG"
+      }
+    },
+    "/me/break-glass-grants/{grant}/revoke": {
+      "post": {
+        "operationId": "revokeMyBreakGlassGrant",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant",
+            "required": true,
+            "schema": {
+              "description": "Entity id `^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BreakGlassRevokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakGlassGrantRecord"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONFLICT."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "breakglass.activate"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Revoke your own grant (no re-authentication): the same effect as an owner's revocation, recorded as self.",
+        "tags": [
+          "me"
+        ],
+        "x-exponetdb-action": "breakglass.revoke_own",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONFLICT",
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M-BG"
+      }
+    },
     "/me/factors": {
       "get": {
         "operationId": "listMyFactors",
@@ -31430,6 +33294,189 @@
           "VALIDATION_FAILED"
         ],
         "x-exponetdb-wave": "3B"
+      }
+    },
+    "/me/notifications": {
+      "get": {
+        "operationId": "listMyNotifications",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "description": "unacknowledged (default) or all.",
+              "enum": [
+                "unacknowledged",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,512}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationList"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, SESSION_EXPIRED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "The caller's in-product notifications (break-glass activations, escalations, revocations, reviews due and overdue, abandoned deliveries), unacknowledged first by default.",
+        "tags": [
+          "me"
+        ],
+        "x-exponetdb-action": "me.notifications.list",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "SESSION_EXPIRED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M-BG"
+      }
+    },
+    "/me/notifications/{notification}/acknowledge": {
+      "post": {
+        "operationId": "acknowledgeMyNotification",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notification",
+            "required": true,
+            "schema": {
+              "description": "Entity id `^ntf_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "pattern": "^ntf_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notification"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, SESSION_EXPIRED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Acknowledge one of your notifications (once; a second acknowledgement answers the first): ends its escalation and its banner for you.",
+        "tags": [
+          "me"
+        ],
+        "x-exponetdb-action": "me.notifications.acknowledge",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "SESSION_EXPIRED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M-BG"
       }
     },
     "/me/profile": {
@@ -32799,6 +34846,261 @@
           "VALIDATION_FAILED"
         ],
         "x-exponetdb-wave": "5"
+      }
+    },
+    "/notification-channels": {
+      "get": {
+        "operationId": "listNotificationChannels",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationChannelList"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "policy.manage"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "The external channels of the notification outbox with their state and last delivery; never a URL path or a secret.",
+        "tags": [
+          "notification-channels"
+        ],
+        "x-exponetdb-action": "notify.channel.list",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M-BG"
+      },
+      "post": {
+        "operationId": "planNotificationChannel",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationChannelCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanView"
+                }
+              }
+            },
+            "description": "Created."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, REAUTH_REQUIRED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: IDEMPOTENCY_KEY_REUSED, VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "policy.manage"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Plan a new webhook channel (notify.channel.create): the signing secret is sealed into the secrets store at planning, the plan holds only its id.",
+        "tags": [
+          "notification-channels"
+        ],
+        "x-exponetdb-action": "notify.channel.create.plan",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "IDEMPOTENCY_KEY_REUSED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "REAUTH_REQUIRED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M-BG"
+      }
+    },
+    "/notification-channels/{channel}/change-plans": {
+      "post": {
+        "operationId": "planNotificationChannelChange",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "description": "Entity id `^nch_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "pattern": "^nch_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationChannelChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanView"
+                }
+              }
+            },
+            "description": "Created."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, REAUTH_REQUIRED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONFLICT."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: IDEMPOTENCY_KEY_REUSED, VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "policy.manage"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Plan a change of a channel (notify.channel.change): enable or disable it, re-point it or rotate its secret.",
+        "tags": [
+          "notification-channels"
+        ],
+        "x-exponetdb-action": "notify.channel.change.plan",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONFLICT",
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "IDEMPOTENCY_KEY_REUSED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "REAUTH_REQUIRED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M-BG"
       }
     },
     "/oauth-clients": {
@@ -40370,7 +42672,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: BREAK_GLASS_UNAVAILABLE."
+            "description": "Error codes: BREAK_GLASS_ALREADY_ACTIVE, BREAK_GLASS_LIMIT_REACHED, BREAK_GLASS_NOTIFICATION_DEGRADED, BREAK_GLASS_REVIEW_OVERDUE, BREAK_GLASS_RULE_NOT_APPLICABLE, BREAK_GLASS_UNAVAILABLE."
           },
           "422": {
             "$ref": "#/components/responses/Problem",
@@ -40406,6 +42708,11 @@
         "x-exponetdb-action": "breakglass.activate",
         "x-exponetdb-action-class": "read",
         "x-exponetdb-errors": [
+          "BREAK_GLASS_ALREADY_ACTIVE",
+          "BREAK_GLASS_LIMIT_REACHED",
+          "BREAK_GLASS_NOTIFICATION_DEGRADED",
+          "BREAK_GLASS_REVIEW_OVERDUE",
+          "BREAK_GLASS_RULE_NOT_APPLICABLE",
           "BREAK_GLASS_UNAVAILABLE",
           "CONTROL_PLANE_DEGRADED",
           "CSRF_FAILED",

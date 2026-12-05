@@ -440,6 +440,14 @@ export class MigrationApplyKind implements OperationKind {
       if (changed.some((b) => b.binding === 'authorization')) {
         return { outcome: 'not_applied', errorCode: 'GRANT_REVOKED' }
       }
+      const grantEnded = changed.find((b) => b.binding === 'break_glass')
+      if (grantEnded !== undefined) {
+        return {
+          outcome: 'not_applied',
+          errorCode: 'BREAK_GLASS_GRANT_ENDED',
+          detail: { grantId: String(grantEnded.expected), state: String(grantEnded.actual) },
+        }
+      }
       if (changed.length > 0) {
         return {
           outcome: 'not_applied',
@@ -457,13 +465,28 @@ export class MigrationApplyKind implements OperationKind {
     }
   }
 
-  /** The authority of the applying identity, asked again before a further migration starts (E27). */
-  async #authorityRevoked(ctx: ExecutionContext): Promise<boolean> {
-    if (ctx.readmit === undefined) return false
+  /**
+   * The authority of the applying identity, asked again before a further migration starts (E27),
+   * and the plan's break-glass grant (revoked or expired: break-glass.md §8.5); undefined while
+   * both hold.
+   */
+  async #authorityRevoked(
+    ctx: ExecutionContext,
+  ): Promise<{ code: string; detail: Record<string, string> } | undefined> {
+    if (ctx.readmit === undefined) return undefined
     const changed = await this.#deps.store.transaction('migrations.kind.authority', (tx) =>
       ctx.readmit === undefined ? Promise.resolve([]) : ctx.readmit(tx),
     )
-    return changed.some((b) => b.binding === 'authorization')
+    if (changed.some((b) => b.binding === 'authorization')) {
+      return { code: 'GRANT_REVOKED', detail: {} }
+    }
+    const grant = changed.find((b) => b.binding === 'break_glass')
+    return grant === undefined
+      ? undefined
+      : {
+          code: 'BREAK_GLASS_GRANT_ENDED',
+          detail: { grantId: String(grant.expected), state: String(grant.actual) },
+        }
   }
 
   /** The event log and the readback again, on the migrator session under the lock. */
@@ -526,15 +549,17 @@ export class MigrationApplyKind implements OperationKind {
       ) {
         break
       }
-      if (position > 0 && (await this.#authorityRevoked(ctx))) {
-        // E27: what ran stays applied; nothing further starts.
+      const stop = position > 0 ? await this.#authorityRevoked(ctx) : undefined
+      if (stop !== undefined) {
+        // E27 (and a break-glass grant revoked or expired, break-glass.md §8.5): what ran stays
+        // applied; nothing further starts.
         await fenced(fence, 'migrations.kind.progress', (tx) =>
           writeProgress(tx, ctx.operationId, {
             ...initial(position, item),
-            errorCode: 'GRANT_REVOKED',
+            errorCode: stop.code,
           }),
         )
-        firstError = { code: 'GRANT_REVOKED', detail: { migrationId: item.migrationId } }
+        firstError = { code: stop.code, detail: { migrationId: item.migrationId, ...stop.detail } }
         break
       }
       if (position > 0) {

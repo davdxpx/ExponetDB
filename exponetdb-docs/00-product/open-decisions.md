@@ -781,6 +781,15 @@ History:
   logins on `db.exponet.cloud` are opened to more than the owner). Not
   Wave 4.
 - **Owner decision needed.** Yes (provider and sender domain).
+- **Maturation pointer (2026-12-05, not a resolution).** Break-glass no
+  longer depends on this decision: decisions
+  [D-1 and D-2](../14-roadmap/maturation/decisions.md) of the maturation
+  initiative made "never silent" an in-product notification written with the
+  grant plus a durable outbox (webhook channel first), and allow an
+  acknowledged degraded activation without any external channel. E-mail stays
+  behind this decision as a second channel of the same outbox
+  (`notify.channels.kind = 'email'`); the other notifications of this entry
+  are unchanged.
 
 ## OD-22. Authority needed to register a database whose intended tier is unknown
 

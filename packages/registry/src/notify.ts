@@ -1,0 +1,555 @@
+import { createHmac } from 'node:crypto'
+import type { ControlStore, Queryable, Tx } from '@exponetdb/control-store'
+import {
+  type Clock,
+  type IdentityId,
+  isJsonObject,
+  type JsonObject,
+  newId,
+} from '@exponetdb/kernel'
+import { type Keyring, readSecret } from '@exponetdb/secrets'
+
+/**
+ * The notification outbox (maturation BG, 2026-12; break-glass.md §8.2,
+ * decision D-1). "Never silent" means: the event, its audit event and an
+ * in-product notification for every recipient are written in one
+ * transaction; external deliveries (webhook now, e-mail behind OD-21) are
+ * queued in the same transaction and attempted by the worker only, retried
+ * with backoff until sent, and abandoned after 72 hours with an in-product
+ * notification to the owners and admins. Nothing waits for a delivery. A
+ * payload never carries a reason, a note or a secret; a channel's endpoint
+ * and signing secret are one sealed secret (consumer `worker`).
+ */
+
+export type InProductKind =
+  | 'breakglass.activated'
+  | 'breakglass.escalated'
+  | 'breakglass.revoked'
+  | 'breakglass.review_due'
+  | 'breakglass.review_overdue'
+  | 'notification.delivery_abandoned'
+
+/** Seconds before the n-th retry (after attempt n); hourly after the list (break-glass.md §8.8). */
+export const DELIVERY_BACKOFF_SECONDS = [60, 120, 300, 600, 1800, 3600] as const
+export const DELIVERY_ABANDON_HOURS = 72
+/** How long a worker holds a claimed delivery before another may attempt it. */
+const CLAIM_SECONDS = 60
+/** An activation no other recipient acknowledged within this many minutes is escalated. */
+export const ESCALATION_MINUTES = 15
+/** The secrets store purpose of a channel's sealed endpoint and signing secret. */
+export const WEBHOOK_SECRET_PURPOSE = 'notify.webhook'
+
+/** The subject of an in-product notification: ids, paths, tiers, rules and times only. */
+export interface NotificationSubject {
+  readonly grantId: string | null
+  readonly activationId: string | null
+  readonly targetId: string | null
+  readonly targetPath: string | null
+  readonly tier: string | null
+  readonly rules: readonly string[]
+  readonly expiresAt: string | null
+  readonly activatedBy: { readonly identityId: string } | null
+  readonly riskTier: string | null
+  readonly notificationMode: string | null
+}
+
+/** The active owners, and with `admins` the active admins, bound globally. */
+export async function ownersAndAdmins(
+  q: Queryable,
+  options: { readonly admins: boolean },
+): Promise<IdentityId[]> {
+  const { rows } = await q.query(
+    'registry.notify.recipients',
+    `SELECT DISTINCT b.identity_id FROM auth.role_bindings b
+       JOIN auth.identities i ON i.identity_id = b.identity_id
+      WHERE b.scope_kind = 'global' AND b.state = 'active' AND i.state = 'active'
+        AND (b.role_id = 'owner' OR ($1 AND b.role_id = 'admin'))
+      ORDER BY b.identity_id`,
+    [options.admins],
+  )
+  return rows.map((r) => r.text('identity_id') as IdentityId)
+}
+
+/** Writes one in-product notification per recipient (deduplicated) in the caller's transaction. */
+export async function recordInProduct(
+  tx: Tx,
+  clock: Clock,
+  input: {
+    readonly kind: InProductKind
+    readonly recipients: readonly string[]
+    readonly subject: NotificationSubject
+  },
+): Promise<number> {
+  const recipients = [...new Set(input.recipients)].sort()
+  for (const recipient of recipients) {
+    await tx.query(
+      'registry.notify.in_product',
+      `INSERT INTO notify.notifications (notification_id, kind, recipient_identity_id, grant_id,
+         activation_id, subject) VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+      [
+        newId('ntf', clock.nowMs()),
+        input.kind,
+        recipient,
+        input.subject.grantId,
+        input.subject.activationId,
+        JSON.stringify(input.subject),
+      ],
+    )
+  }
+  return recipients.length
+}
+
+/** The number of enabled external channels (the notification minimum of an activation). */
+export async function enabledExternalChannels(q: Queryable): Promise<number> {
+  const { rows } = await q.query(
+    'registry.notify.enabled_channels',
+    `SELECT count(*)::int AS n FROM notify.channels WHERE state = 'enabled'`,
+  )
+  return rows[0]?.int('n') ?? 0
+}
+
+/**
+ * Queues one delivery of an event on every enabled webhook channel, in the caller's
+ * transaction; the worker attempts them. Answers how many were queued.
+ */
+export async function queueExternal(
+  tx: Tx,
+  clock: Clock,
+  input: {
+    readonly event: string
+    readonly grantId: string | null
+    readonly activationId: string | null
+    readonly payload: JsonObject
+  },
+): Promise<number> {
+  const { rows } = await tx.query(
+    'registry.notify.channels_enabled',
+    `SELECT channel_id FROM notify.channels WHERE state = 'enabled' AND kind = 'webhook'
+      ORDER BY channel_id`,
+  )
+  for (const row of rows) {
+    const deliveryId = newId('ndl', clock.nowMs())
+    await tx.query(
+      'registry.notify.queue',
+      `INSERT INTO notify.deliveries (delivery_id, channel_id, event, grant_id, activation_id, payload)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+      [
+        deliveryId,
+        row.text('channel_id'),
+        input.event,
+        input.grantId,
+        input.activationId,
+        JSON.stringify({ ...input.payload, event: input.event, deliveryId }),
+      ],
+    )
+  }
+  return rows.length
+}
+
+// ----- the inbox -----
+
+export interface InboxItem {
+  readonly notificationId: string
+  readonly kind: InProductKind
+  readonly createdAt: string
+  readonly acknowledgedAt: string | null
+  readonly subject: NotificationSubject
+}
+
+const TS = (column: string) =>
+  `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
+
+function subjectOf(value: unknown): NotificationSubject {
+  const o = isJsonObject(value as never) ? (value as JsonObject) : {}
+  const text = (k: string) => (typeof o[k] === 'string' ? (o[k] as string) : null)
+  const by = o['activatedBy']
+  return {
+    grantId: text('grantId'),
+    activationId: text('activationId'),
+    targetId: text('targetId'),
+    targetPath: text('targetPath'),
+    tier: text('tier'),
+    rules: Array.isArray(o['rules']) ? o['rules'].filter((r) => typeof r === 'string') : [],
+    expiresAt: text('expiresAt'),
+    activatedBy:
+      isJsonObject(by as never) && typeof (by as JsonObject)['identityId'] === 'string'
+        ? { identityId: (by as JsonObject)['identityId'] as string }
+        : null,
+    riskTier: text('riskTier'),
+    notificationMode: text('notificationMode'),
+  }
+}
+
+const INBOX_COLUMNS = `n.notification_id, n.kind, ${TS('n.created_at')} AS created_at,
+  ${TS('a.acknowledged_at')} AS acknowledged_at, n.subject`
+
+function inboxItem(row: Awaited<ReturnType<Queryable['query']>>['rows'][number]): InboxItem {
+  return {
+    notificationId: row.text('notification_id'),
+    kind: row.text('kind') as InProductKind,
+    createdAt: row.text('created_at'),
+    acknowledgedAt: row.textOrNull('acknowledged_at'),
+    subject: subjectOf(row.json('subject')),
+  }
+}
+
+/** A recipient's notifications, newest first, keyset on the id; and the unacknowledged count. */
+export async function listInbox(
+  q: Queryable,
+  identityId: string,
+  filter: {
+    readonly state: 'unacknowledged' | 'all'
+    readonly after: string | null
+    readonly limit: number
+  },
+): Promise<{
+  readonly items: InboxItem[]
+  readonly unacknowledged: number
+  readonly observedAt: string
+  readonly more: boolean
+}> {
+  const { rows } = await q.query(
+    'registry.notify.inbox',
+    `SELECT ${INBOX_COLUMNS}
+       FROM notify.notifications n
+       LEFT JOIN notify.acknowledgements a ON a.notification_id = n.notification_id
+      WHERE n.recipient_identity_id = $1 AND ($2::text IS NULL OR n.notification_id < $2)
+        AND ($3 = 'all' OR a.notification_id IS NULL)
+      ORDER BY n.notification_id DESC LIMIT $4`,
+    [identityId, filter.after, filter.state, filter.limit + 1],
+  )
+  const meta = await q.query(
+    'registry.notify.inbox_count',
+    `SELECT count(*)::int AS n, ${TS('clock_timestamp()')} AS now
+       FROM notify.notifications n
+      WHERE n.recipient_identity_id = $1
+        AND NOT EXISTS (SELECT FROM notify.acknowledgements a WHERE a.notification_id = n.notification_id)`,
+    [identityId],
+  )
+  return {
+    items: rows.slice(0, filter.limit).map(inboxItem),
+    unacknowledged: meta.rows[0]?.int('n') ?? 0,
+    observedAt: meta.rows[0]?.text('now') ?? new Date(0).toISOString(),
+    more: rows.length > filter.limit,
+  }
+}
+
+/** Acknowledges a notification of the recipient once; a repeat answers the first. */
+export async function acknowledgeNotification(
+  tx: Tx,
+  identityId: string,
+  notificationId: string,
+): Promise<{ readonly outcome: 'acknowledged' | 'already'; readonly item: InboxItem } | undefined> {
+  const mine = await tx.query(
+    'registry.notify.ack_target',
+    'SELECT 1 FROM notify.notifications WHERE notification_id = $1 AND recipient_identity_id = $2',
+    [notificationId, identityId],
+  )
+  if (mine.rows.length === 0) return undefined
+  const inserted = await tx.query(
+    'registry.notify.ack',
+    `INSERT INTO notify.acknowledgements (notification_id, identity_id) VALUES ($1, $2)
+     ON CONFLICT (notification_id) DO NOTHING RETURNING notification_id`,
+    [notificationId, identityId],
+  )
+  const { rows } = await tx.query(
+    'registry.notify.ack_read',
+    `SELECT ${INBOX_COLUMNS} FROM notify.notifications n
+       LEFT JOIN notify.acknowledgements a ON a.notification_id = n.notification_id
+      WHERE n.notification_id = $1`,
+    [notificationId],
+  )
+  const row = rows[0]
+  if (row === undefined) return undefined
+  return { outcome: inserted.rows.length === 1 ? 'acknowledged' : 'already', item: inboxItem(row) }
+}
+
+// ----- channels -----
+
+export interface ChannelView {
+  readonly channelId: string
+  readonly kind: 'webhook' | 'email'
+  readonly name: string
+  readonly endpointHost: string | null
+  readonly state: 'enabled' | 'disabled'
+  readonly revision: number
+  readonly changedByOperationId: string
+  readonly changedAt: string
+  readonly lastDelivery: {
+    readonly status: 'pending' | 'sent' | 'failed' | 'abandoned'
+    readonly at: string
+    readonly errorCode: string | null
+  } | null
+}
+
+export async function listChannels(
+  q: Queryable,
+): Promise<{ readonly items: ChannelView[]; readonly observedAt: string }> {
+  const { rows } = await q.query(
+    'registry.notify.channels',
+    `WITH c AS (SELECT clock_timestamp() AS now)
+     SELECT ch.channel_id, ch.kind, ch.name, ch.endpoint_host, ch.state, ch.revision,
+            ch.changed_by_operation_id, ${TS('ch.changed_at')} AS changed_at,
+            d.status AS last_status, ${TS('coalesce(d.last_attempt_at, d.created_at)')} AS last_at,
+            d.last_error_code, ${TS('c.now')} AS observed_at
+       FROM c LEFT JOIN notify.channels ch ON true
+       LEFT JOIN LATERAL (SELECT * FROM notify.deliveries x WHERE x.channel_id = ch.channel_id
+                           ORDER BY x.delivery_id DESC LIMIT 1) d ON true
+      ORDER BY ch.channel_id NULLS FIRST LIMIT 33`,
+  )
+  const observedAt = rows[0]?.text('observed_at') ?? new Date(0).toISOString()
+  const items = rows
+    .filter((r) => r.textOrNull('channel_id') !== null)
+    .map((r) => {
+      const status = r.textOrNull('last_status')
+      return {
+        channelId: r.text('channel_id'),
+        kind: r.text('kind') as 'webhook' | 'email',
+        name: r.text('name'),
+        endpointHost: r.textOrNull('endpoint_host'),
+        state: r.text('state') as 'enabled' | 'disabled',
+        revision: r.int('revision'),
+        changedByOperationId: r.text('changed_by_operation_id'),
+        changedAt: r.text('changed_at'),
+        lastDelivery:
+          status === null
+            ? null
+            : {
+                status: status as 'pending' | 'sent' | 'failed' | 'abandoned',
+                at: r.text('last_at'),
+                errorCode: r.textOrNull('last_error_code'),
+              },
+      }
+    })
+  return { items, observedAt }
+}
+
+/** A grant's deliveries and the acknowledgements of its notifications (its detail). */
+export async function deliveriesOf(
+  q: Queryable,
+  grantId: string,
+  activationId: string | null,
+): Promise<{
+  deliveries: {
+    deliveryId: string
+    channelId: string
+    event: string
+    status: 'pending' | 'sent' | 'failed' | 'abandoned'
+    attempts: number
+    lastErrorCode: string | null
+    sentAt: string | null
+    createdAt: string
+  }[]
+  acknowledgements: { identityId: string; acknowledgedAt: string; kind: string }[]
+  notified: { kind: string; at: string; recipients: number }[]
+}> {
+  const d = await q.query(
+    'registry.notify.deliveries_of',
+    `SELECT delivery_id, channel_id, event, status, attempts, last_error_code,
+            ${TS('sent_at')} AS sent_at, ${TS('created_at')} AS created_at
+       FROM notify.deliveries
+      WHERE grant_id = $1 OR ($2::text IS NOT NULL AND activation_id = $2 AND grant_id IS NULL)
+      ORDER BY delivery_id LIMIT 200`,
+    [grantId, activationId],
+  )
+  const a = await q.query(
+    'registry.notify.acks_of',
+    `SELECT a.identity_id, ${TS('a.acknowledged_at')} AS acknowledged_at, n.kind
+       FROM notify.notifications n JOIN notify.acknowledgements a USING (notification_id)
+      WHERE n.grant_id = $1 OR ($2::text IS NOT NULL AND n.activation_id = $2 AND n.grant_id IS NULL)
+      ORDER BY a.acknowledged_at LIMIT 200`,
+    [grantId, activationId],
+  )
+  const n = await q.query(
+    'registry.notify.notified_of',
+    `SELECT n.kind, ${TS('min(n.created_at)')} AS at, count(*)::int AS recipients
+       FROM notify.notifications n
+      WHERE n.grant_id = $1 OR ($2::text IS NOT NULL AND n.activation_id = $2 AND n.grant_id IS NULL)
+      GROUP BY n.kind ORDER BY min(n.created_at)`,
+    [grantId, activationId],
+  )
+  return {
+    deliveries: d.rows.map((r) => ({
+      deliveryId: r.text('delivery_id'),
+      channelId: r.text('channel_id'),
+      event: r.text('event'),
+      status: r.text('status') as 'pending' | 'sent' | 'failed' | 'abandoned',
+      attempts: r.int('attempts'),
+      lastErrorCode: r.textOrNull('last_error_code'),
+      sentAt: r.textOrNull('sent_at'),
+      createdAt: r.text('created_at'),
+    })),
+    acknowledgements: a.rows.map((r) => ({
+      identityId: r.text('identity_id'),
+      acknowledgedAt: r.text('acknowledged_at'),
+      kind: r.text('kind'),
+    })),
+    notified: n.rows.map((r) => ({
+      kind: r.text('kind'),
+      at: r.text('at'),
+      recipients: r.int('recipients'),
+    })),
+  }
+}
+
+// ----- delivery (worker) -----
+
+/** What a webhook channel needs to send: the sealed endpoint and signing secret. */
+export interface WebhookSecret {
+  readonly endpoint: string
+  readonly secret: string
+}
+
+/** Parses the sealed plaintext of a channel; undefined when it is not one. */
+export function parseWebhookSecret(plaintext: Buffer): WebhookSecret | undefined {
+  try {
+    const value: unknown = JSON.parse(plaintext.toString('utf8'))
+    if (
+      typeof value === 'object' &&
+      value !== null &&
+      typeof (value as Record<string, unknown>)['endpoint'] === 'string' &&
+      typeof (value as Record<string, unknown>)['secret'] === 'string'
+    ) {
+      const v = value as Record<string, string>
+      return { endpoint: v['endpoint'] as string, secret: v['secret'] as string }
+    }
+  } catch {
+    // not a channel secret
+  }
+  return undefined
+}
+
+/** The signature header of a webhook body: `t=<unix seconds>,v1=<hex HMAC-SHA256 of "t.body">`. */
+export function webhookSignature(secret: string, timestampSeconds: number, body: string): string {
+  const mac = createHmac('sha256', secret)
+    .update(`${timestampSeconds}.${body}`, 'utf8')
+    .digest('hex')
+  return `t=${timestampSeconds},v1=${mac}`
+}
+
+export type Fetcher = (url: string, init: RequestInit) => Promise<Response>
+
+export interface DeliveryRun {
+  readonly attempted: number
+  readonly sent: number
+  readonly failed: number
+  readonly abandoned: string[]
+}
+
+/** The next retry delay in seconds after `attempts` attempts. */
+export function retryDelaySeconds(attempts: number): number {
+  return DELIVERY_BACKOFF_SECONDS[attempts - 1] ?? 3600
+}
+
+/**
+ * Attempts due deliveries (worker only): each is claimed (attempts + 1, held for a minute) in its
+ * own transaction, posted once with a 10-second timeout and no redirects, and recorded `sent`
+ * on a 2xx answer or `failed` with the next attempt after the backoff. A delivery still unsent 72
+ * hours after it was queued is `abandoned`; the caller announces those.
+ */
+export async function attemptDueDeliveries(
+  store: ControlStore,
+  keyring: Keyring,
+  options: {
+    readonly fetch: Fetcher
+    readonly clock: Clock
+    readonly limit?: number
+    readonly timeoutMs?: number
+  },
+): Promise<DeliveryRun> {
+  const abandoned = await store.transaction('registry.notify.abandon', async (tx) => {
+    const { rows } = await tx.query(
+      'registry.notify.abandon',
+      `UPDATE notify.deliveries SET status = 'abandoned'
+        WHERE status IN ('pending', 'failed')
+          AND created_at <= clock_timestamp() - make_interval(hours => $1)
+       RETURNING delivery_id`,
+      [DELIVERY_ABANDON_HOURS],
+    )
+    return rows.map((r) => r.text('delivery_id'))
+  })
+  let attempted = 0
+  let sent = 0
+  let failed = 0
+  for (let i = 0; i < (options.limit ?? 50); i++) {
+    const claim = await store.transaction('registry.notify.claim', async (tx) => {
+      const { rows } = await tx.query(
+        'registry.notify.claim',
+        `UPDATE notify.deliveries d
+            SET attempts = d.attempts + 1, last_attempt_at = clock_timestamp(),
+                next_attempt_at = clock_timestamp() + make_interval(secs => $1)
+          WHERE d.delivery_id = (SELECT x.delivery_id FROM notify.deliveries x
+                                  WHERE x.status IN ('pending', 'failed') AND x.next_attempt_at <= clock_timestamp()
+                                  ORDER BY x.next_attempt_at, x.delivery_id LIMIT 1 FOR UPDATE SKIP LOCKED)
+          RETURNING d.delivery_id, d.channel_id, d.event, d.payload::text AS payload, d.attempts,
+                    (SELECT c.secret_id FROM notify.channels c WHERE c.channel_id = d.channel_id) AS secret_id,
+                    (SELECT c.state FROM notify.channels c WHERE c.channel_id = d.channel_id) AS channel_state`,
+        [CLAIM_SECONDS],
+      )
+      return rows[0]
+    })
+    if (claim === undefined) break
+    attempted++
+    const deliveryId = claim.text('delivery_id')
+    const attempts = claim.int('attempts')
+    let errorCode: string | null = null
+    try {
+      const secretId = claim.textOrNull('secret_id')
+      // A disabled channel still carries the announcement of its own change (break-glass.md §8.2).
+      if (
+        claim.text('channel_state') !== 'enabled' &&
+        claim.text('event') !== 'notify.channel_changed'
+      ) {
+        errorCode = 'channel_disabled'
+      } else if (secretId === null) {
+        errorCode = 'channel_unconfigured'
+      } else {
+        const sealed = parseWebhookSecret(
+          await readSecret(store, keyring, { secretId: secretId as never, consumer: 'worker' }),
+        )
+        if (sealed === undefined) {
+          errorCode = 'channel_secret_invalid'
+        } else {
+          const body = claim.text('payload')
+          const t = Math.floor(options.clock.nowMs() / 1000)
+          const response = await options.fetch(sealed.endpoint, {
+            method: 'POST',
+            redirect: 'manual',
+            headers: {
+              'content-type': 'application/json',
+              'user-agent': 'ExponetDB-Notify/1',
+              'exponetdb-delivery': deliveryId,
+              'exponetdb-signature': webhookSignature(sealed.secret, t, body),
+            },
+            body,
+            signal: AbortSignal.timeout(options.timeoutMs ?? 10_000),
+          })
+          await response.body?.cancel().catch(() => undefined)
+          if (response.status < 200 || response.status > 299) {
+            errorCode = `http_${response.status}`.slice(0, 64)
+          }
+        }
+      }
+    } catch (error) {
+      errorCode =
+        error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
+          ? 'timeout'
+          : 'unreachable'
+    }
+    await store.transaction('registry.notify.outcome', (tx) =>
+      tx.query(
+        'registry.notify.outcome',
+        errorCode === null
+          ? `UPDATE notify.deliveries SET status = 'sent', sent_at = clock_timestamp(), last_error_code = NULL
+              WHERE delivery_id = $1 AND status IN ('pending', 'failed')`
+          : `UPDATE notify.deliveries SET status = 'failed', last_error_code = $2,
+                    next_attempt_at = clock_timestamp() + make_interval(secs => $3)
+              WHERE delivery_id = $1 AND status IN ('pending', 'failed')`,
+        errorCode === null ? [deliveryId] : [deliveryId, errorCode, retryDelaySeconds(attempts)],
+      ),
+    )
+    if (errorCode === null) sent++
+    else failed++
+  }
+  return { attempted, sent, failed, abandoned }
+}
