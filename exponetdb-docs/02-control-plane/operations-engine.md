@@ -847,6 +847,16 @@ Wave 6 notification rule above ("refused without a channel"):
   never throws outside its promise, and a status outside 100 to 599 is stored
   as `http_invalid`; `fec0::/10` and `::ffff:0:0:0/96` are refused addresses.
   The confirmation summary shows `basedOnPlanId`.
+- **Web App proof bound to the content (2026-12-05).** A Web App activation
+  no longer accepts the session's general re-authentication: the passkey or
+  TOTP re-authentication names the activation (`breakGlassActivation`:
+  targets and request), the proof is recorded in
+  `breakglass.activation_proofs` bound to the same activation digest the
+  CLI's step-up binds, and the activation consumes exactly one unused proof
+  of its session with that digest, at most 300 seconds old on the database
+  clock; any other proof is `REAUTH_REQUIRED`. The availability read also
+  answers the caps of every risk tier (`capsByRiskTier`), and the three
+  revocation routes honor `Idempotency-Key`.
 - **Reach.** Migration apply, rollback (a lossy rollback without a fresh
   backup) and resume plan requests take `breakGlassGrantId`, checked the same
   way (the caller's own usable grant on the target, never MCP or a service
