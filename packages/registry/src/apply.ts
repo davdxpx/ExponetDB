@@ -240,7 +240,10 @@ export async function applyRegistryPlan(
           operationId: result.operation.operationId,
         })
   if (targetId === undefined || useNo === undefined) {
-    throw new OperationError('BREAK_GLASS_REQUIRED')
+    // The details the catalog requires (an answer without them would be downgraded to INTERNAL).
+    throw new OperationError('BREAK_GLASS_REQUIRED', {
+      details: { rules: [...breakGlass.rules].slice(0, 32) },
+    })
   }
   // The operation carries the grant in its audit trail (operations-engine.md §8).
   await appendAuditEvent(
