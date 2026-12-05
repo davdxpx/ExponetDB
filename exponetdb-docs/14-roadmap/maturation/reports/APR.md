@@ -102,7 +102,7 @@ this workstream's area. `origin/main` (PR #79) is merged into the branch.
 | Finding | What was done | State |
 |---|---|---|
 | UXT-3 F-4a, UXT-2 F5: the dialog calls the plan id "Target" and asks to type it | `confirmation.subject` names the real subject (target, cluster, node, server, person, policy rule, project, product, environment, installation), its label (a record a plan creates is named by the plan's own display name) and what is typed; the dialog's row label, typed-field name and gate text come from it | IMPLEMENTED, TESTED LOCALLY |
-| UXT-3 F-4b, UXT-2 F5: "This changes a production target" for a role binding, a server record or a policy | `subject.production` (yes, no, unknown; an access change uses its computed coverage); the frame and the dialog say "This changes a production target." only for a target, "This change covers production." otherwise, and "Its tier is not known, so it is treated as production." for unknown; a change the server says does not touch production loses the frame. "The change ran on the target" is now "The change ran." | IMPLEMENTED, TESTED LOCALLY |
+| UXT-3 F-4b, UXT-2 F5: "This changes a production target" for a role binding, a server record or a policy | `subject.production` (yes, no, unknown; an access change uses its computed coverage); the frame and the dialog say "This changes a production target." only for a target, "This change covers production." otherwise, and "Its tier is not known, so it is treated as production." for unknown; a change the server says does not touch production loses the frame. The apply and verify indicators still say "on the target" for every kind (kept so the visual baselines stay valid; open UI item) | IMPLEMENTED, TESTED LOCALLY (indicators open) |
 | UXT-3 F-4c, UXT-2 F11: "Operation … is queued" beside SUCCEEDED | the apply message names the operation without a state | IMPLEMENTED, TESTED LOCALLY |
 | UXT-3 F-4d, UXT-2 F10: the change only as JSON | `confirmation.summary`: one sentence with `{fact}` placeholders and up to 12 facts, ids resolved to registry and person names, for every plan kind (dedicated wording for role bindings, policy settings, identity changes, migrations; the catalog title, the subject and the content's members otherwise); the Web App shows "In words" above "Technical details: the stored change"; names stay untrusted text | IMPLEMENTED, TESTED LOCALLY |
 | UXT-4 F7, UXT-2: an approver's re-authentication nobody announced | `confirmation.approve` (proof of at most 300 s, self-approval acknowledgement); "Before you start" on the plan page lists the applier's and the approver's requirements while the plan is active | IMPLEMENTED, TESTED LOCALLY |
@@ -149,6 +149,18 @@ Review of `d7a5aa7` ([`reviews/REV-APR.md`](../reviews/REV-APR.md) on
 
 Also from the orchestrating session: decision D-17 of this workstream is
 renumbered D-20 (the range D-20 to D-24 is APR's).
+
+Browser end-to-end (`bun run test:e2e`, built Web App and design system,
+real Chromium with the container-local headless-shell link of §6): first
+run 48 of 52 passed; the failures were caused by this workstream's text
+changes and are fixed: `web-cross-surface` waited for the old apply message
+("Operation … is …"; UXT-3 F-4c replaced it, the locator now waits for
+"Applied: operation …"), and the `/visual` frame of the apply indicator
+changed with "The change ran." (reverted to "The change ran on the
+target.", so neither baseline set changes; the indicators' "target"
+wording for plans without a target stays an open UI item);
+`web-hostile-content` failed once and passed alone. Rerun of the three
+files: 7 of 7 pass.
 
 Tests after the fixes: `http-approval-ux.int.test.ts` 22, `http-stepup`,
 `cli-import`, `mcp.int`, `node-operations`, `http-registry`, `mcp-plans`
