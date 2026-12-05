@@ -57,6 +57,7 @@ import {
   PlanExpiry,
   PlanStateBadge,
 } from './plan-heading.tsx'
+import { PlanLintBlock } from './plan-lint.tsx'
 import {
   analysisOf,
   confirmFactsOf,
@@ -562,6 +563,7 @@ function WhatChanges({
               migrations={analysis.migrations}
             />
           )}
+          <PlanLintBlock plan={plan} />
           {files === undefined && stored !== undefined ? (
             <StoredFilesBlock
               readable={stored}
