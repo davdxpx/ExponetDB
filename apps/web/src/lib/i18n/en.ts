@@ -20,6 +20,7 @@ import { infrastructureMessages } from './messages/infrastructure.ts'
 import { migrationRecoveryMessages } from './messages/migration-recovery.ts'
 import { migrationReviseMessages } from './messages/migration-revise.ts'
 import { oauthMessages } from './messages/oauth.ts'
+import { planLintMessages } from './messages/plan-lint.ts'
 import { plansMessages } from './messages/plans.ts'
 import { projectsMessages } from './messages/projects.ts'
 import { refusalMessages } from './messages/refusals.ts'
@@ -143,6 +144,7 @@ export const CATALOG_PARTS = {
   draftExecution: draftExecutionMessages,
   migrationRevise: migrationReviseMessages,
   sqlstate: sqlstateMessages,
+  planLint: planLintMessages,
 } as const
 
 export const en = {
@@ -174,6 +176,7 @@ export const en = {
   ...draftExecutionMessages,
   ...migrationReviseMessages,
   ...sqlstateMessages,
+  ...planLintMessages,
 } as const
 
 export type MessageKey = keyof typeof en
