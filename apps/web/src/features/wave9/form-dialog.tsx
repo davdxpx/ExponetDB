@@ -40,6 +40,16 @@ export function FormDialog(props: {
   const [pending, setPending] = useState(false)
   const [tried, setTried] = useState(false)
   const inFlight = useRef(false)
+  // The element that had the focus when the dialog opened (its button): the dialog has no
+  // DialogTrigger, so Radix would leave the focus on the body when it closes (REV-WEB1 P1-3).
+  const returnTo = useRef<HTMLElement | null>(null)
+  const wasOpen = useRef(false)
+  // Read while rendering the opening, before the dialog mounts and moves the focus into itself.
+  if (props.open && !wasOpen.current && typeof document !== 'undefined') {
+    const active = document.activeElement
+    returnTo.current = active instanceof HTMLElement && active !== document.body ? active : null
+  }
+  wasOpen.current = props.open
 
   const change = (open: boolean): void => {
     if (pending) return
@@ -72,7 +82,22 @@ export function FormDialog(props: {
 
   return (
     <Dialog open={props.open} onOpenChange={change}>
-      <DialogContent size="medium">
+      <DialogContent
+        size="medium"
+        onOpenAutoFocus={() => {
+          const active = document.activeElement
+          returnTo.current =
+            active instanceof HTMLElement && active !== document.body ? active : null
+        }}
+        onCloseAutoFocus={(event) => {
+          const target = returnTo.current
+          returnTo.current = null
+          if (target !== null && target.isConnected) {
+            event.preventDefault()
+            target.focus()
+          }
+        }}
+      >
         <form noValidate onSubmit={(event) => void submit(event)}>
           <DialogHeader>
             <DialogTitle>{props.title}</DialogTitle>

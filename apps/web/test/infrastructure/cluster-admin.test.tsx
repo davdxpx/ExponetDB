@@ -39,6 +39,25 @@ describe('the administration of a cluster', () => {
     ])
   })
 
+  it('returns the focus to its button when the dialog is canceled (REV-WEB1 P1-3)', async () => {
+    const user = userEvent.setup()
+    mountApp(DETAIL, new World())
+    const button = within(await slot('memory-limit')).getByRole('button', {
+      name: 'Declare memory limit',
+    })
+    // A keyboard user opens it from the button (the case WCAG 2.4.3 is about).
+    button.focus()
+    await user.keyboard('{Enter}')
+    await screen.findByRole('dialog', { name: 'Declare the memory limit' })
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(button).toHaveFocus())
+    await user.keyboard('{Enter}')
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(button).toHaveFocus())
+  })
+
   it('offers the agent adoption only for an external cluster', async () => {
     mountApp(DETAIL, new World())
     await slot('memory-limit')
