@@ -516,6 +516,15 @@ describe('catalog text for agents (schema-fingerprints.md §9)', () => {
   })
 })
 
+/** A request state with one bit of its sealed bytes flipped (`at` < 0 counts from the end). */
+function flipByte(state: string, at: number, bit = 1): string {
+  const [prefix, version, payload] = state.split('.')
+  const bytes = Buffer.from(payload ?? '', 'base64url')
+  const i = at < 0 ? bytes.length + at : at
+  bytes[i] = (bytes[i] ?? 0) ^ bit
+  return `${prefix}.${version}.${bytes.toString('base64url')}`
+}
+
 describe('the request state of the approval round (ADR-0027 §7)', () => {
   let now = 1_800_000_000
   const key = Buffer.alloc(32, 7)
@@ -554,13 +563,24 @@ describe('the request state of the approval round (ADR-0027 §7)', () => {
       args: JSON.parse('{"planId":"pln_01M4S9000000000000000000AD"}'),
     }
     expect(await codec.open(reordered, state)).toBe(operation)
-    const tampered = `${state.slice(0, -3)}${state.endsWith('AAA') ? 'BBB' : 'AAA'}`
-    expect(await codec.open(binding, tampered)).toBeUndefined()
+    // A changed byte, never a changed character only: a base64url text can change in bits the
+    // decoder ignores (the trailing character), which is no tampering at all.
+    expect(await codec.open(binding, flipByte(state, 0))).toBeUndefined()
+    expect(await codec.open(binding, flipByte(state, -1))).toBeUndefined()
     expect(await codec.open(binding, state.replace('rs1.1.', 'rs1.2.'))).toBeUndefined()
     expect(await codec.open(binding, 'rs1.1.')).toBeUndefined()
     expect(await codec.open(binding, `rs1.1.${'A'.repeat(2000)}`)).toBeUndefined()
     now += REQUEST_STATE_TTL_SECONDS + 1
     expect(await codec.open(binding, state)).toBeUndefined()
+  })
+
+  it('opens no state with any single flipped bit (500 states, nonce, ciphertext and tag)', async () => {
+    for (let i = 0; i < 500; i++) {
+      const state = await codec.seal(binding, operation)
+      const length = Buffer.from(state.slice(6), 'base64url').length
+      const at = (i * 7919) % length
+      expect(await codec.open(binding, flipByte(state, at, 1 << (i % 8)))).toBeUndefined()
+    }
   })
 
   it('opens nothing under another key', async () => {
