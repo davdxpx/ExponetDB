@@ -379,4 +379,24 @@ describe('the activation dialog', () => {
     expect(dialog.textContent).toContain('BREAK_GLASS_ALREADY_ACTIVE')
     expect(within(dialog).queryByLabelText('Reason')).toBeNull()
   })
+
+  it('preselects no rule when it starts from a target, and asks for one', async () => {
+    const user = userEvent.setup()
+    const world = planWorld(availability())
+    world.on('GET', '/api/v1/break-glass-grants', {
+      items: [],
+      nextCursor: null,
+      source: 'live',
+      observedAt: '2026-10-13T09:00:00Z',
+    })
+    mountApp(`/settings/break-glass?target=${TARGET}`, world)
+    const dialog = await screen.findByRole('dialog', { name: 'Activate break-glass' })
+    await within(dialog).findByText('Rules to override')
+    expect(
+      within(dialog).getByRole('checkbox', { name: /migration\.staging-evidence/ }),
+    ).not.toBeChecked()
+    await user.click(within(dialog).getByRole('button', { name: 'Activate break-glass' }))
+    expect(dialog.textContent).toContain('Choose at least one rule.')
+    expect(world.changes).toEqual([])
+  })
 })
