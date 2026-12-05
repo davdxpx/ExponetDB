@@ -7572,13 +7572,14 @@
       "wave": "M-BG"
     },
     {
-      "basis": "break-glass.md §8.9 (GET /me/break-glass-grants)",
+      "basis": "break-glass.md §8.9 (GET /me/break-glass-grants); the activators are owners",
       "class": {
         "class": "read",
         "kind": "fixed"
       },
       "clientKinds": [
-        "web"
+        "web",
+        "cli"
       ],
       "effect": "read",
       "exclusivity": [],
@@ -7587,27 +7588,29 @@
       "mechanism": "none",
       "operationKind": false,
       "permission": {
-        "kind": "self"
+        "kind": "fixed",
+        "permission": "breakglass.activate"
       },
       "reauthentication": false,
       "scope": {
         "kind": "fixed",
-        "scope": "api"
+        "scope": "breakglass.activate"
       },
-      "subject": "identity",
+      "subject": "installation",
       "tierSemantics": "none",
       "title": "List your own break-glass grants",
       "verification": "none",
       "wave": "M-BG"
     },
     {
-      "basis": "break-glass.md §8.9; walkthrough UXT-4: no interface advertises an override an activation would refuse",
+      "basis": "break-glass.md §8.9; walkthrough UXT-4: anyone who can read the target may ask, `permitted` answers whether they could activate",
       "class": {
         "class": "read",
         "kind": "fixed"
       },
       "clientKinds": [
-        "web"
+        "web",
+        "cli"
       ],
       "effect": "read",
       "exclusivity": [],
@@ -7616,27 +7619,29 @@
       "mechanism": "none",
       "operationKind": false,
       "permission": {
-        "kind": "self"
+        "kind": "fixed",
+        "permission": "targets.read"
       },
       "reauthentication": false,
       "scope": {
         "kind": "fixed",
-        "scope": "api"
+        "scope": "targets.read"
       },
-      "subject": "identity",
+      "subject": "target",
       "tierSemantics": "none",
-      "title": "Whether you could activate break-glass now",
+      "title": "Whether you could activate break-glass on a target now",
       "verification": "none",
       "wave": "M-BG"
     },
     {
-      "basis": "break-glass.md §8.2 (decision D-1): the in-product inbox of the notification outbox",
+      "basis": "break-glass.md §8.2 (decision D-1): the in-product inbox; its recipients are owners and admins",
       "class": {
         "class": "read",
         "kind": "fixed"
       },
       "clientKinds": [
-        "web"
+        "web",
+        "cli"
       ],
       "effect": "read",
       "exclusivity": [],
@@ -7645,14 +7650,15 @@
       "mechanism": "none",
       "operationKind": false,
       "permission": {
-        "kind": "self"
+        "kind": "fixed",
+        "permission": "policy.manage"
       },
       "reauthentication": false,
       "scope": {
         "kind": "fixed",
-        "scope": "api"
+        "scope": "policy.manage"
       },
-      "subject": "identity",
+      "subject": "installation",
       "tierSemantics": "none",
       "title": "List your in-product notifications",
       "verification": "none",
@@ -7665,7 +7671,8 @@
         "kind": "fixed"
       },
       "clientKinds": [
-        "web"
+        "web",
+        "cli"
       ],
       "effect": "control_record",
       "exclusivity": [],
@@ -7674,14 +7681,15 @@
       "mechanism": "none",
       "operationKind": false,
       "permission": {
-        "kind": "self"
+        "kind": "fixed",
+        "permission": "policy.manage"
       },
       "reauthentication": false,
       "scope": {
         "kind": "fixed",
-        "scope": "api"
+        "scope": "policy.manage"
       },
-      "subject": "identity",
+      "subject": "installation",
       "tierSemantics": "none",
       "title": "Acknowledge an in-product notification",
       "verification": "none",
@@ -9733,7 +9741,7 @@
       },
       "group": "plans_and_operations",
       "message": "Only a break-glass grant can override the listed rules.",
-      "remediation": "Only a person can activate break-glass, in the Web App (Settings, Break-glass) or with exponetdb break-glass activate, and plan again under the grant; an agent hands the plan to its human and never uses a grant.",
+      "remediation": "A person activates break-glass and plans again under the grant; agents cannot.",
       "retryable": false,
       "status": 403,
       "title": "Break-glass required",

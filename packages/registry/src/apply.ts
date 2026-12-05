@@ -22,8 +22,9 @@ import {
 import { type Recheck, recheckDecision, type SubjectScope } from '@exponetdb/policy'
 import {
   countBreakGlassUse,
-  grantUsable,
+  grantUsableNow,
   planBreakGlass,
+  proofFreshNow,
   readBreakGlassGrant,
 } from './breakglass.ts'
 
@@ -158,19 +159,14 @@ export function registryAcceptDependencies(
         const grant = await readBreakGlassGrant(tx, breakGlass.grantId)
         // Using a grant needs a fresh proof of the person (break-glass.md §8.5, BG-4): a Web App
         // re-authentication or a CLI step-up within BREAK_GLASS_USE_PROOF_SECONDS, so a stolen
-        // session inside the grant's window cannot spend it.
-        const proofAge =
-          actor.reauthAt === null
-            ? Number.NaN
-            : context.policy.clock.nowMs() - Date.parse(actor.reauthAt)
+        // session inside the grant's window cannot spend it. Both the proof and the grant's end
+        // are judged at the database's clock (REV-SEC R-05).
         // Checked here; the use is counted once the plan is accepted (applyRegistryPlan).
         return (
           grant !== undefined &&
-          Number.isFinite(proofAge) &&
-          proofAge >= 0 &&
-          proofAge <= BREAK_GLASS_USE_PROOF_SECONDS * 1000 &&
           requirement.rules.every((r) => grant.rules.includes(r)) &&
-          grantUsable(grant, actor.identityId, targetId, context.policy.clock.nowMs())
+          (await proofFreshNow(tx, actor.reauthAt, BREAK_GLASS_USE_PROOF_SECONDS)) &&
+          (await grantUsableNow(tx, grant.grantId, actor.identityId, targetId))
         )
       }
       if (requirement.kind === 'backup') {
@@ -211,11 +207,7 @@ export async function applyRegistryPlan(
     planBreakGlass(candidate) !== undefined &&
     overridesRules(candidate)
   ) {
-    const age =
-      actor.reauthAt === null
-        ? Number.NaN
-        : context.policy.clock.nowMs() - Date.parse(actor.reauthAt)
-    if (!(Number.isFinite(age) && age >= 0 && age <= BREAK_GLASS_USE_PROOF_SECONDS * 1000)) {
+    if (!(await proofFreshNow(tx, actor.reauthAt, BREAK_GLASS_USE_PROOF_SECONDS))) {
       throw new OperationError('REAUTH_REQUIRED')
     }
   }

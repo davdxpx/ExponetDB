@@ -146,51 +146,63 @@ export async function runBreakGlassLifecycle(
   store: ControlStore,
   clock: Clock,
 ): Promise<LifecycleRun> {
+  // Each step is its own failure domain (REV-BG F-10): one that throws does not stop the others;
+  // the first failure is raised after all ran, so the task reports it.
+  const failures: unknown[] = []
+  const guarded = async <T>(fallback: T, step: () => Promise<T>): Promise<T> => {
+    try {
+      return await step()
+    } catch (error) {
+      failures.push(error)
+      return fallback
+    }
+  }
   // 1. Expiry.
-  const expired = await store.transaction('registry.breakglass.lifecycle.expire', async (tx) => {
-    const due = await ids(
-      tx,
-      'registry.breakglass.lifecycle.expired_due',
-      `SELECT g.grant_id AS id FROM breakglass.grants g
+  const expired = await guarded(0, () =>
+    store.transaction('registry.breakglass.lifecycle.expire', async (tx) => {
+      const due = await ids(
+        tx,
+        'registry.breakglass.lifecycle.expired_due',
+        `SELECT g.grant_id AS id FROM breakglass.grants g
         WHERE g.expires_at <= clock_timestamp() AND g.revoked_at IS NULL
           AND NOT EXISTS (SELECT FROM breakglass.events e WHERE e.grant_id = g.grant_id AND e.kind = 'expired')
         ORDER BY g.grant_id LIMIT $1`,
-      [BATCH],
-    )
-    for (const grantId of due) {
-      if (!(await recordBreakGlassEvent(tx, grantId, 'expired'))) continue
-      const record = await readBreakGlassRecord(tx, grantId)
-      if (record === undefined) continue
-      const stopped = await stopWorkUnderGrant(tx, {
-        grantId,
-        targetId: record.target.targetId,
-        state: 'expired',
-        actor: WORKER_ACTOR,
-        clock,
-      })
-      if (stopped.plansInvalidated > 0) {
-        await recordBreakGlassEvent(tx, grantId, 'plans_invalidated', {
-          count: stopped.plansInvalidated,
+        [BATCH],
+      )
+      for (const grantId of due) {
+        if (!(await recordBreakGlassEvent(tx, grantId, 'expired'))) continue
+        const record = await readBreakGlassRecord(tx, grantId)
+        if (record === undefined) continue
+        const stopped = await stopWorkUnderGrant(tx, {
+          grantId,
+          targetId: record.target.targetId,
+          state: 'expired',
+          actor: WORKER_ACTOR,
+          clock,
+        })
+        if (stopped.plansInvalidated > 0) {
+          await recordBreakGlassEvent(tx, grantId, 'plans_invalidated', {
+            count: stopped.plansInvalidated,
+          })
+        }
+        if (stopped.operationsStopped > 0) {
+          await recordBreakGlassEvent(tx, grantId, 'operations_stopped', {
+            count: stopped.operationsStopped,
+          })
+        }
+        await audit(tx, clock, 'breakglass.expired', record, {
+          uses: record.uses,
+          plansInvalidated: stopped.plansInvalidated,
+          operationsStopped: stopped.operationsStopped,
         })
       }
-      if (stopped.operationsStopped > 0) {
-        await recordBreakGlassEvent(tx, grantId, 'operations_stopped', {
-          count: stopped.operationsStopped,
-        })
-      }
-      await audit(tx, clock, 'breakglass.expired', record, {
-        uses: record.uses,
-        plansInvalidated: stopped.plansInvalidated,
-        operationsStopped: stopped.operationsStopped,
-      })
-    }
-    return due.length
-  })
+      return due.length
+    }),
+  )
 
   // 2. Revocations the database recorded with an access change.
-  const systemRevocations = await store.transaction(
-    'registry.breakglass.lifecycle.system_revocations',
-    async (tx) => {
+  const systemRevocations = await guarded(0, () =>
+    store.transaction('registry.breakglass.lifecycle.system_revocations', async (tx) => {
       const due = await ids(
         tx,
         'registry.breakglass.lifecycle.revocations_due',
@@ -200,7 +212,7 @@ export async function runBreakGlassLifecycle(
           ORDER BY r.grant_id LIMIT $1`,
         [BATCH],
       )
-      const owners = await ownersAndAdmins(tx, { admins: false })
+      const owners = await ownersAndAdmins(tx, { admins: true })
       for (const grantId of due) {
         if (!(await recordBreakGlassEvent(tx, grantId, 'revocation_audited', { kind: 'system' }))) {
           continue
@@ -242,61 +254,62 @@ export async function runBreakGlassLifecycle(
         )
       }
       return due.length
-    },
+    }),
   )
 
   // 3. Reviews due and overdue (grants of break-glass v2 only: they have an activation).
-  const days = await reviewOverdueDays(store)
-  const reviews = await store.transaction('registry.breakglass.lifecycle.reviews', async (tx) => {
-    const reviewers = await ownersAndAdmins(tx, { admins: true })
-    const ended = `(g.revoked_at IS NOT NULL OR g.expires_at <= clock_timestamp()
+  const days = await guarded(REVIEW_OVERDUE_DAYS, () => reviewOverdueDays(store))
+  const reviews = await guarded({ due: 0, overdue: 0 }, () =>
+    store.transaction('registry.breakglass.lifecycle.reviews', async (tx) => {
+      const reviewers = await ownersAndAdmins(tx, { admins: true })
+      const ended = `(g.revoked_at IS NOT NULL OR g.expires_at <= clock_timestamp()
                     OR (g.max_uses IS NOT NULL AND g.uses >= g.max_uses))`
-    const dueIds = await ids(
-      tx,
-      'registry.breakglass.lifecycle.review_due',
-      `SELECT g.grant_id AS id FROM breakglass.grants g
+      const dueIds = await ids(
+        tx,
+        'registry.breakglass.lifecycle.review_due',
+        `SELECT g.grant_id AS id FROM breakglass.grants g
          JOIN breakglass.grant_activation ga ON ga.grant_id = g.grant_id
         WHERE g.reviewed_at IS NULL AND ${ended}
           AND NOT EXISTS (SELECT FROM breakglass.events e WHERE e.grant_id = g.grant_id AND e.kind = 'review_due')
         ORDER BY g.grant_id LIMIT $1`,
-      [BATCH],
-    )
-    let due = 0
-    for (const grantId of dueIds) {
-      if (!(await recordBreakGlassEvent(tx, grantId, 'review_due'))) continue
-      const record = await readBreakGlassRecord(tx, grantId, days)
-      if (record === undefined) continue
-      await tell(tx, clock, 'breakglass.review_due', record, reviewers, undefined)
-      due++
-    }
-    const overdueIds = await ids(
-      tx,
-      'registry.breakglass.lifecycle.review_overdue',
-      `SELECT g.grant_id AS id FROM breakglass.grants g
+        [BATCH],
+      )
+      let due = 0
+      for (const grantId of dueIds) {
+        if (!(await recordBreakGlassEvent(tx, grantId, 'review_due'))) continue
+        const record = await readBreakGlassRecord(tx, grantId, days)
+        if (record === undefined) continue
+        await tell(tx, clock, 'breakglass.review_due', record, reviewers, undefined)
+        due++
+      }
+      const overdueIds = await ids(
+        tx,
+        'registry.breakglass.lifecycle.review_overdue',
+        `SELECT g.grant_id AS id FROM breakglass.grants g
          JOIN breakglass.grant_activation ga ON ga.grant_id = g.grant_id
         WHERE g.reviewed_at IS NULL AND ${ended}
           AND NOT EXISTS (SELECT FROM breakglass.events e WHERE e.grant_id = g.grant_id AND e.kind = 'review_overdue')
         ORDER BY g.grant_id LIMIT $1`,
-      [BATCH],
-    )
-    let overdue = 0
-    for (const grantId of overdueIds) {
-      const record = await readBreakGlassRecord(tx, grantId, days)
-      if (record === undefined || record.reviewState !== 'overdue') continue
-      if (!(await recordBreakGlassEvent(tx, grantId, 'review_overdue', { days }))) continue
-      await audit(tx, clock, 'breakglass.review_overdue', record, { overdueAfterDays: days })
-      await tell(tx, clock, 'breakglass.review_overdue', record, reviewers, {
-        overdueAfterDays: days,
-      })
-      overdue++
-    }
-    return { due, overdue }
-  })
+        [BATCH],
+      )
+      let overdue = 0
+      for (const grantId of overdueIds) {
+        const record = await readBreakGlassRecord(tx, grantId, days)
+        if (record === undefined || record.reviewState !== 'overdue') continue
+        if (!(await recordBreakGlassEvent(tx, grantId, 'review_overdue', { days }))) continue
+        await audit(tx, clock, 'breakglass.review_overdue', record, { overdueAfterDays: days })
+        await tell(tx, clock, 'breakglass.review_overdue', record, reviewers, {
+          overdueAfterDays: days,
+        })
+        overdue++
+      }
+      return { due, overdue }
+    }),
+  )
 
   // 4. Escalation of activations nobody else acknowledged within 15 minutes.
-  const escalated = await store.transaction(
-    'registry.breakglass.lifecycle.escalate',
-    async (tx) => {
+  const escalated = await guarded(0, () =>
+    store.transaction('registry.breakglass.lifecycle.escalate', async (tx) => {
       const due = await ids(
         tx,
         'registry.breakglass.lifecycle.escalation_due',
@@ -345,9 +358,48 @@ export async function runBreakGlassLifecycle(
         count++
       }
       return count
-    },
+    }),
   )
 
+  // 5. A plan under an ended grant that an earlier pass skipped (a row locked by a racing
+  // acceptance) is invalidated now (REV-BG F-9); grants ended in the last day, bounded.
+  await guarded(0, () =>
+    store.transaction('registry.breakglass.lifecycle.sweep_plans', async (tx) => {
+      const { rows } = await tx.query(
+        'registry.breakglass.lifecycle.ended_recently',
+        `SELECT g.grant_id, g.target_id,
+                CASE WHEN g.revoked_at IS NOT NULL THEN 'revoked' ELSE 'expired' END AS state
+           FROM breakglass.grants g
+          WHERE (g.revoked_at IS NOT NULL OR g.expires_at <= clock_timestamp())
+            AND g.expires_at > clock_timestamp() - interval '1 day'
+          ORDER BY g.grant_id LIMIT 100`,
+      )
+      let swept = 0
+      for (const row of rows) {
+        const state = row.text('state') as 'revoked' | 'expired'
+        const stopped = await stopWorkUnderGrant(tx, {
+          grantId: row.text('grant_id'),
+          targetId: row.text('target_id'),
+          state,
+          actor: WORKER_ACTOR,
+          clock,
+        })
+        if (stopped.plansInvalidated > 0) {
+          await recordBreakGlassEvent(tx, row.text('grant_id'), 'plans_invalidated', {
+            count: stopped.plansInvalidated,
+          })
+        }
+        if (stopped.operationsStopped > 0) {
+          await recordBreakGlassEvent(tx, row.text('grant_id'), 'operations_stopped', {
+            count: stopped.operationsStopped,
+          })
+        }
+        swept += stopped.plansInvalidated + stopped.operationsStopped
+      }
+      return swept
+    }),
+  )
+  if (failures.length > 0) throw failures[0]
   return {
     expired,
     systemRevocations,
@@ -357,55 +409,12 @@ export async function runBreakGlassLifecycle(
   }
 }
 
-/** Announces abandoned deliveries to the owners and admins, audited (break-glass.md §8.8). */
+/**
+ * Kept for callers of the earlier two-step path: abandonment and its announcement are now one
+ * transaction in `attemptDueDeliveries` (REV-BG F-4), so there is nothing left to announce.
+ */
 export async function announceAbandoned(
-  store: ControlStore,
-  clock: Clock,
-  deliveryIds: readonly string[],
-): Promise<void> {
-  if (deliveryIds.length === 0) return
-  await store.transaction('registry.notify.abandoned', async (tx) => {
-    const everyone = await ownersAndAdmins(tx, { admins: true })
-    const { rows } = await tx.query(
-      'registry.notify.abandoned_rows',
-      `SELECT d.delivery_id, d.channel_id, d.event, d.grant_id, d.activation_id, d.attempts
-         FROM notify.deliveries d WHERE d.delivery_id = ANY($1::text[]) ORDER BY d.delivery_id`,
-      [[...deliveryIds]],
-    )
-    for (const row of rows) {
-      await recordInProduct(tx, clock, {
-        kind: 'notification.delivery_abandoned',
-        recipients: everyone,
-        subject: {
-          grantId: row.textOrNull('grant_id'),
-          activationId: row.textOrNull('activation_id'),
-          targetId: null,
-          targetPath: null,
-          tier: null,
-          rules: [],
-          expiresAt: null,
-          activatedBy: null,
-          riskTier: null,
-          notificationMode: null,
-        },
-      })
-      await appendAuditEvent(
-        tx,
-        {
-          action: 'notification.delivery_abandoned',
-          phase: 'completed',
-          actor: { kind: 'system', identityId: null, label: WORKER_ACTOR.label },
-          changes: {
-            deliveryId: row.text('delivery_id'),
-            channelId: row.text('channel_id'),
-            event: row.text('event'),
-            grantId: row.textOrNull('grant_id'),
-            attempts: row.int('attempts'),
-          },
-          result: { status: 'failed', errorCode: 'DELIVERY_ABANDONED' },
-        },
-        { clock },
-      )
-    }
-  })
-}
+  _store: ControlStore,
+  _clock: Clock,
+  _deliveryIds: readonly string[],
+): Promise<void> {}

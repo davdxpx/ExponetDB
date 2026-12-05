@@ -719,7 +719,9 @@ Wave 6 notification rule above ("refused without a channel"):
   `IDEMPOTENCY_KEY_REUSED`.
 - **Use needs a fresh proof.** Accepting a plan whose decision overrides
   rules needs the activator's re-authentication or CLI step-up within 300 s
-  (`REAUTH_REQUIRED` otherwise); the use is counted with its plan and
+  (`REAUTH_REQUIRED` otherwise); the proof's age and the grant's end are
+  judged at the database clock in planning, acceptance, dispatch and the
+  worker, never at the application clock (REV-SEC R-05); the use is counted with its plan and
   operation (`breakglass.uses`).
 - **Dispatch admission.** For every kind, a plan made under a grant starts
   (and a migration operation starts each further migration) only while the
@@ -758,10 +760,21 @@ Wave 6 notification rule above ("refused without a channel"):
   their own planned operations (`notify.channel.create`,
   `notify.channel.change`); the endpoint and signing secret are one sealed
   secret of the secrets store.
+- **Review fixes (REV-BG, 2026-12-05).** The activation locks the person's
+  owner bindings and identity for share (`breakglass.lock_active_owner`) and
+  refuses unless both are active, so a concurrent disablement or owner
+  removal either revokes the new grant or refuses the activation; every use
+  also requires the holder to still be an active owner. In-product
+  notifications of activation and revocation go to every owner and admin.
+  A CLI step-up for an activation is bound to a digest of its content and
+  shows a summary (never the reason) on the confirmation page. Abandonment of
+  a delivery is announced in the same transaction. Webhooks: port 443, no
+  internal or wildcard-DNS names, resolved addresses checked and pinned at
+  delivery, only error classes stored.
 - **Reach.** Migration apply, rollback (a lossy rollback without a fresh
   backup) and resume plan requests take `breakGlassGrantId`, checked the same
   way (the caller's own usable grant on the target, never MCP or a service
-  account). Connection plans do not (D-15: the terminate statement protects
+  account). Connection plans do not (D-19: the terminate statement protects
   replication and backup sessions whatever the policy decides).
 - **Availability.** `GET /me/break-glass-availability?plan|target` answers,
   with the activation's own rules and without writing, whether the person

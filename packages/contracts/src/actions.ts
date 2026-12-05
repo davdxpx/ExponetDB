@@ -2056,23 +2056,52 @@ export const ACTIONS = {
     basis:
       'break-glass.md §8.9: plans, uses with operations and outcomes, deliveries, revocation, review',
   }),
-  'me.breakglass.list': selfService('List your own break-glass grants', 'read', {
-    wave: 'M-BG',
-    basis: 'break-glass.md §8.9 (GET /me/break-glass-grants)',
-  }),
-  'me.breakglass.availability': selfService('Whether you could activate break-glass now', 'read', {
-    wave: 'M-BG',
-    basis:
-      'break-glass.md §8.9; walkthrough UXT-4: no interface advertises an override an activation would refuse',
-  }),
-  'me.notifications.list': selfService('List your in-product notifications', 'read', {
-    wave: 'M-BG',
-    basis: 'break-glass.md §8.2 (decision D-1): the in-product inbox of the notification outbox',
-  }),
-  'me.notifications.acknowledge': selfService(
-    'Acknowledge an in-product notification',
-    'control_record',
+  // The person's own break-glass reads (maturation BG): the Web App and the first-party CLI with a
+  // human session, never MCP and never a service account (decision D-6). They are permission-
+  // based, not `self` actions, because a `self` action is the Web App's only.
+  'me.breakglass.list': read(
+    'List your own break-glass grants',
+    'installation',
+    'breakglass.activate',
     {
+      clientKinds: HUMAN,
+      humanOnly: true,
+      wave: 'M-BG',
+      basis: 'break-glass.md §8.9 (GET /me/break-glass-grants); the activators are owners',
+    },
+  ),
+  'me.breakglass.availability': read(
+    'Whether you could activate break-glass on a target now',
+    'target',
+    'targets.read',
+    {
+      clientKinds: HUMAN,
+      humanOnly: true,
+      wave: 'M-BG',
+      basis:
+        'break-glass.md §8.9; walkthrough UXT-4: anyone who can read the target may ask, `permitted` answers whether they could activate',
+    },
+  ),
+  'me.notifications.list': read(
+    'List your in-product notifications',
+    'installation',
+    'policy.manage',
+    {
+      clientKinds: HUMAN,
+      humanOnly: true,
+      wave: 'M-BG',
+      basis:
+        'break-glass.md §8.2 (decision D-1): the in-product inbox; its recipients are owners and admins',
+    },
+  ),
+  'me.notifications.acknowledge': record(
+    'Acknowledge an in-product notification',
+    'installation',
+    perm('policy.manage'),
+    scopeNamed('policy.manage'),
+    {
+      clientKinds: HUMAN,
+      humanOnly: true,
       wave: 'M-BG',
       basis:
         'break-glass.md §8.2 (decision D-1): an acknowledgement ends escalation and the banner',

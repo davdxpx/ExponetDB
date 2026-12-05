@@ -61,6 +61,22 @@ export interface LabEnv {
 const DATA = '/var/lib/postgresql/data'
 const TLS_DIR = `${DATA}/tls`
 
+/**
+ * The cgroup memory limit of a lab's managed-target PostgreSQL (OD-68 (b)): one read that builds
+ * large values ends a backend instead of the container, and the lab may truthfully declare its
+ * clusters `cgroup` (`exponetdb cluster declare-memory-limit <cluster> --limit cgroup`), without
+ * which agents read no rows. Swap equals memory, so the limit is not softened by swap. The
+ * Control Store container keeps no limit: it is bootstrap infrastructure, not a target.
+ */
+export const LAB_TARGET_MEMORY = '1g'
+
+/** The `docker run` arguments that put a lab database container under its memory limit. */
+export function memoryLimitArgs(role: DatabaseRole): readonly string[] {
+  return role === 'control'
+    ? []
+    : ['--memory', LAB_TARGET_MEMORY, '--memory-swap', LAB_TARGET_MEMORY]
+}
+
 // ----- inspection and ownership -----
 
 interface Inspected {
@@ -305,6 +321,7 @@ async function startDatabase(
     '--restart',
     'no',
     ...labelArgs(env.labId, role, owner),
+    ...memoryLimitArgs(role),
     '--env-file',
     envFile,
     '--env',

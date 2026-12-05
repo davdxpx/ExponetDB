@@ -169,6 +169,7 @@ import {
 import { PolicyEngine } from '@exponetdb/policy'
 import {
   applyRegistryPlan,
+  findTarget,
   getProject,
   type RegistryAcceptContext,
   type RegistryActor,
@@ -178,7 +179,7 @@ import {
 import { AuditChainReader } from './audit-chain.ts'
 import { type AuditExportQuery, auditExportNdjson, readAuditExport } from './audit-export.ts'
 import { BackupUseCases } from './backups.ts'
-import { BreakGlassUseCases } from './breakglass.ts'
+import { activationDigest, activationSummary, BreakGlassUseCases } from './breakglass.ts'
 import { type InstallationHealthSources, readInstallationHealth } from './installation-health.ts'
 import { MigrationUseCases } from './migrations.ts'
 import { NodeUseCases } from './nodes.ts'
@@ -1800,6 +1801,12 @@ export class Application {
       readonly action: string
       readonly planId?: string | undefined
       readonly tokenId?: string | undefined
+      readonly activation?:
+        | {
+            readonly targets: readonly string[]
+            readonly request: Parameters<typeof activationDigest>[1]
+          }
+        | undefined
     },
   ): Promise<StepUpView> {
     return this.#d.auth.store.transaction('application.step_up.request', async (tx) => {
@@ -1817,6 +1824,7 @@ export class Application {
         })
       }
       let bound: { planId: string | null; planHash: string | null; tokenId: string | null }
+      let summary: Record<string, unknown> | undefined
       if (body.action === 'plan.apply') {
         const plan = body.planId === undefined ? undefined : await readPlan(tx, body.planId)
         if (
@@ -1834,10 +1842,35 @@ export class Application {
         if (!needsProof) throw new AuthError('CONFLICT')
         bound = { planId: plan.planId, planHash: plan.planHash, tokenId: null }
       } else if (body.action === 'breakglass.activate') {
-        // The activation itself is authorized when the receipt is redeemed (break-glass.md §8.3).
-        if (body.planId !== undefined || body.tokenId !== undefined)
-          throw new AuthError('NOT_FOUND')
-        bound = { planId: null, planHash: null, tokenId: null }
+        // Bound to the exact activation the person confirms (REV-BG F-3); the activation itself is
+        // authorized when the receipt is redeemed (break-glass.md §8.3).
+        const activation = body.activation
+        if (body.planId !== undefined || body.tokenId !== undefined || activation === undefined) {
+          throw new RegistryError('VALIDATION_FAILED', {
+            errors: [
+              {
+                path: '/activation',
+                code: 'required',
+                message: 'A break-glass step-up names the activation it confirms.',
+              },
+            ],
+          })
+        }
+        const targets: { targetId: string; path: string; tier: string }[] = []
+        for (const ref of activation.targets) {
+          const target = await findTarget(tx, ref)
+          if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
+          if (!targets.some((t) => t.targetId === target.targetId)) targets.push(target)
+        }
+        bound = {
+          planId: null,
+          planHash: activationDigest(
+            targets.map((t) => t.targetId),
+            activation.request,
+          ),
+          tokenId: null,
+        }
+        summary = activationSummary(targets, activation.request)
       } else {
         const tokenId = body.tokenId
         const { rows } =
@@ -1858,6 +1891,7 @@ export class Application {
         { installationId, ...grant, action: body.action, ...bound },
         caller.principal,
         this.publicOrigin,
+        summary,
       )
     })
   }

@@ -1,12 +1,16 @@
 import { createHash, createHmac } from 'node:crypto'
 import type { NotificationChannel } from '@exponetdb/auth'
+import { EXDB_LOCK_NAMESPACE, lockKey2 } from '@exponetdb/control-store'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { newId, systemClock } from '@exponetdb/kernel'
 import { createLogger, MetricsRegistry, pass, Readiness } from '@exponetdb/observability'
 import { KindRegistry, processNextOperation } from '@exponetdb/operations'
 import {
-  announceAbandoned,
   attemptDueDeliveries,
+  grantUsable,
+  grantUsableNow,
+  proofFreshNow,
+  readBreakGlassGrant,
   runBreakGlassLifecycle,
 } from '@exponetdb/registry'
 import {
@@ -834,9 +838,23 @@ describe('activation without an external channel (decision D-2)', () => {
     expect(own.body.items.map((g: { grantId: string }) => g.grantId)).toContain(
       granted.body.grantId,
     )
-    expect((await admin.browser.call('GET', '/api/v1/me/break-glass-grants')).body.items).toEqual(
-      [],
+    // An admin cannot activate, so there is nothing of their own to list.
+    expect((await admin.browser.call('GET', '/api/v1/me/break-glass-grants')).status).toBe(403)
+    // Availability: anyone who can read the target may ask; an operator is told it may not.
+    const asOperator = await operator.browser.call(
+      'GET',
+      `/api/v1/me/break-glass-availability?target=${prodTarget}`,
     )
+    expect(asOperator.status, asOperator.text).toBe(200)
+    expect(asOperator.body).toMatchObject({
+      permitted: false,
+      modes: { degraded: { possible: false } },
+    })
+    // A service account never reaches the person's break-glass reads.
+    const key = await apiKey('admin', ['audit.read'])
+    for (const path of ['/api/v1/me/notifications', '/api/v1/me/break-glass-grants']) {
+      expect((await bearer(key, path)).status, path).toBe(403)
+    }
     await revokeAll()
   })
 
@@ -1076,8 +1094,18 @@ describe('several targets in one activation', () => {
       riskTier: 'high',
       notificationMode: 'external',
       incidentRef: 'INC-77',
-      notifications: { inProduct: 2, deliveriesQueued: 0 },
+      notifications: { deliveriesQueued: 0 },
     })
+    // Two grants, each told to every active owner and admin (D-1, REV-BG F-2).
+    const recipients = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT count(DISTINCT b.identity_id)::int AS n FROM auth.role_bindings b
+           JOIN auth.identities i USING (identity_id)
+          WHERE b.role_id IN ('owner', 'admin') AND b.scope_kind = 'global'
+            AND b.state = 'active' AND i.state = 'active'`,
+      ),
+    )
+    expect(r.body.notifications.inProduct).toBe(2 * (recipients.rows[0]?.n ?? 0))
     expect(r.body.grants.map((g: { targetId: string }) => g.targetId).sort()).toEqual(
       [prodTarget, nonprodTarget].sort(),
     )
@@ -1575,7 +1603,7 @@ describe('the notification outbox with a webhook channel', () => {
     expect(pending.rows[0]).toEqual({
       status: 'failed',
       attempts: 1,
-      last_error_code: 'http_503',
+      last_error_code: 'http_5xx',
       later: true,
     })
     // Not due again yet.
@@ -1636,7 +1664,16 @@ describe('the notification outbox with a webhook channel', () => {
     })
     const run = await deliver()
     expect(run.abandoned.length).toBeGreaterThanOrEqual(1)
-    await announceAbandoned(storeOf(db, 'exdb_worker'), systemClock, run.abandoned)
+    // Announced in the same transaction as the abandonment (REV-BG F-4).
+    const abandonedAudit = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT count(*)::int AS n FROM audit.audit_events
+          WHERE action = 'notification.delivery_abandoned'
+            AND event::jsonb -> 'changes' ->> 'deliveryId' = ANY($1::text[])`,
+        [run.abandoned],
+      ),
+    )
+    expect(abandonedAudit.rows[0]?.n).toBe(run.abandoned.length)
     const inbox = await admin.browser.call('GET', '/api/v1/me/notifications')
     expect(
       inbox.body.items.some(
@@ -1699,5 +1736,163 @@ describe('the audit invariant', () => {
       c.query('SELECT count(*)::int AS n FROM breakglass.grants'),
     )
     expect(after.rows[0]?.n).toBe(before.rows[0]?.n)
+  })
+})
+
+describe('the database clock decides (REV-SEC R-05)', () => {
+  it('judges a grant expired and a proof stale at the database clock, whatever the application clock says', async () => {
+    const serve = storeOf(db, 'exdb_serve')
+    // Ended a minute ago at the database clock.
+    const ended = await grant({ ageMinutes: 31, durationMinutes: 30, target: nonprodTarget })
+    const stored = await readBreakGlassGrant(serve, ended)
+    if (stored === undefined) throw new Error('grant')
+    // An application clock two hours behind would still call it usable.
+    const skewed = Date.now() - 2 * 3600 * 1000
+    expect(grantUsable(stored, owner.identityId, nonprodTarget, skewed)).toBe(true)
+    expect(await grantUsableNow(serve, ended, owner.identityId, nonprodTarget)).toBe(false)
+    const active = await grant({ durationMinutes: 30, target: nonprodTarget })
+    expect(await grantUsableNow(serve, active, owner.identityId, nonprodTarget)).toBe(true)
+    expect(await grantUsableNow(serve, active, admin.identityId, nonprodTarget)).toBe(false)
+    // A proof 301 s old at the database clock is stale; 10 s old is fresh; a future one is not.
+    const at = async (secondsAgo: number) => {
+      const r = await db.asSuperuser((c) =>
+        c.query(
+          `SELECT to_char((clock_timestamp() - make_interval(secs => $1)) AT TIME ZONE 'UTC',
+                  'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS t`,
+          [secondsAgo],
+        ),
+      )
+      return String(r.rows[0]?.t)
+    }
+    expect(await proofFreshNow(serve, await at(301), 300)).toBe(false)
+    expect(await proofFreshNow(serve, await at(10), 300)).toBe(true)
+    expect(await proofFreshNow(serve, await at(-600), 300)).toBe(false)
+    expect(await proofFreshNow(serve, null, 300)).toBe(false)
+    await revokeAll()
+  })
+})
+
+describe('review fixes (REV-BG)', () => {
+  beforeAll(generousLimits)
+
+  it('F-2: tells every admin as well as every owner in the product', async () => {
+    const granted = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(granted.status, granted.text).toBe(201)
+    const inbox = await admin.browser.call('GET', '/api/v1/me/notifications')
+    expect(
+      inbox.body.items.some(
+        (n: { kind: string; subject: { grantId: string } }) =>
+          n.kind === 'breakglass.activated' && n.subject.grantId === granted.body.grantId,
+      ),
+    ).toBe(true)
+    await revokeAll()
+  })
+
+  it('F-1: an activation that waits while its person is disabled refuses, and leaves no grant', async () => {
+    const racer = await person('racer@example.test', 'owner')
+    await racer.reauth()
+    const before = await db.asSuperuser((c) =>
+      c.query('SELECT count(*)::int AS n FROM breakglass.grants WHERE identity_id = $1', [
+        racer.identityId,
+      ]),
+    )
+    await db.asSuperuser(async (c) => {
+      // Holds the activation's own lock, so the activation waits after its authorization.
+      await c.query('SELECT pg_advisory_lock($1::int, $2::int)', [
+        EXDB_LOCK_NAMESPACE,
+        lockKey2(`breakglass/activate/${racer.identityId}`),
+      ])
+      const pending = activate(
+        racer,
+        { rules: ['connections.replication-protect'], reason: REASON },
+        { channel: true, target: nonprodTarget, reauth: false },
+      )
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      await owner.reauth()
+      const disabled = await owner.browser.call(
+        'POST',
+        `/api/v1/identities/${racer.identityId}/disable`,
+        {},
+      )
+      expect(disabled.status, disabled.text).toBe(200)
+      await c.query('SELECT pg_advisory_unlock($1::int, $2::int)', [
+        EXDB_LOCK_NAMESPACE,
+        lockKey2(`breakglass/activate/${racer.identityId}`),
+      ])
+      const result = await pending
+      expect(result.status).not.toBe(201)
+    })
+    const after = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT count(*)::int AS n FROM breakglass.grants
+          WHERE identity_id = $1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`,
+        [racer.identityId],
+      ),
+    )
+    expect(after.rows[0]?.n).toBe(0)
+    expect(before.rows[0]?.n).toBe(0)
+  })
+
+  it('F-1: an owner-binding removal that waits for an activation in flight revokes its grant', async () => {
+    const holder = await person('holder@example.test', 'owner')
+    const binding = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT binding_id FROM auth.role_bindings WHERE identity_id = $1 AND role_id = 'owner' AND state = 'active'`,
+        [holder.identityId],
+      ),
+    )
+    await owner.reauth()
+    const planned = await owner.browser.call(
+      'DELETE',
+      `/api/v1/role-bindings/${binding.rows[0]?.binding_id}`,
+    )
+    expect(planned.status, planned.text).toBe(201)
+    await owner.reauth()
+    expect(
+      (await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})).status,
+    ).toBe(202)
+    const grantId = newId('bgl', Date.now())
+    // The activation in flight: the bindings, then the identity, locked for share, and its grant
+    // written but not committed; the removal runs meanwhile and must wait.
+    await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query(
+        `SELECT state FROM auth.role_bindings WHERE identity_id = $1 AND role_id = 'owner' ORDER BY binding_id FOR SHARE`,
+        [holder.identityId],
+      )
+      await c.query('SELECT state FROM auth.identities WHERE identity_id = $1 FOR SHARE', [
+        holder.identityId,
+      ])
+      await c.query(
+        `INSERT INTO breakglass.grants (grant_id, identity_id, target_id, rules, reason, expires_at, max_uses)
+         VALUES ($1, $2, $3, ARRAY['connections.replication-protect'], $4, clock_timestamp() + interval '30 minutes', 1)`,
+        [grantId, holder.identityId, nonprodTarget, REASON],
+      )
+      const removal = drive()
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      await c.query('COMMIT')
+      await removal
+    })
+    const r = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT g.revoked_at IS NOT NULL AS revoked, r.cause FROM breakglass.grants g
+           LEFT JOIN breakglass.revocations r USING (grant_id) WHERE g.grant_id = $1`,
+        [grantId],
+      ),
+    )
+    expect(r.rows[0]).toEqual({ revoked: true, cause: 'role_removed' })
+  })
+
+  it('F-1: a grant whose holder is no longer an active owner is never usable', async () => {
+    const id = await grant({ identityId: operator.identityId, target: nonprodTarget })
+    const serve = storeOf(db, 'exdb_serve')
+    expect(await grantUsableNow(serve, id, operator.identityId, nonprodTarget)).toBe(false)
+    const own = await grant({ identityId: owner.identityId, target: nonprodTarget })
+    expect(await grantUsableNow(serve, own, owner.identityId, nonprodTarget)).toBe(true)
+    await revokeAll()
   })
 })

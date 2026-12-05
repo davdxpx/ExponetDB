@@ -39,7 +39,7 @@ import {
   type Connector,
   evaluateRegistryPolicy,
   findTarget,
-  grantUsable,
+  grantUsableNow,
   isObserved,
   operationActor,
   type RegistryActor,
@@ -1193,7 +1193,7 @@ async function roleParity(
  */
 export async function planGrant(
   tx: Tx,
-  ctx: Pick<MigrationPlanContext, 'policy'>,
+  _ctx: Pick<MigrationPlanContext, 'policy'>,
   actor: RegistryActor,
   targetId: string,
   grantId: string | undefined,
@@ -1204,7 +1204,8 @@ export async function planGrant(
     (actor.kind ?? 'human') !== 'human' ||
     actor.client === 'mcp' ||
     grant === undefined ||
-    !grantUsable(grant, actor.identityId, targetId, ctx.policy.clock.nowMs())
+    // The grant's end is judged at the database's clock (REV-SEC R-05).
+    !(await grantUsableNow(tx, grant.grantId, actor.identityId, targetId))
   ) {
     throw new MigrationError('BREAK_GLASS_UNAVAILABLE', { reason: 'grant_not_usable' })
   }

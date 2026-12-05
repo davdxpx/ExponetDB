@@ -135,6 +135,7 @@ TLS:
 ```sh
 exponetdb cluster credential submit <cluster> observer
 exponetdb cluster confirm <cluster> --apply
+exponetdb cluster declare-memory-limit <cluster> --limit cgroup --apply --yes
 exponetdb cluster credential submit <cluster> migrator
 exponetdb cluster credential submit <cluster> reader
 exponetdb cluster credential submit <cluster> verifier
@@ -142,6 +143,15 @@ exponetdb cluster credentials <cluster>
 exponetdb cluster database register <cluster> app --apply
 exponetdb cluster databases <cluster>
 ```
+
+`declare-memory-limit` records that the cluster's PostgreSQL runs under a
+memory limit ([OD-68](../00-product/open-decisions.md#od-68-memory-of-a-data-read-on-the-target)
+(b)): `dev up` starts each lab target under a 1 GiB cgroup limit without
+swap, so `cgroup` is true of the lab. Without a declared `cgroup` or
+`overcommit`, an agent (an MCP client) reads no rows of the cluster's
+targets (`DATA_READ_NOT_PERMITTED`) and a person is warned. The declaration
+is a production-authority plan whatever the cluster's tier, hence `--yes`.
+Declare only what is true of a real host.
 
 Grant the registered database to ExponetDB's roles with the `-- database
 app` part of the server's script:

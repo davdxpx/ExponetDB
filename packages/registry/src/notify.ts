@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto'
+import { appendAuditEvent } from '@exponetdb/audit'
 import type { ControlStore, Queryable, Tx } from '@exponetdb/control-store'
 import {
   type Clock,
@@ -7,6 +8,7 @@ import {
   type JsonObject,
   newId,
 } from '@exponetdb/kernel'
+import { WORKER_ACTOR } from '@exponetdb/operations'
 import { type Keyring, readSecret } from '@exponetdb/secrets'
 
 /**
@@ -457,15 +459,58 @@ export async function attemptDueDeliveries(
     readonly timeoutMs?: number
   },
 ): Promise<DeliveryRun> {
+  // Abandoned and announced in one transaction (REV-BG F-4): an abandonment is never silent. A
+  // delivery is abandoned only after at least one attempt, so a worker stopped for longer than
+  // the window still tries each once before giving up.
   const abandoned = await store.transaction('registry.notify.abandon', async (tx) => {
     const { rows } = await tx.query(
       'registry.notify.abandon',
       `UPDATE notify.deliveries SET status = 'abandoned'
-        WHERE status IN ('pending', 'failed')
-          AND created_at <= clock_timestamp() - make_interval(hours => $1)
-       RETURNING delivery_id`,
+        WHERE delivery_id IN (
+          SELECT delivery_id FROM notify.deliveries
+           WHERE status IN ('pending', 'failed') AND attempts >= 1
+             AND created_at <= clock_timestamp() - make_interval(hours => $1)
+           ORDER BY delivery_id LIMIT 100 FOR UPDATE SKIP LOCKED)
+       RETURNING delivery_id, channel_id, event, grant_id, activation_id, attempts`,
       [DELIVERY_ABANDON_HOURS],
     )
+    if (rows.length === 0) return []
+    const everyone = await ownersAndAdmins(tx, { admins: true })
+    for (const row of rows) {
+      await recordInProduct(tx, options.clock, {
+        kind: 'notification.delivery_abandoned',
+        recipients: everyone,
+        subject: {
+          grantId: row.textOrNull('grant_id'),
+          activationId: row.textOrNull('activation_id'),
+          targetId: null,
+          targetPath: null,
+          tier: null,
+          rules: [],
+          expiresAt: null,
+          activatedBy: null,
+          riskTier: null,
+          notificationMode: null,
+        },
+      })
+      await appendAuditEvent(
+        tx,
+        {
+          action: 'notification.delivery_abandoned',
+          phase: 'completed',
+          actor: { kind: 'system', identityId: null, label: WORKER_ACTOR.label },
+          changes: {
+            deliveryId: row.text('delivery_id'),
+            channelId: row.text('channel_id'),
+            event: row.text('event'),
+            grantId: row.textOrNull('grant_id'),
+            attempts: row.int('attempts'),
+          },
+          result: { status: 'failed', errorCode: 'DELIVERY_ABANDONED' },
+        },
+        { clock: options.clock },
+      )
+    }
     return rows.map((r) => r.text('delivery_id'))
   })
   let attempted = 0
@@ -525,16 +570,20 @@ export async function attemptDueDeliveries(
             signal: AbortSignal.timeout(options.timeoutMs ?? 10_000),
           })
           await response.body?.cancel().catch(() => undefined)
+          // Only the class of an answer is stored: an exact status would be an oracle for the
+          // services behind an endpoint (REV-BG F-5).
           if (response.status < 200 || response.status > 299) {
-            errorCode = `http_${response.status}`.slice(0, 64)
+            errorCode = `http_${Math.floor(response.status / 100)}xx`
           }
         }
       }
     } catch (error) {
       errorCode =
-        error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
-          ? 'timeout'
-          : 'unreachable'
+        error instanceof Error && error.name === 'WebhookAddressRefused'
+          ? 'address_refused'
+          : error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
+            ? 'timeout'
+            : 'unreachable'
     }
     await store.transaction('registry.notify.outcome', (tx) =>
       tx.query(
