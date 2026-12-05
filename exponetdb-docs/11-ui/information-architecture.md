@@ -519,7 +519,10 @@ Python-2.0 package the shipped-license gate refuses ([OD-48](../00-product/open-
 editor") and appear in the shortcut sheet, with platform-aware hints on the
 buttons. **[OBSERVED]** (Wave 8 completion) A row limit beside Run (100 to
 5,000, kept per browser, sent as `maxRows`); a failed run shows the
-SQLSTATE the server sends and copies code, SQLSTATE and catalog message;
+SQLSTATE the server sends and copies code, SQLSTATE and catalog message
+(a refusal for a table name without its schema says that first, with the
+fix `public.<name>` or `pg_catalog.<name>`; the rule itself is unchanged,
+UXT-2 F4);
 "Copy as" Markdown, CSV or JSON with the export's caps; "Run selected" while
 text is selected and, without a selection, the statement under the cursor
 by the server's offsets (the result names which); a Templates tab of

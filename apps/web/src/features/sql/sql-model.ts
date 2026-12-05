@@ -1,6 +1,7 @@
 import type { SqlClassification, SqlPosition } from '@exponetdb/sdk/operations'
 import type { SqlDiagnostic, SqlDiagnosticSeverity } from '@exponetdb/ui-data'
 import { codePointLabel, isInvisible } from '@exponetdb/ui-patterns'
+import { t } from '../../lib/i18n/i18n.ts'
 
 /**
  * The pure part of the SQL workspace (information-architecture.md §4): the
@@ -225,6 +226,23 @@ export function copyName(name: string, suffix: (name: string) => string): string
 }
 
 const SQLSTATE = /^[0-9A-Z]{5}$/
+
+const UNQUALIFIED = /^([^\s:]{1,63}): write the schema/
+
+/**
+ * The words of a refused read (UXT-2 F4): an unqualified table name is the most common refusal
+ * (`QUERY_CONSTRUCT_UNSUPPORTED`, whose `details.construct` names the relation and the fix), so
+ * the main message says what to write instead of the catalog's "construct" wording. Every other
+ * failure keeps the catalog message. The name is server text, filled in as text.
+ */
+export function readFailureMessage(code: string, message: string, details: unknown): string {
+  if (code !== 'QUERY_CONSTRUCT_UNSUPPORTED') return message
+  if (typeof details !== 'object' || details === null || !('construct' in details)) return message
+  const construct = details.construct
+  if (typeof construct !== 'string') return message
+  const name = UNQUALIFIED.exec(construct)?.[1]
+  return name === undefined ? message : t('sql.error.unqualified', { name })
+}
 
 /**
  * The SQLSTATE a failed data read carries: `details.sqlstate` of a
