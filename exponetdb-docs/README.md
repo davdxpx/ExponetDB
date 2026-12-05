@@ -119,7 +119,7 @@ task in order. "Must" means the implementation will be reviewed against it.
 | Task | Must read | Should read |
 |---|---|---|
 | **Anything** | [`00-product/constitution.md`](./00-product/constitution.md), [`../CLAUDE.md`](../CLAUDE.md) | [`00-product/glossary.md`](./00-product/glossary.md) |
-| Repository scaffolding, packages, CI | [`01-architecture/package-architecture.md`](./01-architecture/package-architecture.md), [`01-architecture/repositories-and-boundaries.md`](./01-architecture/repositories-and-boundaries.md), [`01-architecture/versioning.md`](./01-architecture/versioning.md) | [`12-operations/local-development.md`](./12-operations/local-development.md), [`14-roadmap/test-strategy.md`](./14-roadmap/test-strategy.md) |
+| Repository scaffolding, packages, CI | [`01-architecture/package-architecture.md`](./01-architecture/package-architecture.md), [`01-architecture/repositories-and-boundaries.md`](./01-architecture/repositories-and-boundaries.md), [`01-architecture/versioning.md`](./01-architecture/versioning.md) | [`12-operations/local-development.md`](./12-operations/local-development.md), [`14-roadmap/test-strategy.md`](./14-roadmap/test-strategy.md), [`12-operations/pull-requests.md`](./12-operations/pull-requests.md), [`12-operations/versioning.md`](./12-operations/versioning.md) |
 | Control Store schema, internal migrator | [`02-control-plane/control-database.md`](./02-control-plane/control-database.md), [`02-control-plane/data-retention.md`](./02-control-plane/data-retention.md) | [`01-architecture/domain-model.md`](./01-architecture/domain-model.md) |
 | Operations Engine, plans, jobs, idempotency | [`02-control-plane/operations-engine.md`](./02-control-plane/operations-engine.md), [`02-control-plane/policy-engine.md`](./02-control-plane/policy-engine.md), [`02-control-plane/error-model.md`](./02-control-plane/error-model.md) | [`01-architecture/failure-model.md`](./01-architecture/failure-model.md) |
 | Audit | [`02-control-plane/audit.md`](./02-control-plane/audit.md) | [`08-auth-and-security/threat-model.md`](./08-auth-and-security/threat-model.md) |
@@ -252,6 +252,8 @@ task in order. "Must" means the implementation will be reviewed against it.
 - [`local-development.md`](./12-operations/local-development.md): developer environment
 - [`upgrades.md`](./12-operations/upgrades.md): upgrading ExponetDB, the agent, PostgreSQL
 - [`incident-model.md`](./12-operations/incident-model.md): runbooks and incident classes
+- [`versioning.md`](./12-operations/versioning.md): release components, version rules, the release train (bundled cuts by exponet-bot)
+- [`pull-requests.md`](./12-operations/pull-requests.md): pull-request flow, titles, PR checks, labels, CI (`ci-ok`), issue forms, the proposed ruleset
 
 ### 13-integrations
 - [`sdk.md`](./13-integrations/sdk.md): `@exponetdb/sdk`
