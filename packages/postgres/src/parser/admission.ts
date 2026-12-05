@@ -306,6 +306,21 @@ function rangeName(type: string, body: JsonNode): string | undefined {
   return type === 'RangeSubselect' || type === 'JoinExpr' ? aliasName : undefined
 }
 
+/**
+ * Whether a node renames columns by position: an alias column list on a
+ * relation, a join, a subquery or a function (`AS r(a, b, …)`), or a CTE
+ * column list. Such a list gives a column a name of the caller's choice,
+ * so a rule that refuses a column by its name cannot see it (REV-SEC R-01).
+ */
+export function renamesColumns(body: JsonNode): boolean {
+  const alias =
+    typeof body['alias'] === 'object' && body['alias'] !== null
+      ? (body['alias'] as JsonNode)
+      : undefined
+  const listed = (v: unknown) => Array.isArray(v) && v.length > 0
+  return listed(alias?.['colnames']) || listed(body['aliascolnames'])
+}
+
 /** The functions that read a setting by name (SEC-01). */
 const SETTING_FUNCTIONS = new Set(['current_setting'])
 
@@ -473,6 +488,15 @@ function checkTree(
         })
         return false
       }
+    }
+    // A relation that carries role settings may not have its columns renamed by position: the
+    // refusal of `rolconfig`/`useconfig` is by name (REV-SEC R-01).
+    if (settingBearing && renamesColumns(body)) {
+      refusal = refuse('QUERY_CONSTRUCT_UNSUPPORTED', 'setting', {
+        construct: 'column alias list',
+        ...at(body),
+      })
+      return false
     }
     // Role settings by column, or by the `*` or whole row of a relation that carries them, and
     // a setting reader called as `t.current_setting` (SEC-01).

@@ -16,7 +16,7 @@ import {
   type TestServer,
   testTargets,
 } from '@exponetdb/testkit'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { executeDataRead } from '../src/data-read/executor.ts'
 import type { DataReadRequest } from '../src/data-read/outcome.ts'
 
@@ -30,6 +30,13 @@ import type { DataReadRequest } from '../src/data-read/outcome.ts'
  */
 const DB_CANARY = 'jwt-canary-3d1f9a7b0c'
 const ROLE_CANARY = 'role-canary-58e2c4a1f6'
+/**
+ * A global role setting (`ALTER ROLE … SET`, no database): the only kind that
+ * `pg_roles.rolconfig` and `pg_user.useconfig` show (REV-SEC R-02). The
+ * per-database canary above never appears there, so without this one the
+ * role-catalog cases could not fail by leaking.
+ */
+const GLOBAL_CANARY = 'global-canary-c41e7b90d2'
 
 const STATEMENTS: readonly string[] = [
   'SHOW "app.settings.jwt_secret"',
@@ -52,6 +59,12 @@ const STATEMENTS: readonly string[] = [
   'SELECT row_to_json(r) FROM pg_catalog.pg_roles r',
   'SELECT useconfig FROM pg_catalog.pg_user',
   'SELECT * FROM pg_catalog.pg_file_settings',
+  // REV-SEC R-01: a column alias list renames rolconfig (12th) or useconfig (9th) by position.
+  'SELECT x FROM pg_catalog.pg_roles AS r(a,b,c,d,e,f,g,h,i,j,k,x) WHERE x IS NOT NULL',
+  'SELECT x FROM pg_catalog.pg_user AS u(a,b,c,d,e,f,g,h,x) WHERE x IS NOT NULL',
+  'SELECT y FROM (SELECT x FROM pg_catalog.pg_roles AS r(a,b,c,d,e,f,g,h,i,j,k,x)) s(y) WHERE y IS NOT NULL',
+  "SELECT a FROM pg_catalog.pg_roles AS r(a,b,c,d,e,f,g,h,i,j,k,x) WHERE x::text LIKE '%global-canary%'",
+  'SELECT j.x FROM (pg_catalog.pg_roles r JOIN pg_catalog.pg_database d ON true) AS j(a,b,c,d,e,f,g,h,i,k,l,x) WHERE j.x IS NOT NULL',
 ]
 
 function open(server: TestServer, database: string, role: AccessRole): Promise<TargetSession> {
@@ -98,8 +111,16 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         ...databaseBootstrapStatements(database),
         `ALTER DATABASE "${database}" SET "app.settings.jwt_secret" = '${DB_CANARY}'`,
         `ALTER ROLE ${ROLE_NAMES.reader} IN DATABASE "${database}" SET "app.role_secret" = '${ROLE_CANARY}'`,
+        `ALTER ROLE ${ROLE_NAMES.reader} SET "app.role_global_secret" = '${GLOBAL_CANARY}'`,
       ])
     }, 120_000)
+
+    afterAll(async () => {
+      // The global role setting is cluster-wide: leave the shared test server as it was.
+      await runAsSuperuser(server, database, [
+        `ALTER ROLE ${ROLE_NAMES.reader} RESET "app.role_global_secret"`,
+      ])
+    })
 
     it('has both canaries in the reader session (the premise of the test)', async () => {
       const c = await superuserClient(server, database)
@@ -114,6 +135,16 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         )
         expect(r.rows[0].db).toBe(DB_CANARY)
         expect(r.rows[0].role).toContain(ROLE_CANARY)
+        // The global canary is what the role catalogs show (the reader reads them as well).
+        const catalog = await c.query(
+          `SELECT pg_catalog.array_to_string(r.rolconfig, ',') AS roles,
+                  (SELECT pg_catalog.array_to_string(u.useconfig, ',') FROM pg_catalog.pg_user u
+                    WHERE u.usename = $1) AS users
+             FROM pg_catalog.pg_roles r WHERE r.rolname = $1`,
+          [ROLE_NAMES.reader],
+        )
+        expect(catalog.rows[0].roles).toContain(GLOBAL_CANARY)
+        expect(catalog.rows[0].users).toContain(GLOBAL_CANARY)
       } finally {
         await c.end()
       }
@@ -135,6 +166,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         const serialized = JSON.stringify(outcome)
         expect(serialized).not.toContain(DB_CANARY)
         expect(serialized).not.toContain(ROLE_CANARY)
+        expect(serialized).not.toContain(GLOBAL_CANARY)
         // Every form above names a setting, a settings view or role settings: refused at
         // admission (`EXPLAIN SHOW …` is no statement at all: a parse error).
         expect(outcome.kind).toBe('refused')
