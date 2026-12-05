@@ -1196,6 +1196,8 @@ describe('the cluster settings and roles of a target (maturation DBX, UXT-2 F9)'
     const secret = `jwt-${Date.now().toString(36)}-do-not-show`
     await runAsSuperuser(pg17, 'postgres', [
       `ALTER DATABASE "${databaseName}" SET app.settings_jwt_secret = '${secret}'`,
+      // The observer's own per-database setting is the read's, not the cluster's (REV-DBX P3-2).
+      `ALTER ROLE exponetdb_observer IN DATABASE "${databaseName}" SET work_mem = '77MB'`,
     ])
     try {
       const list = await listTargetSettings(snapshotDeps(), await fresh(target))
@@ -1212,13 +1214,23 @@ describe('the cluster settings and roles of a target (maturation DBX, UXT-2 F9)'
       for (const s of list.settings.filter((x) => x.name.includes('.'))) {
         expect(s).toMatchObject({ withheld: true, value: null })
       }
-      for (const name of ['archive_command', 'primary_conninfo', 'restore_command']) {
+      for (const name of [
+        'archive_command',
+        'primary_conninfo',
+        'restore_command',
+        'krb_server_keyfile',
+      ]) {
         expect(list.settings.find((s) => s.name === name)).toMatchObject({
           withheld: true,
           value: null,
         })
       }
       expect(JSON.stringify(list)).not.toContain(secret)
+      expect(list.settings.find((s) => s.name === 'work_mem')).toMatchObject({
+        source: 'read_session',
+        value: null,
+      })
+      expect(JSON.stringify(list)).not.toContain('78848')
       // The read's own session settings are never shown as the cluster's (truthful reads).
       expect(list.settings.find((s) => s.name === 'statement_timeout')).toMatchObject({
         source: 'read_session',
@@ -1228,6 +1240,7 @@ describe('the cluster settings and roles of a target (maturation DBX, UXT-2 F9)'
     } finally {
       await runAsSuperuser(pg17, 'postgres', [
         `ALTER DATABASE "${databaseName}" RESET app.settings_jwt_secret`,
+        `ALTER ROLE exponetdb_observer IN DATABASE "${databaseName}" RESET work_mem`,
       ])
     }
   })

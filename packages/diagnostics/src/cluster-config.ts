@@ -26,9 +26,9 @@ export const ROLES_CAP = 1000
 
 /** Names whose values are withheld; the same rule as the SQL below (tested together). */
 export const WITHHELD_SETTING =
-  /(\.|conninfo|_command$|password|passphrase|secret|_key$|_key_file$|_token)/i
+  /(\.|conninfo|_command$|password|passphrase|secret|_key$|_key_file$|_keyfile$|_token)/i
 
-const WITHHELD_SQL = sql`(s.name ~ '\\.' OR s.name ~* '(conninfo|_command$|password|passphrase|secret|_key$|_key_file$|_token)')`
+const WITHHELD_SQL = sql`(s.name ~ '\\.' OR s.name ~* '(conninfo|_command$|password|passphrase|secret|_key$|_key_file$|_keyfile$|_token)')`
 
 const SETTINGS = sql`SELECT s.name, s.unit, s.category, s.context, s.source, s.pending_restart,
        ${WITHHELD_SQL} AS withheld,
@@ -57,7 +57,8 @@ const ROLES = sql`SELECT r.rolname, r.rolcanlogin, r.rolsuper, r.rolinherit, r.r
  * cluster's value is not visible (`reset_val` is the connection's too). They are listed with no
  * value and the source `read_session`, never with the read's value (truthful reads).
  */
-const OWN_SESSION_SOURCES = new Set(['session', 'client', 'user'])
+// `database user`: ALTER ROLE … IN DATABASE … SET of the observer (REV-DBX P3-2).
+const OWN_SESSION_SOURCES = new Set(['session', 'client', 'user', 'database user'])
 
 export async function listTargetSettings(
   deps: SnapshotDeps,

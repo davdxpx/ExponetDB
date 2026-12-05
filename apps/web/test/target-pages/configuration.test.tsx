@@ -191,7 +191,10 @@ describe('the configuration page', () => {
       postgres.querySelector('[data-setting="primary_conninfo"] [data-withheld]'),
     ).not.toBeNull()
     expect(within(postgres).getByText(/Live/)).toBeInTheDocument()
-    expect(postgres.querySelector('[data-setting="lock_timeout"]')).toBeNull()
+    // Kept in the changed view, with its note (REV-DBX P3-3).
+    expect(
+      postgres.querySelector('[data-setting="lock_timeout"] [data-read-session]'),
+    ).not.toBeNull()
     await user.click(within(postgres).getByLabelText('Only settings that differ from the default'))
     expect(postgres.querySelector('[data-setting="max_connections"]')).not.toBeNull()
     // A setting the read's own session set is never shown with a value as the cluster's.
