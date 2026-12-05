@@ -135,6 +135,11 @@ exit codes are in [`README.md`](./README.md).
 | [`approval open`](#approval-open) | remote | read | Open the bound approval page in the browser. |
 | [`approval approve`](#approval-approve) | remote | read | Open the approval page to approve (re-authentication there), then wait for the decision. |
 | [`approval reject`](#approval-reject) | remote | read | Open the approval page to reject (re-authentication there), then wait for the decision. |
+| [`break-glass availability`](#break-glass-availability) | remote | read | Whether you could activate break-glass now on a target or for a denied plan of yours, and why not. |
+| [`break-glass activate`](#break-glass-activate) | remote | mutation | Activate break-glass on 1 to 5 targets: override named rules for you, for a short time; every owner is told; confirmed in the browser. |
+| [`break-glass list`](#break-glass-list) | remote | read | Break-glass grants, newest first (owners and admins; --mine for your own). |
+| [`break-glass show`](#break-glass-show) | remote | read | One grant with its activation, revocation, review and timeline (owners and admins). |
+| [`break-glass revoke`](#break-glass-revoke) | remote | mutation | Revoke a grant now (yours, or any with --admin), or every active grant with --all (emergency stop). |
 | [`health`](#health) | remote | read | A target’s health: probes, conditions, node and backups, with source and time. |
 | [`finding list`](#finding-list) | remote | read | Findings across the targets you may read (drift, health, advisors, statements), open by default. |
 | [`finding summary`](#finding-summary) | remote | read | Counts of the open findings you may read, by severity, kind and code. |
@@ -1974,6 +1979,7 @@ Runs: against the server; effect: plan; action: `migration.resume.plan`; scopes:
 | `migration` (required) | The migration id. |
 | `--target <target>` | A target id (tgt_…) or path (product/project/environment). (required) |
 | `--cleanup` | Drop the INVALID index the stopped statement left (by its OID). |
+| `--break-glass <bgl_…>` | Plan under an active break-glass grant of yours. |
 | `--apply` | Apply the plan at once and wait. |
 | `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
 | `--no-wait` | With --apply: return once the server accepted the operation. |
@@ -1993,6 +1999,7 @@ Runs: against the server; effect: plan; action: `migration.rollback.plan`; scope
 |---|---|
 | `migration` (required) | The migration id. |
 | `--target <target>` | A target id (tgt_…) or path (product/project/environment). (required) |
+| `--break-glass <bgl_…>` | Plan under an active break-glass grant of yours. |
 | `--apply` | Apply the plan at once and wait. |
 | `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
 | `--no-wait` | With --apply: return once the server accepted the operation. |
@@ -2444,6 +2451,104 @@ Runs: against the server; effect: read; action: `operation.get`; scopes: `target
 | `--wait` | Wait until applied and verified (the default). |
 | `--no-wait` | Return once the server accepted the operation. |
 | `--timeout-wait <duration>` | How long to wait for the outcome (default 15m). (default 900000) |
+
+## Break-glass
+
+### break-glass availability
+
+Whether you could activate break-glass now on a target or for a denied plan of yours, and why not.
+
+```text
+exponetdb break-glass availability [flags]
+```
+
+Runs: against the server; effect: read; action: `me.breakglass.availability`; scopes: `targets.read`; output: `BreakGlassAvailability`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `--target <target>` | A target id or path. |
+| `--plan <pln_…>` | A denied plan of yours. |
+
+### break-glass activate
+
+Activate break-glass on 1 to 5 targets: override named rules for you, for a short time; every owner is told; confirmed in the browser.
+
+The reason is stored with the grant and read by every owner and the reviewer: no personal data or secrets. Without an enabled external notification channel the activation needs --acknowledge-degraded and is capped at 30 minutes and 3 uses. A plan under the grant is `migration plan|rollback|resume --break-glass <grant>`.
+
+```text
+exponetdb break-glass activate [flags]
+```
+
+Runs: against the server; effect: mutation; action: `breakglass.activate`; scopes: `breakglass.activate`; output: `BreakGlassActivation`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `--target <target>` | A target id or path; repeat for up to 5 targets. (required) |
+| `--rule <rule,…>` | The rules to override (e.g. migration.staging-evidence). (required) |
+| `--reason <text>` | Why, at least 20 characters (no personal data). (required) |
+| `--duration <minutes>` | Default 30; capped by the risk tier. |
+| `--uses <n>` | Plans that may be accepted; default 1. |
+| `--incident <ref>` | An incident or ticket reference. |
+| `--plan <pln_…>` | The denied plan this is for. |
+| `--acknowledge-degraded` | Acknowledge that no external channel is enabled and only the in-product notification tells the owners. |
+
+```sh
+exponetdb break-glass activate --target shop/app/production --rule migration.staging-evidence --reason 'Staging is down; the checkout hotfix cannot wait.' --incident INC-4711 --acknowledge-degraded
+```
+
+### break-glass list
+
+Break-glass grants, newest first (owners and admins; --mine for your own).
+
+```text
+exponetdb break-glass list [flags]
+```
+
+Runs: against the server; effect: read; action: `breakglass.list`; scopes: `policy.manage`; output: `BreakGlassGrantList`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `--state <active\|expired\|revoked\|used_up>` | Only grants in this state. |
+| `--review <pending\|due\|overdue\|done>` | Only grants with this review state. |
+| `--target <target>` | Only this target. |
+| `--mine` | Only your own grants (GET /me/break-glass-grants). |
+| `--limit <number>` | Items to show (1 to 10000). (default 50) |
+| `--all` | Every page (at most 10000 items). |
+| `--cursor <cursor>` | Continue after a previous page. |
+
+### break-glass show
+
+One grant with its activation, revocation, review and timeline (owners and admins).
+
+```text
+exponetdb break-glass show <grant>
+```
+
+Runs: against the server; effect: read; action: `breakglass.read`; scopes: `policy.manage`; output: `BreakGlassGrantDetail`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `grant` (required) | The grant id (bgl_…). |
+
+### break-glass revoke
+
+Revoke a grant now (yours, or any with --admin), or every active grant with --all (emergency stop).
+
+Revocation ends the grant: its plans that are not applied become invalid and its operations that have not started are canceled. It never needs a re-authentication.
+
+```text
+exponetdb break-glass revoke [grant] [flags]
+```
+
+Runs: against the server; effect: mutation; action: `breakglass.revoke_own`; scopes: `breakglass.activate`; output: `BreakGlassGrantRecord`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `grant` | The grant id (bgl_…); not with --all. |
+| `--reason <text>` | Why (kept with the revocation; no personal data). |
+| `--admin` | Revoke another person’s grant as an owner or admin. |
+| `--all` | Revoke every active grant (needs --reason; owners and admins). |
+| `--target <target>` | With --all: only this target. |
 
 ## Diagnostics
 

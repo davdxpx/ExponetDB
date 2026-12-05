@@ -1,0 +1,346 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { EXIT, exitFor } from '../src/cli/exit.ts'
+import { FakeApi, ok, refusal, ulid } from './fake-api.ts'
+
+/**
+ * `exponetdb break-glass …` and `--break-glass` on rollback and resume
+ * (maturation BG-UI): the activation through a browser-confirmed step-up,
+ * the refusal codes and their exit codes, revocation (own, admin, all),
+ * the lists and the availability read.
+ */
+const TARGET = ulid('tgt', 1)
+const GRANT = 'bgl_01J00000000000000000000001'
+const PLAN = ulid('pln', 2)
+const STEP = ulid('stu', 3)
+const T0 = '2026-10-26T12:00:00.000Z'
+const LATER = '2026-10-26T12:30:00.000Z'
+const REASON = 'Staging is down; the checkout hotfix cannot wait for it.'
+
+function grant(over: Record<string, unknown> = {}) {
+  return {
+    grantId: GRANT,
+    target: { targetId: TARGET, path: 'shop/app/production', tier: 'prod' },
+    state: 'active',
+    activatedBy: { identityId: ulid('idn', 4) },
+    rules: ['migration.staging-evidence'],
+    reason: REASON,
+    createdAt: T0,
+    expiresAt: LATER,
+    maxUses: 1,
+    uses: 0,
+    revokedAt: null,
+    review: null,
+    reviewState: 'pending',
+    ...over,
+  }
+}
+
+const ACTIVATION = {
+  activationId: 'bga_01J00000000000000000000005',
+  riskTier: 'high',
+  notificationMode: 'degraded_acknowledged',
+  incidentRef: 'INC-4711',
+  grants: [
+    {
+      grantId: GRANT,
+      targetId: TARGET,
+      rules: ['migration.staging-evidence'],
+      reason: REASON,
+      createdAt: T0,
+      expiresAt: LATER,
+      maxUses: 1,
+      uses: 0,
+      revokedAt: null,
+      reviewedAt: null,
+      notifications: { recorded: 2, sent: 0, failed: 0 },
+    },
+  ],
+  notifications: { inProduct: 2, deliveriesQueued: 0 },
+}
+
+const STEP_UP = {
+  id: STEP,
+  action: 'breakglass.activate',
+  state: 'pending',
+  bindingDigest: `sha256:${'a'.repeat(64)}`,
+  planHash: null,
+  verificationUri: 'https://db.example.test/step-up#id=x',
+  userCode: 'ABCD-EFGH',
+  clientName: 'exponetdb CLI',
+  expiresAt: '2026-10-26T12:10:00.000Z',
+  receiptExpiresAt: null,
+}
+
+let api: FakeApi
+beforeEach(async () => {
+  api = new FakeApi()
+  await api.open()
+})
+afterEach(async () => {
+  await api.close()
+})
+
+const ACTIVATE = [
+  'break-glass',
+  'activate',
+  '--target',
+  'shop/app/production',
+  '--rule',
+  'migration.staging-evidence',
+  '--reason',
+  REASON,
+  '--incident',
+  'INC-4711',
+  '--acknowledge-degraded',
+]
+
+describe('break-glass activate', () => {
+  it('asks for a step-up confirmed in the browser and repeats the activation once with the receipt', async () => {
+    let calls = 0
+    api.on('POST', '/break-glass-activations', (req) => {
+      calls += 1
+      if (req.headers['exponetdb-step-up'] === undefined) return refusal(403, 'REAUTH_REQUIRED')
+      return ok('activateBreakGlassOnTargets', ACTIVATION)
+    })
+    api.on('POST', '/step-ups', (req) => {
+      expect(req.body).toEqual({
+        action: 'breakglass.activate',
+        activation: {
+          targets: ['shop/app/production'],
+          request: {
+            rules: ['migration.staging-evidence'],
+            reason: REASON,
+            incidentRef: 'INC-4711',
+            acknowledgeDegradedNotification: true,
+          },
+        },
+      })
+      return ok('requestStepUp', STEP_UP)
+    })
+    api.on(
+      'GET',
+      `/step-ups/${STEP}`,
+      ok('getStepUp', { ...STEP_UP, state: 'confirmed', userCode: null }),
+    )
+    const opened: string[] = []
+    const out = await api.cli(ACTIVATE, { openBrowser: (url: string) => void opened.push(url) })
+    expect(out.code, out.stderr).toBe(EXIT.ok)
+    expect(calls).toBe(2)
+    const posts = api.requests.filter((r) => r.path === '/break-glass-activations')
+    expect(posts[0]?.body).toEqual({
+      targets: ['shop/app/production'],
+      rules: ['migration.staging-evidence'],
+      reason: REASON,
+      incidentRef: 'INC-4711',
+      acknowledgeDegradedNotification: true,
+    })
+    expect(posts[1]?.headers['exponetdb-step-up']).toBe(STEP)
+    // One idempotency key for the request and its repeat.
+    expect(posts[0]?.headers['idempotency-key']).toBe(posts[1]?.headers['idempotency-key'])
+    expect(opened).toEqual([STEP_UP.verificationUri])
+    expect(out.stderr).toContain('Code: ABCD-EFGH')
+    expect(out.stdout).toContain(GRANT)
+    expect(out.stdout).toContain('in-product only (degraded, acknowledged)')
+    expect(out.stdout).toContain(`--break-glass ${GRANT}`)
+  })
+
+  it('never opens a browser with --no-input and ends with exit 3', async () => {
+    api.on('POST', '/break-glass-activations', refusal(403, 'REAUTH_REQUIRED'))
+    const out = await api.cli([...ACTIVATE, '--no-input'])
+    expect(out.code).toBe(EXIT.auth)
+    expect(api.requests.some((r) => r.path === '/step-ups')).toBe(false)
+  })
+
+  it('names --acknowledge-degraded when no external channel is enabled (exit 4)', async () => {
+    api.on(
+      'POST',
+      '/break-glass-activations',
+      refusal(409, 'BREAK_GLASS_NOTIFICATION_DEGRADED', {
+        details: { enabledChannels: 0, degradedAllowed: true },
+      }),
+    )
+    const out = await api.cli(ACTIVATE.filter((a) => a !== '--acknowledge-degraded'))
+    expect(out.code).toBe(EXIT.blocked)
+    expect(out.stderr).toContain('--acknowledge-degraded')
+  })
+
+  it.each([
+    'BREAK_GLASS_ALREADY_ACTIVE',
+    'BREAK_GLASS_LIMIT_REACHED',
+    'BREAK_GLASS_REVIEW_OVERDUE',
+    'BREAK_GLASS_RULE_NOT_APPLICABLE',
+    'BREAK_GLASS_UNAVAILABLE',
+  ])('exits 4 (blocked) on %s', async (code) => {
+    api.on('POST', '/break-glass-activations', refusal(409, code))
+    const out = await api.cli(ACTIVATE)
+    expect(out.code).toBe(EXIT.blocked)
+    expect(out.stderr).toContain(code)
+  })
+
+  it('refuses a reason shorter than 20 characters and more than 5 targets before any request', async () => {
+    const short = await api.cli([
+      'break-glass',
+      'activate',
+      '--target',
+      'a/b/c',
+      '--rule',
+      'migration.staging-evidence',
+      '--reason',
+      'too short',
+    ])
+    expect(short.code).toBe(EXIT.usage)
+    const many = [
+      'break-glass',
+      'activate',
+      '--rule',
+      'migration.staging-evidence',
+      '--reason',
+      REASON,
+    ]
+    for (let i = 0; i < 6; i += 1) many.push('--target', `p/q/e${i}`)
+    expect((await api.cli(many)).code).toBe(EXIT.usage)
+    expect(api.requests.filter((r) => r.method === 'POST')).toEqual([])
+  })
+})
+
+describe('break-glass revoke, list, show, availability', () => {
+  it('revokes your own grant without a step-up, another one with --admin, and all with a reason', async () => {
+    api.on(
+      'POST',
+      `/me/break-glass-grants/${GRANT}/revoke`,
+      ok('revokeMyBreakGlassGrant', grant({ state: 'revoked', revokedAt: LATER })),
+    )
+    api.on(
+      'POST',
+      `/break-glass-grants/${GRANT}/revoke`,
+      ok('revokeBreakGlassGrant', grant({ state: 'revoked', revokedAt: LATER })),
+    )
+    api.on(
+      'POST',
+      '/break-glass-grants/revoke-all',
+      ok('revokeAllBreakGlassGrants', {
+        revoked: [GRANT],
+        plansInvalidated: 1,
+        operationsStopped: 0,
+        observedAt: T0,
+      }),
+    )
+    const own = await api.cli(['break-glass', 'revoke', GRANT, '--reason', 'Incident over.'])
+    expect(own.code, own.stderr).toBe(0)
+    expect(own.stdout).toContain('revoked')
+    expect(api.requests.at(-1)?.body).toEqual({ reason: 'Incident over.' })
+    expect((await api.cli(['break-glass', 'revoke', GRANT, '--admin'])).code).toBe(0)
+    expect(api.requests.at(-1)?.path).toBe(`/break-glass-grants/${GRANT}/revoke`)
+    expect((await api.cli(['break-glass', 'revoke', '--all'])).code).toBe(EXIT.usage)
+    const all = await api.cli([
+      'break-glass',
+      'revoke',
+      '--all',
+      '--reason',
+      'Compromised account.',
+    ])
+    expect(all.code, all.stderr).toBe(0)
+    expect(all.stdout).toContain('Plans invalidated')
+    expect(api.requests.some((r) => r.path.includes('/step-ups'))).toBe(false)
+  })
+
+  it('lists every grant (owners and admins) or your own with --mine, never printing the reason', async () => {
+    const page = { items: [grant()], nextCursor: null, source: 'live', observedAt: T0 }
+    api.on('GET', '/break-glass-grants', ok('listBreakGlassGrants', page))
+    api.on('GET', '/me/break-glass-grants', ok('listMyBreakGlassGrants', page))
+    const all = await api.cli(['break-glass', 'list', '--review', 'due'])
+    expect(all.code, all.stderr).toBe(0)
+    expect(all.stdout).toContain(GRANT)
+    expect(all.stdout).not.toContain('checkout hotfix')
+    expect(api.requests.at(-1)?.query.get('reviewState')).toBe('due')
+    const mine = await api.cli(['break-glass', 'list', '--mine'])
+    expect(mine.code, mine.stderr).toBe(0)
+    expect(api.requests.at(-1)?.path).toBe('/me/break-glass-grants')
+  })
+
+  it('shows one grant with its timeline', async () => {
+    api.on(
+      'GET',
+      `/break-glass-grants/${GRANT}`,
+      ok('getBreakGlassGrant', {
+        grant: grant(),
+        siblings: [],
+        plans: [],
+        uses: [],
+        deliveries: [],
+        acknowledgements: [],
+        timeline: [
+          { at: T0, kind: 'activated', actor: null, planId: null, operationId: null, detail: {} },
+        ],
+        observedAt: T0,
+      }),
+    )
+    const out = await api.cli(['break-glass', 'show', GRANT])
+    expect(out.code, out.stderr).toBe(0)
+    expect(out.stdout).toContain('activated')
+    expect(out.stdout).toContain('shop/app/production (prod)')
+  })
+
+  it('reads the availability and says what to run next', async () => {
+    api.on(
+      'GET',
+      '/me/break-glass-availability',
+      ok('getMyBreakGlassAvailability', {
+        target: { targetId: TARGET, path: 'shop/app/production', tier: 'prod' },
+        permitted: true,
+        rules: [
+          {
+            id: 'migration.staging-evidence',
+            overridable: true,
+            applicable: true,
+            riskTier: 'high',
+          },
+        ],
+        riskTier: 'high',
+        notification: { enabledChannels: 0, degradedAllowed: true },
+        modes: {
+          external: { possible: false, refusals: [{ code: 'BREAK_GLASS_NOTIFICATION_DEGRADED' }] },
+          degraded: { possible: true, refusals: [] },
+        },
+        caps: { maxMinutes: 60, maxUses: 5, degradedMaxMinutes: 30, degradedMaxUses: 3 },
+        usableGrant: null,
+        replan: null,
+        activateUrl: 'https://db.example.test/settings/break-glass?target=x',
+        observedAt: T0,
+      }),
+    )
+    const out = await api.cli(['break-glass', 'availability', '--plan', PLAN])
+    expect(out.code, out.stderr).toBe(0)
+    expect(api.requests.at(-1)?.query.get('plan')).toBe(PLAN)
+    expect(out.stdout).toContain('can activate in degraded mode')
+    expect(out.stdout).toContain('--acknowledge-degraded')
+    expect((await api.cli(['break-glass', 'availability'])).code).toBe(EXIT.usage)
+  })
+})
+
+describe('plans under a grant', () => {
+  it('sends the grant with a rollback and a resume plan', async () => {
+    const mid = '01J00000000000000000000006'
+    const answer = (req: { body: unknown }) => {
+      expect((req.body as { breakGlassGrantId?: string }).breakGlassGrantId).toBe(GRANT)
+      return refusal(409, 'BREAK_GLASS_GRANT_ENDED', {
+        details: { grantId: GRANT, state: 'expired' },
+      })
+    }
+    api.on('POST', `/targets/${TARGET}/migrations/${mid}/rollback-plans`, answer)
+    api.on('POST', `/targets/${TARGET}/migrations/${mid}/resume-plans`, answer)
+    for (const verb of ['rollback', 'resume']) {
+      const out = await api.cli([
+        'migration',
+        verb,
+        mid,
+        '--target',
+        TARGET,
+        '--break-glass',
+        GRANT,
+      ])
+      expect(out.code, `${verb}: ${out.stderr}`).toBe(EXIT.blocked)
+    }
+    expect(exitFor('BREAK_GLASS_REVIEW_NOT_INDEPENDENT')).toBe(EXIT.blocked)
+  })
+})
