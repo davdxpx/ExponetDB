@@ -112,7 +112,14 @@ export function BindingForm({
               aria-describedby={`${id}-role-about`}
               options={ROLE_IDS.map((value) => ({ value, label: roleLabel(value) }))}
               onChange={(event) => {
-                if (isRoleId(event.target.value)) setRole(event.target.value)
+                const next = event.target.value
+                if (!isRoleId(next)) return
+                setRole(next)
+                // REV-ACC R-6: the owner role takes no terms; none stay behind to block the form.
+                if (next === 'owner') {
+                  setTerms(NO_TERMS)
+                  setTermsError(undefined)
+                }
               }}
             />
           </Field>
@@ -169,6 +176,13 @@ export function BindingForm({
           setTermsError(undefined)
         }}
       />
+      {termsError === undefined ||
+      termsError === t('access.terms.incident.reason.missing') ? null : (
+        // The reason field shows its own problem; every other one is named here, never silent.
+        <p role="alert" className="text-xs text-destructive" data-slot="binding-terms-problem">
+          {termsError}
+        </p>
+      )}
       <div>
         <Button type="submit" variant="default" size="small" loading={busy}>
           {t('people.binding.submit')}

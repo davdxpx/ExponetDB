@@ -22,10 +22,19 @@
             "type": "array"
           },
           "nextCursor": {
-            "type": "null"
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "More bindings exist when set: pass it as `cursor` for the next page."
           },
           "observedAt": {
-            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "description": "The database instant this page was read at (one statement per page).",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
@@ -37793,9 +37802,9 @@
                     "$ref": "#/components/schemas/BindingScope"
                   },
                   "validForMinutes": {
-                    "description": "Time-bound binding (additive): the binding ends this many minutes after planning, on the database clock; the plan names the exact end (`expiresAt` in its content). Absent: no end. Never for the owner role.",
+                    "description": "Time-bound binding (additive): 30 minutes to 365 days; the binding ends this many minutes after planning, on the database clock; the plan names the exact end (`expiresAt` in its content). Absent: no end. Never for the owner role.",
                     "maximum": 525600,
-                    "minimum": 15,
+                    "minimum": 30,
                     "type": "integer"
                   }
                 },

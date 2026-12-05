@@ -64,7 +64,8 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // Re-pinned 2026-11-03 (ADR-0039): target_get at toolVersion 2, its result names the target's mode
 // (managed or observed) and its description the refusal TARGET_OBSERVED_ONLY; every list holds it.
 // Re-pinned 2026-12-05 (maturation F-3): audit_search at toolVersion 3, its events carry `access`
-// (who got what in an access change); every list holding audit_search changes.
+// (who got what in an access change), and its description says the completions of access changes
+// name the applier as actor (REV-ACC R-4); every list holding audit_search changes.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 15,
@@ -72,19 +73,19 @@ const PINNED: Record<string, { tools: number; digest: string }> = {
   },
   'every read, nonprod': {
     tools: 19,
-    digest: 'sha256:3d12d771d247c3e5b5199c2e5949b08dd1db7c3c23cbd7723634ea8f6811f1ab',
+    digest: 'sha256:c2462684c42cd0667d507425981a1bd55137e2a6e493701971b3985d2ac5bef0',
   },
   'agent, nonprod': {
     tools: 25,
-    digest: 'sha256:b4d86424e7d93050da9a56038c6cda50248335d445e2b884078f19e4e320bfa8',
+    digest: 'sha256:124f1a7ab9b7709e26fbd7fe236c03cb9998830f070703971a7233663a5473e1',
   },
   'agent, both tiers': {
     tools: 26,
-    digest: 'sha256:7c4ed073de747039d9ca9c2f1a49dd2f9a0700e47fc9461f26e4f8fa3617405a',
+    digest: 'sha256:e3a9a2c2adcb7a2947271dea8b20a58f1e209abeabac9dcd65f90654d3e24fc2',
   },
   'data reader, nonprod': {
     tools: 22,
-    digest: 'sha256:5733b7bcbb04ae4fcd0db62a04b2d8f0f91ff3dcc0a9b729fbdb30e7317b3202',
+    digest: 'sha256:3a97e9df755f25298f4131ddb150a6355ae8f88c1b06acadff7ecd01b6c71c0a',
   },
 }
 

@@ -158,6 +158,16 @@ existing members) **Who did what to whom in access changes.**
   `serviceAccountLabel`), the key's `label` and its `scopes`, `tiers`,
   `targets` and `lifetimeDays`; `api_key.revoked` names the key, the
   account and the label.
+- **A changed rule for an existing action** (REV-ACC R-4): before this change
+  the completion events of these access kinds named `system:worker` as actor;
+  from the ACC change on they name the applier. Consumers that count human
+  actions see these events under the person from then on; the `audit_search`
+  description (toolVersion 3) says so. Since D-25 an applier who lost their
+  authority before dispatch gets no completion event (`GRANT_REVOKED`).
+- **Personal data** (REV-ACC R-8): a key's `label` and a service account's
+  `name` are free text a person typed and stay in the append-only chain; an
+  erasure does not reach them. The Web App says so at both inputs ("Do not
+  enter personal data"); a key without a label gets a generated one.
 - The REST and MCP read projection carries these facts in the additive
   member `access` (`AuditAccessDetail`: ids, pseudonymous labels, role,
   scope, end, key label, scopes, rule, executor), null for other events; the

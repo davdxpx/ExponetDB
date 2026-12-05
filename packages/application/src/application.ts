@@ -1374,12 +1374,17 @@ export class Application {
   /** The access review (authorization.md §3.3): live bindings reaching production. */
   async accessReview(
     caller: Caller,
-    query: { readonly reach?: 'production' | 'all' | undefined; readonly limit: number },
+    query: {
+      readonly reach?: 'production' | 'all' | undefined
+      readonly limit: number
+      readonly cursor?: string | undefined
+    },
   ): Promise<AccessReview> {
     await this.#authorize(this.#d.auth.store, 'access_review.list', caller, INSTALLATION)
     return accessReview(this.#d.auth.store, {
       reach: query.reach ?? 'production',
       limit: query.limit,
+      cursor: query.cursor,
     })
   }
 

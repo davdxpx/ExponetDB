@@ -1,7 +1,7 @@
 import { newId } from '@exponetdb/kernel'
 import { ACCESS_RULES } from '@exponetdb/policy'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { accessReview, policySettingsView, type SessionContext } from '../src/index.ts'
+import { accessReview, isAuthError, policySettingsView, type SessionContext } from '../src/index.ts'
 import {
   type AccessHarness,
   accessHarness,
@@ -169,5 +169,52 @@ describe('the access review', () => {
     expect(
       (await policySettingsView(h.deps.store, a.context.registry, ids)).approvals,
     ).toBeUndefined()
+  })
+
+  it('pages truthfully past the largest page: limit + 1 rows, a real cursor, nothing lost (REV-ACC R-2)', async () => {
+    // 520 extra live bindings (seeded directly; triggers off for this setup only), more than
+    // the 500 the REST contract admits per page.
+    await h.db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `INSERT INTO auth.role_bindings (binding_id, identity_id, role_id, scope_kind, scope_id, state, origin, created_at)
+         SELECT 'rlb_01M9' || lpad(n::text, 22, '0'), $1, 'viewer', 'target', 'tgt_0' || lpad(n::text, 25, '0'),
+                'active', 'bootstrap', clock_timestamp()
+           FROM generate_series(1, 520) AS n`,
+        [sam.identityId],
+      )
+      await c.query('SET session_replication_role = DEFAULT')
+    })
+    const seen = new Set<string>()
+    let cursor: string | undefined
+    let pages = 0
+    let total = 0
+    do {
+      const page = await accessReview(h.deps.store, { reach: 'all', limit: 500, cursor })
+      pages++
+      total += page.items.length
+      for (const item of page.items) seen.add(item.binding.id)
+      expect(page.items.length).toBeLessThanOrEqual(500)
+      cursor = page.nextCursor ?? undefined
+    } while (cursor !== undefined)
+    expect(pages).toBe(2)
+    expect(seen.size).toBe(total)
+    expect(total).toBeGreaterThan(520)
+    // A small page says more exist; the pages together are the whole list, in order.
+    const first = await accessReview(h.deps.store, { reach: 'all', limit: 2 })
+    expect(first.items).toHaveLength(2)
+    expect(first.nextCursor).not.toBeNull()
+    const second = await accessReview(h.deps.store, {
+      reach: 'all',
+      limit: 2,
+      cursor: first.nextCursor ?? undefined,
+    })
+    expect(second.items.map((i) => i.binding.id)).not.toContain(first.items[0]?.binding.id)
+    const refused = await accessReview(h.deps.store, {
+      reach: 'all',
+      limit: 2,
+      cursor: 'ar1_bm9wZQ',
+    }).catch((e: unknown) => (isAuthError(e) ? e.code : 'other'))
+    expect(refused).toBe('VALIDATION_FAILED')
   })
 })
