@@ -129,6 +129,10 @@ export const breakGlassMessages = {
   'breakGlass.activate.reason.long': 'Use at most {max} characters.',
   'breakGlass.activate.duration': 'Duration',
   'breakGlass.activate.duration.option': '{n, plural, one {# minute} other {# minutes}}',
+  'breakGlass.activate.duration.hintStrictest':
+    'At most {max} minutes: the limit of the strictest rule offered here. Choosing only lower-risk rules does not raise it in this dialog.',
+  'breakGlass.activate.notMyPlan':
+    'The link names a plan that is not yours, so its rules are not preselected and the grant is not tied to it. This asks about its target, {target}; plan the change yourself under the grant.',
   'breakGlass.activate.duration.hint':
     'At most {max} minutes for this risk tier. There is no extension.',
   'breakGlass.activate.uses': 'Uses',

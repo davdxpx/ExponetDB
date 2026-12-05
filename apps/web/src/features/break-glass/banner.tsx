@@ -1,7 +1,7 @@
 import { Button } from '@exponetdb/ui'
 import { formatUtc, useLinkComponent } from '@exponetdb/ui-patterns'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
@@ -80,17 +80,47 @@ const STRIP_WARNING =
 const STRIP_NEUTRAL =
   'flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-default bg-surface-100 px-4 py-2 text-sm text-foreground'
 
+/** Moves focus to the page after a strip that held the focused control went away (a revoke). */
+function focusPage(): void {
+  document.getElementById('content')?.focus()
+}
+
+/**
+ * Re-renders at the earliest of the given instants, so a strip leaves at its grant's end
+ * instead of up to one refresh period later; the server decides the state on every read.
+ */
+function useRenderAt(instants: readonly string[]): number {
+  const [now, setNow] = useState(() => Date.now())
+  const next = instants
+    .map((instant) => Date.parse(instant))
+    .filter((at) => Number.isFinite(at) && at > now)
+    .sort((a, b) => a - b)[0]
+  useEffect(() => {
+    if (next === undefined) return
+    const timer = setTimeout(
+      () => setNow(Date.now()),
+      Math.min(next - Date.now() + 50, 2 ** 31 - 1),
+    )
+    return () => clearTimeout(timer)
+  }, [next])
+  return now
+}
+
 function OwnGrants(): ReactNode {
   const { client } = useApi()
   const read = useQuery({ ...myGrantsQuery(client, 'active'), refetchInterval: BANNER_REFRESH_MS })
+  const items = read.data?.items ?? []
+  const now = useRenderAt(items.map((grant) => grant.expiresAt))
   if (read.isError) return <Failed error={read.error} />
-  const active = (read.data?.items ?? []).filter((grant) => grant.state === 'active')
+  const active = items.filter(
+    (grant) => grant.state === 'active' && Date.parse(grant.expiresAt) > now,
+  )
   if (active.length === 0) return null
   return (
     <section aria-label={t('breakGlass.banner.label')} data-banner="mine">
       {active.map((grant) => (
         <div key={grant.grantId} className={STRIP_WARNING} data-banner-grant={grant.grantId}>
-          <p className="m-0 min-w-0 flex-1">
+          <p className="m-0 min-w-0 flex-1" role="status" aria-live="polite">
             {t('breakGlass.banner.mine', {
               target: grant.target.path,
               until: formatUtc(grant.expiresAt) ?? grant.expiresAt,
@@ -102,6 +132,7 @@ function OwnGrants(): ReactNode {
             target={grant.target.path}
             own
             label={t('breakGlass.banner.revoke')}
+            onDone={focusPage}
           />
         </div>
       ))}
@@ -133,6 +164,7 @@ function Notifications({ manager }: { readonly manager: boolean }): ReactNode {
     client
       .operation('acknowledgeMyNotification', { params: { notification: first.notificationId } })
       .then(() => queryClient.invalidateQueries({ queryKey: breakGlassKeys.all }))
+      .then(focusPage)
       .catch((error: unknown) => setFailure(describeError(error)))
       .finally(() => setPending(false))
   }
@@ -143,7 +175,8 @@ function Notifications({ manager }: { readonly manager: boolean }): ReactNode {
       data-banner="notification"
       data-kind={first.kind}
     >
-      <p className="m-0 min-w-0 flex-1">
+      {/* A polite live region: a new activation or escalation is announced when it arrives. */}
+      <p className="m-0 min-w-0 flex-1" role="status" aria-live="polite">
         {notificationText(first, me.identity.id, (iso) => formatUtc(iso) ?? iso)}
         {more > 0 ? (
           <>
