@@ -1,5 +1,5 @@
 import type { InspectableCapability } from '@exponetdb/sdk/operations'
-import { queryOptions } from '@tanstack/react-query'
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
 import type { ApiClient } from '../../lib/api/client.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 
@@ -71,6 +71,45 @@ export function serversQuery(client: ApiClient) {
     queryKey: infraKeys.servers(),
     queryFn: ({ signal }) =>
       client.operation('listServers', { query: { limit: INFRA_PAGE_LIMIT }, signal }),
+    refetchInterval: poll(INFRA_POLL_MS),
+  })
+}
+
+/**
+ * The servers page by page through the server's cursor ("Load more"), for the servers list. Under
+ * the servers key, so a change that reads the servers again reads these pages too.
+ */
+export function serverPagesQuery(client: ApiClient) {
+  return infiniteQueryOptions({
+    queryKey: [...infraKeys.servers(), 'pages'] as const,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ signal, pageParam }) =>
+      client.operation('listServers', {
+        query: {
+          limit: INFRA_PAGE_LIMIT,
+          ...(pageParam === undefined ? {} : { cursor: pageParam }),
+        },
+        signal,
+      }),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    refetchInterval: poll(INFRA_POLL_MS),
+  })
+}
+
+/** The clusters page by page ("Load more"), for the clusters list. */
+export function clusterPagesQuery(client: ApiClient) {
+  return infiniteQueryOptions({
+    queryKey: [...infraKeys.clusters(), 'pages'] as const,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ signal, pageParam }) =>
+      client.operation('listClusters', {
+        query: {
+          limit: INFRA_PAGE_LIMIT,
+          ...(pageParam === undefined ? {} : { cursor: pageParam }),
+        },
+        signal,
+      }),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
     refetchInterval: poll(INFRA_POLL_MS),
   })
 }
@@ -164,6 +203,24 @@ export function nodesQuery(client: ApiClient) {
     queryKey: infraKeys.nodes(),
     queryFn: ({ signal }) =>
       client.operation('listNodes', { query: { limit: INFRA_PAGE_LIMIT }, signal }),
+    refetchInterval: poll(NODE_POLL_MS),
+  })
+}
+
+/** The node agents page by page ("Load more"), for the nodes list, under the nodes' key. */
+export function nodePagesQuery(client: ApiClient) {
+  return infiniteQueryOptions({
+    queryKey: [...infraKeys.nodes(), 'pages'] as const,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ signal, pageParam }) =>
+      client.operation('listNodes', {
+        query: {
+          limit: INFRA_PAGE_LIMIT,
+          ...(pageParam === undefined ? {} : { cursor: pageParam }),
+        },
+        signal,
+      }),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
     refetchInterval: poll(NODE_POLL_MS),
   })
 }

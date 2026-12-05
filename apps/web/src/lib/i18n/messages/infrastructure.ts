@@ -127,7 +127,8 @@ export const infrastructureMessages = {
   'infra.servers.what': 'Server list',
   'infra.servers.caption': 'Servers',
   'infra.servers.empty.title': 'No servers yet',
-  'infra.servers.empty.description': 'Register a server below to enroll a node agent on it.',
+  'infra.servers.empty.description':
+    'A server is a host your clusters run on. Register one to enroll a node agent on it.',
   'infra.servers.column.provider': 'Provider',
   'infra.servers.column.location': 'Location',
   'infra.servers.column.facts': 'Reported facts',
@@ -161,9 +162,6 @@ export const infrastructureMessages = {
   'infra.servers.facts.kernel': 'Kernel',
   'infra.servers.facts.size': '{cpus} CPUs, {memory} GiB memory',
   'infra.servers.facts.reported': 'Reported',
-  'infra.servers.register.title': 'Register server',
-  'infra.servers.register.description':
-    'Creates a plan. You review and apply it on the plan page; registering needs registry.manage.',
   'infra.servers.register.name': 'Display name',
   'infra.servers.register.provider': 'Provider',
   'infra.servers.register.location': 'Location (optional)',
@@ -244,7 +242,7 @@ export const infrastructureMessages = {
   'infra.clusters.caption': 'Clusters',
   'infra.clusters.empty.title': 'No clusters yet',
   'infra.clusters.empty.description':
-    'Register an external cluster below, or let a node agent report the clusters of its server.',
+    'Register an external cluster, or let a node agent report the clusters of its server.',
   'infra.clusters.column.mode': 'Management',
   'infra.clusters.column.state': 'State',
   'infra.clusters.column.version': 'PostgreSQL version',

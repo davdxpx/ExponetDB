@@ -801,13 +801,21 @@ describe('the lab serves /mcp (Wave 7)', () => {
     expect(early.headers.get('location')).toMatch(
       /^http:\/\/127\.0\.0\.1:9\/callback\?error=invalid_request/,
     )
-    // The owner sees it listed, its name marked as not verified, with no approval to give.
+    // The owner sees it listed by its client_id, its name marked as not verified, and on its
+    // page with no approval to give.
     await page.goto(registered.clientsAt)
-    const card = page.locator('li.card', { hasText: clientId })
-    await card.waitFor()
-    expect(await card.locator('h2 [data-untrusted="name"]').textContent()).toContain(
+    const row = page.locator('#client-list tr[data-client]', { hasText: clientId })
+    await row.waitFor()
+    expect(await row.getByRole('link').locator('[data-untrusted="name"]').textContent()).toContain(
       'name not verified',
     )
+    await row.getByRole('link').click()
+    const card = page.locator('article[data-client].state-active', { hasText: clientId })
+    await card.waitFor()
+    expect(await page.locator('h1 [data-untrusted="name"]').textContent()).toContain(
+      'name not verified',
+    )
+    expect(await card.getByRole('button', { name: /^Approve/ }).count()).toBe(0)
   })
 
   it('issues a token for /mcp through consent with PKCE; the 401 names the metadata of the lab', async () => {
@@ -1114,8 +1122,12 @@ describe('the lab serves /mcp (Wave 7)', () => {
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
       })
     expect((await post(renewed)).status).toBe(200)
+    // The old address still leads to the list; the client is disabled from its own page.
     await page.goto(`${origin}/admin/clients`)
-    const card = page.locator('li.card', { hasText: clientId })
+    const row = page.locator('#client-list tr[data-client]', { hasText: clientId })
+    await row.waitFor()
+    await row.getByRole('link').click()
+    const card = page.locator('article[data-client]', { hasText: clientId })
     await card.waitFor()
     await card.getByRole('button', { name: 'Disable', exact: true }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: 'Disable client' }).click()

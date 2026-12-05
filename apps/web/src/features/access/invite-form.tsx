@@ -1,6 +1,7 @@
-import { Button, Input } from '@exponetdb/ui'
-import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
-import { t } from '../../lib/i18n/i18n.ts'
+import { Input } from '@exponetdb/ui'
+import { ResourceSheet, ResourceSheetAlert } from '@exponetdb/ui-patterns'
+import { type ReactNode, useId, useRef, useState } from 'react'
+import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { useAccessAction } from './actions.ts'
 import { Field } from './fields.tsx'
 import { type RevealedInvitation, revealedOf } from './invitation-link.tsx'
@@ -8,32 +9,34 @@ import { peopleKeys } from './people-keys.ts'
 import type { StatusLine } from './status.tsx'
 
 /**
- * Invites a person (`#invite-person`, identity.md "Enrollment"): an address
- * and an optional name. The new identity is `invited` and holds no role; the
- * answer carries a one-time link the page shows once (`InvitationLink`) and
- * never caches. Re-authentication when the server asks for it. The address
- * is checked for its shape only; the server decides.
+ * "Invite person" in the resource sheet (`#invite-person`, identity.md "Enrollment"): an
+ * address and an optional name. The new identity is `invited` and holds no role; the answer
+ * carries a one-time link the page shows once (`InvitationLink`) once the sheet has closed, and
+ * never caches. Re-authentication when the server asks for it. The address is checked for its
+ * shape only; the server decides.
  */
 const EMAIL = /^[^\s@\p{Cc}]{1,64}@[^\s@\p{Cc}]{1,190}\.[^\s@\p{Cc}]{1,63}$/u
 const NAME_MAX = 128
 
-export function InviteForm({
+export function InviteSheet({
   line,
   onRevealed,
+  onClose,
 }: {
   readonly line: StatusLine
   readonly onRevealed: (revealed: RevealedInvitation) => void
+  readonly onClose: () => void
 }): ReactNode {
   const action = useAccessAction()
   const id = useId()
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
   const [error, setError] = useState<{ email?: string; name?: string }>({})
+  const [failure, setFailure] = useState('')
   const [busy, setBusy] = useState(false)
   const inFlight = useRef(false)
 
-  const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault()
+  const submit = async (): Promise<void> => {
     const address = email.trim()
     const display = name.trim()
     const next: { email?: string; name?: string } = {}
@@ -47,6 +50,7 @@ export function InviteForm({
     if (next.email !== undefined || next.name !== undefined || inFlight.current) return
     inFlight.current = true
     setBusy(true)
+    setFailure('')
     line.clear()
     try {
       const invitation = await action.change(() =>
@@ -57,12 +61,11 @@ export function InviteForm({
       )
       // The link goes to the page's state only; the list is read again without it.
       onRevealed(revealedOf(invitation))
-      setEmail('')
-      setName('')
+      onClose()
       line.say(t('people.invite.done'))
       void action.refresh(peopleKeys.identities)
-    } catch (failure) {
-      line.fail(failure)
+    } catch (error) {
+      setFailure(describeError(error))
     } finally {
       inFlight.current = false
       setBusy(false)
@@ -70,7 +73,19 @@ export function InviteForm({
   }
 
   return (
-    <form id="invite-person" className="flex flex-col gap-4" noValidate onSubmit={submit}>
+    <ResourceSheet
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+      title={t('people.invite.title')}
+      description={t('people.invite.description')}
+      submitLabel={t('people.invite.submit')}
+      onSubmit={submit}
+      pending={busy}
+      dirty={email !== '' || name !== ''}
+      formId="invite-person"
+    >
       <Field
         id={`${id}-email`}
         label={t('people.invite.email')}
@@ -107,11 +122,7 @@ export function InviteForm({
           onChange={(event) => setName(event.target.value)}
         />
       </Field>
-      <div>
-        <Button type="submit" variant="default" size="small" loading={busy}>
-          {t('people.invite.submit')}
-        </Button>
-      </div>
-    </form>
+      <ResourceSheetAlert>{failure}</ResourceSheetAlert>
+    </ResourceSheet>
   )
 }
