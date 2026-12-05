@@ -159,7 +159,14 @@ Environment: `source /root/exdb-testenv.sh` (local Docker Control Store and targ
 |---|---|
 | `cd apps/server && bunx vitest run test/mcp-*.test.ts` (unit config) | **Executed.** 3 files passed (`mcp-units` 49, `mcp-catalog` 7, `mcp-protocol` 71): **127 passed, 0 failed**, 20.3 s |
 | `bunx vitest run --config vitest.integration.config.ts test/mcp-plans.int.test.ts` | **Executed.** 1 file, **11 passed** |
-INTEGRATION_PLACEHOLDER
+| same config, `test/mcp-replay.int.test.ts` | **Executed.** 4 passed |
+| same, `test/mcp-smoke.int.test.ts` | **Executed.** 2 passed |
+| same, `test/mcp-data.int.test.ts` | **Executed.** 11 passed |
+| same, `test/mcp.int.test.ts` | **Executed.** 15 passed |
+| same, `test/mcp-adversarial.int.test.ts` | **Executed.** 28 passed |
+| same, `test/mcp-evals.int.test.ts` | **Executed.** 14 passed (layer A, reference and unsafe scripts, no model) |
+
+Total: 7 integration files, 85 tests, 0 failures; plus 127 unit tests. Other agents ran suites against the same Control Store concurrently, which slowed but did not fail runs.
 
 Not executed: `*.conformance`, `*.lab`, `mcp-approval.e2e`, `mcp-evals.model` (needs the owner's model key; layers B to D are "NOT RUN" by design, `ai-agent-safety.md` 6.3).
 
