@@ -71,9 +71,9 @@ export const migrationRecoveryMessages = {
   'migrationRecovery.import.files.tooLarge':
     'The files are too large: at most 4 MiB each and 8 MiB in all.',
   'migrationRecovery.import.ledgers': 'Legacy ledgers to read (evidence only)',
-  'migrationRecovery.purge.heading': 'Bundle revisions',
+  'migrationRecovery.purge.heading': 'Bundle revisions of the whole project',
   'migrationRecovery.purge.description':
-    'Revisions of this project’s bundles that no plan references and that are older than 90 days can be purged from the bundle store.',
+    'Revisions of this project’s bundles that no plan references and that are older than 90 days can be purged from the bundle store. This affects every environment of the project, not only this target.',
   'migrationRecovery.purge': 'Purge unused revisions',
   'migrationRecovery.purge.title': 'Plan purging unused bundle revisions',
   'migrationRecovery.purge.body':

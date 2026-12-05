@@ -66,6 +66,33 @@ describe('the confirmation facts of a plan', () => {
     expect(confirmFactsOf(nonprod).tier).toBe('nonprod')
   })
 
+  it('types the node id or the cluster id when the plan has no target path (REV-WEB1 P2-2)', () => {
+    const node = 'nod_01M4S9000000000000000000AN'
+    const cluster = 'cls_01M4S9000000000000000000AF'
+    const base = plan().subject
+    expect(
+      confirmFactsOf(
+        plan({
+          kind: 'node.revoke',
+          subject: { ...base, targetPath: null, clusterId: null, nodeId: node },
+        }),
+      ),
+    ).toMatchObject({ planClass: 'high', targetPath: node })
+    expect(
+      confirmFactsOf(
+        plan({
+          kind: 'postgres.roles.apply',
+          class: 'critical',
+          subject: { ...base, targetPath: null, clusterId: cluster, nodeId: node },
+        }),
+      ),
+    ).toMatchObject({
+      planClass: 'critical',
+      targetPath: cluster,
+      effect: `postgres.roles.apply ${cluster}`,
+    })
+  })
+
   it('needs the typed path for a class it does not know and the typed effect for critical', () => {
     expect(confirmFactsOf(plan({ class: 'read' })).planClass).toBe('high')
     expect(confirmFactsOf(plan({ class: 'standard' })).planClass).toBe('standard')
