@@ -6,21 +6,30 @@ import {
   closure,
   componentsForPaths,
   isShippedPath,
+  LOCK_PATH,
+  lockClosure,
+  parseLock,
   pathRules,
+  readPathRules,
   readWorkspaces,
   type Workspace,
 } from '../release/components.ts'
 import { isReleaseSubject, parseTitle } from '../release/conventional.ts'
 import { prependChangelog, readVersion, writeVersion } from '../release/files.ts'
+import { lockKeys } from '../release/git.ts'
 import { bump, compareVersions, formatVersion, parseVersion } from '../release/semver.ts'
 import {
   type Change,
   classify,
   decideCut,
+  entryText,
+  escapeText,
   isUrgent,
   type Pending,
   pendingFor,
+  renderPlan,
   renderRelease,
+  unattributed,
 } from '../release/train.ts'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
@@ -69,6 +78,9 @@ describe('semantic versions', () => {
   it('leaves 0.x only through the deliberate major label', () => {
     expect(next('0.9.3', 'patch', true)).toBe('1.0.0')
     expect(next('0.9.3', 'none', true)).toBe('1.0.0')
+    // On a pre-release the deliberate step is the release itself, never the next major.
+    expect(next('1.0.0-alpha.1', 'none', true)).toBe('1.0.0')
+    expect(next('1.0.0-alpha.1', 'major', true)).toBe('1.0.0')
   })
 
   it('counts a pre-release up instead of leaving it', () => {
@@ -159,12 +171,64 @@ describe('components and their paths', () => {
       'sdk',
     ])
     expect(componentsForPaths(rules, ['Dockerfile'])).toEqual(['exponetdb'])
-    expect(componentsForPaths(rules, ['bun.lock'])).toEqual(['exponetdb', 'cli'])
+    // Root manifests and the lockfile as a whole count for nothing (see the lockfile test).
+    expect(componentsForPaths(rules, ['bun.lock', 'package.json'])).toEqual([])
     expect(componentsForPaths(rules, ['packages/testkit/src/a.ts'])).toEqual([])
     expect(componentsForPaths(rules, ['exponetdb-docs/README.md', '.github/x.yml'])).toEqual([])
     expect(componentsForPaths(rules, ['apps/server/package.json.bak'])).toEqual(['exponetdb'])
     // exact paths are not prefixes
     expect(componentsForPaths(rules, ['package.json5'])).toEqual([])
+  })
+
+  it('counts a lockfile change only for the components that ship a changed package', () => {
+    const wsx: Workspace[] = [
+      { dir: 'apps/server', name: '@x/server', deps: [], external: ['hono'] },
+      { dir: 'apps/web', name: '@x/web', deps: [], external: [] },
+      { dir: 'apps/cli', name: '@x/cli', deps: [], external: ['yargs'] },
+      { dir: 'packages/sdk', name: '@x/sdk', deps: [], external: [] },
+    ]
+    const lock = parseLock(`{
+      "lockfileVersion": 1,
+      "packages": {
+        "hono": ["hono@4.13.23", "", {}, "sha512-a"],
+        "yargs": ["yargs@18.0.0", "", { "dependencies": { "cliui": "^9", "y18n": "^5" } }, "sha512-b"],
+        "yargs/cliui": ["cliui@9.0.1", "", {}, "sha512-c"],
+        "cliui": ["cliui@8.0.0", "", {}, "sha512-d"],
+        "y18n": ["y18n@5.0.8", "", {}, "sha512-e"],
+        "vitest": ["vitest@5.0.3", "", { "dependencies": { "tinypool": "1" } }, "sha512-f"],
+        "tinypool": ["tinypool@1.0.0", "", {}, "sha512-g"],
+      },
+    }`)
+    expect([...lockClosure(lock, ['yargs'])].sort()).toEqual(['y18n', 'yargs', 'yargs/cliui'])
+    const rules = pathRules(wsx, lock)
+    expect(componentsForPaths(rules, [`${LOCK_PATH}hono`])).toEqual(['exponetdb'])
+    expect(componentsForPaths(rules, [`${LOCK_PATH}yargs/cliui`])).toEqual(['cli'])
+    // The un-nested cliui@8 belongs to nobody that ships; dev tools never count.
+    expect(
+      componentsForPaths(rules, [
+        `${LOCK_PATH}cliui`,
+        `${LOCK_PATH}vitest`,
+        `${LOCK_PATH}tinypool`,
+      ]),
+    ).toEqual([])
+    const diff = [
+      '@@ -82 +82 @@',
+      '-        "hono": "4.13.13",',
+      '+        "hono": "4.13.23",',
+      '-    "hono": ["hono@4.13.13", "", {}, "sha512-x"],',
+      '+    "hono": ["hono@4.13.23", "", {}, "sha512-a"],',
+      '+    "@scope/pkg": ["@scope/pkg@1.0.0", "", {}, "sha512-y"],',
+      '+    "cross-spawn": "7.1.2",',
+    ].join('\n')
+    expect(lockKeys(diff)).toEqual(['@scope/pkg', 'hono'])
+  })
+
+  it('reads the real lockfile: shipped runtime packages count, dev tools do not', () => {
+    const real = readPathRules(ROOT)
+    expect(componentsForPaths(real, [`${LOCK_PATH}hono`])).toEqual(['exponetdb'])
+    expect(componentsForPaths(real, [`${LOCK_PATH}vitest`, `${LOCK_PATH}@biomejs/biome`])).toEqual(
+      [],
+    )
   })
 
   it('never counts tests, fixtures or changelogs', () => {
@@ -247,7 +311,7 @@ function change(subject: string, files: string[], labels: string[] = []): Change
 
 describe('classifying merges', () => {
   it('derives level and section from the title type and labels', () => {
-    const c = (s: string, l: string[] = []) => classify(change(s, ['apps/cli/src/a.ts'], l))
+    const c = (s: string, l: string[] = []) => classify(change(s, ['apps/cli/src/a.ts'], l), 'cli')
     expect(c('feat(cli): a (#1)')).toMatchObject({ level: 'minor', section: 'Features' })
     expect(c('fix: a (#2)')).toMatchObject({ level: 'patch', section: 'Fixes' })
     expect(c('perf: a (#3)')).toMatchObject({ level: 'patch', section: 'Performance' })
@@ -257,17 +321,55 @@ describe('classifying merges', () => {
     expect(c('fix: a (#7)', ['breaking'])).toMatchObject({ level: 'major', section: 'Breaking' })
     expect(c('docs: a (#8)')).toMatchObject({ level: 'none', section: undefined })
     expect(c('refactor: a (#9)', ['version: minor'])).toMatchObject({ level: 'minor' })
-    expect(c('chore: a (#10)', ['version: major'])).toMatchObject({ forceMajor: true })
+    expect(c('chore: a (#10)', ['major: cli'])).toMatchObject({ forceMajor: true })
+    expect(c('chore: a (#10)', ['major: exponetdb'])).toMatchObject({ forceMajor: false })
     expect(c('fix: a (#11)', ['changelog: skip'])).toMatchObject({ level: 'none' })
-    expect(c('Merge branch x')).toMatchObject({ level: 'none', ignored: expect.any(String) })
+    expect(c('Merge branch x')).toMatchObject({ level: 'none', unattributed: true })
     expect(c('chore(release): cli@0.7.0 [skip ci]')).toMatchObject({ ignored: 'release commit' })
   })
 
+  it('narrows a breaking change to the components named by scoped labels', () => {
+    const ch = change(
+      'feat(contracts)!: drop a field (#20)',
+      ['packages/contracts/src/a.ts'],
+      ['breaking: cli'],
+    )
+    expect(classify(ch, 'cli')).toMatchObject({ level: 'major', section: 'Breaking' })
+    expect(classify(ch, 'exponetdb')).toMatchObject({ level: 'minor', section: 'Features' })
+    const all = change('feat(contracts)!: drop a field (#21)', ['packages/contracts/src/a.ts'])
+    expect(classify(all, 'exponetdb')).toMatchObject({ level: 'major' })
+  })
+
+  it('takes title and number from the resolved pull request, whatever the merge subject says', () => {
+    const merged: Change = {
+      ...change('Merge pull request #35 from davdxpx/feat/x', ['apps/cli/src/a.ts'], ['security']),
+      pr: { number: 35, title: 'fix(cli): refuse an expired token' },
+    }
+    expect(entryText(merged)).toBe('fix(cli): refuse an expired token (#35)')
+    expect(classify(merged, 'cli')).toMatchObject({
+      level: 'patch',
+      section: 'Security',
+      unattributed: false,
+      title: { pr: 35, scope: 'cli' },
+    })
+    const unresolved = change('Merge pull request #35 from davdxpx/feat/x', ['apps/cli/src/a.ts'])
+    expect(classify(unresolved, 'cli')).toMatchObject({ unattributed: true, level: 'none' })
+    const badTitle: Change = { ...unresolved, pr: { number: 35, title: 'Update stuff' } }
+    expect(classify(badTitle, 'cli').ignored).toContain('the title of #35 is not a changelog entry')
+  })
+
   it('treats release: now, security labels and security titles as urgent', () => {
-    expect(isUrgent(change('fix: a (#1)', [], ['release: now']))).toBe(true)
-    expect(isUrgent(change('fix: a (#1)', [], ['security']))).toBe(true)
-    expect(isUrgent(change('security: a (#1)', []))).toBe(true)
-    expect(isUrgent(change('fix: a (#1)', []))).toBe(false)
+    const u = (s: string, l: string[]) => isUrgent(classify(change(s, [], l)))
+    expect(u('fix: a (#1)', ['release: now'])).toBe(true)
+    expect(u('fix: a (#1)', ['security'])).toBe(true)
+    expect(u('security: a (#1)', [])).toBe(true)
+    expect(u('fix: a (#1)', [])).toBe(false)
+  })
+
+  it('escapes titles before they reach a changelog', () => {
+    expect(escapeText('a <!-- exponetdb-release-train:draft:sdk --> @team `x`')).toBe(
+      "a &lt;!-- exponetdb-release-train:draft:sdk --&gt; @\u200bteam 'x'",
+    )
   })
 })
 
@@ -294,6 +396,24 @@ describe('pending releases', () => {
     expect(server.counted.map((c) => c.title?.pr)).toEqual([12, 13])
     const node = pendingFor('node-agent', '0.7.1', changes, rules)
     expect(node.next).toBe('0.7.1')
+  })
+
+  it('reports changes without an attributable pull request as warnings, outside the details', () => {
+    const p = pendingFor(
+      'cli',
+      '0.6.0',
+      [
+        change('fix(cli): counted (#1)', ['apps/cli/src/a.ts']),
+        change('Merge pull request #2 from x/y', ['apps/cli/src/b.ts']),
+      ],
+      rules,
+    )
+    expect(unattributed(p).map((c) => c.change.subject)).toEqual(['Merge pull request #2 from x/y'])
+    const text = renderPlan([p], { repository: undefined })
+    expect(text).toContain('**Warning: 1 change not attributed')
+    expect(text.indexOf('**Warning')).toBeLessThan(
+      text.indexOf('<details>') < 0 ? Infinity : text.indexOf('<details>'),
+    )
   })
 
   it('renders a grouped changelog with links, newest first per section', () => {
@@ -344,26 +464,32 @@ describe('cut decisions', () => {
     component: Pending['component'],
     current: string,
     nextVersion: string,
+    counted: Pending['counted'] = [],
   ): Pending => ({
     component,
     current,
     next: nextVersion,
     level: current === nextVersion ? 'none' : 'patch',
     forceMajor: false,
-    counted: [],
+    counted,
     uncounted: [],
   })
+  const urgentFix = classify(
+    change('fix: a (#9)', ['agent/node/x.go'], ['release: now']),
+    'node-agent',
+  )
+  const calmFix = classify(change('fix: b (#10)', ['apps/server/src/a.ts']), 'exponetdb')
   const all = [
-    pending('exponetdb', '0.2.0', '0.2.1'),
+    pending('exponetdb', '0.2.0', '0.2.1', [calmFix]),
     pending('cli', '0.6.0', '0.6.0'),
-    pending('node-agent', '0.7.1', '0.7.2'),
+    pending('node-agent', '0.7.1', '0.7.2', [urgentFix]),
     pending('sdk', '1.0.0-alpha.1', '1.0.0-alpha.2'),
   ]
   const free = { held: false, reasons: [] }
   const held = { held: true, reasons: ['repository variable RELEASE_HOLD=true'] }
 
   it('cuts every pending automatic component once a day; the SDK only by hand', () => {
-    const d = decideCut({ trigger: 'schedule' }, all, COMPONENTS, free, rules)
+    const d = decideCut({ trigger: 'schedule' }, all, COMPONENTS, free)
     expect(d).toMatchObject({ kind: 'cut', components: ['exponetdb', 'node-agent'] })
     expect(d.kind === 'cut' && d.notices.join()).toContain(
       'sdk 1.0.0-alpha.2 is pending but only cut by hand',
@@ -372,55 +498,47 @@ describe('cut decisions', () => {
 
   it('says why nothing happens', () => {
     const none = all.map((p) => ({ ...p, next: p.current }))
-    expect(decideCut({ trigger: 'schedule' }, none, COMPONENTS, free, rules)).toMatchObject({
+    expect(decideCut({ trigger: 'schedule' }, none, COMPONENTS, free)).toMatchObject({
       kind: 'skip',
       reason: expect.stringContaining('nothing is pending'),
     })
   })
 
   it('defers automatic cuts while held, never manual ones', () => {
-    expect(decideCut({ trigger: 'schedule' }, all, COMPONENTS, held, rules)).toMatchObject({
+    expect(decideCut({ trigger: 'schedule' }, all, COMPONENTS, held)).toMatchObject({
       kind: 'skip',
       reason: expect.stringContaining('RELEASE_HOLD'),
     })
-    const urgent = change('fix: a (#9)', ['agent/node/x.go'], ['release: now'])
-    expect(decideCut({ trigger: 'immediate', urgent }, all, COMPONENTS, held, rules)).toMatchObject(
-      {
-        kind: 'skip',
-      },
-    )
-    const manual = decideCut({ trigger: 'manual' }, all, COMPONENTS, held, rules)
+    expect(decideCut({ trigger: 'immediate' }, all, COMPONENTS, held)).toMatchObject({
+      kind: 'skip',
+    })
+    const manual = decideCut({ trigger: 'manual' }, all, COMPONENTS, held)
     expect(manual).toMatchObject({ kind: 'cut', components: ['exponetdb', 'node-agent', 'sdk'] })
     expect(manual.kind === 'cut' && manual.notices.join()).toContain('hold ignored')
   })
 
-  it('releases at once only the components an urgent merge touches', () => {
-    const urgent = change('fix: a (#9)', ['agent/node/x.go'], ['release: now'])
-    expect(decideCut({ trigger: 'immediate', urgent }, all, COMPONENTS, free, rules)).toMatchObject(
-      {
-        kind: 'cut',
-        components: ['node-agent'],
-      },
-    )
-    const calm = change('fix: a (#9)', ['agent/node/x.go'])
-    expect(
-      decideCut({ trigger: 'immediate', urgent: calm }, all, COMPONENTS, free, rules),
-    ).toMatchObject({ kind: 'skip' })
-    const docs = change('docs: a (#9)', ['exponetdb-docs/a.md'], ['release: now'])
-    expect(
-      decideCut({ trigger: 'immediate', urgent: docs }, all, COMPONENTS, free, rules),
-    ).toMatchObject({ kind: 'refuse' })
+  it('derives an immediate cut from every pending urgent merge, whichever run survives', () => {
+    expect(decideCut({ trigger: 'immediate' }, all, COMPONENTS, free)).toMatchObject({
+      kind: 'cut',
+      components: ['node-agent'],
+      reason: 'immediate release asked for by #9',
+    })
+    const calm = all.map((p) => ({ ...p, counted: p.counted.filter((c) => c !== urgentFix) }))
+    expect(decideCut({ trigger: 'immediate' }, calm, COMPONENTS, free)).toMatchObject({
+      kind: 'skip',
+      reason: expect.stringContaining('no pending merge asks'),
+    })
   })
 
   it('refuses a manual cut of a component with nothing pending', () => {
     expect(
-      decideCut({ trigger: 'manual', requested: ['cli'] }, all, COMPONENTS, free, rules),
+      decideCut({ trigger: 'manual', requested: ['cli'] }, all, COMPONENTS, free),
     ).toMatchObject({
       kind: 'refuse',
       reason: expect.stringContaining('nothing is pending for cli'),
     })
     expect(
-      decideCut({ trigger: 'manual', requested: ['sdk'] }, all, COMPONENTS, free, rules),
+      decideCut({ trigger: 'manual', requested: ['sdk'] }, all, COMPONENTS, free),
     ).toMatchObject({ kind: 'cut', components: ['sdk'] })
   })
 })

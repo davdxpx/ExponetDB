@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import type { ComponentId } from './components.ts'
+import { type ComponentId, LOCK_PATH } from './components.ts'
 import { compareVersions, parseVersion } from './semver.ts'
 import type { Change } from './train.ts'
 
@@ -39,6 +39,23 @@ export class Git {
 
   isAncestor(ancestor: string, of: string): boolean {
     return this.tryRun(['merge-base', '--is-ancestor', ancestor, of]) !== undefined
+  }
+
+  /**
+   * The paths a commit changed against its first parent; `bun.lock` becomes
+   * one `bun.lock#<key>` per changed package entry, so a lockfile change counts
+   * only for the components that ship one of those packages.
+   */
+  changedPaths(sha: string): string[] {
+    const files = this.run(['diff', '--name-only', '--no-renames', `${sha}^1`, sha])
+      .split('\n')
+      .filter((f) => f.length > 0)
+    if (!files.includes('bun.lock')) return files
+    const diff = this.run(['diff', '--unified=0', `${sha}^1`, sha, '--', 'bun.lock'])
+    return [
+      ...files.filter((f) => f !== 'bun.lock'),
+      ...lockKeys(diff).map((k) => `${LOCK_PATH}${k}`),
+    ]
   }
 
   /** A file at a commit, or `undefined` when the commit does not have it. */
@@ -87,10 +104,7 @@ export class Git {
       .filter((r) => r.length > 0)
       .map((record) => {
         const [sha = '', subject = ''] = record.split('\x1f')
-        const files = this.run(['diff', '--name-only', '--no-renames', `${sha}^1`, sha])
-          .split('\n')
-          .filter((f) => f.length > 0)
-        return { sha, subject, files, labels: [] }
+        return { sha, subject, files: this.changedPaths(sha), labels: [] }
       })
   }
 }
@@ -132,12 +146,12 @@ export function findBaseTag(git: Git, component: ComponentId, head: string): Bas
   return { ok: true, base: best }
 }
 
-/** One commit as a change (its labels are filled in by the caller). */
-export function changeAt(git: Git, sha: string): Change {
-  const subject = git.run(['log', '-1', '--format=%s', sha]).trim()
-  const files = git
-    .run(['diff', '--name-only', '--no-renames', `${sha}^1`, sha])
-    .split('\n')
-    .filter((f) => f.length > 0)
-  return { sha, subject, files, labels: [] }
+/** The package keys whose entries a `bun.lock` diff adds, removes or changes. */
+export function lockKeys(diff: string): string[] {
+  const keys = new Set<string>()
+  for (const line of diff.split('\n')) {
+    const m = /^[+-] {4}"((?:@[^"/]+\/)?[^"]+)": \["/.exec(line)
+    if (m?.[1] !== undefined) keys.add(m[1])
+  }
+  return [...keys].sort()
 }

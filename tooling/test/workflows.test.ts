@@ -107,8 +107,11 @@ describe('release.yml', () => {
     expect(Number(cron?.[1])).not.toBe(0)
   })
 
-  it('never cancels a release run and keeps the bot credentials in the release environment', () => {
-    expect(release).toContain('group: release\n  cancel-in-progress: false')
+  it('separates drafts from cuts and keeps the bot credentials in the release environment', () => {
+    // Drafts and cuts never share a group: a pending cut is never replaced by a drafts run.
+    expect(release).toContain('group: release-drafts\n      cancel-in-progress: true')
+    expect(release).toContain('group: release-cut\n      cancel-in-progress: false')
+    expect(release).not.toMatch(/^concurrency:/m)
     expect(release).toContain('environment: release')
     const open = '$' + '{{'
     expect(release).toContain(`client-id: ${open} vars.BOT_CLIENT_ID }}`)
@@ -118,18 +121,43 @@ describe('release.yml', () => {
     )
   })
 
+  it('refuses a missing or unprotected release environment and runs automatically only when switched on', () => {
+    const pre = jobs(release).get('preflight') ?? ''
+    expect(pre).not.toMatch(/^ {4}environment:/m)
+    expect(pre).toContain('environments/release/deployment-branch-policies')
+    expect(pre).toContain('[ "$branches" != "branch:main" ]')
+    expect(pre).toContain('[ "$' + '{TRAIN:-}" != on ]')
+    for (const id of ['drafts', 'cut']) {
+      expect(jobs(release).get(id) ?? '', id).toContain('needs: preflight')
+    }
+  })
+
   it('takes the immediate path only after a green CI run of a push to main', () => {
     expect(release).toContain("github.event.workflow_run.conclusion == 'success'")
     expect(release).toContain("github.event.workflow_run.event == 'push'")
   })
 
   it('passes inputs through the environment, never into the script text', () => {
-    const script = release.slice(release.indexOf('        run: |'))
-    expect(script).not.toMatch(/\$\{\{\s*(?:inputs|github\.event)\./)
+    // Every `run: |` block: the lines indented deeper than its `run:` line.
+    const lines = release.split('\n')
+    const scripts: string[] = []
+    lines.forEach((line, n) => {
+      const m = /^( *)run: \|$/.exec(line)
+      if (m === null) return
+      const indent = (m[1] ?? '').length
+      const body: string[] = []
+      for (const next of lines.slice(n + 1)) {
+        if (next.trim() !== '' && next.length - next.trimStart().length <= indent) break
+        body.push(next)
+      }
+      scripts.push(body.join('\n'))
+    })
+    expect(scripts.length).toBe(3)
+    for (const script of scripts) expect(script).not.toContain('$' + '{{')
   })
 
   it('never deploys or pushes an image', () => {
-    expect(code(release)).not.toMatch(/docker (?:push|login)|publish-image|deploy/i)
+    expect(code(release)).not.toMatch(/docker (?:push|login)|publish-image|coolify|\bssh\b/i)
   })
 })
 

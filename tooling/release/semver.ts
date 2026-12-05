@@ -73,8 +73,9 @@ export function maxLevel(levels: Iterable<BumpLevel>): BumpLevel {
 
 export interface BumpOptions {
   /**
-   * A deliberate major step (label `version: major`), the only way to leave
-   * 0.x or to make a major release that no breaking change demands.
+   * A deliberate major step (label `major: <component>`), the only way to
+   * leave 0.x or a pre-release, or to make a major release that no breaking
+   * change demands.
    */
   readonly forceMajor?: boolean
 }
@@ -89,10 +90,14 @@ export interface BumpOptions {
  * - A pre-release (`1.0.0-alpha.1`) only counts its last numeric identifier
  *   up (`1.0.0-alpha.2`) for any bump; leaving the pre-release is a manual,
  *   reviewed change of the version file, never a side effect of a merge.
- * - `forceMajor` makes the next major release (`0.9.3` → `1.0.0`).
+ * - `forceMajor` makes the next major release (`0.9.3` → `1.0.0`), or, on a
+ *   pre-release, the release itself (`1.0.0-alpha.3` → `1.0.0`).
  */
 export function bump(current: Version, level: BumpLevel, options: BumpOptions = {}): Version {
   if (options.forceMajor === true) {
+    // On a pre-release the deliberate step is the release it was heading for
+    // (`1.0.0-alpha.3` → `1.0.0`), never the major after it.
+    if (current.pre.length > 0) return { ...current, pre: [] }
     return { major: current.major + 1, minor: 0, patch: 0, pre: [] }
   }
   if (level === 'none') return current
