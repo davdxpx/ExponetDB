@@ -1,5 +1,5 @@
 import { appendAuditEvent } from '@exponetdb/audit'
-import type { Tx } from '@exponetdb/control-store'
+import { EXDB_HASHED_LOCK_NAMESPACE, type Tx } from '@exponetdb/control-store'
 import type { JsonObject } from '@exponetdb/kernel'
 import {
   type ChangedBinding,
@@ -340,7 +340,7 @@ export class MigrationApplyKind implements OperationKind {
       )) {
         await tx.query(
           'migrations.kind.claim_lock',
-          'SELECT pg_advisory_xact_lock(1163412546, hashtext($1))',
+          `SELECT pg_advisory_xact_lock(${EXDB_HASHED_LOCK_NAMESPACE}, hashtext($1))`,
           [`migration-claim/${content.projectId}/${m.migrationId}`],
         )
       }
@@ -715,6 +715,11 @@ export class MigrationApplyKind implements OperationKind {
       trustedExtensions: project.trustedExtensions,
       extensions: null,
     })
+    // STB-17: a worker that lost its lease writes nothing on the target either; its successor
+    // verifies again, so the target's history never holds a row of a superseded attempt.
+    if (!(await leaseHeld(this.#deps.store, ctx.operationId, ctx.leaseOwner))) {
+      throw new LeaseLost('the operation lease is no longer held')
+    }
     // The target's history first (append-only; the ledger row exists), then the mirror.
     const own =
       session ?? (await this.#deps.connector.forTarget(target, 'migrator', ctx.operationId)).session
@@ -933,7 +938,9 @@ export class MigrationApplyKind implements OperationKind {
 
   // ----- reconciliation -----
 
-  async reconcile(ctx: ExecutionContext): Promise<'applied' | 'not_applied' | 'unknown'> {
+  async reconcile(
+    ctx: ExecutionContext,
+  ): Promise<'applied' | 'partially_applied' | 'not_applied' | 'unknown'> {
     const content = this.#content(ctx.plan)
     const fence: Fence = {
       store: this.#deps.store,
@@ -964,6 +971,7 @@ export class MigrationApplyKind implements OperationKind {
       const rows = await session.readOnly((tx) => readLedgerRows(tx))
       const progress = await readProgress(this.#deps.store, ctx.operationId)
       let anyApplied = false
+      let appliedCount = 0
       let incomplete = false
       for (const [position, item] of content.migrations.entries()) {
         const row = rows.find((r) => r.migrationId === item.migrationId)
@@ -976,14 +984,21 @@ export class MigrationApplyKind implements OperationKind {
         }
         if (mine) {
           anyApplied = true
+          appliedCount += 1
           if (p?.applyOutcome !== 'applied') {
-            await fenced(fence, 'migrations.kind.reconciled', (tx) =>
-              writeProgress(tx, ctx.operationId, {
+            await fenced(fence, 'migrations.kind.reconciled', async (tx) => {
+              await writeProgress(tx, ctx.operationId, {
                 ...initial(position, item),
                 applyOutcome: 'applied',
                 verificationOutcome: 'pending',
-              }),
-            )
+              })
+              // STB-14: the change execute could not record is audited as execute would have
+              // audited it, so an audit search by migration finds it.
+              await this.#audit(tx, ctx, content, this.kind, [item], {
+                status: 'succeeded',
+                applyOutcome: 'applied',
+              })
+            })
           }
         } else if (
           !item.transactional &&
@@ -1024,7 +1039,10 @@ export class MigrationApplyKind implements OperationKind {
         }),
       )
       if (incomplete) return 'unknown'
-      return anyApplied ? 'applied' : 'not_applied'
+      // STB-13: a plan of several migrations of which only some are in the ledger was partially
+      // applied, as execute would have reported it; the per-migration progress says which.
+      if (!anyApplied) return 'not_applied'
+      return appliedCount === content.migrations.length ? 'applied' : 'partially_applied'
     } catch {
       return 'unknown'
     } finally {

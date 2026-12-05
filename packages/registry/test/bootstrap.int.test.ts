@@ -23,6 +23,7 @@ import {
 } from '../src/index.ts'
 import {
   actor,
+  ensureRoles,
   type Harness,
   harness,
   password,
@@ -187,10 +188,14 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
   'the observer-only bootstrap SQL as a non-superuser administrator on PostgreSQL %i (ADR-0039 §5)',
   (_major, s) => {
     it('runs twice as the administrator and leaves the observer, pg_monitor, its settings and CONNECT', async () => {
-      const database = await createDatabase(s, 'bsobs')
-      created.push({ server: s, database })
       // The test servers share exponetdb_observer (created by the superuser): the administrator
       // holds ADMIN on it as the creator of a role does, and owns the database it grants on.
+      // The roles are provisioned here, not assumed: on a fresh server this file can run before
+      // any suite that creates them (provisioning takes the same advisory lock as withRolesHeld,
+      // so it runs first, outside it).
+      await ensureRoles(s)
+      const database = await createDatabase(s, 'bsobs')
+      created.push({ server: s, database })
       await withRolesHeld(s, () =>
         runAsSuperuser(s, 'postgres', [
           `CREATE ROLE ${ADMIN} LOGIN NOSUPERUSER CREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS`,
