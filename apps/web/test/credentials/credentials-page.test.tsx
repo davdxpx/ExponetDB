@@ -316,6 +316,16 @@ describe('the credentials hand-off', () => {
     await waitFor(() => expect(reload).toHaveBeenCalled())
   })
 
+  it('never reloads when a navigation leaves the page (the approvals redirect)', async () => {
+    const reload = vi.spyOn(pageReload, 'reload').mockImplementation(() => {})
+    const { router } = await open(world())
+    await (router as unknown as { navigate: (o: { href: string }) => Promise<void> }).navigate({
+      href: '/targets',
+    })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(reload).not.toHaveBeenCalled()
+  })
+
   it('has no accessibility violations', async () => {
     await open(world([credential()]))
     await screen.findByText(/^Version 1 is active/)
