@@ -24,7 +24,7 @@ directory named.
 | STB-19 | P3 | IMPLEMENTED, TESTED LOCALLY (same `finally` path as STB-02) | `0e3a4b9` |
 | STB-03 | P2 | IMPLEMENTED, TESTED LOCALLY (S3 fails before) | `869f3d2` |
 | STB-04 | P2 | IMPLEMENTED, TESTED LOCALLY (S4 and a forced deadlock in an append fail before) | `869f3d2` |
-| STB-05 | P2 | IMPLEMENTED, TESTED LOCALLY (whole server suite as evidence); access kinds exempt with reason, their re-check OPEN | `a10e4d3` |
+| STB-05 | P2 | IMPLEMENTED, TESTED LOCALLY (admission-driving suites; see the F6 correction); access kinds exempt with reason, their re-check OPEN (OD-85) | `a10e4d3` |
 | STB-06 | P2 | not touched: belongs to the break-glass workstream (BG) | — |
 | STB-07 | P2 | PLANNED: [ADR-0041](../../../01-architecture/adr/0041-worker-lanes-and-refresh-growth.md) (proposed), OD-83 | `a10e4d3` |
 | STB-08 | P2 | IMPLEMENTED, TESTED LOCALLY (renewal and overdue detection); fast-task lane not built | `982c1da` |
@@ -46,7 +46,8 @@ directory named.
 **What changed.** `packages/operations/src/driver.ts`, `leases.ts`, `transitions.ts`:
 
 - The start renews the lease from the claim on (`withLease` around the start transaction) and
-  runs `checkBindings` under `DISPATCH_DEADLINE_MS` (20 s) with an abort signal.
+  runs `checkBindings` under `DISPATCH_DEADLINE_MS` with an abort signal (20 s at first; 30 s,
+  equal to accept's, after REV-STAB F1).
 - Every non-committing start (throw, deadline `bindings_timeout`, lease lost before the
   transition, kind or plan unreadable) records a `step_finished` event of the step `start` with a
   stable code and gives the lease back, in its own transaction (`startFailed`). The claim skips a
@@ -92,21 +93,34 @@ passes after.
 kind the worker registers except `DISPATCH_EXEMPT_KINDS`, each with a written reason.
 `packages/application/src/dispatch.ts` is unchanged (BG owns it).
 
-**Evidence per kind.** All 67 registered kinds have a fixed permission in the action catalog.
+**Evidence per kind.** All registered kinds have a fixed permission in the action catalog.
 Covering every kind was run against the whole server integration suite (35 files): 10 tests in 6
 files failed, all through the `access.*` kinds (every role binding failed at dispatch: the access
 engine accepts them with its own policy, `reevaluateAccessPlan`, which the registry re-check does
-not evaluate). With the five `access.*` kinds exempt, those six files pass (105 tests) and the
-other 29 had passed. Covered now in addition to before: `migration.baseline`,
-`ledger.reconcile`, `migration.import.replay`, `migration.revisions.purge`,
-`operation.force_release`, `credential.rotate`, all `registry.*` and `target.*`.
+not evaluate). With the five `access.*` kinds exempt, those six files pass (105 tests).
+**Correction (REV-STAB F6):** that run proves the admission for the suites whose worker drives
+with the real `workerDispatchAdmission` (`http-migrations`, `http-backups`, `http-drift-accept`,
+`http-role-verifiers`, `node-credential-rotation`, `node-operations`, and `mcp`/`cli-import`
+through `mcp-int-world`). Most other suites (`http-registry`, `http-registry-tier`,
+`http-breakglass`, `http-wave8*`, `http-auth`, `http-stepup`, `http-profile`,
+`http-saved-queries`, `http-audit-export`, `node-lifecycle`) call `processNextOperation`
+without `admit`, so their passing said nothing about the newly covered `registry.*` and
+`target.*` kinds. The independent review ran copies of those 14 files with the real admission
+injected: 13 files and 211 tests pass; `node-lifecycle` fails 4 of 5 because its synthetic node
+plans carry no authority or stored decision (node kinds were covered before STAB; the test's
+world, not a regression). Wiring the real admission into those suites' `drive()` helpers is not
+done (follow-up). Covered now in addition to before: `migration.baseline`, `ledger.reconcile`,
+`migration.import.replay`, `migration.revisions.purge`, `operation.force_release`,
+`credential.rotate`, all `registry.*` and `target.*`.
 
 **Tests.** `apps/server`: `npx vitest run test/dispatch-coverage.test.ts` (4 passed: every kind
 classified, only access kinds exempt, the report's kinds covered, fixed permissions).
 NOT EXECUTED: an integration case that revokes an approver between accept and dispatch of a
 production baseline (the mechanism is the one E27 tests for `migration.apply`).
 
-**Open.** A dispatch re-check of `access.*` through the access engine.
+**Open.** A dispatch re-check of `access.*` through the access engine:
+[OD-85](../../../00-product/open-decisions.md#od-85-a-dispatch-re-check-for-the-access-kinds); the
+exact exemption list is pinned by `dispatch-coverage.test.ts`, which fails when it changes.
 
 ### STB-07, STB-10: design only
 
@@ -183,8 +197,32 @@ scan fails before).
 ## Not done
 
 - STB-06 (BG workstream).
-- The access-engine dispatch re-check (STB-05, open).
+- The access-engine dispatch re-check (STB-05, OD-85).
+- Real admission in the `drive()` helpers of the suites that run without it (REV-STAB F6).
 - Worker lanes and refresh retention (ADR-0041, OD-83, OD-84: owner decisions).
 - A per-task abort signal and a fast-task lane in the maintenance loop (STB-08).
 - A crash-window regression test for STB-15; any test for STB-18.
 - `exponetdb-docs/14-roadmap/maturation/status.md` is the orchestrator's and was not edited.
+
+## Review REV-STAB: findings and resolution
+
+Review: `exponetdb-docs/14-roadmap/maturation/reviews/REV-STAB.md` on
+`feat/maturation-review-stab` (at `ce84d9e`). Verdict: merge after fixes, no P0 or P1.
+`origin/main` (PR #79) was merged first.
+
+| Finding | Sev | Resolution | Test |
+|---|---|---|---|
+| F1 dispatch deadline 20 s shorter than accept's 30 s | P2 | `DISPATCH_DEADLINE_MS = BINDING_CHECK_DEADLINE_MS` (30 s); the lease no longer bounds it (renewed), the 60 s idle-in-transaction timeout does; `operations-engine.md` §4.2 | `packages/operations`: `npx vitest run test/deadlines.test.ts` (3 passed; "dispatch at least as long as acceptance" fails before) |
+| F2 `access.*` start without a dispatch re-check (pre-existing) | P2 | kept exempt with the reason; tracked as [OD-85](../../../00-product/open-decisions.md#od-85-a-dispatch-re-check-for-the-access-kinds); each reason names OD-85 | `apps/server`: `npx vitest run test/dispatch-coverage.test.ts` (pins the exact five-kind list; fails when it changes) |
+| F3 every `EXO01`/`EXO02` answered 409 | P3 | the HTTP mapping is removed again (guard refusals stay 500); `transitionOperation` turns only the worker-holds-it refusals of its own UPDATE (`EXO02`, and `EXO01` "a finished operation holds no lease") into `operation_state_changed` (409) | `apps/server`: `test/problem-mapping.test.ts` (raw `EXO01`/`EXO02`/`42501` are 500, the race is 409); `packages/operations`: `start-failures` S1a (a cancel under a live lease is `operation_state_changed`) |
+| F4 abandoned binding checks keep reading the target | P3 | the baseline and rollback checks take the signal and close their target session on abort (as the migration apply did); ledger reconcile, connections, drift accept and verification revisions do not yet, documented next to the deadline in `operations-engine.md` | NOT EXECUTED (no test aborts a hanging target read) |
+| F5 a maintenance task that lost its lease keeps running | P3 | a refused renewal logs `maintenance.lease_lost` and aborts the task's signal; the audit chain verification (the longest task) stops at its next batch (`VerifyOptions.signal`); the other tasks finish their idempotent run, as documented | `packages/audit`: `test/chain.int.test.ts -t "signal is aborted"` |
+| F6 STB-05 evidence overstated | P3 | corrected above (which suites drive with the real admission; the review's 13 of 14 wired copies; `node-lifecycle`'s synthetic plans) | n/a |
+| F7 `EXDH` namespace in a rolling deploy | P3 | `12-operations/upgrades.md` §1: serve and worker are stopped and started on one build; for this release the new bundle already enforces it (VC-064, VC-065); a build check in readiness is a possible follow-up | n/a |
+
+Runs after the review fixes (merge of `origin/main` included): `bun run typecheck` pass;
+`check`, `boundaries`, `golden:check`, `secrets` pass; `golden:history origin/main` intact (21
+frozen bundles byte-identical); `packages/operations` unit 17 / integration 63 passed;
+`packages/audit` integration 50 passed; `packages/migrations-engine` integration 263 passed;
+`apps/server` unit 223 passed, `http-migrations`, `http-nodes`, `http-backups`, `node-operations`
+65 passed.

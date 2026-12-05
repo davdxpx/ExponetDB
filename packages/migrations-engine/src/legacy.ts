@@ -2716,7 +2716,10 @@ export class MigrationBaselineKind implements OperationKind {
     }
   }
 
-  async checkBindings(plan: PlanRecord): Promise<readonly ChangedBinding[]> {
+  async checkBindings(
+    plan: PlanRecord,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<readonly ChangedBinding[]> {
     let c: BaselineContent
     try {
       c = baselineContentOf(plan)
@@ -2744,6 +2747,10 @@ export class MigrationBaselineKind implements OperationKind {
         'observer',
         `bindings/${target.targetId}`,
       )
+      // REV-STAB F4: a check the start abandoned (its deadline) stops reading the target.
+      const stop = () => void opened.session.close().catch(() => undefined)
+      if (options.signal?.aborted === true) stop()
+      options.signal?.addEventListener('abort', stop, { once: true })
       try {
         const live = await opened.session.readOnly((rtx) => liveState(rtx, project.scope))
         const changed: ChangedBinding[] = []

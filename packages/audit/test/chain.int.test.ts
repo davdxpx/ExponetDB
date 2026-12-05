@@ -230,6 +230,15 @@ describe('the writer', () => {
     expect(results[0]).toBe(failed[0])
   })
 
+  // REV-STAB F5: the worker's maintenance task stops verifying when its lease is lost.
+  it('stops a verification whose signal is aborted, concluding nothing', async () => {
+    const controller = new AbortController()
+    controller.abort(new Error('lease_lost'))
+    await expect(
+      verifyAuditChain(as('exdb_worker'), { signal: controller.signal }),
+    ).rejects.toThrow('lease_lost')
+  })
+
   it('rolls the event back with the change when the caller fails after appending', async () => {
     const before = await head()
     await expect(

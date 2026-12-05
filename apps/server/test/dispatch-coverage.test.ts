@@ -32,8 +32,18 @@ describe('the dispatch admission covers every kind the worker runs (STB-05)', ()
     for (const name of Object.keys(DISPATCH_EXEMPT_KINDS)) expect(names).toContain(name)
   })
 
-  it('exempts only the access kinds, whose own engine evaluates them', () => {
-    expect(Object.keys(DISPATCH_EXEMPT_KINDS).every((k) => k.startsWith('access.'))).toBe(true)
+  // REV-STAB F2, OD-85: the privilege-granting access kinds start without a dispatch re-check
+  // (pre-existing). This pins the exact list: it fails when the exemption changes, and the
+  // acceptance of OD-85 is an access-engine re-check that lets this list become empty.
+  it('exempts exactly the access kinds, whose own engine evaluates them (OD-85 open)', () => {
+    expect(Object.keys(DISPATCH_EXEMPT_KINDS).sort()).toEqual([
+      'access.identity.enable',
+      'access.identity.erase',
+      'access.policy_settings.update',
+      'access.role_binding.create',
+      'access.role_binding.delete',
+    ])
+    for (const reason of Object.values(DISPATCH_EXEMPT_KINDS)) expect(reason).toContain('OD-85')
   })
 
   it('covers the kinds the stability report named', () => {

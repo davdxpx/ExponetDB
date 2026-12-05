@@ -54,6 +54,11 @@ export interface TaskContext {
   readonly state: WorkerTaskState
   /** Wave 4: credential verification, health sampling, scheduled drift checks, sample partitions. */
   readonly observation?: ObservationTasks
+  /**
+   * Aborted when the running task's lease was lost (REV-STAB F5): another worker may run the task
+   * now, so a task that can stop part-way (the audit chain verification) stops at its next batch.
+   */
+  readonly signal?: AbortSignal
 }
 
 export interface WorkerTaskState {
@@ -135,10 +140,10 @@ async function verify(
     )
     fromCheckpointSeq = rows[0]?.intOrNull('seq') ?? undefined
   }
-  const result = await verifyAuditChain(
-    ctx.store,
-    fromCheckpointSeq === undefined ? {} : { fromCheckpointSeq },
-  )
+  const result = await verifyAuditChain(ctx.store, {
+    ...(fromCheckpointSeq === undefined ? {} : { fromCheckpointSeq }),
+    ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+  })
   const ok = result.ok || (!result.ok && result.reason === 'empty_chain')
   ctx.state.lastVerification = { scope, ok }
   verifiedGauge(ctx).set({ scope }, ok ? 1 : 0)
@@ -437,8 +442,18 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
         // time; past its budget the overrun is logged once (readiness reports it as well).
         const started = performance.now()
         let overdueLogged = false
+        // REV-STAB F5: a renewal the store refuses means the lease is gone (another worker may
+        // run the task now): the task is told through its signal and stops where it can.
+        const lease = new AbortController()
         const renewal = setInterval(() => {
-          void renewTask(ctx.store, task.name, workerId, TASK_LEASE_SECONDS).catch(() => false)
+          void renewTask(ctx.store, task.name, workerId, TASK_LEASE_SECONDS)
+            .catch(() => true)
+            .then((held) => {
+              if (!held && !lease.signal.aborted) {
+                ctx.runtime.logger.warn('maintenance.lease_lost', { task: task.name })
+                lease.abort(new TaskFailure('lease_lost'))
+              }
+            })
           if (!overdueLogged && performance.now() - started > taskBudgetSeconds(task.name) * 1000) {
             overdueLogged = true
             ctx.runtime.logger.warn('maintenance.task_overdue', {
@@ -448,7 +463,7 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
           }
         }, TASK_RENEW_MS)
         try {
-          const skipped = await task.run(ctx)
+          const skipped = await task.run({ ...ctx, signal: lease.signal })
           if (skipped !== undefined) {
             outcome = 'skipped'
             reason = skipped

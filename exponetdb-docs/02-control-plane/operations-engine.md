@@ -450,9 +450,17 @@ cannot finish.** The start of a `queued` operation (the close of what it
 supersedes, the locks, the kind's binding check and the dispatch admission,
 then `running`) renews the lease from the claim on, and the kind's binding
 check runs under a deadline with an abort signal (`DISPATCH_DEADLINE_MS`,
-20 s: below the lease and well below the Control Store's 60 s
-idle-in-transaction timeout, because the start's transaction is open
-meanwhile; accept has its own, VC-123). Every way a start can end without
+30 s, the same as accept's `BINDING_CHECK_DEADLINE_MS` (VC-123), so a check
+that passed at acceptance is never refused at dispatch for its length alone
+(REV-STAB F1); the lease does not bound it because the start renews it, the
+Control Store's 60 s idle-in-transaction timeout does, because the start's
+transaction is open meanwhile). A kind that reads the target for its check
+stops reading when the signal aborts where it takes the signal (the
+migration apply, the baseline, the rollback: their target session closes,
+REV-STAB F4); the other target-reading kinds (ledger reconcile, connection
+cancel and terminate, drift accept, verification revisions) do not take it
+yet, so an abandoned check of theirs reads on until its own statement
+timeout; it holds no Control Store transaction then. Every way a start can end without
 committing, a throw, the deadline (`bindings_timeout`), a lease lost
 before the transition, a kind or plan the worker cannot read, is a **failed
 start**: in its own transaction the worker records a `step_finished` event
@@ -496,10 +504,12 @@ worker.** A person may cancel a `queued` operation whose lease has run out
 (a worker crashed between its claim and its start): the guard of the
 bundle `operation-expired-lease-cancel` clears that expired lease with the
 cancel, so serve's column grant stays state and outcomes only. A live lease
-still refuses serve, because its worker may be starting the operation; the
-API answers that race `409 CONFLICT` (retry once the start ended), and a
-state guard refusal (`EXO01`, `EXO02`) is answered `409 CONFLICT` rather
-than `500` wherever a request meets one.
+still refuses serve, because its worker may be starting the operation: the
+transition API turns exactly that guard refusal (`EXO02`, and `EXO01` "a
+finished operation holds no lease") into `operation_state_changed`, answered
+`409 CONFLICT` (retry once the start ended). Any other guard refusal, of this
+or another table, stays `500 INTERNAL`, because it can signal a defect
+(REV-STAB F3).
 
 If a worker dies, its lease expires. Another worker takes the operation over and
 **does not resume blindly**: it calls the kind's `reconcile` with the recorded
@@ -778,7 +788,7 @@ checksums.
 | Same plan applied twice concurrently by the same caller | One `UPDATE plans SET state='consumed' WHERE id=… AND state='active'` wins; the other returns the created operation (`alreadyAccepted`). |
 | Apply request arrives 1 s before expiry, worker starts 5 s later | Expiry is checked at acceptance. Live bindings are checked again under lock. Expiry is not re-checked at execution (the plan was accepted in time). |
 | Token expires between plan and apply | The apply request must carry a valid token; the client refreshes. Plan binding is to client and grant, not to the token. |
-| Grant revoked while operation is `awaiting_approval` or `queued` | The worker's dispatch admission re-checks the authority of the person or service account that applied the plan (its live role bindings cover the plan's subject with the kind's permission; for a delegated client, a live grant of that client still carries the kind's scope at the plan's tier and target); without it the operation ends `failed` with `GRANT_REVOKED` and nothing runs. **[DECIDED]** Wave 6 (`planAuthorityHolds`, `packages/auth/src/authorization/authority.ts`) for the kinds the admission covers. **[DECIDED]** (maturation STB-05, 2026-12-05) The admission is default-deny: it covers every kind the worker runs (node, cluster, SQL, migration, `migration.baseline`, `ledger.reconcile`, import replay, revision purge, `operation.force_release`, `registry.*`, `target.*`, `credential.rotate`, backup, restore, drift, connections) except the kinds named with a reason in `DISPATCH_EXEMPT_KINDS` (`apps/server/src/composition/access.ts`), tested by `apps/server/test/dispatch-coverage.test.ts`. Exempt today: the `access.*` kinds, which the access engine accepts with its own policy (`reevaluateAccessPlan`, reauthentication, the database's last-owner invariant); the registry re-check does not evaluate them, so an access dispatch re-check through the access engine is **[OPEN]** (maturation STAB report). |
+| Grant revoked while operation is `awaiting_approval` or `queued` | The worker's dispatch admission re-checks the authority of the person or service account that applied the plan (its live role bindings cover the plan's subject with the kind's permission; for a delegated client, a live grant of that client still carries the kind's scope at the plan's tier and target); without it the operation ends `failed` with `GRANT_REVOKED` and nothing runs. **[DECIDED]** Wave 6 (`planAuthorityHolds`, `packages/auth/src/authorization/authority.ts`) for the kinds the admission covers. **[DECIDED]** (maturation STB-05, 2026-12-05) The admission is default-deny: it covers every kind the worker runs (node, cluster, SQL, migration, `migration.baseline`, `ledger.reconcile`, import replay, revision purge, `operation.force_release`, `registry.*`, `target.*`, `credential.rotate`, backup, restore, drift, connections) except the kinds named with a reason in `DISPATCH_EXEMPT_KINDS` (`apps/server/src/composition/access.ts`), tested by `apps/server/test/dispatch-coverage.test.ts`. Exempt today: the `access.*` kinds, which the access engine accepts with its own policy (`reevaluateAccessPlan`, reauthentication, the database's last-owner invariant); the registry re-check does not evaluate them, so an access dispatch re-check through the access engine is **[OPEN: OD-85]**; the exact exemption list is pinned by that test. |
 | Grant revoked while operation is `running` | Running work is not interrupted mid-transaction (that could leave partial state). A migration operation asks again at execution start and before each further migration (failure case E27): what ran stays applied and is verified; the remaining migrations are not started and carry `GRANT_REVOKED` in their progress, so the operation ends `verification_failed` (`partially_applied`, verification `partial`); when nothing ran yet it ends `failed` with `GRANT_REVOKED`. |
 | Control Plane restarts during `running` | Lease expires, another worker reconciles (§4.2). |
 | Policy configuration changed after plan creation | Policy binding re-evaluates; stricter result → `PLAN_STALE` (`policy`). |

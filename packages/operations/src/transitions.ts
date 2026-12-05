@@ -1,6 +1,6 @@
 import { appendAuditEvent } from '@exponetdb/audit'
 import type { AuditEventInput } from '@exponetdb/contracts'
-import type { Row, Tx } from '@exponetdb/control-store'
+import { ControlStoreError, type Row, type Tx } from '@exponetdb/control-store'
 import {
   type Clock,
   InvariantError,
@@ -164,15 +164,24 @@ export async function transitionOperation(
   // person's cancel of a queued operation whose lease ran out (STB-02) leaves
   // the clearing to the guard (bundle operation-expired-lease-cancel).
   const clearLease = finished && before.leaseOwner !== null && t.actor.kind === 'system'
-  const updated = await tx.query(
-    clearLease ? 'operations.operation.transition_final' : 'operations.operation.transition',
-    `UPDATE operations.operations
-        SET state = $2, apply_outcome = $3, verification_outcome = $4
-            ${clearLease ? ', lease_owner = NULL, lease_expires_at = NULL' : ''}
-      WHERE operation_id = $1
-      RETURNING ${OPERATION_COLUMNS}`,
-    [t.operationId, t.to, apply, verification],
-  )
+  const updated = await tx
+    .query(
+      clearLease ? 'operations.operation.transition_final' : 'operations.operation.transition',
+      `UPDATE operations.operations
+          SET state = $2, apply_outcome = $3, verification_outcome = $4
+              ${clearLease ? ', lease_owner = NULL, lease_expires_at = NULL' : ''}
+        WHERE operation_id = $1
+        RETURNING ${OPERATION_COLUMNS}`,
+      [t.operationId, t.to, apply, verification],
+    )
+    .catch((error: unknown) => {
+      // STB-02, REV-STAB F3: serve's change of an operation a worker holds under a live lease is
+      // refused by the guard; that is a lost race with the worker (the caller may retry), so it
+      // is the conflict `operation_state_changed`. Every other guard refusal stays an error.
+      if (workerHoldsIt(error))
+        throw new OperationError('operation_state_changed', { cause: error })
+      throw error
+    })
   const afterRow = updated.rows[0]
   if (afterRow === undefined) {
     throw new OperationError('operation_state_changed')
@@ -239,6 +248,18 @@ export async function transitionOperation(
     await appendAuditEvent(tx, audit, { clock: options.clock })
   }
   return operationFromRow(afterRow)
+}
+
+/** The guard's refusals of a change to an operation a worker holds (`EXO02`, and `EXO01` for its lease). */
+function workerHoldsIt(error: unknown): boolean {
+  if (!(error instanceof ControlStoreError)) return false
+  if (error.sqlstate === 'EXO02') return true
+  const cause = error.cause
+  return (
+    error.sqlstate === 'EXO01' &&
+    cause instanceof Error &&
+    cause.message === 'a finished operation holds no lease'
+  )
 }
 
 export async function readOperation(

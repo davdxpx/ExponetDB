@@ -334,7 +334,7 @@ export function workerDispatchAdmission(
  * against this set, so a new kind is classified, never silently left out.
  */
 const ACCESS_ENGINE_REASON =
-  'accepted by the access engine with its own policy (reevaluateAccessPlan, reauthentication, the last-owner invariant in the database); the registry re-check does not evaluate access plans and refused every one (evidence: the server suites, 2026-12-05). A dispatch re-check through the access engine is open (STAB report).'
+  'accepted by the access engine with its own policy (reevaluateAccessPlan, reauthentication, the last-owner invariant in the database); the registry re-check does not evaluate access plans and refused every one (evidence: the server suites, 2026-12-05). A dispatch re-check through the access engine is open (OD-85).'
 
 export const DISPATCH_EXEMPT_KINDS: Readonly<Record<string, string>> = {
   'access.identity.enable': ACCESS_ENGINE_REASON,

@@ -202,6 +202,11 @@ cause of a 500 could not be found. The redaction corpus
   the worker renews a running task's 300 s lease every minute, so a long task
   is never claimed and run a second time by another worker, and logs
   `maintenance.task_overdue` once. A task is never abandoned for running long.
+  When a renewal is refused (the lease ran out, for example after a Control
+  Store outage longer than 300 s), the worker logs `maintenance.lease_lost`
+  and aborts the task's signal: the audit chain verification stops at its
+  next batch; the other tasks are short and idempotent and finish their run
+  (REV-STAB F5).
   `maintenance.loop_failed` and `operations.loop_failed` carry the error's
   class and codes (`describeError`).
 - **Self-checks** (§5) run as worker maintenance tasks under leases, one

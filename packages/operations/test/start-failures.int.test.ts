@@ -116,6 +116,11 @@ describe('a start that cannot finish (STB-01, STB-02, STB-19)', () => {
         [id],
       ),
     ).toMatch(/^EXO0[12]$/)
+    // Through the transition API the same refusal is the lost race it is (REV-STAB F3).
+    await expect(cancel(id)).rejects.toMatchObject({
+      name: 'OperationError',
+      code: 'operation_state_changed',
+    })
     await sleep(300)
     const canceled = await cancel(id)
     expect(canceled).toMatchObject({ state: 'canceled', leaseOwner: null })
