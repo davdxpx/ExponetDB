@@ -40,7 +40,7 @@ const migrationsMessages = {
   'migrations.verification.superseded': 'Superseded, not checked by the baseline',
   'migrations.pending.title': 'Pending bundles',
   'migrations.pending.description':
-    'Bundles of the project not yet applied to this target. Choose some to plan them here; the server orders them by their dependencies and decides.',
+    'Bundles of the project not yet applied to this target. Choose some to plan them here; the server orders them by their dependencies and decides. A bundle that failed or was refused is fixed with "Revise": a new revision of the same migration.',
   'migrations.views': 'Migration views',
   'migrations.import.filter': 'Filter the review items',
   'migrations.import.filter.all': 'All',

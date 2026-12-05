@@ -50,6 +50,7 @@ import {
 } from './history-model.ts'
 import { EvidenceNote, PlanBundlesAction } from './plan-bundles.tsx'
 import { LedgerRowActions, ReconcileAction, ResumeAction } from './recovery.tsx'
+import { ReviseButton } from './revise.tsx'
 
 /**
  * The target's ledger (`GET /targets/{t}/migrations`, `migrations.read`): the
@@ -709,14 +710,23 @@ function PendingBlock({
                     ) : null}
                     <TableCell>
                       {valid ? (
-                        <ViewSqlButton
-                          bundle={{
-                            projectId: context.projectId,
-                            migrationId: bundle.migrationId,
-                            name: bundle.name,
-                            targetPath: context.path,
-                          }}
-                        />
+                        <div className="flex flex-wrap justify-end gap-2">
+                          <ViewSqlButton
+                            bundle={{
+                              projectId: context.projectId,
+                              migrationId: bundle.migrationId,
+                              name: bundle.name,
+                              targetPath: context.path,
+                            }}
+                          />
+                          <ReviseButton
+                            projectId={context.projectId}
+                            migrationId={bundle.migrationId}
+                            name={bundle.name}
+                            targetPath={context.path}
+                            environment={context.environment}
+                          />
+                        </div>
                       ) : null}
                     </TableCell>
                   </TableRow>
