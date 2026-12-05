@@ -280,7 +280,11 @@ export class World {
   bootstrap: ClusterBootstrapSql = bootstrapSql()
   servers: Server[] = [server()]
   serversNextCursor: string | null = null
+  /** The page after `serversNextCursor` (asked for with `cursor=`). */
+  serversNextPage: Server[] = []
   clustersNextCursor: string | null = null
+  /** The page after `clustersNextCursor`. */
+  clustersNextPage: Cluster[] = []
   nodesNextCursor: string | null = null
   databasesTruncated = false
   endpointsTruncated = false
@@ -378,6 +382,12 @@ export function answer(world: World, sent: Sent): Response | Promise<Response> {
 
 function read(world: World, p: string, url: URL): Response {
   if (p === '/api/v1/servers') {
+    if (
+      world.serversNextCursor !== null &&
+      url.searchParams.get('cursor') === world.serversNextCursor
+    ) {
+      return json(200, { items: world.serversNextPage, nextCursor: null })
+    }
     return json(200, { items: world.servers, nextCursor: world.serversNextCursor })
   }
   let m = /^\/api\/v1\/servers\/([^/]+)$/.exec(p)
@@ -385,8 +395,15 @@ function read(world: World, p: string, url: URL): Response {
     const found = world.servers.find((s) => s.id === m?.[1])
     return found === undefined ? problem(404, 'NOT_FOUND', 'Not found.') : json(200, found)
   }
-  if (p === '/api/v1/clusters')
+  if (p === '/api/v1/clusters') {
+    if (
+      world.clustersNextCursor !== null &&
+      url.searchParams.get('cursor') === world.clustersNextCursor
+    ) {
+      return json(200, { items: world.clustersNextPage, nextCursor: null })
+    }
     return json(200, { items: world.clusters, nextCursor: world.clustersNextCursor })
+  }
   m = /^\/api\/v1\/clusters\/([^/]+)$/.exec(p)
   if (m !== null) {
     const found = world.clusters.find((c) => c.id === m?.[1])

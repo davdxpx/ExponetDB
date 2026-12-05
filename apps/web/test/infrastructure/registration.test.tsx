@@ -27,6 +27,14 @@ const PEM = '-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUexample\n-----END 
 // Assembled at runtime so the repository secret scanner does not read it as key material.
 const KEY_BLOCK = ['-----BEGIN', 'PRIVATE KEY-----\nabc\n-----END', 'PRIVATE KEY-----'].join(' ')
 
+/** Opens the "Register cluster" sheet from the page header and returns its form. */
+async function openRegister(): Promise<HTMLElement> {
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Register cluster' }))
+  await screen.findByRole('dialog', { name: 'Register an external cluster' })
+  return byId('register-cluster-form')
+}
+
 function byId(id: string): HTMLElement {
   const found = document.getElementById(id)
   if (found === null) throw new Error(`no #${id}`)
@@ -58,11 +66,9 @@ describe('registering an external cluster', () => {
     const world = new World()
     world.permissions = []
     mountApp(LIST, world)
-    const section = await waitFor(() => byId('cluster-register'))
-    expect(
-      await within(section).findByText('You do not have access to cluster registration'),
-    ).toBeVisible()
-    expect(within(section).getByText('registry.manage')).toBeVisible()
+    const note = await waitFor(() => byId('cluster-register'))
+    expect(note).toHaveTextContent('Registering a cluster needs the permission registry.manage.')
+    expect(screen.queryByRole('button', { name: 'Register cluster' })).toBeNull()
     expect(document.getElementById('register-cluster-form')).toBeNull()
   })
 
@@ -70,7 +76,7 @@ describe('registering an external cluster', () => {
     const user = userEvent.setup()
     const world = new World()
     mountApp(LIST, world)
-    const form = await waitFor(() => byId('register-cluster-form'))
+    const form = await openRegister()
     await user.click(within(form).getByRole('button', { name: 'Create cluster registration plan' }))
     expect(
       await within(form).findByText('Enter 1 to 120 characters without control characters.'),
@@ -87,7 +93,7 @@ describe('registering an external cluster', () => {
     const user = userEvent.setup()
     const world = new World()
     mountApp(LIST, world)
-    const form = await waitFor(() => byId('register-cluster-form'))
+    const form = await openRegister()
     fireEvent.change(within(form).getByLabelText('Display name'), { target: { value: 'acme-db' } })
     fireEvent.change(within(form).getByLabelText('CA bundle (PEM)'), {
       target: { value: `${PEM}\n${KEY_BLOCK}` },
@@ -104,7 +110,7 @@ describe('registering an external cluster', () => {
     const user = userEvent.setup()
     const world = new World()
     mountApp(LIST, world)
-    const form = await waitFor(() => byId('register-cluster-form'))
+    const form = await openRegister()
     fireEvent.change(within(form).getByLabelText('Display name'), { target: { value: 'acme-db' } })
     fireEvent.change(within(form).getByLabelText('CA bundle (PEM)'), { target: { value: PEM } })
     fireEvent.change(within(form).getByLabelText('Label'), { target: { value: 'main' } })
@@ -122,7 +128,7 @@ describe('registering an external cluster', () => {
 
   it('offers no local socket for an external cluster', async () => {
     mountApp(LIST, new World())
-    const form = await waitFor(() => byId('register-cluster-form'))
+    const form = await openRegister()
     const kinds = within(within(form).getByLabelText('Kind'))
       .getAllByRole('option')
       .map((option) => option.textContent)
@@ -133,7 +139,7 @@ describe('registering an external cluster', () => {
     const user = userEvent.setup()
     const world = new World()
     const { router } = mountApp(LIST, world)
-    const form = await waitFor(() => byId('register-cluster-form'))
+    const form = await openRegister()
     fireEvent.change(within(form).getByLabelText('Display name'), {
       target: { value: ' acme-db ' },
     })
@@ -171,7 +177,7 @@ describe('registering an external cluster', () => {
   it('adds and removes endpoint rows, at most eight', async () => {
     const user = userEvent.setup()
     mountApp(LIST, new World())
-    const form = await waitFor(() => byId('register-cluster-form'))
+    const form = await openRegister()
     expect(within(form).queryByRole('button', { name: /^Remove endpoint/ })).toBeNull()
     for (let i = 0; i < 7; i += 1) {
       await user.click(within(form).getByRole('button', { name: 'Add another endpoint' }))
@@ -192,7 +198,7 @@ describe('registering an external cluster', () => {
       message: 'That address belongs to another cluster.',
     })
     const { router } = mountApp(LIST, world)
-    const form = await waitFor(() => byId('register-cluster-form'))
+    const form = await openRegister()
     fireEvent.change(within(form).getByLabelText('Display name'), { target: { value: 'acme-db' } })
     fireEvent.change(within(form).getByLabelText('CA bundle (PEM)'), { target: { value: PEM } })
     fireEvent.change(within(form).getByLabelText('Label'), { target: { value: 'main' } })
@@ -210,7 +216,7 @@ describe('registering an external cluster', () => {
     const world = new World()
     world.needsProof = true
     const { router } = mountApp(LIST, world)
-    const form = await waitFor(() => byId('register-cluster-form'))
+    const form = await openRegister()
     fireEvent.change(within(form).getByLabelText('Display name'), { target: { value: 'acme-db' } })
     fireEvent.change(within(form).getByLabelText('CA bundle (PEM)'), { target: { value: PEM } })
     fireEvent.change(within(form).getByLabelText('Label'), { target: { value: 'main' } })
@@ -226,7 +232,7 @@ describe('registering an external cluster', () => {
   it('has no accessibility violations, empty and with problems shown', async () => {
     const user = userEvent.setup()
     mountApp(LIST, new World())
-    const form = await waitFor(() => byId('register-cluster-form'))
+    const form = await openRegister()
     expect(await axeViolations(document.body)).toEqual([])
     await user.click(within(form).getByRole('button', { name: 'Create cluster registration plan' }))
     await within(form).findByText(/Paste at least one PEM certificate/)

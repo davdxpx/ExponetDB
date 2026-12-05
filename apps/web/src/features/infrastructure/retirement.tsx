@@ -1,6 +1,6 @@
 import { CircleAlert, CircleCheck, Lock, Trash2 } from '@exponetdb/icons'
 import type { RetirementGroup, RetirementPreflight } from '@exponetdb/sdk/operations'
-import { Button, Card, cn } from '@exponetdb/ui'
+import { Badge, Button, Card, cn } from '@exponetdb/ui'
 import {
   formatCount,
   ObservedTime,
@@ -30,14 +30,7 @@ type Kind = RetirementGroup['kind']
 
 /** The mark of a retired record beside its name: a word, never a color alone. */
 export function RetiredBadge(): ReactNode {
-  return (
-    <span
-      data-state="retired"
-      className="rounded-md border border-strong px-2 py-0.5 font-sans text-xs font-normal text-foreground-light"
-    >
-      {t('infra.state.retired')}
-    </span>
-  )
+  return <Badge data-state="retired">{t('infra.state.retired')}</Badge>
 }
 
 /** Bottom-up: what is resolved first is listed first (registry.md §4.4). */

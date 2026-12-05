@@ -38,10 +38,13 @@ export const resourceFormMessages = {
   // ----- servers -----
   'infra.servers.new': 'Register server',
   'infra.servers.sheet.title': 'Register a server',
+  'infra.servers.loadMore': 'Load more servers',
   'infra.servers.sheet.description':
     'A server is a host your clusters run on. It holds no address: endpoint addresses belong to a cluster.',
 
   // ----- clusters -----
   'infra.clusters.new': 'Register cluster',
-  'infra.clusters.sheet.title': 'Register an external cluster',
+  'infra.clusters.loadMore': 'Load more clusters',
+  'infra.clusters.declared': 'Declared: {tier}',
+  'infra.register.missing': 'Registering a cluster needs the permission registry.manage.',
 } as const satisfies Readonly<Record<string, string>>
