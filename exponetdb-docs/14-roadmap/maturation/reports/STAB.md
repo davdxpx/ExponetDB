@@ -26,10 +26,10 @@ directory named.
 | STB-04 | P2 | IMPLEMENTED, TESTED LOCALLY (S4 and a forced deadlock in an append fail before) | `869f3d2` |
 | STB-05 | P2 | IMPLEMENTED, TESTED LOCALLY (whole server suite as evidence); access kinds exempt with reason, their re-check OPEN | `a10e4d3` |
 | STB-06 | P2 | not touched: belongs to the break-glass workstream (BG) | — |
-| STB-07 | P2 | PLANNED: [ADR-0041](../../../01-architecture/adr/0041-worker-lanes-and-refresh-growth.md) (proposed), OD-78 | `a10e4d3` |
+| STB-07 | P2 | PLANNED: [ADR-0041](../../../01-architecture/adr/0041-worker-lanes-and-refresh-growth.md) (proposed), OD-83 | `a10e4d3` |
 | STB-08 | P2 | IMPLEMENTED, TESTED LOCALLY (renewal and overdue detection); fast-task lane not built | `982c1da` |
 | STB-09 | P2 | IMPLEMENTED, TESTED LOCALLY (gauges rendered in an integration test) | `0e3a4b9`, `982c1da` |
-| STB-10 | P2 | PLANNED: ADR-0041, OD-79; no pruning (no retention rule allows deleting these records) | `a10e4d3` |
+| STB-10 | P2 | PLANNED: ADR-0041, OD-84; no pruning (no retention rule allows deleting these records) | `a10e4d3` |
 | STB-11 | P3 | IMPLEMENTED, TESTED LOCALLY (fails before) | `27caf2e` |
 | STB-12 | P3 | IMPLEMENTED, TESTED LOCALLY (fails before) | `27caf2e` |
 | STB-13 | P3 | IMPLEMENTED, TESTED LOCALLY (fails before) | `27caf2e` |
@@ -111,10 +111,9 @@ production baseline (the mechanism is the one E27 tests for `migration.apply`).
 ### STB-07, STB-10: design only
 
 [ADR-0041](../../../01-architecture/adr/0041-worker-lanes-and-refresh-growth.md) (proposed):
-worker lanes with a `long` lane filter (OD-78), and a retention class or aggregated observation
-for system refreshes (OD-79). `data-retention.md` keeps operations that changed something
-permanently and the audit permanent by default, so no pruning was built. The ADR and OD numbers
-are provisional: other workstreams may have taken 0041, OD-78 or OD-79 meanwhile.
+worker lanes with a `long` lane filter (OD-83), and a retention class or aggregated observation
+for system refreshes (OD-84). `data-retention.md` keeps operations that changed something
+permanently and the audit permanent by default, so no pruning was built. OD-83 and OD-84 are numbered after the ranges other workstreams use (break-glass OD-74 to OD-77, SEC OD-78 to OD-82). ADR-0041 is the next free number on `origin/main` and on the integration branch as of 2026-12-05; another workstream may still add one before integration.
 
 ### STB-08: maintenance
 
@@ -185,7 +184,7 @@ scan fails before).
 
 - STB-06 (BG workstream).
 - The access-engine dispatch re-check (STB-05, open).
-- Worker lanes and refresh retention (ADR-0041, OD-78, OD-79: owner decisions).
+- Worker lanes and refresh retention (ADR-0041, OD-83, OD-84: owner decisions).
 - A per-task abort signal and a fast-task lane in the maintenance loop (STB-08).
 - A crash-window regression test for STB-15; any test for STB-18.
 - `exponetdb-docs/14-roadmap/maturation/status.md` is the orchestrator's and was not edited.

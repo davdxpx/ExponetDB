@@ -2176,10 +2176,10 @@ History:
   `unknown` for want of a refresh; its ceiling stays `at_risk` until a lock probe and the
   sub-key check exist ([`protection.ts`](../../packages/backups/src/protection.ts)).
 
-## OD-78. Worker concurrency lanes
+## OD-83. Worker concurrency lanes
 
-- **Status.** OPEN (raised 2026-12-05 by the maturation workstream STAB, finding STB-07; the
-  number is provisional until the initiative integrates its branches).
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream STAB, finding STB-07; numbered
+  after OD-74 to OD-77 (break-glass) and OD-78 to OD-82 (SEC) of the same initiative).
 - **Question.** The worker runs one operation at a time; a node job or a catalog refresh holds
   every other operation of the installation, on every target, for minutes. Should the worker
   run several lanes, with long node and backup kinds kept out of at least one lane?
@@ -2189,10 +2189,9 @@ History:
   operation at a time and shorten the waits.
 - **Default if undecided.** (c) as today: nothing changes.
 
-## OD-79. Retention of system refresh operations
+## OD-84. Retention of system refresh operations
 
-- **Status.** OPEN (raised 2026-12-05 by the maturation workstream STAB, finding STB-10; the
-  number is provisional).
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream STAB, finding STB-10).
 - **Question.** Since OD-73 about 288 system refresh operations per cluster per day are
   recorded, each with a plan, events and audit; `data-retention.md` keeps operations that
   changed something permanently, and nothing prunes them (VC-041). How are they bounded?
