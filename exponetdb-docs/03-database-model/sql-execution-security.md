@@ -85,8 +85,8 @@ is refused with `QUERY_NOT_READ_ONLY` and the hint to use a migration.
    session, and Supabase-origin databases commonly hold a signing secret
    there (`app.settings.jwt_secret`); before this change `SHOW <name>` and
    `current_setting('<name>')` returned it to any `data.read` caller, agents
-   included, unmasked (reproduced on PostgreSQL 17). Now, for `data.read` and
-   `verify.sql` alike:
+   included, unmasked (reproduced on PostgreSQL 17). Now, for `data.read` (the
+   `verify.sql` profile is unchanged, see below):
    - `SHOW <name>` is admitted only for a readable built-in setting
      (`READABLE_SETTINGS` in `packages/postgres/src/parser/allowlist.ts`:
      version, encoding, locale, session, timeout, resource, planner and WAL
@@ -115,6 +115,19 @@ is refused with `QUERY_NOT_READ_ONLY` and the hint to use a migration.
      `SELECT x FROM pg_catalog.pg_roles AS r(a,b,c,d,e,f,g,h,i,j,k,x)`
      returned every global `ALTER ROLE … SET` value (reproduced on 16, 17 and
      18).
+   **[PROPOSED]** (maturation review REV-SEC R-06, 2026-12-05; owner check
+   pending, [decisions](../14-roadmap/maturation/decisions.md)) These
+   settings rules apply to the `data.read` profile only; `verify.sql` keeps
+   the rules it had before SEC-01. A verify text that reads a setting,
+   `pg_settings` or `pg_roles.rolconfig` was valid and may already be applied
+   on a target (REOSA staging and production among them, not inspected by
+   rule); re-verification (`reverify`), resuming and the production
+   baseline's coverage admit applied verify texts again, so a tighter verify
+   profile could break verification of applied history. A verify check is
+   reviewed, digest-bound bundle content whose author can read any setting in
+   `up.sql` anyway, and its output is only `ok`/`detail` (threat model T15,
+   whose residual covers it). `packages/postgres/test/admission.test.ts`
+   pins both profiles.
    The refusal is `QUERY_CONSTRUCT_UNSUPPORTED` with the audit reason
    `setting` (`relation_secret` for the views). `pg_options_to_table()` stays
    allowed: it only reshapes an option array the caller can already read.

@@ -1,6 +1,7 @@
 import { isIP } from 'node:net'
 import { type InstallationId, isId } from '@exponetdb/kernel'
 import { isLogLevel, type LogLevel } from '@exponetdb/observability'
+import { classifyStoreTransport, isLoopbackHost } from './store-transport.ts'
 
 /**
  * Configuration from the environment ([deployment.md §2](../../../../exponetdb-docs/12-operations/deployment.md#2-configuration)).
@@ -289,8 +290,9 @@ function endpoint(r: Reader, name: string, fallback: string): Endpoint {
   return { host: host.startsWith('[') ? host.slice(1, -1) : host, port }
 }
 
+/** A literal loopback host only: `127.evil.example` is a name, not 127.0.0.0/8 (REV-SEC R-03). */
 function isLoopback(host: string): boolean {
-  return host === 'localhost' || host === '::1' || host.startsWith('127.')
+  return isLoopbackHost(host)
 }
 
 function httpsUrl(r: Reader, name: string, value: string | undefined): string | undefined {
@@ -379,28 +381,28 @@ function storeTransport(r: Reader, url: URL): ControlStoreTransport {
     r.invalid('EXPONETDB_CONTROL_STORE_TLS')
     return 'local'
   }
-  const host = url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname
-  const socket = url.searchParams.get('host')?.startsWith('/') === true
-  if (isLoopback(host) || socket) {
+  // Read as the `pg` driver reads it (REV-SEC R-03): the last repeated parameter, a `host`
+  // query parameter over the authority, and this driver's meaning of each `sslmode`.
+  let transport: ReturnType<typeof classifyStoreTransport>
+  try {
+    transport = classifyStoreTransport(url.toString())
+  } catch {
+    r.invalid('EXPONETDB_CONTROL_STORE_URL')
     return 'local'
   }
-  const sslmode = url.searchParams.get('sslmode')
-  if (sslmode === 'verify-full') {
-    return 'verified'
+  if (transport === 'local' || transport === 'verified') {
+    return transport
   }
   if (mode === 'disable') {
     return 'acknowledged'
   }
-  const plaintext =
-    sslmode === null || sslmode === 'disable' || sslmode === 'prefer' || sslmode === 'allow'
   if (mode === 'require') {
-    // `require` and `verify-ca` encrypt without proving the server's name.
     r.invalid(
       'EXPONETDB_CONTROL_STORE_URL',
-      plaintext ? 'tls_required' : 'tls_verify_full_required',
+      transport === 'plaintext' ? 'tls_required' : 'tls_verify_full_required',
     )
   }
-  return plaintext ? 'plaintext' : 'unverified'
+  return transport
 }
 
 /** The readiness finding of a Control Store transport, or undefined when there is none (SEC-07). */

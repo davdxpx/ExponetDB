@@ -143,9 +143,7 @@ const CATALOG_SCHEMAS = new Set(['pg_catalog', 'information_schema'])
  * spelling: password verifiers (`pg_authid`, `pg_shadow`), options of user
  * mappings and subscriptions (they can carry passwords), per-role settings,
  * and the sampled values of every column (`pg_statistic` and its views,
- * which would also bypass column masking), and every view of settings and
- * configuration files (`pg_settings`, `pg_file_settings`, `pg_hba_file_rules`,
- * `pg_ident_file_mappings`): a custom setting can hold a secret (SEC-01). The reader and the verifier are
+ * which would also bypass column masking). The reader and the verifier are
  * members of `pg_read_all_data`, which PostgreSQL lets read every relation,
  * system catalogs included ([`sql-execution-security.md` §5](../../../../exponetdb-docs/03-database-model/sql-execution-security.md)).
  * Unqualified names count as `pg_catalog`: it is searched first.
@@ -165,10 +163,6 @@ export const SECRET_CATALOG_RELATIONS: ReadonlyMap<string, ReadonlySet<string>> 
       'pg_stats',
       'pg_stats_ext',
       'pg_stats_ext_exprs',
-      'pg_settings',
-      'pg_file_settings',
-      'pg_hba_file_rules',
-      'pg_ident_file_mappings',
     ]),
   ],
   ['information_schema', new Set(['user_mapping_options', 'user_mappings', '_pg_user_mappings'])],
@@ -187,6 +181,32 @@ function unqualifiedAdvice(name: string): string {
 function isSecretRelation(schema: string | null, name: string): boolean {
   return SECRET_CATALOG_RELATIONS.get(schema ?? 'pg_catalog')?.has(name) === true
 }
+
+/**
+ * Views of settings and configuration files, refused to a data read (SEC-01): a custom setting
+ * can hold a secret. Not to `verify.sql` (see {@link Profile}).
+ */
+const SETTINGS_VIEWS: ReadonlySet<string> = new Set([
+  'pg_settings',
+  'pg_file_settings',
+  'pg_hba_file_rules',
+  'pg_ident_file_mappings',
+])
+
+function isSettingsView(schema: string | null, name: string): boolean {
+  return (schema === null || schema === 'pg_catalog') && SETTINGS_VIEWS.has(name)
+}
+
+/**
+ * Which rules a statement is checked under. The settings rules of SEC-01 (readable settings
+ * only, the settings views, the role-settings columns and their renamings) apply to the
+ * `data.read` profile only. A `verify.sql` keeps the rules it had: its checks are reviewed
+ * bundle content bound by digest to the plan and approval, written by an author who could
+ * read any setting in `up.sql` anyway (threat model T15), and verify texts already applied
+ * on a target must stay re-verifiable (`reverify`, the production baseline's coverage), so a
+ * tighter verify profile would break verification of applied history (REV-SEC R-06).
+ */
+type Profile = 'read' | 'verify'
 const BETWEEN_NAMES = new Set([
   'BETWEEN',
   'NOT BETWEEN',
@@ -358,7 +378,9 @@ function checkTree(
   collected: Collected,
   indexOf: (b: number) => number,
   statement: number,
+  profile: Profile,
 ): Refusal | undefined {
+  const settingsRules = profile === 'read'
   const ctes = new Set<string>()
   // Every name a qualified column reference may start with, and the columns a
   // reference into a function in FROM may name.
@@ -379,6 +401,7 @@ function checkTree(
     const name = rangeName(type, body)
     if (name !== undefined) rangeRefs.add(name)
     if (
+      settingsRules &&
       type === 'RangeVar' &&
       typeof body['relname'] === 'string' &&
       SETTING_BEARING_RELATIONS.has(body['relname']) &&
@@ -444,7 +467,7 @@ function checkTree(
         })
         return false
       }
-      if (builtin && SETTING_FUNCTIONS.has(name)) {
+      if (settingsRules && builtin && SETTING_FUNCTIONS.has(name)) {
         const setting = settingCallRefusal(body)
         if (setting !== undefined) {
           refusal = refuse('QUERY_CONSTRUCT_UNSUPPORTED', 'setting', {
@@ -500,7 +523,7 @@ function checkTree(
     }
     // Role settings by column, or by the `*` or whole row of a relation that carries them, and
     // a setting reader called as `t.current_setting` (SEC-01).
-    if (type === 'ColumnRef' && Array.isArray(body['fields'])) {
+    if (settingsRules && type === 'ColumnRef' && Array.isArray(body['fields'])) {
       const fields = body['fields'].map(nodeType)
       const last = fields[fields.length - 1]
       const lastName = last?.type === 'String' ? last.body['sval'] : undefined
@@ -588,7 +611,7 @@ function checkTree(
       if (schema === null && ctes.has(name)) {
         return true
       }
-      if (isSecretRelation(schema, name)) {
+      if (isSecretRelation(schema, name) || (settingsRules && isSettingsView(schema, name))) {
         refusal = refuse('QUERY_CONSTRUCT_UNSUPPORTED', 'relation_secret', {
           construct: `${schema ?? 'pg_catalog'}.${name}`,
           ...at(body),
@@ -707,7 +730,15 @@ export function admitReadSync(major: SupportedMajor, text: string): Admission {
     )
   }
   if (statementClass === 'select') statementClass = selectClass(target.node)
-  const refusal = checkTree(major, { SelectStmt: target.node }, {}, collected, parsed.indexOf, 0)
+  const refusal = checkTree(
+    major,
+    { SelectStmt: target.node },
+    {},
+    collected,
+    parsed.indexOf,
+    0,
+    'read',
+  )
   if (refusal !== undefined) return refusal
   // The verify.sql checks are under the same rule (admitChecks, OD-68 (b)).
   const unbounded = sizeArgumentRefusal({ SelectStmt: target.node })
@@ -826,6 +857,7 @@ function admitChecks(major: SupportedMajor, text: string, options: AdmissionOpti
       collected,
       parsed.indexOf,
       i,
+      'verify',
     )
     if (refusal !== undefined) return refusal
     // OD-68 (b): a check runs on the verifier's cluster as a data read runs on the reader's.
