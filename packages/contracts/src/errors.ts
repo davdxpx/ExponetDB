@@ -234,6 +234,25 @@ export const ERRORS = {
     title: 'Self-approval not acknowledged',
     message: 'Approving your own plan must be acknowledged explicitly in the request.',
   },
+  SELF_APPROVAL_TWO_STEP: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Self-approval needs its own step',
+    message:
+      'This plan cannot be applied and self-approved in one request; nothing was applied. The reason is in details.',
+    remediation:
+      'Apply the plan without selfApprove, then approve it from the approval queue (a critical plan keeps its cooling period).',
+    details: z.strictObject({
+      reason: z.enum([
+        'not_own_plan',
+        'no_approval_required',
+        'several_approvals_required',
+        'critical_plan',
+        'web_session_required',
+      ]),
+    }),
+  },
   APPROVAL_NOT_PENDING: {
     group: 'plans_and_operations',
     status: 409,

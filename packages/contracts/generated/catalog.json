@@ -9312,6 +9312,38 @@
       "type": "https://db.exponet.cloud/errors/self-approval-unacknowledged"
     },
     {
+      "code": "SELF_APPROVAL_TWO_STEP",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/SELF_APPROVAL_TWO_STEP",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "enum": [
+              "not_own_plan",
+              "no_approval_required",
+              "several_approvals_required",
+              "critical_plan",
+              "web_session_required"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "group": "plans_and_operations",
+      "message": "This plan cannot be applied and self-approved in one request; nothing was applied. The reason is in details.",
+      "remediation": "Apply the plan without selfApprove, then approve it from the approval queue (a critical plan keeps its cooling period).",
+      "retryable": false,
+      "status": 409,
+      "title": "Self-approval needs its own step",
+      "type": "https://db.exponet.cloud/errors/self-approval-two-step"
+    },
+    {
       "code": "APPROVAL_NOT_PENDING",
       "details": null,
       "group": "plans_and_operations",

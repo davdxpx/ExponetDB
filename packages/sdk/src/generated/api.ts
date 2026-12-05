@@ -3425,7 +3425,12 @@ export interface Operations {
   applyPlan: {
     readonly params: { readonly planId: string }
     readonly query: Record<string, never>
-    readonly body: Record<string, never>
+    readonly body: {
+      readonly selfApprove?: {
+        readonly acknowledgeSelfApproval: true
+        readonly planHash: string
+      }
+    }
     readonly response: Operation
   }
   approveOAuthClient: {

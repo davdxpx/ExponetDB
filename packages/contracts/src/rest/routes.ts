@@ -61,6 +61,7 @@ import {
 } from '../oauth/views.ts'
 import { RoleIdSchema, RoleViewSchema } from '../roles.ts'
 import {
+  ApplyPlanRequestSchema,
   ApprovalDecisionRequestSchema,
   ApprovalQueueItemSchema,
   ApprovalViewSchema,
@@ -1470,7 +1471,7 @@ export const ROUTES = [
       "Apply a plan (idempotent). Repeating it after a critical self-approval's cooling period, with a fresh re-authentication, releases the waiting operation.",
     action: 'plan.apply',
     pathParams: z.strictObject({ planId: PlanIdSchema }),
-    body: z.strictObject({}),
+    body: ApplyPlanRequestSchema,
     response: { status: 202, schema: OperationSchema },
     errors: [
       'CSRF_FAILED',
@@ -1485,6 +1486,9 @@ export const ROUTES = [
       'REAUTH_REQUIRED',
       'APPROVAL_COOLING_PERIOD',
       'OWNER_INVARIANT',
+      'SELF_APPROVAL_TWO_STEP',
+      'SELF_APPROVAL_UNACKNOWLEDGED',
+      'POLICY_DENIED',
     ],
   },
   {

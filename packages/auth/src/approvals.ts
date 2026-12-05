@@ -143,6 +143,36 @@ export function isSelfApproval(plan: PlanRecord, session: SessionContext): boole
   )
 }
 
+/**
+ * Why a plan cannot be applied and self-approved in one request (D-7 of the
+ * 2026-12 maturation initiative), or undefined when it can. The one-step
+ * path exists only for the plan's own person in a Web App session (the
+ * approval guard needs one), a non-critical plan (a critical self-approval
+ * keeps its cooling period and its separate release) that needs exactly
+ * one approval (a second approver is a second person). The self-approval
+ * policy, the approver's permission and the proof are checked by the same
+ * code as a separate approval.
+ */
+export type OneStepRefusal =
+  | 'not_own_plan'
+  | 'no_approval_required'
+  | 'several_approvals_required'
+  | 'critical_plan'
+  | 'web_session_required'
+
+export function oneStepSelfApproval(
+  plan: PlanRecord,
+  session: SessionContext | undefined,
+): OneStepRefusal | undefined {
+  if (session === undefined) return 'web_session_required'
+  if (!isSelfApproval(plan, session)) return 'not_own_plan'
+  if (plan.actionClass === 'critical') return 'critical_plan'
+  const required = requiredApprovals(plan)
+  if (required === 0) return 'no_approval_required'
+  if (required > 1) return 'several_approvals_required'
+  return undefined
+}
+
 async function pendingOperation(
   tx: Tx,
   operationId: OperationId,
