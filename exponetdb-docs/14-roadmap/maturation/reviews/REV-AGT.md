@@ -222,3 +222,85 @@ Environment note: `tooling/dev/cloud-session.sh` failed twice on Docker Hub
 `429 Too Many Requests` for the pinned images; pulled with backoff, then the
 script succeeded. No real host was contacted; no ExponetDB, Coolify,
 Supabase or REOSA connector was used.
+
+## Addendum: re-review of the fix delta (2026-12-05)
+
+| | |
+|---|---|
+| Reviewed | `ed63eb0..ee7a25f` on `feat/maturation-agent-experience`; AGT's own commits are `a4ca0ba`, `bef351b`, `5f344d3`, `ee7a25f` (the rest of the range is the merge of `main`/#79 and the integration branch, `bc647f7`, not reviewed again) |
+| Method | diff `bc647f7..ee7a25f`; a git worktree at `ee7a25f`; a scratch probe against real PostgreSQL 17 (not committed); the suites below |
+
+### Final verdict: **merge**
+
+All P1 and P2 findings are fixed and have tests. The new surface
+(`migration_validate`, `plan_list`, `PLAN_DENIED` as an error, `failure`,
+`clientId`, `pending[].planned`, `selfApproval`/`applyBefore`, idempotent
+withdraw) gives an agent no new power and conceals what it must. The
+remaining points are P3 and can follow.
+
+### Original findings
+
+| Finding | Status | Evidence |
+|---|---|---|
+| P1-1 whoami refuses scoped-role agents | **Fixed** | `currentCredential` admits at any scope (`#admit`). Probe: the agent of a viewer bound to one target gets its own identity, client, grant, scopes and restrictions; no other identity or target appears. `mcp-agent-tools.int` covers a project-bound developer over MCP and REST |
+| P2-1 PERMISSION_DENIED always `ask_admin` | **Fixed** | `byReason`: `human_only`, `client_kind`, `grant_restriction` → `ask_human`; `tier_unknown` → `ask_admin`; `role` and no reason keep `ask_admin` with the catalog text. `remediation` and `resolution` both follow the reason (`problem.ts`); the test covers every reason |
+| P2-2 missing unit tests, weak assertions | **Fixed** | `packages/application/test/agent-views.test.ts` (311 lines: `explainedDenial`, `approvalOf`, `nextActionOf`, `resolutionOfOperation`, `failureOf`, `explainPlan`); `mcp-verification-results.test.ts` (truncation at 5 runs × 10 failures, `failuresTotal`); the cross-tier case uses a real production plan; the resume refusal asserts `NOT_FOUND` |
+| P2-3 contradictory classes | **Fixed** | The test is now `retryable ⇔ kind ∈ {retry, wait}` for every code and every `byReason` entry, with no whitelist, plus "no repeat/again in a wait remediation". Spot checks: `MIGRATION_DEPENDENCY_UNVERIFIED`, `MIGRATION_INCOMPLETE`, `MAINTENANCE_WINDOW_REQUIRED`, `NODE_OBSERVATION_STALE` → `replan`; `OPERATION_CONFLICT`, `AUDIT_CLOCK_SKEW` → `retry`; `TOKEN_EXPIRED` → `fix_input`. `APPROVAL_COOLING_PERIOD` stays `retry`; its text now says only a person meets it, which is acceptable because an agent never applies a critical plan |
+| P3-1 consent-widening wording | **Fixed** | "a wider consent is their decision, and only if the task needs it" |
+| P3-2 `none` for "apply now" | Kept, documented | acceptable |
+| P3-3 list headroom | **Fixed** | 208 484 / 220 000, reached by shortening descriptions; the cap was not raised (see R-3) |
+| P3-4 small points | **Fixed** | one `approvalWindowStart()` shared by the expiry job and the read; the summary is only on `operation_get`; a malformed bundle cursor answers `VALIDATION_FAILED` |
+
+### New surface: checked
+
+- **`migration_validate`** (`POST /targets/{t}/migrations/validate`, action `migration.validate` = `migrations.read` on the **target**). It reads no target database, stores nothing and opens no plan. It calls the same `lintProject` as `migration_lint` with the same bounds: at most 50 bundles, the 16 MiB bundle body tier, rate class `read`. Probe with a nonprod-only grant:
+  - On staging it returns the aliases (`["owner"]`) and the lint.
+  - The graph errors name only the ids the caller sent (`MIGRATION_DEPENDENCY_UNKNOWN [own id, unknown dependency]`).
+  - Production and an unknown target both answer `TARGET_NOT_FOUND`, the same text.
+- **`plan_list`** (`GET /plans`, unchanged visibility filter `#mayRead` per plan, slim items). Probe:
+  - The nonprod-only grant sees only `nonprod` plans.
+  - With `target` = production it gets `TARGET_NOT_FOUND`.
+  - It does not see installation or registry plans (null tier), because a restricted grant covers no non-target subject.
+  - See R-1 on `actor: self`.
+- **`PLAN_DENIED` over MCP**:
+  - The error carries `planId`, of a plan the caller just created, and `details.rules`.
+  - Rule ids are regex-filtered catalog values, at most 32; no message, fact or SQL is included.
+  - Probe: `details: {rules: ["migration.staging-evidence"]}`.
+  - The tool version is `migration_plan` 2, which is not yet released on `main`, so changing a result to an error is not a break of a released version.
+- **Idempotent withdraw.** Probe:
+  - Withdrawing the creator's own plan again returns the plan, and no audit entry is written again.
+  - Withdrawing **another person's** withdrawn plan is refused with `PLAN_BINDING_ACTOR` (`sameCaller` is checked after `#authorize`).
+  - A different grant of the same identity and client is treated as the creator, which is consistent with the plan binding.
+- **`failure`** is catalog text only, never stored exception text. `changedBindings` is regex-filtered, at most 32.
+- **`clientId`** on operations and the `client` filter run inside the existing visibility filter. Probe: an unknown `cli_` id returns `[]`.
+- **`pending[].planned`** comes from plans and unfinished operations of the same target. It is a boolean that `migrations.read` on that target already covers.
+- **`selfApproval`** is read from the effective `approval.self-approval` parameter at the plan's target, which a caller who can read the plan can see. `applyBefore` is the plan's own expiry.
+- **Pins and goldens.** `golden:history origin/main`: 41 released tool versions unchanged, **38 newly pinned** (append-only), 453 vectors and 21 frozen bundles identical. The newly pinned versions come from shortened shared schema descriptions, which raise every tool's digest. That is legitimate, but it is churn, and see R-3.
+
+### Remaining (P3, none blocking)
+
+- **R-1 `plan_list {actor: self}` is identity-wide, not client-wide · CONFIRMED.** For the agent the probe listed the person's Web App plans (`clientId: null`), including registry plans with no tier, next to its own. The description "A lost plan id: state active, actor self" implies "mine". A plan of another client answers `PLAN_BINDING_ACTOR` on apply, so nothing unsafe follows; this is the same visibility REST `GET /plans` already gives a CLI token. Suggest a `client` filter, as on `operation_list`, or wording that says "your identity's plans through any client; yours carry your clientId (whoami)".
+- **R-2 Stale authoring guide · CONFIRMED.** `packages/contracts/src/mcp/resources.ts:162-166` and `exponetdb-docs/05-mcp/resources/migration-authoring.md:95` still say "no tool lists the aliases, so ask your human" and offer `migration_lint` only for grants covering both tiers. `migration_validate` now does both for any grant on the target. Agents read this resource.
+- **R-3 Descriptions shortened past usefulness.** `OperationNextAction` became "What a person does next (resources.md, Operations)". `entityId` lost its pattern text, and `ObservationSource` and `ActorSchema.via` lost their meanings. An agent cannot read `resources.md`. The trade was made to fit the 220 000 bound; prefer trimming repeated operation schemas over the definitions agents need.
+- **R-4 `migration_validate` is an authorization choice for the owner.** It lets a target- or tier-restricted grant lint against project state (the aliases, and graph checks against the stored stream), although AGT-6 keeps the project tools from such grants. The probe shows nothing beyond the aliases and the caller's own ids leaks. Record it as a provisional decision (AGT-7) in `decisions.md` rather than only in the §7 table.
+- **R-5 `planned` can be stale for up to one expiry-job interval.** The SQL counts `state = 'active'` without `expires_at > clock_timestamp()` (`packages/migrations-engine/src/reads.ts`). Add the predicate.
+- **R-6 Text after an idempotent withdraw.** The server line for a withdrawn plan still ends "Apply it with plan_apply." (`registry.ts` `serverLines` checks only `decision`). Use "state withdrawn: it cannot be applied".
+- **R-7 Lint `message` is not marked untrusted.** It can echo identifiers from the submitted SQL. This is not new: `migration_lint` already has it. It is the caller's own input, so the risk is low; mark it for consistency.
+
+### Commands and results at `ee7a25f` (worktree)
+
+| Command | Result |
+|---|---|
+| `bun run typecheck` | pass (29/29) |
+| `bun run check` | pass (2487 files) |
+| `bun run boundaries` | pass |
+| `bun run golden:check` | pass |
+| `bun run golden:history origin/main` | pass: 453 vectors, 21 frozen bundles unchanged; 41 released tool versions unchanged, 38 newly pinned |
+| `bun run verify:generated` | pass (10 files) |
+| `bun run secrets` | pass (3537 files) |
+| `packages/contracts` unit | 231 pass |
+| `packages/application` unit | 90 pass |
+| `apps/server` unit | 221 pass |
+| `apps/server` MCP integration (`test/mcp-*.int.test.ts`, 8 files, PG 17) | 89 pass |
+| Scratch probe (validate across tiers, PLAN_DENIED, planned, plan_list self/any/prod, withdraw by creator/other person/same identity, scoped whoami, client filter) | pass; outputs quoted above |
+| conformance, browser lab, the 29 non-MCP integration files | NOT EXECUTED |
