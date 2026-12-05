@@ -144,7 +144,7 @@
             "oldestAt": {
               "anyOf": [
                 {
-                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "description": "RFC 3339, UTC (Z).",
                   "format": "date-time",
                   "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                   "type": "string"
@@ -372,7 +372,7 @@
               "finishedAt": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                     "type": "string"
@@ -456,7 +456,7 @@
                 ]
               },
               "startedAt": {
-                "description": "RFC 3339 UTC timestamp ending in Z.",
+                "description": "RFC 3339, UTC (Z).",
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                 "type": "string"
@@ -637,7 +637,7 @@
               "lastAt": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                     "type": "string"
@@ -663,7 +663,7 @@
               "nextAt": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                     "type": "string"
@@ -2163,7 +2163,7 @@
           "type": "string"
         },
         "since": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
@@ -2177,7 +2177,7 @@
           "type": "string"
         },
         "until": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
@@ -2203,7 +2203,7 @@
               "at": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                     "type": "string"
@@ -2497,7 +2497,7 @@
           "type": "array"
         },
         "reloadedAt": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
@@ -2645,13 +2645,13 @@
           "type": "array"
         },
         "postmasterStartTimeAfter": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
         },
         "postmasterStartTimeBefore": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
@@ -2704,7 +2704,7 @@
         "postmasterStartTime": {
           "anyOf": [
             {
-              "description": "RFC 3339 UTC timestamp ending in Z.",
+              "description": "RFC 3339, UTC (Z).",
               "format": "date-time",
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
               "type": "string"
@@ -3281,7 +3281,7 @@
               "validUntil": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                     "type": "string"
@@ -3608,7 +3608,7 @@
           "type": "string"
         },
         "startedAt": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
@@ -3673,7 +3673,7 @@
         "finishedAt": {
           "anyOf": [
             {
-              "description": "RFC 3339 UTC timestamp ending in Z.",
+              "description": "RFC 3339, UTC (Z).",
               "format": "date-time",
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
               "type": "string"
@@ -3759,7 +3759,7 @@
                       "finishedAt": {
                         "anyOf": [
                           {
-                            "description": "RFC 3339 UTC timestamp ending in Z.",
+                            "description": "RFC 3339, UTC (Z).",
                             "format": "date-time",
                             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                             "type": "string"
@@ -3787,7 +3787,7 @@
                         "type": "string"
                       },
                       "startedAt": {
-                        "description": "RFC 3339 UTC timestamp ending in Z.",
+                        "description": "RFC 3339, UTC (Z).",
                         "format": "date-time",
                         "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                         "type": "string"
@@ -3819,7 +3819,7 @@
                 "recoveryReachedAt": {
                   "anyOf": [
                     {
-                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "description": "RFC 3339, UTC (Z).",
                       "format": "date-time",
                       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                       "type": "string"
@@ -3969,7 +3969,7 @@
         "startedAt": {
           "anyOf": [
             {
-              "description": "RFC 3339 UTC timestamp ending in Z.",
+              "description": "RFC 3339, UTC (Z).",
               "format": "date-time",
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
               "type": "string"
@@ -4038,7 +4038,7 @@
               "since": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                     "type": "string"
@@ -4316,7 +4316,7 @@
           "type": "string"
         },
         "notAfter": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
@@ -4384,7 +4384,7 @@
         "lastArchivedAt": {
           "anyOf": [
             {
-              "description": "RFC 3339 UTC timestamp ending in Z.",
+              "description": "RFC 3339, UTC (Z).",
               "format": "date-time",
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
               "type": "string"
@@ -4410,7 +4410,7 @@
         "lastFailedAt": {
           "anyOf": [
             {
-              "description": "RFC 3339 UTC timestamp ending in Z.",
+              "description": "RFC 3339, UTC (Z).",
               "format": "date-time",
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
               "type": "string"
@@ -4629,13 +4629,13 @@
           "untrusted": true
         },
         "notAfter": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
         },
         "notBefore": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
@@ -4663,7 +4663,7 @@
       "additionalProperties": false,
       "properties": {
         "nodeId": {
-          "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "nod_ id (ULID).",
           "pattern": "^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         },
@@ -4775,7 +4775,7 @@
           "type": "string"
         },
         "tokenId": {
-          "description": "Entity id `^ent_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "ent_ id (ULID).",
           "pattern": "^ent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         }
@@ -4811,13 +4811,13 @@
           "type": "array"
         },
         "certificateExpiresAt": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
         },
         "installationId": {
-          "description": "Entity id `^ins_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "ins_ id (ULID).",
           "pattern": "^ins_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         },
@@ -4847,17 +4847,17 @@
           "type": "array"
         },
         "nodeId": {
-          "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "nod_ id (ULID).",
           "pattern": "^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         },
         "serverId": {
-          "description": "Entity id `^srv_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "srv_ id (ULID).",
           "pattern": "^srv_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         },
         "serverTime": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
@@ -4960,7 +4960,7 @@
                   "lastArchivedAt": {
                     "anyOf": [
                       {
-                        "description": "RFC 3339 UTC timestamp ending in Z.",
+                        "description": "RFC 3339, UTC (Z).",
                         "format": "date-time",
                         "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                         "type": "string"
@@ -4973,7 +4973,7 @@
                   "lastFailedAt": {
                     "anyOf": [
                       {
-                        "description": "RFC 3339 UTC timestamp ending in Z.",
+                        "description": "RFC 3339, UTC (Z).",
                         "format": "date-time",
                         "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                         "type": "string"
@@ -5002,7 +5002,7 @@
               "serverCertificateExpiresAt": {
                 "anyOf": [
                   {
-                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "description": "RFC 3339, UTC (Z).",
                     "format": "date-time",
                     "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                     "type": "string"
@@ -5116,7 +5116,7 @@
         },
         "inFlightJobs": {
           "items": {
-            "description": "Entity id `^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "description": "job_ id (ULID).",
             "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
@@ -5124,18 +5124,18 @@
           "type": "array"
         },
         "nodeCertificateExpiresAt": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
         },
         "nodeId": {
-          "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "nod_ id (ULID).",
           "pattern": "^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         },
         "sentAt": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
@@ -5169,7 +5169,7 @@
           "type": "object"
         },
         "serverTime": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
@@ -5199,7 +5199,7 @@
           "additionalProperties": false,
           "properties": {
             "agentTime": {
-              "description": "RFC 3339 UTC timestamp ending in Z.",
+              "description": "RFC 3339, UTC (Z).",
               "format": "date-time",
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
               "type": "string"
@@ -5229,7 +5229,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "jobId": {
-                    "description": "Entity id `^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "description": "job_ id (ULID).",
                     "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                     "type": "string"
                   },
@@ -5260,7 +5260,7 @@
           "type": "object"
         },
         "nodeId": {
-          "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "nod_ id (ULID).",
           "pattern": "^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         },
@@ -5315,7 +5315,7 @@
           "type": "integer"
         },
         "serverTime": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
@@ -5405,18 +5405,18 @@
       "additionalProperties": false,
       "properties": {
         "finishedAt": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
         },
         "jobId": {
-          "description": "Entity id `^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "job_ id (ULID).",
           "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         },
         "nodeId": {
-          "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "nod_ id (ULID).",
           "pattern": "^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         },
@@ -5573,24 +5573,24 @@
           "$ref": "#/$defs/NodeCapability"
         },
         "expiresAt": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
         },
         "issuedAt": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
         },
         "jobId": {
-          "description": "Entity id `^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "job_ id (ULID).",
           "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         },
         "nodeId": {
-          "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "nod_ id (ULID).",
           "pattern": "^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         },
@@ -5600,13 +5600,13 @@
           "type": "string"
         },
         "notBefore": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
         },
         "operationId": {
-          "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "op_ id (ULID).",
           "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         },
@@ -5656,17 +5656,17 @@
       "description": "Renews the lease; sent at least every 20 s while running.",
       "properties": {
         "jobId": {
-          "description": "Entity id `^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "job_ id (ULID).",
           "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         },
         "nodeId": {
-          "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "nod_ id (ULID).",
           "pattern": "^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         },
         "sentAt": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
@@ -5694,7 +5694,7 @@
           "type": "boolean"
         },
         "leaseExpiresAt": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
@@ -5711,17 +5711,17 @@
       "description": "Sent after the journal records the start and before execution.",
       "properties": {
         "jobId": {
-          "description": "Entity id `^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "job_ id (ULID).",
           "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         },
         "nodeId": {
-          "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "nod_ id (ULID).",
           "pattern": "^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         },
         "startedAt": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
@@ -5738,7 +5738,7 @@
       "additionalProperties": false,
       "properties": {
         "leaseExpiresAt": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
@@ -5753,7 +5753,7 @@
       "additionalProperties": false,
       "properties": {
         "at": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
@@ -5935,7 +5935,7 @@
       "additionalProperties": false,
       "properties": {
         "nodeId": {
-          "description": "Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+          "description": "nod_ id (ULID).",
           "pattern": "^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
           "type": "string"
         },
@@ -5979,7 +5979,7 @@
           "type": "array"
         },
         "certificateExpiresAt": {
-          "description": "RFC 3339 UTC timestamp ending in Z.",
+          "description": "RFC 3339, UTC (Z).",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
@@ -6019,7 +6019,7 @@
         "time": {
           "anyOf": [
             {
-              "description": "RFC 3339 UTC timestamp ending in Z.",
+              "description": "RFC 3339, UTC (Z).",
               "format": "date-time",
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
               "type": "string"

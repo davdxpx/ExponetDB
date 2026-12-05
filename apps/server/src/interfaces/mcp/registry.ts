@@ -2,11 +2,14 @@ import { type Application, type Caller, idempotencyRequestHash } from '@exponetd
 import { AuthError, type oauth } from '@exponetdb/auth'
 import {
   actionDefinition,
+  buildToolError,
   type ErrorCode,
   isScope,
   MCP_CATALOG_TEXT_CAPS,
   MCP_SERVED_TOOL_LIST,
   MCP_TOOLS,
+  MCP_VERIFICATION_FAILURES_CAP,
+  MCP_VERIFICATION_RUNS_CAP,
   type McpEra,
   type McpToolDefinition,
   mcpToolDefinition,
@@ -270,6 +273,8 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
       kind: a.kind,
       state: a.state,
       actor: a.actor,
+      planId: a.planId,
+      client: a.client,
       ...page(a),
     }),
   operation_cancel: (app, caller, a) => app.cancelOperation(caller, a.operationId),
@@ -297,6 +302,51 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
   backups_list: (app, caller, a) => app.backups.catalog(caller, a.cluster, { limit: a.limit }),
   nodes_list: (app, caller, a) => app.nodes.nodes(caller, page(a)),
   node_status: (app, caller, a) => app.nodes.node(caller, a.node),
+  // Maturation AGT: where an agent stands, and the paths it lacked (tool-catalog.md §13).
+  whoami: (app, caller) => app.currentCredential(caller),
+  plan_explain: (app, caller, a) => app.planExplanation(caller, a.planId),
+  plan_list: (app, caller, a) =>
+    app.plans(caller, {
+      target: a.target,
+      kind: a.kind,
+      state: a.state,
+      actor: a.actor,
+      client: a.client,
+      ...page(a),
+    }),
+  migration_validate: (app, caller, a) =>
+    app.migrations.validate(caller, a.target, {
+      ...(a.bundles === undefined ? {} : { bundles: a.bundles }),
+      ...(a.defaults === undefined ? {} : { defaults: a.defaults }),
+      ...(a.postgresMajor === undefined ? {} : { postgresMajor: a.postgresMajor }),
+    }),
+  bundle_ingest: (app, caller, a) =>
+    app.migrations.ingestRef(caller, a.project, {
+      bundles: a.bundles,
+      ...(a.defaults === undefined ? {} : { defaults: a.defaults }),
+      ...(a.source === undefined ? {} : { source: a.source }),
+    }),
+  bundles_list: (app, caller, a) => app.migrations.bundles(caller, a.project, page(a)),
+  migration_resume_plan: (app, caller, a) =>
+    app.migrations.planResume(
+      caller,
+      a.target,
+      a.migrationId,
+      { ...(a.cleanup === undefined ? {} : { cleanup: a.cleanup }) },
+      idempotency('migration_resume_plan', a),
+    ),
+  findings_list: (app, caller, a) =>
+    app.registry.targetFindings(
+      caller,
+      a.target,
+      {
+        includeResolved: a.includeResolved === true,
+        ...(a.kind === undefined ? {} : { kind: a.kind }),
+        ...(a.severity === undefined ? {} : { severity: a.severity }),
+      },
+      page(a),
+    ),
+  drift_checks_list: (app, caller, a) => app.registry.driftChecks(caller, a.target, page(a)),
   audit_search: (app, caller, a) =>
     app.auditEvents(caller, {
       from: a.from,
@@ -309,6 +359,100 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
       grant: a.grant,
       ...page(a),
     }),
+}
+
+/**
+ * The bounded verification results of one operation for an agent
+ * (maturation AGT, S8): the newest runs and their first failing
+ * expectations, from the REST read's full list, which the MCP schema drops.
+ */
+export function withVerificationResults(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null) return value
+  const runs = (value as Record<string, unknown>)['verifications']
+  if (!Array.isArray(runs) || runs.length === 0) return value
+  let truncated = runs.length > MCP_VERIFICATION_RUNS_CAP
+  const newest = runs.slice(-MCP_VERIFICATION_RUNS_CAP).reverse()
+  const layers = ['structural', 'runtime', 'engine'] as const
+  const summary = newest.map((run: Record<string, unknown>) => {
+    const failures: Record<string, unknown>[] = []
+    let failedChecks = 0
+    for (const layer of layers) {
+      const l = run[layer] as Record<string, unknown> | undefined
+      if (l === undefined) continue
+      failedChecks += typeof l['failed'] === 'number' ? l['failed'] : 0
+      const list = Array.isArray(l['failures']) ? (l['failures'] as Record<string, unknown>[]) : []
+      const total = typeof l['failuresTotal'] === 'number' ? l['failuresTotal'] : list.length
+      if (total > list.length) truncated = true
+      for (const f of list) {
+        if (failures.length === MCP_VERIFICATION_FAILURES_CAP) {
+          truncated = true
+          break
+        }
+        failures.push({
+          layer,
+          kind: f['kind'],
+          object: f['object'],
+          failed: f['failed'],
+          excused: f['excused'] === true,
+        })
+      }
+    }
+    return {
+      verificationId: run['verificationId'],
+      migrationId: run['migrationId'],
+      status: run['status'],
+      finishedAt: run['finishedAt'],
+      failedChecks,
+      failures,
+    }
+  })
+  return { ...value, verificationResults: { runs: summary, truncated } }
+}
+
+/** The tools that create a plan (their denied plans answer as PLAN_DENIED). */
+const PLAN_CREATING_TOOLS: ReadonlySet<string> = new Set([
+  'migration_plan',
+  'migration_rollback_plan',
+  'migration_resume_plan',
+])
+
+/** The denying rule ids of a plan read (catalog values only). */
+function denyingRules(plan: Record<string, unknown>): string[] {
+  const rules = Array.isArray(plan['policyRules'])
+    ? (plan['policyRules'] as Record<string, unknown>[])
+    : []
+  return rules
+    .filter((r) => r['severity'] === 'deny' && typeof r['id'] === 'string')
+    .map((r) => String(r['id']))
+    .filter((r) => /^[a-z][a-z0-9_]*(\.[a-z0-9-]+)+$/.test(r))
+    .slice(0, 32)
+}
+
+/** A just-created denied plan as the refusal PLAN_DENIED, with its id and blockers on top. */
+function deniedPlan(
+  ctx: McpCallContext,
+  plan: Record<string, unknown>,
+  planId: string,
+): ToolOutcome | undefined {
+  const rules = denyingRules(plan)
+  const built = buildToolError('PLAN_DENIED', {
+    requestId: ctx.requestId,
+    planId: planId as never,
+    ...(rules.length === 0 ? {} : { details: { rules } }),
+  })
+  if (!built.ok) return undefined
+  const error = escapeValue(built.value) as ToolError
+  const [head, ...body] = renderError(error).split('\n')
+  ctx.outcome = error.code
+  return {
+    kind: 'error',
+    error,
+    text: [
+      head,
+      `Plan ${planId} is stored and denied. Blocked by: ${rules.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : rules.join(', ')}. plan_explain ${planId} gives each rule's remediation.`,
+      ...body,
+    ].join('\n'),
+  }
 }
 
 /** Operation states that never change again (a wait ends at once). */
@@ -476,6 +620,13 @@ export function usable(
   }
 }
 
+/** The output schemas of the tools that return one operation (operation_get adds its verification results). */
+const OPERATION_OUTPUTS: ReadonlySet<unknown> = new Set(
+  MCP_TOOLS.filter((t) => t.name === 'operation_get' || t.name === 'plan_apply').map(
+    (t) => t.output,
+  ),
+)
+
 /** Lines of the text block written from server facts only (ids, states, codes, links, the grant's scopes). */
 function serverLines(
   tool: ToolContract,
@@ -484,10 +635,7 @@ function serverLines(
 ): string[] {
   const str = (k: string) => (typeof value[k] === 'string' ? (value[k] as string) : undefined)
   const id = str('id')
-  if (
-    tool.output === MCP_TOOLS.find((t) => t.name === 'operation_get')?.output &&
-    id !== undefined
-  ) {
+  if (OPERATION_OUTPUTS.has(tool.output) && id !== undefined) {
     const lines = [
       `Operation ${id}: state ${str('state')}, apply ${str('applyOutcome')}, verification ${str('verificationOutcome')}. Applied is not verified; observe it with operation_get.`,
     ]
@@ -500,9 +648,36 @@ function serverLines(
     return lines
   }
   if (tool.output === MCP_TOOLS.find((t) => t.name === 'plan_get')?.output && id !== undefined) {
-    return [
-      `Plan ${id} (${str('kind')}): decision ${str('decision')}, state ${str('state')}, plan hash ${str('planHash')}.${str('decision') === 'deny' ? ' The policy denies it; it cannot be applied.' : ' Apply it with plan_apply.'}`,
+    const lines = [
+      `Plan ${id} (${str('kind')}): decision ${str('decision')}, state ${str('state')}, plan hash ${str('planHash')}.${str('decision') === 'deny' ? ' The policy denies it; it cannot be applied.' : str('state') === 'active' ? ' Apply it with plan_apply.' : ` It is ${str('state')} and can no longer be applied.`}`,
     ]
+    // Maturation AGT (UXT-5 F2): a denied plan is a result, not a refusal; its blockers go on top.
+    // Rule ids and requirement kinds are catalog values, never database or caller text.
+    const rules = Array.isArray(value['policyRules'])
+      ? (value['policyRules'] as Record<string, unknown>[])
+      : []
+    const ids = (severity: string) =>
+      rules
+        .filter((r) => r['severity'] === severity && typeof r['id'] === 'string')
+        .map((r) => String(r['id']))
+        .filter((r) => /^[a-z][a-z0-9_]*(\.[a-z0-9-]+)+$/.test(r))
+        .slice(0, 16)
+    if (str('decision') === 'deny') {
+      const blocking = ids('deny')
+      lines.push(
+        `Blocked by: ${blocking.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : blocking.join(', ')}. Resolution fix_input: change the bundle or the order of work and plan again; plan_explain ${id} gives each rule's remediation.`,
+      )
+    } else if (str('decision') === 'require') {
+      const requirements = Array.isArray(value['requirements'])
+        ? (value['requirements'] as Record<string, unknown>[])
+            .map((r) => r['kind'])
+            .filter((k): k is string => typeof k === 'string' && /^[a-z_]{1,32}$/.test(k))
+        : []
+      lines.push(
+        `It requires: ${requirements.join(', ') || 'nothing that can be met'}${ids('require').length === 0 ? '' : ` (rules ${ids('require').join(', ')})`}; plan_explain ${id} says who can satisfy each.`,
+      )
+    }
+    return lines
   }
   if (Array.isArray(value['items'])) {
     const next = value['nextCursor']
@@ -709,6 +884,8 @@ export function createToolHost(
         const next = (value as Record<string, unknown>)['nextCursor'] as string
         value = { ...value, nextCursor: await cursors.seal(binding_, next) }
       }
+      // operation_get alone carries the bounded summary (REV-AGT P3-4).
+      if (name === 'operation_get') value = withVerificationResults(value)
       const output = tool.output.safeParse(value)
       if (!output.success) {
         logger.error('mcp.output_contract_violation', { tool: name })
@@ -742,6 +919,16 @@ export function createToolHost(
           logger.warn('mcp.elicitation_skipped', { ...describeError(error), tool: name })
           ctx.outcome = 'ok'
         }
+      }
+      // Maturation AGT (UXT-5 F2): a plan a tool just created and the policy denies is stored for
+      // explanation, but for the agent it is a refusal: an error with its id and blockers on top.
+      if (
+        PLAN_CREATING_TOOLS.has(name) &&
+        structured['decision'] === 'deny' &&
+        typeof structured['id'] === 'string'
+      ) {
+        const denied = deniedPlan(ctx, structured, structured['id'])
+        if (denied !== undefined) return denied
       }
       return {
         kind: 'result',
