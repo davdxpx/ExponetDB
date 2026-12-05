@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **IMPLEMENTED, TESTED LOCALLY, NOT EXECUTED on GitHub** (2026-12-05, workstream REL of the [maturation initiative](../14-roadmap/maturation/README.md)); decisions [D-14 to D-16](../14-roadmap/maturation/decisions.md). The train is inert until the owner steps of §9 are done: before the bootstrap every run is red with an explanation |
+| Status | **IMPLEMENTED, TESTED LOCALLY, INDEPENDENTLY REVIEWED ([REV-REL](../14-roadmap/maturation/reviews/REV-REL.md), findings resolved), NOT EXECUTED on GitHub** (2026-12-05, workstream REL of the [maturation initiative](../14-roadmap/maturation/README.md)); decisions [D-14 to D-16](../14-roadmap/maturation/decisions.md). The automatic runs stay off until the owner steps of §9 are done |
 | Applies to | every merge into `main` from the merge of the REL pull request on |
 | Read before | [`pull-requests.md`](./pull-requests.md), [`../01-architecture/versioning.md`](../01-architecture/versioning.md) (versions of contracts and protocols, which this document does not change) |
 | Code | `tooling/release/*.ts` (tests `tooling/test/release-*.test.ts`), `.github/workflows/release.yml` |
@@ -24,13 +24,16 @@ cut is one commit `chore(release): … [skip ci]` made through the GitHub API by
 the app **exponet-bot**, the tags `<component>@<version>` on it, and the
 GitHub releases. Releasing never deploys and never pushes an image.
 
-Compared with the train REOSA uses (one release per merge): releases are
-bundles, so the release list says what changed in a day instead of
-repeating every merge; urgent fixes still ship at once; a missing base tag is
-a red, explained run instead of a green no-op; labels are read when the cut
-happens, so `breaking` or `version: major` can still be added after the
-merge; a cut is refused while CI of `main` is not green; an interrupted cut
-finishes itself; and the labels are synchronized on a schedule.
+Compared with the train REOSA uses (one release per merge, as briefed;
+REOSA's code could not be read in the REL session): releases are bundles,
+so the release list says what changed in a day instead of repeating every
+merge; urgent fixes still ship at once; a missing base tag is a red,
+explained run instead of a green no-op; labels are read when the cut
+happens, so `breaking` or `major: <component>` can still be added after the
+merge; each merge is attributed to its pull request through the API, not
+through the merge subject; a cut is refused while CI of `main` is not green;
+an interrupted cut finishes itself; and the labels are synchronized on a
+schedule.
 
 ## 2. Components **[DECIDED]** (D-14)
 
@@ -38,7 +41,7 @@ finishes itself; and the labels are synchronized on a schedule.
 |---|---|---|---|---|
 | `exponetdb` | the Control Plane image (serve, worker, gateway) with the Web App | `apps/server/package.json`, `ARG EXPONETDB_VERSION` in `Dockerfile` | `apps/server/CHANGELOG.md` | automatic; the repository's "Latest" release |
 | `cli` | the `exponetdb` command-line client (packed tarball) | `apps/cli/package.json`, `CLI_VERSION` in `apps/cli/src/version.ts` | `apps/cli/CHANGELOG.md` | automatic |
-| `node-agent` | `exponetdb-node` and `exponetdb-node-helper` (Go), units, runbook | `agent/node/VERSION`, read by `agent/node/packaging/build.sh` (`-ldflags -X main.version`) | `agent/node/CHANGELOG.md` | automatic |
+| `node-agent` | `exponetdb-node` and `exponetdb-node-helper` (Go), units, runbook | `agent/node/VERSION`, read by `agent/node/packaging/build.sh` (`-ldflags -X main.version`; an explicit other version is refused unless it is a pre-release such as `0.0.0-ci.42`) | `agent/node/CHANGELOG.md` | automatic |
 | `sdk` | `@exponetdb/sdk` (pre-release, not published to a registry) | `packages/sdk/package.json`, `SDK_VERSION` in `packages/sdk/src/client.ts` | `packages/sdk/CHANGELOG.md` | by hand only |
 
 Internal packages (`packages/*`) and `apps/web` have no version of their own:
@@ -49,9 +52,9 @@ every workspace package they depend on at run time (`dependencies` and
 `peerDependencies`, transitively, read from the `package.json` files), plus:
 
 - `exponetdb`: roots `apps/server` and `apps/web`; `Dockerfile`,
-  `.dockerignore`, `bun.lock`, `package.json`, `THIRD_PARTY_NOTICES.md`,
-  `LICENSE`, `LICENSES/` (the image bundles them);
-- `cli`: root `apps/cli`; `bun.lock`, `package.json`, `LICENSE`;
+  `.dockerignore`, `THIRD_PARTY_NOTICES.md`, `LICENSE`, `LICENSES/` (the image
+  bundles them);
+- `cli`: root `apps/cli`; `LICENSE`;
 - `node-agent`: `agent/node/` and `exponetdb-docs/12-operations/node-runbook.md`
   (in the release archive);
 - `sdk`: root `packages/sdk`.
@@ -60,6 +63,19 @@ So a change of `packages/contracts` counts for `exponetdb` and `cli`; a change
 of `packages/sdk` for `exponetdb` (the Web App uses it), `cli` and `sdk`.
 Tests (`test/`, `*.test.ts`, `*_test.go`, `testdata/`, `fixtures/`) and the
 changelogs never count: they do not ship.
+
+**Lockfile and root files [DECIDED]** (review REV-REL P2-3). The root
+`package.json` and `bun.lock` are not paths of any component. A change of
+`bun.lock` counts as the package entries it changes: it counts for a
+component only when one of them is in the component's run-time closure (its
+registry `dependencies` and `peerDependencies` and everything they need,
+resolved in `bun.lock` the way Bun nests keys). So a runtime dependency
+update or an `overrides` pin of a shipped transitive package counts for the
+image or the CLI, and a test runner, linter or build tool update counts for
+nothing. Whether it moves the version is still the title's: `fix(deps): …`
+is a patch, `chore(deps): …` is none. `tsconfig.base.json` and
+`tsconfig.react.json` do not count: they shape type checking, and the
+bundles are built by Bun and Vite from the sources, whose changes count.
 
 **Start versions [DECIDED]**: the versions in the tree when the train starts:
 `exponetdb` 0.2.0 (`apps/server/package.json`, the image label), `cli`
@@ -70,8 +86,12 @@ it moves from the build argument into `agent/node/VERSION`), `sdk`
 
 ## 3. Version rules **[DECIDED]**
 
-Per merged pull request, from its title type (`pull-requests.md` §2) and
-labels, read at the cut:
+Each first-parent commit of `main` is attributed to the pull request whose
+merge made it (`GET /commits/{sha}/pulls`, the pull request whose
+`merge_commit_sha` is that commit); its **title** and **labels**, read at the
+cut, decide. The merge subject does not matter ("Merge pull request #N
+from …", an edited message). Without a token (a local `release plan`) only a
+subject `<title> (#N)` can be read.
 
 | Title or label | While the major is 0 | From 1.0.0 | Changelog section |
 |---|---|---|---|
@@ -82,32 +102,45 @@ labels, read at the cut:
 | `perf:` | patch | patch | Performance |
 | `refactor:`, `docs:`, `test:`, `ci:`, `build:`, `chore:`, `style:` | none | none | — |
 | label `version: minor` | at least minor | at least minor | (its type's) |
-| label `version: major` | the next major (the only way to 1.0.0) | the next major | (its type's) |
+| label `major: <component>` | that component's next major (the only way to 1.0.0); on a pre-release the release itself (`1.0.0-alpha.3` → `1.0.0`) | the next major | (its type's) |
 | label `changelog: skip` | none | none | — |
+
+`!` and `breaking` apply to every component the change touches; labels
+`breaking: <component>` narrow them to the components named (a contract
+change that breaks the CLI's output but not the image's API). `major:` is
+always per component, so a pull request that touches several components
+never makes all of them 1.0.0 by accident.
 
 A component's next version takes the highest level of all its pending
 merges (bundling: three fixes and a feature are one minor release). A
-pre-release (`1.0.0-alpha.1`) only counts its last number up
-(`1.0.0-alpha.2`); leaving it is a reviewed change of the version file and a
-new base tag, never a side effect of a merge. A subject on `main` that is not
-a Conventional Commit title does not count and is listed as "not counted" in
-the plan, never dropped silently.
+pre-release (`1.0.0-alpha.1`) otherwise only counts its last number up
+(`1.0.0-alpha.2`).
+
+**Unattributed changes are warnings.** A commit that touches a component's
+shipped paths but has no merged pull request with a changelog title (a
+direct push, a title the checks would refuse, a merge the API does not
+know) does not count. It is never hidden: every plan, drafts and cut run
+writes a workflow warning, and the draft release lists it under a
+**Warning** line. Release commits of the train are skipped silently, as is
+every merge without a version effect (shown under "Not counted").
 
 ## 4. Pending releases and cuts **[DECIDED]** (D-15)
 
 **Pending.** After every push to `main` the workflow refreshes one draft
 release per component that has a pending version: title
 `<Component> <version> (pending)`, the predicted version, the grouped
-changelog with pull request links, and when the next cut happens. A
-component with nothing pending has no draft. Drafts are never published by
-a push.
+changelog with pull request links, the warnings of §3, and when the next cut
+happens. A component with nothing pending has no draft. Drafts are found by
+their tag name `<component>@…`, never by their text, and a draft whose tag
+already exists belongs to an interrupted cut: it is published by the next
+cut, never reused or deleted. Drafts are never published by a push.
 
 **When a cut happens.**
 
 | Trigger | Which components | Hold |
 |---|---|---|
 | schedule, daily 04:17 UTC | every automatic component with a pending version | deferred while held |
-| CI green on `main` for a merge labeled `release: now` or `security`, or titled `security:` | the automatic components that merge touches | deferred while held |
+| a successful CI run of a push to `main` | every automatic component with a pending merge labeled `release: now` or `security`, or titled `security:` (derived from all pending merges, not from the merge that triggered the run) | deferred while held |
 | `workflow_dispatch` command `cut` | the chosen components (`all`: every pending one, the SDK included) | ignored (stated in the summary) |
 
 **Hold.** The repository variable `RELEASE_HOLD=true`, or any open issue
@@ -117,8 +150,12 @@ issue or clear the variable to release again.
 **CI gate.** A cut requires that the newest non-release commit on `main` has
 a successful `ci` push run. A missing, running or failed run makes the cut
 red with the run's link; the next scheduled run or a manual cut releases once
-CI is green. The repository variable `RELEASE_REQUIRE_CI=false` switches the
-gate off (a warning in every run) while CI cannot run at all.
+CI is green. **While `main` is red, every cut is red** (no automatic release
+of an untested head): that is intended, and it is why the train is only
+switched on once `main` is green (§9). The repository variable
+`RELEASE_REQUIRE_CI=false` switches the gate off (a warning in every run)
+while CI cannot run at all. A merge shortly before 04:17 UTC can make that
+night's cut red ("in progress"); the next run or a manual cut releases it.
 
 **The cut.**
 
@@ -130,41 +167,68 @@ gate off (a warning in every run) while CI cannot run at all.
    `chore(release): exponetdb@0.3.0, cli@0.6.1 [skip ci]` plus a body that
    lists each component's step. As exponet-bot (no author given) GitHub signs
    it: a verified commit.
-4. Move `main` without force. When `main` moved meanwhile (422), plan again
-   from the new head; at most five attempts, then red.
+4. Move `main` without force. When GitHub refuses (422 or 409), the train
+   reads `main` again: if it moved, it plans again from the new head (at
+   most five attempts); if it did not, the refusal is a rule (a ruleset, the
+   `github.token` fallback, §6) and the run is red with GitHub's message.
 5. Create the tags `<component>@<version>` on the release commit and publish
    the releases (the draft becomes the release; `exponetdb` is marked
    "Latest", pre-releases are marked as such).
 6. Refresh the drafts of the components that were not cut.
 
-**Interrupted cut.** If the release commit landed but a tag or release did
-not (a failed API call after step 4), the version file is newer than the
-tag and the release commit names `<component>@<version>`; the next run
-creates the tag on that commit and publishes the release from the changelog,
-with a warning. A version file that differs from its base tag for any other
-reason (an edit by hand) is red with an explanation.
+**Interrupted cut.** Two states are finished by the next cut, with a
+warning: a release commit that landed without its tag (the version file is
+newer than the tag and the release commit names `<component>@<version>`):
+the tag is created on that commit and the release published from the
+changelog; and a release commit that was tagged but whose release was never
+published: the release is published (the waiting draft becomes it). A
+version file that differs from its base tag for any other reason (an edit by
+hand) is red with an explanation.
 
 **Never silent.** Every run writes a job summary. "Nothing to cut" is a
-notice with the reason (nothing pending, held, not urgent); a missing base
-tag, a broken version file, a red CI or a refused manual cut fails the run
-with an explanation. Problems of one component do not block a cut of the
+notice with the reason (nothing pending, held, no urgent merge); a missing
+base tag, a broken version file, a red CI or a refused manual cut fails the
+run with an explanation. Problems of one component do not block a cut of the
 others, but the run is still red.
 
 ## 5. The workflow
 
-`.github/workflows/release.yml`; one run at a time (`concurrency: release`,
-never cancelled); environment `release`.
+`.github/workflows/release.yml`.
 
-| Event | Command |
-|---|---|
-| push to `main` | `release drafts` |
-| `ci` completed on a push to `main`, success | `release cut --trigger immediate --sha <commit>` |
-| schedule | `release cut --trigger schedule` |
-| `workflow_dispatch` | `command`: `plan`, `drafts`, `cut` (inputs `components`, `dry_run`) or `bootstrap` (input `bootstrap_commit`) |
+| Job | Runs for | Concurrency |
+|---|---|---|
+| `preflight` (no environment, `actions: read`) | every event | none |
+| `drafts` (environment `release`) | push to `main`; `workflow_dispatch` `plan` or `drafts` | group `release-drafts`, a newer run replaces an older one |
+| `cut` (environment `release`) | a successful `ci` run of a push to `main` (`cut --trigger immediate`); schedule (`cut --trigger schedule`); `workflow_dispatch` `cut` (inputs `components`, `dry_run`) or `bootstrap` (input `bootstrap_commit`) | group `release-cut`, a running cut is never cancelled |
+
+The **preflight** routes the event and stops it (green, with a notice) when
+the repository variable `RELEASE_TRAIN` is not `on` and the event is
+automatic; `workflow_dispatch` always passes, so the bootstrap works before
+the train is switched on. It then refuses (red) to start a job that uses the
+environment `release` unless the environment exists and allows deployments
+from the branch `main` only, so a run can never create the environment
+unprotected ([REV-REL](../14-roadmap/maturation/reviews/REV-REL.md) P2-6).
+
+**Why two groups and a derived immediate cut.** GitHub keeps one pending run
+per concurrency group and cancels an older pending one, even with
+`cancel-in-progress: false`. In one shared group a drafts run of a later
+merge could cancel a pending security cut (review P1-1). Drafts therefore have
+their own group, and a cut run never depends on its own event: whichever cut
+run survives re-derives every urgent merge pending since the last tags. A
+manual cut that waits while another cut is pending can still be replaced by
+a newer pending cut; its run then shows as cancelled, and running it again
+is enough. If GitHub cancels the pending CI run of an urgent merge itself
+(the same rule in `ci.yml`), no `workflow_run` fires for it; the next green
+CI run of `main` or the daily cut releases it.
 
 The same commands run locally (`bun run release <command>`); without
 `GITHUB_TOKEN` they only read git, so `bun run release plan` shows the next
-cut on a clone that has the tags (labels are then not read, with a notice).
+cut on a clone that has the tags (pull requests and labels are then not
+read, with a notice).
+
+Each run of the `drafts` and `cut` jobs records a deployment of the
+environment `release` in the repository's deployments view; that is GitHub's
+behavior for `environment:` and harmless.
 
 ## 6. Identity **[DECIDED]** (D-16)
 
@@ -173,11 +237,11 @@ tags and releases; it never commits code. The workflow mints the app's
 installation token with `actions/create-github-app-token` (pinned to a full
 SHA) from the variable `BOT_CLIENT_ID` and the secret `BOT_APP_KEY` of the
 environment `release`, with the permissions `contents: write`, `issues:
-read`, `pull-requests: read` and `actions: read`. Without them the run falls
-back to `github.token`, authors the release commit as
-`𝕏0L0™ <davdxpx@gmail.com>` and warns; with the proposed ruleset
-(`pull-requests.md` §7) that fallback cannot move `main`, so the run is red
-until the app is installed.
+read`, `pull-requests: read` and (for the cut) `actions: read`. Without them
+the run falls back to `github.token`, authors the release commit as
+`𝕏0L0™ <davdxpx@gmail.com>` and warns; once the proposed ruleset
+(`pull-requests.md` §7) is active, that fallback cannot move `main`, and the
+run is red with GitHub's refusal and the hint to install the app.
 
 ## 7. Bootstrap of the base tags
 
@@ -197,24 +261,34 @@ owner's ([`deployment.md`](./deployment.md), records under
 [`deployments/`](./deployments/)). To publish the image of a release, run
 `publish-image` by hand with the input `release` = `exponetdb@<version>`: it
 builds the tag's commit, checks that `apps/server/package.json` says the same
-version, and pushes `ghcr.io/davdxpx/exponetdb:<commit>` and `:<version>`
-(never `latest`). The node agent's release archive is built with
-`agent/node/packaging/build.sh` on the tag's commit (the version comes from
-`agent/node/VERSION`); attaching it to the GitHub release is a manual step
-for now **[PLANNED]**.
+version, refuses a version tag that is already published, and pushes
+`ghcr.io/davdxpx/exponetdb:<commit>` and `:<version>` (never `latest`). The
+node agent's release archive is built with `agent/node/packaging/build.sh` on
+the tag's commit (the version comes from `agent/node/VERSION`); attaching it
+to the GitHub release is a manual step for now **[PLANNED]**.
 
-## 9. Owner steps
+## 9. Owner steps (in this order)
 
-1. Install the GitHub App exponet-bot on `davdxpx/ExponetDB` with the
+1. **Merge settings** (Settings → General → Pull Requests): allow merge
+   commits only (squash and rebase off), default merge commit message "Pull
+   request title". The train resolves pull requests through the API and does
+   not depend on it, but the history stays readable and the G4 freeze commit
+   reachable.
+2. Install the GitHub App exponet-bot on `davdxpx/ExponetDB` with the
    repository permissions Contents (read and write), Issues (read), Pull
    requests (read), Actions (read), Metadata (read).
-2. Create the environment `release` (Settings → Environments) without
-   required reviewers, deployment branches limited to `main`; add the variable
-   `BOT_CLIENT_ID` (the app's client ID) and the secret `BOT_APP_KEY` (a
-   private key of the app).
-3. Run `release` → `bootstrap` (§7), first as a dry run, on the merge commit
-   of the REL pull request.
-4. Optionally set `RELEASE_HOLD` or `RELEASE_REQUIRE_CI` (§4).
-5. Enable the ruleset of `pull-requests.md` §7 with exponet-bot as the bypass
-   actor.
-6. Run `label-sync` once by hand (`pull-requests.md` §4).
+3. **Before the merge**, create the environment `release` (Settings →
+   Environments): no required reviewers, deployment branches "Selected
+   branches" with the single rule `main`; add the variable `BOT_CLIENT_ID`
+   (the app's client ID) and the secret `BOT_APP_KEY` (a private key of the
+   app). The preflight refuses to run without it.
+4. Make sure `main` is green (after `davdxpx/ExponetDB#79`): the CI gate
+   blocks every cut while it is red (§4).
+5. Merge the REL pull request; at once run `release` → `bootstrap` on the
+   merge commit (`components` `all`), first with `dry_run`, then for real.
+6. Set the repository variable `RELEASE_TRAIN=on`. From then on pushes, CI
+   runs and the schedule run the train. Optionally set `RELEASE_HOLD` or
+   `RELEASE_REQUIRE_CI` (§4).
+7. Run `label-sync` once by hand (`pull-requests.md` §4).
+8. After a first cut by the app has worked, apply the ruleset of
+   `pull-requests.md` §7 with exponet-bot as the bypass actor.

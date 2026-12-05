@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **IMPLEMENTED, TESTED LOCALLY, NOT EXECUTED on GitHub** (2026-12-05, workstream REL of the [maturation initiative](../14-roadmap/maturation/README.md)); decision [D-13](../14-roadmap/maturation/decisions.md). The ruleset of §7 is a proposal, not applied |
+| Status | **IMPLEMENTED, TESTED LOCALLY, INDEPENDENTLY REVIEWED ([REV-REL](../14-roadmap/maturation/reviews/REV-REL.md), findings resolved), NOT EXECUTED on GitHub** (2026-12-05, workstream REL of the [maturation initiative](../14-roadmap/maturation/README.md)); decision [D-13](../14-roadmap/maturation/decisions.md). The ruleset of §7 is a proposal, not applied |
 | Applies to | every pull request into `main` |
 | Read before | [`../../CLAUDE.md`](../../CLAUDE.md) "Working rules", [`versioning.md`](./versioning.md) |
 | Code | `tooling/pr/*.ts`, `tooling/ci/changes.ts` (tests `tooling/test/pr-quality.test.ts`, `workflows.test.ts`), `.github/workflows/pr-quality.yml`, `label-sync.yml`, `ci.yml`, `.github/pull_request_template.md`, `.github/labels.yml`, `.github/ISSUE_TEMPLATE/` |
@@ -16,10 +16,12 @@
    needs the template's sections (§3).
 3. A merge needs: `ci-ok` green (§5), `PR checks` green (§3), an
    independent review without open P0/P1 findings, resolved review threads.
-4. Merge with a **merge commit**, never squash or rebase: the merge subject
-   `<title> (#<n>)` is the changelog entry and the release train counts
-   first-parent merges; the frozen-history guard needs the original commits
-   (the G4 freeze commit must stay reachable).
+4. Merge with a **merge commit**, never squash or rebase: the release train
+   counts first-parent merges and reads each one's pull request (title and
+   labels) through the API; the frozen-history guard needs the original
+   commits (the G4 freeze commit must stay reachable). The repository setting
+   "default merge commit message: pull request title" keeps the history
+   readable (`versioning.md` §9, step 1).
 5. Merging never deploys ([`versioning.md` §8](./versioning.md#8-images-and-deployment)).
 
 ## 2. Titles **[DECIDED]**
@@ -53,15 +55,16 @@ warning; the verdict still counts.
 | Check | Draft | Ready | Error when |
 |---|---|---|---|
 | title | yes | yes | §2 not met |
-| provenance | yes | yes | the title or description names an AI assistant ("Claude"; the file name `CLAUDE.md` is fine), links an assistant session, carries a session id, a `Co-Authored-By` line, an assistant e-mail or a "generated with" badge; a commit carries a `Co-Authored-By` of an assistant or bot, a session trailer or link, or is authored by an assistant or a bot (a commit by anyone but `𝕏0L0™ <davdxpx@gmail.com>` is a warning). Only release commits are exponet-bot's, and they never pass through a pull request |
+| provenance | yes | yes | attribution, the same set for the title, the description and every commit message (CLAUDE.md "Git"): a `Co-Authored-By` trailer of an assistant or a bot, a `Claude-Session:` trailer, a link to an assistant session (`claude.ai/code`), a session id, an assistant's e-mail address, a "generated with" badge, or an assistant named as author ("written by Claude"); and a commit authored by an assistant or a bot (a commit by anyone but `𝕏0L0™ <davdxpx@gmail.com>` is a warning). Product facts are fine: MCP clients such as "Claude Desktop", the vendor's name, its OAuth client metadata URLs, the file `CLAUDE.md`. Only release commits are exponet-bot's, and they never pass through a pull request |
 | frozen history | yes | yes | `golden:history` against the pull request's base commit fails: a frozen Control Store bundle, a locked golden vector, a pinned MCP tool version or the frozen list itself changed (label `frozen-touch`) |
 | sections | no | yes | `Outcome`, `Changes`, `Gates` or `Rollback` is missing or empty; `Database / Control Store bundles` is empty although a bundle is added; `Contracts` is empty although `packages/contracts` changes. The other sections missing is a warning; "None." is a valid content |
-| constitution | yes | yes | a `Constitution-Exception:` line is not `C-<n>: <reason>; expires: <…>; ADR: <link>` |
+| constitution | yes | yes | a `Constitution-Exception:` line (in any letter case) is not `C-<n>: <reason>; expires: <…>; ADR: <link>` |
+| labels | yes | yes | never (a warning when `security` or `breaking` is set without the matching title, saying what the label still does) |
 | stacked | yes | yes | never (a warning) |
 
 ## 4. Labels
 
-`.github/labels.yml` is the single source (67 labels). The workflow
+`.github/labels.yml` is the single source (74 labels). The workflow
 `label-sync` creates and updates them when the file changes on `main`, every
 Monday at 05:23 UTC (a label edited or deleted by hand comes back) and by
 hand (inputs `dry_run`, `prune`; unlisted labels are deleted only with
@@ -74,7 +77,7 @@ hand (inputs `dry_run`, `prune`; unlisted labels are deleted only with
 | `size: …` | XS ≤ 10, S ≤ 100, M ≤ 400, L ≤ 1000, XL changed lines, without `bun.lock`, generated files, snapshots, golden data and images | PR checks |
 | `risk: …` | low (docs, tests, tooling), medium (shipped code), high (auth, policy, secrets, audit, contracts, Control Store bundles, migration engine, node helper and capabilities, gateway, Dockerfile, workflows, or a breaking or security change) | PR checks |
 | flags | `control-store: bundle`, `contracts: change`, `frozen-touch` (always red), `stacked` | PR checks (added and removed) |
-| release | `breaking`, `security` (also added from the title, never removed), `version: major`, `version: minor`, `release: now`, `release: hold`, `changelog: skip` | people; read by the release train at the cut, so they may be set after the merge |
+| release | `breaking`, `security` (also added from the title, never removed), `breaking: <component>` (narrows a breaking change), `major: <component>` (the deliberate next major of one component; ends a pre-release), `version: minor`, `release: now`, `release: hold`, `changelog: skip` | people; read by the release train at the cut, so they may be set after the merge ([`versioning.md` §3](./versioning.md#3-version-rules-decided)) |
 | process | `blocked`, `needs-decision`, `needs-triage` | people, issue forms |
 | issue kinds | `kind: bug`, `kind: feature`, `kind: open-decision`, `kind: follow-up`, `kind: tech-debt`, `kind: ops` | issue forms |
 
@@ -101,8 +104,8 @@ runners (unchanged), plus:
   documentation (gate records, metrics, limits, third-party register). A
   push to `main` always runs everything, and an unreadable diff counts as
   code.
-- **`workflows`**: a pinned actionlint over every workflow and the parse of
-  `labels.yml`.
+- **`workflows`**: a pinned actionlint over every workflow (with the
+  runner's shellcheck for every `run:` script) and the parse of `labels.yml`.
 - **Cache**: only Bun's download cache, keyed on `bun.lock`.
   `bun install --frozen-lockfile` checks every package against the lockfile's
   integrity hashes, and GitHub never shows a pull request's cache to `main`.
@@ -136,7 +139,14 @@ chooser and the security form point to private reporting
 - bypass: only exponet-bot, so the release commit can move `main`
   (`EXPONET_BOT_APP_ID` is a placeholder for the app's numeric ID).
 
-To apply it the owner replaces the placeholder and runs
+The required checks are self-attesting like every `pull_request` check: a
+pull request that edits `ci.yml`, `tooling/ci/changes.ts`, `tooling/pr/` or
+adds a workflow with a job of the same name is checked by its own code. The
+mitigation is review: such changes carry `risk: high` (workflows) or
+`area: ci`/`area: tooling`, and the independent review of D-13 reads them.
+
+To apply it, after a first cut by exponet-bot has worked, the owner replaces
+the placeholder and runs
 `gh api -X POST repos/davdxpx/ExponetDB/rulesets --input main.json` (or
 creates it in Settings → Rules). Then the `github.token` fallback of the
 release train cannot move `main` any more ([`versioning.md` §6](./versioning.md#6-identity-decided-d-16)).
