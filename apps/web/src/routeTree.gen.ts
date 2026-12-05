@@ -43,7 +43,6 @@ import { Route as AppChangesIndexRouteImport } from './routes/_app/changes/index
 import { Route as AppChangesPromotionRouteImport } from './routes/_app/changes/promotion'
 import { Route as AppInfrastructureIndexRouteImport } from './routes/_app/infrastructure/index'
 import { Route as AppInfrastructureCertificatesRouteImport } from './routes/_app/infrastructure/certificates'
-import { Route as AppSettingsBreakGlassRouteImport } from './routes/_app/settings/break-glass'
 import { Route as AppSettingsEnvironmentsRouteImport } from './routes/_app/settings/environments'
 import { Route as AppSettingsInstallationRouteImport } from './routes/_app/settings/installation'
 import { Route as AppSettingsNotificationsRouteImport } from './routes/_app/settings/notifications'
@@ -65,6 +64,8 @@ import { Route as AppInfrastructureNodesNodeIdRouteImport } from './routes/_app/
 import { Route as AppInfrastructureServersIndexRouteImport } from './routes/_app/infrastructure/servers/index'
 import { Route as AppInfrastructureServersServerIdRouteImport } from './routes/_app/infrastructure/servers/$serverId'
 import { Route as AppPProductProjectRouteImport } from './routes/_app/p/$product/$project'
+import { Route as AppSettingsBreakGlassIndexRouteImport } from './routes/_app/settings/break-glass/index'
+import { Route as AppSettingsBreakGlassGrantIdRouteImport } from './routes/_app/settings/break-glass/$grantId'
 import { Route as AppTProductProjectEnvironmentRouteImport } from './routes/_app/t/$product/$project/$environment'
 import { Route as AppTProductProjectEnvironmentIndexRouteImport } from './routes/_app/t/$product/$project/$environment/index'
 import { Route as AppTProductProjectEnvironmentActivityRouteImport } from './routes/_app/t/$product/$project/$environment/activity'
@@ -252,11 +253,6 @@ const AppInfrastructureCertificatesRoute =
     path: '/infrastructure/certificates',
     getParentRoute: () => AppRoute,
   } as any)
-const AppSettingsBreakGlassRoute = AppSettingsBreakGlassRouteImport.update({
-  id: '/settings/break-glass',
-  path: '/settings/break-glass',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppSettingsEnvironmentsRoute = AppSettingsEnvironmentsRouteImport.update({
   id: '/settings/environments',
   path: '/settings/environments',
@@ -371,6 +367,18 @@ const AppPProductProjectRoute = AppPProductProjectRouteImport.update({
   path: '/p/$product/$project',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSettingsBreakGlassIndexRoute =
+  AppSettingsBreakGlassIndexRouteImport.update({
+    id: '/settings/break-glass/',
+    path: '/settings/break-glass/',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppSettingsBreakGlassGrantIdRoute =
+  AppSettingsBreakGlassGrantIdRouteImport.update({
+    id: '/settings/break-glass/$grantId',
+    path: '/settings/break-glass/$grantId',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppTProductProjectEnvironmentRoute =
   AppTProductProjectEnvironmentRouteImport.update({
     id: '/t/$product/$project/$environment',
@@ -498,7 +506,6 @@ export interface FileRoutesByFullPath {
   '/admin/service-accounts': typeof AppAdminServiceAccountsRoute
   '/changes/promotion': typeof AppChangesPromotionRoute
   '/infrastructure/certificates': typeof AppInfrastructureCertificatesRoute
-  '/settings/break-glass': typeof AppSettingsBreakGlassRoute
   '/settings/environments': typeof AppSettingsEnvironmentsRoute
   '/settings/installation': typeof AppSettingsInstallationRoute
   '/settings/notifications': typeof AppSettingsNotificationsRoute
@@ -518,11 +525,13 @@ export interface FileRoutesByFullPath {
   '/infrastructure/nodes/$nodeId': typeof AppInfrastructureNodesNodeIdRoute
   '/infrastructure/servers/$serverId': typeof AppInfrastructureServersServerIdRoute
   '/p/$product/$project': typeof AppPProductProjectRoute
+  '/settings/break-glass/$grantId': typeof AppSettingsBreakGlassGrantIdRoute
   '/changes/operations/': typeof AppChangesOperationsIndexRoute
   '/changes/plans/': typeof AppChangesPlansIndexRoute
   '/infrastructure/clusters/': typeof AppInfrastructureClustersIndexRoute
   '/infrastructure/nodes/': typeof AppInfrastructureNodesIndexRoute
   '/infrastructure/servers/': typeof AppInfrastructureServersIndexRoute
+  '/settings/break-glass/': typeof AppSettingsBreakGlassIndexRoute
   '/t/$product/$project/$environment': typeof AppTProductProjectEnvironmentRouteWithChildren
   '/t/$product/$project/$environment/activity': typeof AppTProductProjectEnvironmentActivityRoute
   '/t/$product/$project/$environment/advisors': typeof AppTProductProjectEnvironmentAdvisorsRoute
@@ -569,7 +578,6 @@ export interface FileRoutesByTo {
   '/admin/service-accounts': typeof AppAdminServiceAccountsRoute
   '/changes/promotion': typeof AppChangesPromotionRoute
   '/infrastructure/certificates': typeof AppInfrastructureCertificatesRoute
-  '/settings/break-glass': typeof AppSettingsBreakGlassRoute
   '/settings/environments': typeof AppSettingsEnvironmentsRoute
   '/settings/installation': typeof AppSettingsInstallationRoute
   '/settings/notifications': typeof AppSettingsNotificationsRoute
@@ -589,11 +597,13 @@ export interface FileRoutesByTo {
   '/infrastructure/nodes/$nodeId': typeof AppInfrastructureNodesNodeIdRoute
   '/infrastructure/servers/$serverId': typeof AppInfrastructureServersServerIdRoute
   '/p/$product/$project': typeof AppPProductProjectRoute
+  '/settings/break-glass/$grantId': typeof AppSettingsBreakGlassGrantIdRoute
   '/changes/operations': typeof AppChangesOperationsIndexRoute
   '/changes/plans': typeof AppChangesPlansIndexRoute
   '/infrastructure/clusters': typeof AppInfrastructureClustersIndexRoute
   '/infrastructure/nodes': typeof AppInfrastructureNodesIndexRoute
   '/infrastructure/servers': typeof AppInfrastructureServersIndexRoute
+  '/settings/break-glass': typeof AppSettingsBreakGlassIndexRoute
   '/t/$product/$project/$environment/activity': typeof AppTProductProjectEnvironmentActivityRoute
   '/t/$product/$project/$environment/advisors': typeof AppTProductProjectEnvironmentAdvisorsRoute
   '/t/$product/$project/$environment/backups': typeof AppTProductProjectEnvironmentBackupsRoute
@@ -643,7 +653,6 @@ export interface FileRoutesById {
   '/_app/admin/service-accounts': typeof AppAdminServiceAccountsRoute
   '/_app/changes/promotion': typeof AppChangesPromotionRoute
   '/_app/infrastructure/certificates': typeof AppInfrastructureCertificatesRoute
-  '/_app/settings/break-glass': typeof AppSettingsBreakGlassRoute
   '/_app/settings/environments': typeof AppSettingsEnvironmentsRoute
   '/_app/settings/installation': typeof AppSettingsInstallationRoute
   '/_app/settings/notifications': typeof AppSettingsNotificationsRoute
@@ -663,11 +672,13 @@ export interface FileRoutesById {
   '/_app/infrastructure/nodes/$nodeId': typeof AppInfrastructureNodesNodeIdRoute
   '/_app/infrastructure/servers/$serverId': typeof AppInfrastructureServersServerIdRoute
   '/_app/p/$product/$project': typeof AppPProductProjectRoute
+  '/_app/settings/break-glass/$grantId': typeof AppSettingsBreakGlassGrantIdRoute
   '/_app/changes/operations/': typeof AppChangesOperationsIndexRoute
   '/_app/changes/plans/': typeof AppChangesPlansIndexRoute
   '/_app/infrastructure/clusters/': typeof AppInfrastructureClustersIndexRoute
   '/_app/infrastructure/nodes/': typeof AppInfrastructureNodesIndexRoute
   '/_app/infrastructure/servers/': typeof AppInfrastructureServersIndexRoute
+  '/_app/settings/break-glass/': typeof AppSettingsBreakGlassIndexRoute
   '/_app/t/$product/$project/$environment': typeof AppTProductProjectEnvironmentRouteWithChildren
   '/_app/t/$product/$project/$environment/activity': typeof AppTProductProjectEnvironmentActivityRoute
   '/_app/t/$product/$project/$environment/advisors': typeof AppTProductProjectEnvironmentAdvisorsRoute
@@ -717,7 +728,6 @@ export interface FileRouteTypes {
     | '/admin/service-accounts'
     | '/changes/promotion'
     | '/infrastructure/certificates'
-    | '/settings/break-glass'
     | '/settings/environments'
     | '/settings/installation'
     | '/settings/notifications'
@@ -737,11 +747,13 @@ export interface FileRouteTypes {
     | '/infrastructure/nodes/$nodeId'
     | '/infrastructure/servers/$serverId'
     | '/p/$product/$project'
+    | '/settings/break-glass/$grantId'
     | '/changes/operations/'
     | '/changes/plans/'
     | '/infrastructure/clusters/'
     | '/infrastructure/nodes/'
     | '/infrastructure/servers/'
+    | '/settings/break-glass/'
     | '/t/$product/$project/$environment'
     | '/t/$product/$project/$environment/activity'
     | '/t/$product/$project/$environment/advisors'
@@ -788,7 +800,6 @@ export interface FileRouteTypes {
     | '/admin/service-accounts'
     | '/changes/promotion'
     | '/infrastructure/certificates'
-    | '/settings/break-glass'
     | '/settings/environments'
     | '/settings/installation'
     | '/settings/notifications'
@@ -808,11 +819,13 @@ export interface FileRouteTypes {
     | '/infrastructure/nodes/$nodeId'
     | '/infrastructure/servers/$serverId'
     | '/p/$product/$project'
+    | '/settings/break-glass/$grantId'
     | '/changes/operations'
     | '/changes/plans'
     | '/infrastructure/clusters'
     | '/infrastructure/nodes'
     | '/infrastructure/servers'
+    | '/settings/break-glass'
     | '/t/$product/$project/$environment/activity'
     | '/t/$product/$project/$environment/advisors'
     | '/t/$product/$project/$environment/backups'
@@ -861,7 +874,6 @@ export interface FileRouteTypes {
     | '/_app/admin/service-accounts'
     | '/_app/changes/promotion'
     | '/_app/infrastructure/certificates'
-    | '/_app/settings/break-glass'
     | '/_app/settings/environments'
     | '/_app/settings/installation'
     | '/_app/settings/notifications'
@@ -881,11 +893,13 @@ export interface FileRouteTypes {
     | '/_app/infrastructure/nodes/$nodeId'
     | '/_app/infrastructure/servers/$serverId'
     | '/_app/p/$product/$project'
+    | '/_app/settings/break-glass/$grantId'
     | '/_app/changes/operations/'
     | '/_app/changes/plans/'
     | '/_app/infrastructure/clusters/'
     | '/_app/infrastructure/nodes/'
     | '/_app/infrastructure/servers/'
+    | '/_app/settings/break-glass/'
     | '/_app/t/$product/$project/$environment'
     | '/_app/t/$product/$project/$environment/activity'
     | '/_app/t/$product/$project/$environment/advisors'
@@ -1154,13 +1168,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppInfrastructureCertificatesRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/settings/break-glass': {
-      id: '/_app/settings/break-glass'
-      path: '/settings/break-glass'
-      fullPath: '/settings/break-glass'
-      preLoaderRoute: typeof AppSettingsBreakGlassRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/_app/settings/environments': {
       id: '/_app/settings/environments'
       path: '/settings/environments'
@@ -1306,6 +1313,20 @@ declare module '@tanstack/react-router' {
       path: '/p/$product/$project'
       fullPath: '/p/$product/$project'
       preLoaderRoute: typeof AppPProductProjectRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/settings/break-glass/': {
+      id: '/_app/settings/break-glass/'
+      path: '/settings/break-glass'
+      fullPath: '/settings/break-glass/'
+      preLoaderRoute: typeof AppSettingsBreakGlassIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/settings/break-glass/$grantId': {
+      id: '/_app/settings/break-glass/$grantId'
+      path: '/settings/break-glass/$grantId'
+      fullPath: '/settings/break-glass/$grantId'
+      preLoaderRoute: typeof AppSettingsBreakGlassGrantIdRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/t/$product/$project/$environment': {
@@ -1519,7 +1540,6 @@ interface AppRouteChildren {
   AppAdminServiceAccountsRoute: typeof AppAdminServiceAccountsRoute
   AppChangesPromotionRoute: typeof AppChangesPromotionRoute
   AppInfrastructureCertificatesRoute: typeof AppInfrastructureCertificatesRoute
-  AppSettingsBreakGlassRoute: typeof AppSettingsBreakGlassRoute
   AppSettingsEnvironmentsRoute: typeof AppSettingsEnvironmentsRoute
   AppSettingsInstallationRoute: typeof AppSettingsInstallationRoute
   AppSettingsNotificationsRoute: typeof AppSettingsNotificationsRoute
@@ -1536,11 +1556,13 @@ interface AppRouteChildren {
   AppInfrastructureNodesNodeIdRoute: typeof AppInfrastructureNodesNodeIdRoute
   AppInfrastructureServersServerIdRoute: typeof AppInfrastructureServersServerIdRoute
   AppPProductProjectRoute: typeof AppPProductProjectRoute
+  AppSettingsBreakGlassGrantIdRoute: typeof AppSettingsBreakGlassGrantIdRoute
   AppChangesOperationsIndexRoute: typeof AppChangesOperationsIndexRoute
   AppChangesPlansIndexRoute: typeof AppChangesPlansIndexRoute
   AppInfrastructureClustersIndexRoute: typeof AppInfrastructureClustersIndexRoute
   AppInfrastructureNodesIndexRoute: typeof AppInfrastructureNodesIndexRoute
   AppInfrastructureServersIndexRoute: typeof AppInfrastructureServersIndexRoute
+  AppSettingsBreakGlassIndexRoute: typeof AppSettingsBreakGlassIndexRoute
   AppTProductProjectEnvironmentRoute: typeof AppTProductProjectEnvironmentRouteWithChildren
 }
 
@@ -1563,7 +1585,6 @@ const AppRouteChildren: AppRouteChildren = {
   AppAdminServiceAccountsRoute: AppAdminServiceAccountsRoute,
   AppChangesPromotionRoute: AppChangesPromotionRoute,
   AppInfrastructureCertificatesRoute: AppInfrastructureCertificatesRoute,
-  AppSettingsBreakGlassRoute: AppSettingsBreakGlassRoute,
   AppSettingsEnvironmentsRoute: AppSettingsEnvironmentsRoute,
   AppSettingsInstallationRoute: AppSettingsInstallationRoute,
   AppSettingsNotificationsRoute: AppSettingsNotificationsRoute,
@@ -1581,11 +1602,13 @@ const AppRouteChildren: AppRouteChildren = {
   AppInfrastructureNodesNodeIdRoute: AppInfrastructureNodesNodeIdRoute,
   AppInfrastructureServersServerIdRoute: AppInfrastructureServersServerIdRoute,
   AppPProductProjectRoute: AppPProductProjectRoute,
+  AppSettingsBreakGlassGrantIdRoute: AppSettingsBreakGlassGrantIdRoute,
   AppChangesOperationsIndexRoute: AppChangesOperationsIndexRoute,
   AppChangesPlansIndexRoute: AppChangesPlansIndexRoute,
   AppInfrastructureClustersIndexRoute: AppInfrastructureClustersIndexRoute,
   AppInfrastructureNodesIndexRoute: AppInfrastructureNodesIndexRoute,
   AppInfrastructureServersIndexRoute: AppInfrastructureServersIndexRoute,
+  AppSettingsBreakGlassIndexRoute: AppSettingsBreakGlassIndexRoute,
   AppTProductProjectEnvironmentRoute:
     AppTProductProjectEnvironmentRouteWithChildren,
 }

@@ -36,6 +36,7 @@ import { useRouterState } from '@tanstack/react-router'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { ProfileAvatar } from '../features/account/avatar.tsx'
 import { displayNameOf, type ProfileMe } from '../features/account/profile-model.ts'
+import { BreakGlassBanner } from '../features/break-glass/banner.tsx'
 import { installationQuery } from '../features/settings/keys.ts'
 import { targetOfPathname } from '../features/target/params.ts'
 import { forgetRecentTargets, pruneRecentTargets } from '../features/target/recent-storage.ts'
@@ -166,6 +167,9 @@ function ShellFrame({ children }: { readonly children: ReactNode }): ReactNode {
         {t('shell.skip')}
       </a>
       <AppHeader level={level} pathname={pathname} accountMenu={<AccountMenu />} />
+      {/* Break-glass is never silent (decision D-1): active grants and unacknowledged
+          notifications stay above every page until they end or are acknowledged. */}
+      <BreakGlassBanner pathname={pathname} />
       <div className="flex min-h-0 w-full flex-1">
         {showRail ? (
           <Sidebar
