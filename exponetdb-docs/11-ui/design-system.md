@@ -208,7 +208,17 @@ component with a demo page and states.
 - **Copy**: professional, short, specific; buttons name the action ("Create
   plan", "Approve plan", "Apply to production"), never "Submit" or "OK".
   Error copy names what failed and what to do next, with the stable error code
-  available for support.
+  available for support. [DECIDED] A refused request is shown by one
+  component, `FailureReport` (`@exponetdb/ui-patterns`): the catalog message,
+  the refusal's schema-checked `details` as labeled facts (what blocks, which
+  binding changed, the required scope; at most 20 items per list, then "and
+  N more"), the catalog's remediation as "Next step" and the code. Every
+  value is server text drawn by `UntrustedName`/`UntrustedText`; a plan or an
+  operation id becomes a link only when it matches the contract's id grammar.
+  The Web App labels the fields (`features/plans/failure.ts`, keys
+  `refusal.field.*`); a field without a label is shown with its name spelled
+  out, never dropped. Every dialog of the confirmation ladder and every
+  `FormDialog` uses it.
 - **No Supabase vocabulary** where ExponetDB has its own terms: "target", not
   "project"; "plan" and "operation", not "run"; "environment" and "tier", not
   "branch".

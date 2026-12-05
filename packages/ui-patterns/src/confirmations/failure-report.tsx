@@ -145,6 +145,8 @@ function FactList({
       )}
     >
       {shown.map((fact, index) => (
+        // Two fields may share a catalog label; the server's order is the identity.
+        // biome-ignore lint/suspicious/noArrayIndexKey: the facts are drawn once per failure
         <div key={`${fact.label}-${index}`} className="contents">
           <dt className="text-foreground-light">{fact.label}</dt>
           <dd className="m-0 min-w-0 text-foreground">
