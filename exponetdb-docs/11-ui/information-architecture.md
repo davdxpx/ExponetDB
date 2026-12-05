@@ -696,6 +696,14 @@ the server added on `feat/maturation-migration-authoring`
   target), `retry` links to the pending list to plan the same revision again,
   `resume` links to the history whose warning plans the resume. An older
   server without `nextSteps` keeps the earlier sentences.
+- **Lock on a new table.** A statement's lock with `onNewTable: true` says
+  "on a table this migration creates; waits for nobody" after its mode and
+  severity.
+- **Lineage difference.** When `content.facts.lineageDifference` lists ids,
+  the plan page names those applied on the evidence target but not here (with
+  a link to the project's promotion view) and those applied here only (each
+  ExponetDB id linked to this target's history search); `legacy:` and
+  `baseline:` ids stay untrusted text.
 
 ## 6. States every page must render
 

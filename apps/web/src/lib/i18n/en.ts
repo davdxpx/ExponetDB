@@ -25,6 +25,7 @@ import { migrationRecoveryMessages } from './messages/migration-recovery.ts'
 import { migrationReviseMessages } from './messages/migration-revise.ts'
 import { nodeEnrollmentMessages } from './messages/node-enrollment.ts'
 import { oauthMessages } from './messages/oauth.ts'
+import { planLineageMessages } from './messages/plan-lineage.ts'
 import { planLintMessages } from './messages/plan-lint.ts'
 import { plansMessages } from './messages/plans.ts'
 import { projectsMessages } from './messages/projects.ts'
@@ -157,6 +158,7 @@ export const CATALOG_PARTS = {
   sessionEnded: sessionEndedMessages,
   bundleDiscard: bundleDiscardMessages,
   migrationFailure: migrationFailureMessages,
+  planLineage: planLineageMessages,
 } as const
 
 export const en = {
@@ -195,6 +197,7 @@ export const en = {
   ...sessionEndedMessages,
   ...bundleDiscardMessages,
   ...migrationFailureMessages,
+  ...planLineageMessages,
 } as const
 
 export type MessageKey = keyof typeof en
