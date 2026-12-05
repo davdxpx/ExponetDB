@@ -30,12 +30,20 @@ export const backupPrerequisitesMessages = {
   'backupPrereq.capability.missing':
     'The node does not offer {list}. The agent on the host needs a version or configuration that provides them.',
   'backupPrereq.capability.waiting': 'Known once a node serves this server.',
-  'backupPrereq.repository.title': 'A backup repository adopted for this cluster',
-  'backupPrereq.repository.met': '{count} repository in use.',
-  'backupPrereq.repository.metMany': '{count} repositories in use.',
+  'backupPrereq.repository.title': 'A repository that allows backup runs',
+  'backupPrereq.repository.met': '{count} repository allows ExponetDB to start runs.',
+  'backupPrereq.repository.metMany': '{count} repositories allow ExponetDB to start runs.',
+  'backupPrereq.repository.observedOnly':
+    'A repository is adopted for observing only. Use "Allow runs" on it under "Backup repositories" below.',
   'backupPrereq.repository.missing':
-    'No repository is in use. Adopt one under "Backup repositories" below.',
+    'No repository is in use. Adopt one under "Backup repositories" below, then allow runs on it.',
   'backupPrereq.repository.unknown': 'The repositories could not be read: {reason}',
+  'backupPrereq.restore.title': 'A repository to restore from',
+  'backupPrereq.restore.met': '{count} repository is observed; drills and restores come from it.',
+  'backupPrereq.restore.metMany':
+    '{count} repositories are observed; drills and restores come from them.',
+  'backupPrereq.restore.missing':
+    'No repository is observed. Adopt one under "Backup repositories" below.',
   'backupPrereq.activation.title': 'Backup execution switched on for this tier',
   'backupPrereq.activation.unknown':
     'The Web App cannot read this server setting (EXPONETDB_BACKUP_EXECUTION). Until the operator switches it on, a plan is refused with FEATURE_NOT_ACTIVATED.',
