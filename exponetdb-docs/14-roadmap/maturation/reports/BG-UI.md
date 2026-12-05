@@ -134,11 +134,8 @@ the end, which the checklist shows truthfully), the webhook channel plans
   target's grants only to `policy.manage`. A viewer or developer of the
   target sees the grant only through its effects. Needs the summary on the
   target read; the banner component is ready to use it.
-- **Idempotency-Key from the Web App**: the Web App's API client sends no
-  `Idempotency-Key`; the activation's repeat after the re-authentication is
-  the same request, refused before anything is written, so no grant is
-  doubled, but a lost answer is not replayed. A header option in
-  `lib/api/client.ts` is the follow-up.
+- **Idempotency-Key on revoke**: activation sends one (REV-BGUI F-8); the
+  revoke routes do not honor the header (for BG).
 - **Email channel**: the channel list shows `email` rows if they exist;
   creating one is not offered (OD-21, BG.md §3).
 - **Co-sign / veto window** (D-3, OD-75) and the **out-of-band
@@ -149,6 +146,33 @@ the end, which the checklist shows truthfully), the webhook channel plans
 - `connections.replication-protect` is listed by the availability read as
   overridable (D-15, proposed OD-78); the dialog offers what the server
   lists, and connection plans take no grant.
+
+## 6. Review REV-BGUI: resolution
+
+Review: `reviews/REV-BGUI.md` on `feat/maturation-review-bgui` (`a044847`),
+verdict "merge after fixes", no P0 or P1. Fixed in `e895581`; the walk
+selector for the per-target typed fields followed in the next commit.
+After the fixes: root `bun run typecheck` 29 of 29, Web App 2561 tests,
+CLI 249 tests, `check`, `boundaries`, `ui-safety`, `third-party`,
+`secrets` pass, entry bundle 299.7 of 308.0 kB. Lab rebuilt with
+`up.sh --rebuild` from `e895581`, walk exit 0 (operation
+`op_01M947D9APR5JCXNYTKJ4YH0CF`: succeeded, applied, verification passed);
+the screenshots in `BG-UI/` are from this run (05 now names the target by
+path). `bun run test:e2e` still stops at the backend's contracts build
+(`URL`, §5); nothing in this change touches what the nine runnable files
+check.
+
+| Finding | Resolution | Test |
+|---|---|---|
+| F-1 (P2) root typecheck red: DOM globals in `break-glass-e2e.ts` | The browser callback types its `document` through `globalThis`; URL waits use `waitForURL` and `page.url()`. Root `bun run typecheck`: 29 of 29 tasks pass | root typecheck |
+| F-2 (P2) typed confirmation covered only the first production target | One typed field per production target, each must match its own path; nothing is sent until all match. **Server:** the activation request has no confirmation field, so the typed path is a Web App safeguard only. The server-bound proofs are the re-authentication (Web) and the step-up bound to every target (CLI, REV-BG F-3) | activation: two production targets, the first typed alone is refused |
+| F-3 (P2) a deep link with someone else's plan dead-ended on PLAN_NOT_FOUND | On PLAN_NOT_FOUND the dialog asks about the link's target and says the plan is not the person's. It preselects nothing, sends no `basedOnPlanId` and offers no re-plan | activation: fallback test |
+| F-4 (P3) result named targets by id | The result names targets by path (from the form) | activation: second-target test |
+| F-5 (P3) CLI hard-coded degraded caps | Numbers removed; text points to `break-glass availability`, which prints the server's caps | cli: degraded refusal has no number |
+| F-6 (P3) caps of the strictest offered tier | The duration hint says when the limit is the strictest offered rule's. **For BG:** the availability read answers caps for one tier only; caps per risk tier would let the dialog follow the chosen rules | — |
+| F-7 (P3) banner not announced, could lag, lost focus | Notification and own-grant sentences are polite live regions. A strip leaves at its grant's `expiresAt` (a timer at the end, not the 30 s poll). Focus moves to the page (`#content`) after a revoke or acknowledge | banner: live region, expired strip dropped |
+| F-8 (P3) no Idempotency-Key from the Web App | `ApiClient.operation` takes `idempotencyKey`. Activation sends one UUID per submission, kept across the proof repeat. **For BG:** the revoke routes do not honor the header (no `IDEMPOTENCY_KEY_REUSED` in their contract); a repeated revoke answers CONFLICT | activation: same key on the repeat |
+| F-9 (P3) channel names as plain text; wrong scope hint on `revoke --admin/--all` | Channel names render as `UntrustedName`. A scope refusal of `--admin`/`--all` that names no scope is told `policy.manage` | inbox: bidi name shown by code point; cli: `needsManage` |
 
 Nothing was run against a real host; no ExponetDB, Coolify, Supabase or
 REOSA MCP or connector tool was used.

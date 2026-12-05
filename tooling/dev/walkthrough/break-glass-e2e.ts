@@ -156,7 +156,7 @@ await ownerPage.fill(
 await ownerPage.fill('[role="dialog"] input[maxlength="64"]', 'INC-2026-1205')
 await ownerPage.fill('[role="dialog"] input[type="number"]', '2')
 await ownerPage.click('[role="dialog"] button[role="checkbox"][id$="-ack"]')
-await ownerPage.fill(`[role="dialog"] input[aria-describedby$="-typed-description"]`, PROD)
+await ownerPage.fill(`[role="dialog"] input[data-typed-target]`, PROD)
 await shot(ownerPage, 'activation-dialog-degraded')
 await ownerPage.click('[role="dialog"] button[type="submit"]')
 await reauth(ownerPage, 'owner', 10_000)
