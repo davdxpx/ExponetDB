@@ -19,6 +19,7 @@ import type {
   PlanView,
   ScratchCheck,
 } from '@exponetdb/contracts'
+import { EXDB_HASHED_LOCK_NAMESPACE } from '@exponetdb/control-store'
 import { namedMigrationIds, recordMigrationFinding } from '@exponetdb/diagnostics'
 import {
   bundleFile,
@@ -344,7 +345,7 @@ export class MigrationUseCases {
     await this.#h.store.transaction('application.migrations.source_check', async (tx) => {
       await tx.query(
         'application.migrations.source_check.lock',
-        'SELECT pg_advisory_xact_lock(1163412546, hashtext($1))',
+        `SELECT pg_advisory_xact_lock(${EXDB_HASHED_LOCK_NAMESPACE}, hashtext($1))`,
         [`source-check/${target.targetId}`],
       )
       const comparison = await compareSource(tx, target, ids)

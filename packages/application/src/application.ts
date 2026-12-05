@@ -2087,7 +2087,8 @@ export class Application {
       const { rows } = isId('op', operationId)
         ? await tx.query(
             'application.operation.for_cancel',
-            `SELECT kind, plan_id, state, actor_kind, actor_id, client_kind
+            `SELECT kind, plan_id, state, actor_kind, actor_id, client_kind,
+                    (lease_owner IS NOT NULL AND lease_expires_at >= clock_timestamp()) AS lease_live
                FROM operations.operations WHERE operation_id = $1 FOR UPDATE`,
             [operationId],
           )
@@ -2126,6 +2127,12 @@ export class Application {
       const state = row.text('state')
       if (state !== 'awaiting_approval' && state !== 'queued') {
         throw new RegistryError('OPERATION_NOT_CANCELABLE', { state })
+      }
+      // STB-02: a worker that holds a live lease may be starting it right now; that race is a
+      // conflict the person may retry, not an internal error. An expired lease no longer protects a
+      // start, and the guard clears it with the cancel.
+      if (row.boolOrNull('lease_live') === true) {
+        throw new OperationError('operation_state_changed')
       }
       await transitionOperation(
         tx,

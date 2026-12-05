@@ -231,6 +231,15 @@ Minimum per area:
   `𝕏0L0™ <davdxpx@gmail.com>`, never "Claude" as author or co-author, no session
   links and no `Co-Authored-By: Claude` trailers; at the end at most
   "Developed by `@davdxpx`". The same applies to pull request titles,
-  descriptions and comments. Conventional Commits, atomic (code, tests and docs
-  together). Branches `feat/…`, `fix/…`, `release/…`.
+  descriptions and comments. The only other author is the GitHub App
+  `exponet-bot`, and only for release commits, tags and releases (D-16).
+  Conventional Commits, atomic (code, tests and docs together). Branches
+  `feat/…`, `fix/…`, `release/…`.
+- **Pull requests and releases**: a PR title is its changelog entry
+  (`<type>(<scope>)!: <description>`), merged with a merge commit; the PR
+  checks set the labels and enforce title, template sections, provenance and
+  frozen files; `ci-ok` is the required CI check. Versions are never edited
+  by hand: the release train bundles merges per component and cuts releases
+  ([`pull-requests.md`](./exponetdb-docs/12-operations/pull-requests.md),
+  [`versioning.md`](./exponetdb-docs/12-operations/versioning.md)).
 - Commit and push after every unit of work; no "commit later".
