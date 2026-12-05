@@ -179,10 +179,15 @@ export class MigrationUseCases {
     const projectId = await this.#projectRef('migration.bundle.get', caller, projectRef)
     await this.#project('migration.bundle.get', caller, projectId)
     const limit = Math.min(Math.max(request.limit ?? 50, 1), 200)
-    const after =
-      request.cursor !== undefined && /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(request.cursor)
-        ? request.cursor
-        : null
+    // A cursor that is not ours is refused, never read as "from the start" (truthful reads).
+    if (request.cursor !== undefined && !/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(request.cursor)) {
+      throw new RegistryError('VALIDATION_FAILED', {
+        errors: [
+          { path: '/cursor', code: 'invalid', message: 'Unknown cursor: list again without one.' },
+        ],
+      })
+    }
+    const after = request.cursor ?? null
     const { rows } = await this.#h.store.query(
       'application.migrations.bundles',
       `SELECT DISTINCT ON (migration_id) migration_id, revision, name, checksum, transactional, depends_on,
