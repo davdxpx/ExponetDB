@@ -37,6 +37,7 @@ import {
   matchingReceipt,
   matchingWindow,
   me,
+  NOT_WINDOWABLE,
   type Outcome,
   oauth,
   oneStepSelfApproval,
@@ -76,6 +77,7 @@ import {
   useWindow,
   type WindowClient,
   type WindowProof,
+  windowCovering,
   withPolicy,
 } from '@exponetdb/auth'
 import { EXECUTION_DISABLED, type ExecutionSettings } from '@exponetdb/backups'
@@ -137,6 +139,7 @@ import {
   type SqlClassification,
   type SqlClassificationRequest,
   type StepUpView,
+  type StepUpWithPlans,
   type TargetRestriction,
   type Tier,
   type TokenResponse,
@@ -209,6 +212,7 @@ import { type InstallationHealthSources, readInstallationHealth } from './instal
 import { MigrationUseCases } from './migrations.ts'
 import { NodeUseCases } from './nodes.ts'
 import { PerformanceUseCases } from './performance.ts'
+import { planSummary } from './plan-summary.ts'
 import { ProfileUseCases, profileView, readProfiles } from './profiles.ts'
 import { QueryUseCases, type ReadParties } from './queries.ts'
 import { RawStatementUseCases } from './raw-statements.ts'
@@ -1487,8 +1491,12 @@ export class Application {
       const operations = await operationsOfPlans(tx, [plan.planId])
       return {
         ...planRead(await planView(tx, plan), operations.get(plan.planId)),
-        // maturation P4 (workstream APR): what applying it will require, computed by the server.
-        confirmation: await confirmationOf(tx, plan),
+        // maturation P4 (workstream APR): what applying it will require, computed by the server,
+        // naming a live window of this caller that covers it (REV-APR P3-2).
+        confirmation: {
+          ...(await confirmationOf(tx, plan)),
+          coveredByWindow: (await this.#coveringWindow(tx, caller, plan)) ?? null,
+        },
       }
     })
   }
@@ -1825,6 +1833,30 @@ export class Application {
       : { caller: { ...caller, principal: { ...caller.principal, window } }, window }
   }
 
+  /** A live window of this caller that covers the plan's apply now (read-only, REV-APR P3-2). */
+  async #coveringWindow(
+    q: Queryable,
+    caller: Caller,
+    plan: PlanRecord,
+  ): Promise<{ readonly windowId: string; readonly expiresAt: string } | undefined> {
+    if (plan.state !== 'active' || plan.actionClass === 'critical') return undefined
+    if (caller.kind === 'session') {
+      return windowCovering(
+        q,
+        { kind: 'web', identityId: caller.session.identityId, sessionId: caller.session.sessionId },
+        plan,
+      )
+    }
+    const grant = ownCliGrant(caller.principal)
+    return grant === undefined
+      ? undefined
+      : windowCovering(
+          q,
+          { kind: 'cli', identityId: grant.identityId, grantId: grant.grantId },
+          plan,
+        )
+  }
+
   /** The combined impact of a set of the caller's own active plans and the digest of a window over it. */
   async authorizationWindowPreview(
     caller: Caller,
@@ -1886,6 +1918,19 @@ export class Application {
         }
         const receipt = await matchingReceipt(tx, requested.stepUpId, binding)
         if (receipt === undefined) throw new AuthError('REAUTH_REQUIRED')
+        // The set the person saw in the browser is the stored one: it must be this request's.
+        const stored = await tx.query(
+          'application.step_up.stored_plans',
+          'SELECT plan_id, plan_hash FROM stepup.step_up_plans WHERE step_up_id = $1',
+          [receipt.stepUpId],
+        )
+        const storedDigest = planSetDigest(
+          'exponetdb/authorization-window/v1',
+          stored.rows.map((r) => ({ planId: r.text('plan_id'), planHash: r.text('plan_hash') })),
+        )
+        if (stored.rows.length === 0 || storedDigest !== body.digest) {
+          throw new AuthError('REAUTH_REQUIRED')
+        }
         stepUpId = receipt.stepUpId
         caller = {
           ...requested,
@@ -1913,6 +1958,7 @@ export class Application {
         if (plan.state !== 'active') throw refused(plan.planId, 'not_active')
         if (plan.planHash !== item.planHash) throw refused(plan.planId, 'plan_stale')
         if (plan.actionClass === 'critical') throw refused(plan.planId, 'critical_plan')
+        if (NOT_WINDOWABLE.has(plan.kind)) throw refused(plan.planId, 'policy_change')
         plans.push(plan)
       }
       const settings = await readPolicySettings(tx, {})
@@ -1982,6 +2028,15 @@ export class Application {
             caller.kind === 'session'
               ? `human #${caller.session.labelNumber}`
               : caller.principal.label,
+          ...(caller.kind === 'bearer' && client.kind === 'cli'
+            ? {
+                cli: {
+                  clientId: ownCliGrant(caller.principal)?.clientId ?? '',
+                  grantId: client.grantId,
+                  reauthAt: caller.principal.stepUp?.reauthAt ?? '',
+                },
+              }
+            : {}),
         },
       )
       await redeem()
@@ -2069,7 +2124,7 @@ export class Application {
       readonly tokenId?: string | undefined
       readonly plans?: readonly { readonly planId: string; readonly planHash: string }[] | undefined
     },
-  ): Promise<StepUpView> {
+  ): Promise<StepUpWithPlans> {
     return this.#d.auth.store.transaction('application.step_up.request', async (tx) => {
       await this.#admit(tx, 'step_up.request', caller)
       if (caller.kind !== 'bearer') throw new AuthError('PERMISSION_DENIED')
@@ -2101,6 +2156,7 @@ export class Application {
             plan.state !== 'active' ||
             plan.planHash !== item.planHash ||
             plan.actionClass === 'critical' ||
+            NOT_WINDOWABLE.has(plan.kind) ||
             plan.actor.kind !== 'human' ||
             plan.actor.identityId !== grant.identityId ||
             plan.actor.client !== 'cli'
@@ -2146,19 +2202,68 @@ export class Application {
         if (rows.length !== 1 || tokenId === undefined) throw new AuthError('NOT_FOUND')
         bound = { planId: null, planHash: null, tokenId }
       }
-      return createStepUp(
+      const created = await createStepUp(
         tx,
         { clock: this.#d.policy.clock },
         { installationId, ...grant, action: body.action, ...bound },
         caller.principal,
         this.publicOrigin,
       )
+      if (body.action === 'authorization_window.create') {
+        // REV-APR P1-1: the set is kept beside the step-up, so the person confirming in the
+        // browser sees exactly these plans from the server's records.
+        for (const item of body.plans ?? []) {
+          await tx.query(
+            'application.step_up.plan',
+            'INSERT INTO stepup.step_up_plans (step_up_id, plan_id, plan_hash) VALUES ($1, $2, $3)',
+            [created.id, item.planId, item.planHash],
+          )
+        }
+      }
+      return this.#withPlans(tx, created)
     })
   }
 
-  async stepUp(caller: Caller, stepUpId: string): Promise<StepUpView> {
+  /**
+   * A step-up with the server's combined impact of the plans it is bound to, each with its
+   * summary (REV-APR P1-1, P2-1): the plan of a `plan.apply` step-up or the stored set of an
+   * `authorization_window.create` one; null for a step-up bound to no plan.
+   */
+  async #withPlans(q: Queryable, view: StepUpView): Promise<StepUpWithPlans> {
+    const { rows } = await q.query(
+      'application.step_up.plans',
+      `SELECT plan_id FROM stepup.step_up_plans WHERE step_up_id = $1
+       UNION SELECT plan_id FROM stepup.step_ups WHERE step_up_id = $1 AND plan_id IS NOT NULL
+       ORDER BY plan_id`,
+      [view.id],
+    )
+    const entries: PlanSetEntry[] = []
+    for (const row of rows) {
+      const plan = await readPlan(q, row.text('plan_id'))
+      if (plan === undefined) throw new AuthError('INTERNAL')
+      entries.push({ plan, operationId: null, operationState: null })
+    }
+    if (entries.length === 0) return { ...view, plans: null }
+    const impact = planSetImpact('exponetdb/authorization-window/v1', entries)
+    const items: PlanSetImpact['items'][number][] = []
+    for (const [i, item] of impact.items.entries()) {
+      const entry = entries[i]
+      items.push(
+        entry === undefined ? item : { ...item, summary: await planSummary(q, entry.plan) },
+      )
+    }
+    return { ...view, plans: { ...impact, items } }
+  }
+
+  async stepUp(caller: Caller, stepUpId: string): Promise<StepUpWithPlans> {
     await this.#admit(this.#d.auth.store, 'step_up.get', caller)
-    return readStepUp(this.#d.auth.store, identityOf(caller), stepUpId, this.publicOrigin)
+    const view = await readStepUp(
+      this.#d.auth.store,
+      identityOf(caller),
+      stepUpId,
+      this.publicOrigin,
+    )
+    return this.#withPlans(this.#d.auth.store, view)
   }
 
   /**
@@ -2166,7 +2271,11 @@ export class Application {
    * fresh passkey or TOTP proof of this session first. A wrong code counts
    * as an attempt (kept), then answers VALIDATION_FAILED; five end it.
    */
-  async confirmStepUp(caller: Caller, stepUpId: string, userCode: string): Promise<StepUpView> {
+  async confirmStepUp(
+    caller: Caller,
+    stepUpId: string,
+    userCode: string,
+  ): Promise<StepUpWithPlans> {
     const outcome = await this.#d.auth.store.transaction(
       'application.step_up.confirm',
       async (tx) => {
@@ -2181,7 +2290,7 @@ export class Application {
         )
       },
     )
-    if (outcome.ok) return outcome.view
+    if (outcome.ok) return this.#withPlans(this.#d.auth.store, outcome.view)
     if (outcome.reason === 'code_mismatch') {
       throw new RegistryError('VALIDATION_FAILED', {
         errors: [{ path: '/userCode', code: 'invalid', message: 'The code does not match.' }],
@@ -2190,10 +2299,13 @@ export class Application {
     throw new AuthError('CONFLICT')
   }
 
-  async cancelStepUp(caller: Caller, stepUpId: string): Promise<StepUpView> {
+  async cancelStepUp(caller: Caller, stepUpId: string): Promise<StepUpWithPlans> {
     return this.#d.auth.store.transaction('application.step_up.cancel', async (tx) => {
       await this.#admit(tx, 'step_up.cancel', caller)
-      return cancelStepUp(tx, identityOf(caller), stepUpId, this.publicOrigin)
+      return this.#withPlans(
+        tx,
+        await cancelStepUp(tx, identityOf(caller), stepUpId, this.publicOrigin),
+      )
     })
   }
 
@@ -3010,7 +3122,7 @@ export class Application {
       const window = windowed.window
       const result =
         plan.kind.startsWith('access.') || registry === undefined
-          ? // Every access kind needs a fresh re-authentication: only a session reaches here.
+          ? // Every access kind needs a fresh re-authentication (or a window, D-8): only a session reaches here.
             await applyAccessPlan(
               tx,
               this.#d.policy,
@@ -3049,6 +3161,12 @@ export class Application {
                 : caller.principal.label,
             client: caller.kind === 'session' ? 'web' : 'cli',
             sessionId: caller.kind === 'session' ? caller.session.sessionId : null,
+            ...(caller.kind === 'bearer'
+              ? {
+                  clientId: ownCliGrant(caller.principal)?.clientId ?? null,
+                  grantId: ownCliGrant(caller.principal)?.grantId ?? null,
+                }
+              : {}),
           },
         )
       }

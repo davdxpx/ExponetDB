@@ -19,6 +19,8 @@ export interface ConfirmationRequirementsView {
   readonly selfApproveInOneStep: boolean
   readonly why: readonly string[]
   readonly ruleIds: readonly string[]
+  /** A live authorization window of the viewer that covers the apply now (REV-APR P3-2). */
+  readonly coveredByWindow?: { readonly windowId: string; readonly expiresAt: string } | null
   /** What an approver will need (UXT-4 F7); null or absent when no approval is needed. */
   readonly approve?: {
     readonly proof: { readonly required: boolean; readonly withinSeconds: number | null }
@@ -40,10 +42,13 @@ export function ConfirmationRequirementsList({
   readonly title?: string
 }): ReactNode {
   const lines: string[] = []
+  const window = confirmation.coveredByWindow ?? null
   lines.push(
-    confirmation.proof.required
-      ? `A passkey or authenticator confirmation of at most ${minutes(confirmation.proof.withinSeconds ?? 300)} (asked only if yours is older).`
-      : 'No new confirmation of your identity.',
+    confirmation.proof.required && window !== null
+      ? `No new confirmation: your authorization window covers this plan until ${window.expiresAt}.`
+      : confirmation.proof.required
+        ? `A passkey or authenticator confirmation of at most ${minutes(confirmation.proof.withinSeconds ?? 300)} (asked only if yours is older).`
+        : 'No new confirmation of your identity.',
   )
   lines.push(
     confirmation.approvals === 0

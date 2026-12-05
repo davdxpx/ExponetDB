@@ -376,6 +376,13 @@ export const plansMessages = {
   'stepUp.action': 'Action',
   'stepUp.action.planApply': 'Apply a plan',
   'stepUp.action.enrollmentReveal': 'Reveal a node enrollment token once',
+  'stepUp.action.window':
+    'Authorize the apply of the plans below for up to 15 minutes, with no further confirmation for each',
+  'stepUp.binding': 'Bound to',
+  'stepUp.plans.window': 'The {count} plans this confirmation authorizes',
+  'stepUp.plans.one': 'The plan this confirmation applies',
+  'stepUp.plans.missing':
+    'The plans this confirmation is for cannot be shown, so it cannot be confirmed here. Cancel it and start again from the CLI.',
   'stepUp.planHash': 'Plan hash',
   'stepUp.expires': 'Expires',
   'stepUp.expires.unknown': 'Time not known',

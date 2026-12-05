@@ -797,6 +797,10 @@ export type ConfirmationRequirements = {
     readonly selfApprovalAcknowledged: boolean
   }) | null
   readonly coolingSeconds: number | null
+  readonly coveredByWindow?: ({
+    readonly expiresAt: string
+    readonly windowId: string
+  }) | null
   readonly humanOnly: boolean
   readonly proof: {
     readonly required: boolean
@@ -811,15 +815,7 @@ export type ConfirmationRequirements = {
     readonly production: "yes" | "no" | "unknown"
     readonly typedName: string
   }
-  readonly summary: {
-    readonly facts: ReadonlyArray<{
-      readonly data: boolean
-      readonly label: string
-      readonly name: string
-      readonly value: string
-    }>
-    readonly sentence: string
-  }
+  readonly summary: PlanSummary
   readonly typed: "none" | "path" | "path_and_effect"
   readonly why: ReadonlyArray<"kind_requires_proof" | "policy_requires_proof" | "cli_production_requires_proof" | "policy_requires_approval" | "critical_self_approval_cooling" | "critical_human_only" | "class_typed_path" | "class_typed_effect" | "policy_requires_other">
 }
@@ -2363,7 +2359,7 @@ export type PlanSetImpact = {
   }>
   readonly alike: {
     readonly ok: boolean
-    readonly reasons: ReadonlyArray<"critical_plan" | "kind_families_differ" | "classes_differ" | "tiers_differ" | "not_awaiting_approval" | "too_many">
+    readonly reasons: ReadonlyArray<"critical_plan" | "kind_families_differ" | "classes_differ" | "tiers_differ" | "not_awaiting_approval" | "too_many" | "policy_change">
   }
   readonly classes: {
     readonly [key: string]: number
@@ -2413,12 +2409,23 @@ export type PlanSetItem = {
   readonly planHash: string
   readonly planId: string
   readonly requiredApprovals: number
+  readonly summary?: PlanSummary
   readonly targetId: string | null
   readonly targetPath: string | null
   readonly tier: "prod" | "nonprod" | null
 }
 
 export type PlanState = "active" | "consumed" | "expired" | "invalidated" | "denied" | "withdrawn"
+
+export type PlanSummary = {
+  readonly facts: ReadonlyArray<{
+    readonly data: boolean
+    readonly label: string
+    readonly name: string
+    readonly value: string
+  }>
+  readonly sentence: string
+}
 
 export type PlanView = {
   readonly actor: Actor
@@ -3304,6 +3311,7 @@ export type StepUp = {
   readonly expiresAt: string
   readonly id: string
   readonly planHash: string | null
+  readonly plans?: PlanSetImpact | null
   readonly receiptExpiresAt: string | null
   readonly state: "pending" | "confirmed" | "redeemed" | "expired" | "refused" | "canceled"
   readonly userCode: string | null

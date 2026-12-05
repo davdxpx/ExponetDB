@@ -1380,6 +1380,30 @@ export const SubjectRefSchema = z
 
 // ----- maturation P4 (workstream APR): server-computed confirmation requirements -----
 
+/** A plan's change in one sentence with placeholders and its facts (maturation UXT findings). */
+export const PlanSummarySchema = z
+  .object({
+    sentence: z.string().max(300).meta({
+      description:
+        "The change in one sentence, ExponetDB's own text with `{name}` placeholders for the facts; never contains a name itself.",
+    }),
+    facts: z
+      .array(
+        z.object({
+          name: z.string().max(64),
+          label: z.string().max(64),
+          value: z.string().max(200),
+          data: z.boolean().meta({
+            description:
+              'The value is registry or person data (or a value from the plan): render it as untrusted text.',
+          }),
+        }),
+      )
+      .max(12),
+  })
+  .meta({ id: 'PlanSummary' })
+export type PlanSummary = z.infer<typeof PlanSummarySchema>
+
 /**
  * What applying (and approving) a plan will require, as the server derives it
  * from the plan's stored decision, its kind, its class and the current
@@ -1476,25 +1500,15 @@ export const ConfirmationRequirementsSchema = z
         description:
           'What an approver will need (a passkey or TOTP proof of at most 300 seconds, through the Web App); null when the plan needs no approval.',
       }),
-    summary: z.object({
-      sentence: z.string().max(300).meta({
+    summary: PlanSummarySchema,
+    coveredByWindow: z
+      .object({ windowId: z.string().max(64), expiresAt: z.string().max(40) })
+      .nullable()
+      .optional()
+      .meta({
         description:
-          "The change in one sentence, ExponetDB's own text with `{name}` placeholders for the facts; never contains a name itself.",
+          "A live authorization window of the caller that covers this plan's apply now (REV-APR P3-2): the proof is then not asked again; the apply matches it again on the database clock.",
       }),
-      facts: z
-        .array(
-          z.object({
-            name: z.string().max(64),
-            label: z.string().max(64),
-            value: z.string().max(200),
-            data: z.boolean().meta({
-              description:
-                'The value is registry or person data (or a value from the plan): render it as untrusted text.',
-            }),
-          }),
-        )
-        .max(12),
-    }),
   })
   .meta({ id: 'ConfirmationRequirements' })
 export type ConfirmationRequirements = z.infer<typeof ConfirmationRequirementsSchema>

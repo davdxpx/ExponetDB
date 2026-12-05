@@ -1,4 +1,5 @@
 import { Button, Input, Label } from '@exponetdb/ui'
+import { PlanSetImpactBlock } from '@exponetdb/ui-data'
 import {
   FailedReadState,
   formatUtc,
@@ -50,7 +51,11 @@ export function StepUpPage(): ReactNode {
 const ACTIONS: Readonly<Record<string, MessageKey>> = {
   'plan.apply': 'stepUp.action.planApply',
   'node.enrollment_token.reveal': 'stepUp.action.enrollmentReveal',
+  'authorization_window.create': 'stepUp.action.window',
 }
+
+/** Actions whose confirmation authorizes plans: the page must show them (REV-APR P1-1, P2-1). */
+const PLAN_ACTIONS: ReadonlySet<string> = new Set(['plan.apply', 'authorization_window.create'])
 
 type Outcome =
   | { readonly kind: 'confirmed'; readonly receiptExpiresAt: string | null }
@@ -138,6 +143,9 @@ function PendingStepUp({
   const hintId = useId()
   const action = Object.hasOwn(ACTIONS, view.action) ? ACTIONS[view.action] : undefined
   const expires = formatUtc(view.expiresAt)
+  const plans = view.plans
+  // A confirmation that authorizes plans is never given without seeing them.
+  const missingPlans = PLAN_ACTIONS.has(view.action) && (plans === null || plans === undefined)
 
   const run = async (which: 'confirm' | 'cancel', step: () => Promise<Outcome>) => {
     if (inFlight.current) return
@@ -224,12 +232,34 @@ function PendingStepUp({
                 },
               ]),
           {
+            id: 'binding',
+            label: t('stepUp.binding'),
+            value: <MarkedCode text={view.bindingDigest} className="hash text-xs break-all" />,
+          },
+          {
             id: 'expires',
             label: t('stepUp.expires'),
             value: expires ?? t('stepUp.expires.unknown'),
           },
         ]}
       />
+      {plans === null || plans === undefined ? null : (
+        // What this confirmation authorizes, from the server's records (REV-APR P1-1, P2-1).
+        <PlanSetImpactBlock
+          impact={plans}
+          headingLevel={2}
+          title={
+            view.action === 'authorization_window.create'
+              ? t('stepUp.plans.window', { count: plans.count })
+              : t('stepUp.plans.one')
+          }
+        />
+      )}
+      {missingPlans ? (
+        <p role="alert" className="text-sm text-destructive">
+          {t('stepUp.plans.missing')}
+        </p>
+      ) : null}
       <p id={hintId} className="text-sm text-foreground-light">
         {t('stepUp.hint')}
       </p>
@@ -263,7 +293,7 @@ function PendingStepUp({
             // The class the browser suites press the confirmation by (order Appendix C).
             className="primary"
             loading={busy === 'confirm'}
-            disabled={busy !== null}
+            disabled={busy !== null || missingPlans}
           >
             {t('stepUp.confirm')}
           </Button>

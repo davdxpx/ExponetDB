@@ -300,6 +300,7 @@ export const ERRORS = {
         'not_active',
         'other_client',
         'plan_stale',
+        'policy_change',
       ]),
     }),
   },

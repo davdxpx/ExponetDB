@@ -44,7 +44,12 @@ export function requirementsLine(p: PlanView): string | undefined {
   const c = (p as PlanView & { confirmation?: ConfirmationLike }).confirmation
   if (c === undefined) return undefined
   const parts: string[] = []
-  if (c.proof.required) {
+  const window = c.coveredByWindow ?? null
+  if (c.proof.required && window !== null) {
+    parts.push(
+      `no step-up: authorization window ${window.windowId} covers it until ${window.expiresAt}`,
+    )
+  } else if (c.proof.required) {
     parts.push(
       c.proof.sources.includes('cli_production')
         ? 'a step-up in your browser (a production apply from the CLI; --yes never replaces it)'
@@ -63,6 +68,7 @@ export function requirementsLine(p: PlanView): string | undefined {
 
 interface ConfirmationLike {
   readonly proof: { readonly required: boolean; readonly sources: readonly string[] }
+  readonly coveredByWindow?: { readonly windowId: string; readonly expiresAt: string } | null
   readonly approvals: number
   readonly coolingSeconds: number | null
 }

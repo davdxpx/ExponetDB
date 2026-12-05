@@ -114,7 +114,16 @@ export async function createWindow(
   tx: Tx,
   deps: { readonly clock: Clock },
   input: CreateWindowInput,
-  audit: { readonly session: SessionContext | null; readonly label: string },
+  audit: {
+    readonly session: SessionContext | null
+    readonly label: string
+    /** A CLI window: the person's client and grant, and when the step-up's proof was given (REV-APR P3-4). */
+    readonly cli?: {
+      readonly clientId: string
+      readonly grantId: string
+      readonly reauthAt: string
+    }
+  },
 ): Promise<AuthorizationWindowView> {
   if (
     input.plans.length === 0 ||
@@ -180,12 +189,16 @@ export async function createWindow(
               kind: 'human',
               identityId: input.identityId as never,
               label: audit.label as never,
-              reauthAt: null,
+              reauthAt: audit.cli?.reauthAt ?? null,
             }
           : humanActor(audit.session, audit.session.reauthAt),
       client:
         audit.session === null
-          ? { clientId: null, kind: 'cli' }
+          ? {
+              clientId: (audit.cli?.clientId ?? null) as never,
+              kind: 'cli',
+              ...(audit.cli === undefined ? {} : { grantId: audit.cli.grantId as never }),
+            }
           : webClient(audit.session.sessionId),
       refs: {},
       changes: {
@@ -288,6 +301,9 @@ export async function useWindow(
     readonly label: string
     readonly client: 'web' | 'cli'
     readonly sessionId: string | null
+    /** The CLI's client and grant (REV-APR P3-4). */
+    readonly clientId?: string | null
+    readonly grantId?: string | null
   },
 ): Promise<void> {
   try {
@@ -319,7 +335,13 @@ export async function useWindow(
       },
       client:
         actor.sessionId === null
-          ? { clientId: null, kind: actor.client }
+          ? {
+              clientId: (actor.clientId ?? null) as never,
+              kind: actor.client,
+              ...(actor.grantId === undefined || actor.grantId === null
+                ? {}
+                : { grantId: actor.grantId as never }),
+            }
           : webClient(actor.sessionId as never),
       refs: {
         planId: proof.planId as never,
@@ -386,4 +408,41 @@ export async function revokeWindow(
   const after = await readWindow(tx, identityId, windowId)
   if (after === undefined) throw new AuthError('INTERNAL')
   return after
+}
+
+/**
+ * Read-only: the live window of this user that would cover the apply of this plan now (REV-APR
+ * P3-2), for the plan read's requirements; the apply itself matches and locks again.
+ */
+export async function windowCovering(
+  q: Queryable,
+  user: WindowUser,
+  plan: PlanRecord,
+): Promise<{ readonly windowId: string; readonly expiresAt: string } | undefined> {
+  const rank = CLASS_RANK[plan.actionClass]
+  if (rank === undefined) return undefined
+  const { rows } = await q.query(
+    'auth.windows.covering',
+    `SELECT w.window_id, w.max_class, ${TS('w.expires_at', 'expires_at')}
+       FROM approvals.authorization_windows w
+       JOIN approvals.authorization_window_plans wp ON wp.window_id = w.window_id
+      WHERE wp.plan_id = $1 AND wp.plan_hash = $2 AND wp.used_at IS NULL
+        AND w.identity_id = $3 AND w.client_kind = $4
+        AND (($4 = 'web' AND w.session_id = $5) OR ($4 = 'cli' AND w.grant_id = $5))
+        AND w.revoked_at IS NULL AND w.expires_at > clock_timestamp() AND w.uses < w.max_uses
+        AND $6 = ANY (w.tiers)
+      ORDER BY w.created_at DESC`,
+    [
+      plan.planId,
+      plan.planHash,
+      user.identityId,
+      user.kind,
+      user.kind === 'web' ? user.sessionId : user.grantId,
+      planTier(plan),
+    ],
+  )
+  const row = rows.find((r) => (CLASS_RANK[r.text('max_class')] ?? 0) >= rank)
+  return row === undefined
+    ? undefined
+    : { windowId: row.text('window_id'), expiresAt: row.text('expires_at') }
 }

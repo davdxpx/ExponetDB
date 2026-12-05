@@ -130,7 +130,7 @@ never fetches a repository.
 | Method & path | Purpose | Who |
 |---|---|---|
 | `POST /step-ups` | request a step-up for one action of the person's first-party CLI | the person's CLI access token |
-| `GET /step-ups/{stepUpId}` | read one's own step-up | the person (CLI or Web App) |
+| `GET /step-ups/{stepUpId}` | read one's own step-up. **[DECIDED]** (maturation REV-APR P1-1, P2-1) the step-up (on every step-up route) carries `plans`: the server's combined impact of the plans it is bound to (the plan of a `plan.apply` step-up, the stored set of an `authorization_window.create` one; `POST /step-ups` takes `plans` for the latter), each with its readable summary; null for a token reveal | the person (CLI or Web App) |
 | `POST /step-ups/{stepUpId}/confirm` | confirm with the CLI's code and a fresh re-authentication | the person's Web App session |
 | `POST /step-ups/{stepUpId}/cancel` | cancel one's own step-up | the person (CLI or Web App) |
 

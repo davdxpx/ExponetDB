@@ -904,6 +904,8 @@ describe('upgrade from the accepted G3B schema', () => {
         '01M6VGR6HJW1C82CC3N1ADVWVK',
         // Authorization windows (maturation D-8, 2026-12-05).
         '01M93Y8Y45Z9G5RCGX6NM0VH4E',
+        // The plan set of a window step-up (maturation review REV-APR P1-1).
+        '01M9448J7KT2DYMG3G1RGW5ASH',
       ])
       expect(after.verifications.every((v) => v.status === 'passed')).toBe(true)
       expect(after.state.status).toBe('current')

@@ -95,6 +95,7 @@ import {
   AuthorizationWindowRequestSchema,
   AuthorizationWindowViewSchema,
   PlanSetImpactSchema,
+  StepUpViewSchema,
 } from './approval-ux.ts'
 import {
   BackupOverviewSchema,
@@ -142,7 +143,6 @@ import {
   ScratchCheckSchema,
   StepUpConfirmRequestSchema,
   StepUpRequestSchema,
-  StepUpSchema,
 } from './migrations.ts'
 import {
   NodeCertificatesSchema,
@@ -2754,7 +2754,7 @@ export const STEP_UP_ROUTES = [
     action: 'step_up.request',
     pathParams: noParams,
     body: StepUpRequestSchema,
-    response: { status: 201, schema: StepUpSchema },
+    response: { status: 201, schema: StepUpViewSchema },
     errors: ['NOT_FOUND', 'CONFLICT'],
   },
   {
@@ -2764,7 +2764,7 @@ export const STEP_UP_ROUTES = [
     summary: 'A step-up of your own: its binding, state and expiry.',
     action: 'step_up.get',
     pathParams: z.strictObject({ stepUpId: StepUpIdSchema }),
-    response: { status: 200, schema: StepUpSchema },
+    response: { status: 200, schema: StepUpViewSchema },
     errors: ['NOT_FOUND'],
   },
   {
@@ -2776,7 +2776,7 @@ export const STEP_UP_ROUTES = [
     action: 'step_up.confirm',
     pathParams: z.strictObject({ stepUpId: StepUpIdSchema }),
     body: StepUpConfirmRequestSchema,
-    response: { status: 200, schema: StepUpSchema },
+    response: { status: 200, schema: StepUpViewSchema },
     errors: ['CSRF_FAILED', 'NOT_FOUND', 'REAUTH_REQUIRED', 'CONFLICT'],
   },
   {
@@ -2787,7 +2787,7 @@ export const STEP_UP_ROUTES = [
     action: 'step_up.cancel',
     pathParams: z.strictObject({ stepUpId: StepUpIdSchema }),
     body: z.strictObject({}),
-    response: { status: 200, schema: StepUpSchema },
+    response: { status: 200, schema: StepUpViewSchema },
     errors: ['CSRF_FAILED', 'NOT_FOUND'],
   },
 ] as const satisfies readonly RouteContract[]

@@ -13,8 +13,8 @@ import {
   TimestampSchema,
 } from '../common.ts'
 import { ApprovalViewSchema } from './access.ts'
-import { LockSeveritySchema } from './migrations.ts'
-import { ActorSchema, OperationStateSchema } from './resources.ts'
+import { LockSeveritySchema, StepUpSchema } from './migrations.ts'
+import { ActorSchema, OperationStateSchema, PlanSummarySchema } from './resources.ts'
 
 /*
  * Approval and confirmation UX of the 2026-12 maturation initiative
@@ -60,6 +60,10 @@ export const PlanSetItemSchema = z
         'A production migration plan: the evidence state it recorded (`present`, `missing`, ...); null when not recorded.',
     }),
     requiredApprovals: count,
+    summary: PlanSummarySchema.optional().meta({
+      description:
+        'The plan in one sentence with its facts (REV-APR P1-1): present where a person confirms the set, such as a step-up page.',
+    }),
   })
   .meta({ id: 'PlanSetItem' })
 
@@ -104,6 +108,7 @@ export const PlanSetImpactSchema = z
               'tiers_differ',
               'not_awaiting_approval',
               'too_many',
+              'policy_change',
             ]),
           )
           .max(8),
@@ -238,3 +243,15 @@ export const PlanIdListSchema = z
 
 export type AuthorizationWindowView = z.infer<typeof AuthorizationWindowViewSchema>
 export type AuthorizationWindowRequest = z.infer<typeof AuthorizationWindowRequestSchema>
+
+/**
+ * A step-up as its own person reads it (REV-APR P1-1, P2-1): with the server's
+ * combined impact of the plans it is bound to, each with its summary, read from
+ * the server's own records (the plan of a `plan.apply` step-up, the stored set of
+ * an `authorization_window.create` one), never from text the CLI supplied; null
+ * for a step-up bound to no plan (a token reveal).
+ */
+export const StepUpViewSchema = StepUpSchema.extend({
+  plans: PlanSetImpactSchema.nullable().optional(),
+}).meta({ id: 'StepUp' })
+export type StepUpWithPlans = z.infer<typeof StepUpViewSchema>

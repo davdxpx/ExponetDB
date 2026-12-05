@@ -27,8 +27,57 @@ function stepUp(over: Partial<StepUp> = {}): StepUp {
     // A server that ever sent the code back: the page must neither show nor keep it.
     userCode: SECRET_CODE,
     verificationUri: `https://db.example.test/step-up#id=${STEP_UP}`,
+    // The server's own record of what the confirmation is for (REV-APR P1-1, P2-1).
+    plans: planSet(1),
     ...over,
   }
+}
+
+const PLAN_A = 'pln_01M4S9000000000000000000AA'
+const PLAN_B = 'pln_01M4S9000000000000000000BB'
+
+function planSet(count: 1 | 2): NonNullable<StepUp['plans']> {
+  const ids = count === 1 ? [PLAN_A] : [PLAN_A, PLAN_B]
+  return {
+    count,
+    digest: `sha256:${'cd'.repeat(32)}`,
+    items: ids.map((planId) => ({
+      planId,
+      planHash: HASH,
+      operationId: null,
+      kind: 'migration.apply',
+      class: 'high',
+      tier: 'prod',
+      actor: { identityId: 'idn_01M4S9000000000000000000ID', kind: 'human', via: 'cli' },
+      clientId: null,
+      targetId: null,
+      targetPath: 'shop/platform/production',
+      clusterId: null,
+      nodeId: null,
+      lockSeverity: 'low',
+      destructive: false,
+      evidence: 'present',
+      requiredApprovals: 0,
+      summary: {
+        sentence: 'Apply migrations ({count} migrations) on {target}.',
+        facts: [
+          { name: 'target', label: 'Target', value: `shop/<b>platform</b>/production`, data: true },
+          { name: 'count', label: 'Migrations', value: '1', data: false },
+        ],
+      },
+    })),
+    targets: [{ id: 'tgt_01M4S9000000000000000000TT', path: 'shop/platform/production' }],
+    clusters: [],
+    nodes: [],
+    classes: { high: count },
+    tiers: { prod: count, nonprod: 0, unknown: 0 },
+    kinds: [{ kind: 'migration.apply', count }],
+    lockSeverities: { low: count },
+    destructive: { yes: 0, no: count, unknown: 0 },
+    evidence: { present: count },
+    actors: [],
+    alike: { ok: true, reasons: [] },
+  } as unknown as NonNullable<StepUp['plans']>
 }
 
 function world(over: Partial<StepUp> = {}): World {
@@ -80,7 +129,8 @@ describe('the step-up page', () => {
     expect(client.textContent).toContain('⟨U+202E⟩')
     expect(client.textContent).not.toContain(BIDI)
     expect(document.getElementById('step-up-action')).toHaveTextContent('Apply a plan')
-    expect(within(section).getByText(HASH)).toBeInTheDocument()
+    // The hash row and the plan in the server's plan set (REV-APR P2-1).
+    expect(within(section).getAllByText(HASH)).toHaveLength(2)
     expect(within(section).getByText('2026-10-13 08:10 UTC')).toBeInTheDocument()
     expect(document.body.textContent).not.toContain(SECRET_CODE)
     expect(
@@ -227,5 +277,32 @@ describe('the step-up page', () => {
     await open(w)
     await screen.findByLabelText('Code from the terminal')
     expect(await axeViolations(document.body)).toEqual([])
+  })
+
+  it('shows the plans a window authorizes, in words, from the server, before anything is confirmed (REV-APR P1-1)', async () => {
+    const w = world({ action: 'authorization_window.create', planHash: null, plans: planSet(2) })
+    await open(w)
+    const set = await screen.findByRole('region', {
+      name: 'The 2 plans this confirmation authorizes',
+    })
+    expect(
+      screen.getByText(/Authorize the apply of the plans below for up to 15 minutes/),
+    ).toBeInTheDocument()
+    expect(within(set).getAllByRole('region', { name: /^Plan pln_/ })).toHaveLength(2)
+    expect(within(set).getByText(/2 production, 0 non-production/)).toBeInTheDocument()
+    // Names stay inert: never markup.
+    expect(set.querySelector('b')).toBeNull()
+    expect(document.getElementById('step-up')?.textContent).toContain(`sha256:${'aa'.repeat(32)}`)
+    expect(screen.getByRole('button', { name: 'Confirm command' })).toBeEnabled()
+    expect(await axeViolations(document.body)).toEqual([])
+  })
+
+  it('never offers a confirmation that authorizes plans it cannot show', async () => {
+    const w = world({ action: 'authorization_window.create', planHash: null, plans: null })
+    await open(w)
+    expect(
+      await screen.findByText(/The plans this confirmation is for cannot be shown/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Confirm command' })).toBeDisabled()
   })
 })

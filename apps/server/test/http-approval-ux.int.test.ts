@@ -509,6 +509,10 @@ describe('D-8: authorization windows', () => {
     expect(created.status, created.text).toBe(201)
     expect(created.body).toMatchObject({ state: 'active', maxUses: 3, uses: 0, client: 'web' })
     await ageProofs()
+    // REV-APR P3-2: the plan read names the window that covers it, so nobody is told to prove
+    // presence again for nothing.
+    const covered = await w.owner.browser.call('GET', `/api/v1/plans/${plans[0]?.id}`)
+    expect(covered.body.confirmation.coveredByWindow).toMatchObject({ windowId: created.body.id })
     for (const [i, plan] of plans.entries()) {
       const applied = await w.owner.browser.call('POST', `/api/v1/plans/${plan.id}/apply`, {})
       expect([applied.status, applied.body?.code], applied.text).toEqual([202, undefined])
@@ -702,6 +706,24 @@ describe('D-8: one CLI step-up for a set of plans (step-up binding v2)', () => {
       plans: set,
     })
     expect(requested.status, requested.text).toBe(201)
+    // REV-APR P1-1: the person confirming in the browser sees exactly what the window covers,
+    // from the server's records: the plans, their summaries, tiers and the set's digest.
+    const shown = await w.owner.browser.call('GET', `/api/v1/step-ups/${requested.body.id}`)
+    expect(shown.status, shown.text).toBe(200)
+    expect(shown.body.plans).toMatchObject({ count: 2, digest: preview.body.digest })
+    expect(shown.body.plans.items.map((i: { planId: string }) => i.planId).sort()).toEqual(
+      plans.map((p) => p.id).sort(),
+    )
+    for (const item of shown.body.plans.items) {
+      expect(item.summary.sentence.length).toBeGreaterThan(0)
+      expect(item.planHash).toMatch(/^sha256:/)
+    }
+    // The stored set cannot be changed afterwards.
+    await w.db.asSuperuser(async (c) => {
+      await expect(
+        c.query('DELETE FROM stepup.step_up_plans WHERE step_up_id = $1', [requested.body.id]),
+      ).rejects.toThrow(/never change/)
+    })
     await w.owner.reauth()
     const confirmed = await w.owner.browser.call(
       'POST',
@@ -709,6 +731,7 @@ describe('D-8: one CLI step-up for a set of plans (step-up binding v2)', () => {
       { userCode: requested.body.userCode },
     )
     expect(confirmed.status, confirmed.text).toBe(200)
+    expect(confirmed.body.plans.count).toBe(2)
     const create = async (digest: string) => {
       const response = await w.app.request(`https://db.example.test/api/v1/authorization-windows`, {
         method: 'POST',
@@ -798,6 +821,18 @@ describe('D-12: a production apply through a person’s CLI needs a proof of pre
       planId: prod.body.id,
     })
     expect(requested.status, requested.text).toBe(201)
+    // REV-APR P2-1: the per-plan page shows the plan in words, its target and tier, not only a hash.
+    const page = await w.owner.browser.call('GET', `/api/v1/step-ups/${requested.body.id}`)
+    expect(page.body.plans).toMatchObject({
+      count: 1,
+      tiers: { prod: 1 },
+      targets: [{ path: `${w.ids.slug}/platform/production` }],
+    })
+    expect(page.body.plans.items[0]).toMatchObject({
+      planId: prod.body.id,
+      kind: 'migration.apply',
+      summary: { sentence: expect.stringContaining('{target}') },
+    })
     await w.owner.reauth()
     const confirmed = await w.owner.browser.call(
       'POST',
@@ -929,5 +964,116 @@ describe('F-13: a stale session must re-authenticate for sensitive actions', () 
     await w.owner.reauth()
     const fresh = await w.owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
     expect(fresh.status, fresh.text).toBe(202)
+  })
+})
+
+describe('REV-APR P2-2: guards each pinned by a test', () => {
+  it('M3: a person who may apply but not approve cannot self-approve in one step; M6: a batch of different kinds is refused', async () => {
+    const developer = await w.invitePerson(`dev-${Date.now()}@example.test`, 'developer', {
+      kind: 'global',
+    })
+    const id = newUlid(Date.now())
+    const made = bundle({
+      id,
+      name: 'notes-index',
+      up: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS accounts_note_cc_idx ON public.accounts (note);\n',
+      verify:
+        "-- check: the index exists\nSELECT count(*) = 1 AS ok FROM pg_catalog.pg_indexes WHERE schemaname = 'public' AND indexname = 'accounts_note_cc_idx';\n",
+    })
+    const yaml = made.files['migration.yaml'].replace('transactional: true', 'transactional: false')
+    const nontransactional = { ...made, files: { ...made.files, 'migration.yaml': yaml } }
+    await developer.reauth()
+    const staging = await developer.browser.call(
+      'POST',
+      `/api/v1/targets/${w.ids.stagingTarget}/migrations/plans`,
+      { bundles: [nontransactional], defaults: DEFAULTS },
+    )
+    expect([staging.status, staging.body?.code], staging.text).toEqual([201, undefined])
+    expect(staging.body.decision, JSON.stringify(staging.body.policyRules)).not.toBe('deny')
+    await developer.reauth()
+    const stagingApply = await developer.browser.call(
+      'POST',
+      `/api/v1/plans/${staging.body.id}/apply`,
+      {},
+    )
+    expect(stagingApply.status, stagingApply.text).toBe(202)
+    if (stagingApply.body.state === 'awaiting_approval') {
+      await w.owner.reauth()
+      const ok = await w.owner.browser.call(
+        'POST',
+        `/api/v1/approvals/${stagingApply.body.id}/approve`,
+        { planHash: staging.body.planHash },
+      )
+      expect(ok.status, ok.text).toBe(200)
+    }
+    await w.drive()
+    const prod = await developer.browser.call(
+      'POST',
+      `/api/v1/targets/${w.ids.productionTarget}/migrations/plans`,
+      { migrationIds: [id], defaults: DEFAULTS },
+    )
+    expect([prod.status, prod.body?.code], prod.text).toEqual([201, undefined])
+    expect(prod.body.approvals).toMatchObject({ required: 1 })
+    // M3: the developer holds no plans.approve: one-step self-approval is refused, nothing applied.
+    await developer.reauth()
+    const oneStep = await developer.browser.call('POST', `/api/v1/plans/${prod.body.id}/apply`, {
+      selfApprove: { planHash: prod.body.planHash, acknowledgeSelfApproval: true },
+    })
+    expect([oneStep.status, oneStep.body?.code], oneStep.text).toEqual([403, 'PERMISSION_DENIED'])
+    expect(await planState(prod.body.id)).toBe('active')
+    const waiting = await developer.browser.call('POST', `/api/v1/plans/${prod.body.id}/apply`, {})
+    expect(waiting.body?.state, waiting.text).toBe('awaiting_approval')
+    // M6: a migration and a target registration are different kinds of change: never one batch,
+    // even with every acknowledgement given.
+    const target = await awaiting()
+    const ids = [waiting.body.id as string, target.operationId]
+    const impact = await impactOf(w.owner, ids)
+    expect(impact.body.alike).toMatchObject({ ok: false })
+    expect(impact.body.alike.reasons).toContain('kind_families_differ')
+    await w.owner.reauth()
+    const batch = await w.owner.browser.call('POST', '/api/v1/approvals/batch-approve', {
+      items: [
+        { operationId: waiting.body.id, planHash: prod.body.planHash },
+        { operationId: target.operationId, planHash: target.planHash },
+      ],
+      digest: impact.body.digest,
+      acknowledgeSelfApproval: true,
+      acknowledgeActors: true,
+    })
+    expect([batch.status, batch.body?.code, batch.body?.details?.reason], batch.text).toEqual([
+      409,
+      'APPROVAL_BATCH_REFUSED',
+      'kind_families_differ',
+    ])
+    expect(await approvalsOfOperation(waiting.body.id)).toBe(0)
+    expect(await approvalsOfOperation(target.operationId)).toBe(0)
+  })
+})
+
+describe('REV-APR P3-6: a policy change is never covered by an authorization window', () => {
+  it('refuses a window that lists a policy settings plan, and the preview says why', async () => {
+    await w.owner.reauth()
+    const planned = await w.owner.browser.call('POST', '/api/v1/policy-settings/plans', {
+      scopeKind: 'installation',
+      scopeId: 'installation',
+      ruleId: 'data.read',
+      params: { mode: 'disabled' },
+    })
+    expect(planned.status, planned.text).toBe(201)
+    const preview = await w.owner.browser.call(
+      'GET',
+      `/api/v1/authorization-windows/preview?plans=${planned.body.id}`,
+    )
+    expect(preview.body.alike).toEqual({ ok: false, reasons: ['policy_change'] })
+    await w.owner.reauth()
+    const refused = await w.owner.browser.call('POST', '/api/v1/authorization-windows', {
+      plans: [{ planId: planned.body.id, planHash: planned.body.planHash }],
+      digest: preview.body.digest,
+    })
+    expect([refused.body?.code, refused.body?.details?.reason]).toEqual([
+      'AUTHORIZATION_WINDOW_REFUSED',
+      'policy_change',
+    ])
+    await w.owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/withdraw`, {})
   })
 })

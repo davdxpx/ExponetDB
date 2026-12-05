@@ -552,7 +552,13 @@ or a matching authorization window (§6.2) stands for the proof
 -up request accepts such plans (`plan.apply` binding v1). Nonprod CLI
 applies are unchanged. A repeat of an already accepted plan only answers its
 operation and needs nothing. `PlanRead.confirmation` names the source
-`cli_production`. This closes the gap where a coding agent driving a
+`cli_production` and, when a live window covers the plan, the window.
+**Scope** (review REV-APR P3-1): the rule covers applies of stored plans;
+an inline production action such as `connections.cancel` (class `low`, one
+running statement) is outside it, a known limit proposed to the owner in
+the APR report. A window step-up from the CLI shows the person the plans it
+authorizes in the browser (§6.2, ADR-0026 addendum), and a policy change
+is never covered by a window. This closes the gap where a coding agent driving a
 person's logged-in CLI counted as the person (approval-ux §5.1).
 
 ## 7. Tests
