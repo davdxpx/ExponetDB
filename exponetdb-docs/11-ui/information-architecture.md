@@ -182,6 +182,12 @@ activity (`/account/activity`: `GET /audit-events?actor=self`, which needs
 every path of the area and no tab navigation. The five paths are exact
 `returnTo` targets.
 
+**[OBSERVED]** (UXT-4 e) When a session ends in an open page, the page leaves
+for `/login` with `returnTo` (when the page is an allowlisted target) and
+`ended=1`; the sign-in page then says "Your session ended. Sign in again to
+return to the page you were on." The flag is added only when the page had a
+signed-in session, so a first visit is not told that a session ended.
+
 **[DECIDED]** (owner, 2026-10-21) The account pages are laid out as Studio's:
 the pages are listed in the account's column (§2), not as tabs on the page;
 each section is a title above a card, each setting a row of the card with its

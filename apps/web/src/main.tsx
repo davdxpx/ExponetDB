@@ -13,6 +13,7 @@ import { initLetterShortcuts } from './lib/preferences/shortcuts.ts'
 import { initSidebarMode } from './lib/preferences/sidebar.ts'
 import { initTheme } from './lib/preferences/theme.ts'
 import { createQueryClient } from './lib/query/client.ts'
+import { SESSION_QUERY_KEY } from './lib/session/guard.tsx'
 import { leaveForSignIn } from './lib/session/session.ts'
 import './styles/app.css'
 
@@ -28,7 +29,12 @@ const queryClient = createQueryClient()
 const client = new ApiClient({
   fetch: (input, init) => fetch(input, init),
   cookies: () => document.cookie,
-  onSessionGone: () => leaveForSignIn({ location, clearCache: () => queryClient.clear() }),
+  onSessionGone: () =>
+    leaveForSignIn({
+      location,
+      clearCache: () => queryClient.clear(),
+      hadSession: () => queryClient.getQueryData(SESSION_QUERY_KEY) !== undefined,
+    }),
 })
 const router = createAppRouter()
 
