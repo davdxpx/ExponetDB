@@ -1,5 +1,5 @@
 import { appendAuditEvent } from '@exponetdb/audit'
-import type { Tx } from '@exponetdb/control-store'
+import { EXDB_HASHED_LOCK_NAMESPACE, type Tx } from '@exponetdb/control-store'
 import type { JsonObject } from '@exponetdb/kernel'
 import {
   type ChangedBinding,
@@ -340,7 +340,7 @@ export class MigrationApplyKind implements OperationKind {
       )) {
         await tx.query(
           'migrations.kind.claim_lock',
-          'SELECT pg_advisory_xact_lock(1163412546, hashtext($1))',
+          `SELECT pg_advisory_xact_lock(${EXDB_HASHED_LOCK_NAMESPACE}, hashtext($1))`,
           [`migration-claim/${content.projectId}/${m.migrationId}`],
         )
       }
@@ -981,13 +981,19 @@ export class MigrationApplyKind implements OperationKind {
           anyApplied = true
           appliedCount += 1
           if (p?.applyOutcome !== 'applied') {
-            await fenced(fence, 'migrations.kind.reconciled', (tx) =>
-              writeProgress(tx, ctx.operationId, {
+            await fenced(fence, 'migrations.kind.reconciled', async (tx) => {
+              await writeProgress(tx, ctx.operationId, {
                 ...initial(position, item),
                 applyOutcome: 'applied',
                 verificationOutcome: 'pending',
-              }),
-            )
+              })
+              // STB-14: the change execute could not record is audited as execute would have
+              // audited it, so an audit search by migration finds it.
+              await this.#audit(tx, ctx, content, this.kind, [item], {
+                status: 'succeeded',
+                applyOutcome: 'applied',
+              })
+            })
           }
         } else if (
           !item.transactional &&
