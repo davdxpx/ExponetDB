@@ -124,6 +124,17 @@ describe('the connect panel of the configuration page', () => {
     expect(w.callsTo('GET', DATABASES)).toHaveLength(0)
   })
 
+  it('says who can see the addresses and which settings need none (MIG F-04, OD-41)', async () => {
+    mountOps(PAGE, world([]))
+    const section = await connect()
+    expect(
+      await within(section).findByText(/The roles owner and admin hold that permission/),
+    ).toBeVisible()
+    const settings = section.querySelector('[data-connect-settings]') as HTMLElement
+    expect(settings).toHaveTextContent('sslmode=verify-full')
+    expect(settings).toHaveTextContent('never through ExponetDB')
+  })
+
   it('shows host, port, database, TLS server name and verify-full, with placeholders and no password', async () => {
     const w = world()
     mountOps(PAGE, w)

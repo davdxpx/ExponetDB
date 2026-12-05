@@ -297,6 +297,23 @@ describe('the overview: each block reads and fails on its own', () => {
     expect(document.body.textContent).not.toContain('No ledger state is recorded yet')
   })
 
+  it('uses the target read\'s own ledger summary when the server fills it (MIG F-14)', async () => {
+    const world = readyWorld()
+    world.update(STAGING, {
+      ledger: {
+        appliedCount: 7,
+        lastAppliedAt: new Date(Date.now() - 60_000).toISOString(),
+        ledgerStateHash: `sha256:${'a'.repeat(64)}`,
+        source: 'cached',
+        observedAt: new Date().toISOString(),
+      },
+    })
+    mountApp(OVERVIEW, world)
+    const hero = await block('hero')
+    // The ledger read of this world says 1 applied: 7 comes from the target read itself.
+    expect(await within(hero).findByRole('link', { name: '7 applied' })).toBeInTheDocument()
+  })
+
   it('says the ledger read failed instead of "no ledger state"', async () => {
     const world = readyWorld()
     world.failures.set('/targets/shop%2Fplatform%2Fstaging/migrations', {

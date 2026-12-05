@@ -704,6 +704,15 @@ the server added on `feat/maturation-migration-authoring`
   a link to the project's promotion view) and those applied here only (each
   ExponetDB id linked to this target's history search); `legacy:` and
   `baseline:` ids stay untrusted text.
+- **Overview ledger.** The target read's own `ledger` summary
+  (`appliedCount`, `lastAppliedAt`, `source: cached`) is used when the server
+  fills it; the ledger read stays the fallback for an older server.
+- **Connection details without `registry.manage`.** Until OD-41 is decided,
+  the connect panel says that the roles owner and admin can see addresses,
+  and lists the settings that need no address (TLS with `verify-full` and the
+  cluster's CA, the team's login role, direct connections only).
+- **Not done here:** labeling a satisfied `require` rule "required approval:
+  met" needs APR's `requirementMet` field, which is not on this branch.
 
 ## 6. States every page must render
 
