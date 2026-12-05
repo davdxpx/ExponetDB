@@ -791,16 +791,18 @@ describe('the lab serves /mcp (Wave 7)', () => {
     const registered = data(await ok(['dev', 'mcp-client', '--lab', LAB, '--json']))
     expect(registered).toMatchObject({ state: 'active', mcpUrl: `${origin}/mcp` })
     clientId = registered.clientId
-    // Known and active (open registration): a malformed request is answered at the client's
-    // registered redirect, no longer on ExponetDB's own error page.
+    // Known and active, but approved automatically (open registration): nobody reviewed its
+    // redirect URI, so a malformed request ends on ExponetDB's own error page and never at
+    // that URI (SEC-05, RFC 9700 §4.11.2; oauth.md).
     const early = await fetch(
       `${origin}/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent('http://127.0.0.1:9/callback')}&code_challenge=${'a'.repeat(43)}&code_challenge_method=S256`,
       { redirect: 'manual' },
     )
     expect(early.status).toBe(302)
-    expect(early.headers.get('location')).toMatch(
-      /^http:\/\/127\.0\.0\.1:9\/callback\?error=invalid_request/,
-    )
+    const errorAt = new URL(early.headers.get('location') ?? '', origin)
+    expect(errorAt.origin).toBe(origin)
+    expect(errorAt.pathname).toBe('/oauth/error')
+    expect(errorAt.searchParams.get('reason')).toBe('request_invalid')
     // The owner sees it listed, its name marked as not verified, with no approval to give.
     await page.goto(registered.clientsAt)
     const card = page.locator('li.card', { hasText: clientId })
