@@ -2509,6 +2509,9 @@ export class Application {
       readonly identityId: IdentityId
       readonly roleId: BuiltInRoleId
       readonly scope: BindingScope
+      readonly validForMinutes?: number | undefined
+      readonly purpose?: 'incident' | undefined
+      readonly reason?: string | undefined
     },
     idempotency?: { readonly key: string; readonly requestHash: string },
   ): Promise<PlanView> {

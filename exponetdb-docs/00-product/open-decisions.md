@@ -2350,3 +2350,24 @@ the session. **[DECIDED]** 2026-10-13, source: the owner
 | # | Date | Topic | Decision |
 |---|---|---|---|
 | S11 | 2026-10-21 | Server providers with logos | "Real icons give an application a lot of quality; they are no dependency once copied into the project." The `provider` of a server becomes a long list of well-known providers, each shown with its logo to the left of its name. The selection of the providers and the source of the logos are the implementing session's choice: the list in [`../01-architecture/domain-model.md` §3.2](../01-architecture/domain-model.md#32-physical-layer) (additive; the four Wave 4 values keep their meaning; [OD-49](#od-49-the-server-provider-enum-and-apiv1-ga) for GA) |
+
+## OD-95. Time-bound access defaults
+
+**[OPEN]** (raised 2026-12-05 by the maturation workstream ACC, finding F-2 of
+the UXT-3 walkthrough.) Role bindings may now end
+([`../08-auth-and-security/authorization.md` §3.2](../08-auth-and-security/authorization.md#32-time-bound-bindings-and-incident-access)).
+The workstream took these defaults; each is reversible in code:
+
+1. A binding without an end that reaches production stays allowed (the
+   maturation order said so) and is flagged in the access review. Option: an
+   owner-only policy parameter that requires an end for production-reaching
+   bindings of non-owners.
+2. The incident preset grants `viewer`, `operator` or `developer` on one
+   target for at most 24 hours with a reason. A built-in **data reader** role
+   (`targets.read`, `schema.read`, `data.read`, nothing else) would make the
+   narrowest incident grant possible; it needs a new role, a new Control Store
+   bundle seeding it and a contract change of `RoleId`. Not built.
+3. Longest end of any binding: 365 days (the Control Store allows 366).
+4. Incident access needs no second person; an approval rule for production
+   access grants (UXT-3 F-S4) is a separate question for the approvals work.
+
