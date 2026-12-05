@@ -902,6 +902,9 @@ describe('upgrade from the accepted G3B schema', () => {
         '01M6HQW7JQYHC8YR9KNTQ4PFFZ',
         // The offline key attestation (ADR-0036 §4, 2026-11-07).
         '01M6VGR6HJW1C82CC3N1ADVWVK',
+        // Break-glass v2 (maturation BG, 2026-12): the lifecycle and the notification outbox.
+        '01M93WN10PSR255YCCAVMG5VK7',
+        '01M93WN1ZZDNKQ52TNYJ73X5JG',
       ])
       expect(after.verifications.every((v) => v.status === 'passed')).toBe(true)
       expect(after.state.status).toBe('current')

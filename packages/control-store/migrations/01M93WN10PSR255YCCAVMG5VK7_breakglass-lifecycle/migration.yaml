@@ -1,0 +1,26 @@
+schema: exponetdb.migration/v1
+id: 01M93WN10PSR255YCCAVMG5VK7
+name: breakglass-lifecycle
+description: |
+  Break-glass v2 lifecycle (maturation BG, 2026-12; discovery report
+  break-glass.md §8.3): the activation context of a grant (incident
+  reference, risk tier, notification mode, client, reason digest), the link
+  of each new grant to its activation, revocations (self, owner, admin,
+  system) with the frozen grants.revoked_at set by the revocation's own
+  trigger, the uses of a grant with their plans and operations, and the
+  lifecycle events the worker records (expiry, review due and overdue,
+  escalation, stopped work). System revocation happens in the same
+  transaction as the access change that causes it: an identity disabled or
+  erased, its last owner binding revoked, or its other sessions ended
+  (sign out everywhere, recovery). Additive: new tables, functions and
+  triggers; the frozen breakglass.grants table and its guard stay as they
+  are, and every earlier verify.sql stays true.
+dependsOn:
+  - 01M6VGR6HJW1C82CC3N1ADVWVK
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql

@@ -437,6 +437,17 @@ export function revokeOtherSessions(
       'others_revoked',
       session.sessionId,
     )
+    // Signing out everywhere ends the person's break-glass grants in the same transaction, also
+    // when no other session was open (break-glass.md §8.5); the revocation's trigger sets the
+    // grant's `revoked_at`, and the worker audits the system revocation and stops the work under it.
+    await tx.query(
+      'auth.session.revoke_others.breakglass',
+      `INSERT INTO breakglass.revocations (grant_id, revoked_by, kind, cause)
+       SELECT g.grant_id, NULL, 'system', 'sessions_revoked' FROM breakglass.grants g
+        WHERE g.identity_id = $1 AND g.revoked_at IS NULL AND g.expires_at > clock_timestamp()
+        ORDER BY g.grant_id`,
+      [session.identityId],
+    )
     await audit(tx, deps, meta, session, 'auth.session.revoke_others', { revoked })
     return success({ revoked })
   })

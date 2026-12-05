@@ -1,6 +1,7 @@
 import * as z from 'zod'
 import {
   ApplyChecksumSchema,
+  BreakGlassGrantIdSchema,
   MigrationIdSchema,
   OperationIdSchema,
   PlanIdSchema,
@@ -263,6 +264,8 @@ export const ERRORS = {
     retryable: false,
     title: 'Break-glass required',
     message: 'Only a break-glass grant can override the listed rules.',
+    remediation:
+      'Only a person can activate break-glass, in the Web App (Settings, Break-glass) or with exponetdb break-glass activate, and plan again under the grant; an agent hands the plan to its human and never uses a grant.',
     details: z.strictObject({ rules: z.array(z.string().max(128)).min(1).max(32) }),
   },
   BREAK_GLASS_UNAVAILABLE: {
@@ -280,6 +283,92 @@ export const ERRORS = {
         'rule_not_overridable',
       ]),
     }),
+  },
+  BREAK_GLASS_GRANT_ENDED: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Break-glass grant ended',
+    message:
+      'The break-glass grant this plan was made under was revoked or expired; nothing further under it starts.',
+    remediation:
+      'Plan the change again without the grant, or have the person activate a new grant if the emergency continues.',
+    details: z.strictObject({
+      grantId: BreakGlassGrantIdSchema,
+      state: z.enum(['revoked', 'expired']),
+    }),
+  },
+  BREAK_GLASS_ALREADY_ACTIVE: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Break-glass already active',
+    message: 'The person already holds an active break-glass grant on a named target.',
+    remediation: 'Use the active grant, or revoke it before activating a new one.',
+    details: z.strictObject({ grantIds: z.array(BreakGlassGrantIdSchema).min(1).max(5) }),
+  },
+  BREAK_GLASS_LIMIT_REACHED: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Break-glass limit reached',
+    message: 'The activation exceeds a break-glass limit of the policy.',
+    remediation:
+      'Ask for less (a shorter duration or fewer uses), wait until the window allows it, or ask an owner; an owner may change the limit (rule parameters).',
+    details: z.strictObject({
+      limit: z.enum([
+        'activations_per_day',
+        'grant_minutes_per_target',
+        'tier_duration',
+        'tier_uses',
+        'degraded_duration',
+        'degraded_uses',
+      ]),
+      max: z.int().min(0),
+      riskTier: z.enum(['elevated', 'high', 'critical']).optional(),
+    }),
+  },
+  BREAK_GLASS_REVIEW_OVERDUE: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Break-glass reviews overdue',
+    message: 'Post-incident reviews of earlier grants of this person are overdue.',
+    remediation:
+      'Have the overdue grants reviewed (Settings, Break-glass) before a new activation.',
+    details: z.strictObject({ grantIds: z.array(BreakGlassGrantIdSchema).min(1).max(32) }),
+  },
+  BREAK_GLASS_NOTIFICATION_DEGRADED: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'No external notification channel',
+    message:
+      'No external notification channel is enabled, so only the in-product notification would tell the owners.',
+    remediation:
+      'Acknowledge the degraded notification in the request (acknowledgeDegradedNotification) to activate with the shorter caps, or have an owner enable a webhook channel; an owner may require a channel (rule breakglass.notification-minimum).',
+    details: z.strictObject({
+      enabledChannels: z.int().min(0),
+      degradedAllowed: z.boolean(),
+    }),
+  },
+  BREAK_GLASS_REVIEW_NOT_INDEPENDENT: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Independent review required',
+    message:
+      'This grant must be reviewed by another owner or admin than the person who activated it.',
+    remediation: 'Ask another owner or admin to record the review.',
+  },
+  BREAK_GLASS_RULE_NOT_APPLICABLE: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Rule does not apply',
+    message: 'A named rule cannot apply to this target, so overriding it would grant nothing.',
+    remediation: 'Name only rules the denied plan shows as overridable for this target.',
+    details: z.strictObject({ rules: z.array(z.string().max(128)).min(1).max(32) }),
   },
   OPERATION_NOT_FOUND: {
     group: 'plans_and_operations',

@@ -56,6 +56,10 @@ export const ID_PREFIXES = {
   run: 'Engine run (one supervised backup or restore engine execution on a node, ADR-0037)',
   drl: 'Restore drill (a restore into scratch with its selection, verification and measured duration, ADR-0038)',
   adv: 'Advisor run (one evaluation of the advisor catalog against a target)',
+  bga: "Break-glass activation (one person's activation naming 1 to 5 targets, one grant per target)",
+  ntf: 'Notification (one in-product notification of one recipient)',
+  nch: 'Notification channel (an external delivery channel: webhook or e-mail)',
+  ndl: 'Notification delivery (one external delivery attempt series of one event on one channel)',
   req: 'Request (correlation id, not a stored entity)',
 } as const
 
@@ -94,6 +98,10 @@ export type OperationId = EntityId<'op'>
 export type JobId = EntityId<'job'>
 export type ApprovalId = EntityId<'apr'>
 export type BreakGlassGrantId = EntityId<'bgl'>
+export type BreakGlassActivationId = EntityId<'bga'>
+export type NotificationId = EntityId<'ntf'>
+export type NotificationChannelId = EntityId<'nch'>
+export type NotificationDeliveryId = EntityId<'ndl'>
 export type EvidenceId = EntityId<'evd'>
 export type IdentityId = EntityId<'idn'>
 export type RoleBindingId = EntityId<'rlb'>

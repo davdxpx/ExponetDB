@@ -40,9 +40,12 @@ import {
   BackupRunRequestSchema,
   BaselinePlanRequestSchema,
   BreakGlassActivateRequestSchema,
+  BreakGlassActivationRequestSchema,
   BreakGlassGrantIdSchema,
   BreakGlassGrantListQuerySchema,
   BreakGlassReviewRequestSchema,
+  BreakGlassRevokeAllRequestSchema,
+  BreakGlassRevokeRequestSchema,
   BundleIngestRequestSchema,
   CimdClientRequestSchema,
   CLIENT_STATES,
@@ -100,11 +103,17 @@ import {
   MigrationResumeRequestSchema,
   MigrationRollbackRequestSchema,
   MigrationVerifyRequestSchema,
+  MyBreakGlassGrantListQuerySchema,
   NodeConfigUpdateRequestSchema,
   NodeIdSchema,
   NodeInspectionRequestSchema,
   NodeObservationQuerySchema,
   NodePlanRequestSchema,
+  NotificationChannelChangeRequestSchema,
+  NotificationChannelCreateRequestSchema,
+  NotificationChannelIdSchema,
+  NotificationIdSchema,
+  NotificationListQuerySchema,
   OAuthClientIdSchema,
   OfflineDrillRecordRequestSchema,
   OperationIdSchema,
@@ -1498,6 +1507,86 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         caller(call),
         target(call),
         BreakGlassActivateRequestSchema.parse(call.body),
+        idempotency(call),
+      ),
+    ),
+  // Break-glass v2 (maturation BG; break-glass.md §8.9). No MCP tool reaches any of these.
+  activateBreakGlassOnTargets: async (app, call) =>
+    value(
+      await app.breakGlass.activateOnTargets(
+        caller(call),
+        BreakGlassActivationRequestSchema.parse(call.body),
+        idempotency(call),
+      ),
+    ),
+  getBreakGlassGrant: async (app, call) =>
+    value(
+      await app.breakGlass.detail(
+        caller(call),
+        BreakGlassGrantIdSchema.parse(field(call.params, 'grant')),
+      ),
+    ),
+  revokeBreakGlassGrant: async (app, call) =>
+    value(
+      await app.breakGlass.revoke(
+        caller(call),
+        BreakGlassGrantIdSchema.parse(field(call.params, 'grant')),
+        BreakGlassRevokeRequestSchema.parse(call.body ?? {}),
+      ),
+    ),
+  revokeAllBreakGlassGrants: async (app, call) =>
+    value(
+      await app.breakGlass.revokeAll(
+        caller(call),
+        BreakGlassRevokeAllRequestSchema.parse(call.body),
+      ),
+    ),
+  listMyBreakGlassGrants: async (app, call) => {
+    const query = MyBreakGlassGrantListQuerySchema.parse(call.query)
+    return value(
+      await app.breakGlass.listOwn(caller(call), { state: query.state, ...pageOf(call.query) }),
+    )
+  },
+  revokeMyBreakGlassGrant: async (app, call) =>
+    value(
+      await app.breakGlass.revokeOwn(
+        caller(call),
+        BreakGlassGrantIdSchema.parse(field(call.params, 'grant')),
+        BreakGlassRevokeRequestSchema.parse(call.body ?? {}),
+      ),
+    ),
+  listMyNotifications: async (app, call) => {
+    const query = NotificationListQuerySchema.parse(call.query)
+    return value(
+      await app.breakGlass.notifications(caller(call), {
+        state: query.state,
+        ...pageOf(call.query),
+      }),
+    )
+  },
+  acknowledgeMyNotification: async (app, call) =>
+    value(
+      await app.breakGlass.acknowledge(
+        caller(call),
+        NotificationIdSchema.parse(field(call.params, 'notification')),
+      ),
+    ),
+  listNotificationChannels: async (app, call) => value(await app.breakGlass.channels(caller(call))),
+  planNotificationChannel: async (app, call) =>
+    value(
+      await app.breakGlass.planChannel(
+        caller(call),
+        NotificationChannelCreateRequestSchema.parse(call.body),
+        idempotency(call),
+      ),
+    ),
+  planNotificationChannelChange: async (app, call) =>
+    value(
+      await app.breakGlass.planChannelChange(
+        caller(call),
+        NotificationChannelIdSchema.parse(field(call.params, 'channel')),
+        NotificationChannelChangeRequestSchema.parse(call.body),
+        idempotency(call),
       ),
     ),
   // Wave 8 (order §9): the grants and their post-incident review; nothing here activates one.
@@ -1507,6 +1596,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       await app.breakGlass.list(caller(call), {
         state: query.state,
         review: query.review,
+        reviewState: query.reviewState,
         target: query.target,
         ...pageOf(call.query),
       }),

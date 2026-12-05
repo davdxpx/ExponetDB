@@ -1,9 +1,14 @@
-import { createHash } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import type { NotificationChannel } from '@exponetdb/auth'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { newId, systemClock } from '@exponetdb/kernel'
 import { createLogger, MetricsRegistry, pass, Readiness } from '@exponetdb/observability'
 import { KindRegistry, processNextOperation } from '@exponetdb/operations'
+import {
+  announceAbandoned,
+  attemptDueDeliveries,
+  runBreakGlassLifecycle,
+} from '@exponetdb/registry'
 import {
   generateKeyringText,
   type Keyring,
@@ -72,7 +77,13 @@ beforeAll(async () => {
     mcpAllowedOrigins: [],
     clientRegistration: 'review',
   }
-  const logger = createLogger({ role: 'serve', level: 'warn', write: () => undefined })
+  const logger = createLogger({
+    role: 'serve',
+    level: 'warn',
+    write: (l) => {
+      if (process.env['EXDB_TEST_LOG'] === '1') process.stderr.write(`${l}\n`)
+    },
+  })
   const readiness = new Readiness(systemClock)
   readiness.register({ name: 'control_store', severity: 'critical', run: async () => pass() })
   readiness.register({ name: 'schema', severity: 'critical', run: async () => pass() })
@@ -602,74 +613,1091 @@ describe('reviewing a break-glass grant', () => {
   })
 })
 
-describe('activation', () => {
-  it('stays refused without a notification channel (OD-21), and a review does not change that', async () => {
-    await owner.reauth()
-    const refused = await owner.browser.call(
+/** Records the next revision of a rule's parameters at the installation (as a settings operation would). */
+async function setting(ruleId: string, params: Record<string, unknown>) {
+  await db.asSuperuser((c) =>
+    c.query(
+      `INSERT INTO policy.rule_settings (scope_kind, scope_id, rule_id, revision, params, created_by)
+       SELECT 'installation', 'installation', $1,
+              coalesce((SELECT max(revision) FROM policy.rule_settings
+                         WHERE scope_kind = 'installation' AND rule_id = $1), 0) + 1, $2::jsonb, 'test'`,
+      [ruleId, JSON.stringify(params)],
+    ),
+  )
+}
+
+/** Generous limits, so tests that are not about the limits are not limited by earlier tests. */
+async function generousLimits() {
+  await setting('breakglass.one-active', { maxActivePerTarget: 50 })
+  await setting('breakglass.rate', { activationsPerDay: 1000, grantMinutesPerTargetPerDay: 100000 })
+}
+
+const REASON = 'Staging is down; the hotfix cannot wait for evidence.'
+
+async function activate(
+  p: Person,
+  body: Record<string, unknown>,
+  options: {
+    readonly target?: string
+    readonly channel?: boolean
+    readonly key?: string
+    readonly reauth?: boolean
+  } = {},
+) {
+  const run = async () => {
+    if (options.reauth !== false) await p.reauth()
+    if (options.key !== undefined) {
+      // The browser helper sends no extra header; the idempotent call goes through the raw app.
+      const headers: Record<string, string> = {
+        'content-type': 'application/json',
+        'user-agent':
+          'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36',
+        origin: ORIGIN,
+        'idempotency-key': options.key,
+        cookie: [...p.browser.jar].map(([k, v]) => `${k}=${v}`).join('; '),
+      }
+      const csrf = p.browser.jar.get('__Host-exdb_csrf')
+      if (csrf !== undefined) headers['x-csrf-token'] = csrf
+      const response = await app.request(
+        `${ORIGIN}/api/v1/targets/${options.target ?? prodTarget}/break-glass-grants`,
+        { method: 'POST', headers, body: JSON.stringify(body) },
+      )
+      const text = await response.text()
+      return {
+        status: response.status,
+        body: text.length === 0 ? undefined : JSON.parse(text),
+        text,
+      }
+    }
+    return p.browser.call(
       'POST',
-      `/api/v1/targets/${prodTarget}/break-glass-grants`,
-      { rules: ['migration.staging-evidence'], reason: 'Hotfix for an outage, staging is down.' },
+      `/api/v1/targets/${options.target ?? prodTarget}/break-glass-grants`,
+      body,
     )
+  }
+  return options.channel === true ? withChannel(run) : run()
+}
+
+const lifecycle = () => runBreakGlassLifecycle(storeOf(db, 'exdb_worker'), systemClock)
+
+async function revokeAll() {
+  const r = await owner.browser.call('POST', '/api/v1/break-glass-grants/revoke-all', {
+    reason: 'Test cleanup.',
+  })
+  expect(r.status, r.text).toBe(200)
+  return r.body
+}
+
+async function auditOf(action: string, grantId: string) {
+  const r = await db.asSuperuser((c) =>
+    c.query(
+      `SELECT event::jsonb AS event FROM audit.audit_events
+        WHERE action = $1 AND event::jsonb -> 'changes' ->> 'grantId' = $2 ORDER BY seq`,
+      [action, grantId],
+    ),
+  )
+  return r.rows.map((row) => row.event)
+}
+
+describe('activation without an external channel (decision D-2)', () => {
+  beforeAll(generousLimits)
+
+  it('is refused unless the degraded mode is acknowledged, and the refusal is audited', async () => {
+    const before = await db.asSuperuser((c) =>
+      c.query(`SELECT count(*)::int AS n FROM breakglass.grants`),
+    )
+    const refused = await activate(owner, {
+      rules: ['migration.staging-evidence'],
+      reason: 'Hotfix for an outage, staging is down.',
+    })
     expect([refused.status, refused.body.code, refused.body.details]).toEqual([
       409,
-      'BREAK_GLASS_UNAVAILABLE',
-      { reason: 'notification_channel_not_configured' },
+      'BREAK_GLASS_NOTIFICATION_DEGRADED',
+      { enabledChannels: 0, degradedAllowed: true },
     ])
-    const activated = await db.asSuperuser((c) =>
+    expect(refused.body.remediation).toContain('acknowledgeDegradedNotification')
+    const after = await db.asSuperuser((c) =>
+      c.query(`SELECT count(*)::int AS n FROM breakglass.grants`),
+    )
+    expect(after.rows[0]?.n).toBe(before.rows[0]?.n)
+    const audit = await db.asSuperuser((c) =>
       c.query(
-        `SELECT count(*)::int AS n FROM audit.audit_events WHERE action = 'breakglass.activated'`,
+        `SELECT event::jsonb AS event FROM audit.audit_events
+          WHERE action = 'breakglass.activation_refused' ORDER BY seq DESC LIMIT 1`,
       ),
     )
-    expect(activated.rows[0]?.n).toBe(0)
-    // The new routes take no activation: no POST on the list, no other verb on the review.
+    expect(audit.rows[0]?.event).toMatchObject({
+      actor: { kind: 'human', identityId: owner.identityId },
+      subject: { targetId: prodTarget },
+      changes: {
+        rules: ['migration.staging-evidence'],
+        reasonSha256: expect.stringMatching(/^sha256:/),
+        refusal: { enabledChannels: 0, degradedAllowed: true },
+      },
+      result: { status: 'denied', errorCode: 'BREAK_GLASS_NOTIFICATION_DEGRADED' },
+    })
+    expect(JSON.stringify(audit.rows[0]?.event)).not.toContain('Hotfix for an outage')
+    // The routes take no other activation: no POST on the grant list.
     expect((await owner.browser.call('POST', '/api/v1/break-glass-grants', {})).status).toBe(404)
+  })
+
+  it('activates in acknowledged degraded mode, capped at 30 minutes and 3 uses, and tells every owner in the product', async () => {
+    const tooLong = await activate(owner, {
+      rules: ['migration.staging-verify-digest'],
+      reason: REASON,
+      durationMinutes: 31,
+      acknowledgeDegradedNotification: true,
+    })
+    expect([tooLong.status, tooLong.body.code, tooLong.body.details]).toEqual([
+      409,
+      'BREAK_GLASS_LIMIT_REACHED',
+      { limit: 'degraded_duration', max: 30, riskTier: 'elevated' },
+    ])
+    const tooMany = await activate(owner, {
+      rules: ['migration.staging-verify-digest'],
+      reason: REASON,
+      maxUses: 4,
+      acknowledgeDegradedNotification: true,
+    })
+    expect(tooMany.body.details).toMatchObject({ limit: 'degraded_uses', max: 3 })
+    const granted = await activate(owner, {
+      rules: ['migration.staging-verify-digest'],
+      reason: REASON,
+      durationMinutes: 30,
+      maxUses: 3,
+      incidentRef: 'INC-2026-0042',
+      acknowledgeDegradedNotification: true,
+    })
+    expect(granted.status, granted.text).toBe(201)
+    expect(granted.body).toMatchObject({
+      grantId: expect.stringMatching(/^bgl_/),
+      activationId: expect.stringMatching(/^bga_/),
+      riskTier: 'elevated',
+      notificationMode: 'degraded_acknowledged',
+      incidentRef: 'INC-2026-0042',
+      maxUses: 3,
+      notifications: { recorded: 0, sent: 0, failed: 0 },
+    })
+    // In the same transaction: the activation, the in-product notification of the owner.
+    const inbox = await owner.browser.call('GET', '/api/v1/me/notifications')
+    expect(inbox.status, inbox.text).toBe(200)
+    const mine = inbox.body.items.find(
+      (n: { subject: { grantId: string } }) => n.subject.grantId === granted.body.grantId,
+    )
+    expect(mine).toMatchObject({
+      kind: 'breakglass.activated',
+      acknowledgedAt: null,
+      subject: {
+        targetId: prodTarget,
+        tier: 'prod',
+        rules: ['migration.staging-verify-digest'],
+        notificationMode: 'degraded_acknowledged',
+        activatedBy: { identityId: owner.identityId },
+      },
+    })
+    expect(JSON.stringify(inbox.body)).not.toContain('hotfix cannot wait')
+    expect(inbox.body.unacknowledged).toBeGreaterThanOrEqual(1)
+    // The audit event carries the activation context and the policy decision.
+    const [event] = await auditOf('breakglass.activated', granted.body.grantId)
+    expect(event).toMatchObject({
+      changes: {
+        activationId: granted.body.activationId,
+        riskTier: 'elevated',
+        notificationMode: 'degraded_acknowledged',
+        incidentRef: 'INC-2026-0042',
+      },
+      decision: {
+        decision: 'allow',
+        policyVersion: expect.stringMatching(/^sha256:pv1:/),
+        rules: expect.arrayContaining(['breakglass.notification-minimum', 'breakglass.scope']),
+      },
+    })
+    // Acknowledged once; a repeat answers the first.
+    const ack = await owner.browser.call(
+      'POST',
+      `/api/v1/me/notifications/${mine.notificationId}/acknowledge`,
+    )
+    expect([ack.status, ack.body.acknowledgedAt]).toEqual([200, expect.any(String)])
+    const again = await owner.browser.call(
+      'POST',
+      `/api/v1/me/notifications/${mine.notificationId}/acknowledge`,
+    )
+    expect(again.body.acknowledgedAt).toBe(ack.body.acknowledgedAt)
+    // Another person cannot acknowledge it.
+    const foreign = await admin.browser.call(
+      'POST',
+      `/api/v1/me/notifications/${mine.notificationId}/acknowledge`,
+    )
+    expect([foreign.status, foreign.body.code]).toEqual([404, 'NOT_FOUND'])
+    // The person sees it among their own grants.
+    const own = await owner.browser.call('GET', '/api/v1/me/break-glass-grants?state=active')
+    expect(own.body.items.map((g: { grantId: string }) => g.grantId)).toContain(
+      granted.body.grantId,
+    )
+    expect((await admin.browser.call('GET', '/api/v1/me/break-glass-grants')).body.items).toEqual(
+      [],
+    )
+    await revokeAll()
+  })
+
+  it('refuses rules that cannot apply to the target, and rules break-glass cannot override', async () => {
+    const nonprod = await activate(
+      owner,
+      {
+        rules: ['migration.staging-evidence'],
+        reason: REASON,
+        acknowledgeDegradedNotification: true,
+      },
+      { target: nonprodTarget },
+    )
+    expect([nonprod.status, nonprod.body.code, nonprod.body.details]).toEqual([
+      409,
+      'BREAK_GLASS_RULE_NOT_APPLICABLE',
+      { rules: ['migration.staging-evidence'] },
+    ])
+    const locked = await activate(owner, {
+      rules: ['migration.lint-errors'],
+      reason: REASON,
+      acknowledgeDegradedNotification: true,
+    })
+    expect(locked.body).toMatchObject({
+      code: 'BREAK_GLASS_UNAVAILABLE',
+      details: { reason: 'rule_not_overridable' },
+    })
+    // The connection rule applies on every tier.
+    const connections = await activate(
+      owner,
+      {
+        rules: ['connections.replication-protect'],
+        reason: REASON,
+        acknowledgeDegradedNotification: true,
+      },
+      { target: nonprodTarget },
+    )
+    expect(connections.status, connections.text).toBe(201)
+    expect(connections.body.riskTier).toBe('high')
+    await revokeAll()
   })
 })
 
 describe('activation with a notification channel', () => {
+  beforeAll(generousLimits)
+
   it('binds the reason in the audit by digest and length at every allowed length (BG-5)', async () => {
     for (const length of [20, 256, 257, 1000, 1001, 2000]) {
       const reason = `${'Staging is down, hotfix needed. '.repeat(70)}`.slice(0, length)
       expect([...reason]).toHaveLength(length)
-      const granted = await withChannel(async () => {
-        await owner.reauth()
-        return owner.browser.call('POST', `/api/v1/targets/${nonprodTarget}/break-glass-grants`, {
-          rules: ['migration.staging-verify-digest'],
-          reason,
-          durationMinutes: 5,
-          maxUses: 1,
-        })
-      })
+      const granted = await activate(
+        owner,
+        { rules: ['migration.staging-verify-digest'], reason, durationMinutes: 5, maxUses: 1 },
+        { channel: true },
+      )
       expect(granted.status, `${length}: ${granted.text}`).toBe(201)
       expect(granted.body.reason).toBe(reason)
-      const audit = await db.asSuperuser((c) =>
-        c.query(
-          `SELECT event::jsonb AS event FROM audit.audit_events
-            WHERE action = 'breakglass.activated'
-              AND event::jsonb -> 'changes' ->> 'grantId' = $1`,
-          [granted.body.grantId],
-        ),
-      )
-      const event = audit.rows[0]?.event
+      expect(granted.body.notificationMode).toBe('external')
+      const [event] = await auditOf('breakglass.activated', granted.body.grantId)
       expect(event.changes).toMatchObject({
         reasonLength: length,
         reasonSha256: `sha256:${createHash('sha256').update(reason, 'utf8').digest('hex')}`,
       })
       expect(JSON.stringify(event)).not.toContain(reason.slice(0, 20))
-      // Revoke so the next activation on the target is not limited by this one.
-      await db.asSuperuser((c) =>
-        c.query(`UPDATE breakglass.grants SET revoked_at = clock_timestamp() WHERE grant_id = $1`, [
-          granted.body.grantId,
-        ]),
+      // Revoked by the person, so the next activation on the target is not limited by this one.
+      const revoked = await owner.browser.call(
+        'POST',
+        `/api/v1/me/break-glass-grants/${granted.body.grantId}/revoke`,
+        {},
       )
+      expect(revoked.status, revoked.text).toBe(200)
     }
-    const tooLong = await withChannel(async () => {
-      await owner.reauth()
-      return owner.browser.call('POST', `/api/v1/targets/${nonprodTarget}/break-glass-grants`, {
-        rules: ['migration.staging-verify-digest'],
-        reason: 'x'.repeat(2001),
-      })
-    })
+    const tooLong = await activate(
+      owner,
+      { rules: ['migration.staging-verify-digest'], reason: 'x'.repeat(2001) },
+      { channel: true },
+    )
     expect([tooLong.status, tooLong.body.code]).toEqual([422, 'VALIDATION_FAILED'])
+  })
+
+  it('is idempotent: a retry with the same key answers the same grant, another body is refused', async () => {
+    const key = `bg-${Date.now()}`
+    const body = { rules: ['migration.staging-verify-digest'], reason: REASON, durationMinutes: 10 }
+    const first = await activate(owner, body, { channel: true, key })
+    expect(first.status, first.text).toBe(201)
+    const second = await activate(owner, body, { channel: true, key })
+    expect(second.status, second.text).toBe(201)
+    expect(second.body.grantId).toBe(first.body.grantId)
+    expect(await auditOf('breakglass.activated', first.body.grantId)).toHaveLength(1)
+    const other = await activate(owner, { ...body, durationMinutes: 11 }, { channel: true, key })
+    expect([other.status, other.body.code]).toEqual([422, 'IDEMPOTENCY_KEY_REUSED'])
+    await revokeAll()
+  })
+
+  it('caps duration and uses by the risk tier of the rules', async () => {
+    const critical = await activate(
+      owner,
+      { rules: ['migration.destructive-backup'], reason: REASON, durationMinutes: 31 },
+      { channel: true },
+    )
+    expect([critical.status, critical.body.code, critical.body.details]).toEqual([
+      409,
+      'BREAK_GLASS_LIMIT_REACHED',
+      { limit: 'tier_duration', max: 30, riskTier: 'critical' },
+    ])
+    const high = await activate(
+      owner,
+      {
+        rules: ['migration.staging-evidence', 'migration.staging-verify-digest'],
+        reason: REASON,
+        maxUses: 6,
+      },
+      { channel: true },
+    )
+    expect(high.body.details).toEqual({ limit: 'tier_uses', max: 5, riskTier: 'high' })
+  })
+})
+
+describe('abuse limits (decision D-5)', () => {
+  afterAll(generousLimits)
+
+  it('allows one active grant per person and target', async () => {
+    await generousLimits()
+    await setting('breakglass.one-active', { maxActivePerTarget: 1 })
+    const first = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(first.status, first.text).toBe(201)
+    const second = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect([second.status, second.body.code]).toEqual([409, 'BREAK_GLASS_ALREADY_ACTIVE'])
+    expect(second.body.details.grantIds).toContain(first.body.grantId)
+    await revokeAll()
+    const third = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(third.status, third.text).toBe(201)
+    await revokeAll()
+  })
+
+  it('limits activations per day', async () => {
+    await generousLimits()
+    const { rows } = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT count(DISTINCT coalesce(ga.activation_id, g.grant_id))::int AS n
+           FROM breakglass.grants g LEFT JOIN breakglass.grant_activation ga USING (grant_id)
+          WHERE g.identity_id = $1 AND g.created_at > clock_timestamp() - interval '24 hours'`,
+        [owner.identityId],
+      ),
+    )
+    await setting('breakglass.rate', {
+      activationsPerDay: rows[0]?.n,
+      grantMinutesPerTargetPerDay: 100000,
+    })
+    const refused = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect([refused.status, refused.body.code, refused.body.details]).toEqual([
+      409,
+      'BREAK_GLASS_LIMIT_REACHED',
+      { limit: 'activations_per_day', max: rows[0]?.n },
+    ])
+  })
+
+  it('refuses a person whose earlier grants are unreviewed past the overdue limit', async () => {
+    await generousLimits()
+    const old = await grant({ ageMinutes: 8 * 24 * 60, durationMinutes: 30 })
+    const refused = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect([refused.status, refused.body.code]).toEqual([409, 'BREAK_GLASS_REVIEW_OVERDUE'])
+    expect(refused.body.details.grantIds).toContain(old)
+    // Reviewed by someone else, the person may activate again.
+    await admin.reauth()
+    for (const id of refused.body.details.grantIds) {
+      const r = await admin.browser.call('POST', `/api/v1/break-glass-grants/${id}/review`, {
+        note: NOTE,
+      })
+      expect(r.status, r.text).toBe(200)
+    }
+    const ok = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(ok.status, ok.text).toBe(201)
+    await revokeAll()
+  })
+
+  it('lets an owner require an external channel (owner-only loosening is a policy parameter)', async () => {
+    await generousLimits()
+    await setting('breakglass.notification-minimum', { degradedAllowed: false })
+    try {
+      const refused = await activate(owner, {
+        rules: ['migration.staging-verify-digest'],
+        reason: REASON,
+        acknowledgeDegradedNotification: true,
+      })
+      expect([refused.status, refused.body.code, refused.body.details]).toEqual([
+        409,
+        'BREAK_GLASS_NOTIFICATION_DEGRADED',
+        { enabledChannels: 0, degradedAllowed: false },
+      ])
+    } finally {
+      await setting('breakglass.notification-minimum', { degradedAllowed: true })
+    }
+  })
+})
+
+describe('several targets in one activation', () => {
+  beforeAll(generousLimits)
+
+  it('records one grant per target linked by the activation, and refuses more than five', async () => {
+    await owner.reauth()
+    const r = await withChannel(() =>
+      owner.browser.call('POST', '/api/v1/break-glass-activations', {
+        targets: [prodTarget, nonprodTarget],
+        rules: ['connections.replication-protect'],
+        reason: REASON,
+        incidentRef: 'INC-77',
+      }),
+    )
+    expect(r.status, r.text).toBe(201)
+    expect(r.body).toMatchObject({
+      activationId: expect.stringMatching(/^bga_/),
+      riskTier: 'high',
+      notificationMode: 'external',
+      incidentRef: 'INC-77',
+      notifications: { inProduct: 2, deliveriesQueued: 0 },
+    })
+    expect(r.body.grants.map((g: { targetId: string }) => g.targetId).sort()).toEqual(
+      [prodTarget, nonprodTarget].sort(),
+    )
+    const detail = await owner.browser.call(
+      'GET',
+      `/api/v1/break-glass-grants/${r.body.grants[0].grantId}`,
+    )
+    expect(detail.status, detail.text).toBe(200)
+    expect(detail.body.siblings).toEqual([r.body.grants[1].grantId])
+    expect(detail.body.grant.activation).toMatchObject({
+      activationId: r.body.activationId,
+      targetCount: 2,
+      incidentRef: 'INC-77',
+    })
+    const tooMany = await owner.browser.call('POST', '/api/v1/break-glass-activations', {
+      targets: Array.from({ length: 6 }, () => prodTarget),
+      rules: ['connections.replication-protect'],
+      reason: REASON,
+    })
+    expect([tooMany.status, tooMany.body.code]).toEqual([422, 'VALIDATION_FAILED'])
+    await revokeAll()
+  })
+})
+
+describe('revocation', () => {
+  beforeAll(generousLimits)
+
+  it('is recorded once, by an owner or admin, without re-authentication, with the audit event and the timeline', async () => {
+    const granted = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(granted.status, granted.text).toBe(201)
+    await ageReauth()
+    const r = await admin.browser.call(
+      'POST',
+      `/api/v1/break-glass-grants/${granted.body.grantId}/revoke`,
+      { reason: 'Not needed any more.' },
+    )
+    expect(r.status, r.text).toBe(200)
+    expect(r.body).toMatchObject({
+      state: 'revoked',
+      revocation: {
+        kind: 'admin',
+        cause: 'manual',
+        revokedBy: { identityId: admin.identityId },
+        reason: 'Not needed any more.',
+      },
+      reviewState: 'due',
+    })
+    const again = await owner.browser.call(
+      'POST',
+      `/api/v1/break-glass-grants/${granted.body.grantId}/revoke`,
+      {},
+    )
+    expect([again.status, again.body.code]).toEqual([409, 'CONFLICT'])
+    const [event] = await auditOf('breakglass.revoked', granted.body.grantId)
+    expect(event).toMatchObject({
+      actor: { kind: 'human', identityId: admin.identityId },
+      changes: { kind: 'admin', cause: 'manual', reasonLength: 20 },
+    })
+    expect(JSON.stringify(event)).not.toContain('Not needed')
+    // The person is told in the product.
+    const inbox = await owner.browser.call('GET', '/api/v1/me/notifications')
+    expect(
+      inbox.body.items.some(
+        (n: { kind: string; subject: { grantId: string } }) =>
+          n.kind === 'breakglass.revoked' && n.subject.grantId === granted.body.grantId,
+      ),
+    ).toBe(true)
+    // The timeline shows activation, notification and revocation; never the reason.
+    const detail = await owner.browser.call(
+      'GET',
+      `/api/v1/break-glass-grants/${granted.body.grantId}`,
+    )
+    expect(detail.body.timeline.map((e: { kind: string }) => e.kind)).toEqual(
+      expect.arrayContaining(['activated', 'notified', 'revoked']),
+    )
+    expect(JSON.stringify(detail.body.timeline)).not.toContain('hotfix cannot wait')
+    // Others cannot revoke, an agent-like bearer cannot either.
+    for (const p of [operator, auditor]) {
+      const denied = await p.browser.call(
+        'POST',
+        `/api/v1/break-glass-grants/${granted.body.grantId}/revoke`,
+        {},
+      )
+      expect(denied.status).toBe(403)
+    }
+  })
+
+  it('is enforced by the database: no revocation without its record, never twice', async () => {
+    const id = await grant({ durationMinutes: 60, target: nonprodTarget })
+    const serve = storeOf(db, 'exdb_serve')
+    await expect(
+      serve.transaction('test.breakglass.revoke_direct', (tx) =>
+        tx.query(
+          'test.breakglass.revoke_direct',
+          'UPDATE breakglass.grants SET revoked_at = clock_timestamp() WHERE grant_id = $1',
+          [id],
+        ),
+      ),
+    ).rejects.toThrow()
+    expect(await storedGrant(id)).toMatchObject({ revoked_at: null })
+    await serve.transaction('test.breakglass.revoke_row', (tx) =>
+      tx.query(
+        'test.breakglass.revoke_row',
+        `INSERT INTO breakglass.revocations (grant_id, revoked_by, kind, cause) VALUES ($1, $2, 'owner', 'manual')`,
+        [id, owner.identityId],
+      ),
+    )
+    expect((await storedGrant(id))?.revoked_at).not.toBeNull()
+    await expect(
+      serve.query(
+        'test.breakglass.revoke_twice',
+        `INSERT INTO breakglass.revocations (grant_id, revoked_by, kind, cause) VALUES ($1, $2, 'owner', 'manual')`,
+        [id, owner.identityId],
+      ),
+    ).rejects.toThrow()
+    await expect(
+      serve.query(
+        'test.breakglass.revoke_delete',
+        'DELETE FROM breakglass.revocations WHERE grant_id = $1',
+        [id],
+      ),
+    ).rejects.toThrow()
+  })
+
+  it('happens in the same transaction when the person signs out everywhere, and the worker audits it', async () => {
+    const granted = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(granted.status, granted.text).toBe(201)
+    const out = await owner.browser.call('POST', '/api/v1/me/sessions/revoke-others', {})
+    expect(out.status, out.text).toBe(200)
+    const record = await owner.browser.call(
+      'GET',
+      `/api/v1/break-glass-grants/${granted.body.grantId}`,
+    )
+    expect(record.body.grant).toMatchObject({
+      state: 'revoked',
+      revocation: { kind: 'system', cause: 'sessions_revoked', revokedBy: null },
+    })
+    expect(await auditOf('breakglass.revoked', granted.body.grantId)).toHaveLength(0)
+    await lifecycle()
+    const events = await auditOf('breakglass.revoked', granted.body.grantId)
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
+      actor: { kind: 'system' },
+      changes: { kind: 'system', cause: 'sessions_revoked' },
+    })
+    await lifecycle()
+    expect(await auditOf('breakglass.revoked', granted.body.grantId)).toHaveLength(1)
+  })
+
+  it('happens in the same transaction when an owner is disabled', async () => {
+    const second = await person('owner2@example.test', 'owner')
+    const granted = await activate(
+      second,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(granted.status, granted.text).toBe(201)
+    await owner.reauth()
+    const disabled = await owner.browser.call(
+      'POST',
+      `/api/v1/identities/${second.identityId}/disable`,
+      {},
+    )
+    expect(disabled.status, disabled.text).toBe(200)
+    const r = await db.asSuperuser((c) =>
+      c.query('SELECT kind, cause, revoked_by FROM breakglass.revocations WHERE grant_id = $1', [
+        granted.body.grantId,
+      ]),
+    )
+    expect(r.rows[0]).toEqual({ kind: 'system', cause: 'identity_disabled', revoked_by: null })
+  })
+
+  it('happens in the same transaction when the last owner binding of the person ends', async () => {
+    const third = await person('owner3@example.test', 'owner')
+    const granted = await activate(
+      third,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(granted.status, granted.text).toBe(201)
+    const binding = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT binding_id FROM auth.role_bindings WHERE identity_id = $1 AND role_id = 'owner' AND state = 'active'`,
+        [third.identityId],
+      ),
+    )
+    await owner.reauth()
+    const planned = await owner.browser.call(
+      'DELETE',
+      `/api/v1/role-bindings/${binding.rows[0]?.binding_id}`,
+    )
+    expect(planned.status, planned.text).toBe(201)
+    await owner.reauth()
+    const applied = await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
+    expect(applied.status, applied.text).toBe(202)
+    await drive()
+    const r = await db.asSuperuser((c) =>
+      c.query('SELECT kind, cause FROM breakglass.revocations WHERE grant_id = $1', [
+        granted.body.grantId,
+      ]),
+    )
+    expect(r.rows[0]).toEqual({ kind: 'system', cause: 'role_removed' })
+  })
+
+  it('stops everything with revoke-all, an emergency stop', async () => {
+    const a = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(a.status, a.text).toBe(201)
+    const r = await admin.browser.call('POST', '/api/v1/break-glass-grants/revoke-all', {
+      reason: 'Emergency stop after a suspected compromise.',
+    })
+    expect(r.status, r.text).toBe(200)
+    expect(r.body.revoked).toContain(a.body.grantId)
+    const open = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT count(*)::int AS n FROM breakglass.grants
+          WHERE revoked_at IS NULL AND expires_at > clock_timestamp()`,
+      ),
+    )
+    expect(open.rows[0]?.n).toBe(0)
+    const cause = await db.asSuperuser((c) =>
+      c.query('SELECT cause FROM breakglass.revocations WHERE grant_id = $1', [a.body.grantId]),
+    )
+    expect(cause.rows[0]?.cause).toBe('emergency_stop')
+  })
+})
+
+describe('review of a break-glass v2 grant', () => {
+  beforeAll(generousLimits)
+
+  it('must be independent where another owner or admin exists', async () => {
+    const granted = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(granted.status, granted.text).toBe(201)
+    await owner.browser.call(
+      'POST',
+      `/api/v1/me/break-glass-grants/${granted.body.grantId}/revoke`,
+      {},
+    )
+    await owner.reauth()
+    const self = await owner.browser.call(
+      'POST',
+      `/api/v1/break-glass-grants/${granted.body.grantId}/review`,
+      { note: NOTE },
+    )
+    expect([self.status, self.body.code]).toEqual([409, 'BREAK_GLASS_REVIEW_NOT_INDEPENDENT'])
+    await admin.reauth()
+    const independent = await admin.browser.call(
+      'POST',
+      `/api/v1/break-glass-grants/${granted.body.grantId}/review`,
+      { note: NOTE },
+    )
+    expect(independent.status, independent.text).toBe(200)
+    expect(independent.body).toMatchObject({ reviewState: 'done', independentReviewRequired: true })
+    const [event] = await auditOf('breakglass.reviewed', granted.body.grantId)
+    expect(event.changes).toMatchObject({ selfReviewed: false })
+  })
+})
+
+describe('the worker lifecycle', () => {
+  beforeAll(generousLimits)
+
+  it('escalates an activation no one else acknowledged within 15 minutes, once, to every owner and admin', async () => {
+    const granted = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(granted.status, granted.text).toBe(201)
+    await lifecycle()
+    expect(await auditOf('breakglass.escalated', granted.body.grantId)).toHaveLength(0)
+    // 16 minutes later (the activation's time moved back, the guard set aside for the test).
+    await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query(
+        `UPDATE breakglass.activations SET created_at = created_at - interval '16 minutes'
+          WHERE activation_id = $1`,
+        [granted.body.activationId],
+      )
+      await c.query('COMMIT')
+    })
+    await lifecycle()
+    await lifecycle()
+    expect(await auditOf('breakglass.escalated', granted.body.grantId)).toHaveLength(1)
+    const inbox = await admin.browser.call('GET', '/api/v1/me/notifications')
+    expect(
+      inbox.body.items.some(
+        (n: { kind: string; subject: { grantId: string } }) =>
+          n.kind === 'breakglass.escalated' && n.subject.grantId === granted.body.grantId,
+      ),
+    ).toBe(true)
+    await revokeAll()
+  })
+
+  it('marks a review due when the grant ends, and overdue after the parameter, announcing both', async () => {
+    const granted = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    await owner.browser.call(
+      'POST',
+      `/api/v1/me/break-glass-grants/${granted.body.grantId}/revoke`,
+      {},
+    )
+    await lifecycle()
+    const due = await db.asSuperuser((c) =>
+      c.query(`SELECT kind FROM breakglass.events WHERE grant_id = $1 ORDER BY event_id`, [
+        granted.body.grantId,
+      ]),
+    )
+    expect(due.rows.map((r) => r.kind)).toContain('review_due')
+    await setting('breakglass.review-backlog', { overdueAfterDays: 1 })
+    try {
+      await db.asSuperuser(async (c) => {
+        await c.query('BEGIN')
+        await c.query('SET LOCAL session_replication_role = replica')
+        await c.query(
+          `UPDATE breakglass.revocations SET recorded_at = recorded_at - interval '2 days' WHERE grant_id = $1`,
+          [granted.body.grantId],
+        )
+        await c.query(
+          `UPDATE breakglass.grants SET revoked_at = revoked_at - interval '2 days',
+                  created_at = created_at - interval '2 days', expires_at = expires_at - interval '2 days'
+            WHERE grant_id = $1`,
+          [granted.body.grantId],
+        )
+        await c.query('COMMIT')
+      })
+      await lifecycle()
+      expect(await auditOf('breakglass.review_overdue', granted.body.grantId)).toHaveLength(1)
+      const list = await owner.browser.call('GET', '/api/v1/break-glass-grants?reviewState=overdue')
+      expect(list.body.items.map((g: { grantId: string }) => g.grantId)).toContain(
+        granted.body.grantId,
+      )
+    } finally {
+      await setting('breakglass.review-backlog', { overdueAfterDays: 7 })
+    }
+    await admin.reauth()
+    expect(
+      (
+        await admin.browser.call(
+          'POST',
+          `/api/v1/break-glass-grants/${granted.body.grantId}/review`,
+          {
+            note: NOTE,
+          },
+        )
+      ).status,
+    ).toBe(200)
+  })
+
+  it('writes the expired event once for a grant whose time ran out', async () => {
+    const id = await grant({ ageMinutes: 90, durationMinutes: 30, target: nonprodTarget })
+    await lifecycle()
+    await lifecycle()
+    expect(await auditOf('breakglass.expired', id)).toHaveLength(1)
+  })
+})
+
+describe('the notification outbox with a webhook channel', () => {
+  beforeAll(generousLimits)
+  let channelId = ''
+  const sent: { url: string; headers: Record<string, string>; body: string }[] = []
+  let answer = 200
+  const fakeFetch = async (url: string, init: RequestInit) => {
+    sent.push({
+      url,
+      headers: Object.fromEntries(new Headers(init.headers).entries()),
+      body: String(init.body),
+    })
+    if (answer === 0) throw new TypeError('fetch failed')
+    return new Response(null, { status: answer })
+  }
+  const deliver = () =>
+    attemptDueDeliveries(storeOf(db, 'exdb_worker'), keyring, {
+      fetch: fakeFetch,
+      clock: systemClock,
+    })
+  // Assembled at run time so the repository secret scan does not match a synthetic secret.
+  const SECRET = ['whsec', '0123456789abcdef0123456789abcdef'].join('-')
+
+  it('creates a channel only through a planned, audited operation; neither the URL path nor the secret is ever shown', async () => {
+    await owner.reauth()
+    const planned = await owner.browser.call('POST', '/api/v1/notification-channels', {
+      kind: 'webhook',
+      name: 'Ops pager',
+      webhookEndpoint: 'https://hooks.example.test/T0K3N/break-glass',
+      secret: SECRET,
+    })
+    expect(planned.status, planned.text).toBe(201)
+    expect(planned.text).not.toContain('T0K3N')
+    expect(planned.text).not.toContain(SECRET)
+    for (const bad of [
+      { webhookEndpoint: 'http://hooks.example.test/x' },
+      { webhookEndpoint: 'https://127.0.0.1/x' },
+      { webhookEndpoint: 'https://localhost/x' },
+      { webhookEndpoint: 'https://user:pw@hooks.example.test/x' },
+      { secret: 'short' },
+    ]) {
+      const r = await owner.browser.call('POST', '/api/v1/notification-channels', {
+        kind: 'webhook',
+        name: 'Bad',
+        webhookEndpoint: 'https://hooks.example.test/x',
+        secret: SECRET,
+        ...bad,
+      })
+      expect([r.status, r.body.code], JSON.stringify(bad)).toEqual([422, 'VALIDATION_FAILED'])
+    }
+    // An operator cannot plan one.
+    await operator.reauth()
+    expect(
+      (
+        await operator.browser.call('POST', '/api/v1/notification-channels', {
+          kind: 'webhook',
+          name: 'Mine',
+          webhookEndpoint: 'https://hooks.example.test/x',
+          secret: SECRET,
+        })
+      ).status,
+    ).toBe(403)
+    await owner.reauth()
+    const applied = await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
+    expect(applied.status, applied.text).toBe(202)
+    await drive()
+    const list = await owner.browser.call('GET', '/api/v1/notification-channels')
+    expect(list.status, list.text).toBe(200)
+    expect(list.body.items).toHaveLength(1)
+    expect(list.body.items[0]).toMatchObject({
+      kind: 'webhook',
+      name: 'Ops pager',
+      endpointHost: 'hooks.example.test',
+      state: 'enabled',
+      revision: 1,
+    })
+    expect(list.text).not.toContain('T0K3N')
+    channelId = list.body.items[0].channelId
+    const audit = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT event::text AS t FROM audit.audit_events WHERE action = 'notify.channel.create'`,
+      ),
+    )
+    expect(audit.rows).toHaveLength(1)
+    expect(audit.rows[0]?.t).not.toContain('T0K3N')
+    expect(audit.rows[0]?.t).not.toContain(SECRET)
+    // serve cannot change a channel directly.
+    await expect(
+      storeOf(db, 'exdb_serve').query(
+        'test.notify.direct',
+        `UPDATE notify.channels SET state = 'disabled' WHERE channel_id = $1`,
+        [channelId],
+      ),
+    ).rejects.toThrow()
+    // The announcement of the new channel went out signed.
+    await deliver()
+    expect(sent.at(-1)?.url).toBe('https://hooks.example.test/T0K3N/break-glass')
+  })
+
+  it('activates in external mode without the e-mail channel, delivers a signed payload without the reason, and retries a failure', async () => {
+    sent.length = 0
+    answer = 503
+    const granted = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { target: nonprodTarget },
+    )
+    expect(granted.status, granted.text).toBe(201)
+    expect(granted.body.notificationMode).toBe('external')
+    // Nothing was sent by serve; the delivery waits in the outbox.
+    expect(sent).toHaveLength(0)
+    const first = await deliver()
+    expect(first).toMatchObject({ attempted: 1, sent: 0, failed: 1 })
+    const pending = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT status, attempts, last_error_code, next_attempt_at > clock_timestamp() + interval '50 seconds' AS later
+           FROM notify.deliveries WHERE activation_id = $1`,
+        [granted.body.activationId],
+      ),
+    )
+    expect(pending.rows[0]).toEqual({
+      status: 'failed',
+      attempts: 1,
+      last_error_code: 'http_503',
+      later: true,
+    })
+    // Not due again yet.
+    expect((await deliver()).attempted).toBe(0)
+    await db.asSuperuser(async (c) => {
+      await c.query(
+        `UPDATE notify.deliveries SET next_attempt_at = clock_timestamp() WHERE activation_id = $1`,
+        [granted.body.activationId],
+      )
+    })
+    answer = 200
+    expect(await deliver()).toMatchObject({ attempted: 1, sent: 1 })
+    const request = sent.at(-1)
+    if (request === undefined) throw new Error('no request')
+    const body = JSON.parse(request.body)
+    expect(body).toMatchObject({
+      schema: 'exponetdb.notification/v1',
+      event: 'breakglass.activated',
+      activationId: granted.body.activationId,
+      rules: ['connections.replication-protect'],
+      notificationMode: 'external',
+      grants: [{ grantId: granted.body.grantId, targetId: nonprodTarget, tier: 'nonprod' }],
+    })
+    expect(request.body).not.toContain('hotfix cannot wait')
+    expect(request.body).not.toContain(SECRET)
+    const signature = request.headers['exponetdb-signature'] ?? ''
+    const [t, v1] = signature.split(',').map((p) => p.split('=')[1])
+    expect(v1).toBe(
+      createHmac('sha256', SECRET).update(`${t}.${request.body}`, 'utf8').digest('hex'),
+    )
+    expect(request.headers['exponetdb-delivery']).toBe(body.deliveryId)
+    // The detail shows the delivery.
+    const detail = await owner.browser.call(
+      'GET',
+      `/api/v1/break-glass-grants/${granted.body.grantId}`,
+    )
+    expect(detail.body.deliveries.some((d: { status: string }) => d.status === 'sent')).toBe(true)
+    await revokeAll()
+  })
+
+  it('abandons a delivery after 72 hours and tells the owners and admins in the product', async () => {
+    answer = 0
+    const granted = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { target: nonprodTarget },
+    )
+    expect(granted.status, granted.text).toBe(201)
+    expect((await deliver()).failed).toBeGreaterThanOrEqual(1)
+    await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query(
+        `UPDATE notify.deliveries SET created_at = created_at - interval '73 hours' WHERE activation_id = $1`,
+        [granted.body.activationId],
+      )
+      await c.query('COMMIT')
+    })
+    const run = await deliver()
+    expect(run.abandoned.length).toBeGreaterThanOrEqual(1)
+    await announceAbandoned(storeOf(db, 'exdb_worker'), systemClock, run.abandoned)
+    const inbox = await admin.browser.call('GET', '/api/v1/me/notifications')
+    expect(
+      inbox.body.items.some(
+        (n: { kind: string; subject: { activationId: string } }) =>
+          n.kind === 'notification.delivery_abandoned' &&
+          n.subject.activationId === granted.body.activationId,
+      ),
+    ).toBe(true)
+    answer = 200
+    await revokeAll()
+  })
+
+  it('disables the channel through a planned operation, announced on the channel itself', async () => {
+    sent.length = 0
+    await owner.reauth()
+    const planned = await owner.browser.call(
+      'POST',
+      `/api/v1/notification-channels/${channelId}/change-plans`,
+      { state: 'disabled' },
+    )
+    expect(planned.status, planned.text).toBe(201)
+    await owner.reauth()
+    expect(
+      (await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})).status,
+    ).toBe(202)
+    await drive()
+    await deliver()
+    expect(sent.some((s) => JSON.parse(s.body).event === 'notify.channel_changed')).toBe(true)
+    const list = await owner.browser.call('GET', '/api/v1/notification-channels')
+    expect(list.body.items[0]).toMatchObject({ state: 'disabled', revision: 2 })
+    // Without an enabled channel the degraded acknowledgement is needed again.
+    const refused = await activate(owner, {
+      rules: ['migration.staging-verify-digest'],
+      reason: REASON,
+    })
+    expect(refused.body.code).toBe('BREAK_GLASS_NOTIFICATION_DEGRADED')
+  })
+})
+
+describe('the audit invariant', () => {
+  beforeAll(generousLimits)
+
+  it('records no grant when the audit event cannot be written', async () => {
+    const before = await db.asSuperuser((c) =>
+      c.query('SELECT count(*)::int AS n FROM breakglass.grants'),
+    )
+    await owner.reauth()
+    await db.asSuperuser((c) => c.query('REVOKE INSERT ON audit.audit_events FROM exdb_serve'))
+    try {
+      const r = await activate(
+        owner,
+        { rules: ['connections.replication-protect'], reason: REASON },
+        { channel: true, target: nonprodTarget, reauth: false },
+      )
+      expect(r.status).toBeGreaterThanOrEqual(500)
+    } finally {
+      await db.asSuperuser((c) => c.query('GRANT INSERT ON audit.audit_events TO exdb_serve'))
+    }
+    const after = await db.asSuperuser((c) =>
+      c.query('SELECT count(*)::int AS n FROM breakglass.grants'),
+    )
+    expect(after.rows[0]?.n).toBe(before.rows[0]?.n)
   })
 })

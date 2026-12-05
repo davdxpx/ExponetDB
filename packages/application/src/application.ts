@@ -680,8 +680,12 @@ export class Application {
       parties: (caller) => readParties(caller as Caller),
     })
     this.breakGlass = new BreakGlassUseCases(host, {
-      channel: deps.auth.channel,
-      dispatch: (pending) => dispatchNotifications(deps.auth.store, deps.auth.channel, pending),
+      notifier: {
+        channel: deps.auth.channel,
+        dispatch: (pending) => dispatchNotifications(deps.auth.store, deps.auth.channel, pending),
+      },
+      principal: (caller) => idempotencyPrincipal(caller as Caller),
+      publicOrigin: deps.auth.config.publicOrigin,
     })
   }
 

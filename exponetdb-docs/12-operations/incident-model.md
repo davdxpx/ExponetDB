@@ -116,6 +116,6 @@ tested with the feature that introduces the condition.
 
 - Incident record (Control Store) links: findings, operations, plans,
   break-glass activations, snapshots; timeline exported to the owner's notes.
-- Every break-glass use gets a review entry within 7 days (policy reminder).
+- Every break-glass grant gets a review: it is `due` when the grant ends and `overdue` after 7 days (parameter of `breakglass.review-backlog`); the worker announces both to owners and admins, and a person with an overdue review of their own cannot activate again (maturation BG, 2026-12). **[PLANNED]** A separate incident record does not exist; an activation carries an optional incident reference (`incidentRef`).
 - A runbook that was wrong or missing is updated in the same week; a recurring
   condition gets an advisor rule or a policy.

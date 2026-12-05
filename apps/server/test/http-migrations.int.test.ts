@@ -838,8 +838,9 @@ describe('break-glass over REST', () => {
     expect(JSON.stringify(planned.body.change)).not.toContain('prod_only (id int)')
   })
 
-  it('refuses an activation without a notification channel, and without a fresh re-authentication', async () => {
+  it('refuses an activation without a notification channel unless the degraded mode is acknowledged, and without a fresh re-authentication', async () => {
     await reauth()
+    // Decision D-2: without an external channel only an acknowledged degraded activation is allowed.
     const refused = await owner.browser.call(
       'POST',
       `/api/v1/targets/${ids.productionTarget}/break-glass-grants`,
@@ -848,8 +849,18 @@ describe('break-glass over REST', () => {
     )
     expect(refused.status).toBe(409)
     expect(refused.body).toMatchObject({
-      code: 'BREAK_GLASS_UNAVAILABLE',
-      details: { reason: 'notification_channel_not_configured' },
+      code: 'BREAK_GLASS_NOTIFICATION_DEGRADED',
+      details: { enabledChannels: 0, degradedAllowed: true },
+    })
+    const refusals = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT event::jsonb -> 'result' AS result FROM audit.audit_events
+          WHERE action = 'breakglass.activation_refused' ORDER BY seq DESC LIMIT 1`,
+      ),
+    )
+    expect(refusals.rows[0]?.result).toEqual({
+      status: 'denied',
+      errorCode: 'BREAK_GLASS_NOTIFICATION_DEGRADED',
     })
     await ageReauth()
     const stale = await owner.browser.call(
