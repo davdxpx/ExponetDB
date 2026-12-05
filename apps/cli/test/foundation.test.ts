@@ -13,6 +13,7 @@ import { OUTPUT_SCHEMA, result } from '../src/output/model.ts'
 import { renderHuman, renderJson, renderNdjson, type Terminal } from '../src/output/render.ts'
 import { clean, cleanLine, truncate, width } from '../src/output/text.ts'
 import { planBlocks } from '../src/output/views.ts'
+import { CLI_VERSION } from '../src/version.ts'
 import { testIo } from './support.ts'
 
 /**
@@ -82,11 +83,12 @@ describe('the command registry', () => {
     for (const argv of [['--version'], ['version']]) {
       const out = await cli(argv)
       expect(out.code).toBe(0)
-      expect(out.stdout).toMatch(/0\.6\.0/)
+      // The release train writes CLI_VERSION (versioning.md); the test never pins a number.
+      expect(out.stdout).toContain(CLI_VERSION)
     }
     const json = JSON.parse((await cli(['version', '-o', 'json'])).stdout)
     expect(json.data).toMatchObject({
-      version: '0.6.0',
+      version: CLI_VERSION,
       commit: 'source',
       outputSchema: OUTPUT_SCHEMA,
     })

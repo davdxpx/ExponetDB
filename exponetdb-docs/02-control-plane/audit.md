@@ -268,6 +268,21 @@ back with the change it audits; an event that does not match the contract is
 `audit_event_invalid` before the database is touched. Every runtime login
 (`exdb_serve`, `exdb_worker`, `exdb_gateway`, `exdb_audit_maint`) may append.
 
+**[DECIDED]** (maturation STB-03, STB-04, 2026-12-05) **Audit last, one lock
+order.** Because the chain lock is installation-wide, a transaction that
+also reads a target or takes operation domain rows (`operations.operation_locks`)
+appends its audit events after those: domain rows first, the chain lock
+last. The worker's start defers the audit event of an operation it
+supersedes (`transitionOperation(..., { deferAudit })`, then
+`appendDeferredAudit`) until after its locks, its binding check and its
+dispatch admission, so no audited write of the installation waits on a
+target's answer and a recovery start cannot deadlock with an ordinary start
+over a domain row. A deadlock (`40P01`) or serialization failure (`40001`)
+that still ends inside an append is rethrown as the Control Store's
+`control_store_serialization_failure` (answered `CONTROL_PLANE_DEGRADED`,
+retryable), not as `audit_append_failed`: the transaction lost a race, the
+audit chain is fine, and nothing of the transaction was written.
+
 ## 4. Immutability and integrity
 
 **[DECIDED] V1**, implemented in Wave 2 by the Control Store bundle
