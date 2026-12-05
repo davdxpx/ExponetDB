@@ -63,6 +63,40 @@ is valid (`indisvalid AND indisready`).
 Foreign keys follow the same shape: `ADD CONSTRAINT ... NOT VALID`, then
 `VALIDATE CONSTRAINT` in a separate bundle.
 
+## A minimal bundle (maturation AGT)
+
+One `migration_plan` call with a complete bundle (`bundle_ingest` takes the
+same `bundles` and `defaults`):
+
+```json
+{
+  "target": "<product>/<project>/staging",
+  "idempotencyKey": "add-notes-1",
+  "defaults": { "role": "<execution role alias>", "lockTimeout": "5s", "searchPath": ["public"] },
+  "bundles": [{
+    "directory": "01JB2Z6G8M4Q7R9T1V3W5X7Y9Z_add-notes",
+    "files": {
+      "migration.yaml": "schema: exponetdb.migration/v1\nid: 01JB2Z6G8M4Q7R9T1V3W5X7Y9Z\nname: add-notes\ndescription: Notes on accounts.\ndependsOn: []\nexecution:\n  transactional: true\ncompatibility:\n  declared: additive\nverification:\n  expectations: auto\n  runtimeChecks: verify.sql\n",
+      "up.sql": "ALTER TABLE public.accounts ADD COLUMN notes text;\n",
+      "verify.sql": "-- check: notes exist\nSELECT count(*) = 1 AS ok FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'accounts' AND column_name = 'notes';\n"
+    }
+  }]
+}
+```
+
+- The directory is `<id>_<name>`: the same ULID as `id` and the same
+  lower-case, hyphenated `name` as the manifest.
+- `defaults` is the `defaults` block of the project's
+  `exponetdb.project.yaml` and part of the apply checksum: send the same
+  block for every target of the project. `role` names an **execution role
+  alias** the project defines (`executionRoles`, a NOLOGIN owner);
+  `migration_validate` lists the aliases a target resolves. An unknown alias
+  is `unresolved_execution_role`.
+- `migration_validate` (any grant that covers the target) and
+  `migration_lint` (a grant covering both tiers) report every lint finding
+  of a set of bundles at once without planning; a denied plan is refused
+  with its blocking rules, and `plan_explain` explains them.
+
 ## verify.sql
 
 Each top-level `SELECT` is one check, named by a `-- check: <name>`
