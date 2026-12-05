@@ -1,17 +1,26 @@
 import {
+  Badge,
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@exponetdb/ui'
+import {
   Admonition,
   PageContainer,
   PageHeader,
+  PageHeaderAside,
   PageHeaderDescription,
   PageHeaderMeta,
   PageHeaderSummary,
   PageHeaderTitle,
-  PageSection,
-  PageSectionContent,
-  PageSectionDescription,
-  PageSectionMeta,
-  PageSectionSummary,
-  PageSectionTitle,
+  ROW_LINK_ROW,
+  RowLink,
+  TimestampInfo,
+  UntrustedName,
 } from '@exponetdb/ui-patterns'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { type ReactNode, useId, useState } from 'react'
@@ -20,29 +29,25 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { CreateButton } from '../../lib/ui/create-button.tsx'
 import { installationQuery } from '../settings/keys.ts'
 import { LoadMore } from '../target-ops/paged.tsx'
-import { CimdForm } from './cimd-form.tsx'
-import { ClientCard } from './client-card.tsx'
+import { CimdSheet } from './cimd-form.tsx'
+import { stateVariant } from './client-card.tsx'
+import { type ClientsSearch, isStateFilter, STATE_FILTERS } from './clients-search.ts'
 import { Field, NativeSelect } from './fields.tsx'
 import { ACCESS_PAGE_LIMIT, type ClientStateFilter, oauthClientsQuery } from './keys.ts'
 import { ListView } from './list-view.tsx'
-import { canManageAccess, clientStateLabel } from './model.ts'
+import {
+  canManageAccess,
+  clientKindLabel,
+  clientStateLabel,
+  type OAuthClient,
+  registrationLabel,
+} from './model.ts'
 import { NoMatch } from './no-match.tsx'
 import { loadedPages } from './paged-list.ts'
 import { StatusLines, useStatusLine } from './status.tsx'
-
-const STATE_FILTERS: readonly ClientStateFilter[] = [
-  'all',
-  'pending',
-  'active',
-  'rejected',
-  'disabled',
-]
-
-function isStateFilter(value: string): value is ClientStateFilter {
-  return (STATE_FILTERS as readonly string[]).includes(value)
-}
 
 function stateFilterLabel(filter: ClientStateFilter): string {
   return filter === 'all' ? t('access.clients.filter.all') : clientStateLabel(filter)
@@ -65,13 +70,22 @@ function stateFilterLabel(filter: ClientStateFilter): string {
  * `activeGrantCount`); a server that does not send them is said not to report
  * them, and no use is ever turned into "never used".
  */
-export function OAuthClientsPage(): ReactNode {
+export function OAuthClientsPage({
+  search = {},
+  onSearch = () => undefined,
+}: {
+  readonly search?: ClientsSearch
+  readonly onSearch?: (next: ClientsSearch) => void
+}): ReactNode {
   const { client } = useApi()
   const me = useMe()
   const canManage = canManageAccess(me)
   const line = useStatusLine()
   const filterId = useId()
-  const [filter, setFilter] = useState<ClientStateFilter>('all')
+  const [adding, setAdding] = useState(false)
+  const filter: ClientStateFilter = search.state ?? 'all'
+  const setFilter = (next: ClientStateFilter): void =>
+    onSearch(next === 'all' ? {} : { state: next })
   const query = useInfiniteQuery(oauthClientsQuery(client, filter))
   const readable = toReadable(loadedPages(query), {
     missing: (page) =>
@@ -91,6 +105,11 @@ export function OAuthClientsPage(): ReactNode {
             <PageHeaderTitle>{t('access.clients.title')}</PageHeaderTitle>
             <PageHeaderDescription>{t('access.clients.description')}</PageHeaderDescription>
           </PageHeaderSummary>
+          {canManage ? (
+            <PageHeaderAside>
+              <CreateButton onClick={() => setAdding(true)}>{t('access.clients.new')}</CreateButton>
+            </PageHeaderAside>
+          ) : null}
         </PageHeaderMeta>
       </PageHeader>
       <PageContainer>
@@ -109,19 +128,7 @@ export function OAuthClientsPage(): ReactNode {
           />
           <StatusLines line={line} />
         </div>
-        {canManage ? (
-          <PageSection>
-            <PageSectionMeta>
-              <PageSectionSummary>
-                <PageSectionTitle>{t('access.cimd.title')}</PageSectionTitle>
-                <PageSectionDescription>{t('access.cimd.description')}</PageSectionDescription>
-              </PageSectionSummary>
-            </PageSectionMeta>
-            <PageSectionContent>
-              <CimdForm line={line} />
-            </PageSectionContent>
-          </PageSection>
-        ) : (
+        {canManage ? null : (
           <p className="pt-6 text-sm text-foreground-light">{t('access.manage.missing')}</p>
         )}
         <section aria-label={t('access.clients.list')} className="flex flex-col gap-4 pt-12 pb-12">
@@ -158,6 +165,13 @@ export function OAuthClientsPage(): ReactNode {
             }
             emptyTitle={t('access.clients.empty.title')}
             emptyDescription={t('access.clients.empty.body')}
+            emptyAction={
+              canManage ? (
+                <CreateButton onClick={() => setAdding(true)}>
+                  {t('access.clients.new')}
+                </CreateButton>
+              ) : undefined
+            }
             onRetry={() => void query.refetch()}
             busy={query.isFetching && !query.isFetchingNextPage}
           >
@@ -168,11 +182,7 @@ export function OAuthClientsPage(): ReactNode {
                 )
               ) : (
                 <>
-                  <ul id="client-list" className="cards flex flex-col gap-4">
-                    {page.items.map((item) => (
-                      <ClientCard key={item.id} client={item} line={line} canManage={canManage} />
-                    ))}
-                  </ul>
+                  <ClientTable clients={page.items} />
                   <LoadMore
                     more={page.nextCursor !== null}
                     loading={query.isFetchingNextPage}
@@ -185,7 +195,71 @@ export function OAuthClientsPage(): ReactNode {
           </ListView>
         </section>
       </PageContainer>
+      {adding ? <CimdSheet line={line} onClose={() => setAdding(false)} /> : null}
     </>
+  )
+}
+
+/** One row per client whose name is the row's link to the client's page. */
+function ClientTable({ clients }: { readonly clients: readonly OAuthClient[] }): ReactNode {
+  return (
+    <Table id="client-list">
+      <TableCaption className="sr-only">{t('access.clients.list')}</TableCaption>
+      <TableHeader>
+        <TableRow>
+          <TableHead scope="col">{t('access.clients.column.name')}</TableHead>
+          <TableHead scope="col">{t('access.clients.column.registration')}</TableHead>
+          <TableHead scope="col">{t('access.clients.column.state')}</TableHead>
+          <TableHead scope="col">{t('access.clients.column.lastUsed')}</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {clients.map((item) => (
+          <TableRow
+            key={item.id}
+            data-client={item.id}
+            className={`state-${item.state} ${ROW_LINK_ROW}`}
+          >
+            <TableCell>
+              <RowLink href={`/access/oauth-clients/${item.id}`}>
+                <UntrustedName
+                  name={item.name}
+                  unverified={!item.firstParty}
+                  label={t('access.client.name')}
+                />
+              </RowLink>
+              {/* The client_id tells look-alike names apart; cut here, whole on the client's page. */}
+              <div className="mt-0.5 text-xs text-foreground-light" data-slot="client-id">
+                <UntrustedName
+                  name={item.clientId}
+                  mono
+                  expandable={false}
+                  maxCodePoints={64}
+                  label={t('access.client.clientId')}
+                />
+              </div>
+            </TableCell>
+            <TableCell className="text-sm text-foreground-light">
+              {registrationLabel(item.registration)}, {clientKindLabel(item.kind)}
+            </TableCell>
+            <TableCell>
+              <Badge variant={stateVariant(item.state)} data-state={item.state}>
+                {clientStateLabel(item.state)}
+              </Badge>
+            </TableCell>
+            <TableCell className="text-sm text-foreground-light">
+              {item.lastUsedAt === undefined ? (
+                t('access.client.lastUsed.notReported')
+              ) : item.lastUsedAt === null ? (
+                t('access.client.lastUsed.none')
+              ) : (
+                <TimestampInfo timestamp={item.lastUsedAt} />
+              )}
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
   )
 }
 
