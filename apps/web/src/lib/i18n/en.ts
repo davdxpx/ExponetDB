@@ -29,6 +29,7 @@ import { projectsMessages } from './messages/projects.ts'
 import { refusalMessages } from './messages/refusals.ts'
 import { repositoryLifecycleMessages } from './messages/repository-lifecycle.ts'
 import { schemaMessages } from './messages/schema.ts'
+import { sessionEndedMessages } from './messages/session-ended.ts'
 import { settingsMessages } from './messages/settings.ts'
 import { sqlMessages } from './messages/sql.ts'
 import { sqlstateMessages } from './messages/sqlstate.ts'
@@ -151,6 +152,7 @@ export const CATALOG_PARTS = {
   errorCodes: errorCodeMessages,
   nodeEnrollment: nodeEnrollmentMessages,
   backupPrerequisites: backupPrerequisitesMessages,
+  sessionEnded: sessionEndedMessages,
 } as const
 
 export const en = {
@@ -186,6 +188,7 @@ export const en = {
   ...errorCodeMessages,
   ...nodeEnrollmentMessages,
   ...backupPrerequisitesMessages,
+  ...sessionEndedMessages,
 } as const
 
 export type MessageKey = keyof typeof en
