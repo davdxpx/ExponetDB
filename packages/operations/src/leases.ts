@@ -45,7 +45,16 @@ export interface ClaimOptions {
   readonly kinds: readonly string[]
   readonly clock: Clock
   readonly leaseMs?: number
+  /**
+   * The backoff after a failed start (STB-01): a queued operation whose last start failed is not
+   * claimed again before this, doubled per failed start, has passed, so one operation that cannot
+   * start never takes every claim. Default {@link START_RETRY_MS}.
+   */
+  readonly startRetryMs?: number
 }
+
+/** The first backoff after a failed start (the driver's default too). */
+export const START_RETRY_MS = 5_000
 
 export async function claimNextOperation(
   store: ControlStore,
@@ -83,10 +92,20 @@ export async function claimNextOperation(
                                       WHERE e.operation_id = operations.operation_id
                                         AND e.kind IN ('locks_waiting', 'locks_acquired'))
                    AND w.kind = 'locks_waiting'))
+          -- STB-01: a queued operation whose start failed waits out a doubling backoff before it is
+          -- claimed again, so it cannot take every claim of the worker (the driver ends it at its cap).
+          AND NOT (state = 'queued' AND EXISTS (
+                SELECT 1 FROM (SELECT count(*) AS n, max(f.at) AS last
+                                 FROM operations.operation_events f
+                                WHERE f.operation_id = operations.operation_id
+                                  AND f.kind = 'step_finished' AND f.detail ->> 'step' = 'start') s
+                 WHERE s.n > 0
+                   AND s.last > clock_timestamp() - make_interval(secs =>
+                         $3::double precision / 1000 * power(2, least(s.n - 1, 10)))))
         ORDER BY created_at, operation_id
         LIMIT 1
           FOR UPDATE SKIP LOCKED`,
-      [options.kinds, RECONCILE_RETRY_SECONDS],
+      [options.kinds, RECONCILE_RETRY_SECONDS, options.startRetryMs ?? START_RETRY_MS],
     )
     const row = rows[0]
     if (row === undefined) {

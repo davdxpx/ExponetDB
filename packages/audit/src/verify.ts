@@ -47,6 +47,11 @@ export interface VerifyOptions {
   /** Start after this checkpoint instead of at the oldest event. */
   readonly fromCheckpointSeq?: number
   readonly batchSize?: number
+  /**
+   * Stops the verification between batches (REV-STAB F5: a maintenance task whose lease was lost
+   * stops); the signal's reason is thrown, nothing is concluded about the chain.
+   */
+  readonly signal?: AbortSignal
 }
 
 interface Anchor {
@@ -135,6 +140,7 @@ export async function verifyAuditChain(
   let prevHash = anchor.prevHash
   let verified = 0
   for (;;) {
+    options.signal?.throwIfAborted()
     const { rows } = await q.query(
       'audit.verify.batch',
       `SELECT seq, occurred_at, event_id, action, phase, actor_kind, actor_id, operation_id, plan_id,

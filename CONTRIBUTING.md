@@ -39,7 +39,11 @@ Thanks for looking. Contributions are welcome, within the terms of the
 
 4. Use Conventional Commits (`feat:`, `fix:`, `docs:` …), keep commits atomic
    (code, tests and docs together), and open a pull request that says what
-   changed and why.
+   changed and why. Its title is the changelog entry and its sections follow
+   the template; the PR checks set the labels and say what is missing
+   ([pull requests](./exponetdb-docs/12-operations/pull-requests.md)).
+   Never edit a version by hand: the release train sets them
+   ([versioning](./exponetdb-docs/12-operations/versioning.md)).
 
 ## What gets declined
 
