@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import type { NotificationChannel } from '@exponetdb/auth'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { newId, systemClock } from '@exponetdb/kernel'
 import { createLogger, MetricsRegistry, pass, Readiness } from '@exponetdb/observability'
@@ -34,6 +36,9 @@ import {
 let db: MigratedTestDatabase
 let keyring: Keyring
 let app: ReturnType<typeof createPublicApp>
+let quiet: ReturnType<typeof createPublicApp>
+let loud: ReturnType<typeof createPublicApp>
+const delivered: { kind: string; to: string }[] = []
 let registry: KindRegistry
 let owner: Person
 let admin: Person
@@ -72,15 +77,48 @@ beforeAll(async () => {
   readiness.register({ name: 'control_store', severity: 'critical', run: async () => pass() })
   readiness.register({ name: 'schema', severity: 'critical', run: async () => pass() })
   await readiness.evaluate()
-  // No notification channel: activation must stay refused (OD-21).
+  // No notification channel (the production default): activation needs the degraded acknowledgement.
+  quiet = await build(config, logger, readiness, undefined)
+  app = quiet
+  // The same installation with a test e-mail channel, for the activations with a channel.
+  loud = await build(config, logger, readiness, {
+    name: 'email',
+    async deliver(n) {
+      delivered.push({ kind: n.kind, to: n.to })
+      return { ok: true }
+    },
+  })
+  owner = await enrollOwner(db, (input, init) => app.request(input, init))
+  registry = new KindRegistry(
+    workerKinds({ store: worker, keyring }, { clock: systemClock }, db.installationId),
+  )
+  world = await registryWorld(db)
+  nonprodTarget = await placeTarget(db, world, 'nonprod')
+  prodTarget = await placeTarget(db, world, 'prod')
+  admin = await person('admin@example.test', 'admin')
+  operator = await person('operator@example.test', 'operator')
+  auditor = await person('auditor@example.test', 'auditor')
+}, 240_000)
+
+afterAll(async () => {
+  await db?.drop()
+})
+
+async function build(
+  config: ServeConfig,
+  logger: ReturnType<typeof createLogger>,
+  readiness: Readiness,
+  channel: NotificationChannel | undefined,
+): Promise<ReturnType<typeof createPublicApp>> {
   const access = composeAccess(
     config,
     { store: storeOf(db, 'exdb_serve'), keyring, readiness },
     { clock: systemClock },
+    channel === undefined ? {} : { channel },
   )
   expect((await access.roleCatalogCheck.run()).status).toBe('pass')
   expect((await access.scopeCatalogCheck.run()).status).toBe('pass')
-  app = createPublicApp(
+  return createPublicApp(
     {
       readiness: () => ({ status: 'ready', evaluatedAt: new Date().toISOString(), checks: [] }),
       version: '0.0.0-test',
@@ -98,21 +136,17 @@ beforeAll(async () => {
       },
     },
   )
-  owner = await enrollOwner(db, (input, init) => app.request(input, init))
-  registry = new KindRegistry(
-    workerKinds({ store: worker, keyring }, { clock: systemClock }, db.installationId),
-  )
-  world = await registryWorld(db)
-  nonprodTarget = await placeTarget(db, world, 'nonprod')
-  prodTarget = await placeTarget(db, world, 'prod')
-  admin = await person('admin@example.test', 'admin')
-  operator = await person('operator@example.test', 'operator')
-  auditor = await person('auditor@example.test', 'auditor')
-}, 240_000)
+}
 
-afterAll(async () => {
-  await db?.drop()
-})
+/** Runs `fn` against the installation composed with the test e-mail channel. */
+async function withChannel<T>(fn: () => Promise<T>): Promise<T> {
+  app = loud
+  try {
+    return await fn()
+  } finally {
+    app = quiet
+  }
+}
 
 async function drive() {
   for (let i = 0; i < 20; i++) {
@@ -589,5 +623,53 @@ describe('activation', () => {
     expect(activated.rows[0]?.n).toBe(0)
     // The new routes take no activation: no POST on the list, no other verb on the review.
     expect((await owner.browser.call('POST', '/api/v1/break-glass-grants', {})).status).toBe(404)
+  })
+})
+
+describe('activation with a notification channel', () => {
+  it('binds the reason in the audit by digest and length at every allowed length (BG-5)', async () => {
+    for (const length of [20, 256, 257, 1000, 1001, 2000]) {
+      const reason = `${'Staging is down, hotfix needed. '.repeat(70)}`.slice(0, length)
+      expect([...reason]).toHaveLength(length)
+      const granted = await withChannel(async () => {
+        await owner.reauth()
+        return owner.browser.call('POST', `/api/v1/targets/${nonprodTarget}/break-glass-grants`, {
+          rules: ['migration.staging-verify-digest'],
+          reason,
+          durationMinutes: 5,
+          maxUses: 1,
+        })
+      })
+      expect(granted.status, `${length}: ${granted.text}`).toBe(201)
+      expect(granted.body.reason).toBe(reason)
+      const audit = await db.asSuperuser((c) =>
+        c.query(
+          `SELECT event::jsonb AS event FROM audit.audit_events
+            WHERE action = 'breakglass.activated'
+              AND event::jsonb -> 'changes' ->> 'grantId' = $1`,
+          [granted.body.grantId],
+        ),
+      )
+      const event = audit.rows[0]?.event
+      expect(event.changes).toMatchObject({
+        reasonLength: length,
+        reasonSha256: `sha256:${createHash('sha256').update(reason, 'utf8').digest('hex')}`,
+      })
+      expect(JSON.stringify(event)).not.toContain(reason.slice(0, 20))
+      // Revoke so the next activation on the target is not limited by this one.
+      await db.asSuperuser((c) =>
+        c.query(`UPDATE breakglass.grants SET revoked_at = clock_timestamp() WHERE grant_id = $1`, [
+          granted.body.grantId,
+        ]),
+      )
+    }
+    const tooLong = await withChannel(async () => {
+      await owner.reauth()
+      return owner.browser.call('POST', `/api/v1/targets/${nonprodTarget}/break-glass-grants`, {
+        rules: ['migration.staging-verify-digest'],
+        reason: 'x'.repeat(2001),
+      })
+    })
+    expect([tooLong.status, tooLong.body.code]).toEqual([422, 'VALIDATION_FAILED'])
   })
 })
