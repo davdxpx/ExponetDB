@@ -34,7 +34,7 @@ on `127.0.0.1:<port>` (default 8480).
 | Role | Image | What it is |
 |---|---|---|
 | `control` | `postgres:17.11` (pinned by digest) | the Control Store, a plain PostgreSQL 17 reached only on the lab network |
-| `staging`, `production` | `pgvector/pgvector:pg16`, `pg17` or `pg18` (pinned; `--postgres`, default 17) | two managed targets, separate from the Control Store, with TLS: on its first start each target creates a CA and a server certificate for its DNS name on the lab network (`<role>.<id>.exdb-lab.test`, also its container name and `localhost`) in its own volume, and its pg_hba refuses plaintext over TCP |
+| `staging`, `production` | `pgvector/pgvector:pg16`, `pg17` or `pg18` (pinned; `--postgres`, default 17) | two managed targets, separate from the Control Store, with TLS: on its first start each target creates a CA and a server certificate for its DNS name on the lab network (`<role>.<id>.exdb-lab.test`, also its container name and `localhost`) in its own volume, and its pg_hba refuses plaintext over TCP; **[DECIDED]** each runs under a 1 GiB cgroup memory limit without swap (`--memory 1g --memory-swap 1g`), so its cluster may be declared `cgroup` ([OD-68](../00-product/open-decisions.md#od-68-memory-of-a-data-read-on-the-target) (b): agents read no rows of a cluster without a declared limit) |
 | `serve`, `worker`, `gateway` | the ExponetDB image | the three process roles, each with its own login |
 
 The installation is set up the way an operator sets one up
