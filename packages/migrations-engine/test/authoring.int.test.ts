@@ -1,5 +1,5 @@
 import type { PlanRecord } from '@exponetdb/operations'
-import { serverFor } from '@exponetdb/testkit'
+import { serverFor, superuserClient } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { discardBundle, discardedIds, ledgerSummaryOf } from '../src/index.ts'
 import { DEFAULTS, migrationWorld, type Target, type World } from './world.ts'
@@ -157,35 +157,86 @@ describe('lock severity and lineage on production (F-12)', () => {
   })
 })
 
-describe('a failed statement explained (F-09)', () => {
-  it('keeps the condition and the redacted server message on staging, nothing applied', async () => {
-    const t = await w.registerTarget('au-fail', 'nonprod')
-    const op = await w.apply(
+describe('a failed statement explained without row values (F-09, REV-MIG P1-2)', () => {
+  const CANARY = 'cnry7Qx-s3cr3t'
+  // Everything the Control Store keeps about the operation, as text.
+  const stored = async (operationId: string) => {
+    const { rows } = await w.h.worker.query(
+      'test.authoring.stored',
+      `SELECT coalesce((SELECT json_agg(m)::text FROM migrations.operation_migrations m
+                         WHERE m.operation_id = $1), '')
+              || coalesce((SELECT json_agg(e)::text FROM operations.operation_events e
+                            WHERE e.operation_id = $1), '')
+              || coalesce((SELECT row_to_json(o)::text FROM operations.operations o
+                            WHERE o.operation_id = $1), '')
+              || coalesce((SELECT json_agg(a.event)::text FROM audit.audit_events a
+                            WHERE (a.event::jsonb) -> 'refs' ->> 'operationId' = $1), '') AS all`,
+      [operationId],
+    )
+    return rows[0]?.text('all') ?? ''
+  }
+
+  it('keeps only the condition of a failing cast and of a RAISE, never the canary row value', async () => {
+    const t = await w.registerTarget('au-canary', 'nonprod')
+    const seedId = w.ulid()
+    expect(
+      await w.apply(
+        await w.plan(t, {
+          bundles: [
+            w.bundle({
+              id: seedId,
+              name: 'creds',
+              up: `CREATE TABLE public.creds (v text);\nGRANT SELECT ON public.creds TO PUBLIC;\nINSERT INTO public.creds VALUES ('${CANARY}');\n`,
+              verify: verifyTable('creds'),
+              declared: 'data_rewrite',
+            }),
+          ],
+        }),
+      ),
+    ).toMatchObject({ state: 'succeeded' })
+    const cast = await w.apply(
       await w.plan(t, {
         bundles: [
           w.bundle({
-            name: 'bad-refunds',
-            up: 'CREATE TABLE public.refund_notes (id int PRIMARY KEY);\nGRANT SELECT ON public.refund_notes TO PUBLIC;\nINSERT INTO public.refunds VALUES (1);\n',
-            verify: verifyTable('refund_notes'),
+            name: 'cast-creds',
+            up: 'ALTER TABLE public.creds ALTER COLUMN v TYPE int USING v::int;\n',
+            verify: verifyTable('creds'),
             declared: 'data_rewrite',
+            dependsOn: [seedId],
           }),
         ],
       }),
     )
-    expect(op).toMatchObject({ state: 'failed', applyOutcome: 'not_applied' })
-    const { rows } = await w.h.worker.query(
-      'test.authoring.progress',
-      'SELECT statement_index, sqlstate, gate FROM migrations.operation_migrations WHERE operation_id = $1',
-      [op.operationId],
+    expect(cast).toMatchObject({ state: 'failed', applyOutcome: 'not_applied' })
+    const raise = await w.apply(
+      await w.plan(t, {
+        bundles: [
+          w.bundle({
+            name: 'raise-creds',
+            up: "DO $$ BEGIN RAISE EXCEPTION 'dump %', (SELECT string_agg(v, ' | ') FROM public.creds); END $$;\n",
+            verify: verifyTable('creds'),
+            declared: 'data_rewrite',
+            dependsOn: [seedId],
+          }),
+        ],
+      }),
     )
-    expect(rows[0]?.int('statement_index')).toBe(2)
-    expect(rows[0]?.text('sqlstate')).toBe('42P01')
-    expect(rows[0]?.json('gate')).toEqual({
-      failure: {
-        condition: 'undefined_table',
-        message: 'relation "public.refunds" does not exist',
-      },
-    })
+    expect(raise).toMatchObject({ state: 'failed', applyOutcome: 'not_applied' })
+    for (const [op, condition] of [
+      [cast, 'invalid_text_representation'],
+      [raise, 'raise_exception'],
+    ] as const) {
+      const text = await stored(op.operationId)
+      expect(text.length).toBeGreaterThan(0)
+      expect(text).not.toContain(CANARY)
+      expect(text).not.toContain('cnry7Qx')
+      const { rows } = await w.h.worker.query(
+        'test.authoring.progress',
+        'SELECT gate FROM migrations.operation_migrations WHERE operation_id = $1',
+        [op.operationId],
+      )
+      expect(rows[0]?.json('gate')).toEqual({ failure: { condition } })
+    }
   })
 })
 
@@ -330,12 +381,144 @@ describe('discarding a pending bundle (F-10, F-13)', () => {
   })
 })
 
+describe('discard against partial applies and concurrent plans (REV-MIG P2-1, P2-2)', () => {
+  const discard = (projectId: string, migrationId: string) =>
+    w.h.serve.transaction('test.authoring.discard2', (tx) =>
+      discardBundle(tx, { projectId, migrationId, identityId: w.a.identityId, reason: null }),
+    )
+
+  it('refuses to discard a non-transactional bundle that stopped part-way', async () => {
+    const t = await w.registerTarget('au-partial', 'nonprod')
+    const baseId = w.ulid()
+    expect(
+      await w.apply(
+        await w.plan(t, {
+          bundles: [
+            w.bundle({
+              id: baseId,
+              name: 'rows',
+              up: 'CREATE TABLE public.rows (id int);\nGRANT SELECT ON public.rows TO PUBLIC;\n',
+              verify: verifyTable('rows'),
+            }),
+          ],
+        }),
+      ),
+    ).toMatchObject({ state: 'succeeded' })
+    const id = w.ulid()
+    const p = await w.plan(t, {
+      bundles: [
+        w.bundle({
+          id,
+          name: 'rows-partial',
+          up: 'CREATE TABLE public.rows_side (id int);\nCREATE INDEX CONCURRENTLY rows_id_idx ON public.rows (id);\n',
+          transactional: false,
+          dependsOn: [baseId],
+        }),
+      ],
+    })
+    // An older snapshot: CONCURRENTLY times out after statement 0 took effect.
+    const holder = await superuserClient(pg, t.database)
+    try {
+      await holder.query('BEGIN ISOLATION LEVEL REPEATABLE READ')
+      await holder.query('SELECT 1')
+      expect(await w.apply(p)).toMatchObject({ applyOutcome: 'partially_applied' })
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined)
+      await holder.end()
+    }
+    const refused = await discard(t.record.projectId, id).then(
+      () => undefined,
+      (e: unknown) => e as { code: string; details?: unknown },
+    )
+    expect(refused).toMatchObject({
+      code: 'MIGRATION_BUNDLE_NOT_DISCARDABLE',
+      details: { reason: 'partially_applied', targetIds: [t.record.targetId] },
+    })
+  })
+
+  it('refuses at accept a plan whose revision was discarded after planning', async () => {
+    const t = await w.registerTarget('au-race', 'nonprod')
+    const id = w.ulid()
+    const p = await w.plan(t, {
+      bundles: [
+        w.bundle({
+          id,
+          name: 'raced',
+          up: 'CREATE TABLE public.raced (id int PRIMARY KEY);\nGRANT SELECT ON public.raced TO PUBLIC;\n',
+          verify: verifyTable('raced'),
+        }),
+      ],
+    })
+    // The state a lost race would leave: a discard row next to an active plan.
+    await w.h.serve.query(
+      'test.authoring.discard_row',
+      `INSERT INTO migrations.bundle_discards (project_id, migration_id, revision, discarded_by)
+       VALUES ($1, $2, 1, $3)`,
+      [t.record.projectId, id, w.a.identityId],
+    )
+    const refused = await w.accept(p).then(
+      () => undefined,
+      (e: unknown) => e as { code: string; changedBindings?: unknown },
+    )
+    expect(refused).toMatchObject({
+      code: 'PLAN_STALE',
+      changedBindings: [{ binding: 'content', actual: 'discarded' }],
+    })
+  })
+
+  it('makes a discard wait for a plan being made in the same project', async () => {
+    const id = w.ulid()
+    await w.h.serve.transaction('test.authoring.ingest2', async (tx) => {
+      const { ingestBundles } = await import('../src/index.ts')
+      await ingestBundles(tx, {
+        projectId: staging.record.projectId,
+        bundles: [
+          w.bundle({
+            id,
+            name: 'waits',
+            up: 'CREATE TABLE public.waits (id int PRIMARY KEY);\nGRANT SELECT ON public.waits TO PUBLIC;\n',
+            verify: verifyTable('waits'),
+          }),
+        ],
+        defaults: DEFAULTS,
+        identityId: w.a.identityId,
+      })
+    })
+    // A planner's transaction holds the project's discard lock shared until it commits.
+    let release: () => void = () => undefined
+    const released = new Promise<void>((r) => {
+      release = r
+    })
+    let holding: () => void = () => undefined
+    const held = new Promise<void>((r) => {
+      holding = r
+    })
+    const planner = w.h.serve.transaction('test.authoring.planner', async (tx) => {
+      const { holdDiscardLockShared } = await import('../src/discard.ts')
+      await holdDiscardLockShared(tx, staging.record.projectId)
+      holding()
+      await released
+    })
+    await held
+    let done = false
+    const discarding = discard(staging.record.projectId, id).then((r) => {
+      done = true
+      return r
+    })
+    await new Promise((r) => setTimeout(r, 400))
+    expect(done).toBe(false)
+    release()
+    await planner
+    expect(await discarding).toMatchObject({ status: 'discarded' })
+  })
+})
+
 describe('the target overview ledger summary (F-14)', () => {
   it('counts the applied migrations the mirror holds, and is null for a target no operation touched', async () => {
     const fresh = await w.registerTarget('au-fresh', 'nonprod')
     const before = await ledgerSummaryOf(w.h.serve, fresh.record.targetId, fresh.record.generation)
-    // Registration stamps an empty ledger; whether the mirror has a row yet decides null or zero.
-    if (before !== null) expect(before.appliedCount).toBe(0)
+    // No operation has mirrored this target yet: no ledger state is recorded (REV-MIG P3-6).
+    expect(before).toBeNull()
     expect(
       await w.apply(
         await w.plan(fresh, {

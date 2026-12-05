@@ -836,9 +836,8 @@ export const MigrationProgressSchema = z
       .regex(/^[a-z][a-z0-9_]{0,63}$/)
       .optional()
       .meta({ description: 'SQLSTATE condition name.' }),
-    serverMessage: untrustedText(200, 'Redacted; nonprod only.').optional(),
     nextSteps: z
-      .array(z.enum(['revise', 'discard', 'retry', 'resume']))
+      .array(z.enum(['revise', 'discard', 'retry', 'resume', 'fix_forward']))
       .max(4)
       .optional(),
   })

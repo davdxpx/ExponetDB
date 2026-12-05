@@ -1299,7 +1299,11 @@ export class Application {
         )
       ).allowed
     let allowed = await may('sql.classify', INSTALLATION)
-    if (!allowed) {
+    // A delegation restricted to tiers or targets keeps the installation decision (as for the
+    // project reads, D-MIG-2; review REV-MIG P3-3).
+    const r = restrictionsOf(caller)
+    const narrowed = r !== undefined && (r.targetIds !== undefined || (r.tiers?.length ?? 0) < 2)
+    if (!allowed && !narrowed) {
       for (const targetId of await targetIdsOf(store, null)) {
         if (await may('migration.status.get', { kind: 'target', targetId })) {
           allowed = true

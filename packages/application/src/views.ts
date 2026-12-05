@@ -394,7 +394,9 @@ export async function operationView(
   ) {
     throw new ViewError('operation')
   }
-  const migrations = kind.startsWith('migration.') ? await migrationProgress(q, id) : undefined
+  const migrations = kind.startsWith('migration.')
+    ? await migrationProgress(q, id, tier === 'prod')
+    : undefined
   const runs = kind.startsWith('migration.') ? await operationVerifications(q, id) : []
   const progress = await operationProgress(q, id)
   return {
@@ -642,13 +644,25 @@ function l0Gate(value: unknown) {
 }
 
 /** The per-migration progress of a migration operation (Wave 6; the engine's own rows). */
-async function migrationProgress(q: Queryable, operationId: string) {
+async function migrationProgress(q: Queryable, operationId: string, production: boolean) {
   const { rows } = await q.query(
     'application.operation.migrations',
     `SELECT migration_id, name, apply_outcome, verification_outcome, statement_index, sqlstate, error_code, gate
        FROM migrations.operation_migrations WHERE operation_id = $1 ORDER BY position`,
     [operationId],
   )
+  // Ids of failed statements whose text can no longer change (REV-MIG P3-2).
+  const applied = new Set<string>()
+  for (const r of rows) {
+    const code = r.textOrNull('error_code')
+    if (
+      !production &&
+      (code === 'MIGRATION_EXECUTION_FAILED' || code === 'MIGRATION_LOCK_TIMEOUT') &&
+      (await appliedSomewhere(q, r.text('migration_id')))
+    ) {
+      applied.add(r.text('migration_id'))
+    }
+  }
   return rows.flatMap((r) => {
     const migrationId = r.text('migration_id')
     const apply = APPLY.find((a) => a === r.text('apply_outcome'))
@@ -659,7 +673,12 @@ async function migrationProgress(q: Queryable, operationId: string) {
       throw new ViewError('operation')
     }
     const gate = l0Gate(r.json('gate'))
-    const failure = statementFailure(r.json('gate'), apply, errorCode, sqlstate)
+    const failure = statementFailure(
+      apply,
+      errorCode,
+      sqlstate,
+      production || applied.has(migrationId),
+    )
     return [
       {
         migrationId: migrationId as never,
@@ -700,59 +719,54 @@ function actorOf(kind: string, identityId: string | null, via: string): Actor | 
 
 /**
  * A failed statement explained (maturation F-09; failure-and-recovery.md §1.1): the condition
- * name of its SQLSTATE, the message and hint the engine kept (nonprod only, redacted; untrusted
- * text, as one `serverMessage` of at most 200 characters), and the ways forward. Only for a
- * statement failure (`MIGRATION_EXECUTION_FAILED` or `MIGRATION_LOCK_TIMEOUT`); guard and gate
- * failures keep their own shape.
+ * name of its SQLSTATE and the ways forward; never PostgreSQL's message text, which can quote
+ * row values (review REV-MIG P1-2). Only for a statement failure (`MIGRATION_EXECUTION_FAILED`
+ * or `MIGRATION_LOCK_TIMEOUT`); guard and gate failures keep their own shape. `fixedText`: the
+ * id is applied on some target, or this is production (its evidence target applied it), so its
+ * text can no longer change: a revision and a discard would both be refused (REV-MIG P3-2).
  */
 export function statementFailure(
-  gate: unknown,
   apply: string,
   errorCode: string | null,
   sqlstate: string | null,
+  fixedText: boolean,
 ):
   | {
       condition?: string
-      serverMessage?: string
-      nextSteps: ('revise' | 'discard' | 'retry' | 'resume')[]
+      nextSteps: ('revise' | 'discard' | 'retry' | 'resume' | 'fix_forward')[]
     }
   | undefined {
   if (errorCode !== 'MIGRATION_EXECUTION_FAILED' && errorCode !== 'MIGRATION_LOCK_TIMEOUT') {
     return undefined
   }
-  const stored =
-    typeof gate === 'object' && gate !== null && !Array.isArray(gate)
-      ? (gate as Record<string, unknown>)['failure']
-      : undefined
-  const f =
-    typeof stored === 'object' && stored !== null && !Array.isArray(stored)
-      ? (stored as Record<string, unknown>)
-      : {}
-  const text = (v: unknown) => (typeof v === 'string' && v.length > 0 ? v : undefined)
   const condition = conditionOf(sqlstate)
-  if (condition === null && Object.keys(f).length === 0) return undefined
-  const message = text(f['message'])
-  const hint = text(f['hint'])
-  const serverMessage =
-    message === undefined && hint === undefined
-      ? undefined
-      : [message, hint === undefined ? undefined : `Hint: ${hint}`]
-          .filter((x) => x !== undefined)
-          .join(' ')
-          .slice(0, FAILURE_TEXT_MAX)
   const transient =
     errorCode === 'MIGRATION_LOCK_TIMEOUT' ||
     (sqlstate !== null && (sqlstate.startsWith('40') || sqlstate === '55P03'))
   return {
     ...(condition === null ? {} : { condition }),
-    ...(serverMessage === undefined ? {} : { serverMessage }),
     nextSteps:
       apply === 'partially_applied'
         ? ['resume']
-        : transient
-          ? ['retry', 'revise', 'discard']
-          : ['revise', 'discard', 'retry'],
+        : fixedText
+          ? transient
+            ? ['retry', 'fix_forward']
+            : ['fix_forward', 'retry']
+          : transient
+            ? ['retry', 'revise', 'discard']
+            : ['revise', 'discard', 'retry'],
   }
 }
 
-const FAILURE_TEXT_MAX = 200
+/** Whether a target's ledger mirror lists the id unreverted at its current generation. */
+async function appliedSomewhere(q: Queryable, migrationId: string): Promise<boolean> {
+  const { rows } = await q.query(
+    'application.operation.migration_applied',
+    `SELECT EXISTS (SELECT FROM migrations.ledger_mirror m
+                      JOIN registry.targets t ON t.target_id = m.target_id
+                                              AND t.generation = m.generation
+                     WHERE m.migration_id = $1 AND m.reverted_at IS NULL) AS applied`,
+    [migrationId],
+  )
+  return rows[0]?.bool('applied') ?? false
+}

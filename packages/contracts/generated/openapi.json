@@ -11176,18 +11176,13 @@
                 "revise",
                 "discard",
                 "retry",
-                "resume"
+                "resume",
+                "fix_forward"
               ],
               "type": "string"
             },
             "maxItems": 4,
             "type": "array"
-          },
-          "serverMessage": {
-            "description": "Redacted; nonprod only.",
-            "maxLength": 200,
-            "type": "string",
-            "x-untrusted": true
           },
           "sqlstate": {
             "anyOf": [

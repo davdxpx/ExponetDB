@@ -595,10 +595,10 @@ export const ERRORS = {
     message:
       'The bundle is applied on a target, in use by a plan or operation, or needed by another bundle.',
     remediation:
-      'applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.',
+      'applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or clean it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.',
     details: z.strictObject({
       migrationId: MigrationIdSchema,
-      reason: z.enum(['applied', 'in_use', 'dependents']),
+      reason: z.enum(['applied', 'partially_applied', 'in_use', 'dependents']),
       targetIds: z.array(TargetIdSchema).max(20).optional(),
       planIds: z.array(PlanIdSchema).max(20).optional(),
       migrationIds: z.array(MigrationIdSchema).max(20).optional(),

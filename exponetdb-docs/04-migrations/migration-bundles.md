@@ -538,16 +538,26 @@ ever deletes or rewrites applied history.
   `MIGRATION_BUNDLE_NOT_DISCARDABLE` (`details.reason`): `applied` (a
   target's ledger mirror lists the id unreverted at its current
   generation: roll it back there with an explicit rollback plan first, or
-  keep it and fix forward), `in_use` (an active plan or an unfinished
+  keep it and fix forward), `partially_applied` (the newest attempt on a
+  target stopped part-way or its outcome is unknown, so statements of it
+  may have taken effect and the target is blocked: resume or clean it up
+  first; review REV-MIG P2-1), `in_use` (an active plan or an unfinished
   operation names it: withdraw or let it finish) or `dependents` (an
   undiscarded bundle depends on it: discard those first). A second discard
   of the same revision answers `unchanged`. A discarded bundle is not
   `pending` in the target status (it is listed under `discarded`, REST only),
   and a plan that would include its discarded revision is refused with
   `VALIDATION_FAILED` (`bundle_discarded`). Submitting a **newer revision**
-  of the id makes it pending again. [OBSERVED] A plan made in the instant
-  before a discard commits can still be applied; the bundle is then simply
-  applied, and status shows it applied.
+  of the id makes it pending again. Planning (apply and resume plans) holds
+  the project's discard lock shared until the plan commits, so a discard
+  either sees the plan as `in_use` or the plan sees the discard; and a plan
+  whose revision is discarded after all is refused at accept and at the
+  start of execution (`PLAN_STALE`, binding `content`, actual `discarded`)
+  (review REV-MIG P2-2). Who may discard (decided, review REV-MIG P3-4):
+  `migrations.plan` on the project or on any one of its targets, also when
+  the bundle is pending only for production; this is accepted because the
+  bundle reached no database, the discard is audited, and a new revision
+  undoes it.
 
 ## 4. `up.sql`, `verify.sql`, `down.sql`
 
