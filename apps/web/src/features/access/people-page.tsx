@@ -1,20 +1,28 @@
-import { Button, Input } from '@exponetdb/ui'
+import {
+  Badge,
+  Input,
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@exponetdb/ui'
 import {
   Admonition,
   PageContainer,
   PageHeader,
+  PageHeaderAside,
   PageHeaderDescription,
   PageHeaderMeta,
   PageHeaderSummary,
   PageHeaderTitle,
-  PageSection,
-  PageSectionContent,
-  PageSectionDescription,
-  PageSectionMeta,
-  PageSectionSummary,
-  PageSectionTitle,
+  ROW_LINK_ROW,
+  RowLink,
   readableValue,
   UntrustedName,
+  useNavigate,
 } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useId, useState } from 'react'
@@ -22,16 +30,25 @@ import { useApi } from '../../lib/api/context.tsx'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
-import { BindingForm } from './binding-form.tsx'
+import { CreateButton } from '../../lib/ui/create-button.tsx'
+import { ProfileAvatar } from '../account/avatar.tsx'
 import { Field, holds, NativeSelect } from './fields.tsx'
 import { InvitationLink, type RevealedInvitation } from './invitation-link.tsx'
-import { InviteForm } from './invite-form.tsx'
+import { InviteSheet } from './invite-form.tsx'
 import { ACCESS_PAGE_LIMIT } from './keys.ts'
 import { ListView } from './list-view.tsx'
 import { NoMatch } from './no-match.tsx'
 import { bindingsQuery, type IdentityStateFilter, identitiesQuery } from './people-keys.ts'
-import { bindingsOf, identityMatches, identityStateLabel } from './people-model.ts'
-import { PersonCard } from './person-card.tsx'
+import {
+  bindingsOf,
+  type Identity,
+  identityMatches,
+  identityName,
+  identityStateLabel,
+  type RoleBinding,
+  roleLabel,
+} from './people-model.ts'
+import type { PeopleSearch } from './people-search.ts'
 import { StatusLines, useStatusLine } from './status.tsx'
 
 const STATE_FILTERS: readonly IdentityStateFilter[] = [
@@ -51,30 +68,37 @@ function stateFilterLabel(filter: IdentityStateFilter): string {
 }
 
 /**
- * `/access/people`: the people of the installation (identities of kind
- * `human`; service accounts have their own page) with their role bindings,
- * the invitation of a new person and what an administrator can do to one.
- * Reading needs `access.read`; every change needs `access.manage`, and the
- * server decides each again. An invitation link is held in this page's state
- * only, shown once in the person's card.
+ * `/access/people[?q=…&state=…]`: the people of the installation (identities of kind `human`;
+ * service accounts have their own page) as a list whose rows lead to each person's page, where
+ * their roles and lifecycle live. Reading needs `access.read`; every change needs
+ * `access.manage`, and the server decides each again. "Invite person" in the header (and in the
+ * empty list) opens the resource sheet; the one-time invitation link is held in this page's
+ * state only and shown once above the list, with "Assign a role" leading to the person's page.
  *
- * The list can be limited to a state (the API's filter) and searched by name,
- * address or ID (in the page: the read is unchanged). A filter that leaves
- * nobody is "No match" with a way back, never the empty state of a list that
- * was read and holds nobody. After an invitation the page offers to assign a
- * role to the new person, which opens the same binding form as their card.
+ * The list can be limited to a state (the API's filter) and searched by name, address or ID (in
+ * the page: the read is unchanged); both live in the URL, so a filtered list can be linked and
+ * Back restores it. A filter that leaves nobody is "No match" with a way back, never the empty
+ * state of a list that was read and holds nobody.
  */
-export function PeoplePage(): ReactNode {
+export function PeoplePage({
+  search = {},
+  onSearch = () => undefined,
+}: {
+  readonly search?: PeopleSearch
+  readonly onSearch?: (next: PeopleSearch) => void
+}): ReactNode {
   const { client } = useApi()
   const me = useMe()
+  const navigate = useNavigate()
   const canManage = holds(me, 'access.manage')
   const line = useStatusLine()
   const searchId = useId()
   const stateId = useId()
+  const [inviting, setInviting] = useState(false)
   const [revealed, setRevealed] = useState<RevealedInvitation | null>(null)
-  const [assigning, setAssigning] = useState<RevealedInvitation | null>(null)
-  const [text, setText] = useState('')
-  const [state, setState] = useState<IdentityStateFilter>('all')
+  // What the person types shows at once; the address follows it.
+  const [text, setText] = useState(search.q ?? '')
+  const state: IdentityStateFilter = search.state ?? 'all'
   const identities = useQuery(identitiesQuery(client, state))
   const bindings = useQuery(bindingsQuery(client))
   const readable = toReadable(identities, {
@@ -83,10 +107,18 @@ export function PeoplePage(): ReactNode {
   })
   const bindingValue = readableValue(toReadable(bindings))
   const filtering = text.trim() !== '' || state !== 'all'
+  const update = (next: { q?: string; state?: IdentityStateFilter }): void => {
+    const q = (next.q ?? text).trim()
+    const s = next.state ?? state
+    onSearch({ ...(q === '' ? {} : { q }), ...(s === 'all' ? {} : { state: s }) })
+  }
   const reset = (): void => {
     setText('')
-    setState('all')
+    onSearch({})
   }
+  const invite = canManage ? (
+    <CreateButton onClick={() => setInviting(true)}>{t('people.new')}</CreateButton>
+  ) : undefined
 
   return (
     <>
@@ -96,6 +128,7 @@ export function PeoplePage(): ReactNode {
             <PageHeaderTitle>{t('people.title')}</PageHeaderTitle>
             <PageHeaderDescription>{t('people.description')}</PageHeaderDescription>
           </PageHeaderSummary>
+          {invite === undefined ? null : <PageHeaderAside>{invite}</PageHeaderAside>}
         </PageHeaderMeta>
       </PageHeader>
       <PageContainer>
@@ -116,55 +149,23 @@ export function PeoplePage(): ReactNode {
               description={t('people.bindings.partial.body', { count: ACCESS_PAGE_LIMIT })}
             />
           ) : null}
+          {canManage ? null : (
+            <p className="m-0 text-sm text-foreground-light">{t('access.manage.missing')}</p>
+          )}
           <StatusLines line={line} />
           {revealed === null ? null : (
             <InvitationLink
               revealed={revealed}
               onHide={() => setRevealed(null)}
-              onAssign={canManage ? setAssigning : undefined}
+              onAssign={
+                canManage
+                  ? (invitation) => navigate(`/access/people/${invitation.identityId}`)
+                  : undefined
+              }
             />
           )}
-          {assigning === null ? null : (
-            <section
-              id="assign-role"
-              aria-label={t('people.assign.region')}
-              className="flex flex-col gap-3 rounded-md border border-default p-4"
-            >
-              <h2 className="text-sm font-medium text-foreground">
-                {t('people.assign.title')}{' '}
-                <UntrustedName name={assigning.who} label={t('people.name')} />
-              </h2>
-              <p className="text-sm text-foreground-light">{t('people.assign.description')}</p>
-              <BindingForm identityId={assigning.identityId} line={line} />
-              <div>
-                <Button
-                  type="button"
-                  variant="text"
-                  size="small"
-                  onClick={() => setAssigning(null)}
-                >
-                  {t('people.assign.close')}
-                </Button>
-              </div>
-            </section>
-          )}
         </div>
-        {canManage ? (
-          <PageSection>
-            <PageSectionMeta>
-              <PageSectionSummary>
-                <PageSectionTitle>{t('people.invite.title')}</PageSectionTitle>
-                <PageSectionDescription>{t('people.invite.description')}</PageSectionDescription>
-              </PageSectionSummary>
-            </PageSectionMeta>
-            <PageSectionContent>
-              <InviteForm line={line} onRevealed={setRevealed} />
-            </PageSectionContent>
-          </PageSection>
-        ) : (
-          <p className="pt-6 text-sm text-foreground-light">{t('access.manage.missing')}</p>
-        )}
-        <section aria-label={t('people.list')} className="flex flex-col gap-4 pt-12 pb-12">
+        <section aria-label={t('people.list')} className="flex flex-col gap-4 pt-8 pb-12">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field
               id={searchId}
@@ -176,9 +177,13 @@ export function PeoplePage(): ReactNode {
                 type="search"
                 autoComplete="off"
                 spellCheck={false}
+                maxLength={200}
                 aria-describedby={`${searchId}-description`}
                 value={text}
-                onChange={(event) => setText(event.target.value)}
+                onChange={(event) => {
+                  setText(event.target.value)
+                  update({ q: event.target.value })
+                }}
               />
             </Field>
             <Field id={stateId} label={t('people.filter.state')}>
@@ -190,7 +195,7 @@ export function PeoplePage(): ReactNode {
                   label: stateFilterLabel(value),
                 }))}
                 onChange={(event) => {
-                  if (isStateFilter(event.target.value)) setState(event.target.value)
+                  if (isStateFilter(event.target.value)) update({ state: event.target.value })
                 }}
               />
             </Field>
@@ -204,6 +209,7 @@ export function PeoplePage(): ReactNode {
             isEmpty={(page) => !filtering && page.items.every((item) => item.kind !== 'human')}
             emptyTitle={t('people.empty.title')}
             emptyDescription={t('people.empty.body')}
+            emptyAction={invite}
             onRetry={() => void identities.refetch()}
             busy={identities.isFetching}
           >
@@ -220,30 +226,94 @@ export function PeoplePage(): ReactNode {
                       {t('people.filter.count', { shown: shown.length, total: people.length })}
                     </p>
                   ) : null}
-                  <ul id="people-list" className="cards flex flex-col gap-4">
-                    {shown.map((identity) => (
-                      <PersonCard
-                        key={identity.id}
-                        identity={identity}
-                        bindings={
-                          bindingValue === undefined
-                            ? undefined
-                            : bindingsOf(identity.id, bindingValue.items)
-                        }
-                        bindingsPartial={bindingValue?.nextCursor != null}
-                        line={line}
-                        canManage={canManage}
-                        isYou={identity.id === me.identity.id}
-                        onRevealed={setRevealed}
-                      />
-                    ))}
-                  </ul>
+                  <PeopleTable
+                    people={shown}
+                    bindings={bindingValue?.items}
+                    bindingsPartial={bindingValue?.nextCursor != null}
+                    you={me.identity.id}
+                  />
                 </>
               )
             }}
           </ListView>
         </section>
       </PageContainer>
+      {inviting ? (
+        <InviteSheet line={line} onRevealed={setRevealed} onClose={() => setInviting(false)} />
+      ) : null}
     </>
+  )
+}
+
+function PeopleTable({
+  people,
+  bindings,
+  bindingsPartial,
+  you,
+}: {
+  readonly people: readonly Identity[]
+  /** Every active binding read, or undefined when the read failed or runs. */
+  readonly bindings: readonly RoleBinding[] | undefined
+  /** The binding read stopped at its bound: a person with none read may still hold a role. */
+  readonly bindingsPartial: boolean
+  readonly you: string
+}): ReactNode {
+  return (
+    <Table id="people-list">
+      <TableCaption className="sr-only">{t('people.list')}</TableCaption>
+      <TableHeader>
+        <TableRow>
+          <TableHead scope="col">{t('people.column.name')}</TableHead>
+          <TableHead scope="col">{t('people.column.email')}</TableHead>
+          <TableHead scope="col">{t('people.column.state')}</TableHead>
+          <TableHead scope="col">{t('people.column.roles')}</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {people.map((identity) => {
+          const roles =
+            bindings === undefined
+              ? undefined
+              : [...new Set(bindingsOf(identity.id, bindings).map((b) => roleLabel(b.roleId)))]
+          return (
+            <TableRow key={identity.id} data-identity={identity.id} className={ROW_LINK_ROW}>
+              <TableCell>
+                <span className="flex min-w-0 items-center gap-3">
+                  <ProfileAvatar avatar={identity.avatar} name={identityName(identity)} />
+                  <RowLink href={`/access/people/${identity.id}`}>
+                    <UntrustedName name={identityName(identity)} label={t('people.name')} />
+                  </RowLink>
+                  {identity.id === you ? <Badge variant="default">{t('people.you')}</Badge> : null}
+                </span>
+              </TableCell>
+              <TableCell className="text-sm text-foreground-light">
+                {identity.email === null ? (
+                  t('people.email.none')
+                ) : (
+                  <UntrustedName name={identity.email} mono label={t('people.email')} />
+                )}
+              </TableCell>
+              <TableCell>
+                <Badge
+                  variant={identity.state === 'active' ? 'success' : 'default'}
+                  data-state={identity.state}
+                >
+                  {identityStateLabel(identity.state)}
+                </Badge>
+              </TableCell>
+              <TableCell className="text-sm text-foreground-light" data-roles>
+                {roles === undefined
+                  ? t('people.roles.unknown')
+                  : roles.length === 0
+                    ? bindingsPartial
+                      ? t('people.roles.partial')
+                      : t('people.roles.none')
+                    : roles.join(', ')}
+              </TableCell>
+            </TableRow>
+          )
+        })}
+      </TableBody>
+    </Table>
   )
 }
