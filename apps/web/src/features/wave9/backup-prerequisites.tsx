@@ -7,8 +7,7 @@ import { clusterQuery, nodesQuery } from '../infrastructure/keys.ts'
 import { knownNodeState, nodePath, serverPath } from '../infrastructure/model.ts'
 import { ObjectLink } from '../infrastructure/parts.tsx'
 import { repositoriesQuery } from './keys.ts'
-import type { Tone } from './model.ts'
-import { ToneBadge } from './parts.tsx'
+import { observedRepositories, runnableRepositories, type Tone } from './model.ts'
 
 /** What the server's `backup.run` plan requires of the serving node (packages/backups RUN_CAPABILITIES). */
 export const BACKUP_CAPABILITIES = [
@@ -27,6 +26,12 @@ const STATE_TONE: Readonly<Record<StepState, Tone>> = {
   met: 'good',
   missing: 'bad',
   unknown: 'neutral',
+}
+/** The word carries the state; the color only helps, and unknown is never green (web-ux §4.5). */
+const STATE_CLASS: Readonly<Record<StepState, string>> = {
+  met: 'text-success',
+  missing: 'text-destructive',
+  unknown: 'text-foreground-light',
 }
 const STATE_KEY: Readonly<Record<StepState, MessageKey>> = {
   met: 'backupPrereq.state.met',
@@ -131,29 +136,53 @@ export function BackupPrerequisites({ clusterId }: { readonly clusterId: string 
             text: t('backupPrereq.capability.missing', { list: missing.join(', ') }),
           }
 
-  const live = repositories.data?.repositories.filter((r) => r.state !== 'retired')
-  const repositoryStep: { state: StepState; text: string } | undefined = repositories.isError
+  const listed = repositories.data?.repositories
+  const runnable = listed === undefined ? undefined : runnableRepositories(listed)
+  const observed = listed === undefined ? undefined : observedRepositories(listed)
+  const readFailed = repositories.isError
     ? {
-        state: 'unknown',
+        state: 'unknown' as const,
         text: t('backupPrereq.repository.unknown', { reason: describeError(repositories.error) }),
       }
-    : live === undefined
+    : undefined
+  // The same predicate as "Plan a backup run" (REV-WEB1 R2-2): runs need a repository with runs allowed.
+  const repositoryStep: { state: StepState; text: string } | undefined =
+    readFailed ??
+    (runnable === undefined || observed === undefined
       ? undefined
-      : live.length === 0
-        ? { state: 'missing', text: t('backupPrereq.repository.missing') }
-        : {
+      : runnable.length > 0
+        ? {
             state: 'met',
             text: t(
-              live.length === 1 ? 'backupPrereq.repository.met' : 'backupPrereq.repository.metMany',
-              { count: live.length },
+              runnable.length === 1
+                ? 'backupPrereq.repository.met'
+                : 'backupPrereq.repository.metMany',
+              { count: runnable.length },
             ),
           }
+        : {
+            state: 'missing',
+            text:
+              observed.length > 0
+                ? t('backupPrereq.repository.observedOnly')
+                : t('backupPrereq.repository.missing'),
+          })
+  const restoreStep: { state: StepState; text: string } | undefined =
+    readFailed ??
+    (observed === undefined
+      ? undefined
+      : observed.length > 0
+        ? {
+            state: 'met',
+            text: t(
+              observed.length === 1 ? 'backupPrereq.restore.met' : 'backupPrereq.restore.metMany',
+              { count: observed.length },
+            ),
+          }
+        : { state: 'missing', text: t('backupPrereq.restore.missing') })
 
   return (
-    <div
-      className="flex flex-col gap-3 rounded-md border border-default p-4"
-      data-slot="backup-prerequisites"
-    >
+    <div className="flex flex-col gap-3" data-slot="backup-prerequisites">
       <div className="flex flex-col gap-1">
         <h3 className="m-0 text-sm font-medium">{t('backupPrereq.title')}</h3>
         <p className="m-0 text-xs text-foreground-light">{t('backupPrereq.description')}</p>
@@ -162,6 +191,7 @@ export function BackupPrerequisites({ clusterId }: { readonly clusterId: string 
         <Step id="node" title={t('backupPrereq.node.title')} step={nodeStep} />
         <Step id="capabilities" title={t('backupPrereq.capability.title')} step={capabilityStep} />
         <Step id="repository" title={t('backupPrereq.repository.title')} step={repositoryStep} />
+        <Step id="restore" title={t('backupPrereq.restore.title')} step={restoreStep} />
         <Step
           id="activation"
           title={t('backupPrereq.activation.title')}
@@ -191,9 +221,11 @@ function Step(props: {
       data-prerequisite={props.id}
       data-state={state ?? 'reading'}
     >
-      <span className="flex flex-wrap items-center gap-2 text-sm">
+      <span className="text-sm">
         {state === undefined ? null : (
-          <ToneBadge tone={STATE_TONE[state]}>{t(STATE_KEY[state])}</ToneBadge>
+          <span className={`font-medium ${STATE_CLASS[state]}`} data-tone={STATE_TONE[state]}>
+            {t(STATE_KEY[state])}:{' '}
+          </span>
         )}
         {props.title}
       </span>

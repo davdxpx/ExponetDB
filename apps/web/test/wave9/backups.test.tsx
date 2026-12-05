@@ -179,7 +179,7 @@ describe('the prerequisites of backups (UXT-2 F3)', () => {
       'Known once a node serves this server.',
     )
     expect(await prerequisite('repository', 'missing')).toHaveTextContent(
-      'Adopt one under "Backup repositories" below.',
+      'Adopt one under "Backup repositories" below, then allow runs on it.',
     )
     // A setting the Web App cannot read is never drawn as in place.
     expect(await prerequisite('activation', 'unknown')).toHaveTextContent(
@@ -200,7 +200,10 @@ describe('the prerequisites of backups (UXT-2 F3)', () => {
     expect(await prerequisite('capabilities', 'missing')).toHaveTextContent(
       'does not offer backup.run@1, run.status@1.',
     )
-    expect(await prerequisite('repository', 'met')).toHaveTextContent('1 repository in use.')
+    expect(await prerequisite('repository', 'met')).toHaveTextContent(
+      '1 repository allows ExponetDB to start runs.',
+    )
+    expect(await prerequisite('restore', 'met')).toHaveTextContent('1 repository is observed')
     cleanup()
 
     const ready = world()
@@ -212,6 +215,26 @@ describe('the prerequisites of backups (UXT-2 F3)', () => {
     ])
     mountWave9(PATH, ready)
     await prerequisite('capabilities', 'met')
+  })
+
+  it('uses the same rule as "Plan a backup run": an observed-only repository is not enough (REV-WEB1 R2-2)', async () => {
+    const w = world()
+    w.cluster = clusterRead()
+    w.nodes = servingNode([])
+    w.repositories = {
+      clusterId: CLUSTER,
+      repositories: [repository({ ownership: 'adopted_observed' })],
+      source: 'control_store',
+      observedAt: new Date().toISOString(),
+    }
+    w.catalog = catalog({
+      repositories: [{ ...catalog().repositories[0], ownership: 'adopted_observed' }],
+    } as never)
+    mountWave9(PATH, w)
+    expect(await prerequisite('repository', 'missing')).toHaveTextContent('Use "Allow runs" on it')
+    expect(await prerequisite('restore', 'met')).toBeInTheDocument()
+    // The action below says the same.
+    await waitFor(() => expect(action('run')).toHaveTextContent('No repository allows ExponetDB to start runs.'))
   })
 
   it('says "not known", never "missing", when a read failed', async () => {
