@@ -125,3 +125,32 @@ test for the real subject, the summary, "Before you start" and the
 apply message (axe); four page tests that pinned the replaced wording
 assert the new text. Web 2525, ui-patterns 1141, ui-data 775, contracts
 222 pass.
+
+## 8. Review REV-APR: findings and resolution
+
+Review of `d7a5aa7` ([`reviews/REV-APR.md`](../reviews/REV-APR.md) on
+`feat/maturation-review-apr`), verdict "merge after fixes". Resolved in
+`f8234de` (and follow-ups listed below); `origin/main` merged before.
+
+| Finding | Resolution | Evidence |
+|---|---|---|
+| **P1-1** CLI window step-up confirmed blind | The window step-up's plan set is kept beside the step-up (new additive bundle `01M9448J7KT2DYMG3G1RGW5ASH_step-up-plan-sets`: written only in the step-up's creating transaction, at most 25 plans, never changed or deleted); every step-up read (`GET`, `POST`, confirm, cancel) carries `plans`, the server's `PlanSetImpact` of those plans with each plan's readable summary, from the server's records only; the page shows the action in words, the binding digest, the set digest, count, tiers, classes, targets, destructive changes and every plan in one sentence with its facts (untrusted names inert), and offers no confirmation when the plans cannot be shown; window creation checks that the stored set's digest is the request's. The CLI-window "nonprod only" fallback was not needed | `http-approval-ux.int.test.ts` "step-up binding v2" (the person's read shows both plans with summaries and the preview's digest; the stored set cannot be deleted); Web `step-up-page.test.tsx` (window set in words, digest shown, markup inert, axe; no plans means no confirmation) |
+| **P2-1** per-plan step-up shows only a hash | The `plan.apply` step-up shows its plan the same way (kind, target path, tier, class, summary) | `http-approval-ux.int.test.ts` D-12 (the production plan's step-up read: one plan, prod tier, target path, migration summary); Web step-up tests (hash in the row and in the set) |
+| **P2-2** M3 survives | Test: a developer (may apply, holds no `plans.approve`) applying a production non-transactional migration with `selfApprove` is refused `PERMISSION_DENIED`, the plan stays active | `http-approval-ux.int.test.ts` "REV-APR P2-2"; mutation applied (authorize removed): the test fails; reverted |
+| **P2-2** M6 survives | Test: the developer's waiting migration and the owner's waiting target registration in one batch, with every acknowledgement, are refused `kind_families_differ`; no approval is recorded | same test; mutation applied (alike reduced to critical only): the test fails; reverted |
+| **P2-2** M4 survives | Engine unit test: a window counts as a proof only for `plan.apply` (not `approval.approve`, `approval.approve_batch`, a reveal, window creation, an access change, or no action) and only for a person in the Web App or their own CLI (not MCP, not a service account) | `packages/auth/test/window-proof.test.ts`; mutation applied (action gate removed): the test fails; reverted |
+| **P3-1** D-12 skips inline production actions | Decided: D-12's scope is stated as applies of stored plans (authorization.md §6.3); `connections.cancel` (class low, one statement) stays outside. Proposal for the owner: extend the unattended check to inline actions on production subjects (an OD number to be assigned by the orchestrating session) | documentation |
+| **P3-2** confirmation and CLI ignore a window | `PlanRead.confirmation.coveredByWindow` names a live window of the caller that covers the plan (read-only; the apply matches and locks again); the CLI line and the Web requirements say "no step-up / no new confirmation: window … covers it until …" | integration (window test reads `coveredByWindow`), CLI unit test |
+| **P3-3** documents claim the page shows the digest | ADR-0026 addendum and APR §5 corrected to the page as built | documentation |
+| **P3-4** CLI window audit lacks client and grant | `authorization_window.create` and `.used` from the CLI record `clientId`, `grantId` and the step-up proof time | code; covered by the CLI window test's flow |
+| **P3-5** v1 digests recomputed, not pinned | Two literal vectors (`plan.apply`, token reveal) added beside the equivalence check | `packages/auth/test/stepup-binding.test.ts` |
+| **P3-6** kind family mixes access kinds | The family of an `access.*` kind is the whole kind (a batch of role grants never carries a policy change or an erasure); `access.policy_settings.update` is never covered by a window (`AUTHORIZATION_WINDOW_REFUSED` `policy_change`, preview `alike` names it, the CLI step-up request refuses it) | integration "REV-APR P3-6", unit `plan-sets.test.ts` |
+| **P3-7** D-10 residual | Accepted residual of D-10, documented as an operator note: declare `prod` on any cluster that may hold production data | `07-node-agent/control-plane.md` |
+
+Also from the orchestrating session: decision D-17 of this workstream is
+renumbered D-20 (the range D-20 to D-24 is APR's).
+
+Tests after the fixes: `http-approval-ux.int.test.ts` 22, `http-stepup`,
+`cli-import`, `mcp.int`, `node-operations`, `http-registry`, `mcp-plans`
+(76), Control Store integration 118; unit: contracts 222, auth 132,
+application 79, server 218, CLI 237, ui-data 775, web 2527.
