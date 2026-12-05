@@ -1072,6 +1072,16 @@ export const StepUpRequestSchema = z
       .string()
       .regex(/^ent_[0-7][0-9A-HJKMNP-TV-Z]{25}$/)
       .optional(),
+    activation: z
+      .strictObject({
+        targets: z.array(TargetRefSchema).min(1).max(5),
+        request: z.lazy(() => BreakGlassActivateRequestSchema),
+      })
+      .optional()
+      .meta({
+        description:
+          'For `breakglass.activate` (required): the exact activation the person confirms. The receipt is bound to a digest of the targets, rules, duration, uses, incident reference, mode, based-on plan and the reason (by its digest); an activation with any other content is refused (REV-BG F-3).',
+      }),
   })
   .meta({ id: 'StepUpRequest' })
 
@@ -1091,6 +1101,24 @@ export const StepUpSchema = z
     clientName: z.string().max(100).nullable(),
     expiresAt: TimestampSchema,
     receiptExpiresAt: TimestampSchema.nullable(),
+    activation: z
+      .object({
+        targets: z.array(
+          z.object({ targetId: TargetIdSchema, path: TargetPathSchema, tier: TierSchema }),
+        ),
+        rules: z.array(z.string().max(128)),
+        durationMinutes: z.int(),
+        maxUses: z.int(),
+        incidentRef: z.string().max(64).nullable(),
+        degraded: z.boolean(),
+        reasonLength: z.int(),
+      })
+      .nullable()
+      .optional()
+      .meta({
+        description:
+          'What a break-glass activation step-up confirms, for the confirmation page (never the reason).',
+      }),
   })
   .meta({ id: 'StepUp' })
 

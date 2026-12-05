@@ -32,7 +32,7 @@ import {
   type PlanView,
 } from '@exponetdb/contracts'
 import { EXDB_LOCK_NAMESPACE, lockKey2, type Queryable, type Tx } from '@exponetdb/control-store'
-import { type IdentityId, type JsonObject, newId } from '@exponetdb/kernel'
+import { canonicalBytes, type IdentityId, type JsonObject, newId } from '@exponetdb/kernel'
 import {
   beginIdempotent,
   completeIdempotent,
@@ -296,10 +296,14 @@ export class BreakGlassUseCases {
       const result = await this.#h.store.transaction(
         'application.breakglass.activate',
         async (tx) => {
+          // A CLI receipt is bound to exactly this activation's content (REV-BG F-3).
           const stepUp = await this.#h.withStepUp(tx, caller, {
             action: 'breakglass.activate',
             planId: null,
-            planHash: null,
+            planHash: activationDigest(
+              targets.map((t) => t.targetId),
+              request,
+            ),
             tokenId: null,
           })
           for (const target of targets) {
@@ -325,6 +329,9 @@ export class BreakGlassUseCases {
             'SELECT pg_advisory_xact_lock($1::int, $2::int)',
             [EXDB_LOCK_NAMESPACE, lockKey2(`breakglass/activate/${identityId}`)],
           )
+          if (!(await lockActiveOwner(tx, identityId))) {
+            throw new AuthError('PERMISSION_DENIED')
+          }
           const external =
             (await enabledExternalChannels(tx)) + (emailChannel === undefined ? 0 : 1)
           const degradedAcknowledged = request.acknowledgeDegradedNotification === true
@@ -368,7 +375,8 @@ export class BreakGlassUseCases {
             reasonSha256,
             targetCount: targets.length,
           })
-          const owners = await ownersAndAdmins(tx, { admins: false })
+          // Every owner and admin is told in the product (D-1, REV-BG F-2).
+          const owners = await ownersAndAdmins(tx, { admins: true })
           const recipients = [...new Set([identityId, ...owners])]
           const grants: BreakGlassGrant[] = []
           let inProduct = 0
@@ -702,7 +710,13 @@ export class BreakGlassUseCases {
           ? null
           : { maxMinutes, maxUses, degradedMaxMinutes: dm, degradedMaxUses: du }
       }
-      const own = (await openBreakGlassGrants(tx, { targetId: target.targetId, identityId })).find(
+      const own = (
+        await openBreakGlassGrants(tx, {
+          targetId: target.targetId,
+          identityId,
+          usableByHolder: true,
+        })
+      ).find(
         (g) =>
           (g.maxUses === null || g.uses < g.maxUses) && usable.every((r) => g.rules.includes(r.id)),
       )
@@ -946,7 +960,7 @@ export class BreakGlassUseCases {
       { clock: this.#h.clock },
     )
     if (record !== undefined) {
-      const owners = await ownersAndAdmins(tx, { admins: false })
+      const owners = await ownersAndAdmins(tx, { admins: true })
       const subject = recordSubject(record)
       await recordInProduct(tx, this.#h.clock, {
         kind: 'breakglass.revoked',
@@ -1625,4 +1639,61 @@ function planMigrationIds(plan: PlanRecord): string[] {
 function planDefaults(plan: PlanRecord): JsonObject | undefined {
   const d = planContent(plan)?.['defaults']
   return d !== null && typeof d === 'object' && !Array.isArray(d) ? (d as JsonObject) : undefined
+}
+
+/**
+ * The digest a CLI step-up of an activation is bound to (REV-BG F-3): the resolved targets, the
+ * rules, the effective duration and uses, the incident reference, the based-on plan, the degraded
+ * acknowledgement and the reason by its digest, as JCS with a version tag. An activation whose
+ * content differs from what the person confirmed finds no matching receipt.
+ */
+export function activationDigest(
+  targetIds: readonly string[],
+  request: BreakGlassActivation,
+): string {
+  const bytes = canonicalBytes({
+    v: 'exponetdb/breakglass-activation/v1',
+    targets: [...new Set(targetIds)].sort(),
+    rules: [...new Set(request.rules)].sort(),
+    durationMinutes: request.durationMinutes ?? DEFAULT_MINUTES,
+    maxUses: request.maxUses ?? DEFAULT_USES,
+    incidentRef: request.incidentRef ?? null,
+    basedOnPlanId: request.basedOnPlanId ?? null,
+    degraded: request.acknowledgeDegradedNotification === true,
+    reasonSha256: sha256Text(request.reason),
+  })
+  if (!bytes.ok) throw new AuthError('INTERNAL')
+  return `sha256:${createHash('sha256').update(bytes.value).digest('hex')}`
+}
+
+/** What the confirmation page shows of an activation (never the reason). */
+export function activationSummary(
+  targets: readonly { readonly targetId: string; readonly path: string; readonly tier: string }[],
+  request: BreakGlassActivation,
+): Record<string, unknown> {
+  return {
+    targets: targets.map((t) => ({ targetId: t.targetId, path: t.path, tier: t.tier })),
+    rules: [...new Set(request.rules)].sort(),
+    durationMinutes: request.durationMinutes ?? DEFAULT_MINUTES,
+    maxUses: request.maxUses ?? DEFAULT_USES,
+    incidentRef: request.incidentRef ?? null,
+    degraded: request.acknowledgeDegradedNotification === true,
+    reasonLength: [...request.reason].length,
+  }
+}
+
+/**
+ * Locks the person's owner bindings, then the identity, for share, in the order the erase path
+ * takes them, and answers whether the person is still an active owner (REV-BG F-1): an access
+ * change that ends either waits for this transaction and then sees (and revokes) its grants, or
+ * commits first and this activation refuses.
+ */
+async function lockActiveOwner(tx: Tx, identityId: string): Promise<boolean> {
+  // The bundle's function takes the locks: serve holds no lock right on access rows itself.
+  const { rows } = await tx.query(
+    'application.breakglass.lock_active_owner',
+    'SELECT breakglass.lock_active_owner($1) AS ok',
+    [identityId],
+  )
+  return rows[0]?.bool('ok') === true
 }
