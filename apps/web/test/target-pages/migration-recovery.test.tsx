@@ -38,6 +38,38 @@ const PERMISSIONS = [
   'operations.recover',
 ] as const
 
+const DIGEST = `sha256:${'b'.repeat(64)}`
+
+/** The stored bundle of ledger row `n` (`ledgerEntry(n)`), with or without a down.sql. */
+function storedBundle(n: number, withDown: boolean) {
+  const files: Record<string, unknown> = {
+    'migration.yaml': { bytes: 1, digest: DIGEST },
+    'up.sql': { bytes: 1, digest: DIGEST },
+  }
+  if (withDown) files['down.sql'] = { bytes: 1, digest: DIGEST }
+  return {
+    projectId: 'prj_00000000000000000000000001',
+    migrationId: ulid(n),
+    name: `add_orders_${n}`,
+    checksum: `sha256:c1:${String(n).padStart(64, 'a')}`,
+    transactional: true,
+    dependsOn: [],
+    superseded: [],
+    revisions: [
+      {
+        revision: 1,
+        bundleDigest: `sha256:c1:${String(n).padStart(64, 'a')}`,
+        verifyDigest: null,
+        rollbackDigest: withDown ? `sha256:c1:${'f'.repeat(64)}` : null,
+        sourceDigest: DIGEST,
+        files,
+        source: null,
+        ingestedAt: new Date().toISOString(),
+      },
+    ],
+  }
+}
+
 function world(status: Record<string, unknown> = {}): OpsWorld {
   const w = new OpsWorld()
   project(w)
@@ -52,6 +84,8 @@ function world(status: Record<string, unknown> = {}): OpsWorld {
     201,
   )
   w.on('POST', /\/verifications$/, { id: STARTED, state: 'queued' }, 201)
+  w.on('GET', new RegExp(`/bundles/${ulid(1)}$`), storedBundle(1, true))
+  w.on('GET', new RegExp(`/bundles/${ulid(2)}$`), storedBundle(2, false))
   return w
 }
 
@@ -97,7 +131,7 @@ describe('recovery from the migration history', () => {
     ).toEqual({})
   })
 
-  it('shows why a rollback is refused, with the reason and migration the server names', async () => {
+  it('shows a refused rollback above the table with the reason in words, not in the row', async () => {
     const user = userEvent.setup()
     const w = world()
     w.fail('POST', /rollback-plans$/, 409, 'MIGRATION_ROLLBACK_BLOCKED', {
@@ -108,10 +142,22 @@ describe('recovery from the migration history', () => {
     const r = await row(1)
     await user.click(within(r).getByRole('button', { name: 'Actions for add_orders_1' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Plan rollback' }))
-    const alert = await within(r).findByRole('alert')
+    const alert = await screen.findByRole('alert')
+    expect(r.contains(alert)).toBe(false)
+    expect(alert).toHaveTextContent('The action on add_orders_1 was refused')
     expect(alert).toHaveTextContent('MIGRATION_ROLLBACK_BLOCKED')
-    expect(alert).toHaveTextContent('Dependents applied')
-    expect(alert).toHaveTextContent(ulid(1))
+    expect(alert).toHaveTextContent('A later migration that depends on it is applied')
+  })
+
+  it('offers no rollback for a revision without down.sql and says why (REV-WEB1 P1-1)', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    mountOps(page(), w)
+    await user.click(within(await row(2)).getByRole('button', { name: 'Actions for add_orders_2' }))
+    const item = await screen.findByRole('menuitem', { name: /Plan rollback/ })
+    await waitFor(() => expect(item).toHaveTextContent('has no down.sql'))
+    expect(item).toHaveAttribute('aria-disabled', 'true')
+    expect(w.callsTo('POST', /rollback-plans$/)).toHaveLength(0)
   })
 
   it('starts a verification after asking and opens its operation', async () => {
@@ -180,15 +226,27 @@ describe('recovery from the migration history', () => {
     expect(screen.queryByRole('button', { name: 'Plan ledger reconciliation' })).toBeNull()
   })
 
-  it('names the missing permission instead of offering the actions', async () => {
-    const user = userEvent.setup()
+  it('names the missing permissions once, with no row menus, for a person who holds neither', async () => {
     const w = world({ incompleteNontransactional: [ulid(7)] })
     w.permissions = ['migrations.read']
     mountOps(page(), w)
     const resume = await screen.findByRole('button', { name: `Plan resume of ${ulid(7)}` })
     expect(resume).toBeDisabled()
+    await row(1)
+    expect(screen.queryAllByRole('button', { name: /Actions for/ })).toHaveLength(0)
+    expect(document.querySelectorAll('[data-recovery-note]')).toHaveLength(1)
+  })
+
+  it('gives a disabled item its reason when only one permission is missing', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    w.permissions = ['migrations.read', 'migrations.apply']
+    mountOps(page(), w)
     await user.click(within(await row(1)).getByRole('button', { name: 'Actions for add_orders_1' }))
-    expect(await screen.findByRole('menuitem', { name: 'Plan rollback' })).toHaveAttribute(
+    const item = await screen.findByRole('menuitem', { name: /Plan rollback/ })
+    expect(item).toHaveAttribute('aria-disabled', 'true')
+    expect(item).toHaveTextContent('Needs the permission migrations.plan.')
+    expect(screen.getByRole('menuitem', { name: 'Verify again' })).not.toHaveAttribute(
       'aria-disabled',
       'true',
     )

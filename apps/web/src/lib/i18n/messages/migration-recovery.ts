@@ -13,6 +13,14 @@ export const migrationRecoveryMessages = {
     'Runs verify.sql of this migration on the target as an operation; up.sql never runs. The operation page shows the outcome.',
   'migrationRecovery.verify.submit': 'Start verification',
   'migrationRecovery.rollback': 'Plan rollback',
+  'migrationRecovery.rollback.checking': 'Checking whether the applied revision has a down.sql.',
+  'migrationRecovery.rollback.noDown':
+    'The applied revision has no down.sql. Undo it with a new, forward migration.',
+  'migrationRecovery.rollback.unknown':
+    'Whether this revision has a down.sql could not be read. Open View SQL to check.',
+  'migrationRecovery.actions.notPermitted':
+    'Verifying again needs the permission migrations.apply; planning a rollback needs migrations.plan. You hold neither.',
+  'migrationRecovery.rowFailure': 'The action on {migration} was refused',
   'migrationRecovery.resume': 'Plan resume of {migration}',
   'migrationRecovery.resume.title': 'Plan resuming the migration',
   'migrationRecovery.resume.body':

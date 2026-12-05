@@ -175,6 +175,8 @@ function factValueOf(field: string, raw: unknown, depth: number): FailureValue |
     const link = LINK_FIELDS[field]?.(raw)
     if (link !== undefined) return { kind: 'link', text: raw, href: link }
     if (WORD_FIELDS.has(field) && MACHINE_WORD.test(raw)) {
+      const reasonKey = `refusal.reason.${raw}`
+      if (field === 'reason' && isMessageKey(reasonKey)) return { kind: 'text', text: t(reasonKey) }
       return { kind: 'text', text: wordsOf(raw) }
     }
     return { kind: 'text', text: raw, mono: MONO_FIELDS.has(field) }

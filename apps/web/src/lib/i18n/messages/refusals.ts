@@ -80,4 +80,8 @@ export const refusalMessages = {
   'refusal.field.usedBytes': 'Used (bytes)',
   'refusal.field.volumeBytes': 'Volume (bytes)',
   'refusal.field.where': 'Where',
+  // The words of a `reason` machine word the catalog names (a word without one is spelled out).
+  'refusal.reason.no_down_sql': 'No down.sql',
+  'refusal.reason.dependents_applied': 'A later migration that depends on it is applied',
+  'refusal.reason.not_latest': 'It is not the latest applied migration',
 } as const satisfies Readonly<Record<string, string>>

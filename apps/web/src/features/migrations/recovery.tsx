@@ -1,5 +1,5 @@
 import { ChevronDown } from '@exponetdb/icons'
-import type { LedgerEntry } from '@exponetdb/sdk/operations'
+import type { LedgerEntry, MigrationBundle } from '@exponetdb/sdk/operations'
 import {
   Button,
   Checkbox,
@@ -11,12 +11,7 @@ import {
   Label,
   Textarea,
 } from '@exponetdb/ui'
-import {
-  type ActionFailure,
-  FailureReport,
-  UntrustedName,
-  useNavigate,
-} from '@exponetdb/ui-patterns'
+import { type ActionFailure, UntrustedName, useNavigate } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
 import { type ChangeEvent, type ReactNode, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
@@ -28,7 +23,8 @@ import { operationPath } from '../target-ops/ids.ts'
 import { useGuardedPlan } from '../targets/plan-request.ts'
 import { FormDialog } from '../wave9/form-dialog.tsx'
 import { ActionButton, SelectField, useHolds, useInlineOperation } from '../wave9/parts.tsx'
-import { isMigrationId } from './bundle-model.ts'
+import { bundleQuery } from './bundle-keys.ts'
+import { isMigrationId, pickRevision } from './bundle-model.ts'
 import {
   type LegacyFile,
   type LegacyFilesProblem,
@@ -73,28 +69,77 @@ export function canRollBack(entry: LedgerEntry): boolean {
 }
 
 /**
+ * Whether the applied revision has a `down.sql`: the revision whose apply checksum is the
+ * ledger's, else the newest. `undefined` while the bundle is not read (or cannot be).
+ */
+export function rollbackAvailable(
+  entry: Pick<LedgerEntry, 'checksum'>,
+  bundle: MigrationBundle | undefined,
+): boolean | undefined {
+  if (bundle === undefined) return undefined
+  const applied =
+    bundle.revisions.find((revision) => revision.bundleDigest === entry.checksum) ??
+    pickRevision(bundle, undefined)
+  if (applied === undefined) return undefined
+  return Object.hasOwn(applied.files, 'down.sql')
+}
+
+/** A refused row action, shown by the table above its rows (never inside a cell). */
+export interface RowFailure {
+  readonly migrationId: string
+  readonly name: string
+  readonly failure: ActionFailure
+}
+
+/**
  * The actions of one applied migration, as a row menu. "Plan rollback"
  * creates the plan at once (a plan changes nothing; its review page is the
- * confirmation); "Verify again" starts an operation, so it asks first.
+ * confirmation) and is offered only when the applied revision has a
+ * `down.sql` (read when the menu opens); "Verify again" starts an operation,
+ * so it asks first. A disabled item says why. A refusal goes to the table
+ * (`onFailure`), which shows it above the rows. The menu is shown only to a
+ * person who holds one of the two permissions (the table says so once).
  */
 export function LedgerRowActions({
   entry,
   targetPath,
+  projectId,
+  onFailure,
 }: {
   readonly entry: LedgerEntry
   readonly targetPath: string
+  readonly projectId: string
+  readonly onFailure: (failure: RowFailure | undefined) => void
 }): ReactNode {
   const { client } = useApi()
   const createPlan = useGuardedPlan()
   const notPermitted = useNotPermitted()
+  const [menuOpen, setMenuOpen] = useState(false)
   const [verifying, setVerifying] = useState(false)
-  const [failure, setFailure] = useState<ActionFailure | undefined>(undefined)
   const [busy, setBusy] = useState(false)
-  if (!canVerify(entry) && !canRollBack(entry)) return null
+  const verifyReason = notPermitted('migrations.apply')
+  const rollbackPermission = notPermitted('migrations.plan')
+  const offersRollback = canRollBack(entry)
+  const bundle = useQuery({
+    ...bundleQuery(client, projectId, entry.migrationId),
+    enabled: menuOpen && offersRollback && rollbackPermission === undefined,
+  })
+  if (!canVerify(entry) && !offersRollback) return null
+  if (verifyReason !== undefined && rollbackPermission !== undefined) return null
+  const down = rollbackAvailable(entry, bundle.data)
+  const rollbackReason =
+    rollbackPermission ??
+    (bundle.isError
+      ? t('migrationRecovery.rollback.unknown')
+      : down === undefined
+        ? t('migrationRecovery.rollback.checking')
+        : down
+          ? undefined
+          : t('migrationRecovery.rollback.noDown'))
   const rollBack = async (): Promise<void> => {
     if (busy) return
     setBusy(true)
-    setFailure(undefined)
+    onFailure(undefined)
     try {
       await createPlan(() =>
         client.operation('planMigrationRollback', {
@@ -103,61 +148,83 @@ export function LedgerRowActions({
         }),
       )
     } catch (error) {
-      setFailure(failureOf(error))
+      onFailure({ migrationId: entry.migrationId, name: entry.name, failure: failureOf(error) })
     } finally {
       setBusy(false)
     }
   }
-  const verifyReason = notPermitted('migrations.apply')
-  const rollbackReason = notPermitted('migrations.plan')
   return (
-    <div className="flex min-w-0 flex-col items-end gap-2" data-row-actions={entry.migrationId}>
-      <DropdownMenu>
+    <>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
           <Button
             type="button"
-            variant="text"
+            variant="outline"
             size="tiny"
             loading={busy}
             iconRight={<ChevronDown aria-hidden="true" className="size-3" />}
             aria-label={t('migrationRecovery.actions.label', { migration: entry.name })}
+            data-row-actions={entry.migrationId}
           >
             {t('migrationRecovery.actions')}
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align="end" className="max-w-72">
           {canVerify(entry) ? (
-            <DropdownMenuItem
-              disabled={verifyReason !== undefined}
+            <DisabledAwareItem
+              label={t('migrationRecovery.verify')}
+              reason={verifyReason}
               onSelect={() => setVerifying(true)}
-            >
-              {t('migrationRecovery.verify')}
-            </DropdownMenuItem>
+            />
           ) : null}
-          {canRollBack(entry) ? (
-            <DropdownMenuItem
-              disabled={rollbackReason !== undefined}
+          {offersRollback ? (
+            <DisabledAwareItem
+              label={t('migrationRecovery.rollback')}
+              reason={rollbackReason}
               onSelect={() => void rollBack()}
-            >
-              {t('migrationRecovery.rollback')}
-            </DropdownMenuItem>
+            />
           ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
-      {verifyReason !== undefined && rollbackReason !== undefined ? (
-        <p className="m-0 text-xs text-foreground-light">{rollbackReason}</p>
-      ) : null}
-      {failure === undefined ? null : (
-        <FailureReport failure={failure} className="max-w-md text-left" />
-      )}
       <VerifyDialog
         open={verifying}
         onOpenChange={setVerifying}
         entry={entry}
         targetPath={targetPath}
       />
-    </div>
+    </>
   )
+}
+
+/** A menu item that, when disabled, says why under its label (a disabled item has no tooltip). */
+function DisabledAwareItem(props: {
+  readonly label: string
+  readonly reason: string | undefined
+  readonly onSelect: () => void
+}): ReactNode {
+  return (
+    <DropdownMenuItem disabled={props.reason !== undefined} onSelect={props.onSelect}>
+      <span className="flex flex-col">
+        <span>{props.label}</span>
+        {props.reason === undefined ? null : (
+          <span className="text-xs text-foreground-lighter" data-reason="">
+            {props.reason}
+          </span>
+        )}
+      </span>
+    </DropdownMenuItem>
+  )
+}
+
+/**
+ * The note the ledger shows once above its rows: which permission the recovery actions need,
+ * when the person holds neither, instead of a disabled menu in every row (REV-WEB1 P2-1).
+ */
+export function useRecoveryNote(): string | undefined {
+  const holds = useHolds()
+  return holds('migrations.plan') || holds('migrations.apply')
+    ? undefined
+    : t('migrationRecovery.actions.notPermitted')
 }
 
 function VerifyDialog(props: {
