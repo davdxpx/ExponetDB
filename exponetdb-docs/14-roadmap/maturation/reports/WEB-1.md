@@ -246,3 +246,40 @@ Also in this round:
 | Biome on `apps/web` and the UI packages | clean |
 | Typecheck of `apps/web` and `packages/ui-data` | clean |
 | `bun run test:e2e` | 10 files, 52 tests, all pass |
+
+### 7.5 REV-WEB1 round 2 and the second merge
+
+Round 2 (`reviews/REV-WEB1.md` on `feat/maturation-review-web1`, `b9dde06`) said: merge, no P0 or P1. The rows below are **IMPLEMENTED** and **TESTED LOCALLY**.
+
+| Finding | Resolution | Commit |
+|---|---|---|
+| R2-1 Focus fell to `<body>` after "Verify again" from the row menu | `FormDialog` takes a `returnFocusTo` fallback, and the ledger row passes its "Actions" trigger. The test fails without the fallback. | `5f32ff4` |
+| R2-2 Prerequisites counted any live repository as in place | One predicate, `runnableRepositories` (`wave9/model.ts`), now serves both "Plan a backup run" and the panel. An observed-only repository points to "Allow runs", and the restore source is its own line. A test covers the observed-only case on both the panel and the action. | `1ea913c` |
+| R2-3 Entry 307.7 of 308 kB | Already resolved by the catalog commit `9d555f7` (entry 223.4 kB at this head). The catalog chunk `en` is 84.7 of 89 kB. | `9d555f7` |
+| R2-4 Panel box and badges | The panel has no box and no badges: a plain state word comes before each line. | `1ea913c` |
+| R2-4 Phone target bar clipped "Producti" | A production target shows a compact mark on a phone (the icon in production colors, named for a reader) and the full chip from `md` up. | `0656105` |
+| R2-4 Session-ended wording with an unsafe `returnTo` | The note promises a return only when `returnTo` passes the allowlist (`returnsToPage`). | `0656105` |
+| R2-4 One `role="alert"` per failed enrollment row | A past outcome is plain text with its code; live refusals keep the alert. | `0656105`, docs `aed2b9d` |
+| R2-4 Reveal window counted from the operation's start | Kept as is: it closes slightly early, which fails closed, as the review accepted. | — |
+
+**Second merge.** `origin/main` (with #82) conflicted with this branch's earlier MIG merge in server code and in a generated file. I aborted that merge. MIG had already merged `origin/main` with #82 and resolved those conflicts itself (`ca2e3bb`), so I merged `origin/feat/maturation-migration-authoring` instead (`5e57c23`, clean). This branch now contains `origin/main`, `verify:generated` is up to date, and no server code was edited here.
+
+The merged MIG review (D-MIG-4) removed `serverMessage` from the contract on every tier and added `fix_forward` and a `partially_applied` discard reason (`1c1d124`):
+
+- A failed statement now says on every tier that PostgreSQL's message is not kept, and where to read it.
+- `fix_forward` links to a follow-up draft in the SQL editor.
+- The new refusal reason has a label.
+
+**Checks at `917d1ea`:**
+
+| Check | Result |
+|---|---|
+| Root `typecheck` | 29 of 29 tasks |
+| Root `check` (Biome) | clean |
+| `boundaries`, `ui-safety`, `third-party` | hold |
+| Web suite | **180 files, 2615 tests, all pass** |
+| `ui-patterns` | 1150 tests pass |
+| `ui-data` | 777 tests pass |
+| `test:e2e` | **10 files, 52 tests, all pass**; budgets green, entry 223.4 kB |
+
+The first e2e run of this round failed with `ECONNREFUSED 127.0.0.1:55432`. The container's Docker daemon had stopped, so every e2e file failed to connect: an environment fault, not a test result. After `tooling/dev/cloud-session.sh` and restarting the local test containers, the same head passed.
