@@ -38,6 +38,20 @@ export const accessDetailMessages = {
   'people.roles.partial': 'Not all read',
   'people.new': 'Invite person',
 
+  // ----- the OAuth client page -----
+  'access.client.page.title': 'OAuth client',
+  'access.client.page.what': 'OAuth client',
+  'access.client.page.description':
+    'An application that signs people in with OAuth. Everything it declares about itself is shown as untrusted text.',
+  'access.client.lifecycle.title': 'Review and lifecycle',
+  'access.client.lifecycle.none': 'Nothing to decide for this client.',
+  'access.client.disable.grants': 'Active grants now: {count}.',
+  'access.client.disable.grants.notReported': 'The server does not report its active grants.',
+  'access.clients.column.name': 'Name',
+  'access.clients.column.registration': 'Registration',
+  'access.clients.column.state': 'State',
+  'access.clients.column.lastUsed': 'Last used',
+
   // ----- the lifecycle block -----
   'access.lifecycle.title': 'Lifecycle',
   'access.lifecycle.erased': 'An erased identity has no lifecycle actions left.',

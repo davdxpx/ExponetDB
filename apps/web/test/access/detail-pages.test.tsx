@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
-import { identityItem, mountApp, serviceAccount, World } from './support.tsx'
+import { identityItem, mountApp, oauthClient, serviceAccount, World } from './support.tsx'
 
 afterEach(cleanup)
 
@@ -87,5 +87,22 @@ describe('the read states of a resource page under Access', () => {
       await screen.findByText('Could not read Person', {}, { timeout: 10_000 }),
     ).toBeInTheDocument()
     expect(screen.queryByText('Page not found')).toBeNull()
+  })
+  it('shows a failed read of an OAuth client as failed, and an unknown one as page not found', async () => {
+    const world = new World()
+    const client = oauthClient()
+    world.clients = [client]
+    world.failures.set(`GET /api/v1/oauth-clients/${client.id}`, {
+      status: 503,
+      code: 'CONTROL_PLANE_DEGRADED',
+      message: 'Down.',
+    })
+    mountApp(`/access/oauth-clients/${client.id}`, world)
+    expect(
+      await screen.findByText('Could not read OAuth client', {}, { timeout: 10_000 }),
+    ).toBeInTheDocument()
+    cleanup()
+    mountApp('/access/oauth-clients/cli_01JZ0000000000000000000099', new World())
+    expect(await screen.findByText('Page not found')).toBeInTheDocument()
   })
 })
