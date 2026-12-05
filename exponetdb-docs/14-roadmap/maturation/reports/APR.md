@@ -93,3 +93,35 @@ used a container-local symlink (`/opt/pw-browsers/chromium_headless_shell-1194/c
 to the installed headless shell); nothing in the repository changed for it.
 The full e2e matrix (`bun run test:e2e`) and the lab and host suites were
 NOT EXECUTED here.
+
+## 7. Follow-up from the browser walkthroughs (2026-12-05, evening)
+
+The orchestrating session forwarded findings of UXT-2, UXT-3 and UXT-4 in
+this workstream's area. `origin/main` (PR #79) is merged into the branch.
+
+| Finding | What was done | State |
+|---|---|---|
+| UXT-3 F-4a, UXT-2 F5: the dialog calls the plan id "Target" and asks to type it | `confirmation.subject` names the real subject (target, cluster, node, server, person, policy rule, project, product, environment, installation), its label (a record a plan creates is named by the plan's own display name) and what is typed; the dialog's row label, typed-field name and gate text come from it | IMPLEMENTED, TESTED LOCALLY |
+| UXT-3 F-4b, UXT-2 F5: "This changes a production target" for a role binding, a server record or a policy | `subject.production` (yes, no, unknown; an access change uses its computed coverage); the frame and the dialog say "This changes a production target." only for a target, "This change covers production." otherwise, and "Its tier is not known, so it is treated as production." for unknown; a change the server says does not touch production loses the frame. "The change ran on the target" is now "The change ran." | IMPLEMENTED, TESTED LOCALLY |
+| UXT-3 F-4c, UXT-2 F11: "Operation … is queued" beside SUCCEEDED | the apply message names the operation without a state | IMPLEMENTED, TESTED LOCALLY |
+| UXT-3 F-4d, UXT-2 F10: the change only as JSON | `confirmation.summary`: one sentence with `{fact}` placeholders and up to 12 facts, ids resolved to registry and person names, for every plan kind (dedicated wording for role bindings, policy settings, identity changes, migrations; the catalog title, the subject and the content's members otherwise); the Web App shows "In words" above "Technical details: the stored change"; names stay untrusted text | IMPLEMENTED, TESTED LOCALLY |
+| UXT-4 F7, UXT-2: an approver's re-authentication nobody announced | `confirmation.approve` (proof of at most 300 s, self-approval acknowledgement); "Before you start" on the plan page lists the applier's and the approver's requirements while the plan is active | IMPLEMENTED, TESTED LOCALLY |
+| UXT-3 F-13: no step-up for a production role binding and an API key | verified: with the proof aged past 300 s both answer `REAUTH_REQUIRED`, and the apply passes after a fresh proof; the walkthrough had just signed in (`http-approval-ux.int.test.ts`) | TESTED LOCALLY, no defect |
+| UXT-2 F5: miscalibrated classes | recorded, not applied: OD-90 (declaring a nonprod cluster tier), OD-91 (decommissioning a nonprod target), OD-92 (a confirmation for credential submissions), OD-93 (the approver's second typed path), OD-94 ("Plan this again" after a failure); decision D-17 of [`decisions.md`](../decisions.md) | PLANNED (owner) |
+
+Measured counts of UXT-4 (actions are clicks, typed confirmations and
+re-authentications as the walkthrough counted them):
+
+| Task | Before (UXT-4) | After |
+|---|---|---|
+| Two-person production approval | 8 actions, 2 typed, 0 or 2 re-authentications, the approver's unannounced | 8 actions, 2 typed, 0 or 2 re-authentications, both announced on the page before anyone starts; OD-93 would remove the second typed path |
+| One person, own production change that needs one approval | apply (3) and self-approval (ack, approve, type, confirm: 4) = 7, 1 or 2 re-authentications | 4 (apply dialog, typed path, "Also approve it as myself", confirm), 1 re-authentication (D-7) |
+| Recovery after a failed operation, same person | new plan, apply, self-approval: 8 | new plan and one-step apply: 4 to 5 (D-7); several re-plans share one proof with an authorization window (D-8); a second approver still decides anew (the approval binds the plan hash) |
+
+Tests added: `http-approval-ux.int.test.ts` now 20 (subject and summary
+of a role binding with an untrusted display name, a server record, a
+production target; the approver's requirement; F-13); the Web plan page
+test for the real subject, the summary, "Before you start" and the
+apply message (axe); four page tests that pinned the replaced wording
+assert the new text. Web 2525, ui-patterns 1141, ui-data 775, contracts
+222 pass.
