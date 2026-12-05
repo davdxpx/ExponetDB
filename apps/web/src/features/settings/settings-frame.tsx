@@ -2,6 +2,7 @@ import {
   Admonition,
   PageContainer,
   PageHeader,
+  PageHeaderAside,
   PageHeaderDescription,
   PageHeaderMeta,
   PageHeaderSummary,
@@ -18,7 +19,8 @@ import { holds } from '../access/fields.tsx'
 import { breakGlassQuery } from './keys.ts'
 
 /**
- * The frame of every settings page: its title and description, then the
+ * The frame of every settings page: its title and description with the
+ * page's primary action beside them (it opens the resource sheet), then the
  * break-glass banner for owners and admins when grants wait for their
  * post-incident review (resources.md: `GET /break-glass-grants?review=open`),
  * then the page. The banner reads only for a session that may read grants
@@ -28,10 +30,13 @@ import { breakGlassQuery } from './keys.ts'
 export function SettingsFrame({
   title,
   description,
+  actions,
   children,
 }: {
   readonly title: string
   readonly description: string
+  /** The page's primary action ("New product"), right of the title. */
+  readonly actions?: ReactNode
   readonly children: ReactNode
 }): ReactNode {
   const me = useMe()
@@ -43,6 +48,7 @@ export function SettingsFrame({
             <PageHeaderTitle>{title}</PageHeaderTitle>
             <PageHeaderDescription>{description}</PageHeaderDescription>
           </PageHeaderSummary>
+          {actions === undefined ? null : <PageHeaderAside>{actions}</PageHeaderAside>}
         </PageHeaderMeta>
       </PageHeader>
       <PageContainer>
