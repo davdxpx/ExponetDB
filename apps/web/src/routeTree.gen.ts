@@ -31,7 +31,6 @@ import { Route as AppAccessConnectedAppsRouteImport } from './routes/_app/access
 import { Route as AppAccessOauthClientsRouteImport } from './routes/_app/access/oauth-clients'
 import { Route as AppAccessPeopleRouteImport } from './routes/_app/access/people'
 import { Route as AppAccessRolesRouteImport } from './routes/_app/access/roles'
-import { Route as AppAccessServiceAccountsRouteImport } from './routes/_app/access/service-accounts'
 import { Route as AppAccountIndexRouteImport } from './routes/_app/account/index'
 import { Route as AppAccountActivityRouteImport } from './routes/_app/account/activity'
 import { Route as AppAccountApplicationsRouteImport } from './routes/_app/account/applications'
@@ -54,6 +53,8 @@ import { Route as AppTargetsIndexRouteImport } from './routes/_app/targets/index
 import { Route as AppTargetsRegisterRouteImport } from './routes/_app/targets/register'
 import { Route as SessionOauthConsentRouteImport } from './routes/_session/oauth/consent'
 import { Route as SessionOauthDeviceRouteImport } from './routes/_session/oauth/device'
+import { Route as AppAccessServiceAccountsIndexRouteImport } from './routes/_app/access/service-accounts/index'
+import { Route as AppAccessServiceAccountsIdentityIdRouteImport } from './routes/_app/access/service-accounts/$identityId'
 import { Route as AppChangesOperationsIndexRouteImport } from './routes/_app/changes/operations/index'
 import { Route as AppChangesOperationsOperationIdRouteImport } from './routes/_app/changes/operations/$operationId'
 import { Route as AppChangesPlansIndexRouteImport } from './routes/_app/changes/plans/index'
@@ -190,12 +191,6 @@ const AppAccessRolesRoute = AppAccessRolesRouteImport.update({
   path: '/access/roles',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAccessServiceAccountsRoute =
-  AppAccessServiceAccountsRouteImport.update({
-    id: '/access/service-accounts',
-    path: '/access/service-accounts',
-    getParentRoute: () => AppRoute,
-  } as any)
 const AppAccountIndexRoute = AppAccountIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -308,6 +303,18 @@ const SessionOauthDeviceRoute = SessionOauthDeviceRouteImport.update({
   path: '/oauth/device',
   getParentRoute: () => SessionRoute,
 } as any)
+const AppAccessServiceAccountsIndexRoute =
+  AppAccessServiceAccountsIndexRouteImport.update({
+    id: '/access/service-accounts/',
+    path: '/access/service-accounts/',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppAccessServiceAccountsIdentityIdRoute =
+  AppAccessServiceAccountsIdentityIdRouteImport.update({
+    id: '/access/service-accounts/$identityId',
+    path: '/access/service-accounts/$identityId',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppChangesOperationsIndexRoute =
   AppChangesOperationsIndexRouteImport.update({
     id: '/changes/operations/',
@@ -489,7 +496,6 @@ export interface FileRoutesByFullPath {
   '/access/oauth-clients': typeof AppAccessOauthClientsRoute
   '/access/people': typeof AppAccessPeopleRoute
   '/access/roles': typeof AppAccessRolesRoute
-  '/access/service-accounts': typeof AppAccessServiceAccountsRoute
   '/account/activity': typeof AppAccountActivityRoute
   '/account/applications': typeof AppAccountApplicationsRoute
   '/account/preferences': typeof AppAccountPreferencesRoute
@@ -512,12 +518,14 @@ export interface FileRoutesByFullPath {
   '/changes/': typeof AppChangesIndexRoute
   '/infrastructure/': typeof AppInfrastructureIndexRoute
   '/targets/': typeof AppTargetsIndexRoute
+  '/access/service-accounts/$identityId': typeof AppAccessServiceAccountsIdentityIdRoute
   '/changes/operations/$operationId': typeof AppChangesOperationsOperationIdRoute
   '/changes/plans/$planId': typeof AppChangesPlansPlanIdRoute
   '/infrastructure/clusters/$clusterId': typeof AppInfrastructureClustersClusterIdRoute
   '/infrastructure/nodes/$nodeId': typeof AppInfrastructureNodesNodeIdRoute
   '/infrastructure/servers/$serverId': typeof AppInfrastructureServersServerIdRoute
   '/p/$product/$project': typeof AppPProductProjectRoute
+  '/access/service-accounts/': typeof AppAccessServiceAccountsIndexRoute
   '/changes/operations/': typeof AppChangesOperationsIndexRoute
   '/changes/plans/': typeof AppChangesPlansIndexRoute
   '/infrastructure/clusters/': typeof AppInfrastructureClustersIndexRoute
@@ -560,7 +568,6 @@ export interface FileRoutesByTo {
   '/access/oauth-clients': typeof AppAccessOauthClientsRoute
   '/access/people': typeof AppAccessPeopleRoute
   '/access/roles': typeof AppAccessRolesRoute
-  '/access/service-accounts': typeof AppAccessServiceAccountsRoute
   '/account/activity': typeof AppAccountActivityRoute
   '/account/applications': typeof AppAccountApplicationsRoute
   '/account/preferences': typeof AppAccountPreferencesRoute
@@ -583,12 +590,14 @@ export interface FileRoutesByTo {
   '/changes': typeof AppChangesIndexRoute
   '/infrastructure': typeof AppInfrastructureIndexRoute
   '/targets': typeof AppTargetsIndexRoute
+  '/access/service-accounts/$identityId': typeof AppAccessServiceAccountsIdentityIdRoute
   '/changes/operations/$operationId': typeof AppChangesOperationsOperationIdRoute
   '/changes/plans/$planId': typeof AppChangesPlansPlanIdRoute
   '/infrastructure/clusters/$clusterId': typeof AppInfrastructureClustersClusterIdRoute
   '/infrastructure/nodes/$nodeId': typeof AppInfrastructureNodesNodeIdRoute
   '/infrastructure/servers/$serverId': typeof AppInfrastructureServersServerIdRoute
   '/p/$product/$project': typeof AppPProductProjectRoute
+  '/access/service-accounts': typeof AppAccessServiceAccountsIndexRoute
   '/changes/operations': typeof AppChangesOperationsIndexRoute
   '/changes/plans': typeof AppChangesPlansIndexRoute
   '/infrastructure/clusters': typeof AppInfrastructureClustersIndexRoute
@@ -634,7 +643,6 @@ export interface FileRoutesById {
   '/_app/access/oauth-clients': typeof AppAccessOauthClientsRoute
   '/_app/access/people': typeof AppAccessPeopleRoute
   '/_app/access/roles': typeof AppAccessRolesRoute
-  '/_app/access/service-accounts': typeof AppAccessServiceAccountsRoute
   '/_app/account/activity': typeof AppAccountActivityRoute
   '/_app/account/applications': typeof AppAccountApplicationsRoute
   '/_app/account/preferences': typeof AppAccountPreferencesRoute
@@ -657,12 +665,14 @@ export interface FileRoutesById {
   '/_app/changes/': typeof AppChangesIndexRoute
   '/_app/infrastructure/': typeof AppInfrastructureIndexRoute
   '/_app/targets/': typeof AppTargetsIndexRoute
+  '/_app/access/service-accounts/$identityId': typeof AppAccessServiceAccountsIdentityIdRoute
   '/_app/changes/operations/$operationId': typeof AppChangesOperationsOperationIdRoute
   '/_app/changes/plans/$planId': typeof AppChangesPlansPlanIdRoute
   '/_app/infrastructure/clusters/$clusterId': typeof AppInfrastructureClustersClusterIdRoute
   '/_app/infrastructure/nodes/$nodeId': typeof AppInfrastructureNodesNodeIdRoute
   '/_app/infrastructure/servers/$serverId': typeof AppInfrastructureServersServerIdRoute
   '/_app/p/$product/$project': typeof AppPProductProjectRoute
+  '/_app/access/service-accounts/': typeof AppAccessServiceAccountsIndexRoute
   '/_app/changes/operations/': typeof AppChangesOperationsIndexRoute
   '/_app/changes/plans/': typeof AppChangesPlansIndexRoute
   '/_app/infrastructure/clusters/': typeof AppInfrastructureClustersIndexRoute
@@ -708,7 +718,6 @@ export interface FileRouteTypes {
     | '/access/oauth-clients'
     | '/access/people'
     | '/access/roles'
-    | '/access/service-accounts'
     | '/account/activity'
     | '/account/applications'
     | '/account/preferences'
@@ -731,12 +740,14 @@ export interface FileRouteTypes {
     | '/changes/'
     | '/infrastructure/'
     | '/targets/'
+    | '/access/service-accounts/$identityId'
     | '/changes/operations/$operationId'
     | '/changes/plans/$planId'
     | '/infrastructure/clusters/$clusterId'
     | '/infrastructure/nodes/$nodeId'
     | '/infrastructure/servers/$serverId'
     | '/p/$product/$project'
+    | '/access/service-accounts/'
     | '/changes/operations/'
     | '/changes/plans/'
     | '/infrastructure/clusters/'
@@ -779,7 +790,6 @@ export interface FileRouteTypes {
     | '/access/oauth-clients'
     | '/access/people'
     | '/access/roles'
-    | '/access/service-accounts'
     | '/account/activity'
     | '/account/applications'
     | '/account/preferences'
@@ -802,12 +812,14 @@ export interface FileRouteTypes {
     | '/changes'
     | '/infrastructure'
     | '/targets'
+    | '/access/service-accounts/$identityId'
     | '/changes/operations/$operationId'
     | '/changes/plans/$planId'
     | '/infrastructure/clusters/$clusterId'
     | '/infrastructure/nodes/$nodeId'
     | '/infrastructure/servers/$serverId'
     | '/p/$product/$project'
+    | '/access/service-accounts'
     | '/changes/operations'
     | '/changes/plans'
     | '/infrastructure/clusters'
@@ -852,7 +864,6 @@ export interface FileRouteTypes {
     | '/_app/access/oauth-clients'
     | '/_app/access/people'
     | '/_app/access/roles'
-    | '/_app/access/service-accounts'
     | '/_app/account/activity'
     | '/_app/account/applications'
     | '/_app/account/preferences'
@@ -875,12 +886,14 @@ export interface FileRouteTypes {
     | '/_app/changes/'
     | '/_app/infrastructure/'
     | '/_app/targets/'
+    | '/_app/access/service-accounts/$identityId'
     | '/_app/changes/operations/$operationId'
     | '/_app/changes/plans/$planId'
     | '/_app/infrastructure/clusters/$clusterId'
     | '/_app/infrastructure/nodes/$nodeId'
     | '/_app/infrastructure/servers/$serverId'
     | '/_app/p/$product/$project'
+    | '/_app/access/service-accounts/'
     | '/_app/changes/operations/'
     | '/_app/changes/plans/'
     | '/_app/infrastructure/clusters/'
@@ -1070,13 +1083,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAccessRolesRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/access/service-accounts': {
-      id: '/_app/access/service-accounts'
-      path: '/access/service-accounts'
-      fullPath: '/access/service-accounts'
-      preLoaderRoute: typeof AppAccessServiceAccountsRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/_app/account/': {
       id: '/_app/account/'
       path: '/'
@@ -1230,6 +1236,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/oauth/device'
       preLoaderRoute: typeof SessionOauthDeviceRouteImport
       parentRoute: typeof SessionRoute
+    }
+    '/_app/access/service-accounts/': {
+      id: '/_app/access/service-accounts/'
+      path: '/access/service-accounts'
+      fullPath: '/access/service-accounts/'
+      preLoaderRoute: typeof AppAccessServiceAccountsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/access/service-accounts/$identityId': {
+      id: '/_app/access/service-accounts/$identityId'
+      path: '/access/service-accounts/$identityId'
+      fullPath: '/access/service-accounts/$identityId'
+      preLoaderRoute: typeof AppAccessServiceAccountsIdentityIdRouteImport
+      parentRoute: typeof AppRoute
     }
     '/_app/changes/operations/': {
       id: '/_app/changes/operations/'
@@ -1514,7 +1534,6 @@ interface AppRouteChildren {
   AppAccessOauthClientsRoute: typeof AppAccessOauthClientsRoute
   AppAccessPeopleRoute: typeof AppAccessPeopleRoute
   AppAccessRolesRoute: typeof AppAccessRolesRoute
-  AppAccessServiceAccountsRoute: typeof AppAccessServiceAccountsRoute
   AppAdminClientsRoute: typeof AppAdminClientsRoute
   AppAdminServiceAccountsRoute: typeof AppAdminServiceAccountsRoute
   AppChangesPromotionRoute: typeof AppChangesPromotionRoute
@@ -1530,12 +1549,14 @@ interface AppRouteChildren {
   AppChangesIndexRoute: typeof AppChangesIndexRoute
   AppInfrastructureIndexRoute: typeof AppInfrastructureIndexRoute
   AppTargetsIndexRoute: typeof AppTargetsIndexRoute
+  AppAccessServiceAccountsIdentityIdRoute: typeof AppAccessServiceAccountsIdentityIdRoute
   AppChangesOperationsOperationIdRoute: typeof AppChangesOperationsOperationIdRoute
   AppChangesPlansPlanIdRoute: typeof AppChangesPlansPlanIdRoute
   AppInfrastructureClustersClusterIdRoute: typeof AppInfrastructureClustersClusterIdRoute
   AppInfrastructureNodesNodeIdRoute: typeof AppInfrastructureNodesNodeIdRoute
   AppInfrastructureServersServerIdRoute: typeof AppInfrastructureServersServerIdRoute
   AppPProductProjectRoute: typeof AppPProductProjectRoute
+  AppAccessServiceAccountsIndexRoute: typeof AppAccessServiceAccountsIndexRoute
   AppChangesOperationsIndexRoute: typeof AppChangesOperationsIndexRoute
   AppChangesPlansIndexRoute: typeof AppChangesPlansIndexRoute
   AppInfrastructureClustersIndexRoute: typeof AppInfrastructureClustersIndexRoute
@@ -1558,7 +1579,6 @@ const AppRouteChildren: AppRouteChildren = {
   AppAccessOauthClientsRoute: AppAccessOauthClientsRoute,
   AppAccessPeopleRoute: AppAccessPeopleRoute,
   AppAccessRolesRoute: AppAccessRolesRoute,
-  AppAccessServiceAccountsRoute: AppAccessServiceAccountsRoute,
   AppAdminClientsRoute: AppAdminClientsRoute,
   AppAdminServiceAccountsRoute: AppAdminServiceAccountsRoute,
   AppChangesPromotionRoute: AppChangesPromotionRoute,
@@ -1574,6 +1594,8 @@ const AppRouteChildren: AppRouteChildren = {
   AppChangesIndexRoute: AppChangesIndexRoute,
   AppInfrastructureIndexRoute: AppInfrastructureIndexRoute,
   AppTargetsIndexRoute: AppTargetsIndexRoute,
+  AppAccessServiceAccountsIdentityIdRoute:
+    AppAccessServiceAccountsIdentityIdRoute,
   AppChangesOperationsOperationIdRoute: AppChangesOperationsOperationIdRoute,
   AppChangesPlansPlanIdRoute: AppChangesPlansPlanIdRoute,
   AppInfrastructureClustersClusterIdRoute:
@@ -1581,6 +1603,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppInfrastructureNodesNodeIdRoute: AppInfrastructureNodesNodeIdRoute,
   AppInfrastructureServersServerIdRoute: AppInfrastructureServersServerIdRoute,
   AppPProductProjectRoute: AppPProductProjectRoute,
+  AppAccessServiceAccountsIndexRoute: AppAccessServiceAccountsIndexRoute,
   AppChangesOperationsIndexRoute: AppChangesOperationsIndexRoute,
   AppChangesPlansIndexRoute: AppChangesPlansIndexRoute,
   AppInfrastructureClustersIndexRoute: AppInfrastructureClustersIndexRoute,

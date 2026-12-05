@@ -386,26 +386,31 @@ describe('the read states of the All API keys overview', () => {
 })
 
 describe('the overview and the secret of a new key', () => {
-  it('lists a new key without its secret, which is shown once in the account card only', async () => {
+  it('lists a new key without its secret, which is shown once on the account page only', async () => {
     const user = userEvent.setup()
     const world = new World()
     world.accounts = [serviceAccount()]
-    const { queryClient } = mountApp('/access/service-accounts', world)
-    await open()
-    expect(await screen.findByText('No API keys yet')).toBeInTheDocument()
+    const account = world.accounts[0]
+    if (account === undefined) throw new Error('no account')
+    const { queryClient, router } = mountApp(`/access/service-accounts/${account.id}`, world)
     const card = await waitFor(() => {
-      const found = document.querySelector<HTMLElement>('li[data-service]')
-      if (found === null) throw new Error('no card')
+      const found = document.querySelector<HTMLElement>('article[data-service]')
+      if (found === null) throw new Error('no account page')
       return found
     })
+    expect(card.textContent).toContain('No API keys yet.')
     await user.click(within(card).getByRole('button', { name: 'Create API key' }))
     expect(await screen.findByText(SECRET)).toBeInTheDocument()
-    // The overview read the keys again (it sits under the service accounts' key) and holds the key.
-    await waitFor(() => expect(rows()).toHaveLength(1))
-    expect(section().textContent).not.toContain(SECRET)
     expect(cacheText(queryClient)).not.toContain(SECRET)
     expect(secretExposure(document.body, SECRET, '#api-key-secret')).toEqual([])
     fireEvent.click(within(card).getByRole('button', { name: 'Hide the key' }))
     expect(document.body.innerHTML).not.toContain(SECRET)
+    // The list's overview read the keys again (under the service accounts' key) and holds the key.
+    await router.navigate({ to: '/access/service-accounts' })
+    await open()
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    expect(section().textContent).not.toContain(SECRET)
+    expect(document.body.innerHTML).not.toContain(SECRET)
+    expect(cacheText(queryClient)).not.toContain(SECRET)
   })
 })

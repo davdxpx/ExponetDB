@@ -1,0 +1,54 @@
+/**
+ * Messages of the resource pages under Access (person, service account, OAuth client): their
+ * frames, the lifecycle block and what an erasure removes (design-system.md §3, "Detail pages").
+ */
+export const accessDetailMessages = {
+  'access.detail.facts': 'Details',
+  'access.service.id': 'Service account ID',
+
+  // ----- the service account page -----
+  'access.service.page.title': 'Service account',
+  'access.service.page.what': 'Service account',
+  'access.service.page.description':
+    'A service account acts as itself with a client, a machine grant or API keys. It can never hold more than the person responsible for it.',
+
+  // ----- the service accounts list -----
+  'access.services.column.name': 'Name',
+  'access.services.column.state': 'State',
+  'access.services.column.responsible': 'Responsible',
+  'access.services.column.credentials': 'Credentials',
+  'access.services.credentials': 'Active API keys: {keys}. Active grants: {grants}.',
+  'access.services.new': 'New service account',
+  'access.services.sheet.title': 'New service account',
+  'access.services.sheet.description':
+    'It starts active with no role and no credential. You are the person responsible for it.',
+
+  // ----- the lifecycle block -----
+  'access.lifecycle.title': 'Lifecycle',
+  'access.lifecycle.erased': 'An erased identity has no lifecycle actions left.',
+
+  // ----- what an erasure removes -----
+  'access.erase.impact.removes': 'The erasure plan removes',
+  'access.erase.impact.person.identity':
+    'the name, the e-mail address and the profile picture; only the ID and a pseudonymous label stay',
+  'access.erase.impact.service.identity':
+    'the name of the account; only the ID and a pseudonymous label stay',
+  'access.erase.impact.sessions':
+    'every session, sign-in factor and unused invitation or recovery link',
+  'access.erase.impact.bindings': 'its active role bindings: {count}',
+  'access.erase.impact.bindings.unknown': 'its active role bindings (how many could not be read)',
+  'access.erase.impact.stops': 'Stops working, but is not revoked',
+  'access.erase.impact.grants':
+    'active grants: {count}. A token authenticates only an active identity; the grant records stay.',
+  'access.erase.impact.grants.unknown':
+    'its active grants (how many could not be read). A token authenticates only an active identity.',
+  'access.erase.impact.apiKeys':
+    'active API keys: {count}. A key authenticates only an active account; the key records stay.',
+  'access.erase.impact.apiKeys.unknown':
+    'its active API keys (how many could not be read). A key authenticates only an active account.',
+  'access.erase.impact.atLeast': 'at least {count}',
+  'access.erase.impact.stays': 'Stays',
+  'access.erase.impact.audit':
+    'audit events, plans and operations, with the ID and the pseudonymous label',
+  'access.erase.impact.lastOwner': 'the last owner of the installation can never be erased',
+} as const satisfies Readonly<Record<string, string>>
