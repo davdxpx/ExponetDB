@@ -246,7 +246,7 @@ schema before anything is sent.
 | 1 | an operation, verification or domain failure (also `partially_applied`) |
 | 2 | invalid arguments or input (usage) |
 | 3 | sign-in, scope or re-authentication missing or refused |
-| 4 | policy, approval or evidence blocks; a person must act |
+| 4 | policy, approval or evidence blocks; a person must act (also every `BREAK_GLASS_*` refusal: required, unavailable, grant ended, already active, limit reached, review overdue, notification degraded, review not independent, rule not applicable) |
 | 5 | transport failure, server unavailable or incompatible contract |
 | 6 | the observation timed out, or the outcome needs reconciliation |
 | 130 | the person interrupted the local flow (Ctrl-C) |
