@@ -260,9 +260,17 @@ else on this page still holds.
   its findings to `/findings`. The targets list filters by product and
   project on the server, copies a path or a target id, and remembers view and
   sort per browser (the address wins).
-- **Settings and infrastructure.** `/settings/projects` lists projects,
-  creates one (`planProject`) and changes one (`planProjectChange`, with a
-  before/after table). Clusters: register an external cluster, its role
+- **Settings and infrastructure.** `/settings/projects` lists projects
+  page by page ("Load more"), creates one (`planProject`) and changes one
+  (`planProjectChange`, with a before/after table); both open in the resource
+  sheet (design-system.md §3 "Create and edit": "New project" in the header
+  and in the empty list, "Edit project" on a row), and the edit sheet has its
+  own URL `/settings/projects?edit=<projectId>` (read with `getProject`, so a
+  link from the project home or elsewhere opens it) **[OBSERVED]**
+  (maturation, 2026-12). Products ("New product", "Load more") and
+  environments ("New environment" with the product chosen in the sheet, or
+  from a product's empty list; "Edit" on a row) follow the same pattern; no
+  settings page keeps an always-visible create form below its list. Clusters: register an external cluster, its role
   bootstrap SQL as read-only text, register a database, add and retire
   endpoints, rotate an agent-managed credential; each is a plan.
 - **Configuration.** Suspend, resume (suspended targets only) and
