@@ -12,10 +12,12 @@ export {
   PAST_APPROVAL_WINDOW,
 } from './approval-window.ts'
 export {
+  DISPATCH_DEADLINE_MS,
   type DispatchAdmission,
   type DriverOptions,
   type DriverResult,
   processNextOperation,
+  START_ATTEMPTS,
   type StepError,
 } from './driver.ts'
 export { type ChangedBinding, type InternalOperationCode, OperationError } from './errors.ts'
@@ -54,6 +56,7 @@ export {
   releaseQueuedLease,
   renewLease,
   requestVerificationRetry,
+  START_RETRY_MS,
 } from './leases.ts'
 export { acquireLocks, expandDomains, heldLocks, isDomainKey, type LockResult } from './locks.ts'
 export {
