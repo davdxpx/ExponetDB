@@ -7,13 +7,15 @@ inside each table.
 
 | Id | Scope | Model | State | Branch / worktree |
 |---|---|---|---|---|
-| CI | Make CI green (base `main` was red in 4 jobs) | orchestrator | in progress: jsonb cast (VC-056), pgBackRest version in TestPglab, Go 1.26.11 (GO-2026-6859) fixed; quickstart lab test open | session branch |
-| WEB-1 | Web entries for every backend capability without one (execution roles, backup repository lifecycle, cluster admin plans, migration recovery actions), structured refusal details, no confirmation on effect-free plan creation | Opus | running | worktree `agent-a5bbd75c…` |
-| WEB-2 | One create/edit pattern, Access detail pages, typed erasure, URL state, visual noise | Opus | running | worktree `agent-a7861838…` |
-| BG | Break-glass v2 | Opus | design (discovery running) | — |
-| APR | Approval and confirmation UX (server-enforced) | Opus | waiting for the security and stability findings | — |
-| AGT | Agent experience (errors, next actions, tool gaps) | — | planned | — |
-| SEC/STAB | P0 fixes from the security and stability audits | Opus | discovery running | — |
+| CI | Make CI green (base `main` was red in 4 jobs) | orchestrator + CI-LAB agent | jsonb cast (VC-056), pgBackRest version in TestPglab, Go 1.26.11 (GO-2026-6859) fixed and pushed; quickstart lab test under investigation (CI-LAB) | session branch, worktree |
+| WEB-1 | Web entries for backend capabilities without one (execution roles, backup repository lifecycle, cluster admin plans, migration recovery actions), structured refusal details, no confirmation on effect-free plan creation | Opus | running | worktree |
+| WEB-2 | One create/edit pattern, Access detail pages, typed erasure, URL state, visual noise | Opus | running | worktree |
+| AGT | Agent experience: next steps, error remediation and resolution class, bundle ingest gap, lifecycle visibility, whoami and policy explanation tools | Opus | running | worktree |
+| BG-A | Break-glass v2 backend: revocation, dispatch check, fresh proof, idempotency, notification outbox with webhook, degraded mode, tiers, limits, review independence | Opus | running | worktree |
+| BG-B | Break-glass Web App and CLI | Opus | waits for BG-A | — |
+| SEC | Security findings SEC-01 to SEC-10 | Opus | running | worktree |
+| APR | Approval UX: apply and self-approve, batch approval with impact preview, authorization windows, server-computed requirements, declared tier, unattended CLI | Opus | running | worktree |
+| STAB | Stability findings STB-01 to STB-19 | Opus | running | worktree |
 | LAB | Browser walkthrough lab (`tooling/dev/walkthrough`) | Opus | running | session branch |
 | UXT | Persona walkthroughs in the browser | Sonnet | waits for LAB | — |
 
@@ -25,7 +27,9 @@ inside each table.
 | [approval-ux](./discovery/approval-ux.md) | done (static) |
 | [agent-experience](./discovery/agent-experience.md) | done (127 MCP unit and 85 MCP integration tests executed, all pass) |
 | [web-ux](./discovery/web-ux.md) | done (static, web suite executed) |
-| break-glass, security, stability | running |
+| [break-glass](./discovery/break-glass.md) | done (13 break-glass and 25 migration integration tests executed, pass) |
+| [security](./discovery/security.md) | done: no P0/P1, one P2 (SEC-01, reproduced), nine P3 |
+| [stability](./discovery/stability.md) | done: two P1 (STB-01, STB-02, reproduced), eight P2, nine P3 |
 
 ## Baseline (main at `f7e630c4`, this container)
 
