@@ -763,7 +763,7 @@ Wave 6 notification rule above ("refused without a channel"):
 - **Reach.** Migration apply, rollback (a lossy rollback without a fresh
   backup) and resume plan requests take `breakGlassGrantId`, checked the same
   way (the caller's own usable grant on the target, never MCP or a service
-  account). Connection plans do not (D-15: the terminate statement protects
+  account). Connection plans do not (D-19: the terminate statement protects
   replication and backup sessions whatever the policy decides).
 - **Availability.** `GET /me/break-glass-availability?plan|target` answers,
   with the activation's own rules and without writing, whether the person
