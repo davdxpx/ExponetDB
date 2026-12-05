@@ -514,6 +514,15 @@ describe('the operation page', () => {
       name: 'Open the pending migrations of this target',
     })
     expect(link.getAttribute('href')).toMatch(/\/migrations\?view=pending$/)
+    // When the plan names its project, "Revise" starts right here (UXT-4 (c)).
+    const revise = await waitFor(() => {
+      const found = next.querySelector<HTMLElement>('[data-revise-from-operation]')
+      if (found === null) throw new Error('no revise')
+      return found
+    })
+    expect(
+      within(revise).getByRole('button', { name: 'Revise migration 01M4S9000000000000000000AB' }),
+    ).toBeInTheDocument()
   })
 
   it('renders a hostile client name as marked text with "name not verified", and a hostile path unlinked', async () => {

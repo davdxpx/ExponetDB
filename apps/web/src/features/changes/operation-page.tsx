@@ -43,6 +43,7 @@ import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
 import { NotFoundPage } from '../../shell/not-found.tsx'
+import { ReviseButton } from '../migrations/revise.tsx'
 import type { PageMessage } from '../plans/decision-actions.tsx'
 import { approvalQueueQuery, planQuery } from '../plans/keys.ts'
 import {
@@ -55,7 +56,8 @@ import {
 import { confirmFactsOf, isOperationId, isPlanId, planPath } from '../plans/plan-model.ts'
 import { migrationCountOf, serverIdOf } from '../plans/plan-title.ts'
 import { sqlstateMeaning } from '../plans/sqlstate.ts'
-import { targetHrefOf } from '../targets/model.ts'
+import { planBundlesOf } from '../plans/stored-files.tsx'
+import { targetHrefOf, targetPathParts } from '../targets/model.ts'
 import { operationDetailQuery } from './keys.ts'
 import {
   APPLY_TEXT,
@@ -489,6 +491,7 @@ function OperationView({
           <MigrationNextSteps
             migrations={operation.migrations}
             targetPath={operation.subject.targetPath}
+            projectId={plan === undefined ? undefined : planBundlesOf(plan)?.projectId}
           />
         </>
       )}
@@ -743,9 +746,12 @@ function MigrationProgressBlock({
 function MigrationNextSteps({
   migrations,
   targetPath,
+  projectId,
 }: {
   readonly migrations: readonly MigrationProgress[]
   readonly targetPath: string | null
+  /** The plan's project, when the plan was read: "Revise" starts here (UXT-4 (c)). */
+  readonly projectId: string | undefined
 }): ReactNode {
   const Link = useLinkComponent()
   const failed = migrations.filter((m) => m.errorCode !== null)
@@ -757,6 +763,7 @@ function MigrationNextSteps({
     targetPath === null ? undefined : targetHrefOf(targetPath, '/migrations?view=pending')
   const history =
     targetPath === null ? undefined : targetHrefOf(targetPath, '/migrations?view=history')
+  const environment = targetPath === null ? undefined : targetPathParts(targetPath)?.environment
   return (
     <PlanBlock title={t('sqlstate.next.title')} headingLevel={2} data-operation-block="next">
       {notApplied ? (
@@ -768,6 +775,22 @@ function MigrationNextSteps({
             </Link>
           )}
         </p>
+      ) : null}
+      {notApplied && projectId !== undefined && targetPath !== null && environment !== undefined ? (
+        <div className="flex flex-wrap gap-2" data-revise-from-operation="">
+          {failed
+            .filter((m) => m.applyOutcome === 'not_applied')
+            .map((m) => (
+              <ReviseButton
+                key={m.migrationId}
+                projectId={projectId}
+                migrationId={m.migrationId}
+                name={m.name}
+                targetPath={targetPath}
+                environment={environment}
+              />
+            ))}
+        </div>
       ) : null}
       {partial ? (
         <p className="text-sm">
