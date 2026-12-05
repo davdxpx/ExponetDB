@@ -269,3 +269,42 @@ name only; the stale case's `pg_sleep(30)` backend outlives its client's `end()`
 so a run started within that time took the previous run's backend in another database (`here`
 false, the `session` binding). It filters by the run's database and role now. A single CI run
 does not meet this (the file runs once); repeated or overlapping runs did.
+
+## Red `main` after #83: `observer_credential_missing` in the registry integration suite (2026-12-05)
+
+**Symptom.** Since #83 (`5a49f2b5`) the "PostgreSQL integration" job failed in
+`packages/registry`: on `main` (run 47576463319, job 145850820482)
+`test/database-retire.int.test.ts` at load (`RegistryError REGISTRY_CONFLICT`, reason
+`observer_credential_missing`, from `planClusterConfirm` in `readyCluster`); on #84 the same in
+`test/registry.int.test.ts` (PostgreSQL 16 cases).
+
+**Root cause [OBSERVED].** `test/bootstrap.int.test.ts`, case "the observer-only bootstrap SQL as a
+non-superuser administrator", proves that the script refuses an observer that is a member of a
+role other than `pg_monitor`. It did so by **committing** `GRANT pg_read_all_settings TO
+exponetdb_observer` on the shared test server, running the refused script, then revoking. The
+role is shared by every suite on that server, and the product's credential verification
+(`packages/registry/src/credentials.ts`, `EXPECTED_MEMBERSHIPS`) rightly fails an observer with
+any other membership. A suite that verified its observer credential inside that window (the
+registry files run in parallel, and turbo runs two packages at once) got `failed`, so the cluster
+could not be confirmed. Until `182e0b67` (in #83) the case failed before its body on a fresh
+server (`role "exponetdb_observer" does not exist`), so the window never opened; once the case
+provisioned the roles itself, it ran its full body and the race appeared. The `withRolesHeld`
+lock does not help: it serializes role provisioning, not the readers (credential verification is
+product code and takes no test lock). Proven by a probe: with that membership granted,
+`readyCluster` on PostgreSQL 17 fails with exactly `observer_credential_missing`. No product bug:
+the full script run as the administrator stops at its first statement (no `ADMIN` on
+`exponetdb_ledger_owner`) and commits nothing; the observer-only runs commit a valid state.
+
+**Fix.** The refusal case grants the membership in the **same psql session and transaction** as
+the refused script (`BEGIN; GRANT …; SET ROLE admin; <script>`): the script fails, the
+transaction is never committed, and no other session can see the membership. The case now also
+asserts that the shared observer has no `pg_read_all_settings` membership afterwards. No
+assertion was weakened.
+
+**Runs.** `packages/registry` integration, 5 runs, each on freshly recreated target containers:
+5 of 5 passed (6 files, 56 tests). Then the registry suite and the whole `apps/server`
+integration suite at the same time: 56 passed and 35 files / 432 passed. A local run of the
+previous code also passed (the window is short and timing-dependent), so the proof is by probe:
+with the membership committed, `readyCluster` fails with `observer_credential_missing`; with the
+new uncommitted grant held open for 6 s, a concurrent `readyCluster` on the same server confirms
+its cluster. The probes were scratch files and are not committed.
