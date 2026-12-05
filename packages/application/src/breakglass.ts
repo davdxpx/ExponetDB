@@ -9,6 +9,8 @@ import {
 import {
   BreakGlassActivationSchema,
   type BreakGlassActivation as BreakGlassActivationView,
+  type BreakGlassAvailability,
+  BreakGlassAvailabilitySchema,
   type BreakGlassGrantDetail,
   BreakGlassGrantDetailSchema,
   type BreakGlassGrantList,
@@ -21,6 +23,7 @@ import {
   type BreakGlassTargetSummary,
   type BreakGlassTimelineEntry,
   type ErrorCode,
+  errorDefinition,
   type NotificationChannelList,
   NotificationChannelListSchema,
   type NotificationList,
@@ -35,6 +38,8 @@ import {
   completeIdempotent,
   type OperationActor,
   type PlanRecord,
+  readPlan,
+  readPolicySettings,
 } from '@exponetdb/operations'
 import { highestRiskTier } from '@exponetdb/policy'
 import {
@@ -547,6 +552,184 @@ export class BreakGlassUseCases {
         { clock: this.#h.clock },
       ),
     )
+  }
+
+  // ----- availability -----
+
+  /**
+   * `me.breakglass.availability` (walkthrough UXT-4): whether the caller could activate on a
+   * target, or for a denied plan, right now, with the refusals the activation's own rules would
+   * return with and without the degraded acknowledgement, and the re-plan request of a denied
+   * migration plan. Reads only (one transaction that writes nothing).
+   */
+  async availability(
+    caller: CallerLike,
+    query: { readonly target?: string | undefined; readonly plan?: string | undefined },
+  ): Promise<BreakGlassAvailability> {
+    const identityId = this.#h.identityOf(caller)
+    await this.#h.authorize(this.#h.store, 'me.breakglass.availability', caller, {
+      kind: 'self',
+      identityId,
+    })
+    const policy = this.#h.services?.plans.policy
+    if (policy === undefined) throw new RegistryError('INTERNAL')
+    const q = this.#h.store
+    let plan: PlanRecord | undefined
+    let ref = query.target
+    if (query.plan !== undefined) {
+      plan = await readPlan(q, query.plan)
+      const subject = plan?.body['subject']
+      const targetId =
+        subject !== null && typeof subject === 'object' && !Array.isArray(subject)
+          ? (subject as JsonObject)['targetId']
+          : undefined
+      // Only the person's own plans: anything else answers like an unknown plan.
+      if (
+        plan === undefined ||
+        plan.actor.identityId !== identityId ||
+        typeof targetId !== 'string'
+      ) {
+        throw new RegistryError('PLAN_NOT_FOUND')
+      }
+      ref = targetId
+    }
+    const target = ref === undefined ? undefined : await findTarget(q, ref)
+    if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
+    const permitted = await this.#h.allowed(q, 'breakglass.revoke_own', caller, {
+      kind: 'target',
+      targetId: target.targetId,
+    })
+    // The rules: the overridable rules that failed in the plan, else every overridable rule.
+    const failed = plan === undefined ? [] : failedOverridable(plan)
+    const ids =
+      failed.length > 0
+        ? failed
+        : [...overridableIds(policy.registry)].filter((id) =>
+            (policy.registry.get(id)?.breakGlass?.tiers ?? []).includes(
+              target.tier as 'prod' | 'nonprod',
+            ),
+          )
+    const rules = ids.map((id) => {
+      const r = policy.registry.get(id)
+      return {
+        id,
+        overridable: r?.overridableByBreakGlass === true && r.breakGlass !== undefined,
+        applicable: (r?.breakGlass?.tiers ?? []).includes(target.tier as 'prod' | 'nonprod'),
+        riskTier: r?.breakGlass?.risk ?? null,
+      }
+    })
+    const usable = rules.filter((r) => r.overridable && r.applicable)
+    const riskTier =
+      usable.length === 0 ? null : highestRiskTier(usable.map((r) => r.riskTier ?? 'critical'))
+    return q.transaction('application.breakglass.availability', async (tx) => {
+      const external =
+        (await enabledExternalChannels(tx)) + (this.#d.notifier.channel === undefined ? 0 : 1)
+      const settings = await readPolicySettings(tx, {})
+      const param = (rule: string, key: string): JsonObject[string] | undefined =>
+        settings.filter((r) => r.ruleId === rule).at(-1)?.params[key] ??
+        policy.registry.get(rule)?.defaults[key]
+      const degradedAllowed = param('breakglass.notification-minimum', 'degradedAllowed') !== false
+      const actor = this.#h.planActor(caller)
+      const evaluate = async (ack: boolean) => {
+        const refusals: { code: string; details?: JsonObject; remediation?: string }[] = []
+        if (!permitted) refusals.push(refusal('PERMISSION_DENIED'))
+        if (rules.some((r) => !r.overridable)) {
+          refusals.push(refusal('BREAK_GLASS_UNAVAILABLE', { reason: 'rule_not_overridable' }))
+        }
+        const notApplicable = rules.filter((r) => r.overridable && !r.applicable).map((r) => r.id)
+        if (notApplicable.length > 0) {
+          refusals.push(refusal('BREAK_GLASS_RULE_NOT_APPLICABLE', { rules: notApplicable }))
+        }
+        if (riskTier !== null && rules.length > 0) {
+          const content = await activationContent(tx, {
+            identityId,
+            targetIds: [target.targetId],
+            riskTier,
+            durationMinutes: DEFAULT_MINUTES,
+            maxUses: DEFAULT_USES,
+            enabledChannels: external,
+            degradedAcknowledged: ack,
+          })
+          const decision = await evaluateRegistryPolicy(tx, policy, {
+            kind: 'breakglass.activate',
+            actor: { identityId, reauthAt: actor.reauthAt, client: actor.client ?? 'web' } as never,
+            subject: {},
+            content,
+          })
+          for (const r of decision.rules) {
+            if (r.result === 'fail' || r.result === 'unknown') {
+              const mapped = refusalOf(r.id, r.facts)
+              refusals.push(refusal(mapped.code, mapped.details))
+            }
+          }
+        }
+        return {
+          possible: refusals.length === 0 && usable.length > 0,
+          refusals: refusals.slice(0, 8),
+        }
+      }
+      const caps = (tier: string | null) => {
+        const scope = (key: string) => param('breakglass.scope', key)
+        const t = tier === null ? undefined : scope(tier)
+        const d = scope('degraded')
+        const num = (o: unknown, k: string) =>
+          o !== null && typeof o === 'object' && typeof (o as JsonObject)[k] === 'number'
+            ? ((o as JsonObject)[k] as number)
+            : undefined
+        const maxMinutes = num(t, 'maxMinutes')
+        const maxUses = num(t, 'maxUses')
+        const dm = num(d, 'maxMinutes')
+        const du = num(d, 'maxUses')
+        return maxMinutes === undefined ||
+          maxUses === undefined ||
+          dm === undefined ||
+          du === undefined
+          ? null
+          : { maxMinutes, maxUses, degradedMaxMinutes: dm, degradedMaxUses: du }
+      }
+      const own = (await openBreakGlassGrants(tx, { targetId: target.targetId, identityId })).find(
+        (g) =>
+          (g.maxUses === null || g.uses < g.maxUses) && usable.every((r) => g.rules.includes(r.id)),
+      )
+      const migrationIds = plan === undefined ? [] : planMigrationIds(plan)
+      const { rows } = await tx.query(
+        'application.breakglass.availability_now',
+        `SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS now`,
+      )
+      return BreakGlassAvailabilitySchema.parse({
+        target: { targetId: target.targetId, path: target.path, tier: target.tier },
+        permitted,
+        rules,
+        riskTier,
+        notification: { enabledChannels: external, degradedAllowed },
+        modes: { external: await evaluate(false), degraded: await evaluate(true) },
+        caps: caps(riskTier),
+        usableGrant:
+          own === undefined
+            ? null
+            : {
+                grantId: own.grantId,
+                expiresAt: own.expiresAt,
+                usesLeft: own.maxUses === null ? null : own.maxUses - own.uses,
+              },
+        replan:
+          plan === undefined || migrationIds.length === 0
+            ? null
+            : {
+                method: 'POST',
+                path: `/api/v1/targets/${target.targetId}/migrations/plans`,
+                body: {
+                  migrationIds,
+                  ...(planDefaults(plan) === undefined ? {} : { defaults: planDefaults(plan) }),
+                  breakGlassGrantId: own?.grantId ?? null,
+                },
+              },
+        activateUrl: `${this.#d.publicOrigin}/settings/break-glass?target=${encodeURIComponent(target.targetId)}${
+          plan === undefined ? '' : `&plan=${encodeURIComponent(plan.planId)}`
+        }`,
+        observedAt: rows[0]?.text('now'),
+      })
+    })
   }
 
   // ----- revocation -----
@@ -1372,4 +1555,68 @@ function boundedDetails(details: JsonObject): JsonObject {
 /** `sha256:` and the hex digest of a text's UTF-8 bytes (an audit binding without the text). */
 function sha256Text(text: string): string {
   return `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`
+}
+
+/** A refusal as the activation would answer it, with the catalog's remediation. */
+function refusal(code: ErrorCode, details?: JsonObject) {
+  const remediation = errorDefinition(code).remediation
+  return {
+    code,
+    ...(details === undefined ? {} : { details }),
+    ...(remediation === undefined ? {} : { remediation }),
+  }
+}
+
+function overridableIds(registry: {
+  rulesFor(kind: string): readonly { id: string; overridableByBreakGlass: boolean }[]
+}): string[] {
+  const ids = new Set<string>()
+  for (const kind of ['migration.apply', 'connections.terminate', 'connections.cancel']) {
+    for (const r of registry.rulesFor(kind)) if (r.overridableByBreakGlass) ids.add(r.id)
+  }
+  return [...ids].sort()
+}
+
+/** The overridable rules that failed (or were unknown) in a stored plan's decision. */
+function failedOverridable(plan: PlanRecord): string[] {
+  const policy = plan.body['policy']
+  const rules =
+    policy !== null && typeof policy === 'object' && !Array.isArray(policy)
+      ? (policy as JsonObject)['rules']
+      : undefined
+  if (!Array.isArray(rules)) return []
+  return rules
+    .filter(
+      (r): r is JsonObject =>
+        r !== null &&
+        typeof r === 'object' &&
+        !Array.isArray(r) &&
+        (r as JsonObject)['overridableByBreakGlass'] === true &&
+        ((r as JsonObject)['result'] === 'fail' || (r as JsonObject)['result'] === 'unknown'),
+    )
+    .map((r) => String(r['id']))
+    .sort()
+}
+
+function planContent(plan: PlanRecord): JsonObject | undefined {
+  const c = plan.body['content']
+  return c !== null && typeof c === 'object' && !Array.isArray(c) ? (c as JsonObject) : undefined
+}
+
+/** The migration ids a migration plan names, for planning the same bundles again. */
+function planMigrationIds(plan: PlanRecord): string[] {
+  const migrations = planContent(plan)?.['migrations']
+  if (!Array.isArray(migrations)) return []
+  return migrations
+    .map((m) =>
+      m !== null && typeof m === 'object' && !Array.isArray(m)
+        ? (m as JsonObject)['migrationId']
+        : undefined,
+    )
+    .filter((id): id is string => typeof id === 'string')
+}
+
+function planDefaults(plan: PlanRecord): JsonObject | undefined {
+  const d = planContent(plan)?.['defaults']
+  return d !== null && typeof d === 'object' && !Array.isArray(d) ? (d as JsonObject) : undefined
 }

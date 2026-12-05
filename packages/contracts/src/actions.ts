@@ -2060,6 +2060,11 @@ export const ACTIONS = {
     wave: 'M-BG',
     basis: 'break-glass.md §8.9 (GET /me/break-glass-grants)',
   }),
+  'me.breakglass.availability': selfService('Whether you could activate break-glass now', 'read', {
+    wave: 'M-BG',
+    basis:
+      'break-glass.md §8.9; walkthrough UXT-4: no interface advertises an override an activation would refuse',
+  }),
   'me.notifications.list': selfService('List your in-product notifications', 'read', {
     wave: 'M-BG',
     basis: 'break-glass.md §8.2 (decision D-1): the in-product inbox of the notification outbox',

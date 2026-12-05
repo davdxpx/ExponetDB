@@ -205,6 +205,107 @@ export const BreakGlassTargetSummarySchema = z
   })
   .meta({ id: 'BreakGlassTargetSummary' })
 
+// ----- availability: what an activation would answer now -----
+
+export const BreakGlassAvailabilityQuerySchema = z
+  .strictObject({
+    target: TargetRefSchema.optional(),
+    plan: PlanIdSchema.optional().meta({
+      description:
+        'A denied plan: its target and the overridable rules that failed are taken from it, and the answer carries the re-plan request.',
+    }),
+  })
+  .refine((q) => (q.target === undefined) !== (q.plan === undefined), {
+    message: 'Name either a target or a plan.',
+  })
+
+const RefusalSchema = z.object({
+  code: z.string().max(64),
+  details: z.record(z.string(), z.unknown()).optional(),
+  remediation: z.string().max(1024).optional(),
+})
+
+export const BreakGlassAvailabilitySchema = z
+  .object({
+    target: z.object({ targetId: TargetIdSchema, path: TargetPathSchema, tier: TierSchema }),
+    permitted: z.boolean().meta({
+      description:
+        'The caller holds breakglass.activate on the target through a human session (an owner); false for everyone else, who hands over to an owner.',
+    }),
+    rules: z
+      .array(
+        z.object({
+          id: z.string().max(128),
+          overridable: z.boolean(),
+          applicable: z.boolean().meta({ description: "The rule can apply on the target's tier." }),
+          riskTier: BreakGlassRiskTierSchema.nullable(),
+        }),
+      )
+      .max(32),
+    riskTier: BreakGlassRiskTierSchema.nullable(),
+    notification: z.object({
+      enabledChannels: z.int().min(0),
+      degradedAllowed: z.boolean(),
+    }),
+    modes: z
+      .object({
+        external: z.object({
+          possible: z.boolean(),
+          refusals: z.array(RefusalSchema).max(8),
+        }),
+        degraded: z.object({
+          possible: z.boolean(),
+          refusals: z.array(RefusalSchema).max(8),
+        }),
+      })
+      .meta({
+        description:
+          'What an activation with the default duration and uses would answer now: without the degraded acknowledgement (external) and with it (degraded). Each refusal is the code and details the activation would return.',
+      }),
+    caps: z
+      .object({
+        maxMinutes: z.int().min(1),
+        maxUses: z.int().min(1),
+        degradedMaxMinutes: z.int().min(1),
+        degradedMaxUses: z.int().min(1),
+      })
+      .nullable(),
+    usableGrant: z
+      .object({
+        grantId: BreakGlassGrantIdSchema,
+        expiresAt: TimestampSchema,
+        usesLeft: z.int().min(0).nullable(),
+      })
+      .nullable()
+      .meta({
+        description:
+          'An active grant of the caller on the target that already names every rule: re-plan under it instead of activating again.',
+      }),
+    replan: z
+      .object({
+        method: z.literal('POST'),
+        path: z.string().max(512),
+        body: z.object({
+          migrationIds: z.array(z.string().max(26)).max(500),
+          defaults: z.record(z.string(), z.unknown()).optional(),
+          breakGlassGrantId: z.string().max(64).nullable(),
+        }),
+      })
+      .nullable()
+      .meta({
+        description:
+          'For a denied migration plan: the request that plans the same bundles again under a grant (breakGlassGrantId is the usable grant, or null until one is activated).',
+      }),
+    activateUrl: z
+      .string()
+      .max(512)
+      .meta({ description: 'Where a person activates in the Web App.' }),
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'BreakGlassAvailability' })
+
+export type BreakGlassAvailability = z.infer<typeof BreakGlassAvailabilitySchema>
+
 // ----- in-product notifications -----
 
 export const NOTIFICATION_KINDS_V2 = [

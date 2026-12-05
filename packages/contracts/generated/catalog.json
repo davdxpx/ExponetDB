@@ -7601,6 +7601,35 @@
       "wave": "M-BG"
     },
     {
+      "basis": "break-glass.md §8.9; walkthrough UXT-4: no interface advertises an override an activation would refuse",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "me.breakglass.availability",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "self"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "api"
+      },
+      "subject": "identity",
+      "tierSemantics": "none",
+      "title": "Whether you could activate break-glass now",
+      "verification": "none",
+      "wave": "M-BG"
+    },
+    {
       "basis": "break-glass.md §8.2 (decision D-1): the in-product inbox of the notification outbox",
       "class": {
         "class": "read",

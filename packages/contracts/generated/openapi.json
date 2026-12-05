@@ -868,6 +868,7 @@
               "breakglass.revoke",
               "breakglass.read",
               "me.breakglass.list",
+              "me.breakglass.availability",
               "me.notifications.list",
               "me.notifications.acknowledge",
               "notify.channel.create.plan",
@@ -4626,6 +4627,358 @@
           "rules",
           "reason",
           "targets"
+        ],
+        "type": "object"
+      },
+      "BreakGlassAvailability": {
+        "properties": {
+          "activateUrl": {
+            "description": "Where a person activates in the Web App.",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "caps": {
+            "anyOf": [
+              {
+                "properties": {
+                  "degradedMaxMinutes": {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "degradedMaxUses": {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "maxMinutes": {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "maxUses": {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "maxMinutes",
+                  "maxUses",
+                  "degradedMaxMinutes",
+                  "degradedMaxUses"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "modes": {
+            "description": "What an activation with the default duration and uses would answer now: without the degraded acknowledgement (external) and with it (degraded). Each refusal is the code and details the activation would return.",
+            "properties": {
+              "degraded": {
+                "properties": {
+                  "possible": {
+                    "type": "boolean"
+                  },
+                  "refusals": {
+                    "items": {
+                      "properties": {
+                        "code": {
+                          "maxLength": 64,
+                          "type": "string"
+                        },
+                        "details": {
+                          "additionalProperties": {},
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "type": "object"
+                        },
+                        "remediation": {
+                          "maxLength": 1024,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 8,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "possible",
+                  "refusals"
+                ],
+                "type": "object"
+              },
+              "external": {
+                "properties": {
+                  "possible": {
+                    "type": "boolean"
+                  },
+                  "refusals": {
+                    "items": {
+                      "properties": {
+                        "code": {
+                          "maxLength": 64,
+                          "type": "string"
+                        },
+                        "details": {
+                          "additionalProperties": {},
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "type": "object"
+                        },
+                        "remediation": {
+                          "maxLength": 1024,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 8,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "possible",
+                  "refusals"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "external",
+              "degraded"
+            ],
+            "type": "object"
+          },
+          "notification": {
+            "properties": {
+              "degradedAllowed": {
+                "type": "boolean"
+              },
+              "enabledChannels": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "enabledChannels",
+              "degradedAllowed"
+            ],
+            "type": "object"
+          },
+          "observedAt": {
+            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "permitted": {
+            "description": "The caller holds breakglass.activate on the target through a human session (an owner); false for everyone else, who hands over to an owner.",
+            "type": "boolean"
+          },
+          "replan": {
+            "anyOf": [
+              {
+                "properties": {
+                  "body": {
+                    "properties": {
+                      "breakGlassGrantId": {
+                        "anyOf": [
+                          {
+                            "maxLength": 64,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "defaults": {
+                        "additionalProperties": {},
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      "migrationIds": {
+                        "items": {
+                          "maxLength": 26,
+                          "type": "string"
+                        },
+                        "maxItems": 500,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "migrationIds",
+                      "breakGlassGrantId"
+                    ],
+                    "type": "object"
+                  },
+                  "method": {
+                    "const": "POST",
+                    "type": "string"
+                  },
+                  "path": {
+                    "maxLength": 512,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "method",
+                  "path",
+                  "body"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a denied migration plan: the request that plans the same bundles again under a grant (breakGlassGrantId is the usable grant, or null until one is activated)."
+          },
+          "riskTier": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BreakGlassRiskTier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rules": {
+            "items": {
+              "properties": {
+                "applicable": {
+                  "description": "The rule can apply on the target's tier.",
+                  "type": "boolean"
+                },
+                "id": {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                "overridable": {
+                  "type": "boolean"
+                },
+                "riskTier": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BreakGlassRiskTier"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "overridable",
+                "applicable",
+                "riskTier"
+              ],
+              "type": "object"
+            },
+            "maxItems": 32,
+            "type": "array"
+          },
+          "target": {
+            "properties": {
+              "path": {
+                "description": "Target path <product>/<project>/<environment>.",
+                "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                "type": "string"
+              },
+              "targetId": {
+                "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              "tier": {
+                "description": "Authorization tier (C-24).",
+                "enum": [
+                  "prod",
+                  "nonprod"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "targetId",
+              "path",
+              "tier"
+            ],
+            "type": "object"
+          },
+          "usableGrant": {
+            "anyOf": [
+              {
+                "properties": {
+                  "expiresAt": {
+                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "grantId": {
+                    "description": "Entity id `^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                    "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                    "type": "string"
+                  },
+                  "usesLeft": {
+                    "anyOf": [
+                      {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "grantId",
+                  "expiresAt",
+                  "usesLeft"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An active grant of the caller on the target that already names every rule: re-plan under it instead of activating again."
+          }
+        },
+        "required": [
+          "target",
+          "permitted",
+          "rules",
+          "riskTier",
+          "notification",
+          "modes",
+          "caps",
+          "usableGrant",
+          "replan",
+          "activateUrl",
+          "observedAt"
         ],
         "type": "object"
       },
@@ -15553,6 +15906,7 @@
               "breakglass.revoke",
               "breakglass.read",
               "me.breakglass.list",
+              "me.breakglass.availability",
               "me.notifications.list",
               "me.notifications.acknowledge",
               "notify.channel.create.plan",
@@ -16423,6 +16777,7 @@
               "breakglass.revoke",
               "breakglass.read",
               "me.breakglass.list",
+              "me.breakglass.availability",
               "me.notifications.list",
               "me.notifications.acknowledge",
               "notify.channel.create.plan",
@@ -17349,6 +17704,7 @@
               "breakglass.revoke",
               "breakglass.read",
               "me.breakglass.list",
+              "me.breakglass.availability",
               "me.notifications.list",
               "me.notifications.acknowledge",
               "notify.channel.create.plan",
@@ -17810,6 +18166,7 @@
               "breakglass.revoke",
               "breakglass.read",
               "me.breakglass.list",
+              "me.breakglass.availability",
               "me.notifications.list",
               "me.notifications.acknowledge",
               "notify.channel.create.plan",
@@ -32848,6 +33205,108 @@
           "VALIDATION_FAILED"
         ],
         "x-exponetdb-wave": "8"
+      }
+    },
+    "/me/break-glass-availability": {
+      "get": {
+        "operationId": "getMyBreakGlassAvailability",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "target",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                {
+                  "description": "Target path <product>/<project>/<environment>.",
+                  "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                  "type": "string"
+                }
+              ],
+              "description": "A target as tgt_ id or as path <product>/<project>/<environment>."
+            }
+          },
+          {
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "description": "A denied plan: its target and the overridable rules that failed are taken from it, and the answer carries the re-plan request.",
+              "pattern": "^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakGlassAvailability"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: PLAN_NOT_FOUND, TARGET_NOT_FOUND."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Whether the caller could activate break-glass on a target (or for a denied plan) right now, and why not: permission, rules overridable and applicable, the notification channels, and the refusals the activation's policy rules would return with and without the degraded acknowledgement; for a denied migration plan also the re-plan request. Reads only.",
+        "tags": [
+          "me"
+        ],
+        "x-exponetdb-action": "me.breakglass.availability",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "PERMISSION_DENIED",
+          "PLAN_NOT_FOUND",
+          "RATE_LIMITED",
+          "TARGET_NOT_FOUND",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M-BG"
       }
     },
     "/me/break-glass-grants": {

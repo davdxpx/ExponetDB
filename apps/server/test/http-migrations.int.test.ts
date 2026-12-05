@@ -974,6 +974,253 @@ describe('break-glass over REST', () => {
   })
 })
 
+/**
+ * Walkthrough UXT-4 (maturation): an incident responder at night, staging unreachable. The
+ * production plan is denied by the evidence rule; the availability read says what an activation
+ * would answer (no channel: degraded acknowledgement needed) and hands back the re-plan request;
+ * the person activates in degraded mode, re-plans the same bundles under the grant, needs a fresh
+ * proof to accept, approves their own plan and the worker runs it.
+ */
+describe('break-glass v2 end to end (UXT-4)', () => {
+  beforeAll(async () => {
+    // The suite activates more often than the default daily limit allows (as an owner may set it).
+    await db.asSuperuser((c) =>
+      c.query(
+        `INSERT INTO policy.rule_settings (scope_kind, scope_id, rule_id, revision, params, created_by)
+         VALUES ('installation', 'installation', 'breakglass.rate', 1,
+                 '{"activationsPerDay": 100, "grantMinutesPerTargetPerDay": 100000}', 'test')`,
+      ),
+    )
+  })
+
+  const productionPlan = (name: string, grantId?: string) =>
+    owner.browser.call(
+      'POST',
+      `/api/v1/targets/${ids.productionTarget}/migrations/plans`,
+      {
+        bundles: [
+          bundle({
+            id: ulid(),
+            name,
+            up: `CREATE TABLE public.${name.replaceAll('-', '_')} (id int);\nGRANT SELECT ON public.${name.replaceAll('-', '_')} TO ${APP_ROLE};\n`,
+            verify: `-- check: readable\nSELECT count(*) >= 0 AS ok FROM public.${name.replaceAll('-', '_')};\n`,
+            dependsOn: [first],
+          }),
+        ],
+        defaults: DEFAULTS,
+        ...(grantId === undefined ? {} : { breakGlassGrantId: grantId }),
+      },
+      silent,
+    )
+
+  it('tells the truth about availability, activates degraded, re-plans, needs a fresh proof and runs', async () => {
+    const denied = await productionPlan('uxt-four')
+    expect(denied.status, denied.text).toBe(201)
+    expect(denied.body.decision).toBe('deny')
+    const before = await owner.browser.call(
+      'GET',
+      `/api/v1/me/break-glass-availability?plan=${denied.body.id}`,
+      undefined,
+      silent,
+    )
+    expect(before.status, before.text).toBe(200)
+    expect(before.body).toMatchObject({
+      target: { targetId: ids.productionTarget, tier: 'prod' },
+      permitted: true,
+      notification: { enabledChannels: 0, degradedAllowed: true },
+      modes: {
+        external: {
+          possible: false,
+          refusals: [
+            expect.objectContaining({
+              code: 'BREAK_GLASS_NOTIFICATION_DEGRADED',
+              remediation: expect.stringContaining('acknowledgeDegradedNotification'),
+            }),
+          ],
+        },
+        degraded: { possible: true, refusals: [] },
+      },
+      usableGrant: null,
+      replan: { method: 'POST', body: { breakGlassGrantId: null } },
+    })
+    const rules = before.body.rules.map((r: { id: string }) => r.id)
+    expect(rules).toContain('migration.staging-evidence')
+    expect(before.body.replan.body.migrationIds).toHaveLength(1)
+    // An operator may not activate: the read says so instead of advertising an override.
+    await reauth()
+    const granted = await owner.browser.call(
+      'POST',
+      `/api/v1/targets/${ids.productionTarget}/break-glass-grants`,
+      {
+        rules,
+        reason: 'Staging is unreachable at night; the production hotfix cannot wait.',
+        acknowledgeDegradedNotification: true,
+        basedOnPlanId: denied.body.id,
+      },
+      silent,
+    )
+    expect(granted.status, granted.text).toBe(201)
+    expect(granted.body.notificationMode).toBe('degraded_acknowledged')
+    const after = await owner.browser.call(
+      'GET',
+      `/api/v1/me/break-glass-availability?plan=${denied.body.id}`,
+      undefined,
+      silent,
+    )
+    expect(after.body.usableGrant.grantId).toBe(granted.body.grantId)
+    expect(after.body.replan.body.breakGlassGrantId).toBe(granted.body.grantId)
+    // Re-plan the same bundles under the grant, as the read describes.
+    const replanned = await owner.browser.call(
+      'POST',
+      after.body.replan.path,
+      { ...after.body.replan.body, defaults: after.body.replan.body.defaults ?? DEFAULTS },
+      silent,
+    )
+    expect(replanned.status, replanned.text).toBe(201)
+    expect(replanned.body).toMatchObject({
+      decision: 'require',
+      overriddenRules: expect.arrayContaining(['migration.staging-evidence']),
+    })
+    // Accepting under the grant needs a fresh proof.
+    await ageReauth()
+    const stale = await owner.browser.call(
+      'POST',
+      `/api/v1/plans/${replanned.body.id}/apply`,
+      {},
+      silent,
+    )
+    expect([stale.status, stale.body.code]).toEqual([401, 'REAUTH_REQUIRED'])
+    await reauth()
+    const applied = await owner.browser.call(
+      'POST',
+      `/api/v1/plans/${replanned.body.id}/apply`,
+      {},
+      silent,
+    )
+    expect(applied.status, applied.text).toBe(202)
+    const uses = await db.asSuperuser((c) =>
+      c.query('SELECT use_no, operation_id FROM breakglass.uses WHERE grant_id = $1', [
+        granted.body.grantId,
+      ]),
+    )
+    expect(uses.rows).toEqual([{ use_no: 1, operation_id: applied.body.id }])
+    if (applied.body.state === 'awaiting_approval') {
+      await reauth()
+      const approved = await owner.browser.call(
+        'POST',
+        `/api/v1/approvals/${applied.body.id}/approve`,
+        { planHash: replanned.body.planHash, acknowledgeSelfApproval: true },
+        silent,
+      )
+      expect(approved.status, approved.text).toBe(200)
+    }
+    await drive()
+    expect(await operation(applied.body.id)).toMatchObject({
+      state: 'succeeded',
+      verificationOutcome: 'passed',
+    })
+  })
+
+  it('cancels the waiting operation and invalidates the plans of a revoked grant', async () => {
+    await reauth()
+    const granted = await owner.browser.call(
+      'POST',
+      `/api/v1/targets/${ids.productionTarget}/break-glass-grants`,
+      {
+        rules: ['migration.staging-evidence', 'migration.dependencies-verified'],
+        reason: 'Second hotfix while staging is still unreachable at night.',
+        maxUses: 2,
+        acknowledgeDegradedNotification: true,
+      },
+      silent,
+    )
+    expect(granted.status, granted.text).toBe(201)
+    const one = await productionPlan('uxt-revoke-one', granted.body.grantId)
+    const two = await productionPlan('uxt-revoke-two', granted.body.grantId)
+    expect([one.status, two.status]).toEqual([201, 201])
+    await reauth()
+    const applied = await owner.browser.call(
+      'POST',
+      `/api/v1/plans/${one.body.id}/apply`,
+      {},
+      silent,
+    )
+    expect(applied.status, applied.text).toBe(202)
+    expect(applied.body.state).toBe('awaiting_approval')
+    const revoked = await owner.browser.call(
+      'POST',
+      `/api/v1/me/break-glass-grants/${granted.body.grantId}/revoke`,
+      { reason: 'The hotfix is no longer needed.' },
+      silent,
+    )
+    expect(revoked.status, revoked.text).toBe(200)
+    expect(await operation(applied.body.id)).toMatchObject({
+      state: 'canceled',
+      applyOutcome: 'not_started',
+      errorCode: 'BREAK_GLASS_GRANT_ENDED',
+    })
+    const plan = await owner.browser.call('GET', `/api/v1/plans/${two.body.id}`)
+    expect(plan.body.state).toBe('invalidated')
+    // Nothing ran.
+    await drive()
+    expect((await operation(applied.body.id)).state).toBe('canceled')
+  })
+
+  it('refuses at dispatch an operation whose grant expired while it waited for its approval', async () => {
+    // A grant that ends in 20 seconds (inserted directly: the shortest activation is a minute).
+    const grantId = newId('bgl', Date.now())
+    await db.asSuperuser((c) =>
+      c.query(
+        `INSERT INTO breakglass.grants (grant_id, identity_id, target_id, rules, reason, created_at, expires_at, max_uses)
+         SELECT $1, $2, $3, ARRAY['migration.dependencies-verified', 'migration.staging-evidence'],
+                'Short grant for the expiry test of the dispatch admission.',
+                clock_timestamp() - interval '1 minute', clock_timestamp() + interval '20 seconds', 1`,
+        [grantId, owner.identityId, ids.productionTarget],
+      ),
+    )
+    const planned = await productionPlan('uxt-expiry', grantId)
+    expect(planned.status, planned.text).toBe(201)
+    await reauth()
+    const applied = await owner.browser.call(
+      'POST',
+      `/api/v1/plans/${planned.body.id}/apply`,
+      {},
+      silent,
+    )
+    expect(applied.status, applied.text).toBe(202)
+    if (applied.body.state === 'awaiting_approval') {
+      await reauth()
+      expect(
+        (
+          await owner.browser.call(
+            'POST',
+            `/api/v1/approvals/${applied.body.id}/approve`,
+            { planHash: planned.body.planHash, acknowledgeSelfApproval: true },
+            silent,
+          )
+        ).status,
+      ).toBe(200)
+    }
+    // Wait for the database clock to pass the grant's end.
+    for (;;) {
+      const r = await db.asSuperuser((c) =>
+        c.query(
+          'SELECT expires_at <= clock_timestamp() AS ended FROM breakglass.grants WHERE grant_id = $1',
+          [grantId],
+        ),
+      )
+      if (r.rows[0]?.ended === true) break
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+    }
+    await drive()
+    expect(await operation(applied.body.id)).toMatchObject({
+      state: 'failed',
+      applyOutcome: 'not_started',
+      errorCode: 'BREAK_GLASS_GRANT_ENDED',
+    })
+  }, 60_000)
+})
+
 describe('plan list and operation cancel over REST', () => {
   it('lists the plans the caller may read, newest first, with filters and an opaque cursor', async () => {
     const all = await owner.browser.call('GET', '/api/v1/plans?limit=200')
