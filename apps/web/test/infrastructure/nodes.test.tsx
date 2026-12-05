@@ -317,13 +317,66 @@ describe('the enrollment token', () => {
       return found
     })
     expect(screen.queryByText(TOKEN)).toBeNull()
-    await user.click(await within(again).findByRole('button', { name: 'Reveal token' }))
+    // The server lists the token as revealed: no second "Reveal" is offered (REV-DBX P3-4).
+    await waitFor(() =>
+      expect(again.querySelector('[data-token-offer="revealed"]')).toHaveTextContent(
+        'Revealed. It is not shown again.',
+      ),
+    )
+    expect(within(again).queryByRole('button', { name: 'Reveal token' })).toBeNull()
+  })
+
+  it('explains a refused reveal when the list was older than the reveal elsewhere', async () => {
+    const user = userEvent.setup()
+    const world = new World()
+    world.enrollPlans = [enrollPlan()]
+    world.tokenState = 'revealable'
+    world.revealed = true
+    mountApp('/infrastructure/nodes', world)
+    const item = await waitFor(() => {
+      const found = document.querySelector(`[data-token="${TOKEN_ID}"]`)
+      if (!(found instanceof HTMLElement)) throw new Error('no token item')
+      return found
+    })
+    await user.click(await within(item).findByRole('button', { name: 'Reveal token' }))
     await waitFor(() =>
       expect(document.getElementById('node-enrollments')?.textContent).toContain(
         'The server no longer reveals this token',
       ),
     )
-    expect(screen.queryByText(TOKEN)).toBeNull()
+  })
+
+  it("offers the reveal only until the server's window and says only the applier may reveal (REV-DBX P3-4)", async () => {
+    const world = new World()
+    world.enrollPlans = [enrollPlan()]
+    mountApp(`/infrastructure/servers/${SERVER}`, world)
+    const offer = await waitFor(() => {
+      const found = document.querySelector('[data-token-offer="revealable"]')
+      if (!(found instanceof HTMLElement)) throw new Error('no offer yet')
+      return found
+    })
+    expect(offer).toHaveTextContent('Only you, who applied the plan, can reveal it, once.')
+    cleanup()
+    const over = new World()
+    over.enrollPlans = [enrollPlan()]
+    over.tokenRevealUntil = new Date(Date.now() - 1000).toISOString()
+    mountApp(`/infrastructure/servers/${SERVER}`, over)
+    await waitFor(() =>
+      expect(document.querySelector('[data-token-offer="window_over"]')).not.toBeNull(),
+    )
+    expect(screen.queryByRole('button', { name: 'Reveal token' })).toBeNull()
+  })
+
+  it('says a token applied by another person is not yours to reveal', async () => {
+    const world = new World()
+    world.enrollPlans = [enrollPlan()]
+    world.tokenState = 'none'
+    mountApp(`/infrastructure/servers/${SERVER}`, world)
+    await waitFor(() =>
+      expect(document.querySelector('[data-token-offer="not_yours"]')).toHaveTextContent(
+        'only the person who applied the plan can',
+      ),
+    )
   })
 
   it('is gone after navigating away and back', async () => {
@@ -353,6 +406,7 @@ describe('the enrollment token', () => {
   it('offers no reveal for a failed enrollment, names why and links the operation (UXT-2 F2)', async () => {
     const world = new World()
     world.enrollPlans = [enrollPlan()]
+    world.tokenState = 'none'
     world.operations.set(
       ENROLL_OP,
       enrollOperation({
@@ -383,9 +437,10 @@ describe('the enrollment token', () => {
     expect(screen.queryByRole('button', { name: 'Reveal token' })).toBeNull()
   })
 
-  it('offers no reveal while the enrollment runs, nor after its 30 minutes', async () => {
+  it("offers no reveal while the enrollment runs, nor after the server's window", async () => {
     const world = new World()
     world.enrollPlans = [enrollPlan()]
+    world.tokenState = 'none'
     world.operations.set(ENROLL_OP, enrollOperation({ state: 'running' }))
     const first = mountApp(`/infrastructure/servers/${SERVER}`, world)
     await waitFor(() =>
@@ -393,10 +448,7 @@ describe('the enrollment token', () => {
     )
     expect(screen.queryByRole('button', { name: 'Reveal token' })).toBeNull()
     first.unmount()
-    world.operations.set(
-      ENROLL_OP,
-      enrollOperation({ updatedAt: new Date(Date.now() - 31 * 60_000).toISOString() }),
-    )
+    world.tokenState = 'reveal_window_over'
     mountApp(`/infrastructure/servers/${SERVER}`, world)
     await waitFor(() =>
       expect(document.querySelector('[data-token-offer="window_over"]')).not.toBeNull(),

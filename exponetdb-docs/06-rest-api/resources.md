@@ -247,6 +247,7 @@ path; repository locations are withheld without `registry.manage`.
 |---|---|---|
 | `GET /nodes`, `GET /nodes/{id}` | nodes, capabilities, health (the lifecycle state, and what the agent last reported with its source and time; `offline` after four missed heartbeats) | `nodes.read` |
 | `POST /servers/{id}/nodes/enroll` | plan `node.enroll` (high, re-authentication at apply): applied, it creates the server's enrollment token record without a secret | `registry.manage` (human) — plan |
+| `GET /enrollment-tokens` | **[DECIDED]** (maturation DBX, REV-DBX P3-4, `listEnrollmentTokens`, `node.enrollment_token.list`; no MCP tool) the caller's **own** enrollment tokens (those whose reveal belongs to the caller; nothing about others): `tokenId`, `serverId`, `operationId`, `state` (`revealable`, `reveal_window_over`, `revealed`, `used`, `expired`), `revealUntil` (the server's window), `expiresAt`; at most 50 (`truncated`); `source: live`, `observedAt`. Never a secret, redeem hash or bind key | `registry.manage` at production authority (human) |
 | `POST /enrollment-tokens/{id}/reveal` | reveal the token once, for the identity that applied `node.enroll`, within 30 minutes (Web App, re-authentication); the secret exists only in this response | `registry.manage` (human) |
 | `POST /nodes/{id}/revoke` | plan `node.revoke` (high, re-authentication at apply) | `registry.manage` (human) — plan |
 | `POST /nodes/{id}/decommission` | plan `node.decommission` (high, re-authentication at apply) | `registry.manage` (human) — plan |

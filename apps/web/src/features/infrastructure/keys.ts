@@ -44,6 +44,7 @@ export const infraKeys = {
     ['infrastructure', 'nodes', id, 'observations', capability, clusterId] as const,
   certificates: () => ['infrastructure', 'certificates'] as const,
   enrollments: () => ['infrastructure', 'enrollments'] as const,
+  enrollmentTokens: () => ['infrastructure', 'enrollment-tokens'] as const,
 }
 
 /** The most items one list read asks for (the API's page maximum). */
@@ -220,6 +221,15 @@ export function certificatesQuery(client: ApiClient) {
  * the enrollment token its operation created, which only this person may
  * reveal, once, within 30 minutes of the operation's success.
  */
+/** The caller's own tokens with the server's reveal window (maturation DBX, REV-DBX P3-4). */
+export function enrollmentTokensQuery(client: ApiClient) {
+  return queryOptions({
+    queryKey: infraKeys.enrollmentTokens(),
+    queryFn: ({ signal }) => client.operation('listEnrollmentTokens', { signal }),
+    refetchInterval: poll(INFRA_POLL_MS),
+  })
+}
+
 export function enrollmentPlansQuery(client: ApiClient) {
   return queryOptions({
     queryKey: infraKeys.enrollments(),

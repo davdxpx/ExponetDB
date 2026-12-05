@@ -2089,6 +2089,37 @@ export const EnrollmentTokenRevealSchema = z
   })
   .meta({ id: 'EnrollmentTokenReveal' })
 
+/**
+ * One enrollment token of the caller (maturation DBX, REV-DBX P3-4): only tokens whose reveal
+ * belongs to the caller, with the server's own reveal window. Never a secret or a redeem hash.
+ */
+export const EnrollmentTokenStatusSchema = z
+  .object({
+    tokenId: EnrollmentTokenIdSchema,
+    serverId: ServerIdSchema,
+    operationId: OperationIdSchema,
+    state: z.enum(['revealable', 'reveal_window_over', 'revealed', 'used', 'expired']).meta({
+      description:
+        'revealable: created and its reveal window is open (only the caller may reveal it); reveal_window_over: created but the window ended; revealed: issued, waiting for the host; used: a node redeemed it; expired.',
+    }),
+    revealUntil: TimestampSchema,
+    expiresAt: TimestampSchema.nullable().meta({
+      description: 'When a revealed token stops being redeemable; null before the reveal.',
+    }),
+  })
+  .meta({ id: 'EnrollmentTokenStatus' })
+
+export const EnrollmentTokenStatusListSchema = z
+  .object({
+    items: z.array(EnrollmentTokenStatusSchema).max(50),
+    truncated: z.boolean(),
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'EnrollmentTokenStatusList' })
+
+export type EnrollmentTokenStatusList = z.infer<typeof EnrollmentTokenStatusListSchema>
+
 export const BackupSchema = BackupEntrySchema
 
 export const BackupCatalogSchema = z

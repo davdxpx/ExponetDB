@@ -741,6 +741,7 @@
               "node.decommission.plan",
               "credential.rotate.plan",
               "node.inspect",
+              "node.enrollment_token.list",
               "node.enrollment_token.reveal",
               "node.config.update",
               "access.role_binding.create",
@@ -7046,6 +7047,106 @@
           "serverId",
           "token",
           "expiresAt"
+        ],
+        "type": "object"
+      },
+      "EnrollmentTokenStatus": {
+        "properties": {
+          "expiresAt": {
+            "anyOf": [
+              {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When a revealed token stops being redeemable; null before the reveal."
+          },
+          "operationId": {
+            "description": "op_ id (ULID).",
+            "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "revealUntil": {
+            "description": "RFC 3339, UTC (Z).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "serverId": {
+            "description": "srv_ id (ULID).",
+            "pattern": "^srv_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "state": {
+            "description": "revealable: created and its reveal window is open (only the caller may reveal it); reveal_window_over: created but the window ended; revealed: issued, waiting for the host; used: a node redeemed it; expired.",
+            "enum": [
+              "revealable",
+              "reveal_window_over",
+              "revealed",
+              "used",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "tokenId": {
+            "description": "ent_ id (ULID).",
+            "pattern": "^ent_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tokenId",
+          "serverId",
+          "operationId",
+          "state",
+          "revealUntil",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "EnrollmentTokenStatusList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EnrollmentTokenStatus"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "observedAt": {
+            "description": "RFC 3339, UTC (Z).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "source": {
+            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_.:-]*$",
+            "type": "string",
+            "x-extensible-enum": [
+              "live",
+              "sampled",
+              "cached",
+              "agent_reported",
+              "inferred"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "truncated",
+          "source",
+          "observedAt"
         ],
         "type": "object"
       },
@@ -14649,6 +14750,7 @@
               "node.decommission.plan",
               "credential.rotate.plan",
               "node.inspect",
+              "node.enrollment_token.list",
               "node.enrollment_token.reveal",
               "node.config.update",
               "access.role_binding.create",
@@ -15645,6 +15747,7 @@
               "node.decommission.plan",
               "credential.rotate.plan",
               "node.inspect",
+              "node.enrollment_token.list",
               "node.enrollment_token.reveal",
               "node.config.update",
               "access.role_binding.create",
@@ -16861,6 +16964,7 @@
               "node.decommission.plan",
               "credential.rotate.plan",
               "node.inspect",
+              "node.enrollment_token.list",
               "node.enrollment_token.reveal",
               "node.config.update",
               "access.role_binding.create",
@@ -17315,6 +17419,7 @@
               "node.decommission.plan",
               "credential.rotate.plan",
               "node.inspect",
+              "node.enrollment_token.list",
               "node.enrollment_token.reveal",
               "node.config.update",
               "access.role_binding.create",
@@ -30112,6 +30217,76 @@
           "VALIDATION_FAILED"
         ],
         "x-exponetdb-wave": "8"
+      }
+    },
+    "/enrollment-tokens": {
+      "get": {
+        "operationId": "listEnrollmentTokens",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrollmentTokenStatusList"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "registry.manage"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "The caller's own enrollment tokens with the server's reveal window (maturation DBX): which one the caller may reveal now; never a secret.",
+        "tags": [
+          "enrollment-tokens"
+        ],
+        "x-exponetdb-action": "node.enrollment_token.list",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M"
       }
     },
     "/enrollment-tokens/{tokenId}/reveal": {

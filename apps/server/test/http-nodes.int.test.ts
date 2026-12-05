@@ -338,6 +338,22 @@ describe('node routes over REST', () => {
     )
     expect(op.rows[0]).toMatchObject({ state: 'succeeded', verification_outcome: 'passed' })
 
+    // The caller's own tokens name the server's window (REV-DBX P3-4); the failed enrollment
+    // above created none.
+    const own = await owner.browser.call('GET', '/api/v1/enrollment-tokens')
+    expect(own.status).toBe(200)
+    expect(own.body.items).toEqual([
+      expect.objectContaining({
+        tokenId,
+        serverId,
+        operationId: applied.body.id,
+        state: 'revealable',
+        expiresAt: null,
+      }),
+    ])
+    expect(Date.parse(own.body.items[0].revealUntil)).toBeGreaterThan(Date.now())
+    expect(JSON.stringify(own.body)).not.toMatch(/exdbt1\.|sha256:/)
+
     // The reveal: re-authentication, once, never stored.
     await staleReauth()
     const stale = await owner.browser.call(
@@ -366,6 +382,8 @@ describe('node routes over REST', () => {
     )
     expect(again.status).toBe(404)
     const token: string = revealed.body.token
+    const afterReveal = await owner.browser.call('GET', '/api/v1/enrollment-tokens')
+    expect(afterReveal.body.items[0]).toMatchObject({ tokenId, state: 'revealed' })
     // Nothing logged or audited carries the token.
     const audit = await db.asSuperuser((c) =>
       c.query(`SELECT action, event FROM audit.audit_events ORDER BY seq`),

@@ -201,6 +201,12 @@ export const infrastructureMessages = {
   'infra.enroll.tokens.planned': 'Planned',
   'infra.enroll.tokens.revealed': 'Revealed. It is not shown again.',
   'infra.enroll.tokens.until': 'Revealable until',
+  'infra.enroll.tokens.onlyYou': 'Only you, who applied the plan, can reveal it, once.',
+  'infra.enroll.tokens.used': 'A node agent used this token to enroll.',
+  'infra.enroll.tokens.expired':
+    'This token expired without being used. Plan the enrollment again for a new one.',
+  'infra.enroll.tokens.notYours':
+    'The enrollment succeeded, but its token is not yours to reveal: only the person who applied the plan can.',
   'infra.enroll.tokens.failed': 'The enrollment failed ({code}).',
   'infra.enroll.tokens.noCode': 'No error code',
   'infra.enroll.tokens.noToken': 'No token was created, so there is nothing to reveal.',
