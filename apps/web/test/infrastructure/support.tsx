@@ -8,6 +8,7 @@ import type {
   NodeJob,
   NodeObservation,
   NodeStatus,
+  OperationRead,
   PlanRead,
   Server,
   TargetSummary,
@@ -219,6 +220,28 @@ export function certificates(over: Partial<NodeCertificates> = {}): NodeCertific
   }
 }
 
+export const ENROLL_OP = 'op_01M4S9000000000000000000EN'
+
+/** The operation that applied an enrollment plan. */
+export function enrollOperation(over: Partial<OperationRead> = {}): OperationRead {
+  return {
+    id: ENROLL_OP,
+    kind: 'node.enroll',
+    state: 'succeeded',
+    applyOutcome: 'applied',
+    verificationOutcome: 'passed',
+    approvalUrl: null,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    errorCode: null,
+    planId: ENROLL_PLAN,
+    actor: { identityId: IDENTITY, kind: 'human', via: 'web' },
+    steps: [],
+    subject: { targetId: null, targetPath: null, clusterId: null, nodeId: null, tier: 'nonprod' },
+    ...over,
+  } as OperationRead
+}
+
 export function enrollPlan(over: Partial<PlanRead> = {}): PlanRead {
   return {
     id: ENROLL_PLAN,
@@ -293,6 +316,8 @@ export class World {
   jobsNextCursor: string | null = null
   certs: NodeCertificates = certificates()
   enrollPlans: PlanRead[] = []
+  /** Operations by id (the outcome of an applied enrollment). */
+  operations = new Map<string, OperationRead>()
   databases: DatabaseView[] = []
   endpoints: EndpointView[] = []
   targets: TargetSummary[] = []
@@ -421,6 +446,11 @@ function read(world: World, p: string, url: URL): Response {
   }
   if (/^\/api\/v1\/nodes\/[^/]+\/observations$/.test(p)) {
     return json(200, { items: world.observations })
+  }
+  m = /^\/api\/v1\/operations\/([^/]+)$/.exec(p)
+  if (m !== null) {
+    const found = world.operations.get(m[1] ?? '')
+    return found === undefined ? problem(404, 'NOT_FOUND', 'Not found.') : json(200, found)
   }
   if (p === '/api/v1/plans' && url.searchParams.get('kind') === 'node.enroll') {
     return json(200, { items: world.enrollPlans, nextCursor: null })

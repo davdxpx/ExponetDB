@@ -117,6 +117,8 @@ export interface EnrollmentToken {
   readonly tokenId: string
   readonly serverId: string
   readonly createdAt: string
+  /** The operation that applied the plan: its outcome says whether a token exists. */
+  readonly operationId: string | null
 }
 
 function record(value: unknown): Readonly<Record<string, unknown>> | undefined {
@@ -138,7 +140,13 @@ export function enrollmentTokensOf(plans: readonly PlanRead[]): EnrollmentToken[
     const tokenId = content?.['tokenId']
     const serverId = content?.['serverId']
     if (isTokenId(tokenId) && isServerId(serverId)) {
-      tokens.push({ planId: plan.id, tokenId, serverId, createdAt: plan.createdAt })
+      tokens.push({
+        planId: plan.id,
+        tokenId,
+        serverId,
+        createdAt: plan.createdAt,
+        operationId: plan.operationId ?? null,
+      })
     }
   }
   return tokens

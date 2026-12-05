@@ -8,6 +8,8 @@ import { secretExposure } from '../security/secret-scan.ts'
 import {
   BIDI,
   cacheText,
+  ENROLL_OP,
+  enrollOperation,
   enrollPlan,
   job,
   mountApp,
@@ -280,6 +282,87 @@ describe('the node page', () => {
       await screen.findByText('This node is no longer served; no operation is offered.'),
     ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Plan revocation' })).toBeNull()
+  })
+})
+
+async function tokenItem(): Promise<HTMLElement> {
+  return await waitFor(() => {
+    const found = document.querySelector(`[data-token="${TOKEN_ID}"]`)
+    if (!(found instanceof HTMLElement)) throw new Error('no token item')
+    return found
+  })
+}
+
+describe('the outcome of an applied enrollment (UXT-2 F2)', () => {
+  it('shows why a failed enrollment created no token and offers no reveal', async () => {
+    const world = new World()
+    world.enrollPlans = [enrollPlan({ operationId: ENROLL_OP })]
+    world.operations.set(
+      ENROLL_OP,
+      enrollOperation({
+        state: 'failed',
+        applyOutcome: 'not_applied',
+        errorCode: 'PRECONDITION_FAILED',
+      }),
+    )
+    const { container } = mountApp(`/infrastructure/servers/${SERVER}`, world)
+    const item = await tokenItem()
+    const outcome = await waitFor(() => {
+      const found = item.querySelector('[data-enrollment-outcome="failed"]')
+      if (!(found instanceof HTMLElement)) throw new Error('not read yet')
+      return found
+    })
+    expect(outcome).toHaveTextContent('created no token to reveal')
+    expect(within(outcome).getByText('PRECONDITION_FAILED')).toBeInTheDocument()
+    expect(within(outcome).getByRole('link', { name: ENROLL_OP })).toBeInTheDocument()
+    expect(within(item).queryByRole('button', { name: 'Reveal token' })).toBeNull()
+    expect(await axeViolations(container)).toEqual([])
+  })
+
+  it('offers no reveal while the enrollment is at work or after its 30 minutes', async () => {
+    const running = new World()
+    running.enrollPlans = [enrollPlan({ operationId: ENROLL_OP })]
+    running.operations.set(ENROLL_OP, enrollOperation({ state: 'running' }))
+    const first = mountApp('/infrastructure/nodes', running)
+    const item = await tokenItem()
+    await waitFor(() =>
+      expect(item.querySelector('[data-enrollment-outcome="running"]')).not.toBeNull(),
+    )
+    expect(within(item).queryByRole('button', { name: 'Reveal token' })).toBeNull()
+    first.unmount()
+
+    const old = new World()
+    old.enrollPlans = [enrollPlan({ operationId: ENROLL_OP })]
+    old.operations.set(
+      ENROLL_OP,
+      enrollOperation({ createdAt: new Date(Date.now() - 31 * 60 * 1000).toISOString() }),
+    )
+    mountApp('/infrastructure/nodes', old)
+    const closed = await tokenItem()
+    await waitFor(() =>
+      expect(closed.querySelector('[data-enrollment-outcome="closed"]')).not.toBeNull(),
+    )
+    expect(within(closed).queryByRole('button', { name: 'Reveal token' })).toBeNull()
+  })
+
+  it('offers the reveal for a succeeded enrollment within its window, and not on an unread outcome', async () => {
+    const ok = new World()
+    ok.enrollPlans = [enrollPlan({ operationId: ENROLL_OP })]
+    ok.operations.set(ENROLL_OP, enrollOperation())
+    const first = mountApp('/infrastructure/nodes', ok)
+    const item = await tokenItem()
+    expect(await within(item).findByRole('button', { name: 'Reveal token' })).toBeInTheDocument()
+    first.unmount()
+
+    const unread = new World()
+    unread.enrollPlans = [enrollPlan({ operationId: ENROLL_OP })]
+    mountApp('/infrastructure/nodes', unread)
+    const unknown = await tokenItem()
+    await waitFor(() =>
+      expect(unknown.querySelector('[data-enrollment-outcome="unknown"]')).not.toBeNull(),
+    )
+    expect(within(unknown).queryByRole('button', { name: 'Reveal token' })).toBeNull()
+    expect(within(unknown).getByRole('button', { name: 'Read again' })).toBeInTheDocument()
   })
 })
 

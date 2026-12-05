@@ -240,6 +240,13 @@ memory limit is not in the cluster read, so the page cannot show it
 
 `/infrastructure/nodes/<id>`: agent status, capabilities, host metrics,
 packages (installed vs available), jobs history, enrollment and certificate.
+**[OBSERVED]** (UXT-2 F2) Each applied enrollment in the token list reads
+its operation: "Reveal token" is offered only when the operation succeeded
+and its 30 minutes have not passed. A failed enrollment shows its state, its
+error code with the catalog text and a link to the operation, and no reveal;
+one still at work, one whose window closed and one whose outcome could not
+be read offer no reveal either (the last offers a new read). A refused plan
+or reveal shows the failure report, not a bare line.
 
 ### 2.4 Studio parity (Wave 8 completion, 2026-10-20)
 
