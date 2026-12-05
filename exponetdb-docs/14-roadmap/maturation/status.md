@@ -5,38 +5,44 @@ inside each table.
 
 ## Workstreams
 
-Since 2026-12-05 19:54 UTC every workstream runs as its own Claude Code
-session (own chat, own container) under the orchestrating session, on its
-own branch; the orchestrating session integrates the branches into
-`xolo/eloquent-archimedes-17t124` (draft PR `davdxpx/ExponetDB#79`). A first
-attempt with in-process sub-agents was stopped at the owner's request; its
-little unfinished work was moved onto the `feat/maturation-web-*` branches.
-Each session writes its report to [`reports/<ID>.md`](./reports/).
+Every workstream runs as its own Claude Code session (own chat, own
+container) under the orchestrating session, on its own `feat/maturation-*`
+branch. A finished workstream gets an independent adversarial review session
+(`reviews/REV-*.md`); its findings go back to the author; then the
+orchestrating session opens a pull request into `main` (title = changelog
+entry), waits for green CI and merges (D-13). Reports: [`reports/`](./reports/),
+reviews: [`reviews/`](./reviews/) (on the review branches until merged).
 
-| Id | Scope | Session | Branch | State |
-|---|---|---|---|---|
-| BG | Break-glass v2 backend (revocation, dispatch check, fresh proof, idempotency, notification outbox with webhook, degraded mode, tiers, limits, independent review) | `session_01LmQmgAPX18DqYsenssCkkQ` | `feat/maturation-break-glass` | running |
-| SEC | Security findings SEC-01 to SEC-10 | `session_01LmQmg925NdbgpaCpQgcGPj` | `feat/maturation-security` | done ([report](./reports/SEC.md)); reworking SEC-07 to warn by default (refusing a plaintext Control Store would stop reos-01 at its next deploy) |
-| STAB | Stability findings STB-01 to STB-19 | `session_01LmQmgBG1aHyLZJDNZSCjSi` | `feat/maturation-stability` | running |
-| APR | Approval UX: apply and self-approve, batch approval with impact preview, authorization windows, server-computed requirements, declared tier, unattended CLI | `session_01LmQmg98mDBa2FxAdbrmzCb` | `feat/maturation-approvals` | running |
-| AGT | Agent experience: next steps, error remediation, bundle ingest gap, lifecycle visibility, whoami and policy explanation | `session_01LmQmg7wjALgHbmZTUfQ4st` | `feat/maturation-agent-experience` | running |
-| WEB-1 | Web entries for every backend capability without one, structured refusal details, no confirmation on effect-free plan creation | `session_01LmQmg8oGSeheSBiHdZuzkq` | `feat/maturation-web-lifecycle` | running |
-| WEB-2 | One create/edit pattern, Access detail pages, typed erasure, URL state, visual noise | `session_01LmQmgBMFr5MEobWL2TJZbh` | `feat/maturation-web-patterns` | running |
-| CI | Quickstart lab test (`DATA_READ_NOT_PERMITTED` on staging) | `session_01LmQmg85EM6jYLDcEMMz4By` | `feat/maturation-ci-quickstart` | **done, integrated** (`96c4d10e`): root cause OD-68 (b) memory check (agents read no rows of a cluster without a declared memory limit, since `bc752dc`); new CLI `cluster declare-memory-limit`, lab targets under a real 1 GiB cgroup limit; quickstart lab 21/21 locally ([report](./reports/CI.md)); misleading remediation text handed to AGT |
-| LAB | Browser walkthrough lab (`tooling/dev/walkthrough`) | `session_01LmQmg8F4Cpe3mtYawN6QBD` | `feat/maturation-walkthrough-lab` | **done, integrated** (`db6540fe`): 60/60 pages rendered for 4 people with passkey sign-in, password+TOTP 8/8, REST and MCP ([report](./reports/LAB.md)) |
-| REL | Release train with bundling (exponet-bot), PR template and checks, labels, issue forms, CI aggregate check | `session_01LmQmgATmz8nDr3FTFVdTs4` | `feat/maturation-release-process` | running |
-| MIG | Migration authoring, server side (UXT-1: lint semantics and visibility, revise/discard of pending bundles, developer read permissions, failure messages, lock-risk false alarm, connection info for developers) | `session_01LmQmg7zR8hAL51VMhpWngz` | `feat/maturation-migration-authoring` | running |
-| BG-UI | Break-glass Web App and CLI | — | — | waits for BG |
-| UXT-1 | Walkthrough: newcomer + developer (Sonnet) | `session_01LmQmg7Esm1iBRdU1vRwixa` | `feat/maturation-uxt-1` | **done** ([report](./walkthroughs/UXT-1.md)): the Web App cannot plan a migration (P1), denied plans hide their lint findings (P1), no way forward for a blocked bundle (P1), developers cannot see how to connect (P1); handed to WEB-1 and MIG |
-| UXT-2 | Walkthrough: PostgreSQL admin + infrastructure engineer (Sonnet) | `session_01LmQmg7RPmnYaidySjjkgbo` | `feat/maturation-uxt-2` | running |
-| UXT-3 | Walkthrough: security admin + restricted users (Sonnet) | `session_01LmQmg7ixD7pExQQ9fhqCUT` | `feat/maturation-uxt-3` | **done** ([report](./walkthroughs/UXT-3.md)): no exploit; no Web path to give a service account a role, no expiring bindings, audit of access changes says "system:worker" (P1s); handed to WEB-2, APR, WEB-1 and a second-wave ACC session |
-| UXT-4 | Walkthrough: incident responder + expiring authorization (Sonnet) | `session_01LmQmgAc16BWxJENMqBDMM4` | `feat/maturation-uxt-4` | running |
-| UXT-5 | Walkthrough: autonomous AI agent over MCP (Sonnet) | `session_01LmQmgBJCnv7kxoURKWf4yD` | `feat/maturation-uxt-5` | **done, partial** ([report](./walkthroughs/UXT-5.md)): production apply not executed (the tester's own permission guard refused it); bundle format undiscoverable over MCP, denied plans returned as success (P1s); handed to AGT |
-| REV | Independent adversarial reviews of each integrated workstream | — | — | waits for integration |
+| Id | Scope | Branch | Build | Review | PR |
+|---|---|---|---|---|---|
+| CI | Green CI on main (VC-056 cast, pgBackRest version, Go 1.26.11, dependency advisories, quickstart memory limit) | session branch | done | orchestrator | **#79 merged** (`ba7e293b`) |
+| LAB | Browser walkthrough lab (`tooling/dev/walkthrough`) | `feat/maturation-walkthrough-lab` | done | orchestrator | in #79 |
+| REL | Release train with bundling (exponet-bot), PR checks, labels, issue forms, `ci-ok` | `feat/maturation-release-process` | done, review fixes in, 3 P3 being fixed | REV-REL: **merge** (after re-review) | **#80 open**; `PR checks` red only for the platform-appended footer (owner decision pending) |
+| SEC | Security findings SEC-01..10 | `feat/maturation-security` | done | REV-SEC: merge after fixes (R-01 bypass of SEC-01 confirmed) | fixes in progress |
+| STAB | Stability findings STB-01..19 | `feat/maturation-stability` | done | REV-STAB: running | — |
+| AGT | Agent/MCP experience (resolution, guidance, 8 new tools, UXT-5 follow-ups) | `feat/maturation-agent-experience` | done | REV-AGT: merge after fixes | fixes in progress |
+| WEB-1 | Web lifecycle completeness + UXT-1/3/4 Web items | `feat/maturation-web-lifecycle` | done | REV-WEB1: merge after fixes | fixes in progress |
+| WEB-2 | Web resource patterns, detail pages, typed erasure | `feat/maturation-web-patterns` | done | REV-WEB2: merge after fixes (erasure verified clean; web build over budget) | fixes in progress |
+| BG | Break-glass v2 backend | `feat/maturation-break-glass` | done | REV-BG: running | — |
+| BG-UI | Break-glass Web App and CLI | `feat/maturation-break-glass-ui` | running | — | — |
+| APR | Approval and confirmation UX | `feat/maturation-approvals` | running | — | — |
+| MIG | Migration authoring, server side (UXT-1) | `feat/maturation-migration-authoring` | running | — | — |
+| UXT-1..5 | Persona walkthroughs (Sonnet) | `feat/maturation-uxt-*` | done ([walkthroughs](./walkthroughs/)) | — | in the docs PR |
+| ACC, NODE, DB pages, round 2 | Second wave (see backlog below) | — | queued | — | — |
 
-Done in the orchestrating session: CI fixes on the integration branch (VC-056
-jsonb cast, pgBackRest version in TestPglab, Go 1.26.11 for GO-2026-6859),
-`tooling/dev/cloud-session.sh` (setup of a fresh session container).
+Numbering registry (avoids collisions between parallel sessions): open
+decisions OD-74..77 break-glass, OD-78..82 security, OD-83..84 stability,
+OD-85+ migration authoring, OD-90+ approvals; ADR-0041 stability, 0042
+break-glass if needed, 0043+ approvals; decisions D-1..D-16 orchestrator,
+D-17..D-19 break-glass.
+
+Second-wave backlog: time-bound role bindings and incident access, audit
+attribution of access changes (UXT-3 F-2, F-3), approval rules visible on the
+policies page (F-10), operations with target path (F-16); node enrollment
+reason and lab PKI, credential rotation without a terminal (UXT-2 F2, F6,
+F7); PostgreSQL settings and roles on target pages (F9); readable plan change
+summary instead of raw JSON (F10); a second walkthrough round on the merged
+product.
 
 ## Discovery
 
