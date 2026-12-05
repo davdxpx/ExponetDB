@@ -206,6 +206,24 @@ export function nodesQuery(client: ApiClient) {
   })
 }
 
+/** The node agents page by page ("Load more"), for the nodes list, under the nodes' key. */
+export function nodePagesQuery(client: ApiClient) {
+  return infiniteQueryOptions({
+    queryKey: [...infraKeys.nodes(), 'pages'] as const,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ signal, pageParam }) =>
+      client.operation('listNodes', {
+        query: {
+          limit: INFRA_PAGE_LIMIT,
+          ...(pageParam === undefined ? {} : { cursor: pageParam }),
+        },
+        signal,
+      }),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    refetchInterval: poll(NODE_POLL_MS),
+  })
+}
+
 export function nodeQuery(client: ApiClient, nodeId: string) {
   return queryOptions({
     queryKey: infraKeys.node(nodeId),
