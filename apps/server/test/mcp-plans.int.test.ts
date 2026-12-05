@@ -46,6 +46,18 @@ function refusalBody(result: { content: { text?: string }[] }): Record<string, u
   return JSON.parse(line ?? '{}') as Record<string, unknown>
 }
 
+/**
+ * A request state with one bit of its sealed payload flipped (the middle byte: ciphertext, so
+ * authentication must fail), re-encoded: always different bytes, never only different text.
+ */
+function tamperSealed(state: string): string {
+  const [prefix, version, payload] = state.split('.')
+  const bytes = Buffer.from(payload ?? '', 'base64url')
+  const at = Math.floor(bytes.length / 2)
+  bytes[at] = (bytes[at] ?? 0) ^ 0x01
+  return `${prefix}.${version}.${bytes.toString('base64url')}`
+}
+
 beforeAll(async () => {
   w = await mcpWorld('exdb_it_mcp_plans')
   clientId = await w.mcpClient('Agent Two')
@@ -356,7 +368,13 @@ describe('plan tools over the real program', () => {
       expect(r.body.result.content[0].text).toMatch(/^Refused: VALIDATION_FAILED\./)
       expect(r.body.result.content[0].text).toContain('/requestState')
     }
-    const tampered = `${round.requestState.slice(0, -2)}${round.requestState.endsWith('A') ? 'B' : 'A'}A`
+    // Tamper with the sealed bytes, not the text: the last base64url character carries unused low
+    // bits, so swapping trailing characters can decode to the very same bytes (the earlier version
+    // of this test did that about once in a few hundred runs, and the unaltered state opened).
+    const tampered = tamperSealed(round.requestState)
+    expect(Buffer.from(tampered.split('.')[2] ?? '', 'base64url')).not.toEqual(
+      Buffer.from(String(round.requestState).split('.')[2] ?? '', 'base64url'),
+    )
     await refusedState(eliciting, { planId }, tampered)
     await refusedState(eliciting, { planId: staged.structuredContent?.['id'] }, round.requestState)
     await refusedState(agent, { planId }, round.requestState)
