@@ -56,8 +56,10 @@ Erasing a person was a plain `ConfirmDialog` although the plan is critical; it i
 the erase kind in `packages/auth/src/access/operations.ts` and the reads the page can make:
 
 - removed: name, e-mail, profile; sessions, factors, unused links; active role bindings (count);
-- stops working, not revoked: active grants (count) and, for a service account, active API keys
-  (count), because `packages/auth/src/oauth/bearer.ts` authenticates only an `active` identity;
+- revoked in the same transaction by the Control Store trigger `oauth.identity_left_active()`
+  (reason `identity_erased`): active grants (count) and, for a service account, active API keys
+  (count) and its OAuth client (disabled). (Corrected after REV-WEB2 F-2: the first version
+  wrongly said "not revoked"; the review's lab probe showed every credential revoked.);
 - stays: audit, plans and operations with the id and a pseudonymous label; the last owner can
   never be erased.
 
@@ -166,9 +168,8 @@ No browser walkthrough was run (NOT EXECUTED): the pages were not checked visual
   exist" notice; `listIdentities` has no `q` (U4 #6), so a text search past the first page needs
   the backend.
 - **Backend needs** (contracts and application are outside this workstream):
-  1. Identity erasure revokes neither grants nor API keys; they only stop authenticating. An
-     explicit revocation in the erase kind would make the records say so (`revoked_reason =
-     identity_erased`) and let the dialog say "revoked".
+  1. ~~Revoke grants and API keys on erasure~~: struck, the Control Store trigger already does
+     (REV-WEB2 §1, F-2).
   2. A `last owner` preflight (`GET /identities/{id}/erasure-preflight` or a field on the
      identity) so the dialog can say before the plan that this person cannot be erased.
   3. `q` on `listIdentities`, `listOAuthClients`, `listServers`, `listClusters`, `listNodes`
@@ -177,7 +178,27 @@ No browser walkthrough was run (NOT EXECUTED): the pages were not checked visual
   `infrastructure/cluster-detail.tsx`, `infrastructure/node-detail.tsx`,
   `targets/register-page.tsx`.
 
-## 5. Documents updated
+## 5. Review REV-WEB2: findings and resolution
+
+Review at `0a94ff5`, verdict "merge after fixes". `origin/main` (PR #79) merged in first
+(`2ba06b9`).
+
+| Finding | Severity | Resolution | Commit |
+|---|---|---|---|
+| F-1 production build fails the entry budget (345.3 kB of 308 kB) | P1 | **fixed**: search validators and name grammars moved to React-free modules (`projects-search`, `service-accounts-search`, `clients-search`, `connected-apps-search`, `registry-names`); `bun run --cwd apps/web build` passes at 296.4 kB; budget unchanged | `f476f0a` |
+| F-2 erasure dialog says grants and keys are not revoked | P2 | **fixed**: "Revoked in the same step (reason: identity erased)" with counts, plus "Its OAuth client is disabled" for a service account; document and this report corrected, backend need struck | `d51e090` |
+| F-3 erased or disabled person: "This person can sign in" | P2 | **fixed**: state-aware no-role text | `d51e090` |
+| F-4 service account: "This person can sign in"; person-only removals listed | P2 | **fixed**: "No role: every request of this account is refused."; sessions/factors left out of its erasure list | `d51e090` |
+| F-5 clusters tier cell contradicts itself without labels | P2 | **fixed**: "Targets:" label on the derived chip, "Declared: none, treated as production" | `d51e090` |
+| F-6 phone width hides state and roles | P3 | **fixed**: state and roles under the name below `sm`, address and responsible columns from `md` | `d51e090` |
+| F-7 breadcrumbs show the raw id | P3 | **open**: the trail is built from route params before the read; showing the name needs the page to publish it to the shell (a small shell change, outside this workstream's files) | — |
+| F-8 focus not on the first invalid field | P3 | **fixed** in `ResourceSheet` (ui-patterns test added) | `d51e090` |
+| F-8 query state lost on sign-in return | P3 | **open, by design for now**: `safeReturnTo` allows no query string (open-redirect rule); allowing validated queries per route is a security-reviewed change | — |
+| F-8 own page offers removing own roles, disable, erase | P3 | **fixed**: hidden on your own page, with a sentence saying another owner or administrator can | `d51e090` |
+| F-8 `/settings/projects` without `replace` | P3 | **fixed** | `f476f0a` |
+| F-8 developer sees NOT_FOUND on `/settings/environments` | P3 | **not changed**: a truthful failure of a scoped read; pre-existing | — |
+
+## 6. Documents updated
 
 - `exponetdb-docs/11-ui/design-system.md`: "Create and edit", "Whole-row links" (from
   `72bb8c9`), "Detail pages" with `LifecycleSection`, the quiet-badge rule.
