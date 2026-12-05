@@ -28,7 +28,8 @@ export const settingsMessages = {
   'settings.products.more':
     'Only the first {count} products are shown. Others exist but are not listed here.',
   'settings.products.empty.title': 'No products yet',
-  'settings.products.empty.body': 'The read succeeded and found no products.',
+  'settings.products.empty.body':
+    'Products are the first part of every target path. Add one to register projects and targets under it.',
   'settings.products.column.name': 'Name',
   'settings.products.column.slug': 'Slug',
   'settings.products.column.id': 'Product ID',
@@ -47,7 +48,7 @@ export const settingsMessages = {
     'Only the first {count} projects are shown. Others exist but are not listed here.',
   'settings.projects.empty.title': 'No projects yet',
   'settings.projects.empty.body':
-    'The read succeeded and found no projects. A target needs a project, so add one below.',
+    'Every target belongs to a project. Add one to register targets under it.',
   'settings.projects.revision': 'Revision {revision}',
   'settings.projects.scope': 'Managed schemas',
   'settings.projects.scope.all': 'Every schema except the system schemas',
@@ -104,7 +105,7 @@ export const settingsMessages = {
     'Only the first {count} environments are shown. Others exist but are not listed here.',
   'settings.environments.empty.title': 'No environments yet',
   'settings.environments.empty.body':
-    'The read succeeded and found no environments for this product.',
+    'This product has no environments. Add one, such as staging or production, to register targets in it.',
   'settings.environments.chain': 'Evidence chain',
   'settings.environments.chain.none': 'No environment takes evidence from another.',
   'settings.environments.evidence': 'Evidence from',

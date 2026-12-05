@@ -29,6 +29,8 @@ export interface ListViewProps<T> {
   readonly isEmpty: (value: T) => boolean
   readonly emptyTitle: string
   readonly emptyDescription: string
+  /** The action that fills the list (the page's "New …" button), shown in the empty state. */
+  readonly emptyAction?: ReactNode
   readonly children: (value: T) => ReactNode
   readonly onRetry: () => void
   readonly busy: boolean
@@ -42,6 +44,7 @@ export function ListView<T>({
   isEmpty,
   emptyTitle,
   emptyDescription,
+  emptyAction,
   children,
   onRetry,
   busy,
@@ -85,7 +88,9 @@ export function ListView<T>({
         />
       ) : null}
       {empty ? (
-        <EmptyState title={emptyTitle} description={emptyDescription} headingLevel={2} />
+        <EmptyState title={emptyTitle} description={emptyDescription} headingLevel={2}>
+          {emptyAction}
+        </EmptyState>
       ) : null}
       {children(value)}
     </div>
