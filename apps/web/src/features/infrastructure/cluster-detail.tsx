@@ -34,6 +34,7 @@ import { holds } from '../access/fields.tsx'
 import { ACCESS_ROLES } from '../credentials/keys.ts'
 import { usePlanRequest } from './actions.ts'
 import { BootstrapSql } from './bootstrap-sql.tsx'
+import { ClusterAdministration } from './cluster-admin.tsx'
 import { DesiredRolesForm, ObservedRoles, RoleVerifierForm } from './cluster-roles.tsx'
 import { ClusterHealth, DeclaredTier } from './clusters-page.tsx'
 import { RegisterDatabase } from './database-registration.tsx'
@@ -248,6 +249,13 @@ function ClusterSections({
         description={t('infra.cluster.tier.description')}
       >
         <DeclareTierForm cluster={cluster} />
+      </InfraSection>
+      <InfraSection
+        id="cluster-administration"
+        title={t('clusterAdmin.title')}
+        description={t('clusterAdmin.description')}
+      >
+        <ClusterAdministration cluster={cluster} />
       </InfraSection>
       <InfraSection id="cluster-placements" title={t('infra.cluster.placements.title')}>
         <Placements cluster={cluster} />

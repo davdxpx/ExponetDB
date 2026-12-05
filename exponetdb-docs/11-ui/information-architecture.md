@@ -229,6 +229,14 @@ context.
 `/infrastructure/clusters/<id>`: placements (which targets live here), PostgreSQL
 version and settings, roles (cluster-wide desired state), extensions available,
 WAL and archive status, replication, backups, restart and configuration plans.
+**[DECIDED, maturation WEB-1]** An "Administration" section after the declared
+tier holds "Declare memory limit" (`planClusterMemoryLimit`, OD-68: a service
+limit, strict overcommit or none) and, for an external cluster only, "Adopt
+with the node agent" (`planClusterAgentAdoption`, OD-54: one way, with the
+acknowledgement and an optional node of the cluster's server); both need
+`registry.manage` at production and open the plan's review page. The current
+memory limit is not in the cluster read, so the page cannot show it
+([report WEB-1](../14-roadmap/maturation/reports/WEB-1.md)).
 
 `/infrastructure/nodes/<id>`: agent status, capabilities, host metrics,
 packages (installed vs available), jobs history, enrollment and certificate.

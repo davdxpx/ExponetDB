@@ -10,6 +10,7 @@ import { accessAdminMessages } from './messages/access-admin.ts'
 import { accountMessages } from './messages/account.ts'
 import { auditMessages } from './messages/audit.ts'
 import { changesMessages } from './messages/changes.ts'
+import { clusterAdminMessages } from './messages/cluster-admin.ts'
 import { connectSheetMessages } from './messages/connect-sheet.ts'
 import { connectionsMessages } from './messages/connections.ts'
 import { executionRolesMessages } from './messages/execution-roles.ts'
@@ -133,6 +134,7 @@ export const CATALOG_PARTS = {
   refusals: refusalMessages,
   executionRoles: executionRolesMessages,
   repositoryLifecycle: repositoryLifecycleMessages,
+  clusterAdmin: clusterAdminMessages,
 } as const
 
 export const en = {
@@ -159,6 +161,7 @@ export const en = {
   ...refusalMessages,
   ...executionRolesMessages,
   ...repositoryLifecycleMessages,
+  ...clusterAdminMessages,
 } as const
 
 export type MessageKey = keyof typeof en
