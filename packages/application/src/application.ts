@@ -34,6 +34,7 @@ import {
   me,
   type Outcome,
   oauth,
+  oneStepSelfApproval,
   ownCliGrant,
   type PlanActor,
   type Principal,
@@ -69,6 +70,7 @@ import { EXECUTION_DISABLED, type ExecutionSettings } from '@exponetdb/backups'
 import {
   type ActionId,
   type ApiKeyView,
+  type ApplyPlanRequest,
   type ApprovalQueueItem,
   type ApprovalView,
   type AuditChain,
@@ -2604,11 +2606,32 @@ export class Application {
       : error
   }
 
-  async apply(requested: Caller, planId: string): Promise<OperationView> {
+  async apply(
+    requested: Caller,
+    planId: string,
+    body: ApplyPlanRequest = {},
+  ): Promise<OperationView> {
     const operationId = await this.#d.auth.store.transaction('application.apply', async (tx) => {
       const plan = await readPlan(tx, planId)
       if (plan === undefined) {
         throw new OperationError('PLAN_NOT_FOUND')
+      }
+      // D-7: apply and self-approve in one request, for an own non-critical plan that needs
+      // exactly one approval; refused before anything is accepted when the plan does not qualify.
+      const selfApprove = body.selfApprove
+      if (selfApprove !== undefined) {
+        const refused = oneStepSelfApproval(
+          plan,
+          requested.kind === 'session' ? requested.session : undefined,
+        )
+        if (refused !== undefined) {
+          throw new AuthError('SELF_APPROVAL_TWO_STEP', { details: { reason: refused } })
+        }
+        if (selfApprove.planHash !== plan.planHash) {
+          throw new AuthError('PLAN_STALE', {
+            details: { planId: plan.planId, changedBindings: [{ binding: 'planHash' }] },
+          })
+        }
       }
       // A step-up receipt counts only for this plan at its current hash (ADR-0026).
       const stepUp = await this.#withStepUp(tx, requested, {
@@ -2629,6 +2652,13 @@ export class Application {
         )
       } catch (error) {
         throw await this.#humanApply(tx, caller, plan, error)
+      }
+      if (selfApprove !== undefined) {
+        // The person must be allowed to approve this plan as for a separate approval.
+        await this.#authorize(tx, 'approval.approve', caller, {
+          kind: 'plan',
+          subject: subjectOf(plan),
+        })
       }
       if (this.#d.kinds.get(plan.kind) === undefined) {
         // As the accept step does: PLAN_STALE names what changed, here the kind this release lacks.
@@ -2677,6 +2707,14 @@ export class Application {
         // Invalidations are persisted by acceptPlan before it refuses: commit them.
         // A refused apply leaves the receipt unredeemed.
         return result.error
+      }
+      if (selfApprove !== undefined && result.operation.state === 'awaiting_approval') {
+        // Same transaction, same proof: the approval guard checks it again (EXR01), and a
+        // refused approval undoes the acceptance with it.
+        await approve(tx, this.#d.policy, sessionOf(caller), result.operation.operationId, {
+          planHash: plan.planHash,
+          acknowledgeSelfApproval: true,
+        })
       }
       await stepUp.redeem()
       return result.operation.operationId

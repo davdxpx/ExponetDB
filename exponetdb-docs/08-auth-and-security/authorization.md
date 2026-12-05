@@ -481,6 +481,13 @@ How it is implemented:
 - Approving needs the plan hash the person reviewed (another hash refuses
   with `PLAN_STALE`); a self-approval needs `acknowledgeSelfApproval: true`
   (`SELF_APPROVAL_UNACKNOWLEDGED`); `approval.self-approval` may forbid it.
+- **[DECIDED]** (maturation D-7) The plan's own person may give the
+  self-approval with the apply (`selfApprove` on `plan.apply`): one request,
+  one proof, one transaction; `approval.approve` is authorized for the same
+  caller and subject, and the approval guard checks the row as for a
+  separate approval. Web App session, non-critical plan, exactly one
+  approval required; otherwise `SELF_APPROVAL_TWO_STEP` and nothing applied
+  ([operations-engine.md §6](../02-control-plane/operations-engine.md#6-approvals-and-re-authentication)).
 - Enough live approvals queue the operation at once, unless one of them is
   a cooling `critical` self-approval: then the actor applies again after
   `not_before` (`APPROVAL_COOLING_PERIOD` before), in the Web App also for a

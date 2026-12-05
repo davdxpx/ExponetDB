@@ -22,6 +22,7 @@ import {
   AdvisorRunRequestSchema,
   ApiKeyCreateRequestSchema,
   ApiKeyIdSchema,
+  ApplyPlanRequestSchema,
   ApprovalDecisionRequestSchema,
   AUTH_BASE_PATH,
   AUTH_ROUTES,
@@ -677,7 +678,13 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       ),
     ),
   applyPlan: async (app, call) =>
-    value(await app.apply(caller(call), PlanIdSchema.parse(field(call.params, 'planId')))),
+    value(
+      await app.apply(
+        caller(call),
+        PlanIdSchema.parse(field(call.params, 'planId')),
+        ApplyPlanRequestSchema.parse(call.body ?? {}),
+      ),
+    ),
   withdrawPlan: async (app, call) =>
     value(await app.withdraw(caller(call), PlanIdSchema.parse(field(call.params, 'planId')))),
 

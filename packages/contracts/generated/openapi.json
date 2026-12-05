@@ -17056,6 +17056,7 @@
               "REAUTH_REQUIRED",
               "APPROVAL_COOLING_PERIOD",
               "SELF_APPROVAL_UNACKNOWLEDGED",
+              "SELF_APPROVAL_TWO_STEP",
               "APPROVAL_NOT_PENDING",
               "APPROVAL_EXPIRED",
               "APPROVAL_DUPLICATE",
@@ -34372,7 +34373,29 @@
             "application/json": {
               "schema": {
                 "additionalProperties": false,
-                "properties": {},
+                "properties": {
+                  "selfApprove": {
+                    "additionalProperties": false,
+                    "description": "Apply and approve as myself in one step (Web App session only; never for critical plans or plans needing more than one approval).",
+                    "properties": {
+                      "acknowledgeSelfApproval": {
+                        "const": true,
+                        "description": "The person acknowledges approving their own plan (OD-9).",
+                        "type": "boolean"
+                      },
+                      "planHash": {
+                        "description": "The plan hash the person reviewed; a different current hash refuses.",
+                        "pattern": "^sha256:[0-9a-f]{64}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "planHash",
+                      "acknowledgeSelfApproval"
+                    ],
+                    "type": "object"
+                  }
+                },
                 "type": "object"
               }
             }
@@ -34396,7 +34419,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: CSRF_FAILED, HUMAN_APPLY_REQUIRED, INSUFFICIENT_SCOPE, PERMISSION_DENIED, PLAN_BINDING_ACTOR, PLAN_DENIED."
+            "description": "Error codes: CSRF_FAILED, HUMAN_APPLY_REQUIRED, INSUFFICIENT_SCOPE, PERMISSION_DENIED, PLAN_BINDING_ACTOR, PLAN_DENIED, POLICY_DENIED."
           },
           "404": {
             "$ref": "#/components/responses/Problem",
@@ -34404,11 +34427,11 @@
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: APPROVALS_PENDING_LIMIT, APPROVAL_COOLING_PERIOD, OWNER_INVARIANT, PLAN_ALREADY_USED, PLAN_EXPIRED, PLAN_STALE."
+            "description": "Error codes: APPROVALS_PENDING_LIMIT, APPROVAL_COOLING_PERIOD, OWNER_INVARIANT, PLAN_ALREADY_USED, PLAN_EXPIRED, PLAN_STALE, SELF_APPROVAL_TWO_STEP."
           },
           "422": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: VALIDATION_FAILED."
+            "description": "Error codes: SELF_APPROVAL_UNACKNOWLEDGED, VALIDATION_FAILED."
           },
           "429": {
             "$ref": "#/components/responses/Problem",
@@ -34457,8 +34480,11 @@
           "PLAN_EXPIRED",
           "PLAN_NOT_FOUND",
           "PLAN_STALE",
+          "POLICY_DENIED",
           "RATE_LIMITED",
           "REAUTH_REQUIRED",
+          "SELF_APPROVAL_TWO_STEP",
+          "SELF_APPROVAL_UNACKNOWLEDGED",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"
