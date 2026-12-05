@@ -1,6 +1,6 @@
 import { CircleAlert, CircleCheck, Lock, Trash2 } from '@exponetdb/icons'
 import type { RetirementGroup, RetirementPreflight } from '@exponetdb/sdk/operations'
-import { Badge, Button, Card, cn } from '@exponetdb/ui'
+import { Badge, Button, cn } from '@exponetdb/ui'
 import {
   formatCount,
   ObservedTime,
@@ -117,7 +117,8 @@ export function RetirementSection({ subject }: { readonly subject: RetirementSub
 
 function Effects({ kind }: { readonly kind: 'server' | 'cluster' }): ReactNode {
   return (
-    <Card className="grid gap-3 p-4 sm:grid-cols-2">
+    // Two statements side by side: plain text on the page's surface, no frame around them.
+    <div className="grid gap-3 sm:grid-cols-2" data-slot="retire-effects">
       <div className="flex gap-2">
         <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-foreground-light" />
         <p className="m-0 text-sm">{t(`infra.retire.does.${kind}`)}</p>
@@ -126,13 +127,13 @@ function Effects({ kind }: { readonly kind: 'server' | 'cluster' }): ReactNode {
         <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
         <p className="m-0 text-sm">{t(`infra.retire.doesNot.${kind}`)}</p>
       </div>
-    </Card>
+    </div>
   )
 }
 
 function Retired({ subject }: { readonly subject: RetirementSubject }): ReactNode {
   return (
-    <p className="m-0 rounded-md border border-strong px-3 py-2 text-sm" data-state="retired">
+    <p className="m-0 text-sm text-foreground-light" data-state="retired">
       {t(`infra.retire.retired.${subject.kind}`)}{' '}
       {subject.retiredAt === null ? null : <ObservedTime observedAt={subject.retiredAt} withDate />}
     </p>

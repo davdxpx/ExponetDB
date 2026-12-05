@@ -21,7 +21,7 @@ import { ErasureImpact } from './erasure-impact.tsx'
 import { type RevealedInvitation, revealedOf } from './invitation-link.tsx'
 import { peopleKeys } from './people-keys.ts'
 import {
-  factorLine,
+  factorParts,
   type Identity,
   type RoleBinding,
   reasonBody,
@@ -77,7 +77,17 @@ export function PersonDetail({
       value: <code className="font-mono text-xs">{identity.id}</code>,
       copyText: identity.id,
     },
-    { id: 'factors', label: t('people.factors'), value: factorLine(identity.factors) },
+    {
+      id: 'factors',
+      label: t('people.factors'),
+      value: (
+        <ul className="m-0 flex list-none flex-col gap-0.5 p-0" data-factors>
+          {factorParts(identity.factors).map((part) => (
+            <li key={part}>{part}</li>
+          ))}
+        </ul>
+      ),
+    },
     {
       id: 'created',
       label: t('people.created'),
