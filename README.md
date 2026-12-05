@@ -158,7 +158,7 @@ reading path for "I want to build X, what do I read first?".
 
 ## Development
 
-Requires Bun 1.4.4, Node.js 24.22.1, Go 1.26.10 (the `go` line of
+Requires Bun 1.4.4, Node.js 24.22.1, Go 1.26.11 (the `go` line of
 `agent/node/go.mod`) and Docker. The integration suites run against a
 PostgreSQL 17 Control Store, an S3-compatible test server and PostgreSQL 16, 17
 and 18 as managed targets, all in containers.
