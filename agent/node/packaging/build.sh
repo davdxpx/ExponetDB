@@ -10,11 +10,13 @@
 # binaries carry no key, certificate or installation identity; a node gets
 # those only at enrollment.
 #
-# Usage: agent/node/packaging/build.sh <version> [output directory]
-#        (version: semantic version without build metadata, e.g. 1.0.0)
+# Usage: agent/node/packaging/build.sh [<version> [output directory]]
+#        (version: semantic version without build metadata, e.g. 1.0.0;
+#        default: agent/node/VERSION, the version the release train wrote,
+#        exponetdb-docs/12-operations/versioning.md)
 set -euo pipefail
-version="${1:?usage: build.sh <version> [output directory]}"
 here="$(cd "$(dirname "$0")/.." && pwd)"
+version="${1:-$(tr -d '[:space:]' < "$here/VERSION")}"
 runbook="$here/../../exponetdb-docs/12-operations/node-runbook.md"
 out="${2:-$here/dist}"
 if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then

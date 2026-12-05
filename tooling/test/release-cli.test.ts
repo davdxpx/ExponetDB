@@ -1,0 +1,364 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { main } from '../release/main.ts'
+
+/**
+ * The release train end to end against a throwaway git repository (a bare
+ * `origin` and a clone) and an in-memory GitHub: bootstrap, a bundled cut with
+ * a retry after main moved, the CI gate, the hold, the fallback identity, an
+ * interrupted cut, and the red run of a missing base tag.
+ */
+
+let dir: string
+let origin: string
+let work: string
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 't',
+      GIT_AUTHOR_EMAIL: 't@example.invalid',
+      GIT_COMMITTER_NAME: 't',
+      GIT_COMMITTER_EMAIL: 't@example.invalid',
+    },
+  }).trim()
+}
+
+function write(path: string, text: string): void {
+  mkdirSync(dirname(join(work, path)), { recursive: true })
+  writeFileSync(join(work, path), text)
+}
+
+function commit(subject: string, files: Record<string, string>): string {
+  for (const [p, t] of Object.entries(files)) write(p, t)
+  git(work, 'add', '-A')
+  git(work, 'commit', '-q', '-m', subject)
+  git(work, 'push', '-q', 'origin', 'HEAD:main')
+  return git(work, 'rev-parse', 'HEAD')
+}
+
+const pkg = (name: string, version: string, deps: Record<string, string> = {}) =>
+  `${JSON.stringify({ name, version, dependencies: deps }, null, 2)}\n`
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'exdb-release-'))
+  origin = join(dir, 'origin.git')
+  work = join(dir, 'work')
+  git(dir, 'init', '-q', '--bare', '-b', 'main', origin)
+  git(dir, 'clone', '-q', origin, work)
+  git(work, 'checkout', '-q', '-b', 'main')
+  commit('chore: initial layout', {
+    'package.json': '{ "name": "root", "private": true }\n',
+    'apps/server/package.json': pkg('@x/server', '0.2.0'),
+    'apps/web/package.json': pkg('@x/web', '0.0.0', { '@x/sdk': 'workspace:*' }),
+    'apps/cli/package.json': pkg('@x/cli', '0.6.0', { '@x/sdk': 'workspace:*' }),
+    'apps/cli/src/version.ts': "export const CLI_VERSION = '0.6.0'\n",
+    'packages/sdk/package.json': pkg('@x/sdk', '1.0.0-alpha.1'),
+    'agent/node/VERSION': '0.7.1\n',
+    Dockerfile: 'FROM a\nARG EXPONETDB_VERSION=0.2.0\n',
+  })
+})
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true })
+})
+
+interface Call {
+  method: string
+  path: string
+  body: unknown
+}
+
+/** An in-memory GitHub with just the endpoints of the train. */
+function fakeGitHub(options: {
+  ci?: { status: string; conclusion: string | null }
+  holdIssues?: { number: number; title: string }[]
+  labels?: Record<number, string[]>
+  rejectRefUpdates?: number
+}) {
+  const calls: Call[] = []
+  const releases: Record<string, unknown>[] = []
+  let rejections = options.rejectRefUpdates ?? 0
+  let nextId = 1
+  const json = (status: number, body: unknown) =>
+    new Response(body === undefined ? '' : JSON.stringify(body), { status })
+  const fetchFn = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input))
+    const method = init?.method ?? 'GET'
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+    const path = url.pathname.replace('/repos/o/r', '')
+    calls.push({ method, path: `${path}${url.search}`, body })
+    if (method === 'GET' && path.startsWith('/issues/') && path.endsWith('/labels')) {
+      const n = Number(path.split('/')[2])
+      return json(
+        200,
+        (options.labels?.[n] ?? []).map((name) => ({ name, color: '000000', description: null })),
+      )
+    }
+    if (method === 'GET' && path === '/issues') return json(200, options.holdIssues ?? [])
+    if (method === 'GET' && path.startsWith('/actions/workflows/ci.yml/runs')) {
+      const ci = options.ci ?? { status: 'completed', conclusion: 'success' }
+      return json(200, { workflow_runs: [{ ...ci, html_url: 'https://ci.example.invalid/run' }] })
+    }
+    if (method === 'GET' && path.startsWith('/git/commits/'))
+      return json(200, { tree: { sha: 'basetree' } })
+    if (method === 'POST' && path === '/git/trees') return json(201, { sha: 'newtree' })
+    if (method === 'POST' && path === '/git/commits') {
+      return json(201, { sha: 'c'.repeat(40), verification: { verified: true } })
+    }
+    if (method === 'PATCH' && path === '/git/refs/heads/main') {
+      if (rejections > 0) {
+        rejections -= 1
+        return json(422, { message: 'Update is not a fast forward' })
+      }
+      return json(200, {})
+    }
+    if (method === 'GET' && path.startsWith('/git/ref/tags/'))
+      return json(404, { message: 'Not Found' })
+    if (method === 'POST' && path === '/git/refs') return json(201, {})
+    if (method === 'GET' && path === '/releases') return json(200, releases)
+    if (method === 'POST' && path === '/releases') {
+      const r = { ...(body as object), id: nextId++, html_url: 'x' }
+      releases.push(r)
+      return json(201, r)
+    }
+    if (method === 'PATCH' && path.startsWith('/releases/')) {
+      const r = releases.find((x) => x['id'] === Number(path.split('/')[2]))
+      Object.assign(r ?? {}, body)
+      return json(200, r)
+    }
+    if (method === 'DELETE' && path.startsWith('/releases/')) {
+      const i = releases.findIndex((x) => x['id'] === Number(path.split('/')[2]))
+      releases.splice(i, 1)
+      return json(204, undefined)
+    }
+    return json(500, { message: `unexpected ${method} ${path}` })
+  })
+  return { calls, releases, fetch: fetchFn as unknown as typeof fetch }
+}
+
+const env = (extra: Record<string, string> = {}) => ({
+  GITHUB_TOKEN: 'test-token',
+  GITHUB_REPOSITORY: 'o/r',
+  RELEASE_IDENTITY: 'app',
+  ...extra,
+})
+
+function tagBase(): void {
+  for (const t of ['exponetdb@0.2.0', 'cli@0.6.0', 'node-agent@0.7.1', 'sdk@1.0.0-alpha.1']) {
+    git(work, 'tag', t, 'HEAD')
+  }
+  git(work, 'push', '-q', 'origin', '--tags')
+}
+
+describe('the release train', () => {
+  it('fails red with an explanation when a base tag is missing, never a silent no-op', async () => {
+    const gh = fakeGitHub({})
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const code = await main(['cut', '--trigger', 'schedule'], env(), {
+      root: work,
+      fetch: gh.fetch,
+    })
+    const out = log.mock.calls.flat().join('\n')
+    log.mockRestore()
+    expect(code).toBe(1)
+    expect(out).toContain('exponetdb has no base tag on main')
+    expect(out).toContain('release bootstrap')
+    expect(gh.calls.filter((c) => c.method !== 'GET')).toEqual([])
+  })
+
+  it('bootstraps the base tags from the version files of a commit', async () => {
+    const gh = fakeGitHub({})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const head = git(work, 'rev-parse', 'HEAD')
+    expect(await main(['bootstrap', 'HEAD'], env(), { root: work, fetch: gh.fetch })).toBe(0)
+    vi.restoreAllMocks()
+    const created = gh.calls
+      .filter((c) => c.method === 'POST' && c.path === '/git/refs')
+      .map((c) => c.body)
+    expect(created).toEqual([
+      { ref: 'refs/tags/exponetdb@0.2.0', sha: head },
+      { ref: 'refs/tags/cli@0.6.0', sha: head },
+      { ref: 'refs/tags/node-agent@0.7.1', sha: head },
+      { ref: 'refs/tags/sdk@1.0.0-alpha.1', sha: head },
+    ])
+  })
+
+  it('bundles the merges into one verified release commit, tags and releases, retrying when main moved', async () => {
+    tagBase()
+    commit('feat(cli): a new flag (#2)', { 'apps/cli/src/flag.ts': 'export {}\n' })
+    commit('fix(server): a fix (#3)', { 'apps/server/src/a.ts': 'export {}\n' })
+    commit('docs: a note (#4)', { 'docs/a.md': 'x\n' })
+    commit('fix(sdk): an sdk fix (#5)', { 'packages/sdk/src/a.ts': 'export {}\n' })
+    const head = git(work, 'rev-parse', 'HEAD')
+    const gh = fakeGitHub({ rejectRefUpdates: 1, labels: { 3: ['security'] } })
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const code = await main(['cut', '--trigger', 'schedule', '--fetch'], env(), {
+      root: work,
+      fetch: gh.fetch,
+    })
+    vi.restoreAllMocks()
+    expect(code).toBe(0)
+
+    const commits = gh.calls.filter((c) => c.path === '/git/commits' && c.method === 'POST')
+    expect(commits).toHaveLength(2)
+    const body = commits[1]?.body as { message: string; parents: string[]; author?: unknown }
+    // The SDK fix also ships in the server (web) and the CLI; the SDK itself is cut by hand.
+    expect(body.message.split('\n')[0]).toBe('chore(release): exponetdb@0.2.1, cli@0.7.0 [skip ci]')
+    expect(body.parents).toEqual([head])
+    expect(body.author).toBeUndefined()
+
+    const tree = gh.calls.find((c) => c.path === '/git/trees')?.body as {
+      base_tree: string
+      tree: { path: string; content: string }[]
+    }
+    const files = Object.fromEntries(tree.tree.map((t) => [t.path, t.content]))
+    expect(Object.keys(files).sort()).toEqual([
+      'Dockerfile',
+      'apps/cli/CHANGELOG.md',
+      'apps/cli/package.json',
+      'apps/cli/src/version.ts',
+      'apps/server/CHANGELOG.md',
+      'apps/server/package.json',
+    ])
+    expect(files['apps/cli/src/version.ts']).toBe("export const CLI_VERSION = '0.7.0'\n")
+    expect(files['Dockerfile']).toContain('ARG EXPONETDB_VERSION=0.2.1')
+    expect(files['apps/server/CHANGELOG.md']).toContain('### Security\n\n- **server:** a fix ([#3]')
+    expect(files['apps/cli/CHANGELOG.md']).toContain('### Features\n\n- **cli:** a new flag ([#2]')
+    expect(files['apps/cli/CHANGELOG.md']).not.toContain('a note')
+
+    const tags = gh.calls
+      .filter((c) => c.path === '/git/refs' && c.method === 'POST')
+      .map((c) => c.body)
+    expect(tags).toEqual([
+      { ref: 'refs/tags/exponetdb@0.2.1', sha: 'c'.repeat(40) },
+      { ref: 'refs/tags/cli@0.7.0', sha: 'c'.repeat(40) },
+    ])
+    const published = gh.releases.filter((r) => r['draft'] === false)
+    expect(published.map((r) => [r['tag_name'], r['make_latest']])).toEqual([
+      ['exponetdb@0.2.1', 'true'],
+      ['cli@0.7.0', 'false'],
+    ])
+    // The SDK stays visible as a draft with its predicted version.
+    const drafts = gh.releases.filter((r) => r['draft'] === true)
+    expect(drafts.map((r) => r['tag_name'])).toEqual(['sdk@1.0.0-alpha.2'])
+  })
+
+  it('does not release while CI of main is not green', async () => {
+    tagBase()
+    commit('fix(cli): a fix (#2)', { 'apps/cli/src/a.ts': 'export {}\n' })
+    const gh = fakeGitHub({ ci: { status: 'in_progress', conclusion: null } })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const code = await main(['cut', '--trigger', 'schedule'], env(), {
+      root: work,
+      fetch: gh.fetch,
+    })
+    const out = log.mock.calls.flat().join('\n')
+    vi.restoreAllMocks()
+    expect(code).toBe(1)
+    expect(out).toContain('is in_progress')
+    expect(gh.calls.some((c) => c.path === '/git/commits' && c.method === 'POST')).toBe(false)
+  })
+
+  it('defers the daily cut while an issue labeled "release: hold" is open, with a stated reason', async () => {
+    tagBase()
+    commit('fix(cli): a fix (#2)', { 'apps/cli/src/a.ts': 'export {}\n' })
+    const gh = fakeGitHub({ holdIssues: [{ number: 40, title: 'freeze for the audit' }] })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const code = await main(['cut', '--trigger', 'schedule'], env(), {
+      root: work,
+      fetch: gh.fetch,
+    })
+    const out = log.mock.calls.flat().join('\n')
+    vi.restoreAllMocks()
+    expect(code).toBe(0)
+    expect(out).toContain('automatic cuts are held: open issue #40')
+    expect(gh.calls.some((c) => c.path === '/git/commits' && c.method === 'POST')).toBe(false)
+    // The pending release is still visible, marked as held.
+    expect(gh.releases.map((r) => [r['tag_name'], r['draft']])).toEqual([['cli@0.6.1', true]])
+    expect(String(gh.releases[0]?.['body'])).toContain('**held**')
+  })
+
+  it('cuts at once for a merge labeled "release: now", only the components it touches', async () => {
+    tagBase()
+    commit('fix(server): later (#2)', { 'apps/server/src/a.ts': 'export {}\n' })
+    const urgent = commit('fix(cli): urgent (#3)', { 'apps/cli/src/a.ts': 'export {}\n' })
+    const gh = fakeGitHub({ labels: { 3: ['release: now'] } })
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const code = await main(['cut', '--trigger', 'immediate', '--sha', urgent], env(), {
+      root: work,
+      fetch: gh.fetch,
+    })
+    vi.restoreAllMocks()
+    expect(code).toBe(0)
+    const c = gh.calls.find((x) => x.path === '/git/commits' && x.method === 'POST')?.body as {
+      message: string
+    }
+    expect(c.message.split('\n')[0]).toBe('chore(release): cli@0.6.1 [skip ci]')
+  })
+
+  it('authors the release commit as the owner when the app credentials are missing', async () => {
+    tagBase()
+    commit('fix(cli): a fix (#2)', { 'apps/cli/src/a.ts': 'export {}\n' })
+    const gh = fakeGitHub({})
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const code = await main(
+      ['cut', '--trigger', 'manual', '--components', 'cli'],
+      env({ RELEASE_IDENTITY: 'fallback' }),
+      { root: work, fetch: gh.fetch },
+    )
+    const out = log.mock.calls.flat().join('\n')
+    vi.restoreAllMocks()
+    expect(code).toBe(0)
+    expect(out).toContain('exponet-bot credentials are missing')
+    const c = gh.calls.find((x) => x.path === '/git/commits' && x.method === 'POST')?.body as {
+      author: unknown
+    }
+    expect(c.author).toEqual({ name: '𝕏0L0™', email: 'davdxpx@gmail.com' })
+  })
+
+  it('finishes an interrupted cut whose release commit landed without its tag', async () => {
+    tagBase()
+    commit('fix(cli): a fix (#2)', { 'apps/cli/src/a.ts': 'export {}\n' })
+    const release = commit('chore(release): cli@0.6.1 [skip ci]', {
+      'apps/cli/package.json': pkg('@x/cli', '0.6.1', { '@x/sdk': 'workspace:*' }),
+      'apps/cli/src/version.ts': "export const CLI_VERSION = '0.6.1'\n",
+      'apps/cli/CHANGELOG.md':
+        '# Changelog: CLI\n\n## 0.6.1 (2026-12-06)\n\n### Fixes\n\n- a fix\n',
+    })
+    const gh = fakeGitHub({})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const code = await main(['cut', '--trigger', 'schedule'], env(), {
+      root: work,
+      fetch: gh.fetch,
+    })
+    vi.restoreAllMocks()
+    expect(code).toBe(0)
+    expect(gh.calls.filter((c) => c.path === '/git/refs').map((c) => c.body)).toEqual([
+      { ref: 'refs/tags/cli@0.6.1', sha: release },
+    ])
+    expect(gh.releases.map((r) => [r['tag_name'], r['draft']])).toEqual([['cli@0.6.1', false]])
+    expect(String(gh.releases[0]?.['body'])).toContain('- a fix')
+  })
+
+  it('refuses a version file edited outside the train', async () => {
+    tagBase()
+    commit('fix(cli): bump by hand (#2)', {
+      'apps/cli/package.json': pkg('@x/cli', '0.9.0', { '@x/sdk': 'workspace:*' }),
+      'apps/cli/src/version.ts': "export const CLI_VERSION = '0.9.0'\n",
+    })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const code = await main(['plan'], {}, { root: work })
+    const out = log.mock.calls.flat().join('\n')
+    vi.restoreAllMocks()
+    expect(code).toBe(1)
+    expect(out).toContain('apps/cli/package.json says 0.9.0 but the base tag is cli@0.6.0')
+  })
+})
