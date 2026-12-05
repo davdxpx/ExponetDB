@@ -384,6 +384,12 @@ else on this page still holds.
   legacy `.sql` files read in the browser and sent in name order, the legacy
   ledgers to read). The timeline view ends with "Purge unused revisions"
   (`planRevisionPurge`, OD-70, `operations.recover`, a reason).
+  **[DECIDED, UXT-1 F-10, F-13]** Each pending bundle has "Revise" beside
+  "View SQL": a sheet that loads the newest stored revision, lets the person
+  edit `up.sql` and `verify.sql` (manifest, id and name stay) and plans the
+  bundle again on this target with the execution role and search path, so the
+  server stores the next revision; the pending view says that a failed or
+  refused bundle is fixed this way, not with a new migration.
 - **Servers and clusters** end with "Remove from ExponetDB"
   ([`registry.md` §4.4](../02-control-plane/registry.md#44-retiring-a-server-or-a-cluster)):
   what removal does and never does, what blocks it now bottom-up with links,

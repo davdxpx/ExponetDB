@@ -249,3 +249,121 @@ describe('purging bundle revisions', () => {
     })
   })
 })
+
+describe('revising a pending migration (UXT-1 F-10, F-13)', () => {
+  const PROJECT = 'prj_00000000000000000000000001'
+  const PENDING = ulid(9)
+  const digest = `sha256:${'b'.repeat(64)}`
+  const MANIFEST = `schema: exponetdb.migration/v1\nid: ${PENDING}\nname: add_invoices\n`
+  function stored(name: string, text: string) {
+    return { migrationId: PENDING, revision: 1, file: name, text, bytes: text.length, digest }
+  }
+  function reviseWorld(): OpsWorld {
+    const w = world()
+    w.on('GET', new RegExp(`/api/v1/projects/${PROJECT}/bundles/${PENDING}$`), {
+      projectId: PROJECT,
+      migrationId: PENDING,
+      name: 'add_invoices',
+      checksum: `sha256:c1:${'c'.repeat(64)}`,
+      transactional: true,
+      dependsOn: [],
+      superseded: [],
+      revisions: [
+        {
+          revision: 1,
+          bundleDigest: `sha256:c1:${'1'.repeat(64)}`,
+          verifyDigest: null,
+          rollbackDigest: null,
+          sourceDigest: digest,
+          files: {
+            'migration.yaml': { bytes: 1, digest },
+            'up.sql': { bytes: 1, digest },
+            'verify.sql': { bytes: 1, digest },
+          },
+          source: null,
+          ingestedAt: new Date().toISOString(),
+        },
+      ],
+    })
+    const file = (name: string) =>
+      new RegExp(`/api/v1/projects/${PROJECT}/bundles/${PENDING}/revisions/1/files/${name}$`)
+    w.on('GET', file('migration.yaml'), stored('migration.yaml', MANIFEST))
+    w.on('GET', file('up.sql'), stored('up.sql', 'CREATE TABLE refunds_x (id int);'))
+    w.on('GET', file('verify.sql'), stored('verify.sql', 'SELECT false AS ok;'))
+    w.on('GET', /\/api\/v1\/projects\/[^/]+\/execution-roles$/, {
+      projectId: PROJECT,
+      defaults: { migrator: 'app_migrator' },
+      environments: [],
+      exceptions: [],
+    })
+    w.on('POST', /\/migrations\/plans$/, { id: PLANNED, kind: 'migration.apply' }, 201)
+    return w
+  }
+
+  it('plans a new revision of the same migration with the edited SQL and opens the plan', async () => {
+    const user = userEvent.setup()
+    const w = reviseWorld()
+    const { router } = mountOps(page('pending'), w)
+    await user.click(await screen.findByRole('button', { name: `Revise migration ${PENDING}` }))
+    const sheet = await screen.findByRole('dialog', { name: 'Revise this migration' })
+    const up = await within(sheet).findByLabelText('up.sql')
+    expect(up).toHaveValue('CREATE TABLE refunds_x (id int);')
+    expect(
+      within(sheet).getByText('Revision 1 is stored. The plan stores revision 2.'),
+    ).toBeVisible()
+    const plan = within(sheet).getByRole('button', { name: 'Plan revision on staging' })
+    // Nothing changed yet: no revision to make.
+    expect(plan).toBeDisabled()
+    await user.clear(up)
+    await user.type(up, 'CREATE TABLE public.refunds (id int);')
+    await waitFor(() => expect(plan).toBeEnabled())
+    expect(await axeViolations()).toEqual([])
+    await user.click(plan)
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLANNED}`))
+    expect(w.callsTo('POST', /\/migrations\/plans$/)[0]?.body).toEqual({
+      bundles: [
+        {
+          directory: `${PENDING}_add_invoices`,
+          files: {
+            'migration.yaml': MANIFEST,
+            'up.sql': 'CREATE TABLE public.refunds (id int);',
+            'verify.sql': 'SELECT false AS ok;',
+          },
+        },
+      ],
+      defaults: { role: 'migrator', searchPath: ['public'] },
+    })
+  })
+
+  it('says when the bundle store holds no revision (none) instead of an empty form', async () => {
+    const user = userEvent.setup()
+    const w = reviseWorld()
+    w.on('GET', new RegExp(`/api/v1/projects/${PROJECT}/bundles/${PENDING}$`), {
+      projectId: PROJECT,
+      migrationId: PENDING,
+      name: 'add_invoices',
+      checksum: `sha256:c1:${'c'.repeat(64)}`,
+      transactional: true,
+      dependsOn: [],
+      superseded: [],
+      revisions: [],
+    })
+    mountOps(page('pending'), w)
+    await user.click(await screen.findByRole('button', { name: `Revise migration ${PENDING}` }))
+    const sheet = await screen.findByRole('dialog', { name: 'Revise this migration' })
+    expect(
+      await within(sheet).findByText('The bundle store holds no revision of this migration.'),
+    ).toBeVisible()
+  })
+
+  it('says why a file read failed instead of offering an empty form', async () => {
+    const user = userEvent.setup()
+    const w = reviseWorld()
+    w.fail('GET', /revisions\/1\/files\/up\.sql$/, 500, 'INTERNAL')
+    mountOps(page('pending'), w)
+    await user.click(await screen.findByRole('button', { name: `Revise migration ${PENDING}` }))
+    const sheet = await screen.findByRole('dialog', { name: 'Revise this migration' })
+    expect((await within(sheet).findAllByText(/INTERNAL/)).length).toBeGreaterThan(0)
+    expect(within(sheet).queryByLabelText('up.sql')).toBeNull()
+  })
+})

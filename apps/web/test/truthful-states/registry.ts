@@ -154,6 +154,13 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/fleet/findings-triage.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
   'src/features/fleet/fleet-page.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
   'src/features/fleet/work-queue.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
+  'src/features/migrations/revise.tsx': {
+    tests: ['target-pages/migration-recovery.test.tsx'],
+    exempt: {
+      stale:
+        'The sheet reads the bundle when it opens to copy the newest revision into a form; stored revisions never change, so there is no older read to show as stale.',
+    },
+  },
   'src/features/projects/execution-roles-page.tsx': {
     tests: ['projects/execution-roles.test.tsx'],
   },
