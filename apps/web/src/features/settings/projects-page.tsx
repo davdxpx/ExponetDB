@@ -10,18 +10,32 @@ import {
   TableRow,
   Textarea,
 } from '@exponetdb/ui'
-import { ReadableView, UntrustedName, useLinkComponent } from '@exponetdb/ui-patterns'
-import { useQuery } from '@tanstack/react-query'
-import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
+import {
+  ReadableView,
+  ResourceSheet,
+  ResourceSheetAlert,
+  UntrustedName,
+  useLinkComponent,
+} from '@exponetdb/ui-patterns'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { type ReactNode, useId, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { CreateButton } from '../../lib/ui/create-button.tsx'
 import { Field, holds, NativeSelect } from '../access/fields.tsx'
 import { ListView } from '../access/list-view.tsx'
+import { loadedPages } from '../access/paged-list.ts'
+import { LoadMore } from '../target-ops/paged.tsx'
 import { useGuardedPlan } from '../targets/plan-request.ts'
-import { type Project, productsQuery, projectsQuery, SETTINGS_PAGE_LIMIT } from './keys.ts'
-import { DISPLAY_NAME, SLUG } from './products-page.tsx'
+import {
+  type Project,
+  productsQuery,
+  projectPagesQuery,
+  projectQuery,
+  SETTINGS_PAGE_LIMIT,
+} from './keys.ts'
 import {
   type DiffRow,
   draftOf,
@@ -32,59 +46,98 @@ import {
   schemasProblem,
   skippedEvidence,
 } from './project-model.ts'
+import type { ProjectsSearch } from './projects-search.ts'
+import { DISPLAY_NAME, SLUG } from './registry-names.ts'
 import { SettingsFrame } from './settings-frame.tsx'
 
 /**
  * `/settings/projects`: the projects of the registry (the second segment of
  * every target path) with the schemas their fingerprints and drift checks
- * cover. A new project, and every change of one, is a plan
- * (`registry.manage`): the review page opens and nothing changes until the
- * plan is applied. An edit shows, before the plan exists, what it would
- * change against what the registry holds now. Names are untrusted text.
+ * cover, page by page ("Load more"). "New project" in the header (and in the
+ * empty list) and a row's "Edit project" open the resource sheet; the edit
+ * sheet has its own URL (`?edit=<projectId>`, read with `GET /projects/{id}`,
+ * so a link from elsewhere opens it even for a project past the first page).
+ * A new project, and every change of one, is a plan (`registry.manage`): the
+ * review page opens and nothing changes until the plan is applied. An edit
+ * shows, before the plan exists, what it would change against what the
+ * registry holds now. Names are untrusted text.
  */
-export function ProjectsPage(): ReactNode {
+export function ProjectsPage({
+  search = {},
+  onSearch = () => undefined,
+}: {
+  readonly search?: ProjectsSearch
+  readonly onSearch?: (next: ProjectsSearch) => void
+}): ReactNode {
   const { client } = useApi()
   const me = useMe()
   const canManage = holds(me, 'registry.manage')
-  const projects = useQuery(projectsQuery(client))
-  const readable = toReadable(projects, {
+  const [creating, setCreating] = useState(false)
+  const projects = useInfiniteQuery(projectPagesQuery(client))
+  const loaded = loadedPages(projects)
+  const readable = toReadable(loaded, {
     missing: (page) =>
       page.nextCursor === null
         ? undefined
-        : [t('settings.projects.more', { count: SETTINGS_PAGE_LIMIT })],
+        : [t('settings.projects.more', { count: page.items.length || SETTINGS_PAGE_LIMIT })],
   })
+  const create = canManage ? (
+    <CreateButton onClick={() => setCreating(true)}>{t('settings.projects.new')}</CreateButton>
+  ) : undefined
+  const editing = canManage ? search.edit : undefined
   return (
     <SettingsFrame
       title={t('settings.projects.title')}
       description={t('settings.projects.description')}
+      actions={create}
     >
-      <section aria-label={t('settings.projects.list')}>
+      {canManage ? null : (
+        <p className="text-sm text-foreground-light">{t('settings.registry.missing')}</p>
+      )}
+      <section aria-label={t('settings.projects.list')} className="flex flex-col gap-4">
         <ListView
           readable={readable}
           error={projects.error}
           what={t('settings.projects.what')}
           permission="targets.read"
-          isEmpty={(page) => page.items.length === 0}
+          isEmpty={(page) => page.items.length === 0 && page.nextCursor === null}
           emptyTitle={t('settings.projects.empty.title')}
           emptyDescription={t('settings.projects.empty.body')}
+          emptyAction={create}
           onRetry={() => void projects.refetch()}
-          busy={projects.isFetching}
+          busy={projects.isFetching && !projects.isFetchingNextPage}
         >
           {(page) =>
             page.items.length === 0 ? null : (
-              <ul className="project-list m-0 flex list-none flex-col gap-2 p-0">
-                {page.items.map((project) => (
-                  <ProjectRow key={project.id} project={project} canManage={canManage} />
-                ))}
-              </ul>
+              <>
+                <ul className="project-list m-0 flex list-none flex-col divide-y divide-border p-0">
+                  {page.items.map((project) => (
+                    <ProjectRow
+                      key={project.id}
+                      project={project}
+                      onEdit={canManage ? () => onSearch({ edit: project.id }) : undefined}
+                    />
+                  ))}
+                </ul>
+                <LoadMore
+                  more={page.nextCursor !== null}
+                  loading={projects.isFetchingNextPage}
+                  onLoad={() => void projects.fetchNextPage()}
+                  label={t('settings.projects.loadMore')}
+                />
+              </>
             )
           }
         </ListView>
       </section>
-      {canManage ? (
-        <ProjectCreateForm />
-      ) : (
-        <p className="text-sm text-foreground-light">{t('settings.registry.missing')}</p>
+      {creating ? <ProjectCreateSheet onClose={() => setCreating(false)} /> : null}
+      {editing === undefined ? null : (
+        <ProjectEditSheet
+          key={editing}
+          projectId={editing}
+          listed={loaded.data?.items.find((item) => item.id === editing)}
+          onClose={() => onSearch({})}
+        />
       )}
     </SettingsFrame>
   )
@@ -126,19 +179,15 @@ function ScopeSummary({ project }: { readonly project: Project }): ReactNode {
 
 function ProjectRow({
   project,
-  canManage,
+  onEdit,
 }: {
   readonly project: Project
-  readonly canManage: boolean
+  /** Opens the edit sheet; absent without `registry.manage`. */
+  readonly onEdit: (() => void) | undefined
 }): ReactNode {
-  const [editing, setEditing] = useState(false)
-  const formId = useId()
   const skipped = skippedEvidence(project)
   return (
-    <li
-      className="flex flex-col gap-2 rounded-md border border-default p-3"
-      data-project={project.id}
-    >
+    <li className="flex flex-col gap-1.5 py-3" data-project={project.id}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
         <span className="font-medium text-foreground">
           <UntrustedName name={project.displayName} label={t('settings.displayName')} />
@@ -147,18 +196,18 @@ function ProjectRow({
         <span className="text-foreground-lighter">
           {t('settings.projects.revision', { revision: project.revision })}
         </span>
-        {canManage ? (
+        {onEdit === undefined ? null : (
           <Button
             type="button"
-            variant="text"
+            variant="default"
             size="tiny"
-            aria-expanded={editing}
-            aria-controls={formId}
-            onClick={() => setEditing((value) => !value)}
+            className="ml-auto"
+            aria-haspopup="dialog"
+            onClick={onEdit}
           >
-            {editing ? t('settings.projects.edit.hide') : t('settings.projects.edit')}
+            {t('settings.projects.edit')}
           </Button>
-        ) : null}
+        )}
       </div>
       <ScopeSummary project={project} />
       <p className="m-0 text-sm text-foreground-light">
@@ -170,9 +219,6 @@ function ProjectRow({
           </>
         )}
       </p>
-      <div id={formId} hidden={!editing}>
-        {editing ? <ProjectEditForm project={project} /> : null}
-      </div>
     </li>
   )
 }
@@ -246,8 +292,59 @@ function ScopeFields(props: {
   )
 }
 
+/**
+ * The edit sheet of one project: read with `GET /projects/{id}` (the listed row shows at once
+ * while the read runs), then the form with what it would change, then a plan.
+ */
+function ProjectEditSheet({
+  projectId,
+  listed,
+  onClose,
+}: {
+  readonly projectId: string
+  readonly listed: Project | undefined
+  readonly onClose: () => void
+}): ReactNode {
+  const { client } = useApi()
+  const query = useQuery({
+    ...projectQuery(client, projectId),
+    ...(listed === undefined ? {} : { placeholderData: listed }),
+  })
+  if (query.data !== undefined) {
+    return <ProjectEditForm key={query.data.revision} project={query.data} onClose={onClose} />
+  }
+  return (
+    <ResourceSheet
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+      title={t('settings.projects.edit.sheet')}
+      description={t('settings.projects.edit.description')}
+      submitLabel={t('settings.projects.edit.submit')}
+      onSubmit={() => undefined}
+      formId="project-edit"
+    >
+      <ReadableView
+        readable={toReadable(query)}
+        what={t('settings.projects.edit.what')}
+        onRetry={() => void query.refetch()}
+        busy={query.isFetching}
+        headingLevel={3}
+        ready={() => null}
+      />
+    </ResourceSheet>
+  )
+}
+
 /** A change of one project: the form, what it would change, then a plan. */
-function ProjectEditForm({ project }: { readonly project: Project }): ReactNode {
+function ProjectEditForm({
+  project,
+  onClose,
+}: {
+  readonly project: Project
+  readonly onClose: () => void
+}): ReactNode {
   const { client } = useApi()
   const createPlan = useGuardedPlan()
   const id = useId()
@@ -257,8 +354,7 @@ function ProjectEditForm({ project }: { readonly project: Project }): ReactNode 
   const inFlight = useRef(false)
   const change = projectChange(project, draft)
 
-  const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault()
+  const submit = async (): Promise<void> => {
     const next = problemsOf({
       name: DISPLAY_NAME.test(draft.displayName.trim())
         ? undefined
@@ -289,13 +385,22 @@ function ProjectEditForm({ project }: { readonly project: Project }): ReactNode 
   }
 
   return (
-    <form
-      className="project-form flex flex-col gap-3"
-      noValidate
+    <ResourceSheet
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+      title={t('settings.projects.edit.title', { path: project.path })}
+      description={t('settings.projects.edit.description')}
+      formLabel={t('settings.projects.edit.form', { path: project.path })}
+      submitLabel={t('settings.projects.edit.submit')}
       onSubmit={submit}
-      aria-label={t('settings.projects.edit.form', { path: project.path })}
+      pending={busy}
+      dirty={change.rows.length > 0}
+      formId="project-edit"
+      size="wide"
     >
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+      <div className="project-form flex flex-col gap-4">
         <Field id={`${id}-name`} label={t('settings.displayName')} error={errors.name}>
           <Input
             id={`${id}-name`}
@@ -316,17 +421,8 @@ function ProjectEditForm({ project }: { readonly project: Project }): ReactNode 
         />
       </div>
       <Diff project={project} rows={change.rows} />
-      {errors.form === undefined ? null : (
-        <p className="m-0 text-sm text-destructive" role="alert">
-          {errors.form}
-        </p>
-      )}
-      <div>
-        <Button type="submit" variant="default" size="small" loading={busy}>
-          {t('settings.projects.edit.submit')}
-        </Button>
-      </div>
-    </form>
+      <ResourceSheetAlert>{errors.form}</ResourceSheetAlert>
+    </ResourceSheet>
   )
 }
 
@@ -395,8 +491,8 @@ function Diff({
   )
 }
 
-/** A new project of an existing product, as a plan. */
-function ProjectCreateForm(): ReactNode {
+/** "New project": a new project of an existing product, as a plan. */
+function ProjectCreateSheet({ onClose }: { readonly onClose: () => void }): ReactNode {
   const { client } = useApi()
   const createPlan = useGuardedPlan()
   const Link = useLinkComponent()
@@ -411,8 +507,7 @@ function ProjectCreateForm(): ReactNode {
   const [busy, setBusy] = useState(false)
   const inFlight = useRef(false)
 
-  const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault()
+  const submit = async (): Promise<void> => {
     const next = problemsOf({
       product: product === '' ? t('settings.projects.create.product.required') : undefined,
       slug: SLUG.test(slug.trim()) ? undefined : t('settings.slug.invalid'),
@@ -453,105 +548,101 @@ function ProjectCreateForm(): ReactNode {
   }
 
   return (
-    <section aria-labelledby={`${id}-title`} className="flex flex-col gap-3">
-      <h2 id={`${id}-title`} className="text-base font-medium text-foreground">
-        {t('settings.projects.create.title')}
-      </h2>
-      <p className="text-sm text-foreground-light">{t('settings.projects.create.description')}</p>
-      <form id="project-create" className="flex flex-col gap-3" noValidate onSubmit={submit}>
-        <ReadableView
-          readable={toReadable(products, {
-            missing: (page) =>
-              page.nextCursor === null
-                ? undefined
-                : [t('settings.products.more', { count: SETTINGS_PAGE_LIMIT })],
-          })}
-          what={t('settings.products.what')}
-          onRetry={() => void products.refetch()}
-          onRefresh={() => void products.refetch()}
-          busy={products.isFetching}
-          headingLevel={3}
-          empty={{
-            isEmpty: (page) => page.items.length === 0,
-            content: (
-              <p className="m-0 flex flex-wrap items-baseline gap-x-2 text-sm text-foreground-light">
-                <span>{t('settings.projects.create.product.none')}</span>
-                <Link href="/settings/products" className="underline focus-ring">
-                  {t('settings.projects.create.product.link')}
-                </Link>
-              </p>
-            ),
-          }}
-          ready={(page) => (
-            <Field
-              id={`${id}-product`}
-              label={t('settings.projects.create.product')}
-              description={t('settings.projects.create.product.hint')}
-              error={errors.product}
-            >
-              <NativeSelect
-                id={`${id}-product`}
-                value={product}
-                aria-invalid={errors.product !== undefined}
-                aria-describedby={`${id}-product-description`}
-                options={[
-                  { value: '', label: t('settings.projects.create.product.placeholder') },
-                  ...page.items.map((item) => ({ value: item.slug, label: item.slug })),
-                ]}
-                onChange={(event) => setProduct(event.target.value)}
-              />
-            </Field>
-          )}
-        />
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <ResourceSheet
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+      title={t('settings.projects.sheet.title')}
+      description={t('settings.projects.sheet.description')}
+      submitLabel={t('settings.projects.create.submit')}
+      onSubmit={submit}
+      pending={busy}
+      dirty={[product, slug, name, include, exclude].some((value) => value !== '')}
+      formId="project-create"
+    >
+      <ReadableView
+        readable={toReadable(products, {
+          missing: (page) =>
+            page.nextCursor === null
+              ? undefined
+              : [t('settings.products.more', { count: SETTINGS_PAGE_LIMIT })],
+        })}
+        what={t('settings.products.what')}
+        onRetry={() => void products.refetch()}
+        onRefresh={() => void products.refetch()}
+        busy={products.isFetching}
+        headingLevel={3}
+        empty={{
+          isEmpty: (page) => page.items.length === 0,
+          content: (
+            <p className="m-0 flex flex-wrap items-baseline gap-x-2 text-sm text-foreground-light">
+              <span>{t('settings.projects.create.product.none')}</span>
+              <Link href="/settings/products" className="underline focus-ring">
+                {t('settings.projects.create.product.link')}
+              </Link>
+            </p>
+          ),
+        }}
+        ready={(page) => (
           <Field
-            id={`${id}-slug`}
-            label={t('settings.slug')}
-            description={t('settings.slug.hint')}
-            error={errors.slug}
+            id={`${id}-product`}
+            label={t('settings.projects.create.product')}
+            description={t('settings.projects.create.product.hint')}
+            error={errors.product}
           >
-            <Input
-              id={`${id}-slug`}
-              autoComplete="off"
-              spellCheck={false}
-              maxLength={39}
-              className="font-mono"
-              value={slug}
-              aria-invalid={errors.slug !== undefined}
-              aria-describedby={`${id}-slug-description`}
-              onChange={(event) => setSlug(event.target.value)}
+            <NativeSelect
+              id={`${id}-product`}
+              value={product}
+              aria-invalid={errors.product !== undefined}
+              aria-describedby={`${id}-product-description`}
+              options={[
+                { value: '', label: t('settings.projects.create.product.placeholder') },
+                ...page.items.map((item) => ({ value: item.slug, label: item.slug })),
+              ]}
+              onChange={(event) => setProduct(event.target.value)}
             />
           </Field>
-          <Field id={`${id}-name`} label={t('settings.displayName')} error={errors.name}>
-            <Input
-              id={`${id}-name`}
-              autoComplete="off"
-              maxLength={120}
-              value={name}
-              aria-invalid={errors.name !== undefined}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </Field>
-          <ScopeFields
-            id={id}
-            include={include}
-            exclude={exclude}
-            errors={errors}
-            onInclude={setInclude}
-            onExclude={setExclude}
-          />
-        </div>
-        {errors.form === undefined ? null : (
-          <p className="m-0 text-sm text-destructive" role="alert">
-            {errors.form}
-          </p>
         )}
-        <div>
-          <Button type="submit" variant="default" size="small" loading={busy}>
-            {t('settings.projects.create.submit')}
-          </Button>
-        </div>
-      </form>
-    </section>
+      />
+      <Field
+        id={`${id}-slug`}
+        label={t('settings.slug')}
+        description={t('settings.slug.hint')}
+        error={errors.slug}
+      >
+        <Input
+          id={`${id}-slug`}
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={39}
+          className="font-mono"
+          value={slug}
+          aria-invalid={errors.slug !== undefined}
+          aria-describedby={`${id}-slug-description`}
+          onChange={(event) => setSlug(event.target.value)}
+        />
+      </Field>
+      <Field id={`${id}-name`} label={t('settings.displayName')} error={errors.name}>
+        <Input
+          id={`${id}-name`}
+          autoComplete="off"
+          maxLength={120}
+          value={name}
+          aria-invalid={errors.name !== undefined}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </Field>
+      <ScopeFields
+        id={id}
+        include={include}
+        exclude={exclude}
+        errors={errors}
+        onInclude={setInclude}
+        onExclude={setExclude}
+      />
+      <p className="m-0 text-sm text-foreground-light">{t('resource.plan.note')}</p>
+      <ResourceSheetAlert>{errors.form}</ResourceSheetAlert>
+    </ResourceSheet>
   )
 }
