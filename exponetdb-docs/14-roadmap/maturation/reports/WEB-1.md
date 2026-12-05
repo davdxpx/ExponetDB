@@ -118,3 +118,52 @@ dialog was kept for secret material. Inline operations that start work
   section's bordered box (web-ux P2-1, P2-2) were not touched to avoid
   overlapping WEB-2.
 - A browser walkthrough of the new screens with the LAB walkthrough.
+
+## 6. Follow-up: findings of the persona walkthroughs UXT-1 and UXT-3
+
+Ordered by the orchestrating session after the real-browser walkthroughs
+(`feat/maturation-uxt-1`, `feat/maturation-uxt-3`). Every item below is
+**IMPLEMENTED** and **TESTED LOCALLY** (vitest; no browser re-run of the
+walkthrough). The full web suite after these changes: **176 files, 2570
+tests, all pass**; `packages/ui-patterns` shortcuts and states and
+`packages/ui-data` editor tests pass.
+
+| Finding | Commit | What changed |
+|---|---|---|
+| UXT-1 F-01 (P1) no migration could be planned | `d1894c7` | The SQL draft reads the project's execution roles and sends the role alias (select, `migrator` first; typed when the roles cannot be read) and the search path (default `public`) as `defaults`, as the CLI sends the project file's defaults block, to lint and plan. Plan created without a dialog; `details.errors` shown below the button. Test asserts the exact request shape. |
+| UXT-1 F-11 draft form below the fold | `d1894c7` | Focus and scroll on open, required fields marked with a word, a real `verify.sql` example in the skeleton. |
+| UXT-1 F-05, F-06 shortcuts while typing | `8702521` | Root cause: the editor lives in a shadow root, so its keys reach the document with the host as target. The guard treats `[data-exdb-editor]` and the focus inside any open shadow root as text entry; a press on the blank editor area focuses the text. |
+| UXT-1 F-10, F-13 no way to revise | `a710fad`, `d324e23` | "Revise" beside each pending bundle: a sheet with the newest stored revision's `up.sql`/`verify.sql` editable, planned again with the same id (the server stores the next revision). |
+| UXT-1 F-09 failure page | `d410619` | SQLSTATE meaning (condition or PostgreSQL class) and a "What to do next" block (revise for not applied, resume for partially applied) on the operation page. |
+| UXT-1 F-14 overview contradicts Migrations | `6e631a5` | The overview takes ledger facts from the ledger read when the target read has none; a failed read says so. |
+| UXT-1 F-02 lint not shown | `b02a13c` | The plan page lists the lint findings of the plan's analysis, blocking first, with level, rule, place, message and remediation. |
+| UXT-1 F-15 target bar on a phone | `f9785e3` | The environment name keeps six characters; the health chip leaves the bar below md. |
+| UXT-3 F-6 inconsistent refusals | `d5ce554` | One pattern: `toReadable` carries remediation and labeled details into `ReadFailure`; `FailedReadState` shows them ("Next step: …"), so every `ReadableView` refusal names the scope, rule or blocker the server sends. |
+| UXT-3 F-7 production "Page not found" | `d5ce554` | The same hint for every target path the server does not show ("you may not have access to its environment; ask an owner or administrator"); existence is never told apart. |
+
+### 6.1 Left open, with the owner of each
+
+- **Backend (MIG):** the target read's `ledger` summary is always `null`
+  (`packages/registry/src/views.ts:152`); the PostgreSQL message of a failed
+  statement is not in the operation read; lint severity semantics (a `warn`
+  finding that blocks) and lint on staging plans; developer reads of lint,
+  classification and stored plan files (NOT_FOUND / PERMISSION_DENIED for a
+  person who may plan); the lock-risk false alarm and the lineage wording
+  (F-12); discard/supersede of a pending bundle.
+- **Backend (AGT):** remediation for every error code (rendered as soon as
+  it is sent); a permission name or required scope in `PERMISSION_DENIED`
+  details, so the refusal can name it (today only the remediation is
+  generic); UXT-3 F-8, the MCP `TARGET_NOT_FOUND` text when only the consent
+  tier is missing.
+- **APR:** the stale "Operation … is queued." line after apply
+  (`features/plans/decision-actions.tsx`, written at the moment of apply);
+  UXT-1 F-17 confirmation weight.
+- **WEB-2 / shell:** UXT-3 F-9 (actions and navigation a role cannot use),
+  F-16; the Migrations tab strip at 390 px (`PageNav` has no scroll cue);
+  the SQL page tab bar and autocomplete polish (F-18).
+- **Outside my listed ownership but changed for these fixes:**
+  `features/sql/{draft-panel,sql-model}.tsx`, `features/changes/operation-page.tsx`,
+  `features/plans/plan-page.tsx`, `features/target-overview/*`,
+  `shell/not-found.tsx`, `packages/ui-data/src/editor/sql-editor.tsx`,
+  `packages/ui-patterns/src/shortcuts/dom.ts`, `.../states/failed-read-state.tsx`,
+  `.../readable.ts`.
