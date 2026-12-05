@@ -226,3 +226,46 @@ frozen bundles byte-identical); `packages/operations` unit 17 / integration 63 p
 `packages/audit` integration 50 passed; `packages/migrations-engine` integration 263 passed;
 `apps/server` unit 223 passed, `http-migrations`, `http-nodes`, `http-backups`, `node-operations`
 65 passed.
+
+## Flaky test: `http-performance` "serves the sampled statement statistics" (2026-12-05)
+
+**Symptom.** CI run 47576460470 (job 145850809296, head `21197fe`): after `work(1)`,
+`sampleStatements()`, `work(12)`, `sampleStatements()`, the `GET /query-stats` answer had no
+statement `public.accounts WHERE id = $1` (`expected undefined to match object { calls: 12 }`).
+
+**Root cause [OBSERVED].** `packages/diagnostics/test/performance.int.test.ts` tests the
+sampler's reset case with `SELECT pg_stat_statements_reset()`, which without arguments clears the
+statistics of the **whole cluster**, on the shared PostgreSQL 16, 17 and 18 test servers. CI runs
+two packages' integration suites at once (`turbo run test:integration --concurrency=2`), so the
+diagnostics suite can reset the PG 17 cluster between the two samples of `http-performance`. The
+second sample then sees a new `stats_reset` mark, records the `stats_reset` discontinuity and, as
+designed, no delta (a reset erases what happened before it); the statement has no delta to
+serve. The sampler behaves correctly; the tests interfered through shared state. The other
+candidates were not shown to cause it: the statement key is per database and user, the read's
+`limit=500` and `order=calls` do not cut a 12-call statement of a small test database, eviction
+needs the cluster's default 5 000 entries, and the sampler's top 200 by total time was not
+reproduced as a cause; the cluster-wide reset reproduces the exact failure.
+
+**Reproduction (deterministic).** A scratch copy of the test that runs a full reset from another
+database of the same cluster between the two samples fails with exactly the CI message; with the
+fix, the same scratch copy issuing the reset through the lock mid-window passes (the reset waits
+for the window). The scratch file was not committed: a test that resets the shared cluster's
+statistics is itself an interference source.
+
+**Fix.** `packages/testkit` `withStatementStatistics(server, 'sampling' | 'reset', fn)`: a shared
+advisory lock in the server's `postgres` database for a suite's sampling window, the exclusive
+form for a full reset. `http-performance` holds it shared from the first workload to the second
+sample; the diagnostics reset takes it exclusively. No assertion changed.
+
+**Runs.** `apps/server`: `npx vitest run --config vitest.integration.config.ts
+test/http-performance.int.test.ts` 30 times in a row while the `packages/diagnostics`
+integration suite ran three times concurrently on the same servers: **30 of 30 passed**; the
+diagnostics suite passed each time (6 files, 220 tests).
+
+**A second defect the loop exposed.** The first 30-run loop had the target case pass every time
+but failed 17 times in "refuses a cancel bound to another query as stale" (`binding` `session`
+instead of `query`). The test helper `activeBackend` matched `pg_stat_activity` by application
+name only; the stale case's `pg_sleep(30)` backend outlives its client's `end()` by up to 30 s,
+so a run started within that time took the previous run's backend in another database (`here`
+false, the `session` binding). It filters by the run's database and role now. A single CI run
+does not meet this (the file runs once); repeated or overlapping runs did.
