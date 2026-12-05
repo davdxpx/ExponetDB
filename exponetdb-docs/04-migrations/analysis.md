@@ -113,7 +113,21 @@ Rule table excerpt (PostgreSQL 17):
 of the **same transactional bundle** created at or before it does not count
 towards the bundle's lock severity (and so not towards the plan's
 `facts.lockSeverity` and rule `migration.lock-risk`): until `COMMIT` the new
-table is invisible to every other session, so its locks wait for nobody. The
+table is invisible to every other session, so its locks wait for nobody.
+Only an **unconditional** `CREATE TABLE` proves a new table (it fails when
+the table exists); `CREATE TABLE IF NOT EXISTS` and a create inside a
+conditional construct never do, so every later lock on that name counts and
+the size-gated rules treat the table as one of unknown size (review REV-MIG
+P1-1, tested on PostgreSQL 16, 17 and 18).
+A **temporary** table (`CREATE TEMP`/`TEMPORARY`/`LOCAL TEMP TABLE`, `CREATE
+TEMP TABLE … AS`, or a table created in a `pg_temp` schema) is never a
+created persistent table: the analysis records it as an object in `pg_temp`
+with no expectation (it is gone after the session; before, it wrongly
+expected `<search path>.<name>` to exist), it needs no `GRANT` and no
+`verify.sql` coverage, and an unqualified name of it never makes locks on
+the persistent table of that name "new" (review REV-MIG round 2, P1-1b;
+tested on PostgreSQL 16, 17 and 18). Temporary tables stay allowed in
+bundles (data backfills, legacy replays use them). The
 statement keeps its lock in the analysis, marked `lock.onNewTable: true`. A
 table created by an **earlier** bundle of the same plan counts in full (that
 bundle committed; other sessions see it), and so does every lock of a
@@ -226,7 +240,11 @@ the statement analysis in `packages/postgres/src/parser/migration.ts`):
   `productionBlockingLints`) and rule `migration.lint-errors` passes on
   staging with a message saying so; it does not deny the staging plan
   (staging is where a change is tried). The production plan names the
-  blocking rules (`facts.blockingRules`) in the rule's message.
+  blocking rules (`facts.blockingRules`) in the rule's message. For the
+  size-gated rules (`prod_large`) a staging plan's `blocksProduction` uses
+  the **staging** table size, so it is an estimate; the production plan lints
+  again with production's own sizes and decides (decided after review
+  REV-MIG P3-1: no false alarm for every index on a small staging table).
 - **`table_without_grant`** stays blocking on production (consumers
   require an explicit grant on every new table). A `GRANT` on the table in
   the same bundle, or in a **later bundle of the same request that depends

@@ -1,7 +1,7 @@
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { newId, newUlid, systemClock } from '@exponetdb/kernel'
 import { createLogger, MetricsRegistry, pass, Readiness } from '@exponetdb/observability'
-import { KindRegistry, processNextOperation } from '@exponetdb/operations'
+import { createPlan, KindRegistry, processNextOperation } from '@exponetdb/operations'
 import {
   generateKeyringText,
   type Keyring,
@@ -353,5 +353,141 @@ describe('discarding a pending bundle over REST (F-10)', () => {
       [BUNDLE_ID],
     )
     expect(rows[0]?.int('n')).toBe(1)
+  })
+})
+
+describe('verify-check details follow the data-read policy (D-MIG-5)', () => {
+  const CANARY = 'cnry9Zp-row-value'
+  const layer = (detail: string | null) => ({
+    status: 'failed',
+    checks: 1,
+    failed: 1,
+    firstFailure: { name: 'no orphaned rows', detail },
+  })
+  const skipped = { status: 'skipped', checks: 0, failed: 0, firstFailure: null }
+
+  /**
+   * A finished migration operation on a target with one failed verify.sql check: the plan is
+   * stored as the operations package stores every plan (body and hash); the operation and the
+   * mirrored verification are written directly (no worker runs here).
+   */
+  async function failedVerification(targetId: string, tier: 'prod' | 'nonprod'): Promise<string> {
+    const { rows: t } = await storeOf(db, 'exdb_worker').query(
+      'test.d_mig_5.target',
+      `SELECT t.generation, t.project_id, t.environment_id, j.product_id,
+              pr.slug || '/' || j.slug || '/' || e.slug AS path
+         FROM registry.targets t JOIN registry.projects j ON j.project_id = t.project_id
+         JOIN registry.products pr ON pr.product_id = j.product_id
+         JOIN registry.environments e ON e.environment_id = t.environment_id
+        WHERE t.target_id = $1`,
+      [targetId],
+    )
+    const row = t[0]
+    if (row === undefined) throw new Error('target')
+    const now = Date.now()
+    const operationId = newId('op', now)
+    const migrationId = newUlid(now)
+    const plan = await storeOf(db, 'exdb_serve').transaction('test.d_mig_5.plan', (tx) =>
+      createPlan(
+        tx,
+        {
+          kind: 'migration.apply',
+          kindVersion: 1,
+          actionClass: 'standard',
+          actor: {
+            kind: 'human',
+            identityId: owner.identityId as never,
+            label: 'human #1',
+            client: 'web',
+            clientId: null,
+          } as never,
+          subject: {
+            targetId,
+            targetPath: row.text('path'),
+            tier,
+            generation: row.int('generation'),
+            productId: row.text('product_id'),
+            projectId: row.text('project_id'),
+            environmentId: row.text('environment_id'),
+          } as never,
+          content: { test: 'D-MIG-5' },
+          policy: {
+            decision: 'allow',
+            requirements: [],
+            rules: [],
+            overriddenRules: [],
+            policyVersion: `sha256:pv1:${'b'.repeat(64)}`,
+            evaluatedAt: new Date().toISOString(),
+          },
+        },
+        { clock: systemClock },
+      ),
+    )
+    await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query("UPDATE operations.plans SET state = 'consumed' WHERE plan_id = $1", [
+        plan.planId,
+      ])
+      await c.query(
+        `INSERT INTO operations.operations (operation_id, plan_id, kind, kind_version, state,
+           apply_outcome, verification_outcome, actor_kind, actor_id, client_kind)
+         VALUES ($1, $2, 'migration.apply', 1, 'verification_failed', 'applied', 'failed', 'human',
+           $3, 'web')`,
+        [operationId, plan.planId, owner.identityId],
+      )
+      await c.query(
+        `INSERT INTO migrations.verification_mirror (verification_id, target_id, generation,
+           migration_id, operation_id, status, started_at, finished_at, structural, runtime, engine,
+           fingerprint)
+         VALUES ($1, $2, 1, $3, $4, 'failed', clock_timestamp(), clock_timestamp(), $5, $6, $5, $7)`,
+        [
+          newId('vfy', now),
+          targetId,
+          migrationId,
+          operationId,
+          JSON.stringify(skipped),
+          JSON.stringify(layer(CANARY)),
+          `fp1:17:${'c'.repeat(64)}`,
+        ],
+      )
+      await c.query('COMMIT')
+    })
+    return operationId
+  }
+
+  const read = async (who: Person, operationId: string) => {
+    const r = await who.browser.call('GET', `/api/v1/operations/${operationId}`)
+    expect(r.status, r.text).toBe(200)
+    return r.text
+  }
+
+  it('shows production row values only to a person who may read production rows', async () => {
+    const prodOp = await failedVerification(prodTarget, 'prod')
+    // The owner (a person in the Web App with data.read on production) sees the value.
+    expect(await read(owner, prodOp)).toContain(CANARY)
+    // A developer bound to production holds data.read there too.
+    expect(await read(carl, prodOp)).toContain(CANARY)
+    // A viewer reads the operation (targets.read) but not production rows.
+    const viewer = await read(vic, prodOp)
+    expect(viewer).not.toContain(CANARY)
+    expect(viewer).toContain('no orphaned rows')
+    expect(viewer).toContain('withheld')
+    // An agent's key with data.read on production: humans_only (OD-13 (a)) withholds it.
+    const agentKey = await apiKey(
+      account,
+      ['targets.read', 'migrations.read', 'data.read:prod', 'data.read:nonprod'],
+      ['nonprod', 'prod'],
+    )
+    const agent = await bearer(agentKey, `/api/v1/operations/${prodOp}`)
+    expect(agent.status, JSON.stringify(agent.body)).toBe(200)
+    expect(JSON.stringify(agent.body)).not.toContain(CANARY)
+    expect(JSON.stringify(agent.body)).toContain('withheld')
+  })
+
+  it('leaves nonprod unchanged', async () => {
+    const stagingOp = await failedVerification(nonprodTarget, 'nonprod')
+    expect(await read(vic, stagingOp)).toContain(CANARY)
+    expect(await read(bob, stagingOp)).toContain(CANARY)
   })
 })

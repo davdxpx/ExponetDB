@@ -9,6 +9,7 @@ import {
   TimestampSchema,
   untrustedText,
 } from './common.ts'
+import { ResolutionSchema } from './resolution.ts'
 import { ScopeSchema } from './scopes.ts'
 
 /** Groups of the catalog ([error-model.md §3](../../../exponetdb-docs/02-control-plane/error-model.md#3-catalog)). */
@@ -117,6 +118,35 @@ const VerificationCheckSchema = z.strictObject({
   message: untrustedText(1024, 'Redacted failure description.').optional(),
 })
 
+/** Why a visible request was refused with PERMISSION_DENIED (error-model.md §4.1). */
+export const PERMISSION_DENIED_REASONS = [
+  'human_only',
+  'client_kind',
+  'role',
+  'grant_restriction',
+  'tier_unknown',
+  'other',
+] as const
+
+const PermissionDeniedDetailsSchema = z
+  .strictObject({
+    action: z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/),
+    reason: z.enum(PERMISSION_DENIED_REASONS),
+    permission: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/)
+      .optional(),
+    subjectKind: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]{0,31}$/)
+      .optional(),
+  })
+  .meta({
+    id: 'PermissionDeniedDetails',
+    description:
+      'The action asked for, the class of refusal (human_only: people only; client_kind: not for this client kind; role: no role holds the permission at this scope; grant_restriction: the grant excludes it; tier_unknown: the tier is not known), the permission the action needs and the kind of subject it is checked at. Never the subject, a role binding or another identity.',
+  })
+
 /**
  * The stable error catalog. Codes are never renamed or reused; deprecated codes
  * keep working (versioning.md).
@@ -180,6 +210,13 @@ export const ERRORS = {
     retryable: false,
     title: 'Plan denied',
     message: 'The policy decision for this plan is deny; the plan exists for explanation only.',
+    // Maturation AGT (UXT-5 F2): the denying rule ids (catalog values) of a plan an MCP tool just
+    // created and stored; its id is the error's planId.
+    details: z
+      .strictObject({
+        rules: z.array(z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9-]+)+$/)).max(32),
+      })
+      .optional(),
   },
   APPROVAL_REQUIRED: {
     group: 'plans_and_operations',
@@ -595,10 +632,10 @@ export const ERRORS = {
     message:
       'The bundle is applied on a target, in use by a plan or operation, or needed by another bundle.',
     remediation:
-      'applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.',
+      'applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or clean it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.',
     details: z.strictObject({
       migrationId: MigrationIdSchema,
-      reason: z.enum(['applied', 'in_use', 'dependents']),
+      reason: z.enum(['applied', 'partially_applied', 'in_use', 'dependents']),
       targetIds: z.array(TargetIdSchema).max(20).optional(),
       planIds: z.array(PlanIdSchema).max(20).optional(),
       migrationIds: z.array(MigrationIdSchema).max(20).optional(),
@@ -801,6 +838,10 @@ export const ERRORS = {
     title: 'Permission denied',
     message: 'The identity lacks the permission at this scope.',
     remediation: 'Ask an administrator for a role with this permission at this scope.',
+    // Maturation AGT (error-model.md §4.1): only facts of the public action catalog and the
+    // caller's own grant, never the subject, another identity or a role binding. Sent only
+    // where the engine already answers PERMISSION_DENIED, i.e. after its concealment step.
+    details: PermissionDeniedDetailsSchema.optional(),
   },
   TARGET_NOT_IN_GRANT: {
     group: 'authentication_and_authorization',
@@ -1601,6 +1642,10 @@ const errorBody = {
     .optional()
     .meta({ description: 'Code-specific details; schema per code in the catalog.' }),
   remediation: z.string().max(1024).optional(),
+  resolution: ResolutionSchema.optional().meta({
+    description:
+      'Maturation AGT, additive: who acts next (retry, wait, replan, fix_input, ask_human, ask_admin, none) and when to look again; the catalog class of the code.',
+  }),
   requestId: RequestIdSchema,
   operationId: OperationIdSchema.optional(),
   planId: PlanIdSchema.optional(),

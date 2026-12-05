@@ -92,6 +92,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-71 | Wave 11: from an observed target to a managed one | **open** (reviews of ADR-0039, 2026-11-04); nothing is built | (a) a one-way adoption `observed → managed` of the same target onto a new placement: the marker is stamped and the generation raised, so the path and the target id stay (C-4); (b) reuse of the path only when every earlier target at it is observed and decommissioned | Wave 11 (entry condition) | yes, (a) recommended |
 | OD-72 | A production baseline that covers bundles applied outside ExponetDB | **resolved 2026-11-04** (owner, REOSA production session) | build it: the baseline of a target can name stored bundles whose effect the imported history already holds; they become ledger rows of their own, checked by the baseline's verification | REOSA production as a managed target (P2 below) | decided |
 | OD-73 | The worker's own catalog refresh | **resolved 2026-11-09** (owner) | the worker plans and accepts `backup.catalog.refresh` as the system every 5 minutes per cluster with an observed repository, one open refresh at a time | the protection state of REOSA production (no longer `unknown` for want of a refresh); `BACKUP_REQUIRED` at production approvals | decided |
+| OD-86 | Verify-check details are target data | **open** (provisional default taken 2026-12-05, D-MIG-5) | on production a failing check's `detail` only for a person who may read production rows (`data.read`, `humans_only` for agents, no sensitive columns on the target); a marker for everyone else; nonprod unchanged | nothing (the default is built) | yes |
 | OD-70 | Control Store disk and bundle ingest | **decided** 2026-11-02, see the section (verification campaign VC-001, S6-D2, C1-D2) | built for confirmation: every ingest audited, 64 MiB per identity per 24 h; open: the quota value, disk thresholds and a disk component in installation health, restart policy and a WAL volume, an audited purge of never-planned revisions despite the append-only rule, a general REST rate limit, P0 or P1 | confirm the built part; warn at 80 % and refuse ingest at 90 % from a configured volume size; purge only revisions no plan references, human-only with re-authentication; P1 |
 
 ---
@@ -2199,6 +2200,76 @@ History:
   `unknown` for want of a refresh; its ceiling stays `at_risk` until a lock probe and the
   sub-key check exist ([`protection.ts`](../../packages/backups/src/protection.ts)).
 
+## OD-83. Worker concurrency lanes
+
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream STAB, finding STB-07; numbered
+  after OD-74 to OD-77 (break-glass) and OD-78 to OD-82 (SEC) of the same initiative).
+- **Question.** The worker runs one operation at a time; a node job or a catalog refresh holds
+  every other operation of the installation, on every target, for minutes. Should the worker
+  run several lanes, with long node and backup kinds kept out of at least one lane?
+- **Options.** (a) N lanes in one worker (default 4), a `long` lane filter by kind, pool raised
+  ([ADR-0041](../01-architecture/adr/0041-worker-lanes-and-refresh-growth.md) §1). (b) Run
+  several worker processes instead (no code change; more containers and logins). (c) Keep one
+  operation at a time and shorten the waits.
+- **Default if undecided.** (c) as today: nothing changes.
+
+## OD-84. Retention of system refresh operations
+
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream STAB, finding STB-10).
+- **Question.** Since OD-73 about 288 system refresh operations per cluster per day are
+  recorded, each with a plan, events and audit; `data-retention.md` keeps operations that
+  changed something permanently, and nothing prunes them (VC-041). How are they bounded?
+- **Options.** (a) A retention class for succeeded system refreshes (30 days, bounds 7 to 400;
+  audit kept). (b) Record a refresh that changes nothing as an aggregated observation instead
+  of an operation. (c) Keep everything and size the Control Store disk for it (OD-70)
+  ([ADR-0041](../01-architecture/adr/0041-worker-lanes-and-refresh-growth.md) §2).
+- **Default if undecided.** (c): nothing is deleted.
+
+## OD-85. A dispatch re-check for the access kinds
+
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream STAB, finding STB-05, kept
+  open by the review REV-STAB F2). Pre-existing: these kinds never had a dispatch re-check.
+- **Question.** The worker's dispatch admission re-checks authority, policy and approvals for
+  every kind it runs except the five `access.*` kinds (`access.role_binding.create`,
+  `access.role_binding.delete`, `access.identity.enable`, `access.identity.erase`,
+  `access.policy_settings.update`), which the access engine accepts with its own policy
+  (`reevaluateAccessPlan`, reauthentication, the database's last-owner invariant); the registry
+  re-check refuses every access plan. So a role binding accepted by a person who then loses
+  `access.manage`, or whose approver withdraws, is still created. These are the
+  privilege-granting kinds.
+- **Options.** (a) A dispatch admission for the access kinds through the access engine
+  (`reevaluateAccessPlan` for the recorded actor, plus the approval recount), failing
+  `GRANT_REVOKED` or `PLAN_STALE` before anything runs. (b) Keep the exemption and document it
+  as accepted risk (access plans start within seconds of acceptance unless they wait for an
+  approval).
+- **Default if undecided.** The exemption stays, pinned by
+  `apps/server/test/dispatch-coverage.test.ts`; that test fails when the list changes, and the
+  acceptance criterion of (a) is an empty exemption list with an integration case that revokes
+  `access.manage` between accept and dispatch.
+
+
+## OD-86. Verify-check details are target data
+
+- **Added.** 2026-12-05 (maturation initiative, review REV-MIG round 2 of the
+  MIG workstream; pre-existing since Wave 6).
+- **Question.** Who may read the `detail` of a failing `verify.sql` check?
+  It is a value read from the target's rows (the first failing row), and it
+  was returned to everyone with `targets.read` (the operation view, REST,
+  Web App, MCP `operation_get` and the other tools that return an
+  operation, `migration.get`) on every tier, production included: a viewer
+  or an agent could read production values that `sql_query` would refuse
+  them (OD-13 (a)) or mask.
+- **Options.** (a) on production, only to a caller who may read the
+  target's rows as `sql_query` would, and only when the target has no
+  sensitive columns; a marker for everyone else; nonprod unchanged;
+  (b) (a) on every tier; (c) never store a `detail` (only the check name and
+  outcome), on every tier.
+- **Provisional default (D-MIG-5, built).** (a), see
+  [`verification.md` §4.4](../04-migrations/verification.md#44-result-contract).
+- **Recommendation.** (a); revisit (b) if nonprod targets hold copies of
+  real data.
+- **Blocks.** Nothing.
+- **Owner decision needed.** Yes.
 ## Decisions of the verification campaign fixes (2026-11-02, under the owner's delegation)
 
 On 2026-11-02 the owner told the fix session of the verification campaign of 2026-10-28
