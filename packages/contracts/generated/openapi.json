@@ -12312,6 +12312,11 @@
       "MigrationResumeRequest": {
         "additionalProperties": false,
         "properties": {
+          "breakGlassGrantId": {
+            "description": "Plan under the caller's own active break-glass grant on this target (maturation BG): the overridable rules it names are overridden where they allow it; nothing else is.",
+            "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
           "cleanup": {
             "description": "Plan a cleanup of the failed statement’s leftovers (an invalid concurrent index) before continuing.",
             "type": "boolean"
@@ -12321,7 +12326,13 @@
       },
       "MigrationRollbackRequest": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "breakGlassGrantId": {
+            "description": "Plan under the caller's own active break-glass grant on this target (maturation BG): the overridable rules it names are overridden where they allow it; nothing else is.",
+            "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "MigrationSourceClaim": {
