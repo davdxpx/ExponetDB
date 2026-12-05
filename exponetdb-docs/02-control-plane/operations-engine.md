@@ -582,6 +582,18 @@ restarted agent never executes a job twice (see protocol document).
     and its cooling period;
   - when several trusted approvers exist, a policy setting can require a
     distinct human; it is never switched by counting accounts.
+  - **[DECIDED]** (maturation D-9, 2026-12-05) **batch approval**: an
+    approver decides up to 25 operations awaiting approval in one action
+    (`POST /approvals/batch-approve`, Web App only, one proof) after reading
+    their combined impact (`GET /approvals/impact`, from the stored plans
+    only). The set must be alike (one kind family, class and tier), never
+    holds a `critical` plan, names each plan hash and the digest of the
+    impact shown (`exponetdb/approval-batch/v1`), acknowledges own plans and
+    plans of more than one requester; it is all or nothing, each operation
+    is authorized at its subject and inserted through the approval guard as
+    a single approval, operations are locked in id order (two approvers
+    with overlapping sets serialize; the later one is refused as a whole),
+    and `approval.approve_batch` is audited besides each `approval.approve`.
 - Re-authentication (`reauthWithinSeconds`) means the human proved presence with
   a passkey or TOTP within the window. It is checked at approval time and, for
   `critical` kinds, at apply time.

@@ -253,6 +253,35 @@ export const ERRORS = {
       ]),
     }),
   },
+  APPROVAL_BATCH_REFUSED: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Batch approval refused',
+    message:
+      'The batch was refused as a whole; nothing was approved. Details name the first operation that did not qualify and why.',
+    remediation:
+      'Read the combined impact again, leave out or decide the named operation on its own, and approve the rest again.',
+    details: z.strictObject({
+      operationId: OperationIdSchema.nullable(),
+      reason: z.enum([
+        'digest_mismatch',
+        'critical_plan',
+        'kind_families_differ',
+        'classes_differ',
+        'tiers_differ',
+        'actors_unacknowledged',
+        'not_awaiting_approval',
+        'approval_expired',
+        'plan_stale',
+        'permission_denied',
+        'policy_denied',
+        'self_approval_unacknowledged',
+        'duplicate',
+        'not_found',
+      ]),
+    }),
+  },
   APPROVAL_NOT_PENDING: {
     group: 'plans_and_operations',
     status: 409,

@@ -10,6 +10,7 @@ import {
   applyAccessPlan,
   approvalQueue,
   approve,
+  approveBatch,
   auditRequest,
   cancelStepUp,
   confirmStepUp,
@@ -37,12 +38,14 @@ import {
   oneStepSelfApproval,
   ownCliGrant,
   type PlanActor,
+  type PlanSetEntry,
   type Principal,
   passwordLogin,
   planIdentityChange,
   planPolicySettingsUpdate,
   planRoleBindingCreate,
   planRoleBindingDelete,
+  planSetImpact,
   policySettingsView,
   type RequestMeta,
   readStepUp,
@@ -71,6 +74,8 @@ import {
   type ActionId,
   type ApiKeyView,
   type ApplyPlanRequest,
+  type ApprovalBatchRequest,
+  type ApprovalBatchResult,
   type ApprovalQueueItem,
   type ApprovalView,
   type AuditChain,
@@ -100,6 +105,7 @@ import {
   type OAuthClientView,
   type OAuthResource,
   OperationSchema,
+  type PlanSetImpact,
   type PlanView,
   PlanViewSchema,
   type PolicySettingsView,
@@ -160,6 +166,7 @@ import {
   OperationError,
   type PlanRecord,
   type PlanSubject,
+  readOperation,
   readPlan,
   readPolicySettings,
   releaseIdempotent,
@@ -2794,6 +2801,70 @@ export class Application {
     return this.#decide(caller, operationId, 'approval.reject', (tx, session) =>
       reject(tx, this.#d.policy, session, operationId, body),
     )
+  }
+
+  // ----- maturation D-9 / P7: combined impact and batch approval -----
+
+  /**
+   * The combined impact of operations awaiting approval that the caller may
+   * decide (P7): from the stored plans only. An operation the caller may not
+   * decide answers like an unknown one.
+   */
+  async approvalImpact(caller: Caller, operationIds: readonly string[]): Promise<PlanSetImpact> {
+    const q = this.#d.auth.store
+    await this.#admit(q, 'approval.impact', caller)
+    const entries: PlanSetEntry[] = []
+    for (const operationId of operationIds) {
+      const operation = isId('op', operationId) ? await readOperation(q, operationId) : undefined
+      const plan =
+        operation?.planId === undefined || operation.planId === null
+          ? undefined
+          : await readPlan(q, operation.planId)
+      if (operation === undefined || plan === undefined) throw new AuthError('NOT_FOUND')
+      const decision = await this.#d.authorizer.authorize(
+        q,
+        { action: 'approval.impact', principal: principalOf(caller) },
+        { kind: 'plan', subject: subjectOf(plan) },
+      )
+      if (!decision.allowed) throw new AuthError('NOT_FOUND')
+      entries.push({ plan, operationId: operation.operationId, operationState: operation.state })
+    }
+    return planSetImpact('exponetdb/approval-batch/v1', entries)
+  }
+
+  /** Approves an alike set of operations in one decision, all or nothing (D-9). */
+  approveBatch(caller: Caller, body: ApprovalBatchRequest): Promise<ApprovalBatchResult> {
+    return this.#d.auth.store.transaction('application.approval.approve_batch', async (tx) => {
+      await this.#admit(tx, 'approval.approve_batch', caller)
+      const result = await approveBatch(
+        tx,
+        this.#d.policy,
+        sessionOf(caller),
+        {
+          items: body.items.map((i) => ({
+            operationId: i.operationId as OperationId,
+            planHash: i.planHash,
+          })),
+          digest: body.digest,
+          ...(body.acknowledgeSelfApproval === true ? { acknowledgeSelfApproval: true } : {}),
+          ...(body.acknowledgeActors === true ? { acknowledgeActors: true } : {}),
+        },
+        async (plan) => {
+          await this.#authorize(tx, 'approval.approve_batch', caller, {
+            kind: 'plan',
+            subject: subjectOf(plan),
+          })
+        },
+      )
+      return {
+        digest: result.digest,
+        items: result.items.map((i) => ({
+          operationId: i.operationId,
+          state: i.state as ApprovalBatchResult['items'][number]['state'],
+          approval: i.approval,
+        })),
+      }
+    })
   }
 
   // ----- OAuth: discovery and protocol endpoints (oauth.md §2, §4, §5) -----

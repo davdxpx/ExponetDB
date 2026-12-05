@@ -87,6 +87,12 @@ import {
   SessionViewSchema,
 } from './access.ts'
 import {
+  ApprovalBatchRequestSchema,
+  ApprovalBatchResultSchema,
+  ApprovalImpactQuerySchema,
+  PlanSetImpactSchema,
+} from './approval-ux.ts'
+import {
   BackupOverviewSchema,
   BackupPolicyBodySchema,
   BackupPolicyViewSchema,
@@ -1431,6 +1437,39 @@ export const ROUTES = [
     query: z.strictObject({ state: z.enum(['pending']).optional() }),
     response: { status: 200, schema: z.object({ items: z.array(ApprovalQueueItemSchema) }) },
     errors: [],
+  },
+  {
+    operationId: 'approvalImpact',
+    method: 'get',
+    path: '/approvals/impact',
+    summary:
+      'The combined impact of operations awaiting approval (P7): objects, classes, tiers, lock severities, destructive changes, evidence, actors and hashes, from the stored plans only.',
+    action: 'approval.impact',
+    pathParams: noParams,
+    query: ApprovalImpactQuerySchema,
+    response: { status: 200, schema: PlanSetImpactSchema },
+    errors: ['VALIDATION_FAILED', 'NOT_FOUND'],
+  },
+  {
+    operationId: 'approveOperationBatch',
+    method: 'post',
+    path: '/approvals/batch-approve',
+    summary:
+      'Approve up to 25 alike operations awaiting approval in one decision (D-9): all or nothing, never a critical plan; each is checked as a single approval.',
+    action: 'approval.approve_batch',
+    pathParams: noParams,
+    body: ApprovalBatchRequestSchema,
+    response: { status: 200, schema: ApprovalBatchResultSchema },
+    errors: [
+      'REAUTH_REQUIRED',
+      'CSRF_FAILED',
+      'VALIDATION_FAILED',
+      'NOT_FOUND',
+      'PLAN_STALE',
+      'POLICY_DENIED',
+      'SELF_APPROVAL_UNACKNOWLEDGED',
+      'APPROVAL_BATCH_REFUSED',
+    ],
   },
   {
     operationId: 'approveOperation',

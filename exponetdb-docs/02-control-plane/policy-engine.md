@@ -339,6 +339,8 @@ queries nothing); a missing or malformed fact is `unknown` and denies.
 | `access.policy-safety` | `access.policy_settings.update` | deny, not overridable | a non-owner may only tighten; a change whose direction is not known to be a tightening is treated as lowering safety (order §41: unknown is not safe to relax). Known directions exist only where a comparator is written (`approval.self-approval`: `allowed` true → false and a longer `criticalCoolingSeconds` tighten) |
 | `access.erase-approval` | `access.identity.erase` | require approval (`approvals`, default 1) | erasure destroys data that cannot be restored |
 | `approval.self-approval` | `approval.approve` | deny, not overridable | OD-9: a self-approval is allowed when `allowed` (default true); `criticalCoolingSeconds` (default 600) is the cooling period of a `critical` self-approval |
+| `approval.batch-limits` | `approval.approve_batch` | deny, not overridable | **[DECIDED]** (maturation D-9) a batch approval decides at most `maxItems` operations (default and ceiling 25); a larger cap lowers safety (owner-only) |
+| `authorization.window-limits` | `authorization_window.create` | deny, not overridable | **[DECIDED]** (maturation D-8) an authorization window lasts at most `maxMinutes` (default and ceiling 15) and lists at most `maxPlans` plans (default and ceiling 25); larger caps lower safety (owner-only) |
 
 **[DECIDED]** (Wave 3B) `access.mcp-ineligible-scopes` is an invariant,
 not a configurable rule in the `pv1` registry: it is never overridable and

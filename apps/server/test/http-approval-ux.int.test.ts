@@ -1,7 +1,9 @@
+import { planSetDigest } from '@exponetdb/auth'
 import { databaseBootstrapStatements } from '@exponetdb/postgres'
 import { createDatabase, runAsSuperuser, serverFor } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { type McpWorld, mcpWorld } from './support/mcp-int-world.ts'
+import type { Person } from './support/node-world.ts'
 
 /**
  * The approval and confirmation UX of the 2026-12 maturation initiative
@@ -33,7 +35,9 @@ async function auditOf(action: string, planId: string): Promise<Audit[]> {
  * A plan of the owner that needs exactly one approval: registering a fresh
  * production target (rule `target.register-prod-approval`) in a new project.
  */
-async function productionTargetPlan(): Promise<{ id: string; planHash: string; class: string }> {
+async function productionTargetPlan(
+  as: Person = w.owner,
+): Promise<{ id: string; planHash: string; class: string; projectId: string }> {
   projectCounter += 1
   const slug = `apr${projectCounter}`
   await w.planAndApply('/api/v1/projects', {
@@ -48,14 +52,41 @@ async function productionTargetPlan(): Promise<{ id: string; planHash: string; c
   await w.planAndApply(`/api/v1/clusters/${w.ids.cluster}/databases`, { name })
   const dbs = await w.owner.browser.call('GET', `/api/v1/clusters/${w.ids.cluster}/databases`)
   const databaseId = dbs.body.items.find((d: { name: string }) => d.name === name).id
-  const planned = await w.owner.browser.call('POST', '/api/v1/targets', {
+  const planned = await as.browser.call('POST', '/api/v1/targets', {
     projectId,
     environmentId: w.ids.production,
     databaseId,
   })
   expect(planned.status, planned.text).toBe(201)
   expect(planned.body).toMatchObject({ approvals: { required: 1, given: 0 } })
-  return planned.body
+  return { ...planned.body, projectId }
+}
+
+/** A production target plan applied by its person: an operation awaiting one approval. */
+async function awaiting(as: Person = w.owner) {
+  const plan = await productionTargetPlan(as)
+  await as.reauth()
+  const applied = await as.browser.call('POST', `/api/v1/plans/${plan.id}/apply`, {})
+  expect([applied.status, applied.body?.state], applied.text).toEqual([202, 'awaiting_approval'])
+  return { ...plan, operationId: String(applied.body.id) }
+}
+
+async function impactOf(as: Person, operationIds: readonly string[]) {
+  return as.browser.call('GET', `/api/v1/approvals/impact?operations=${operationIds.join(',')}`)
+}
+
+async function approvalsOfOperation(operationId: string): Promise<number> {
+  const { rows } = await w.db.asSuperuser((c) =>
+    c.query('SELECT count(*)::int AS n FROM approvals.plan_approvals WHERE operation_id = $1', [
+      operationId,
+    ]),
+  )
+  return Number(rows[0]?.n)
+}
+
+async function stateOf(operationId: string): Promise<string> {
+  const op = await w.owner.browser.call('GET', `/api/v1/operations/${operationId}`)
+  return String(op.body.state)
 }
 
 async function planState(planId: string): Promise<string> {
@@ -168,5 +199,216 @@ describe('D-7: apply and self-approve in one step', () => {
       { reason: 'web_session_required' },
     ])
     expect(await planState(plan.id)).toBe('active')
+  })
+})
+
+describe('D-9: batch approval with the combined impact', () => {
+  it('shows the combined impact and approves an alike set in one decision; every approval is audited', async () => {
+    const ops = [await awaiting(), await awaiting(), await awaiting()]
+    const impact = await impactOf(
+      w.owner,
+      ops.map((o) => o.operationId),
+    )
+    expect(impact.status, impact.text).toBe(200)
+    expect(impact.body).toMatchObject({
+      count: 3,
+      tiers: { prod: 3, nonprod: 0, unknown: 0 },
+      kinds: [{ kind: 'target.register', count: 3 }],
+      alike: { ok: true, reasons: [] },
+      destructive: { yes: 0, no: 0, unknown: 3 },
+    })
+    expect(impact.body.actors).toEqual([
+      expect.objectContaining({ actor: expect.objectContaining({ kind: 'human' }), count: 3 }),
+    ])
+    expect(impact.body.items.map((i: { planHash: string }) => i.planHash).sort()).toEqual(
+      ops.map((o) => o.planHash).sort(),
+    )
+    const items = ops.map((o) => ({ operationId: o.operationId, planHash: o.planHash }))
+    // Own plans: the self-approval is acknowledged once for the set.
+    await w.owner.reauth()
+    const unacknowledged = await w.owner.browser.call('POST', '/api/v1/approvals/batch-approve', {
+      items,
+      digest: impact.body.digest,
+    })
+    expect([unacknowledged.status, unacknowledged.body?.code]).toEqual([
+      409,
+      'APPROVAL_BATCH_REFUSED',
+    ])
+    expect(unacknowledged.body.details.reason).toBe('self_approval_unacknowledged')
+    const approved = await w.owner.browser.call('POST', '/api/v1/approvals/batch-approve', {
+      items,
+      digest: impact.body.digest,
+      acknowledgeSelfApproval: true,
+    })
+    expect(approved.status, approved.text).toBe(200)
+    expect(approved.body.items).toHaveLength(3)
+    for (const item of approved.body.items) {
+      expect(item).toMatchObject({ state: 'queued', approval: { selfApproval: true } })
+    }
+    for (const o of ops) {
+      expect(await approvalsOfOperation(o.operationId)).toBe(1)
+      expect((await auditOf('approval.approve', o.id)).length).toBe(1)
+    }
+    const batch = await w.owner.browser.call(
+      'GET',
+      '/api/v1/audit-events?action=approval.approve_batch&limit=50',
+    )
+    expect(batch.status, batch.text).toBe(200)
+    expect(batch.body.items.length, JSON.stringify(batch.body.items[0])).toBe(1)
+    await w.drive()
+  })
+
+  it('refuses all when one hash changed, or the digest is not the one shown', async () => {
+    const ops = [await awaiting(), await awaiting()]
+    const impact = await impactOf(
+      w.owner,
+      ops.map((o) => o.operationId),
+    )
+    const [a, b] = ops
+    if (a === undefined || b === undefined) throw new Error('two operations')
+    const wrong = `sha256:${'1'.repeat(64)}`
+    const items = [
+      { operationId: a.operationId, planHash: a.planHash },
+      { operationId: b.operationId, planHash: wrong },
+    ]
+    await w.owner.reauth()
+    const shown = await w.owner.browser.call('POST', '/api/v1/approvals/batch-approve', {
+      items,
+      digest: impact.body.digest,
+      acknowledgeSelfApproval: true,
+    })
+    expect([shown.body?.code, shown.body?.details]).toEqual([
+      'APPROVAL_BATCH_REFUSED',
+      { operationId: null, reason: 'digest_mismatch' },
+    ])
+    // A digest over the changed hash: the stale item refuses the whole batch.
+    const stale = await w.owner.browser.call('POST', '/api/v1/approvals/batch-approve', {
+      items,
+      digest: planSetDigest('exponetdb/approval-batch/v1', [
+        { planId: a.id, planHash: a.planHash },
+        { planId: b.id, planHash: wrong },
+      ]),
+      acknowledgeSelfApproval: true,
+    })
+    expect([stale.body?.code, stale.body?.details]).toEqual([
+      'APPROVAL_BATCH_REFUSED',
+      { operationId: b.operationId, reason: 'plan_stale' },
+    ])
+    for (const o of ops) {
+      expect(await approvalsOfOperation(o.operationId)).toBe(0)
+      expect(await stateOf(o.operationId)).toBe('awaiting_approval')
+    }
+  })
+
+  it('refuses all when the approver may not approve one of them; plans of two people need an acknowledgement', async () => {
+    const own = await awaiting()
+    const other = await awaiting()
+    // An operator of the first plan's project only.
+    const operator = await w.invitePerson(`op-${Date.now()}@example.test`, 'operator', {
+      kind: 'project',
+      projectId: own.projectId,
+    })
+    const ids = [own.operationId, other.operationId]
+    // The impact of an operation the person may not decide answers like an unknown one.
+    expect((await impactOf(operator, ids)).status).toBe(404)
+    const shown = await impactOf(w.owner, ids)
+    await operator.reauth()
+    const refused = await operator.browser.call('POST', '/api/v1/approvals/batch-approve', {
+      items: [
+        { operationId: own.operationId, planHash: own.planHash },
+        { operationId: other.operationId, planHash: other.planHash },
+      ],
+      digest: shown.body.digest,
+    })
+    expect([refused.status, refused.body?.code, refused.body?.details?.reason]).toEqual([
+      409,
+      'APPROVAL_BATCH_REFUSED',
+      'permission_denied',
+    ])
+    expect(await approvalsOfOperation(own.operationId)).toBe(0)
+    expect(await approvalsOfOperation(other.operationId)).toBe(0)
+    // Another person's plan and the owner's own in one set: acknowledged actors, then approved.
+    const admin = await w.invitePerson(`adm-${Date.now()}@example.test`, 'admin', {
+      kind: 'global',
+    })
+    const mine = await awaiting()
+    const theirs = await awaiting(admin)
+    const mixed = await impactOf(w.owner, [mine.operationId, theirs.operationId])
+    expect(mixed.body.actors).toHaveLength(2)
+    await w.owner.reauth()
+    const body = {
+      items: [
+        { operationId: mine.operationId, planHash: mine.planHash },
+        { operationId: theirs.operationId, planHash: theirs.planHash },
+      ],
+      digest: mixed.body.digest,
+      acknowledgeSelfApproval: true,
+    }
+    const unacknowledged = await w.owner.browser.call(
+      'POST',
+      '/api/v1/approvals/batch-approve',
+      body,
+    )
+    expect(unacknowledged.body?.details?.reason).toBe('actors_unacknowledged')
+    const approved = await w.owner.browser.call('POST', '/api/v1/approvals/batch-approve', {
+      ...body,
+      acknowledgeActors: true,
+    })
+    expect(approved.status, approved.text).toBe(200)
+    expect(
+      approved.body.items.map(
+        (i: { approval: { selfApproval: boolean } }) => i.approval.selfApproval,
+      ),
+    ).toEqual(
+      [mine, theirs]
+        .sort((x, y) => (x.operationId < y.operationId ? -1 : 1))
+        .map((x) => x === mine),
+    )
+    await w.drive()
+  })
+
+  it('two approvers deciding overlapping sets at once: one wins, the other is refused as a whole', async () => {
+    const approver = await w.invitePerson(`apr-${Date.now()}@example.test`, 'operator', {
+      kind: 'global',
+    })
+    const ops = [await awaiting(), await awaiting(), await awaiting()]
+    const [a, b, c] = ops
+    if (a === undefined || b === undefined || c === undefined) throw new Error('three operations')
+    const first = await impactOf(w.owner, [a.operationId, b.operationId])
+    const second = await impactOf(approver, [b.operationId, c.operationId])
+    await w.owner.reauth()
+    await approver.reauth()
+    const [one, two] = await Promise.all([
+      w.owner.browser.call('POST', '/api/v1/approvals/batch-approve', {
+        items: [a, b].map((o) => ({ operationId: o.operationId, planHash: o.planHash })),
+        digest: first.body.digest,
+        acknowledgeSelfApproval: true,
+      }),
+      approver.browser.call('POST', '/api/v1/approvals/batch-approve', {
+        items: [b, c].map((o) => ({ operationId: o.operationId, planHash: o.planHash })),
+        digest: second.body.digest,
+      }),
+    ])
+    const statuses = [one.status, two.status].sort()
+    expect(statuses, `${one.text} ${two.text}`).toEqual([200, 409])
+    const loser = one.status === 409 ? one : two
+    expect(loser.body.code).toBe('APPROVAL_BATCH_REFUSED')
+    expect(['not_awaiting_approval', 'duplicate']).toContain(loser.body.details.reason)
+    // Every operation has at most one approval; the loser's other operation has none.
+    expect(await approvalsOfOperation(b.operationId)).toBe(1)
+    const loserOnly = one.status === 409 ? a : c
+    expect(await approvalsOfOperation(loserOnly.operationId)).toBe(0)
+    expect(await stateOf(loserOnly.operationId)).toBe('awaiting_approval')
+  })
+
+  it('never batches through a bearer client', async () => {
+    const own = await awaiting()
+    const token = await w.apiToken(['targets.read', 'registry.manage'], ['nonprod', 'prod'])
+    const viaCli = await w.rest(token, 'POST', '/api/v1/approvals/batch-approve', {
+      items: [{ operationId: own.operationId, planHash: own.planHash }],
+      digest: `sha256:${'2'.repeat(64)}`,
+    })
+    expect(viaCli.status).toBe(403)
+    expect(await approvalsOfOperation(own.operationId)).toBe(0)
   })
 })
