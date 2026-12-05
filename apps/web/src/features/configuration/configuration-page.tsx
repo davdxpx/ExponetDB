@@ -311,7 +311,10 @@ function PostgresSettings({ target }: { readonly target: Target }): ReactNode {
             observed={<ReadFacts source={value.source} observedAt={value.observedAt} />}
             settings={value.settings.filter(
               (s) =>
-                (!changedOnly || (s.source !== 'default' && s.source !== 'override')) &&
+                (!changedOnly ||
+                  (s.source !== 'default' &&
+                    s.source !== 'override' &&
+                    s.source !== 'read_session')) &&
                 (filter === '' ||
                   s.name.toLowerCase().includes(filter.toLowerCase()) ||
                   s.category.toLowerCase().includes(filter.toLowerCase())),
@@ -393,7 +396,11 @@ function SettingsTable({
                   </div>
                 </TableCell>
                 <TableCell className="max-w-[24rem] break-all">
-                  {s.withheld ? (
+                  {s.source === 'read_session' ? (
+                    <span className="text-foreground-light" data-read-session="">
+                      {t('configuration.postgres.readSession')}
+                    </span>
+                  ) : s.withheld ? (
                     <span className="text-foreground-light" data-withheld="">
                       {t('configuration.postgres.withheld')}
                     </span>
@@ -420,7 +427,7 @@ function SettingsTable({
                   ) : null}
                 </TableCell>
                 <TableCell className="text-xs">
-                  {s.source === 'session_of_read'
+                  {s.source === 'read_session'
                     ? t('configuration.postgres.sourceSession')
                     : s.source}
                 </TableCell>

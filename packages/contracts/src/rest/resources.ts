@@ -1597,7 +1597,7 @@ export const PgSettingSchema = z
     }),
     source: z.string().max(64).meta({
       description:
-        'Where the value comes from (pg_settings.source: default, configuration file, …).',
+        "Where the value comes from (pg_settings.source: default, configuration file, database, …); read_session when ExponetDB's own read session set it (its connection options, the observer role's settings, the diagnostic timeouts): the cluster's value is not visible to that session, so value and resetValue are null.",
     }),
     resetValue: name(4096, 'pg_settings.reset_val; null when withheld.').nullable(),
     bootValue: name(4096, 'pg_settings.boot_val; null when withheld.').nullable(),

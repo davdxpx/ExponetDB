@@ -52,11 +52,12 @@ const ROLES = sql`SELECT r.rolname, r.rolcanlogin, r.rolsuper, r.rolinherit, r.r
  LIMIT $1`
 
 /**
- * Settings the read's own session changed (the diagnostic timeouts, the
- * application name) would show the read, not the cluster: for them the value
- * a new session gets (`reset_val`) is shown, with the source `session_of_read`.
+ * Settings the read's own session set (the connection's options, the observer role's own
+ * settings, the diagnostic timeouts) show the read, not the cluster, and from this session the
+ * cluster's value is not visible (`reset_val` is the connection's too). They are listed with no
+ * value and the source `read_session`, never with the read's value (truthful reads).
  */
-const OWN_SESSION_SOURCES = new Set(['session', 'client'])
+const OWN_SESSION_SOURCES = new Set(['session', 'client', 'user'])
 
 export async function listTargetSettings(
   deps: SnapshotDeps,
@@ -70,8 +71,8 @@ export async function listTargetSettings(
       const withheld = r.bool('withheld') || WITHHELD_SETTING.test(name)
       const source = r.text('source')
       const own = OWN_SESSION_SOURCES.has(source)
-      const value = withheld ? null : own ? r.textOrNull('reset_val') : r.textOrNull('setting')
-      const reset = withheld ? null : r.textOrNull('reset_val')
+      const value = withheld || own ? null : r.textOrNull('setting')
+      const reset = withheld || own ? null : r.textOrNull('reset_val')
       const boot = withheld ? null : r.textOrNull('boot_val')
       return {
         name: clip(name, 128),
@@ -79,7 +80,7 @@ export async function listTargetSettings(
         unit: r.textOrNull('unit'),
         category: clip(r.text('category'), 256),
         context: clip(r.text('context'), 32),
-        source: own ? 'session_of_read' : clip(source, 64),
+        source: own ? 'read_session' : clip(source, 64),
         resetValue: reset === null ? null : clip(reset, 4096),
         bootValue: boot === null ? null : clip(boot, 4096),
         pendingRestart: r.bool('pending_restart'),

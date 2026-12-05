@@ -472,6 +472,7 @@ export function pgSettings(over: Record<string, unknown> = {}): Record<string, u
         source: 'configuration file',
       }),
       setting('max_connections', { value: '100', context: 'postmaster' }),
+      setting('lock_timeout', { source: 'read_session' }),
       setting('primary_conninfo', {
         category: 'Replication / Standby Servers',
         context: 'sighup',
