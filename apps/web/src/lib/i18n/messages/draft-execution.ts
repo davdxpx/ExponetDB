@@ -17,4 +17,7 @@ export const draftExecutionMessages = {
   'sql.draft.searchPath.invalid':
     'Enter one to 32 schema names separated by commas, each at most 63 bytes.',
   'sql.draft.planOn': 'Plans on',
+  // UXT-2 F4: the refusal of an unqualified table name, in the main message.
+  'sql.error.unqualified':
+    'Write the schema of every table: {name} has none. For example public.{name}, or pg_catalog.{name} for a system view.',
 } as const satisfies Readonly<Record<string, string>>
