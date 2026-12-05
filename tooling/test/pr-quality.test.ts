@@ -214,6 +214,11 @@ describe('checks', () => {
     expect(errors(r)[0]).toContain('01J_a: file up.sql changed')
   })
 
+  it('warns when a sticky label outlives the title that set it', () => {
+    const r = evaluate(input({ title: 'fix(auth): a', labels: ['security'] }))
+    expect(r.findings.find((f) => f.check === 'labels')?.level).toBe('warning')
+  })
+
   it('warns about a stacked pull request', () => {
     const r = evaluate(input({ baseRef: 'feat/other' }))
     expect(r.add).toContain('stacked')
@@ -225,6 +230,8 @@ describe('checks', () => {
     expect(errors(evaluate(input({ body: ok })))).toEqual([])
     const bad = `${BODY}\nConstitution-Exception: C-12 because\n`
     expect(errors(evaluate(input({ body: bad })))[0]).toContain('constitution:')
+    const lower = `${BODY}\nconstitution-exception: C-12 because\n`
+    expect(errors(evaluate(input({ body: lower })))[0]).toContain('constitution:')
   })
 
   it('renders one comment with a marker', () => {
@@ -235,16 +242,24 @@ describe('checks', () => {
 })
 
 describe('provenance', () => {
-  it('refuses assistant and session traces in the pull request text', () => {
-    const f = (body: string) => provenanceFindings('feat: a', body, []).map((x) => x.message)
-    expect(f('Written by Claude Code')).toEqual([
-      'The description names an AI assistant ("Claude").',
+  it('refuses attribution in the pull request text, not product names', () => {
+    const f = (body: string, title = 'feat: a') =>
+      provenanceFindings(title, body, []).map((x) => x.message)
+    expect(f('https://claude.ai/code/session_01AbCdEfGhIjKlMnOpQrSt')).toEqual([
+      'The description carries a link to an assistant session.',
+      'The description carries a session identifier.',
     ])
-    expect(f('https://claude.ai/code/session_01AbCdEfGhIjKl')).toHaveLength(2)
-    expect(f('Co-Authored-By: someone <a@b.c>')).toHaveLength(1)
+    expect(f('Co-Authored-By: Claude <noreply@anthropic.com>')).toHaveLength(2)
     expect(f('🤖 Generated with [a tool](x)')).toHaveLength(1)
-    // The file name of the project instructions is fine.
+    expect(f('Written by Claude in one evening')).toEqual([
+      'The description carries an assistant named as an author.',
+    ])
+    // Product facts and the instructions file are fine (review REV-REL P2-5).
     expect(f('Updates CLAUDE.md and .claude/rules')).toEqual([])
+    expect(f('', 'fix(mcp): Claude Desktop sends no resource parameter')).toEqual([])
+    expect(f('The CIMD URL https://claude.ai/oauth/mcp-oauth-client-metadata changed')).toEqual([])
+    expect(f('Anthropic changed the redirect URI of its client')).toEqual([])
+    expect(f('Co-Authored-By: Jane Doe <jane@example.invalid>')).toEqual([])
   })
 
   it('refuses assistant or bot authors and trailers in commits; warns about other authors', () => {
@@ -256,12 +271,15 @@ describe('provenance', () => {
         authorEmail: '49699333+dependabot[bot]@users.noreply.github.com',
       }),
       commit({ sha: 'c3', message: 'fix: c\n\nClaude-Session: x' }),
+      commit({ sha: 'e5', message: 'fix: e\n\nWritten by Claude in a session' }),
       commit({ sha: 'd4', authorName: 'Someone', authorEmail: 'someone@example.invalid' }),
     ])
     expect(fs.map((f) => `${f.level} ${f.message.slice(0, 30)}`)).toEqual([
       'error Commit a1b2c3d carries a Co-Au',
+      'error Commit a1b2c3d carries an assi',
       'error Commit b2 is authored by "depe',
       'error Commit c3 carries a session tr',
+      'error Commit e5 carries an assistant',
       'warning Commit d4 is authored by "Some',
     ])
   })

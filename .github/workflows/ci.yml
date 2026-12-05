@@ -34,8 +34,11 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  # A newer push to a branch or pull request replaces the older run; a run on main is never
-  # cancelled, so every commit on main keeps its own result (VC-018).
+  # A newer push to a branch or pull request replaces the older run; a running run on main is
+  # never cancelled (VC-018). GitHub still keeps only one *pending* run per group: when a third
+  # commit lands on main while one runs and one waits, the waiting run is cancelled (grey), and
+  # that commit has no result of its own. The release train does not depend on it: its CI gate
+  # reads the newest commit, and its cuts derive urgent merges from everything pending.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:

@@ -103,6 +103,11 @@ jobs:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           printf '%s' "${REGISTRY_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          # A release tag names one image for good: never overwrite it with a rebuild.
+          if [ -n "${VERSION:-}" ] && docker manifest inspect "${IMAGE}:${VERSION}" >/dev/null 2>&1; then
+            echo "::error::${IMAGE}:${VERSION} is already published; a release image is never rebuilt over its tag"
+            exit 1
+          fi
           docker push "${IMAGE}:${COMMIT}"
           if [ -n "${VERSION:-}" ]; then
             docker tag "${IMAGE}:${COMMIT}" "${IMAGE}:${VERSION}"
