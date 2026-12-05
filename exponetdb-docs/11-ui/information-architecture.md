@@ -186,7 +186,11 @@ every path of the area and no tab navigation. The five paths are exact
 for `/login` with `returnTo` (when the page is an allowlisted target) and
 `ended=1`; the sign-in page then says "Your session ended. Sign in again to
 return to the page you were on." The flag is added only when the page had a
-signed-in session, so a first visit is not told that a session ended.
+signed-in session, so a first visit is not told that a session ended. When
+`returnTo` fails the allowlist (the account page follows), the note says only
+"Your session ended. Sign in again." On a phone the target bar shows a
+production target with a compact mark, named for a reader, instead of the full
+chip (REV-WEB1 R2-4).
 
 **[DECIDED]** (owner, 2026-10-21) The account pages are laid out as Studio's:
 the pages are listed in the account's column (§2), not as tabs on the page;
@@ -251,7 +255,8 @@ packages (installed vs available), jobs history, enrollment and certificate.
 **[OBSERVED]** (UXT-2 F2) Each applied enrollment in the token list reads
 its operation: "Reveal token" is offered only when the operation succeeded
 and its 30 minutes have not passed. A failed enrollment shows its state, its
-error code with the catalog text and a link to the operation, and no reveal;
+error code with the catalog text as plain text (a past outcome, not an alert
+per row) and a link to the operation, and no reveal;
 one still at work, one whose window closed and one whose outcome could not
 be read offer no reveal either (the last offers a new read). A refused plan
 or reveal shows the failure report, not a bare line.
