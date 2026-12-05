@@ -234,7 +234,9 @@ describe('the prerequisites of backups (UXT-2 F3)', () => {
     expect(await prerequisite('repository', 'missing')).toHaveTextContent('Use "Allow runs" on it')
     expect(await prerequisite('restore', 'met')).toBeInTheDocument()
     // The action below says the same.
-    await waitFor(() => expect(action('run')).toHaveTextContent('No repository allows ExponetDB to start runs.'))
+    await waitFor(() =>
+      expect(action('run')).toHaveTextContent('No repository allows ExponetDB to start runs.'),
+    )
   })
 
   it('says "not known", never "missing", when a read failed', async () => {
