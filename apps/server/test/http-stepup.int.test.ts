@@ -629,7 +629,7 @@ describe('break-glass activation from the CLI (maturation BG)', () => {
   it('needs a browser-confirmed step-up bound to the person and the grant, redeemed once', async () => {
     const world = await registryWorld(db)
     const target = await placeTarget(db, world, 'prod')
-    const token = await cliToken(`${SCOPES} breakglass.activate`)
+    const token = await cliToken(`${SCOPES} breakglass.activate policy.manage`)
     const body = {
       rules: ['migration.staging-evidence'],
       reason: 'Staging is unreachable; the hotfix is planned from the CLI.',
@@ -667,6 +667,29 @@ describe('break-glass activation from the CLI (maturation BG)', () => {
       requested.body.id,
     )
     expect(again.body.code).toBe('REAUTH_REQUIRED')
+    // The person's own reads work from the CLI (break-glass list, availability, notifications).
+    const own = await cli(token, 'GET', '/api/v1/me/break-glass-grants')
+    expect(own.status, JSON.stringify(own.body)).toBe(200)
+    expect(own.body.items.map((g: { grantId: string }) => g.grantId)).toContain(
+      granted.body.grantId,
+    )
+    const availability = await cli(
+      token,
+      'GET',
+      `/api/v1/me/break-glass-availability?target=${target}`,
+    )
+    expect(availability.status, JSON.stringify(availability.body)).toBe(200)
+    expect(availability.body.permitted).toBe(true)
+    const inbox = await cli(token, 'GET', '/api/v1/me/notifications')
+    expect(inbox.status, JSON.stringify(inbox.body)).toBe(200)
+    const mine = inbox.body.items.find(
+      (n: { subject: { grantId: string } }) => n.subject.grantId === granted.body.grantId,
+    )
+    expect(mine).toBeDefined()
+    expect(
+      (await cli(token, 'POST', `/api/v1/me/notifications/${mine.notificationId}/acknowledge`))
+        .status,
+    ).toBe(200)
     // Revoking the own grant needs no step-up.
     const revoked = await cli(
       token,

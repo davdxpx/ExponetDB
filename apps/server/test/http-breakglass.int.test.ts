@@ -838,9 +838,23 @@ describe('activation without an external channel (decision D-2)', () => {
     expect(own.body.items.map((g: { grantId: string }) => g.grantId)).toContain(
       granted.body.grantId,
     )
-    expect((await admin.browser.call('GET', '/api/v1/me/break-glass-grants')).body.items).toEqual(
-      [],
+    // An admin cannot activate, so there is nothing of their own to list.
+    expect((await admin.browser.call('GET', '/api/v1/me/break-glass-grants')).status).toBe(403)
+    // Availability: anyone who can read the target may ask; an operator is told it may not.
+    const asOperator = await operator.browser.call(
+      'GET',
+      `/api/v1/me/break-glass-availability?target=${prodTarget}`,
     )
+    expect(asOperator.status, asOperator.text).toBe(200)
+    expect(asOperator.body).toMatchObject({
+      permitted: false,
+      modes: { degraded: { possible: false } },
+    })
+    // A service account never reaches the person's break-glass reads.
+    const key = await apiKey('admin', ['audit.read'])
+    for (const path of ['/api/v1/me/notifications', '/api/v1/me/break-glass-grants']) {
+      expect((await bearer(key, path)).status, path).toBe(403)
+    }
     await revokeAll()
   })
 
