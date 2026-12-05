@@ -203,3 +203,10 @@ GRANT SELECT ON breakglass.activations, breakglass.grant_activation, breakglass.
 GRANT INSERT ON breakglass.activations, breakglass.grant_activation, breakglass.revocations,
                 breakglass.uses, breakglass.events TO exdb_serve;
 GRANT INSERT ON breakglass.revocations, breakglass.events TO exdb_worker;
+
+-- The CLI activates break-glass through a browser-confirmed step-up (ADR-0026, break-glass.md
+-- §8.3): the step-up action list of the frozen step-up bundle is widened by one action (same
+-- name of the check; the rows it admitted before stay admitted).
+ALTER TABLE stepup.step_ups DROP CONSTRAINT step_ups_action_check;
+ALTER TABLE stepup.step_ups ADD CONSTRAINT step_ups_action_check
+  CHECK (action IN ('plan.apply', 'node.enrollment_token.reveal', 'breakglass.activate'));

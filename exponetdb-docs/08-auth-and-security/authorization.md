@@ -440,7 +440,7 @@ global binding and a two-tier CLI grant).
 | Action | Allowed client kinds |
 |---|---|
 | Approve plans | Web App session (with re-auth) |
-| Activate break-glass, apply break-glass plans | Web App or first-party CLI with human session (re-auth within 120 s to activate; a re-authentication or CLI step-up within 300 s to accept a plan under a grant). **[PLANNED]** the CLI step-up for `breakglass.activate` and `breakglass.revoke_own` (maturation BG, next unit); revocation (`breakglass.revoke_own`, `breakglass.revoke`) needs no re-authentication |
+| Activate break-glass, apply break-glass plans | Web App or first-party CLI with human session (re-auth within 120 s to activate; a re-authentication or CLI step-up within 300 s to accept a plan under a grant). **[IMPLEMENTED]** (maturation BG) the CLI activates through a browser-confirmed step-up (`POST /step-ups` with `action: breakglass.activate`, ADR-0026), bound to the person, the client and the grant and redeemed once; revocation (`breakglass.revoke_own`, `breakglass.revoke`) needs no re-authentication |
 | Force-release a lock domain (`operation.force_release`, permission `operations.recover`) | Web App or first-party CLI with human session (re-auth); never MCP, never a service account |
 | Apply `critical` plans (restore, decommission, placement move, and every plan whose kind decides its class by content and stored `critical`) | Web App or CLI, human |
 | Raw statement view | Web App |

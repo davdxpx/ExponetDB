@@ -1833,6 +1833,11 @@ export class Application {
           requirementsOf(plan).some((r) => r.kind === 'reauth')
         if (!needsProof) throw new AuthError('CONFLICT')
         bound = { planId: plan.planId, planHash: plan.planHash, tokenId: null }
+      } else if (body.action === 'breakglass.activate') {
+        // The activation itself is authorized when the receipt is redeemed (break-glass.md §8.3).
+        if (body.planId !== undefined || body.tokenId !== undefined)
+          throw new AuthError('NOT_FOUND')
+        bound = { planId: null, planHash: null, tokenId: null }
       } else {
         const tokenId = body.tokenId
         const { rows } =

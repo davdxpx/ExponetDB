@@ -19,7 +19,13 @@ import { tokenHash } from './tokens.ts'
  * (installation, identity, client, grant, action, plan id and hash or
  * token id); a client timestamp or flag never counts.
  */
-export const STEP_UP_ACTIONS = ['plan.apply', 'node.enrollment_token.reveal'] as const
+export const STEP_UP_ACTIONS = [
+  'plan.apply',
+  'node.enrollment_token.reveal',
+  // Break-glass v2 (maturation BG): activation from the first-party CLI, bound to the person,
+  // the client and the grant (no object: the activation is its own record).
+  'breakglass.activate',
+] as const
 export type StepUpAction = (typeof STEP_UP_ACTIONS)[number]
 
 export function isStepUpAction(value: string): value is StepUpAction {

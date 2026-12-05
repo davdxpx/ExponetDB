@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { composeAccess, workerKinds } from '../src/composition/access.ts'
 import type { ServeConfig } from '../src/config/env.ts'
 import { createPublicApp, httpMetrics } from '../src/interfaces/http/app.ts'
+import { placeTarget, registryWorld } from './support/node-world.ts'
 
 /**
  * CLI step-ups over HTTP (ADR-0026), real PostgreSQL 17: a person's
@@ -238,7 +239,7 @@ async function form(path: string, fields: Record<string, string>) {
 }
 
 /** The first-party CLI's loopback sign-in, driven through the owner's browser. */
-async function cliToken(): Promise<string> {
+async function cliToken(scopes: string = SCOPES): Promise<string> {
   await reauth()
   const verifier =
     'v'.repeat(20) + Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')
@@ -249,7 +250,7 @@ async function cliToken(): Promise<string> {
     response_type: 'code',
     client_id: 'exponetdb-cli',
     redirect_uri: CLI_REDIRECT,
-    scope: SCOPES,
+    scope: scopes,
     state: 'cli-state',
     code_challenge: challenge,
     code_challenge_method: 'S256',
@@ -264,7 +265,7 @@ async function cliToken(): Promise<string> {
   const decided = await owner.browser.call('POST', '/auth/oauth/consent', {
     request,
     decision: 'allow',
-    scopes: SCOPES.split(' '),
+    scopes: scopes.split(' '),
     tiers: ['nonprod', 'prod'],
     lifetimeDays: 30,
     acknowledgeProduction: true,
@@ -621,5 +622,58 @@ describe('CLI step-up (ADR-0026)', () => {
     const fresh = await cliToken()
     const refused = await cli(fresh, 'GET', '/api/v1/audit-events')
     expect([refused.status, refused.body.code]).toEqual([403, 'INSUFFICIENT_SCOPE'])
+  })
+})
+
+describe('break-glass activation from the CLI (maturation BG)', () => {
+  it('needs a browser-confirmed step-up bound to the person and the grant, redeemed once', async () => {
+    const world = await registryWorld(db)
+    const target = await placeTarget(db, world, 'prod')
+    const token = await cliToken(`${SCOPES} breakglass.activate`)
+    const body = {
+      rules: ['migration.staging-evidence'],
+      reason: 'Staging is unreachable; the hotfix is planned from the CLI.',
+      acknowledgeDegradedNotification: true,
+    }
+    const bare = await cli(token, 'POST', `/api/v1/targets/${target}/break-glass-grants`, body)
+    expect(bare.body.code).toBe('REAUTH_REQUIRED')
+    const requested = await cli(token, 'POST', '/api/v1/step-ups', {
+      action: 'breakglass.activate',
+    })
+    expect(requested.status, JSON.stringify(requested.body)).toBe(201)
+    await reauth()
+    expect((await confirm(requested.body.id, requested.body.userCode)).status).toBe(200)
+    const granted = await cli(
+      token,
+      'POST',
+      `/api/v1/targets/${target}/break-glass-grants`,
+      body,
+      requested.body.id,
+    )
+    expect(granted.status, JSON.stringify(granted.body)).toBe(201)
+    expect(granted.body).toMatchObject({ notificationMode: 'degraded_acknowledged' })
+    const activation = await db.asSuperuser((c) =>
+      c.query('SELECT client_kind FROM breakglass.activations WHERE activation_id = $1', [
+        granted.body.activationId,
+      ]),
+    )
+    expect(activation.rows[0]?.client_kind).toBe('cli')
+    // The receipt is spent.
+    const again = await cli(
+      token,
+      'POST',
+      `/api/v1/targets/${target}/break-glass-grants`,
+      body,
+      requested.body.id,
+    )
+    expect(again.body.code).toBe('REAUTH_REQUIRED')
+    // Revoking the own grant needs no step-up.
+    const revoked = await cli(
+      token,
+      'POST',
+      `/api/v1/me/break-glass-grants/${granted.body.grantId}/revoke`,
+      {},
+    )
+    expect([revoked.status, revoked.body.state]).toEqual([200, 'revoked'])
   })
 })
