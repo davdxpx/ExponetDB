@@ -156,3 +156,38 @@ re-pinned (toolVersion 3, with a dated note), and the served-routes test admits 
   change of that tool's output on another branch needs version 4 after merging.
 - **NOT EXECUTED**: the browser walkthrough lab (`tooling/dev/walkthrough`) was not run; the UI is
   covered by the web unit tests and the build only.
+
+## 5. Review REV-ACC and its resolution
+
+The independent review [`REV-ACC`](../reviews/REV-ACC.md) (branch
+`feat/maturation-review-acc`, verdict "merge after fixes") found two P1, two P2 and four P3
+items. Before the fixes, `origin/main` (with #83 STAB: `dispatch-coverage.test.ts`, OD-85 and the
+bundle `operation-expired-lease-cancel`) was merged in; the new bundle now depends on
+`operation-expired-lease-cancel`, so the bundle chain stays linear.
+
+| Finding | Resolution | Proof |
+|---|---|---|
+| R-1 P1: a queued access operation of an applier whose binding lapsed still ran | **Fixed** (D-25, OD-85 option (a) provisionally): the dispatch admission re-checks the five access kinds for the applier's live authority (`planAuthorityHolds`) and the approvals, without the registry policy re-check that cannot evaluate access plans; refusal `GRANT_REVOKED`, `not_started`, no completion event. `DISPATCH_EXEMPT_KINDS` is empty. | `apps/server/test/http-auth.int.test.ts` "access operations at dispatch": lapse between apply and dispatch; lapse before an approval arrives; the normal path through the same admission (the suite's worker now runs with the production admission). `dispatch-coverage.test.ts` pins the empty list. |
+| R-2 P1: the review cut silently (limit > 200 became 50, `nextCursor` always null) | **Fixed**: the handler takes the contract's bounds (1 to 500, default 200) through a per-route maximum of `limitOf`; `limit + 1` rows are read and `nextCursor` is a keyset cursor (no end first, then binding id) set exactly when more exist; a foreign cursor is `VALIDATION_FAILED`. The Web App loads pages ("Load more bindings") and shows "Showing part of …" while more exist; the truthful-state exemption "partial" is removed. | `packages/auth/test/access-review.int.test.ts` (520 extra bindings: two pages of at most 500, nothing lost or repeated; `limit: 2` paging; bad cursor); `apps/web/test/access/access-lifecycle.test.tsx` (partial, load more, the `limit` sent). |
+| R-3 P2: the review was two statements, not one instant | **Fixed**: one statement per page, the binding views built from its rows, `observedAt` from the same snapshot; documented "per page". | same tests; `authorization.md` §3.3 |
+| R-4 P2: the actor change was not stated on the read surface | **Fixed**: `audit_search` description (toolVersion 3, unreleased on this branch, so its pin was updated, not a version 4) says the applier is the actor and the worker `access.executor`; `audit.md` §2 states the before and after. | contracts tests (pins, token budget); MCP catalog digests re-pinned |
+| R-5 P3: a reason of zero-width characters passed | **Fixed**: `meaningfulText` in `packages/contracts` (format characters and white space removed, a letter or digit required), used by the server's incident check and the Web App form. Other reason fields belong to other workstreams and were not changed (follow-up: use the same helper there). | `binding-expiry.int.test.ts` (zero-width reason refused); web test |
+| R-6 P3: the form could block silently | **Fixed**: choosing `owner` resets the terms; a terms problem the reason field does not hold is shown next to the submit button (`role=alert`). | web test "never blocks silently" |
+| R-7 P3: the minimum end equalled the plan lifetime | **Fixed**: minimum 30 minutes (the access plan lives 15), so an end is always at least 15 minutes after the latest possible apply; contract, server message and docs updated. | `binding-expiry.int.test.ts` refuses 14, 15 and 29 |
+| R-8 P3: free text in permanent audit without a warning | **Fixed**: the service-account name and key-label inputs say "kept permanently in the audit log. Do not enter personal data."; `audit.md` and `identity.md` note it. | web suite |
+
+### 5.1 Results after the fixes
+
+Runs on `8fd1e48` (this container, PostgreSQL test containers):
+
+| Check | Result |
+|---|---|
+| `packages/auth` integration | 156 passed (12 files) |
+| `packages/control-store` integration | 119 passed (10 files) |
+| `apps/server` integration (incl. the dispatch cases) | 435 passed (35 files) |
+| `apps/server` unit (incl. `dispatch-coverage`) | 223 passed |
+| `packages/contracts` | 222 passed |
+| `apps/web` | 2552 passed |
+| `bun run test:e2e` | 52 passed (10 files) |
+| `bun run --cwd apps/web build` | pass; entry 298.0 of 308.0 kB |
+| typecheck, `check`, `verify:generated`, `golden:history origin/main` | pass |

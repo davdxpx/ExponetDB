@@ -18,14 +18,9 @@ import {
 } from '@exponetdb/auth'
 import { backupRequirementMet } from '@exponetdb/backups'
 import type { ControlStore } from '@exponetdb/control-store'
-import { DRIFT_ACCEPT_KIND, diagnosticsKinds, MigrationBaselineStore } from '@exponetdb/diagnostics'
+import { diagnosticsKinds, MigrationBaselineStore } from '@exponetdb/diagnostics'
 import { migrationKinds } from '@exponetdb/migrations-engine'
-import {
-  capabilityKinds,
-  livePolicySubject,
-  NODE_OPERATION_KINDS,
-  nodeKinds,
-} from '@exponetdb/nodes'
+import { capabilityKinds, livePolicySubject, nodeKinds } from '@exponetdb/nodes'
 import {
   describeError,
   fail,
@@ -42,18 +37,13 @@ import {
 } from '@exponetdb/operations'
 import {
   ACCESS_RULES,
-  BACKUP_CHANGE_KINDS,
   BACKUP_RULES,
-  CONNECTION_KINDS,
   CONNECTION_RULES,
   DATA_RULES,
   MIGRATION_RULES,
   NODE_RULES,
   REGISTRY_RULES,
-  RESTORE_KINDS,
   RuleRegistry,
-  SQL_KINDS,
-  VERIFYING_KINDS,
 } from '@exponetdb/policy'
 import { registryChains } from '@exponetdb/registry'
 import { keyringStatus } from '@exponetdb/secrets'
@@ -328,28 +318,43 @@ export function workerDispatchAdmission(
       systemActor: WORKER_ACTOR,
       liveSubject: livePolicySubject,
     },
-    // Migrations as well: an approval revoked or a tier changed after acceptance stops them here;
-    // and a drift acceptance (Wave 8), whose production approval must still hold when it starts.
-    // A session cancel or termination (Wave 9 Part B) as well: its denial or approval must still hold.
-    // Backup changes, runs and restores (Wave 9 Part B): their approvals and tier must still hold too;
-    // a verification and a catalog refresh as well, so a revoked grant stops them before the node is asked.
-    // A cluster adoption by the agent (OD-54 (a)): its production authority must still hold when it starts.
-    [
-      ...NODE_OPERATION_KINDS,
-      ...SQL_KINDS,
-      ...VERIFYING_KINDS,
-      DRIFT_ACCEPT_KIND,
-      ...CONNECTION_KINDS,
-      ...BACKUP_CHANGE_KINDS,
-      ...RESTORE_KINDS,
-      'backup.run',
-      'backup.verify',
-      'backup.catalog.refresh',
-      'registry.cluster.adopt_agent',
-    ],
+    // STB-05: every kind the worker runs (node, cluster, SQL, migration, baseline, ledger reconcile,
+    // import replay, revision purge, registry, target, backup, restore, drift, connections, force
+    // release): authority, policy and approvals re-checked.
+    dispatchCoveredKinds(kinds).filter((k) => !ACCESS_ENGINE_KINDS.has(k)),
     // The plan's subject as serve's authorizer resolves it, read in the dispatch transaction.
     (q) => new ControlPlaneSubjectResolver(registryChains(q)),
+    // D-25: the access kinds re-check the applier's live authority and the approvals only.
+    dispatchCoveredKinds(kinds).filter((k) => ACCESS_ENGINE_KINDS.has(k)),
   )
+}
+
+/**
+ * STB-05 (maturation, 2026-12-05): the dispatch admission is default-deny. Every kind the worker
+ * runs has its authority, policy and approvals re-checked before it starts, unless it is named
+ * here with the reason it may start without that re-check. A test lists every registered kind
+ * against this set, so a new kind is classified, never silently left out.
+ */
+/**
+ * D-25 (maturation, 2026-12-05; OD-85 option (a), provisionally): the access kinds are re-checked
+ * at dispatch too: the applier's live authority (a lapsed time-bound binding or a revoked one is
+ * `GRANT_REVOKED`, nothing applied) and the approvals. Their policy is the access engine's, run
+ * at plan and apply; the registry policy re-check does not evaluate access plans and is skipped.
+ */
+export const ACCESS_ENGINE_KINDS: ReadonlySet<string> = new Set([
+  'access.identity.enable',
+  'access.identity.erase',
+  'access.policy_settings.update',
+  'access.role_binding.create',
+  'access.role_binding.delete',
+])
+
+/** Kinds that start without any dispatch re-check, each with its reason. Empty since D-25. */
+export const DISPATCH_EXEMPT_KINDS: Readonly<Record<string, string>> = {}
+
+/** The kinds the dispatch admission re-checks: every registered kind but the exempt ones. */
+export function dispatchCoveredKinds(kinds: readonly OperationKind[]): readonly string[] {
+  return kinds.map((k) => k.kind).filter((k) => DISPATCH_EXEMPT_KINDS[k] === undefined)
 }
 
 function operatorDeps(

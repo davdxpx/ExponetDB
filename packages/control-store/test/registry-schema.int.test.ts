@@ -902,6 +902,8 @@ describe('upgrade from the accepted G3B schema', () => {
         '01M6HQW7JQYHC8YR9KNTQ4PFFZ',
         // The offline key attestation (ADR-0036 §4, 2026-11-07).
         '01M6VGR6HJW1C82CC3N1ADVWVK',
+        // STB-02 (maturation, 2026-12-05): serve cancels a queued operation whose lease ran out.
+        '01M93WHEXTQ6JKYEVVJ236EH20',
         // Maturation initiative, UXT-3 F-2 (2026-12-05): time-bound role bindings.
         '01M9426BME9AS2JV2C8Y5PZYD2',
       ])

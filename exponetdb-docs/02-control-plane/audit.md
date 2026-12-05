@@ -158,6 +158,16 @@ existing members) **Who did what to whom in access changes.**
   `serviceAccountLabel`), the key's `label` and its `scopes`, `tiers`,
   `targets` and `lifetimeDays`; `api_key.revoked` names the key, the
   account and the label.
+- **A changed rule for an existing action** (REV-ACC R-4): before this change
+  the completion events of these access kinds named `system:worker` as actor;
+  from the ACC change on they name the applier. Consumers that count human
+  actions see these events under the person from then on; the `audit_search`
+  description (toolVersion 3) says so. Since D-25 an applier who lost their
+  authority before dispatch gets no completion event (`GRANT_REVOKED`).
+- **Personal data** (REV-ACC R-8): a key's `label` and a service account's
+  `name` are free text a person typed and stay in the append-only chain; an
+  erasure does not reach them. The Web App says so at both inputs ("Do not
+  enter personal data"); a key without a label gets a generated one.
 - The REST and MCP read projection carries these facts in the additive
   member `access` (`AuditAccessDetail`: ids, pseudonymous labels, role,
   scope, end, key label, scopes, rule, executor), null for other events; the
@@ -267,6 +277,21 @@ a transaction. Any failure is `audit_append_failed` and the transaction rolls
 back with the change it audits; an event that does not match the contract is
 `audit_event_invalid` before the database is touched. Every runtime login
 (`exdb_serve`, `exdb_worker`, `exdb_gateway`, `exdb_audit_maint`) may append.
+
+**[DECIDED]** (maturation STB-03, STB-04, 2026-12-05) **Audit last, one lock
+order.** Because the chain lock is installation-wide, a transaction that
+also reads a target or takes operation domain rows (`operations.operation_locks`)
+appends its audit events after those: domain rows first, the chain lock
+last. The worker's start defers the audit event of an operation it
+supersedes (`transitionOperation(..., { deferAudit })`, then
+`appendDeferredAudit`) until after its locks, its binding check and its
+dispatch admission, so no audited write of the installation waits on a
+target's answer and a recovery start cannot deadlock with an ordinary start
+over a domain row. A deadlock (`40P01`) or serialization failure (`40001`)
+that still ends inside an append is rethrown as the Control Store's
+`control_store_serialization_failure` (answered `CONTROL_PLANE_DEGRADED`,
+retryable), not as `audit_append_failed`: the transaction lost a race, the
+audit chain is fine, and nothing of the transaction was written.
 
 ## 4. Immutability and integrity
 

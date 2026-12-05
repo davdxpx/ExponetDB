@@ -301,7 +301,9 @@ expressed). Bindings are planned operations (`access.*`) with re-authentication.
 A role binding may carry an **end** (`expiresAt`):
 
 - **Set at planning.** The binding plan (`POST /role-bindings`) takes
-  `validForMinutes` (15 minutes to 365 days); the server computes the end on
+  `validForMinutes` (30 minutes to 365 days: strictly longer than the
+  15 minutes an access plan lives, so a binding applied at the last moment
+  of its plan still lasts at least 15 minutes; REV-ACC R-7); the server computes the end on
   the database clock at planning and stores it in the plan content, so the
   plan hash, the reviewer and the audit name the exact instant. Absent: no
   end. The owner role never ends (refused at planning and by a Control Store
@@ -327,9 +329,16 @@ A role binding may carry an **end** (`expiresAt`):
 - **Incident preset** (`purpose: incident`, server-enforced): one target, the
   role `viewer`, `operator` or `developer` (the only built-in roles below
   `admin`; `developer` is the one that reads rows), an end within 24 hours and
-  a non-empty `reason` (at most 500 characters, untrusted, stored in the plan
-  and its audit). Anything else is `VALIDATION_FAILED`. A narrower "read rows
+  a `reason` (at most 500 characters, untrusted, stored in the plan and its
+  audit) that holds a letter or digit once white space and format characters
+  such as zero-width spaces are removed (`meaningfulText`, the same check in
+  the server and the Web App; REV-ACC R-5). Anything else is `VALIDATION_FAILED`. A narrower "read rows
   only" role does not exist yet ([OD-95](../00-product/open-decisions.md#od-95-time-bound-access-defaults)).
+- **The applier at dispatch.** An access operation re-checks the live
+  authority of the person who applied it before it starts (D-25, OD-85
+  option (a) provisionally): an applier whose time-bound binding lapsed while
+  the operation waited (queued or awaiting an approval) gets `GRANT_REVOKED`
+  and nothing runs ([`operations-engine.md`](../02-control-plane/operations-engine.md)).
 - **Without an end** a binding that reaches production stays possible (owner
   decision of the maturation order) and is flagged in the access review
   ([§3.3](#33-access-review)).
@@ -339,7 +348,8 @@ A role binding may carry an **end** (`expiresAt`):
 **[DECIDED]** (maturation initiative, 2026-12-05, UXT-3 F-2) `GET
 /api/v1/access-review` (action `access_review.list`, permission
 `access.read`, people only) lists the **live** role bindings that reach
-production, read at one database instant (`observedAt`): who holds the
+production, each page read in one statement at one database instant
+(`observedAt`; REV-ACC R-3): who holds the
 binding (identity id, kind, pseudonymous label, display name, state), the
 role and scope with the scope's registry name, who granted it (the actor of
 the creating operation; none for the bootstrap owner), since (`createdAt`)
@@ -349,7 +359,10 @@ covers now (count and up to 50 paths) and flags for a reviewer: `no_end`,
 first. A binding reaches production when its scope is global, a product or
 project whose product has a production environment, a production
 environment, or a production target (live, not decommissioned).
-`reach=all` lists every live binding. **Use of a binding is not recorded**:
+`reach=all` lists every live binding. Pages: `limit` 1 to 500 (default
+200); the server reads `limit + 1` rows, and `nextCursor` is set exactly when
+more exist (REV-ACC R-2; the Web App shows "more exist" and loads the next
+page). A later page is its own instant. **Use of a binding is not recorded**:
 `lastUsedAt` is always null and `lastUseRecorded` false, so the page says
 "not recorded" instead of inventing a time (a per-binding use record would be
 a write on every authorized request; not built, [OD-95](../00-product/open-decisions.md#od-95-time-bound-access-defaults)).

@@ -1035,11 +1035,18 @@ describe('the Web App in Chromium with a virtual passkey authenticator', () => {
 
     // An administrator approves the exact client with a fresh proof.
     await page.goto(`${origin}/admin/clients`)
-    const card = page.locator('li.card', { hasText: clientId })
+    // The list row names the client as untrusted text and leads to the client's page.
+    const row = page.locator('#client-list tr[data-client]', { hasText: hostile })
+    await row.waitFor()
+    expect(await row.locator('img').count()).toBe(0)
+    expect(await row.textContent()).toContain('name not verified')
+    await row.getByRole('link').click()
+    await page.waitForURL(/\/access\/oauth-clients\/cli_[0-9A-Z]{26}$/)
+    const card = page.locator('article[data-client]', { hasText: clientId })
     await card.waitFor()
-    expect(await card.locator('h2').textContent()).toContain(hostile)
-    expect(await card.locator('img').count()).toBe(0)
-    expect(await card.textContent()).toContain('name not verified')
+    expect(await page.locator('h1').textContent()).toContain(hostile)
+    expect(await page.locator('main img').count()).toBe(0)
+    expect(await page.locator('main').textContent()).toContain('name not verified')
     await ageProofs()
     await card.getByRole('button', { name: 'Approve this exact client' }).click()
     // The confirmation states the consequence and names the exact client before anything is sent.
@@ -1048,7 +1055,7 @@ describe('the Web App in Chromium with a virtual passkey authenticator', () => {
       .getByRole('button', { name: 'Approve this exact client' })
       .click()
     await confirmWithPasskey()
-    await page.locator('li.card.state-active', { hasText: clientId }).waitFor()
+    await page.locator('article[data-client].state-active', { hasText: clientId }).waitFor()
 
     // Consent shows the name as text, warns about the lookalike and names the host.
     await page.route('https://agent.example.test/**', (route) =>
@@ -1148,12 +1155,17 @@ describe('the Web App in Chromium with a virtual passkey authenticator', () => {
 
   it('G3B: a service account gets a public key and an API key shown once; scopes never add a permission', async () => {
     await page.goto(`${origin}/admin/service-accounts`)
-    await page.fill('#service-create input[name="name"]', 'Nightly checks')
+    // "New service account" in the header opens the sheet; the account opens on its own page.
+    await page.getByRole('button', { name: 'New service account' }).first().click()
+    const create = page.locator('#service-create')
+    await create.getByLabel('Name').fill('Nightly checks')
     await ageProofs()
-    await page.click('#service-create button[type="submit"]')
+    await create.getByRole('button', { name: 'Create service account' }).click()
     await confirmWithPasskey()
-    const card = page.locator('li[data-service]', { hasText: 'Nightly checks' })
+    await page.waitForURL(/\/access\/service-accounts\/idn_[0-9A-Z]{26}$/)
+    const card = page.locator('article[data-service]')
     await card.waitFor()
+    expect(await page.locator('h1').textContent()).toContain('Nightly checks')
 
     const { publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
     const jwk = {
@@ -1176,7 +1188,7 @@ describe('the Web App in Chromium with a virtual passkey authenticator', () => {
     expect(denied.body).toMatchObject({ code: 'PERMISSION_DENIED' })
 
     await page.reload()
-    const key = page.locator('li[data-service]', { hasText: 'Nightly checks' }).locator('li', {
+    const key = page.locator('article[data-service]').locator('li', {
       hasText: 'targets.read, active',
     })
     await key.getByRole('button', { name: 'Revoke' }).click()
@@ -1184,7 +1196,7 @@ describe('the Web App in Chromium with a virtual passkey authenticator', () => {
     await expect.poll(async () => (await bearer('/api/v1/installation', secret)).status).toBe(401)
     // The secret is never shown again.
     await page.reload()
-    await page.locator('li[data-service]', { hasText: 'Nightly checks' }).waitFor()
+    await page.locator('article[data-service]').waitFor()
     expect(await page.locator('#api-key-secret').count()).toBe(0)
     expect(await page.content()).not.toContain(secret)
   })

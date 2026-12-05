@@ -1,0 +1,68 @@
+name: Bug
+description: Something does not work as documented.
+title: "fix: "
+labels: ["kind: bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A vulnerability is **not** a bug report: report it privately (SECURITY.md).
+        Never paste credentials, connection strings, tokens or customer data; use synthetic data.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - exponetdb (server, Web App, REST, MCP)
+        - cli
+        - node-agent
+        - sdk
+        - documentation
+        - CI or tooling
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: "`exponetdb version`, the release tag (e.g. exponetdb@0.3.0) or a commit."
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The observed behavior, with the error code (e.g. PLAN_STALE) and the request id if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should happen
+      description: Link the document that says so when you can.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest steps, ideally in the local lab (`exponetdb lab up`).
+      render: shell
+    validations:
+      required: true
+  - type: dropdown
+    id: tier
+    attributes:
+      label: Environment tier
+      options:
+        - local lab or tests
+        - nonprod target
+        - production target
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and output
+      description: Redacted. Secrets never appear in ExponetDB output; if one does, that is a security report instead.
+      render: text

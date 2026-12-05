@@ -25,7 +25,7 @@ export function operationsLoop(
     'exdb_operations_loop_total',
     'Operations loop iterations by outcome.',
     {
-      outcome: { values: ['idle', 'waiting', 'lease_lost', 'done', 'error'] },
+      outcome: { values: ['idle', 'waiting', 'lease_lost', 'start_failed', 'done', 'error'] },
     },
   )
   let stopped = false
@@ -68,11 +68,21 @@ export function operationsLoop(
           }),
       })
       runs.inc({ outcome: result.status })
+      if (result.status === 'start_failed') {
+        // STB-01/02: the start threw, timed out or lost its lease; nothing ran. The code is a
+        // stable name (never a message), the count says how close the operation is to its cap.
+        runtime.logger.warn('operations.start_failed', {
+          operationId: result.operationId,
+          code: result.code,
+          attempt: result.failures,
+          outcome: result.ended ? 'ended_failed' : 'backing_off',
+        })
+      }
     } catch (error) {
       runs.inc({ outcome: 'error' })
-      runtime.logger.warn('operations.loop_failed', {
-        code: error instanceof Error ? error.name : 'unknown',
-      })
+      // STB-09: the error's class, its stable code and its cause's code (describeError reads codes
+      // only, never messages), so a failing claim can be told apart from a Control Store outage.
+      runtime.logger.warn('operations.loop_failed', { ...describeError(error) })
     }
   }
 

@@ -216,7 +216,7 @@ describe('time-bound role bindings', () => {
         }),
       ),
     ).toBe('VALIDATION_FAILED')
-    for (const minutes of [0, 14, 365 * 24 * 60 + 1]) {
+    for (const minutes of [0, 14, 15, 29, 365 * 24 * 60 + 1]) {
       expect(
         await caught(
           plan({
@@ -250,6 +250,8 @@ describe('time-bound role bindings', () => {
       { ...base, validForMinutes: 24 * 60 + 1 },
       { ...base, validForMinutes: undefined },
       { ...base, reason: '   ' },
+      // REV-ACC R-5: format characters alone are no reason.
+      { ...base, reason: '\u200B\u200D\u2060 \u200E' },
       { ...base, reason: undefined },
     ]
     for (const input of refusals) {

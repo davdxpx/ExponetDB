@@ -16,7 +16,7 @@ description: |
   with its trigger; the frozen access-control guard stays as it is and the
   earlier verify.sql files stay true.
 dependsOn:
-  - 01M6VGR6HJW1C82CC3N1ADVWVK
+  - 01M93WHEXTQ6JKYEVVJ236EH20
 execution:
   transactional: true
 compatibility:

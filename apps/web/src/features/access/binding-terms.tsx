@@ -1,3 +1,4 @@
+import { meaningfulText } from '@exponetdb/contracts'
 import { Checkbox, Label, Textarea } from '@exponetdb/ui'
 import type { ReactNode } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
@@ -38,7 +39,7 @@ export function incidentProblem(terms: BindingTerms, role: RoleId, kind: ScopeKi
   if (!terms.incident) return undefined
   if (kind !== 'target') return t('access.terms.incident.target')
   if (!INCIDENT_ROLES.includes(role)) return t('access.terms.incident.role')
-  if (terms.reason.trim() === '') return t('access.terms.incident.reason.missing')
+  if (meaningfulText(terms.reason) === undefined) return t('access.terms.incident.reason.missing')
   return undefined
 }
 
@@ -47,7 +48,9 @@ export function termsBody(terms: BindingTerms) {
   return {
     ...(terms.validForMinutes === undefined ? {} : { validForMinutes: terms.validForMinutes }),
     ...(terms.incident ? { purpose: 'incident' as const } : {}),
-    ...(terms.reason.trim() === '' ? {} : { reason: terms.reason.trim() }),
+    ...(meaningfulText(terms.reason) === undefined
+      ? {}
+      : { reason: meaningfulText(terms.reason) as string }),
   }
 }
 
@@ -126,14 +129,14 @@ export function BindingTermsFields({
           id={`${idBase}-reason`}
           label={t('access.terms.incident.reason')}
           description={t('audit.reason.warning')}
-          error={problem}
+          error={problem === t('access.terms.incident.reason.missing') ? problem : undefined}
         >
           <Textarea
             id={`${idBase}-reason`}
             rows={2}
             maxLength={500}
             value={terms.reason}
-            aria-invalid={problem !== undefined}
+            aria-invalid={problem === t('access.terms.incident.reason.missing')}
             aria-describedby={`${idBase}-reason-description`}
             onChange={(event) => onChange({ ...terms, reason: event.target.value })}
           />
