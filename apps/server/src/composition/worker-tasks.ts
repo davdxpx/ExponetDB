@@ -15,14 +15,16 @@ import {
   type ControlStore,
   claimDueTask,
   finishTask,
+  overdueTasks,
   pruneHeartbeats,
   registerTasks,
   releaseTasks,
+  renewTask,
   taskStates,
 } from '@exponetdb/control-store'
 import type { InstallationId, ProcessInstanceId, SecretId } from '@exponetdb/kernel'
 import { bindPendingNodes, judgeCompletions, sweepJobs } from '@exponetdb/nodes'
-import { type Gauge, type HealthCheck, pass, warn } from '@exponetdb/observability'
+import { describeError, type Gauge, type HealthCheck, pass, warn } from '@exponetdb/observability'
 import {
   expireAwaitingApprovals,
   expirePlans,
@@ -67,6 +69,23 @@ interface TaskDefinition {
 
 const MINUTE = 60
 const HOUR = 3600
+
+/** The lease a maintenance task is claimed with, renewed while it runs (STB-08). */
+export const TASK_LEASE_SECONDS = 300
+const TASK_RENEW_MS = 60_000
+/**
+ * How long a task may run before readiness says it hangs (STB-08). A task is never abandoned or
+ * run twice for running long: its lease is renewed while its worker lives, and the overrun is
+ * reported (`maintenance_task_overdue`, `maintenance.task_overdue`,
+ * `exdb_maintenance_task_running_seconds`).
+ */
+const TASK_BUDGET_SECONDS: Readonly<Record<string, number>> = {
+  'audit.verify_full': 2 * HOUR,
+  'audit.verify_incremental': 30 * MINUTE,
+}
+export function taskBudgetSeconds(task: string): number {
+  return TASK_BUDGET_SECONDS[task] ?? 15 * MINUTE
+}
 
 export function checkpointExporter(config: AuditExportConfig): CheckpointExporter | undefined {
   switch (config.kind) {
@@ -407,13 +426,27 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
         if (stopped) {
           return
         }
-        const name = await claimDueTask(ctx.store, workerId, names, 300)
+        const name = await claimDueTask(ctx.store, workerId, names, TASK_LEASE_SECONDS)
         const task = WORKER_TASKS.find((t) => t.name === name)
         if (task === undefined) {
           return
         }
         let outcome: 'succeeded' | 'failed' | 'skipped' = 'succeeded'
         let reason: string | null = null
+        // STB-08: the lease is renewed while the task runs, so no other worker runs it a second
+        // time; past its budget the overrun is logged once (readiness reports it as well).
+        const started = performance.now()
+        let overdueLogged = false
+        const renewal = setInterval(() => {
+          void renewTask(ctx.store, task.name, workerId, TASK_LEASE_SECONDS).catch(() => false)
+          if (!overdueLogged && performance.now() - started > taskBudgetSeconds(task.name) * 1000) {
+            overdueLogged = true
+            ctx.runtime.logger.warn('maintenance.task_overdue', {
+              task: task.name,
+              durationMs: Math.round(performance.now() - started),
+            })
+          }
+        }, TASK_RENEW_MS)
         try {
           const skipped = await task.run(ctx)
           if (skipped !== undefined) {
@@ -424,6 +457,8 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
           outcome = 'failed'
           reason = error instanceof TaskFailure ? error.reason : 'task_failed'
           ctx.runtime.logger.warn('maintenance.task_failed', { task: task.name, reason })
+        } finally {
+          clearInterval(renewal)
         }
         runs.inc({ task: task.name, outcome })
         const next =
@@ -431,9 +466,7 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
         await finishTask(ctx.store, task.name, workerId, outcome, reason, next)
       }
     } catch (error) {
-      ctx.runtime.logger.warn('maintenance.loop_failed', {
-        code: error instanceof Error ? error.name : 'unknown',
-      })
+      ctx.runtime.logger.warn('maintenance.loop_failed', { ...describeError(error) })
     }
   }
 
@@ -487,7 +520,10 @@ export function workerChecks(ctx: TaskContext): readonly HealthCheck[] {
       severity: 'degrading',
       run: async () => {
         const failing = (await taskStates(ctx.store)).filter((t) => t.consecutiveFailures >= 3)
-        return failing.length > 0 ? warn('maintenance_failing') : pass()
+        if (failing.length > 0) return warn('maintenance_failing')
+        // STB-08: a task that hangs is not a failure until it ends; it is visible here meanwhile.
+        const overdue = await overdueTasks(ctx.store, taskBudgetSeconds)
+        return overdue.length > 0 ? warn('maintenance_task_overdue') : pass()
       },
     },
   ]
