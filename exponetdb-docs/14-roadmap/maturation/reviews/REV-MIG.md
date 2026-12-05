@@ -1,0 +1,376 @@
+# REV-MIG: independent review of MIG (migration authoring, server side)
+
+| | |
+|---|---|
+| Reviewer | REV-MIG (independent, adversarial; did not write the change) |
+| Reviewed | `feat/maturation-migration-authoring` at `a340ad0` (checked out as `feat/maturation-review-mig`), against `origin/main` `ba7e293` |
+| Input | [`../reports/MIG.md`](../reports/MIG.md), [`../walkthroughs/UXT-1.md`](../walkthroughs/UXT-1.md), [`04-migrations/`](../../../04-migrations/README.md), `CLAUDE.md` |
+| Accepts | nothing; every gate stays the owner's |
+| Real hosts contacted | none (local PostgreSQL 16/17/18 of `tooling/dev/cloud-session.sh` only) |
+
+## Verdict
+
+**Do not merge as is. Merge after fixes** of P1-1 and P1-2; the P2 findings
+should be fixed in the same pull request (each is small). The frozen surfaces
+are intact (`c1`, `ls1`, `fp1`, golden vectors, the 21 frozen Control Store
+bundles) and every required suite and repository check is green. The lint
+severity rewrite itself is sound: **no lint rule's blocking decision was
+weakened** (see §1). The defects are in what was added around it.
+
+| Id | Sev | Status | Short |
+|---|---|---|---|
+| P1-1 | P1 | CONFIRMED | `CREATE TABLE IF NOT EXISTS` on an existing table hides every later lock: a production plan with an ACCESS EXCLUSIVE and a SHARE lock on a live table no longer needs the `migration.lock-risk` approval |
+| P1-2 | P1 | CONFIRMED | `serverMessage` returns staging row values (and arbitrary query results through `RAISE`) to anyone with `targets.read`; redaction does not stop it; bypasses `data.read` and sensitive-column masking |
+| P2-1 | P2 | CONFIRMED | A partially applied non-transactional bundle can be discarded; it leaves the pending list while the target stays blocked by `MIGRATION_INCOMPLETE` |
+| P2-2 | P2 | CONFIRMED (apply) / PLAUSIBLE (race) | Discard and planning are not serialized and apply never re-checks a discard: a discarded revision can be applied |
+| P3-1 | P3 | CONFIRMED | `blocksProduction` of a `prod_large` rule on a staging plan uses the staging table size |
+| P3-2 | P3 | CONFIRMED | `nextSteps` offers `revise` and `discard` for every non-partial failure, also on production where the id is necessarily applied on the evidence target (both are then refused) |
+| P3-3 | P3 | CONFIRMED | `sql.classify` fallback ignores the restricted-delegation narrowing that D-MIG-2 states, and authorizes up to 500 targets per call |
+| P3-4 | P3 | CONFIRMED | A staging-only `migrations.plan` holder may discard a bundle that is pending only for production; agent API keys with an unrestricted delegation may discard over REST |
+| P3-5 | P3 | CONFIRMED | Resume plans carry no `blockingRules`: the denial message stays "The bundles have 1 blocking finding." |
+| P3-6 | P3 | CONFIRMED | Ledger-summary test does not prove its "null for a target no operation touched" claim |
+
+## 1. Lint semantics (task item 1)
+
+**Blocking behavior.** `packages/migrations/src/lint/lint.ts:323-337`: the
+blocking predicate is unchanged; it is only wrapped as `blocksOn(tier)` and
+evaluated for the plan's tier (as before) and for `prod`
+(`blocksProduction`). The reported `level` becomes `error` exactly when the
+finding blocks (`escalatedFrom` keeps `warn`/`info`). No consumer decides on
+`level`: the CLI exits on `blocking` (`apps/cli/src/commands/migration.ts:256`),
+the planner counts `blocking` (`planner.ts:941`), only the report's
+`errors`/`warnings` counters read `level` (`lint.ts:1201`). So no finding was
+downgraded from error to warn, and no rule's blocking changed. **Rules whose
+blocking changed: one, `table_without_grant`** (a dependent GRANT now clears
+it; judged below). `migration.lock-risk` (a policy rule, not a lint rule)
+changed through the lock-severity refinement (P1-1).
+
+**`table_without_grant` cleared by a dependent bundle** (`lint.ts:1167-1184`).
+Judged safe for the cases asked:
+
+- *Grant bundle later discarded:* discard is refused while an active plan or
+  an unfinished operation names it (`in_use`) and once it is applied
+  (`applied`); a production plan always binds both bundles' content.
+- *Grant bundle reverted / not applied on production:* production can only
+  plan the table bundle without the grant bundle by naming it alone, and then
+  the rule fires again (planner includes dependencies, not dependents). If the
+  grant bundle fails or its verification fails after the table bundle
+  committed, the table exists without grants: access is denied, not widened.
+- *Ordering:* only a bundle whose `ancestors` include the table bundle counts
+  (an unordered or ancestor bundle does not; unit tests pin it).
+- *Evidence:* both checksums must be applied and verified on the evidence
+  target; nothing in the clearing touches evidence collection.
+- Residual (not a finding): `GRANT … TO PUBLIC` satisfies the rule, as it did
+  before for a same-bundle grant.
+
+**Staging evidence semantics:** unchanged. `migration.lint-errors` passes on
+staging with an extra message only (`policy/src/catalog/migrations.ts`),
+`collectEvidence` returns `not_required` for nonprod as before; the
+`lineageDifference` addition is read-only. Precision gap: P3-1.
+
+## 2. Findings
+
+### P1-1 `CREATE TABLE IF NOT EXISTS` disables the lock-risk approval on a live table (CONFIRMED)
+
+**Where.** `packages/migrations/src/lint/lint.ts:1037-1044` and
+`onNewTable` at `lint.ts:1212-1229`; `packages/migrations-engine/src/analysis.ts`
+(`statementAnalysis`, `migrationAnalysis`); the parser sets
+`details.createdTable` also for `IF NOT EXISTS`
+(`packages/postgres/src/parser/migration.ts:1495-1500`).
+
+**Scenario.** `public.big` exists on staging and production (applied by an
+earlier bundle). A transactional bundle
+
+```sql
+CREATE TABLE IF NOT EXISTS public.big (id bigint PRIMARY KEY, c int);
+ALTER TABLE public.big ADD COLUMN d int;
+CREATE INDEX big_c ON public.big (c);
+```
+
+is a no-op `CREATE` followed by an ACCESS EXCLUSIVE and a SHARE lock on the
+**existing, visible** table. `onNewTable` treats every lock on `public.big` as
+a lock on a table "this transaction created" and drops it from the bundle's
+lock severity, so `migration.lock-risk` (a `require` rule: one approval on
+production) passes. With a `GRANT` added (`table_without_grant` also fires on
+the no-op create) the production plan has no lock-related approval at all.
+Anyone can write the line; it is also a common idempotency habit in imported
+Supabase-origin schemas.
+
+**Evidence** (scratch integration test on PostgreSQL 17, not committed; same
+world as `authoring.int.test.ts`, production target with evidence from
+staging):
+
+```
+plain.lockSeverity: "high"
+plain.lock-risk: {"result":"fail","message":"Lock severity high.","requirements":[{"kind":"approval","count":1,...}]}
+ine.lockSeverity: "none"
+ine.locks: [null,{"mode":"ACCESS EXCLUSIVE","severity":"high","objects":["public.big"],"onNewTable":true},
+                 {"mode":"SHARE","severity":"high","objects":["public.big"],"onNewTable":true}]
+ine.lock-risk: {"result":"pass","message":"Lock severity below high."}
+```
+
+(`create_index_without_concurrently` was silent in both plans; for the `IF NOT
+EXISTS` plan that silence comes from the pre-existing `isLarge(…, created)`
+treating the table as new, so the same gap predates MIG for that lint rule.)
+
+**Fix.** Do not count a `CREATE TABLE IF NOT EXISTS` (`conditionalForm`) as
+creating the table for `onNewTable`, for the lock-severity filter and for the
+`created` set used by `isLarge`; or count it only when the live catalog
+proves the relation absent. Add the scenario above as a regression test on
+production.
+
+### P1-2 `serverMessage` exposes staging row values to every `targets.read` holder (CONFIRMED)
+
+**Where.** `packages/migrations-engine/src/executor.ts` (`serverTextOf`),
+`packages/migrations-engine/src/kind.ts:1159-1176` (`withStatementFailure`,
+`redactDetail` at `:1167-1168`), `packages/application/src/views.ts`
+(`statementFailure`), `packages/postgres/src/checks.ts:62-74` (`redactDetail`).
+The operation view is `operation.get`, permission **`targets.read`**
+(`packages/contracts/src/actions.ts:683`), also over MCP (`operation_get`,
+`operation_list`, `plan_apply`, …).
+
+**Scenario.** PostgreSQL's primary message, not only DETAIL, quotes values:
+`invalid input syntax for type integer: "<value>"` for any cast of existing
+data, and a `RAISE EXCEPTION` message is arbitrary. A developer with
+`migrations.plan`/`apply` on staging (or an agent with a nonprod grant) can
+plan a bundle that fails on purpose and so read query results through the
+failure; anyone with `targets.read` (viewer, any agent with that scope) then
+reads them on the operation. This bypasses `data.read`, the masking of
+`data.read_sensitive` columns and the data-read audit path. The redactor masks
+e-mail-shaped text, 8+ digit runs and 24+ character token runs only. The
+documented rationale ("a migration's statement is reviewed bundle code run on
+a nonprod target by its author", `failure-and-recovery.md` §1.1) does not hold:
+the reader is not the author, and nonprod targets may hold copies of real
+data.
+
+**Evidence** (scratch test, PostgreSQL 17, staging target, plans `allow`):
+
+```
+ALTER TABLE public.creds ALTER COLUMN v TYPE int USING v::int;
+gate: {"failure":{"message":"invalid input syntax for type integer: \"s3cr3t-Passw0rd!x\"","condition":"invalid_text_representation"}}
+
+DO $$ BEGIN RAISE EXCEPTION 'dump %', (SELECT string_agg(v, ' | ') FROM public.creds); END $$;
+gate: {"failure":{"message":"dump s3cr3t-Passw0rd!x | postgres://app:<email>/x","condition":"raise_exception"}}
+```
+
+(The password inside the connection string was only masked because
+`hunter2@db.internal` happens to look like an e-mail address.)
+
+**Fix.** Do not keep the message by default. Options, in order of safety:
+(a) keep only the condition, the statement index and the error position
+(`position`, already stored), and a fixed, engine-written explanation per
+condition; (b) keep the message only for SQLSTATE classes whose message
+cannot carry values (for example `42P01`, `42703`, `42710`, `42P07` with the
+identifier only, never class `22`, `23`, `P0`), still redacted; (c) if a raw
+message is kept, return it only to a caller holding `data.read` on the
+target (and never to an agent), with a `PERMISSION_DENIED`-free omission for
+the rest. Record the choice as an owner decision; update §1.1.
+
+### P2-1 A partially applied non-transactional bundle can be discarded (CONFIRMED)
+
+**Where.** `packages/migrations-engine/src/discard.ts:85-117`. The `applied`
+check reads the ledger mirror; a partially applied non-transactional bundle
+writes **no** ledger row (`engine.int.test.ts:781`), and its operation ends in
+`verification_failed` (apply `partially_applied`), a state not in the
+`in_flight` list (`discard.ts:108-109`).
+
+**Scenario / evidence** (scratch test, PostgreSQL 17, the
+`engine.int.test.ts` partial pattern: `CREATE TABLE …; CREATE INDEX
+CONCURRENTLY …` with an old snapshot held):
+
+```
+op: {"state":"verification_failed","apply":"partially_applied"}
+discard partial: {"revision":1,"status":"discarded"}
+resume after discard: {"planned":"deny", ...}
+```
+
+and every later plan on that target is refused with `MIGRATION_INCOMPLETE`
+(observed when the next test planned on the same target). The bundle leaves
+the pending list and is shown under `discarded`, while statements of it took
+effect on the target and the target is blocked: the discard hides the very
+state the operator must resolve (the failure's own `nextSteps` is `resume`).
+This contradicts D-MIG-3 ("cannot discard applied or partially applied
+history").
+
+**Fix.** Refuse with `reason: 'partially_applied'` while any target of the
+project has a `nontx_started` without a terminal `applied`/`ledger_reconciled
+not_applied` for the id (the event log or the `partially_applied` progress
+rows of `migrations.operation_migrations` at the current generation);
+regression test with the scenario above.
+
+### P2-2 Discard is not serialized with planning; apply does not re-check (CONFIRMED / PLAUSIBLE)
+
+**Where.** `discard.ts:63-66` takes `pg_advisory_xact_lock(EXDB, 'bundle-discard/<project>')`;
+the planner reads discards without that lock (`planner.ts:467`); neither the
+apply kind (`kind.ts`) nor the resume planner (`resume.ts`) reads
+`bundle_discards` (no reference in `packages/migrations-engine/src/kind.ts`,
+`resume.ts`, `packages/operations/src`).
+
+**Scenario.** A plan transaction reads "no discard" and is still uncommitted;
+a concurrent discard's `in_use` query does not see that plan and inserts. Both
+commit: an active plan of a discarded revision. Its apply then runs.
+
+**Evidence.** The apply half is CONFIRMED: a plan created, then a discard row
+for its revision recorded (the state the race leaves), then `apply`:
+`{"state":"succeeded","apply":"applied"}` — a bundle both discarded and in the
+ledger. The interleaving itself was not forced (PLAUSIBLE; READ COMMITTED
+makes it possible by construction).
+
+**Fix.** Take the same project advisory lock in the planner before
+`discardedRevisions` (and in `planMigrationResume`), or re-check
+`discardedRevisions` at accept/apply time and fail with a stable code.
+
+### P3-1 `blocksProduction` of `prod_large` rules uses the staging size (CONFIRMED)
+
+`lint.ts:350` computes `blocksOn('prod')` with the `large` fact of the plan's
+own target. On a staging plan a table that is small on staging and large on
+production gets `blocksProduction: false`, so `productionBlockingFindings`
+under-reports and the "will block the production plan" warning is missing.
+Safety is unaffected (production re-lints with its own sizes). Fix: for
+`prod_large` rules report `blocksProduction` as `true` unless the size is
+known to be small **on production**, or describe it as "blocks production if
+the table is large there".
+
+### P3-2 `nextSteps` contradicts the discard and revise rules on production (CONFIRMED)
+
+`packages/application/src/views.ts:745-755` derives `revise`/`discard` from the
+operation's own apply outcome only. A production failure implies the id is
+applied and verified on the evidence target, so revise yields
+`MIGRATION_CHECKSUM_MISMATCH` and discard `MIGRATION_BUNDLE_NOT_DISCARDABLE
+applied`. Fix: on production (or whenever the id is applied on any target of
+the project) offer `retry` and a fix-forward step instead.
+
+### P3-3 `sql.classify` fallback ignores restrictions and scans every target (CONFIRMED)
+
+`packages/application/src/application.ts:1288-1311`: unlike `#projectRead`, the
+fallback is taken for tier- or target-restricted delegations too (D-MIG-2 and
+the MIG report say restricted delegations keep the refusal), and it runs one
+authorization per target of the installation, up to 500 (`targetIdsOf(store,
+null)`), on every keystroke-driven classification. Impact is low
+(classification is a pure parse and returns no target data), but the
+behavior differs from the decision record and a caller bound to the 501st
+target is refused. Fix: apply the same narrowing; resolve the caller's
+target bindings once instead of probing ids.
+
+### P3-4 Who may discard (CONFIRMED, governance)
+
+`migrations.ts` `discard` uses `#projectRead(…, 'migration.plan')`: a person
+with `migrations.plan` on staging only may discard a bundle that production
+still needs (not yet planned there). It is audited and revivable by a new
+revision, so this is an owner question rather than a defect; likewise an
+unrestricted agent delegation with `migrations.plan` may discard over REST
+(MCP has no tool). Record in D-MIG-3 whether discard needs `migrations.plan`
+on every target where the id is pending, and whether it is `humanOnly`.
+
+### P3-5 Resume plans do not name the blocking rules (CONFIRMED)
+
+The resume plan of the P2-1 scenario was denied with "The bundles have 1
+blocking finding." — no rule names. `blockingRules`/`productionBlockingFindings`
+are filled only in `planMigrationApply` (`planner.ts:944-1031`). Fill them in
+the resume (and rollback) planners for F-02's purpose.
+
+### P3-6 Ledger summary test (CONFIRMED)
+
+`authoring.int.test.ts:336-338` accepts both `null` and a summary for a fresh
+target (`if (before !== null)`), so "null when no operation touched the
+target" is not proven. The implementation itself is truthful (§3.6).
+
+## 3. Other review items
+
+### 3.1 Permissions (item 2)
+
+- Project lint (`lintProject`, `reads.ts:529`) takes no target; it lints
+  submitted bundles against project configuration with `tier: 'prod'` and no
+  live facts: no production state is revealed.
+- `bundleView` and `bundleFile` return project source and revision metadata,
+  no per-target state. Residual: a production-only data-fix bundle (for
+  example one applied under break-glass) is now readable by a staging-only
+  developer; bundle text should never contain data, but nothing enforces it.
+  Owner note, not a finding.
+- The stream keeps its per-target filter (`migrations.ts:561-570`).
+- Concealment: `#projectRead` falls back to `authorize(project)`, so a caller
+  without any binding still gets the project's own refusal (`NOT_FOUND`
+  where concealed); MIG's REST test covers a developer of another product.
+- Restricted delegations: narrowed in `#projectRead` (any restriction object
+  with fewer than two tiers or with `targetIds` gets no fallback); MCP's
+  `mcp.int.test.ts` passes. Exception: P3-3.
+
+### 3.2 `serverMessage` (item 3)
+
+Nonprod-only is enforced on the server at write time
+(`withStatementFailure`, `tier !== 'prod'`; production stores only
+`messageWithheld: true`); DETAIL is never read; the field is
+`untrustedText(200)` in the contract. The content problem is P1-2.
+
+### 3.3 Discard (item 4)
+
+Audited in the same transaction (`migration.bundle.discarded`, reason length
+only); the new bundle `01M94098XTDH9Y470FYR9P3A2T_bundle-discards` is additive
+(one table, append-only trigger, grants; `serve` INSERT only, no
+UPDATE/DELETE, verified by its `verify.sql`); frozen bundles unchanged
+(`golden:history origin/main`: 21 byte-identical; `immutable-bundles.test.ts`
+passes). Applied history is untouched (no revision, ledger or mirror row is
+deleted); idempotent (`unchanged`, no second audit event). Gaps: P2-1, P2-2,
+P3-4. Minor: the `unchanged` path falls back to `new Date()` for
+`discardedAt` if the row is missing (`discard.ts:82`), which cannot happen
+with the primary key but would be an untruthful time if it did.
+
+### 3.4 Lock-risk refinement (item 5)
+
+- Non-transactional bundle: excluded (`transactional &&` in `lint.ts:1040`
+  and `report.transactional === true` in `analysis.ts`). Correct.
+- Table created in an earlier bundle of the same plan: each bundle is its own
+  transaction, and `onNewTable` only looks at the statements of the same
+  bundle. Correct.
+- `CREATE TABLE …` then `COMMIT` then `ALTER`: transaction control in a
+  transactional `up.sql` is forbidden by the parser (`transaction_control`, `packages/postgres/src/parser/migration.ts:1675-1676`), so no COMMIT can split
+  it. Correct.
+- A lock taken on the table before its `CREATE` (`DROP TABLE x; CREATE TABLE
+  x`): `s.index <= index` keeps the DROP's lock counted. Correct.
+- **`CREATE TABLE IF NOT EXISTS` on an existing table: P1-1.**
+- The `REFERENCES` gap (no lock recorded on the referenced table) is
+  pre-existing and documented by MIG.
+
+### 3.5 Lineage messages
+
+`lineageDiff` compares the evidence ledger before the plan's first migration
+with the target's current ledger; ids only, at most 32 each; on
+`lineage: 'unknown'` the rule keeps `unknown`. No finding.
+
+### 3.6 `target.ledger` (item 6)
+
+`ledgerSummaryOf` (`reads.ts:620-656`) reads `migrations.ledger_state` and
+`ledger_mirror` at the target's current generation, says `source: 'cached'`
+with the mirror's `observed_at`, counts unreverted rows, and returns `null`
+when nothing was mirrored and for observed targets. It carries no
+verification claim. Truthful. Test weakness: P3-6.
+
+## 4. Tests (item 7)
+
+New tests are meaningful for what they cover (lint levels over both tiers,
+dependent/unordered/ancestor grant, lock severity, discard refusals, REST
+roles; MIG reports the role tests fail with the application change
+reverted). Missing: P1-1 (`IF NOT EXISTS`), P1-2 (a value-bearing message),
+P2-1 (partial non-transactional discard), P2-2 (discard after plan), P3-6.
+
+## 5. Commands and results (this session, 2026-12-05)
+
+| Command | Result |
+|---|---|
+| `bun run typecheck` | 29 of 29 successful |
+| `bun run check` | 2 483 files, no fixes |
+| `bun run boundaries` | hold (44 components) |
+| `bun run golden:check` | 16 files, all locked |
+| `bun run golden:history origin/main` | intact against `ba7e293`; 453 vectors unchanged; 21 frozen bundles byte-identical; 41 MCP tool versions unchanged, 5 newly pinned |
+| `bun run verify:generated` | 10 files up to date |
+| `bun run secrets` | no secrets in 3 510 tracked files |
+| `packages/migrations` unit | 408 passed |
+| `packages/policy` unit | 130 passed |
+| `packages/migrations-engine` unit | 93 passed |
+| `packages/application` unit | 86 passed |
+| `packages/control-store` `immutable-bundles.test.ts` | 3 passed |
+| `packages/migrations-engine` integration (all files) | 23 files, 269 passed |
+| `apps/server` integration `http-migrations`, `http-migration-authoring`, `mcp`, `mcp-plans` | first run: 55 passed, 1 failed (`mcp-plans.int.test.ts` "shows the approval link as a URL elicitation…": the tampered `requestState` was accepted); re-run of that file alone: 11 passed. Not caused by MIG: the test's tamper rewrites only the last two base64url characters (`mcp-plans.int.test.ts:353`), which is a no-op when the state already ends in `BA` and may only touch padding bits otherwise. Pre-existing flaky test; reported for the test owner, not counted against this change |
+| Scratch reproduction (PostgreSQL 17; not committed) | 4 scenarios: P1-1, P1-2, P2-1, P2-2 reproduced as quoted above |
+
+Developed by @davdxpx
