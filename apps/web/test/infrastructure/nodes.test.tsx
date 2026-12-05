@@ -360,7 +360,11 @@ describe('the enrollment token', () => {
         applyOutcome: 'not_applied',
         verificationOutcome: 'not_applicable',
         errorCode: 'PRECONDITION_FAILED',
-        errorReason: 'node_pki_not_initialized',
+        failure: {
+          code: 'PRECONDITION_FAILED',
+          message: 'A precondition of this action is not met.',
+          reason: 'node_pki_not_initialized',
+        },
       }),
     )
     mountApp(`/infrastructure/servers/${SERVER}`, world)

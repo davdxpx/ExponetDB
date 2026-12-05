@@ -299,8 +299,11 @@ describe('node routes over REST', () => {
       state: 'failed',
       applyOutcome: 'not_applied',
       errorCode: 'PRECONDITION_FAILED',
-      errorReason: 'node_pki_not_initialized',
-      errorRemediation: expect.stringContaining('node-pki init'),
+      failure: {
+        code: 'PRECONDITION_FAILED',
+        reason: 'node_pki_not_initialized',
+        remediation: expect.stringContaining('node-pki init'),
+      },
     })
     // No token was created, so the server offers no reveal.
     const noToken = await owner.browser.call(

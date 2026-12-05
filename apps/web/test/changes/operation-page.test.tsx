@@ -431,8 +431,12 @@ describe('the operation page', () => {
       state: 'failed',
       applyOutcome: 'not_applied',
       errorCode: 'PRECONDITION_FAILED',
-      errorReason: 'node_pki_not_initialized',
-      errorRemediation: 'An operator runs `exponetdb node-pki init` once.',
+      failure: {
+        code: 'PRECONDITION_FAILED',
+        message: 'A precondition of this action is not met.',
+        reason: 'node_pki_not_initialized',
+        remediation: 'An operator runs `exponetdb node-pki init` once.',
+      },
     })
     const { frame } = await openOperation(world)
     const error = frame.querySelector('[data-operation-block="error"]') as HTMLElement
@@ -451,7 +455,7 @@ describe('the operation page', () => {
       state: 'failed',
       applyOutcome: 'not_applied',
       errorCode: 'CONFLICT',
-      errorReason: 'brand_new_reason',
+      failure: { code: 'CONFLICT', message: 'Conflict.', reason: 'brand_new_reason' },
     })
     const { frame } = await openOperation(world)
     const error = frame.querySelector('[data-operation-block="error"]') as HTMLElement

@@ -384,7 +384,10 @@ export class MigrationRollbackKind implements OperationKind {
     return { opened, project }
   }
 
-  async checkBindings(plan: PlanRecord): Promise<readonly ChangedBinding[]> {
+  async checkBindings(
+    plan: PlanRecord,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<readonly ChangedBinding[]> {
     let c: RollbackContent
     try {
       c = contentOf(plan)
@@ -406,6 +409,10 @@ export class MigrationRollbackKind implements OperationKind {
       'observer',
       `bindings/${target.targetId}`,
     )
+    // REV-STAB F4: a check the start abandoned (its deadline) stops reading the target.
+    const stop = () => void opened.session.close().catch(() => undefined)
+    if (options.signal?.aborted === true) stop()
+    options.signal?.addEventListener('abort', stop, { once: true })
     try {
       const state = await opened.session.readOnly((tx) =>
         readTargetState(
