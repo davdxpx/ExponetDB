@@ -452,6 +452,12 @@ function change(world: World, p: string): Response {
   }
   if (/^\/api\/v1\/servers\/[^/]+\/nodes\/enroll$/.test(p))
     return json(201, planView('node.enroll'))
+  if (/^\/api\/v1\/clusters\/[^/]+\/memory-limit$/.test(p)) {
+    return json(201, planView('registry.cluster.declare_memory_limit'))
+  }
+  if (/^\/api\/v1\/clusters\/[^/]+\/agent-adoption$/.test(p)) {
+    return json(201, planView('registry.cluster.adopt_agent'))
+  }
   if (/^\/api\/v1\/clusters\/[^/]+\/declared-tier$/.test(p)) {
     return json(201, planView('registry.cluster.declare_tier'))
   }
