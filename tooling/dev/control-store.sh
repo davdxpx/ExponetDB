@@ -13,6 +13,10 @@ s3_port="${EXDB_DEV_S3_PORT:-57070}"
 s3_image="versity/versitygw:v1.8.0@sha256:30292fc2eeacc67a36993b01f7a7a5e3361a19cced0e80c1d71cfa2a4b0a2499"
 umask 077
 random() { head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32; }
+# Without a reachable daemon `docker inspect` fails as if the containers did not
+# exist, and the secret files below would be replaced while the old containers
+# keep the old passwords; stop first.
+docker info >/dev/null 2>&1 || { echo "control-store.sh: the Docker daemon is not reachable" >&2; exit 1; }
 
 if ! docker inspect "$pg_name" >/dev/null 2>&1; then
   random > ".exdb-dev-superuser"

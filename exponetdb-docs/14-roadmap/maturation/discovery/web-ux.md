@@ -28,7 +28,7 @@ No browser was started; no host was contacted.
 4. **Visual noise is systemic, not incidental**: 104 `border`-wrapped blocks, 82 badge/chip
    instances (51 `TierChip`, 31 `Badge`), a 9 px uppercase bordered `Badge` base style, a hand-rolled
    `RetiredBadge`, middots as separators in 5 places, and explanatory `Card`s around single sentences.
-5. Test baseline: see section 6.
+5. Test baseline: 169 files and 2513 tests, all green (section 6); a full run takes about 17 minutes.
 
 ## 1. Information architecture
 
@@ -297,7 +297,11 @@ Still open [OBSERVED]:
 | REST `reason` dropped by `planDatabaseRetirement` and `planEndpointRetirement` handlers (U5 defect) | not rechecked; UI sends a reason (`endpoint-actions.tsx:130-143`) so a dropped reason would be silent | verify in `packages/rest` |
 
 ## 6. Test baseline
-TEST_BASELINE_PLACEHOLDER
+`cd apps/web && bunx vitest run` (2026-12-05): **169 test files passed (169), 2513 tests passed (2513), 0 failed, 0 skipped.**
+Duration about 1,038 s on this machine (import 40 percent of tracked time; vitest suggests `isolate: false`
+could save about 400 s). The first run with `| tail -30` and a 500 s timeout was cut off by the timeout,
+so a full run needs more than 500 s. Noisy but harmless stderr: jsdom "Not implemented: scrollTo /
+navigation", and `<search>` unrecognized tag. No a11y (axe) suite exists in `apps/web/test`.
 
 ## 7. Prioritized improvements
 

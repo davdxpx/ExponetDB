@@ -482,6 +482,19 @@ describe('the quickstart with the installed CLI', () => {
       await ok(['dev', 'sql', env, '--lab', LAB, '--file', `passwords-${env}.sql`])
       await ok(['cluster', 'credential', 'submit', cluster, 'observer'])
       await ok(['cluster', 'confirm', cluster, '--apply'])
+      // OD-68 (b): agents read rows only of a cluster whose PostgreSQL runs under a declared
+      // memory limit; the lab starts its targets under a cgroup limit, so the declaration is true.
+      // A production-authority plan whichever cluster, so --yes.
+      await ok([
+        'cluster',
+        'declare-memory-limit',
+        cluster,
+        '--limit',
+        'cgroup',
+        '--apply',
+        '--yes',
+      ])
+      expect(data(await ok(['cluster', 'show', cluster, '--json'])).memoryLimit).toBe('cgroup')
       for (const role of ['migrator', 'reader', 'verifier']) {
         await ok(['cluster', 'credential', 'submit', cluster, role])
       }
