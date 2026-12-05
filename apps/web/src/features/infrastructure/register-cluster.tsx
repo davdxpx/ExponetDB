@@ -1,11 +1,9 @@
 import { Button, Input, Textarea } from '@exponetdb/ui'
-import { NotPermittedState } from '@exponetdb/ui-patterns'
-import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
+import { ResourceSheet, ResourceSheetAlert } from '@exponetdb/ui-patterns'
+import { type ReactNode, useId, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
-import { useMe } from '../../lib/session/guard.tsx'
-import { Field, holds } from '../access/fields.tsx'
-import { phrase } from '../targets/phrase.ts'
+import { Field } from '../access/fields.tsx'
 import { useGuardedPlan } from '../targets/plan-request.ts'
 import { EndpointFields } from './endpoint-fields.tsx'
 import {
@@ -23,28 +21,14 @@ import {
 } from './endpoint-model.ts'
 
 /**
- * "Register an external cluster" on the clusters page: a display name, the CA
- * bundle (certificates only) and one to eight endpoints, sent as a
- * registration plan (`planClusterRegistration`, `registry.manage`, with a
+ * "Register cluster" on the clusters page opens this resource sheet: a display
+ * name, the CA bundle (certificates only) and one to eight endpoints, sent as
+ * a registration plan (`planClusterRegistration`, `registry.manage`, with a
  * fresh proof when the server asks). The cluster exists, pending, only once
  * the plan is applied; its role bootstrap SQL is then shown on the cluster
- * page, before the confirmation. A person without `registry.manage` gets a
- * named state instead of the form.
+ * page, before the confirmation. The page offers the sheet only to a session
+ * holding `registry.manage` and says so otherwise.
  */
-export function RegisterClusterSection(): ReactNode {
-  const me = useMe()
-  if (!holds(me, 'registry.manage')) {
-    return (
-      <NotPermittedState
-        what={phrase('infra.register.notPermitted')}
-        permission="registry.manage"
-        headingLevel={3}
-      />
-    )
-  }
-  return <RegisterClusterForm />
-}
-
 /** An external cluster has no node agent: no local socket. */
 const EXTERNAL_KINDS: readonly EndpointKind[] = ['private', 'public', 'pooler']
 
@@ -59,7 +43,7 @@ const CA_PROBLEM_KEYS = {
   long: 'infra.register.ca.long',
 } as const satisfies Record<CaBundleProblem, string>
 
-function RegisterClusterForm(): ReactNode {
+export function RegisterClusterSheet({ onClose }: { readonly onClose: () => void }): ReactNode {
   const { client } = useApi()
   const createPlan = useGuardedPlan()
   const id = useId()
@@ -78,8 +62,7 @@ function RegisterClusterForm(): ReactNode {
   const [busy, setBusy] = useState(false)
   const inFlight = useRef(false)
 
-  const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault()
+  const submit = async (): Promise<void> => {
     const caProblem = caBundleProblem(ca)
     const found = {
       ...(isClusterName(name.trim()) ? {} : { name: t('infra.register.name.invalid') }),
@@ -112,17 +95,27 @@ function RegisterClusterForm(): ReactNode {
     }
   }
 
+  const dirty =
+    name !== '' ||
+    ca !== '' ||
+    rows.length > 1 ||
+    rows.some((row) => JSON.stringify(row.draft) !== JSON.stringify(emptyEndpoint()))
+
   return (
-    <form
-      id="register-cluster-form"
-      className="flex flex-col gap-4"
-      noValidate
+    <ResourceSheet
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+      title={t('infra.register.title')}
+      description={t('infra.register.description')}
+      submitLabel={t('infra.register.submit')}
       onSubmit={submit}
-      aria-label={t('infra.register.title')}
+      pending={busy}
+      dirty={dirty}
+      formId="register-cluster-form"
+      size="wide"
     >
-      <p className="m-0 max-w-3xl text-sm text-foreground-light">
-        {t('infra.register.description')}
-      </p>
       <Field id={`${id}-name`} label={t('infra.register.name')} error={errors.name}>
         <Input
           id={`${id}-name`}
@@ -212,16 +205,7 @@ function RegisterClusterForm(): ReactNode {
           </Button>
         </div>
       </fieldset>
-      {errors.form === undefined ? null : (
-        <p className="m-0 text-sm text-destructive" role="alert">
-          {errors.form}
-        </p>
-      )}
-      <div>
-        <Button type="submit" variant="primary" size="small" loading={busy}>
-          {t('infra.register.submit')}
-        </Button>
-      </div>
-    </form>
+      <ResourceSheetAlert>{errors.form}</ResourceSheetAlert>
+    </ResourceSheet>
   )
 }

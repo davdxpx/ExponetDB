@@ -273,7 +273,7 @@ describe('the products and environments pages', () => {
 })
 
 describe('a new environment', () => {
-  it('is chosen for a product in the sheet, offers that product\'s environments as evidence, and is a plan', async () => {
+  it("is chosen for a product in the sheet, offers that product's environments as evidence, and is a plan", async () => {
     const user = userEvent.setup()
     const world = settingsWorld()
     world.on('POST', `/api/v1/products/${PRODUCT}/environments`, (request) => {
