@@ -491,7 +491,16 @@ safe); "Create migration" builds `migration.yaml` from the person's input,
 `up.sql` from the editor and a `verify.sql` skeleton whose checks are
 `SELECT false AS ok` until replaced, lints it (`POST
 /projects/{p}/migrations/lint`) and creates a plan (`POST
-/targets/{t}/migrations/plans`) that opens on the plan page. `?sql=` (at most
+/targets/{t}/migrations/plans`) that opens on the plan page. **[DECIDED,
+maturation WEB-1, UXT-1 F-01, F-11]** The draft sends the project defaults the
+CLI sends from `exponetdb.project.yaml`: the execution role alias (a select over
+the project's execution roles, `migrator` first; a typed alias when they cannot
+be read) and the search path (default `public`), both part of the apply
+checksum; without them the server refuses every draft with
+`unresolved_execution_role`. The form takes focus when it opens, marks its
+required fields with a word, shows a real `verify.sql` example in the
+skeleton, creates the plan without a dialog (P5) and shows a refusal's
+`details.errors` below the button. `?sql=` (at most
 16,384 characters, read as a plain string) and `?mode=draft` open text in a
 new tab with an "opened from a link, not run" note that counts hidden and
 direction characters; history entries and saved queries open the same way.
