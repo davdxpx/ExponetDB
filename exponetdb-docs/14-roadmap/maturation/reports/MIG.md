@@ -354,3 +354,21 @@ migrations-engine 91, application 85, policy 130, registry 12, control-store
 24 files, 275 passed (including `authoring-majors.int.test.ts` on 16, 17,
 18); server `http-migrations`, `http-migration-authoring`, `mcp-plans`,
 `http-registry`, `mcp`: 71 passed.
+
+### REV-MIG round 2
+
+| Finding | Resolution | Tests |
+|---|---|---|
+| P1-1b an unqualified `CREATE TEMP TABLE big` counted as creating `public.big`, so later locks on the live table looked "new" and production lost the lock-risk approval | Fixed at the root (`packages/postgres/src/parser/migration.ts`): `CREATE TEMP`/`TEMPORARY`/`LOCAL TEMP TABLE`, `CREATE TEMP TABLE … AS` and a table in a `pg_temp` schema are recorded as an object in `pg_temp` with no `createdTable` and no expectation (the old expectation on `<search path>.<name>` was also wrong, and so was the `table_without_grant` finding); they create only session state, so no `verify.sql` coverage is needed. `UNLOGGED` stays persistent. Temporary tables stay allowed in bundles (backfills, legacy replays). Same-class check of `createsNewTable`: only an unconditional, persistent `CREATE TABLE` counts; `CREATE TABLE … PARTITION OF` and `LIKE` name other relations whose locks count in full. | lint on grammars 16, 17, 18 for every temporary form (locks count, the index build blocks production, no grant and no coverage finding; UNLOGGED still new); integration `authoring-majors.int.test.ts` on PostgreSQL 16, 17, 18: staging applies the bundle, the production plan keeps `migration.lock-risk` failing. |
+| Verify-check `detail` (row values) returned to every `targets.read` holder on production, also agents (pre-existing since Wave 6) | Fixed (D-MIG-5, recorded as [OD-86](../../../00-product/open-decisions.md#od-86-verify-check-details-are-target-data)): on a target that is not nonprod, `firstFailure.detail` is returned only to a caller who may read that target's rows as `sql_query` would (`query.run` authorization, an allowing `data.read` rule: `humans_only` for agents, no sensitive columns on the target); everyone else gets check name, counts, outcome and a marker. Applied in the operation view (REST, Web App, every MCP tool that returns an operation) and `migration.get`. Nonprod unchanged; audit events and logs never carried it. | over the real public app (PostgreSQL 17): production — owner and a developer bound there see the value, a viewer and an agent API key with `data.read:prod` get the marker; staging unchanged; the suite fails without the change. Unit tests for the masking; the structural coverage test pins that `rowsReadable` checks `query.run`, the `data.read` rule and sensitive columns. |
+
+Merged `origin/main` (with #83) after the fixes: the bundle `bundle-discards` now depends on main's `operation-expired-lease-cancel` (one chain), the discard lock uses `EXDB_HASHED_LOCK_NAMESPACE`, the action's wave is `M`, and the five MCP tools are raised once more over main's released pins (`migration_verify` 5, the others 4).
+
+**Verification after round 2 and the merge (2026-12-05):** `check`,
+`typecheck` (29/29), `boundaries`, `golden:check`, `golden:history origin/main`
+(intact; 80 tool versions unchanged, 5 newly pinned), `secrets`,
+`verify:generated` green; unit: contracts 231, postgres 1 449, migrations 430,
+migrations-engine 91, application 99, policy 130, registry 12, control-store
+28, server 227, cli 234; integration: control-store 119, migrations-engine
+24 files / 280, server (`http-migrations`, `http-migration-authoring`,
+`mcp-plans`, `http-registry`, `mcp`) 73.

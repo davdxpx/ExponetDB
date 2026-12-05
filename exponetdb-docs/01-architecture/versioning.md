@@ -66,6 +66,12 @@ Within a major version, allowed without a version bump:
 
 ## 4. What is deliberately not versioned
 
+**[DECIDED]** (D-14, 2026-12-05) What ships is versioned as four release
+components (`exponetdb`, `cli`, `node-agent`, `sdk`) with SemVer, tags
+`<component>@<version>` and a bundling release train:
+[`../12-operations/versioning.md`](../12-operations/versioning.md). Nothing
+else below gets a version of its own.
+
 - Internal package APIs inside the monorepo (they change together).
 - The Web App (it ships with the server; it uses the same REST API version).
 - Analysis heuristics (lock severity thresholds etc.): they are policy inputs and

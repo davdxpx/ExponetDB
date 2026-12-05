@@ -1,4 +1,4 @@
-import type { Queryable, Tx } from '@exponetdb/control-store'
+import { EXDB_HASHED_LOCK_NAMESPACE, type Queryable, type Tx } from '@exponetdb/control-store'
 import type { PlanContent } from './content.ts'
 import { MigrationError } from './errors.ts'
 import { revisionsOf, storedStream } from './store.ts'
@@ -65,7 +65,7 @@ export async function discardBundle(
   // (and is seen as in_use) or reads this discard.
   await tx.query(
     'migrations.discards.lock',
-    'SELECT pg_advisory_xact_lock(1163412546, hashtext($1))',
+    `SELECT pg_advisory_xact_lock(${EXDB_HASHED_LOCK_NAMESPACE}, hashtext($1))`,
     [discardLockKey(projectId)],
   )
   const newest = (await revisionsOf(tx, projectId, migrationId))[0]
@@ -198,7 +198,7 @@ export function discardLockKey(projectId: string): string {
 export async function holdDiscardLockShared(tx: Tx, projectId: string): Promise<void> {
   await tx.query(
     'migrations.discards.lock_shared',
-    'SELECT pg_advisory_xact_lock_shared(1163412546, hashtext($1))',
+    `SELECT pg_advisory_xact_lock_shared(${EXDB_HASHED_LOCK_NAMESPACE}, hashtext($1))`,
     [discardLockKey(projectId)],
   )
 }
