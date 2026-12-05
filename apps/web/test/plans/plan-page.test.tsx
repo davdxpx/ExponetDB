@@ -860,6 +860,60 @@ describe('the plan review page', () => {
     expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull()
   })
 
+  it('shows what applying needs as the server computed it, and applies and self-approves in one step (D-7, P4)', async () => {
+    const user = userEvent.setup()
+    const world = new World()
+    world.plans.set(
+      PLAN,
+      hostilePlan({
+        state: 'active',
+        operationId: null,
+        class: 'standard',
+        confirmation: {
+          proof: { required: true, withinSeconds: 300, sources: ['policy'] },
+          approvals: 1,
+          coolingSeconds: null,
+          humanOnly: false,
+          // The server asks for the typed path although the class alone would not: never lower.
+          typed: 'path',
+          selfApproveInOneStep: true,
+          why: ['policy_requires_proof', 'policy_requires_approval', 'class_typed_path'],
+          ruleIds: ['target.register-prod-approval'],
+        },
+      } as never),
+    )
+    mountApp(`/changes/plans/${PLAN}`, world)
+    const header = await pageHeader()
+    await user.click(await within(header).findByRole('button', { name: 'Apply' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Apply this plan?' })
+    const needs = within(dialog).getByRole('region', { name: 'What applying needs' })
+    expect(needs).toHaveTextContent(/at most 5 min/)
+    expect(needs).toHaveTextContent(/1 human approval before it runs/)
+    expect(within(dialog).getByLabelText(/To confirm, type the target path/)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('checkbox', { name: /Also approve it as myself/ }))
+    await user.type(
+      within(dialog).getByLabelText(/To confirm, type the target path/),
+      'shop/platform/production',
+    )
+    expect(await axeViolations(dialog)).toEqual([])
+    await user.click(within(dialog).getByRole('button', { name: 'Apply and approve' }))
+    await waitFor(() => expect(world.posts(`/plans/${PLAN}/apply`)).toHaveLength(1))
+    expect(world.posts(`/plans/${PLAN}/apply`)[0]?.body).toEqual({
+      selfApprove: { planHash: HASH, acknowledgeSelfApproval: true },
+    })
+  })
+
+  it('offers no one-step self-approval when the server does not say so', async () => {
+    const user = userEvent.setup()
+    const world = new World()
+    world.plans.set(PLAN, hostilePlan({ state: 'active', operationId: null }))
+    mountApp(`/changes/plans/${PLAN}`, world)
+    const header = await pageHeader()
+    await user.click(await within(header).findByRole('button', { name: 'Apply' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Apply this plan?' })
+    expect(within(dialog).queryByRole('checkbox', { name: /Also approve it as myself/ })).toBeNull()
+  })
+
   it('offers Withdraw in the header only on the person’s own active plan made in the Web App', async () => {
     const world = new World()
     world.plans.set(

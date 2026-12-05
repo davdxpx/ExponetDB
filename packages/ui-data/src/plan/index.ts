@@ -2,6 +2,7 @@
 // All of them are light (no editor, grid or graph library) and render on the first paint.
 export * from './apply-verify-indicators.tsx'
 export * from './approvals-block.tsx'
+export * from './confirmation-requirements.tsx'
 export {
   type ActionAvailability,
   type ExpiryStatus,

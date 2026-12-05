@@ -179,6 +179,9 @@ export const plansMessages = {
   'plans.apply.title': 'Apply this plan?',
   'plans.apply.description':
     'ExponetDB creates an operation that runs this plan on its subject. Applied is not verified: this page shows both outcomes.',
+  'plans.apply.actionSelf': 'Apply and approve',
+  'plans.apply.selfApprove':
+    'Also approve it as myself now: one decision, recorded as my self-approval (the plan needs exactly one approval).',
   'plans.apply.action': 'Apply plan',
   'plans.apply.done': 'Operation {id} is {state}.',
   'plans.operation.what': 'Operation',

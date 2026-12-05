@@ -167,6 +167,13 @@ export function oneStepSelfApproval(
 ): OneStepRefusal | undefined {
   if (session === undefined) return 'web_session_required'
   if (!isSelfApproval(plan, session)) return 'not_own_plan'
+  return oneStepPlanRefusal(plan)
+}
+
+/** The conditions of the one-step path that depend on the plan alone (class, approvals required). */
+export function oneStepPlanRefusal(
+  plan: PlanRecord,
+): 'critical_plan' | 'no_approval_required' | 'several_approvals_required' | undefined {
   if (plan.actionClass === 'critical') return 'critical_plan'
   const required = requiredApprovals(plan)
   if (required === 0) return 'no_approval_required'

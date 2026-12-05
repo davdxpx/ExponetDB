@@ -188,6 +188,7 @@ import { AuditChainReader } from './audit-chain.ts'
 import { type AuditExportQuery, auditExportNdjson, readAuditExport } from './audit-export.ts'
 import { BackupUseCases } from './backups.ts'
 import { BreakGlassUseCases } from './breakglass.ts'
+import { confirmationOf } from './confirmation.ts'
 import { type InstallationHealthSources, readInstallationHealth } from './installation-health.ts'
 import { MigrationUseCases } from './migrations.ts'
 import { NodeUseCases } from './nodes.ts'
@@ -1465,7 +1466,11 @@ export class Application {
       }
       // The operation that applied the plan, if any: readable under the same rule as the plan.
       const operations = await operationsOfPlans(tx, [plan.planId])
-      return planRead(await planView(tx, plan), operations.get(plan.planId))
+      return {
+        ...planRead(await planView(tx, plan), operations.get(plan.planId)),
+        // maturation P4 (workstream APR): what applying it will require, computed by the server.
+        confirmation: await confirmationOf(tx, plan),
+      }
     })
   }
 

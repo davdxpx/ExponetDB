@@ -412,3 +412,45 @@ describe('D-9: batch approval with the combined impact', () => {
     expect(await approvalsOfOperation(own.operationId)).toBe(0)
   })
 })
+
+describe('P4: what applying will require, computed by the server', () => {
+  it('states proof, approvals, one-step self-approval and the typed text from the stored decision', async () => {
+    const prod = await productionTargetPlan()
+    const read = await w.owner.browser.call('GET', `/api/v1/plans/${prod.id}`)
+    expect(read.status, read.text).toBe(200)
+    expect(read.body.confirmation).toMatchObject({
+      proof: { required: true },
+      approvals: 1,
+      coolingSeconds: null,
+      selfApproveInOneStep: true,
+      why: expect.arrayContaining(['policy_requires_approval']),
+      ruleIds: expect.arrayContaining(['target.register-prod-approval']),
+    })
+    const plain = await w.owner.browser.call('POST', '/api/v1/projects', {
+      product: w.ids.slug,
+      slug: 'apr-p4',
+      displayName: 'Requirements',
+    })
+    const plainRead = await w.owner.browser.call('GET', `/api/v1/plans/${plain.body.id}`)
+    expect(plainRead.body.confirmation).toMatchObject({
+      approvals: 0,
+      selfApproveInOneStep: false,
+      typed: 'none',
+    })
+    await w.owner.reauth()
+    const critical = await w.owner.browser.call(
+      'POST',
+      `/api/v1/targets/${w.ids.stagingTarget}/decommission`,
+      { reason: 'maintenance' },
+    )
+    const criticalRead = await w.owner.browser.call('GET', `/api/v1/plans/${critical.body.id}`)
+    expect(criticalRead.body.confirmation).toMatchObject({
+      proof: { required: true, sources: expect.arrayContaining(['action']) },
+      humanOnly: true,
+      typed: 'path_and_effect',
+      selfApproveInOneStep: false,
+    })
+    await w.owner.browser.call('POST', `/api/v1/plans/${critical.body.id}/withdraw`, {})
+    await w.owner.browser.call('POST', `/api/v1/plans/${plain.body.id}/withdraw`, {})
+  })
+})

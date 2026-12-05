@@ -767,6 +767,21 @@ export type ClusterRetireRequest = {
   readonly reason?: string
 }
 
+export type ConfirmationRequirements = {
+  readonly approvals: number
+  readonly coolingSeconds: number | null
+  readonly humanOnly: boolean
+  readonly proof: {
+    readonly required: boolean
+    readonly sources: ReadonlyArray<"action" | "policy">
+    readonly withinSeconds: number | null
+  }
+  readonly ruleIds: readonly string[]
+  readonly selfApproveInOneStep: boolean
+  readonly typed: "none" | "path" | "path_and_effect"
+  readonly why: ReadonlyArray<"kind_requires_proof" | "policy_requires_proof" | "policy_requires_approval" | "critical_self_approval_cooling" | "critical_human_only" | "class_typed_path" | "class_typed_effect" | "policy_requires_other">
+}
+
 export type ConnectionCancelRequest = {
   readonly backendStart: string
   readonly queryStart: string
@@ -2281,6 +2296,7 @@ export type PlanRead = {
   }
   readonly class: "read" | "low" | "standard" | "high" | "critical"
   readonly clientId: string | null
+  readonly confirmation?: ConfirmationRequirements
   readonly contentChecksum: string
   readonly createdAt: string
   readonly decision: "allow" | "require" | "deny"
