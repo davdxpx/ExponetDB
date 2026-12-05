@@ -1,0 +1,189 @@
+# REV-REL: adversarial review of workstream REL (release train, PR process, CI)
+
+| | |
+|---|---|
+| Reviewer | REV-REL (independent session under the orchestrating session) |
+| Reviewed | `feat/maturation-release-process` at `cfdbcb7` (8 commits on top of `origin/xolo/eloquent-archimedes-17t124`, which is now in `main` as `ba7e293b`, #79) |
+| Change set | `git diff origin/xolo/eloquent-archimedes-17t124...cfdbcb7`: 43 files, +5674 −16 |
+| Frame | decisions D-13 to D-16, [REL report](../reports/REL.md), [`versioning.md`](../../../12-operations/versioning.md), [`pull-requests.md`](../../../12-operations/pull-requests.md) |
+| Date | 2026-12-05 |
+
+## Verdict: merge after fixes
+
+The design is sound and the code is careful in most places: no
+`pull_request_target`, the `workflow_run` path is gated on `event == 'push'`
+and `head_branch == 'main'`, every untrusted value reaches the shell only
+through `env:`, every action is pinned to a full SHA, `ci-ok` cannot turn
+green on a failed, cancelled or wrongly skipped job, the docs-only classifier
+fails safe, a missing base tag is red, `updateRef` never forces, and the
+tests, Biome, types, boundaries, secrets and actionlint are green locally.
+
+It should not merge as is, for two reasons that defeat the train's own
+promises ("security releases at once", "never silent"):
+
+1. **P1-1**: the shared `release` concurrency group cancels a *pending*
+   immediate (security) cut whenever another push to `main` queues behind it.
+   GitHub cancels pending runs in a group even with
+   `cancel-in-progress: false`; `main`'s own CI history shows it happening.
+2. **P1-2**: the train recognizes a merge only by its first-parent subject
+   `<title> (#N)`. That depends on a repository setting that is neither
+   documented in the owner steps nor enforced; when it does not hold, merges
+   are silently "Not counted" (a collapsed `<details>` in the summary), and
+   the run stays green.
+
+Also before merge: let the new workflows run once on GitHub (P2-7, none of
+them has ever executed) and fix the P2 findings or record them as accepted
+follow-ups. P3 findings can follow.
+
+## Findings
+
+Legend: **CONFIRMED** = reproduced or proven by the code path plus evidence;
+**PLAUSIBLE** = follows from the code and documented GitHub behavior, not
+reproduced against GitHub.
+
+### P1-1 · Pending release runs are cancelled: an immediate (security) cut can be lost · CONFIRMED
+
+- **Where**: `.github/workflows/release.yml:57-60` (`concurrency: group: release, cancel-in-progress: false`), shared by the `push` (drafts), `workflow_run` (immediate cut), `schedule` (daily cut) and `workflow_dispatch` events.
+- **Scenario**: merge X labeled `security` lands; CI of X finishes; its `workflow_run` cut queues while a `drafts` run of a later merge Y is in progress (or a cut is running). Merge Z is pushed: its `drafts` run queues. GitHub keeps at most one pending run per concurrency group and **cancels the older pending run** ("any existing pending job or workflow in the same concurrency group will be canceled", GitHub Actions concurrency docs). The immediate cut of X is cancelled (grey, not red); nothing retries it. The security release waits for the daily cut, up to 24 h, and only if nothing holds it then. The same can cancel a pending `schedule` cut or a manual `cut`.
+- **Evidence**: the identical pattern on `main`'s CI group (`ci-refs/heads/main`, `cancel-in-progress: false` since VC-018): run for `4c761cba` (#70) queued 2026-11-04 21:50:29 behind the in-progress `17b9afd9` run and was **cancelled** at 21:50:42, 1 s after `cce2ee05` queued (`gh api repos/davdxpx/exponetdb/actions/runs?event=push&branch=main`). `versioning.md:155-156` and the workflow comment ("never cancelled: a cut in flight finishes") claim otherwise.
+- **Also**: the same mechanism means a `main` commit can lose its CI run, so `ci.yml`'s "every commit on main keeps its own result" is not true either, and the `workflow_run` of an urgent merge whose CI run was cancelled as pending never fires (no `success`).
+- **Fix**: do not let drafts runs displace cuts. Options: (a) a separate group for drafts (`release-drafts`), and have drafts skip a component whose `<component>@<next>` tag already exists (so a drafts run racing a cut cannot re-create a draft for a just-published version); (b) on every run, after planning, also act on any urgent merge since the last cut (look at the labels of pending merges for `release: now`/`security` whose CI is green) so that whichever run survives performs the immediate cut; (b) makes the cut independent of which run GitHub keeps. Correct the "never cancelled" claims in `versioning.md` §5 and `ci.yml`.
+
+### P1-2 · Merges are recognized only by the merge subject; a wrong subject is silently ignored · CONFIRMED
+
+- **Where**: `tooling/release/git.ts:76-95` (`%s` of first-parent commits), `tooling/release/train.ts:50-58` (`parseTitle(change.subject, { merge: true })`, failure → `ignored`), `tooling/release/main.ts:118-134` (labels only via `(#N)` in the subject), `train.ts:308-318` (ignored changes rendered only inside `<details>`).
+- **Scenario**: the train needs the merge commit subject to be `<PR title> (#N)`. That holds only while the repository setting `merge_commit_title = PR_TITLE` is set (it is today) and nobody edits the message in the merge dialog. With the GitHub default (`Merge pull request #N from owner/branch`), or an edited message, or a direct push, every such merge is classified "not a Conventional Commit title", contributes nothing, and the run ends green with "nothing pending" or a smaller version. Labels (`breaking`, `security`, `release: now`) are not read for it either, so an urgent merge is never urgent.
+- **Evidence**: `git log --first-parent origin/main` (70 commits): **34** subjects are `Merge pull request #N from …` (#1 to #34), i.e. the setting was changed at some point and is not enforced by anything in this change set. `gh api repos/davdxpx/exponetdb` today: `merge_commit_title: PR_TITLE, merge_commit_message: BLANK, allow_squash_merge: true, allow_rebase_merge: true`. Neither `versioning.md` §9 nor `pull-requests.md` mention the setting (`grep -i "commit message\|PR_TITLE" …` finds nothing). The proposed ruleset restricts the method to `merge` but cannot set the message. `GitHub.pullsOfCommit` (`github.ts`, "The pull requests whose merge produced a commit") exists but is never called.
+- **Fix**: resolve the pull request of each first-parent commit through `GET /commits/{sha}/pulls` (already implemented) and use its title and labels; fall back to the subject only without a token. Make a first-parent commit that touches a component's shipped paths and cannot be attributed to a pull request with a valid title a **warning in the run and the draft**, or red for a cut. Add the setting (`merge_commit_title=PR_TITLE`, squash and rebase off) to the owner steps.
+
+### P2-1 · Interrupted cut after the tag but before the release: the release is lost · CONFIRMED (by code path)
+
+- **Where**: `tooling/release/main.ts:552-557` (per component: `createRef` tag, then `publish`), `main.ts:163-205` (`interrupted` only when the version file is newer than the newest reachable tag), `main.ts:245-260` (`refreshDrafts` deletes drafts of components with nothing pending).
+- **Scenario**: the release commit lands and `exponetdb@0.3.0` is tagged; `publish` (PATCH of the draft) fails (5xx, rate limit, timeout). The run is red. Next run: the newest reachable tag is now `exponetdb@0.3.0`, the version file agrees, nothing is pending, so it is not "interrupted"; `refreshDrafts` **deletes** the still-draft release. Result: a tag without a GitHub release, no error, and the changelog text survives only in `CHANGELOG.md`.
+- **Fix**: treat "tag `<c>@<v>` exists on a release commit but no published release with that tag" as interrupted as well (`listReleases` is already loaded), and never delete a draft whose `tag_name` already exists as a tag; publish it instead.
+
+### P2-2 · `version: major` on a pre-release skips 1.0.0, and applies to every component the PR touches · CONFIRMED
+
+- **Where**: `tooling/release/semver.ts:94-97` (`forceMajor` checked before the pre-release branch), `tooling/release/train.ts:86,122` (the label is per change, applied to every component the change touches).
+- **Evidence**: `bump(parseVersion('1.0.0-alpha.1'), 'none', { forceMajor: true })` → `2.0.0` (ad-hoc script importing `semver.ts`). The SDK is `1.0.0-alpha.1`.
+- **Scenario**: the owner labels the PR that should make ExponetDB `1.0.0` with `version: major`. The PR also touches `packages/contracts` (shipped in exponetdb, cli and sdk): the next cut makes exponetdb `1.0.0`, cli `1.0.0` and, on the next manual SDK cut, sdk `2.0.0` (skipping the 1.0.0 the pre-release was heading for).
+- **Fix**: on a pre-release, `forceMajor` means "leave the pre-release" (`1.0.0-alpha.1` → `1.0.0`) or is refused; and scope the label to components (`version: major` + a component label, or `version: major:exponetdb`), or refuse a cut when a `version: major` merge touches more than one component without an explicit choice.
+
+### P2-3 · Root `package.json` and `bun.lock` release the image and the CLI for tooling changes · CONFIRMED
+
+- **Where**: `tooling/release/components.ts:47-55,69` (`bun.lock`, `package.json` in `extraPaths` of `exponetdb` and `cli`).
+- **Evidence**: `release plan` on a simulated history (tags at `2c6634a`, head `cfdbcb7`; commands below) lists `**tooling:** release train with bundled, per-component versions` under **Features** of both *ExponetDB 0.2.0 → 0.3.0* and *CLI 0.6.0 → 0.7.0*, only because that commit added two scripts to the root `package.json`.
+- **Scenario**: any `fix(deps): bump vitest`, `feat(tooling): …` or a new root script cuts a new image and CLI with nothing shipped changed, and the user-facing changelog lists tooling work. Conversely, the root files that do shape the image build (`tsconfig.base.json`, `tsconfig.react.json`, `biome.json` is not) are not counted.
+- **Fix**: drop root `package.json` (or count only its `workspaces`, `overrides`, `patchedDependencies`), and count `bun.lock` only when the diff changes an entry reachable from the component's run-time closure (or accept that and label lockfile-only PRs `changelog: skip`). Decide `tsconfig.base.json`/`tsconfig.react.json` deliberately.
+
+### P2-4 · The `github.token` fallback under the ruleset is retried as "main moved" and reported wrongly · PLAUSIBLE
+
+- **Where**: `tooling/release/main.ts:532-546` (`422`/`409` from `updateRef` → "main moved while cutting", retry up to 5 times), final error `main.ts:565-567` "main kept moving; gave up after 5 attempts".
+- **Scenario**: ruleset applied, app not installed (or `BOT_CLIENT_ID` unset): `PATCH git/refs/heads/main` with `github.token` is refused by the rules (GitHub answers 422 "Repository rule violations found"). The train re-plans five times, creates five orphan commits, and ends with "main kept moving", hiding the real cause; `versioning.md` §6 promises "red until the app is installed", which is true but with the wrong explanation.
+- **Fix**: retry only when `getRef('heads/main')` actually differs from the planned head; otherwise surface the response body (the rule names) and, for `RELEASE_IDENTITY=fallback`, say that the ruleset forbids the fallback.
+
+### P2-5 · Provenance check: false positives on legitimate product text, false negative on commit messages · CONFIRMED
+
+- **Where**: `tooling/pr/quality.ts:219-227` (`\bClaude\b`, `claude\.(?:ai|com)`, `\bAnthropic\b` in title and description), `quality.ts:230-237` (commit messages checked only for trailers and links).
+- **Evidence** (`evaluate()` on sample payloads, ad-hoc script): title `fix(mcp): Claude Desktop sends no resource parameter` → **red**; description quoting the CIMD URL `https://claude.ai/oauth/mcp-oauth-client-metadata` → **red**; description "Anthropic changed the redirect URI" → **red**. These are product facts: `exponetdb-docs/05-mcp/client-matrix.md:20-21` documents exactly those client URLs, so MCP work will hit this. Meanwhile a commit message body "Written by Claude in a session" → **green**, although CLAUDE.md forbids "Claude" in commit messages.
+- **Fix**: match attribution, not names: `Co-Authored-By:` trailers, `Generated with [`, `🤖`, `claude.ai/code`, `session_[0-9A-Za-z]{8,}`, assistant e-mail addresses, and apply the same set to commit messages; allow product references (`claude.ai/oauth/…`, "Claude Desktop", "Claude Code" as an MCP client) or downgrade name-only hits to warnings.
+
+### P2-6 · Merging turns `main` red on every push, every CI completion and every night until the owner bootstraps · CONFIRMED (by design; acceptable only with the order below)
+
+- **Where**: `release.yml:25-33` (push, workflow_run, schedule), `tooling/release/git.ts:113-125` (no base tag → problem → exit 1). The bootstrap cannot precede the merge (`agent/node/VERSION` exists only from the merge commit on, `versioning.md` §7).
+- **Evidence**: `bun run release plan` on the real repository: four "has no base tag on main" errors, exit 1.
+- **Also**: if the environment `release` does not exist when the first run starts, GitHub **creates it** without any deployment-branch policy; a `BOT_APP_KEY` later added to it is then available to `workflow_dispatch` runs from any branch (whose workflow file a writer controls), unless the owner adds the `main`-only policy.
+- **Fix / owner order**: create the environment `release` with "deployment branches: `main`" **before** merging; merge; run `bootstrap` (dry run, then real) within minutes on the merge commit. Alternatively gate the three automatic triggers on a variable (e.g. `vars.RELEASE_TRAIN != ''`) that the owner sets after the bootstrap, so the red runs are a deliberate state rather than noise.
+
+### P2-7 · None of the new workflows has ever run on GitHub · CONFIRMED
+
+- **Evidence**: `gh api repos/davdxpx/exponetdb/actions/runs?branch=feat/maturation-release-process` → `total_count: 0`; no pull request exists for the branch. Locally `actionlint` passes, but `shellcheck` is not installed here (installing it was not permitted in this session), so actionlint skipped every `run:` script; the `ubuntu-24.04` runners have shellcheck, so the `workflows` job may report findings that were not seen here. `ci-ok`, `changes`, `PR checks` and the cache steps are unexercised.
+- **Fix**: open the pull request (draft) so `ci`, `pr-quality` and `actionlint` with shellcheck run on GitHub before the merge, and check one `ci-ok` result for a docs-only change and one for a code change.
+
+### P2-8 · The CI gate blocks every automatic cut while `main` is red, which is the normal state today · CONFIRMED
+
+- **Where**: `tooling/release/main.ts:350-374`.
+- **Evidence**: `ci` push runs on `main` concluded `failure` for 12 of the 14 commits from `e6f4c77c` (2026-11-03) to `f7e630c4` (2026-11-17), the other two `cancelled`; `ba7e293b` (#79, "green CI on main again") was still running at review time.
+- **Scenario**: every daily and immediate cut is red until `main` is green; the only escape is `RELEASE_REQUIRE_CI=false`, which then releases untested commits for as long as it is set. Also a merge shortly before 04:17 makes that night's cut red ("in_progress").
+- **Fix**: none in code required; state in the owner steps that #79 must have made `main` green before the train is enabled, and let the schedule cut fall back to the newest commit with a green run (a cut of an older head) instead of being red when the newest run is merely in progress.
+
+### P3-1 · PR titles go unescaped into changelogs, release bodies and the draft matching · PLAUSIBLE
+
+- **Where**: `tooling/release/train.ts:141-155` (`entryLine`), `main.ts:227-243,251-254` (drafts found by the body marker `<!-- exponetdb-release-train:draft:<id> -->`).
+- **Scenario**: a merged title containing `<!-- exponetdb-release-train:draft:sdk -->` makes the ExponetDB draft also match the SDK; `refreshDrafts` for `sdk` then updates or deletes it. Titles with `@user` ping people from every release; HTML or link syntax renders in `CHANGELOG.md`. Titles are reviewed by the owner, hence P3.
+- **Fix**: escape `<`, `>`, `@` and backticks in entries; find drafts by `tag_name` prefix `<component>@` plus `draft: true`, not by body text.
+
+### P3-2 · Labels are read at cut time, not merge time · CONFIRMED (by design)
+
+`main.ts:118-134` reads labels of every pending merged PR at each cut. Anyone with triage rights can add `version: major`, `breaking`, `security` or `changelog: skip` to a closed PR and change the next cut. The REL report lists this as a feature; with one owner the risk is small. Fix: freeze labels at merge (record them in the drafts run of the merge push) or ignore label events after `merged_at`.
+
+### P3-3 · `security` label is sticky after a retitle · CONFIRMED
+
+`tooling/pr/quality.ts:310-311,405`: a PR first titled `security: …` gets the label `security`; after a retitle to `fix: …` the label stays, so the merge is still urgent (immediate cut, "Security" section). Fix: remove a sticky label the check itself added when its reason is gone (track it in the comment), or warn.
+
+### P3-4 · `ci-ok` and `PR checks` are self-attesting · PLAUSIBLE (inherent)
+
+A pull request can edit `ci.yml`, `tooling/ci/changes.ts`, `tooling/pr/quality.ts` or add another workflow with a job named `ci-ok`/`PR checks`; the required checks (context name + GitHub Actions app) are then satisfied by its own code. Inherent to `pull_request` checks; mitigation is review of `.github/` and `tooling/` changes (risk label `high` already covers `.github/workflows/`). Mention it in `pull-requests.md` §7.
+
+### P3-5 · Smaller defects
+
+- `.github/workflows/pr-quality.yml:6` names `.github/rulesets/main.json`; the file is `exponetdb-docs/12-operations/rulesets/main.json`. CONFIRMED.
+- `tooling/pr/quality.ts:391-397`: only lines starting exactly with `Constitution-Exception:` are validated; `constitution-exception: …` passes unchecked (sample `constitutionLowercase` green). CONFIRMED.
+- `publish-image.yml`: the version tag `:<version>` is overwritten by every re-run with a fresh build; no check that the tag does not exist yet. CONFIRMED by reading.
+- `release.yml:75`: every push to `main` creates a deployment record for environment `release` (drafts are not deployments); noise in the deployments view. CONFIRMED by GitHub behavior of `environment:`.
+- `agent/node/packaging/build.sh:19`: an explicit version argument still overrides `VERSION`, so a binary can be labeled differently from its tag; refuse a differing argument or drop it.
+- `tooling/release/main.ts:83`: the `::error::` workflow command escapes `\n` but not `%` and `\r` (GitHub's escaping rules); a message with `%0A` in a title renders a fake line break. Cosmetic.
+
+## Areas checked without a finding
+
+- **Workflow security**: no `pull_request_target`; `workflow_run` job gated on `event == 'push'`, `conclusion == 'success'`, `head_branch == 'main'` (a fork branch named `main` cannot reach the environment); every input, title and SHA reaches `run:` through `env:` and is quoted; `persist-credentials: false` everywhere; the token for `git fetch` goes through `GIT_CONFIG_*` env, not argv or logs; job permissions are minimal per job (`release`: contents write, issues/PR/actions read; `pr-quality`: PR/issues write; `label-sync`: issues write); the app key exists only in environment `release` (subject to P2-6); every action pinned to a full SHA (`bun run boundaries` green); `[skip ci]` on the release commit stops the push-triggered `ci` and `release` runs, and no CI run means no `workflow_run` loop.
+- **`ci-ok`**: needs all ten jobs; `always()`; only `success` or (`skipped` and `heavy == false` for heavy jobs) pass; `changes`, `workflows`, `typescript` may never skip; a missing `heavy` output defaults to `true`; a push to `main` always yields `heavy=true`.
+- **Docs-only detection**: `git diff --name-only --no-renames base...head` lists both sides of a rename and deleted files; anything outside `exponetdb-docs/`, top-level `*.md` (except `THIRD_PARTY_NOTICES.md`), issue forms, PR template and `labels.yml` counts as code; `node-runbook.md` counts as code; an empty diff runs everything. No heavy-job test reads `exponetdb-docs/` at run time (only comments reference it).
+- **Release mechanics**: `updateRef` with `force: false`; tag creation after the commit; bootstrap refuses to move an existing tag; version files are rewritten as text (only the literal), the Dockerfile `ARG` must agree; drafts never publish; manual cuts refuse components with nothing pending; SemVer precedence and 0.x rules match `versioning.md` §3 (except P2-2).
+
+## Title parser over `main`'s history
+
+`git log --first-parent origin/main -n 80 --format=%s` gives 70 subjects (the whole first-parent history):
+
+| | count |
+|---|---|
+| subjects with a `(#N)` suffix (real PR titles, #35 to #78) | 36 |
+| of those, rejected as PR titles by `parseTitle` | **2** (both too long: 104 and 110 characters; #43, #37) |
+| legacy subjects `Merge pull request #N from …` (#1 to #34) and `Initial commit` | 34 (rejected; ignored as merges, see P1-2) |
+
+So the title rule would have blocked 2 of 36 (5.6 %) recent real titles, both justifiably. No false rejects on scope or type syntax.
+
+## Commands run
+
+| Command | Result |
+|---|---|
+| `bash tooling/dev/cloud-session.sh` | ready (two local PostgreSQL targets) |
+| `cd tooling && bunx vitest run` | 16 files, **267 passed** |
+| `bun run check` | Biome: 2493 files, no findings |
+| `bun run typecheck` | 29/29 tasks successful |
+| `bun run boundaries` | "boundaries hold (44 components modeled …)" |
+| `bun run secrets` | "no secrets in 3508 tracked files" |
+| `go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7` | exit 0 (**without shellcheck**, not installed; see P2-7) |
+| `bun tooling/pr/labels.ts check` | "labels.yml: 67 labels" |
+| `bun run release plan` (real repository, no tags) | 4 errors "has no base tag on main", exit 1 (red as designed) |
+| `release plan` on a clone with tags at `2c6634a` and `origin/main` = `cfdbcb7` | exponetdb 0.2.0 → 0.3.0 (9), cli 0.6.0 → 0.7.0 (7), node-agent 0.7.1 → 0.8.0 (3), sdk 1.0.0-alpha.1 → 1.0.0-alpha.2 (5); tooling commit counted for exponetdb and cli (P2-3) |
+| `parseTitle` over 70 first-parent subjects | see the table above |
+| `evaluate()` over 12 sample PR payloads | 4 provenance reds on legitimate or attribution text, 1 false green (P2-5); retitle/scope/revert-button cases red as intended |
+| `bump('1.0.0-alpha.1', forceMajor)` | `2.0.0` (P2-2) |
+| `gh api …/actions/runs?event=push&branch=main` | 12 of 14 main runs failed, 2 cancelled (P1-1, P2-8) |
+| `gh api …/actions/runs?branch=feat/maturation-release-process` | 0 runs (P2-7) |
+| `gh api repos/davdxpx/exponetdb` | `merge_commit_title: PR_TITLE`, squash and rebase allowed (P1-2) |
+| `git merge-tree --write-tree origin/main HEAD` | merges cleanly onto `ba7e293b` |
+
+Nothing was applied to the repository: no pull request, tag, release, label,
+environment or setting was created or changed.
+
+## What the owner must do after the fixes (in this order)
+
+1. Set the merge settings: merge commits only, merge commit title = pull request title (P1-2).
+2. Install exponet-bot (Contents read/write, Issues read, Pull requests read, Actions read).
+3. Create the environment `release` with deployment branches limited to `main`, the variable `BOT_CLIENT_ID` and the secret `BOT_APP_KEY`, **before** the merge (P2-6).
+4. Make sure `main` is green after #79 (P2-8).
+5. Merge; immediately run `release` → `bootstrap` on the merge commit, `components=all`, dry run first.
+6. Run `label-sync` once by hand.
+7. Apply the ruleset (replace `EXPONET_BOT_APP_ID`) only after a first cut by the app has worked (P2-4).
