@@ -78,6 +78,14 @@ describe('the OAuth clients page', { timeout: 20_000 }, () => {
     expect(links).toHaveLength(1)
     expect(links[0]).toHaveAttribute('href', page(dcr.id))
     expect(links[0]?.textContent).toContain(HOSTILE)
+    // The client_id sits under the name as untrusted text, so look-alike names stay apart.
+    const shownId = hostile.querySelector('[data-slot="client-id"] [data-untrusted="name"]')
+    expect(shownId?.textContent).toContain(dcr.clientId)
+    expect(within(hostile).queryByRole('button')).toBeNull()
+    // A long CIMD address is cut in the row; the whole value is on the client's page.
+    const longId = row(long.id).querySelector('[data-slot="client-id"]')?.textContent ?? ''
+    expect(longId).not.toContain(long.clientId)
+    expect(longId).toContain('https://agent.example.test/')
     expect(hostile.textContent).toContain('name not verified')
     expect(container.querySelectorAll('img')).toHaveLength(0)
     expect(document.title).not.toBe('1')

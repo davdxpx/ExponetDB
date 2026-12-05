@@ -54,6 +54,8 @@ export const accessLifecycleMessages = {
   'access.review.flag.owner_role': 'Owner',
   'access.review.flag.service_account': 'Service account',
   'access.review.observed': 'Read at {time}.',
+  'access.review.more': 'Bindings after the first {count}',
+  'access.review.loadMore': 'Load more bindings',
   'access.review.scope.global': 'Everything',
   'access.review.lastUsed.hint':
     'Use of a single binding is not recorded, so no time is shown instead of an invented one.',

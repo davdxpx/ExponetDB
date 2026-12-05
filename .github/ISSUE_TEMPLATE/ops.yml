@@ -1,0 +1,34 @@
+name: Ops
+description: Deployment, host, backup or runbook work on an installation.
+title: "ops: "
+labels: ["kind: ops"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merging never deploys: deployments are the owner's and are recorded under
+        `exponetdb-docs/12-operations/deployments/`. Never put credentials, host
+        secrets or production data here.
+  - type: input
+    id: installation
+    attributes:
+      label: Installation or host
+      description: A name from the deployment records, never an address with credentials.
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: Release
+      description: The release to deploy or the one running (e.g. exponetdb@0.3.0, node-agent@0.7.2).
+  - type: textarea
+    id: task
+    attributes:
+      label: Task
+    validations:
+      required: true
+  - type: textarea
+    id: runbook
+    attributes:
+      label: Runbook and rollback
+      description: The runbook section that applies and how to go back.

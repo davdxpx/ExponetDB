@@ -297,6 +297,54 @@ describe('failures before COMMIT (E1, E6, E30)', () => {
   })
 })
 
+// STB-17: the verification row on the target was written without the lease fence, so a worker
+// that lost its lease mid-verify still left a row of a superseded attempt in the target's history.
+describe('a verification whose worker lost its lease', () => {
+  it('writes no verification row on the target; the takeover verifies once', async () => {
+    const id = w.ulid()
+    let expired = false
+    const expireOnVerify = (connector: Connector): Connector =>
+      new Proxy(connector, {
+        get(real, prop) {
+          const value = Reflect.get(real, prop, real)
+          if (prop !== 'forTarget' || typeof value !== 'function') {
+            return typeof value === 'function' ? value.bind(real) : value
+          }
+          return async (...args: Parameters<Connector['forTarget']>) => {
+            const name = String(args[2])
+            if (!expired && name.startsWith('verify/')) {
+              expired = true
+              await w.h.worker.query(
+                'test.failures.expire_lease',
+                `UPDATE operations.operations SET lease_expires_at = clock_timestamp() - interval '1 second'
+                  WHERE operation_id = $1`,
+                [name.slice('verify/'.length)],
+              )
+            }
+            return real.forTarget(...args)
+          }
+        },
+      })
+    const op = await w.apply(
+      await w.plan(t, {
+        bundles: [
+          w.bundle({
+            id,
+            name: 'leaselost',
+            up: 'CREATE TABLE public.leaselost (id int);\n',
+            dependsOn: [base],
+          }),
+        ],
+      }),
+      { wrap: expireOnVerify },
+    )
+    expect(expired).toBe(true)
+    expect(op).toMatchObject({ state: 'succeeded', applyOutcome: 'applied' })
+    const rows = (await verifications(t, id)).filter((r) => r.operationId === op.operationId)
+    expect(rows).toHaveLength(1)
+  })
+})
+
 describe('the reply to COMMIT never arrives (E3)', () => {
   it('reconciles a committed migration as applied: one ledger row, one applied event, verified', async () => {
     const id = w.ulid()
@@ -329,10 +377,49 @@ describe('the reply to COMMIT never arrives (E3)', () => {
     expect(rows.map((r) => r.operationId)).toEqual([op.operationId])
     const applied = (await events(t, id)).filter((e) => e.event === 'applied')
     expect(applied).toHaveLength(1)
+    // STB-14: the change the takeover found is audited like an execute that recorded it.
+    const audited = await w.h.worker.query(
+      'test.failures.audit',
+      `SELECT count(*)::int AS n FROM audit.audit_events
+        WHERE operation_id = $1 AND action = 'migration.apply'`,
+      [op.operationId],
+    )
+    expect(audited.rows[0]?.int('n')).toBe(1)
     expect((await readProgress(w.h.worker, op.operationId))[0]).toMatchObject({
       applyOutcome: 'applied',
       verificationOutcome: 'passed',
     })
+  })
+
+  // STB-13: reconcile reported `applied` for a plan of which only the first migration was in the
+  // ledger, overstating what ran; the per-migration progress was truthful.
+  it('reconciles a plan whose first migration committed and whose second never ran as partially applied', async () => {
+    const first = w.ulid()
+    const second = w.ulid()
+    const op = await w.apply(
+      await w.plan(t, {
+        bundles: [
+          w.bundle({
+            id: first,
+            name: 'partfirst',
+            up: 'CREATE TABLE public.partfirst (id int);\n',
+            dependsOn: [base],
+          }),
+          w.bundle({
+            id: second,
+            name: 'partsecond',
+            up: 'CREATE TABLE public.partsecond (id int);\n',
+            dependsOn: [first],
+          }),
+        ],
+      }),
+      { wrap: lostCommitReply('commit') },
+    )
+    expect(op.applyOutcome).toBe('partially_applied')
+    expect(op.state).not.toBe('succeeded')
+    const ids = (await ledger(t)).map((r) => r.migrationId)
+    expect(ids).toContain(first)
+    expect(ids).not.toContain(second)
   })
 
   it('reconciles a COMMIT that never arrived as not applied, and nothing blocks the next plan', async () => {

@@ -244,8 +244,12 @@ export const AccessReviewItemSchema = z
 export const AccessReviewSchema = z
   .object({
     items: z.array(AccessReviewItemSchema),
-    observedAt: TimestampSchema,
-    nextCursor: z.null(),
+    observedAt: TimestampSchema.meta({
+      description: 'The database instant this page was read at (one statement per page).',
+    }),
+    nextCursor: z.string().max(512).nullable().meta({
+      description: 'More bindings exist when set: pass it as `cursor` for the next page.',
+    }),
   })
   .meta({ id: 'AccessReview' })
 
@@ -529,8 +533,12 @@ export const DisableIdentityRequestSchema = z.strictObject({
 
 /** Bounds of a time-bound role binding (authorization.md §3.2; maturation F-2). */
 export const ROLE_BINDING_EXPIRY = {
-  /** The shortest end ahead of planning, so the plan (15 minutes) can still be applied. */
-  minMinutes: 15,
+  /**
+   * The shortest end ahead of planning: strictly longer than the 15 minutes an access plan
+   * lives (REV-ACC R-7), so a binding applied at the last moment of its plan still has at least
+   * 15 minutes; a plan applied after its end is PLAN_STALE in any case.
+   */
+  minMinutes: 30,
   /** The longest end of any binding (the Control Store refuses more than 366 days). */
   maxMinutes: 365 * 24 * 60,
   /** The incident preset: one target, a reason, at most this long. */
@@ -550,7 +558,7 @@ export const RoleBindingPlanRequestSchema = z.strictObject({
     .optional()
     .meta({
       description:
-        'Time-bound binding (additive): the binding ends this many minutes after planning, on the database clock; the plan names the exact end (`expiresAt` in its content). Absent: no end. Never for the owner role.',
+        'Time-bound binding (additive): 30 minutes to 365 days; the binding ends this many minutes after planning, on the database clock; the plan names the exact end (`expiresAt` in its content). Absent: no end. Never for the owner role.',
     }),
   purpose: z.enum(['incident']).optional().meta({
     description:

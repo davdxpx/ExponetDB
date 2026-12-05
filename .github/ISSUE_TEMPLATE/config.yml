@@ -1,0 +1,9 @@
+# Issue forms only (pull-requests.md §6). A vulnerability is never a public issue.
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability privately
+    url: https://github.com/davdxpx/ExponetDB/security/advisories/new
+    about: Private vulnerability reporting (SECURITY.md). Never put vulnerability details in a public issue.
+  - name: Documentation
+    url: https://github.com/davdxpx/ExponetDB/tree/main/exponetdb-docs
+    about: The product, architecture and operations documentation.
