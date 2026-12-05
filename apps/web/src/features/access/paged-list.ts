@@ -11,8 +11,8 @@ export interface CursorPage<I> {
  * and the cursor of the last page, so the page says "more exist" until it is null. A failed
  * page after others keeps the earlier items (the read turns stale), never an empty list.
  */
-export function loadedPages<I>(
-  query: UseInfiniteQueryResult<InfiniteData<CursorPage<I>, unknown>>,
+export function loadedPages<I, E = Error>(
+  query: UseInfiniteQueryResult<InfiniteData<CursorPage<I>, unknown>, E>,
 ): {
   readonly data: CursorPage<I> | undefined
   readonly error: unknown

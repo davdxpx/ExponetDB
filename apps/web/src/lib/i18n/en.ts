@@ -7,6 +7,7 @@
  */
 import { accessMessages } from './messages/access.ts'
 import { accessAdminMessages } from './messages/access-admin.ts'
+import { accessDetailMessages } from './messages/access-detail.ts'
 import { accountMessages } from './messages/account.ts'
 import { auditMessages } from './messages/audit.ts'
 import { changesMessages } from './messages/changes.ts'
@@ -17,6 +18,7 @@ import { infrastructureMessages } from './messages/infrastructure.ts'
 import { oauthMessages } from './messages/oauth.ts'
 import { plansMessages } from './messages/plans.ts'
 import { projectsMessages } from './messages/projects.ts'
+import { resourceFormMessages } from './messages/resource-forms.ts'
 import { schemaMessages } from './messages/schema.ts'
 import { settingsMessages } from './messages/settings.ts'
 import { sqlMessages } from './messages/sql.ts'
@@ -127,6 +129,8 @@ export const CATALOG_PARTS = {
   accessAdmin: accessAdminMessages,
   audit: auditMessages,
   settings: settingsMessages,
+  resourceForms: resourceFormMessages,
+  accessDetail: accessDetailMessages,
 } as const
 
 export const en = {
@@ -150,6 +154,8 @@ export const en = {
   ...accessAdminMessages,
   ...auditMessages,
   ...settingsMessages,
+  ...resourceFormMessages,
+  ...accessDetailMessages,
 } as const
 
 export type MessageKey = keyof typeof en
