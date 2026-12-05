@@ -15,7 +15,13 @@ import {
 import { acquireLocks, recordLockWait } from './locks.ts'
 import { type PlanRecord, readPlan } from './plans.ts'
 import { closeSuperseded } from './supersede.ts'
-import { type OperationRecord, readOperation, transitionOperation } from './transitions.ts'
+import {
+  appendDeferredAudit,
+  type DeferredAudit,
+  type OperationRecord,
+  readOperation,
+  transitionOperation,
+} from './transitions.ts'
 
 /**
  * The worker's execution loop for one operation (§4): claim, then, by state,
@@ -325,7 +331,11 @@ async function drive(
         // or a wait rolls back to the savepoint and the named operation keeps its state and lock.
         const gate = await tx
           .savepoint(async (sp) => {
-            await closeSuperseded(sp, id, kind, plan, clock)
+            // STB-03, STB-04: the close's audit event is appended last, after the domains are
+            // taken and the target was read, so the chain lock is never held during target I/O
+            // and never taken before a domain row (one lock order: domain rows, then the chain).
+            const deferred: DeferredAudit = []
+            await closeSuperseded(sp, id, kind, plan, { ...clock, deferAudit: deferred })
             const locks = await acquireLocks(sp, id, kind.exclusivity(plan))
             if (!locks.acquired) throw new StartRefused(locks)
             const checked = await withDeadline(
@@ -339,6 +349,7 @@ async function drive(
               found = await options.admit(sp, plan, operation)
             }
             if (found.length > 0) throw new StartRefused(found)
+            await appendDeferredAudit(sp, deferred, clock)
             return undefined
           })
           .catch((error: unknown) => {

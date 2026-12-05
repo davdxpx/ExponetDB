@@ -470,6 +470,14 @@ again. A waiting start (a held domain) is not a failure and does not count.
 The worker loop counts `start_failed` in `exdb_operations_loop_total` and
 logs `operations.start_failed` with the code and the count.
 
+**[DECIDED]** (maturation STB-03, STB-04, 2026-12-05) The close of an
+operation a start supersedes (a recovery plan, a verify revision,
+`operation.force_release`) changes the closed operation and frees its
+domains first, but its audit event is appended last in the start's
+transaction, after the locks, the binding check and the admission
+([`audit.md` §3](./audit.md)): the installation-wide audit chain lock is
+never held while a target answers, and never taken before a domain row.
+
 **[DECIDED]** (maturation STB-02, 2026-12-05) **Cancel after a lost
 worker.** A person may cancel a `queued` operation whose lease has run out
 (a worker crashed between its claim and its start): the guard of the

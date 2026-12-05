@@ -110,10 +110,28 @@ function phaseOf(from: OperationState, to: OperationState): Phase {
   }
 }
 
+/**
+ * Audit events a caller appends later in the same transaction (STB-03, STB-04). The audit append
+ * takes the installation-wide chain lock until COMMIT, so a transaction that still takes domain
+ * rows or reads a target afterwards appends last: the one lock order is domain rows first, the
+ * chain lock last, and nothing waits on the chain while a target answers.
+ */
+export type DeferredAudit = AuditEventInput[]
+
+export async function appendDeferredAudit(
+  tx: Tx,
+  deferred: DeferredAudit,
+  options: { readonly clock: Clock },
+): Promise<void> {
+  for (const event of deferred.splice(0)) {
+    await appendAuditEvent(tx, event, options)
+  }
+}
+
 export async function transitionOperation(
   tx: Tx,
   t: Transition,
-  options: { readonly clock: Clock },
+  options: { readonly clock: Clock; readonly deferAudit?: DeferredAudit },
 ): Promise<OperationRecord> {
   if (!canTransition(t.from, t.to)) {
     throw new OperationError('operation_transition_invalid')
@@ -199,26 +217,27 @@ export async function transitionOperation(
     }
   }
   const phase = phaseOf(t.from, t.to)
-  await appendAuditEvent(
-    tx,
-    {
-      action: 'operation.state_changed',
-      phase,
-      actor: auditActor(t.actor),
-      refs: {
-        operationId: t.operationId,
-        ...(before.planId === null ? {} : { planId: before.planId }),
-      },
-      result: {
-        status: phase === 'failed' ? 'failed' : 'succeeded',
-        applyOutcome: apply,
-        verificationOutcome: verification,
-        ...(t.errorCode === undefined ? {} : { errorCode: t.errorCode }),
-      },
-      changes: { kind: before.kind, from: t.from, to: t.to },
+  const audit: AuditEventInput = {
+    action: 'operation.state_changed',
+    phase,
+    actor: auditActor(t.actor),
+    refs: {
+      operationId: t.operationId,
+      ...(before.planId === null ? {} : { planId: before.planId }),
     },
-    { clock: options.clock },
-  )
+    result: {
+      status: phase === 'failed' ? 'failed' : 'succeeded',
+      applyOutcome: apply,
+      verificationOutcome: verification,
+      ...(t.errorCode === undefined ? {} : { errorCode: t.errorCode }),
+    },
+    changes: { kind: before.kind, from: t.from, to: t.to },
+  }
+  if (options.deferAudit !== undefined) {
+    options.deferAudit.push(audit)
+  } else {
+    await appendAuditEvent(tx, audit, { clock: options.clock })
+  }
   return operationFromRow(afterRow)
 }
 
