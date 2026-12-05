@@ -216,6 +216,9 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         "SELECT id FROM public.accounts WHERE id IN (SELECT id FROM public.accounts WHERE email LIKE 'c%')",
         'WITH c AS (SELECT email FROM public.accounts) SELECT * FROM c',
         'SELECT email FROM public.accounts UNION SELECT email FROM public.accounts',
+        // REV-SEC R-01: a column alias list renames the masked column by position (an oracle).
+        "SELECT a.id FROM public.accounts AS a(id, e) WHERE e LIKE 'canary%'",
+        "SELECT a.id FROM public.accounts AS a(id, e, pw) WHERE pw = 'hunter2'",
       ]) {
         const refused = await read(statement, { sensitiveColumns: patterns })
         expect(refused, statement).toMatchObject({

@@ -501,6 +501,15 @@ describe('settings reads (SEC-01)', () => {
     'SELECT * FROM (SELECT * FROM pg_catalog.pg_roles) s',
     "EXPLAIN SELECT current_setting('app.x')",
     'EXPLAIN SELECT rolconfig FROM pg_catalog.pg_roles',
+    // REV-SEC R-01: a column alias list renames rolconfig (12th) or useconfig (9th) by position.
+    'SELECT x FROM pg_catalog.pg_roles AS r(a,b,c,d,e,f,g,h,i,j,k,x)',
+    'SELECT x FROM pg_catalog.pg_roles r(a,b,c,d,e,f,g,h,i,j,k,x) WHERE r.a = current_user',
+    'SELECT x FROM pg_catalog.pg_user AS u(a,b,c,d,e,f,g,h,x)',
+    'SELECT y FROM (SELECT x FROM pg_catalog.pg_roles AS r(a,b,c,d,e,f,g,h,i,j,k,x)) s(y)',
+    "SELECT count(*) FROM pg_catalog.pg_roles AS r(a,b,c,d,e,f,g,h,i,j,k,x) WHERE x::text LIKE '%secret%'",
+    'SELECT j.x FROM (pg_catalog.pg_roles r JOIN pg_catalog.pg_class c ON false) AS j(a,b,c,d,e,f,g,h,i,k,l,x)',
+    'WITH w(a) AS (SELECT rolname FROM pg_catalog.pg_roles) SELECT a FROM w',
+    'EXPLAIN SELECT x FROM pg_catalog.pg_roles AS r(a,b,c,d,e,f,g,h,i,j,k,x)',
   ]
   const SETTING_RELATIONS: readonly string[] = [
     "SELECT name, setting FROM pg_catalog.pg_settings WHERE name LIKE 'app.%'",

@@ -107,7 +107,14 @@ is refused with `QUERY_NOT_READ_ONLY` and the hint to use a migration.
      (`pg_roles.rolconfig`, `pg_user.useconfig`) are refused by column name,
      and a `*` or whole-row reference in a statement that reads `pg_roles` or
      `pg_user` is refused (`row_to_json(r)`, `r.*`, `TABLE`); other columns of
-     the role views stay readable.
+     the role views stay readable. **[DECIDED]** (maturation review REV-SEC
+     R-01, 2026-12-05) A refusal by column name cannot see a column renamed by
+     position, so in a statement that reads `pg_roles` or `pg_user` every
+     column alias list is refused as well (`pg_roles AS r(a, …, x)`, a join or
+     subquery alias with columns, a CTE column list): before this,
+     `SELECT x FROM pg_catalog.pg_roles AS r(a,b,c,d,e,f,g,h,i,j,k,x)`
+     returned every global `ALTER ROLE … SET` value (reproduced on 16, 17 and
+     18).
    The refusal is `QUERY_CONSTRUCT_UNSUPPORTED` with the audit reason
    `setting` (`relation_secret` for the views). `pg_options_to_table()` stays
    allowed: it only reshapes an option array the caller can already read.
@@ -335,8 +342,10 @@ values.
   their order, their count or an error would answer for the value: a
   predicate, an ordering (also by output name or position), a grouping, a
   join (also `USING` and `NATURAL`), an expression, a window, a subquery, a
-  CTE, a set operation, `DISTINCT`, a whole-row reference, or `*` below the
-  top level (`sensitiveReference` in
+  CTE, a set operation, `DISTINCT`, a whole-row reference, `*` below the
+  top level, or (REV-SEC R-01, 2026-12-05) a column alias list anywhere in
+  the statement, which would rename a masked column by position past these
+  checks by name (`sensitiveReference` in
   `packages/postgres/src/parser/sensitive.ts`; the names of the masked
   columns come from the relations the statement reads).
   A comment-based marking (`[SENSITIVE]`) is not read.
@@ -554,10 +563,13 @@ Control Store bundle `01M4V1SQ7K2D9QHRZ5XW0BN3EA_saved-queries`)
   DEFINER` function that writes, `COPY … TO PROGRAM`, `SELECT pg_sleep(1e6)`,
   `; DROP TABLE` (second statement), comment and dollar-quote tricks: all refused
   or contained.
-- Settings (SEC-01): a database-level and a role-level custom setting holding a
-  canary are set on PostgreSQL 16, 17 and 18; no `SHOW`, `current_setting`,
-  settings view, settings function or role-catalog form returns either canary,
-  for an agent or a person, as a query or `EXPLAIN`
+- Settings (SEC-01): a database-level, a per-database role-level and a
+  global role-level (`ALTER ROLE … SET`, the only kind `pg_roles.rolconfig`
+  and `pg_user.useconfig` show; REV-SEC R-02) custom setting holding a canary
+  are set on PostgreSQL 16, 17 and 18, and the test first proves the reader's
+  catalogs show the global one; no `SHOW`, `current_setting`, settings view,
+  settings function, role-catalog form or column-alias form (R-01) returns
+  any canary, for an agent or a person, as a query or `EXPLAIN`
   (`packages/diagnostics/test/settings-leak.int.test.ts`; the grammar cases in
   `packages/postgres/test/admission.test.ts`).
 - Hostile identifiers in catalog data never break engine SQL (round-trip property
