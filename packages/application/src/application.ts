@@ -564,6 +564,12 @@ function credentialOf(caller: Caller): { session: string | null; grant: string |
     : { session: null, grant: null }
 }
 
+/** The activation a Web App re-authentication confirms (`breakGlassActivation`). */
+export interface ActivationBinding {
+  readonly targets: readonly string[]
+  readonly request: Parameters<typeof activationDigest>[1]
+}
+
 function idempotencyPrincipal(caller: Caller): string {
   return `idn:${identityOf(caller)}`
 }
@@ -1015,9 +1021,12 @@ export class Application {
     meta: RequestMeta,
     session: SessionContext,
     credential: AuthenticationCredential,
+    breakGlassActivation?: ActivationBinding,
   ): Promise<Outcome<ReauthResult>> {
-    return this.#ceremony('auth.reauth', session, () =>
-      finishPasskeyReauth(this.#d.auth, meta, session, credential),
+    return this.#boundReauth(session, breakGlassActivation, () =>
+      this.#ceremony('auth.reauth', session, () =>
+        finishPasskeyReauth(this.#d.auth, meta, session, credential),
+      ),
     )
   }
 
@@ -1025,10 +1034,54 @@ export class Application {
     meta: RequestMeta,
     session: SessionContext,
     code: string,
+    breakGlassActivation?: ActivationBinding,
   ): Promise<Outcome<ReauthResult>> {
-    return this.#ceremony('auth.reauth', session, () =>
-      totpReauth(this.#d.auth, meta, session, code),
+    return this.#boundReauth(session, breakGlassActivation, () =>
+      this.#ceremony('auth.reauth', session, () => totpReauth(this.#d.auth, meta, session, code)),
     )
+  }
+
+  /**
+   * A re-authentication that confirms one break-glass activation (REV-BG F-3, Web): the content
+   * is resolved first (an unknown target refuses before any proof is made), and a successful
+   * proof is recorded bound to the activation digest, the same digest the CLI's step-up binds.
+   * The Web App activation consumes exactly that proof (`breakglass.activation_proofs`).
+   */
+  async #boundReauth(
+    session: SessionContext,
+    binding: ActivationBinding | undefined,
+    run: () => Promise<Outcome<ReauthResult>>,
+  ): Promise<Outcome<ReauthResult>> {
+    if (binding === undefined) {
+      return run()
+    }
+    const digest = await this.#d.auth.store.transaction(
+      'application.breakglass.proof_content',
+      async (tx) => {
+        const targets: string[] = []
+        for (const ref of binding.targets) {
+          const target = await findTarget(tx, ref)
+          if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
+          if (!targets.includes(target.targetId)) targets.push(target.targetId)
+        }
+        return activationDigest(targets, binding.request)
+      },
+    )
+    const outcome = await run()
+    if (!outcome.ok) {
+      return outcome
+    }
+    await this.#d.auth.store.transaction('application.breakglass.proof', (tx) =>
+      tx.query(
+        'application.breakglass.proof',
+        `INSERT INTO breakglass.activation_proofs (reauth_event_id, session_id, identity_id, digest)
+         SELECT s.reauth_event_id, s.session_id, s.identity_id, $2
+           FROM auth.web_sessions s
+          WHERE s.session_id = $1 AND s.reauth_event_id IS NOT NULL`,
+        [session.sessionId, digest],
+      ),
+    )
+    return { ...outcome, value: { ...outcome.value, boundTo: 'breakglass.activate' } }
   }
 
   passkeyOptions(session: SessionContext): Promise<Outcome<CreationOptions>> {

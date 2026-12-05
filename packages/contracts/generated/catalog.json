@@ -9135,7 +9135,8 @@
         "AUTH_CHALLENGE_INVALID",
         "CSRF_FAILED",
         "RATE_LIMITED",
-        "SESSION_EXPIRED"
+        "SESSION_EXPIRED",
+        "TARGET_NOT_FOUND"
       ],
       "method": "post",
       "operationId": "reauthPasskey",
@@ -9149,7 +9150,8 @@
         "AUTH_CHALLENGE_INVALID",
         "CSRF_FAILED",
         "RATE_LIMITED",
-        "SESSION_EXPIRED"
+        "SESSION_EXPIRED",
+        "TARGET_NOT_FOUND"
       ],
       "method": "post",
       "operationId": "reauthTotp",

@@ -4557,6 +4557,39 @@
         ],
         "type": "object"
       },
+      "BreakGlassActivationBinding": {
+        "additionalProperties": false,
+        "properties": {
+          "request": {
+            "$ref": "#/components/schemas/BreakGlassActivateRequest"
+          },
+          "targets": {
+            "items": {
+              "anyOf": [
+                {
+                  "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                {
+                  "description": "Target path <product>/<project>/<environment>.",
+                  "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                  "type": "string"
+                }
+              ],
+              "description": "A target as tgt_ id or as path <product>/<project>/<environment>."
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "targets",
+          "request"
+        ],
+        "type": "object"
+      },
       "BreakGlassActivationRequest": {
         "additionalProperties": false,
         "properties": {
@@ -23829,38 +23862,8 @@
             "type": "string"
           },
           "activation": {
-            "additionalProperties": false,
-            "description": "For `breakglass.activate` (required): the exact activation the person confirms. The receipt is bound to a digest of the targets, rules, duration, uses, incident reference, mode, based-on plan and the reason (by its digest); an activation with any other content is refused (REV-BG F-3).",
-            "properties": {
-              "request": {
-                "$ref": "#/components/schemas/BreakGlassActivateRequest"
-              },
-              "targets": {
-                "items": {
-                  "anyOf": [
-                    {
-                      "description": "Entity id `^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
-                      "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
-                      "type": "string"
-                    },
-                    {
-                      "description": "Target path <product>/<project>/<environment>.",
-                      "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
-                      "type": "string"
-                    }
-                  ],
-                  "description": "A target as tgt_ id or as path <product>/<project>/<environment>."
-                },
-                "maxItems": 5,
-                "minItems": 1,
-                "type": "array"
-              }
-            },
-            "required": [
-              "targets",
-              "request"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/BreakGlassActivationBinding",
+            "description": "For `breakglass.activate` (required): the exact activation the person confirms. The receipt is bound to a digest of the targets, rules, duration, uses, incident reference, mode, based-on plan and the reason (by its digest); an activation with any other content is refused (REV-BG F-3)."
           },
           "planId": {
             "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
