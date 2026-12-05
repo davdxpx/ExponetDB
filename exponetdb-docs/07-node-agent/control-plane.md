@@ -376,10 +376,12 @@ and `apps/web/test/plans/plan-page.test.tsx`.
 (`node.prod-apply-approval`,
 [policy-engine.md §4](../02-control-plane/policy-engine.md#4-rule-catalog-v1)):
 the operation is created `awaiting_approval` and the worker creates no job
-for it before the approvals are given. The tier is the derived tier of the
-cluster (for `node.config.update`, of the node's server) as the registry
-reports it at planning, at acceptance and again before the worker starts the
-operation; an unknown tier counts as production. A plan whose cluster became
+for it before the approvals are given. The tier is the effective tier of the
+cluster (for `node.config.update`, of the node's server): the stricter of the
+derived and the declared tier (**[DECIDED]** maturation D-10, rule version 3;
+a declared `nonprod` cluster without a live target is nonprod), as the
+registry reports it at planning, at acceptance and again before the worker
+starts the operation; an unknown tier counts as production. A plan whose cluster became
 production after planning is stale at apply, and a queued operation whose
 tier or approvals changed before it started fails as `PLAN_STALE` without
 a job (the worker's dispatch admission,

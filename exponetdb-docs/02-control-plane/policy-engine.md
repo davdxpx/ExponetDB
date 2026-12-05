@@ -240,9 +240,16 @@ before they are returned ([`../03-database-model/sql-execution-security.md`](../
 
 **[DECIDED]** (Wave 5 correction F2, `packages/policy/src/catalog/nodes.ts`)
 `node.prod-apply-approval` as implemented: severity `require`, not
-overridable, parameter `approvals` (default 1, 1 to 10), version 2
+overridable, parameter `approvals` (default 1, 1 to 10), version 3
 (**[DECIDED]** Wave 8, owner decision S3: version 1 lacked
-`postgres.roles.verifier.set`). It
+`postgres.roles.verifier.set`; **[DECIDED]** maturation D-10, 2026-12-05:
+version 3 reads the cluster's **effective tier**, the stricter of its
+derived tier and its declared tier (OD-22): production when a live target
+or the declaration says so, nonprod when the targets or, without a live
+target, the declaration say nonprod, unknown otherwise; a server is
+production when any of its clusters is and nonprod only when every one is;
+a declared `nonprod` staging cluster without a target no longer meets the
+production approval, as backups already did). It
 applies to every apply of the Wave 5 catalog on a node or cluster:
 `postgres.config.apply`, `postgres.reload`, `postgres.restart`,
 `postgres.hba.apply`, `postgres.roles.apply`, `postgres.extensions.apply`,
