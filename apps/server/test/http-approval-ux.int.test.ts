@@ -821,3 +821,113 @@ describe('D-12: a production apply through a person’s CLI needs a proof of pre
     await w.drive()
   })
 })
+
+describe('the plan in words and its real subject (walkthroughs UXT-2 F5/F10, UXT-3 F-4)', () => {
+  it('names person, role and scope of a role binding, and confirms the person, not a target', async () => {
+    await w.owner.reauth()
+    const invited = await w.owner.browser.call('POST', '/api/v1/identities', {
+      email: `dana-${Date.now()}@example.test`,
+      displayName: 'Dana <b>Ops</b>',
+    })
+    expect(invited.status, invited.text).toBe(201)
+    const planned = await w.owner.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: invited.body.identity.id,
+      roleId: 'operator',
+      scope: { kind: 'target', targetId: w.ids.productionTarget },
+    })
+    expect(planned.status, planned.text).toBe(201)
+    const read = await w.owner.browser.call('GET', `/api/v1/plans/${planned.body.id}`)
+    const c = read.body.confirmation
+    expect(c.summary.sentence).toBe('Give {person} the role {role} on {scope}.')
+    expect(c.summary.facts).toEqual([
+      { name: 'person', label: 'Person', value: 'Dana <b>Ops</b>', untrusted: true },
+      { name: 'role', label: 'Role', value: 'operator', untrusted: true },
+      {
+        name: 'scope',
+        label: 'Applies to',
+        value: `target ${w.ids.slug}/platform/production`,
+        untrusted: true,
+      },
+    ])
+    // The sentence never carries a name: the names are facts, rendered as untrusted text.
+    expect(c.summary.sentence).not.toContain('Dana')
+    expect(c.subject).toMatchObject({ kind: 'person', label: 'Dana <b>Ops</b>' })
+    expect(c.subject.typedName).toBe('the person’s name')
+    await w.owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/withdraw`, {})
+  })
+
+  it('a server record is a server, not a production target, and a production target says so', async () => {
+    await w.owner.reauth()
+    const server = await w.owner.browser.call('POST', '/api/v1/servers', {
+      displayName: 'words host',
+      provider: 'other',
+    })
+    const read = await w.owner.browser.call('GET', `/api/v1/plans/${server.body.id}`)
+    // The new server is the subject, by the name the plan gives it; its tier is not known.
+    expect(read.body.confirmation.subject).toMatchObject({
+      kind: 'server',
+      label: 'words host',
+      production: 'unknown',
+    })
+    expect(read.body.confirmation.summary.sentence).not.toMatch(/target/i)
+    expect(read.body.confirmation.summary.facts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'displayName', value: 'words host', untrusted: true }),
+      ]),
+    )
+    const prod = await productionTargetPlan()
+    const prodRead = await w.owner.browser.call('GET', `/api/v1/plans/${prod.id}`)
+    expect(prodRead.body.confirmation.subject).toMatchObject({ production: 'yes' })
+    // The approver's own requirement is stated before anyone starts (UXT-4 F7).
+    expect(prodRead.body.confirmation.approve).toEqual({
+      proof: { required: true, withinSeconds: 300 },
+      selfApprovalAcknowledged: true,
+    })
+    await w.owner.browser.call('POST', `/api/v1/plans/${server.body.id}/withdraw`, {})
+  })
+})
+
+describe('F-13: a stale session must re-authenticate for sensitive actions', () => {
+  it('a production role binding and an API key both ask for a fresh proof once the proof is old', async () => {
+    await w.owner.reauth()
+    const invited = await w.owner.browser.call('POST', '/api/v1/identities', {
+      email: `stale-${Date.now()}@example.test`,
+    })
+    const planned = await w.owner.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: invited.body.identity.id,
+      roleId: 'viewer',
+      scope: { kind: 'target', targetId: w.ids.productionTarget },
+    })
+    expect(planned.status, planned.text).toBe(201)
+    const accounts = await w.owner.browser.call('POST', '/api/v1/service-accounts', {
+      displayName: `stale-bot-${Date.now()}`,
+    })
+    await w.db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query(
+        `UPDATE auth.reauth_events SET occurred_at = occurred_at - interval '10 minutes'`,
+      )
+      await c.query(`UPDATE auth.web_sessions SET reauth_at = reauth_at - interval '10 minutes'
+                      WHERE reauth_at IS NOT NULL`)
+      await c.query('COMMIT')
+    })
+    const applied = await w.owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
+    expect([applied.status, applied.body?.code]).toEqual([401, 'REAUTH_REQUIRED'])
+    expect(accounts.status, accounts.text).toBe(201)
+    const key = await w.owner.browser.call(
+      'POST',
+      `/api/v1/service-accounts/${accounts.body.id}/api-keys`,
+      {
+        scopes: ['targets.read'],
+        restrictions: { tiers: ['nonprod'], targets: { kind: 'all' } },
+        lifetimeDays: 30,
+      },
+    )
+    expect([key.status, key.body?.code]).toEqual([401, 'REAUTH_REQUIRED'])
+    // With a fresh proof the same apply goes through.
+    await w.owner.reauth()
+    const fresh = await w.owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
+    expect(fresh.status, fresh.text).toBe(202)
+  })
+})

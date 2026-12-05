@@ -789,6 +789,13 @@ export type ClusterRetireRequest = {
 
 export type ConfirmationRequirements = {
   readonly approvals: number
+  readonly approve: ({
+    readonly proof: {
+      readonly required: boolean
+      readonly withinSeconds: number | null
+    }
+    readonly selfApprovalAcknowledged: boolean
+  }) | null
   readonly coolingSeconds: number | null
   readonly humanOnly: boolean
   readonly proof: {
@@ -798,6 +805,21 @@ export type ConfirmationRequirements = {
   }
   readonly ruleIds: readonly string[]
   readonly selfApproveInOneStep: boolean
+  readonly subject: {
+    readonly kind: "target" | "cluster" | "node" | "server" | "person" | "policy_rule" | "project" | "product" | "environment" | "installation"
+    readonly label: string
+    readonly production: "yes" | "no" | "unknown"
+    readonly typedName: string
+  }
+  readonly summary: {
+    readonly facts: ReadonlyArray<{
+      readonly label: string
+      readonly name: string
+      readonly value: string
+      readonly "x-untrusted"?: boolean
+    }>
+    readonly sentence: string
+  }
   readonly typed: "none" | "path" | "path_and_effect"
   readonly why: ReadonlyArray<"kind_requires_proof" | "policy_requires_proof" | "cli_production_requires_proof" | "policy_requires_approval" | "critical_self_approval_cooling" | "critical_human_only" | "class_typed_path" | "class_typed_effect" | "policy_requires_other">
 }
