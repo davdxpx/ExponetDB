@@ -51,6 +51,7 @@ import {
 import { type LintEntry, lintEntry, migrationAnalysis, resolutionFinding } from './analysis.ts'
 import { isCoveredRow } from './baseline-covers.ts'
 import type { PlanContent, PlanItem } from './content.ts'
+import { discardedRevisions } from './discard.ts'
 import { divergenceDetails, ledgerDivergence } from './divergence.ts'
 import { MigrationError } from './errors.ts'
 import { collectEvidence, evidenceTargetOf } from './evidence.ts'
@@ -462,6 +463,18 @@ async function readLive(
     chosen,
     observed !== null,
   )
+  // Maturation F-10: a discarded revision is never planned again; a newer revision revives it.
+  const discards = await discardedRevisions(tx, project.projectId)
+  const refused = order.filter((r) => r.revision <= (discards.get(r.migrationId) ?? 0))
+  if (refused.length > 0) {
+    throw new RegistryError('VALIDATION_FAILED', {
+      errors: refused.slice(0, 20).map((r) => ({
+        path: '/migrationIds',
+        code: 'bundle_discarded',
+        message: `${r.migrationId} (revision ${r.revision}) was discarded; submit a new revision of it to plan it again.`,
+      })),
+    })
+  }
   const verifications = observed === null ? await readVerifications(rtx) : []
   const roles = [
     ...new Set(order.map((r) => resolved.roles[executionAlias(r)]).filter((r) => r !== undefined)),

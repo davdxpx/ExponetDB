@@ -328,3 +328,31 @@ describe('project-level migration reads per role (F-07, F-08)', () => {
     expect(denied.body.code).not.toBe(undefined)
   })
 })
+
+describe('discarding a pending bundle over REST (F-10)', () => {
+  const discard = (who: Person, body: object = {}) =>
+    who.browser.call(
+      'POST',
+      `/api/v1/projects/${world.projectId}/bundles/${BUNDLE_ID}/discard`,
+      body,
+    )
+
+  it('is refused without migrations.plan, concealed outside the project, and allowed to the staging developer with an audit event', async () => {
+    const viewer = await discard(vic)
+    expect(viewer.status, viewer.text).toBe(403)
+    const outsider = await discard(nora)
+    expect(outsider.status, outsider.text).toBe(404)
+    const ok = await discard(bob, { reason: 'Replaced by a corrected bundle.' })
+    expect(ok.status, ok.text).toBe(200)
+    expect(ok.body).toMatchObject({ migrationId: BUNDLE_ID, revision: 1, status: 'discarded' })
+    const again = await discard(bob)
+    expect(again.body).toMatchObject({ status: 'unchanged' })
+    const { rows } = await storeOf(db, 'exdb_worker').query(
+      'test.discard.audit',
+      `SELECT count(*)::int AS n FROM audit.audit_events
+        WHERE action = 'migration.bundle.discarded' AND (event::jsonb)->'refs'->'migrationIds' ? $1`,
+      [BUNDLE_ID],
+    )
+    expect(rows[0]?.int('n')).toBe(1)
+  })
+})

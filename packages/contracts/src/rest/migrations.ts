@@ -164,6 +164,29 @@ export const BundleIngestResultSchema = z
   })
   .meta({ id: 'MigrationBundleIngestResult' })
 
+/** Maturation F-10: discard a pending bundle that will never be applied. */
+export const BundleDiscardRequestSchema = z
+  .strictObject({
+    reason: untrustedText(
+      500,
+      'Why the bundle will never be applied; stored with the discard (the audit records its length).',
+    )
+      .min(1)
+      .optional(),
+  })
+  .meta({ id: 'MigrationBundleDiscardRequest' })
+
+export const BundleDiscardResultSchema = z
+  .object({
+    migrationId: MigrationIdSchema,
+    revision: z.int().min(1).meta({
+      description: 'The newest revision the discard covers; a newer revision is pending again.',
+    }),
+    status: z.enum(['discarded', 'unchanged']),
+    discardedAt: TimestampSchema,
+  })
+  .meta({ id: 'MigrationBundleDiscardResult' })
+
 export const BundleViewSchema = z
   .object({
     projectId: ProjectIdSchema,
@@ -1156,6 +1179,8 @@ export type BundleIngestResult = z.infer<typeof BundleIngestResultSchema>
 export type BundleView = z.infer<typeof BundleViewSchema>
 export type BundleFile = z.infer<typeof BundleFileSchema>
 export type BundleIngestRequest = z.infer<typeof BundleIngestRequestSchema>
+export type BundleDiscardRequest = z.infer<typeof BundleDiscardRequestSchema>
+export type BundleDiscardResult = z.infer<typeof BundleDiscardResultSchema>
 export type BundleRevision = z.infer<typeof BundleRevisionSchema>
 export type SourceClaim = z.infer<typeof SourceClaimSchema>
 export type SourceReference = z.infer<typeof SourceReferenceSchema>

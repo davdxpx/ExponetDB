@@ -1136,6 +1136,21 @@ export const MigrationStatusSchema = z
     }),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,
+    discarded: z
+      .array(
+        z.object({
+          migrationId: MigrationIdSchema,
+          name: name(64, 'Migration name.'),
+          revision: z.int().min(1),
+          discardedAt: TimestampSchema,
+        }),
+      )
+      .max(1000)
+      .optional()
+      .meta({
+        description:
+          'Maturation F-10, additive: bundles of the project discarded as never to be applied, newest revision covered; they are not pending (REST only).',
+      }),
   })
   .meta({ id: 'MigrationStatus' })
 

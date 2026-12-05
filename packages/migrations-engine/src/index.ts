@@ -7,6 +7,13 @@ export {
 } from './analysis.ts'
 export { type PlanContent, PlanContentInvalid, type PlanItem, planContent } from './content.ts'
 export { type ExpectedSchema, type MigrationKindDeps, projectRegistry } from './deps.ts'
+export {
+  type DiscardResult,
+  discardBundle,
+  discardedAt,
+  discardedIds,
+  discardedRevisions,
+} from './discard.ts'
 export { divergenceDetails, type LedgerDivergence } from './divergence.ts'
 export { MigrationError } from './errors.ts'
 export {
