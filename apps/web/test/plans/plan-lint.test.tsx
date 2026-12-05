@@ -51,9 +51,48 @@ describe('the lint findings of a plan (UXT-1 F-02)', () => {
     expect(screen.getByText('Blocks the plan')).toBeInTheDocument()
     expect(screen.getByText('Warning')).toBeInTheDocument()
     expect(screen.getByText('table_without_grant')).toBeInTheDocument()
-    expect(document.body.textContent).toContain('up.sql, line 3')
+    expect(document.body.textContent).toContain('up.sql · Statement 1 · Line 3')
     expect(document.body.textContent).toContain('U+202E')
     expect(document.body.textContent).toContain('Grant the table to the roles that read it.')
+    expect(await axeViolations()).toEqual([])
+  })
+
+  it('shows the MIG finding shape: will block production, raised level, column and code (MIG F-02)', async () => {
+    render(
+      <PlanLintBlock
+        plan={plan([
+          {
+            migrationId: ID,
+            lint: [
+              finding({ blocking: false, blocksProduction: true, column: 7, code: 'L012' }),
+              finding({ level: 'error', escalatedFrom: 'warn', rule: 'another_rule' }),
+              finding({
+                blocking: false,
+                blocksProduction: false,
+                rule: 'harmless',
+                level: 'info',
+              }),
+            ],
+          },
+        ])}
+      />,
+    )
+    const rows = [...document.querySelectorAll('[data-finding]')]
+    // Blocking first, then what will block production, then the rest.
+    expect(rows.map((row) => row.getAttribute('data-finding'))).toEqual([
+      'another_rule',
+      'table_without_grant',
+      'harmless',
+    ])
+    expect(rows[0]).toHaveTextContent('Error (raised from Warning for this tier)')
+    expect(rows[1]).toHaveTextContent('Does not block')
+    expect(rows[1]).toHaveTextContent('Will block production')
+    expect(rows[1]).toHaveTextContent('Line 3, column 7')
+    expect(rows[1]).toHaveTextContent('L012')
+    expect(rows[2]?.querySelector('[data-will-block-production]')).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '3 findings, 1 of them block this plan. 1 more will block the production plan of these migrations.',
+    )
     expect(await axeViolations()).toEqual([])
   })
 

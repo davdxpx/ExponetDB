@@ -664,6 +664,21 @@ it (`exponetdb cluster credential submit <cluster> <role>`) and watches the
 credential until the worker verified it. It survives a sign-in (a safe
 return target with the cluster and role only).
 
+### 5.1 Migration authoring shapes (maturation MIG, rendered by WEB-1)
+
+**[OBSERVED]** What the Web App draws from the migration authoring fields
+the server added on `feat/maturation-migration-authoring`
+([report MIG](../14-roadmap/maturation/reports/MIG.md#what-web-1-needs-to-render)):
+
+- **Lint findings, on every plan.** Each finding of
+  `change.analysis.perMigration[].lint` shows whether it blocks this plan,
+  "Will block production" when it does not block here but `blocksProduction`
+  is true (a staging plan), its level with "(raised from … for this tier)"
+  when `escalatedFrom` differs, the rule and lint code, the migration, file,
+  statement number, line and column, the message and the remediation as
+  untrusted text. Blocking findings come first, then those that will block
+  production; the summary counts both.
+
 ## 6. States every page must render
 
 Loading (skeleton matching the final layout), **failed read** ("could not read
