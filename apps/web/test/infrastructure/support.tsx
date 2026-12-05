@@ -276,6 +276,8 @@ export function bootstrapSql(over: Partial<ClusterBootstrapSql> = {}): ClusterBo
 export class World {
   /** The permissions the signed-in person holds (at any scope): an administrator by default. */
   permissions: Permission[] = ['registry.manage']
+  /** The scopes of a permission in `me`; a permission not here is held globally. */
+  readonly permissionScopes = new Map<Permission, unknown[]>()
   /** The role bootstrap SQL the cluster answers with. */
   bootstrap: ClusterBootstrapSql = bootstrapSql()
   servers: Server[] = [server()]
@@ -344,7 +346,7 @@ function me(world: World) {
     bindings: [],
     effectivePermissions: world.permissions.map((permission) => ({
       permission,
-      scopes: [{ kind: 'global' }],
+      scopes: world.permissionScopes.get(permission) ?? [{ kind: 'global' }],
     })),
   }
 }

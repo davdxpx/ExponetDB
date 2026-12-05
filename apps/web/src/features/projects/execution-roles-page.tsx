@@ -11,6 +11,7 @@ import {
   Textarea,
 } from '@exponetdb/ui'
 import {
+  NotPermittedState,
   ObservedTime,
   PageContainer,
   PageHeader,
@@ -26,17 +27,21 @@ import {
   useLinkComponent,
 } from '@exponetdb/ui-patterns'
 import { queryOptions, useQuery } from '@tanstack/react-query'
-import { type ReactNode, useId, useState } from 'react'
+import { createContext, type ReactNode, useContext, useId, useState } from 'react'
 import type { ApiClient } from '../../lib/api/client.ts'
 import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
+import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
+import { useMe } from '../../lib/session/guard.tsx'
+import { holdsAt } from '../../lib/session/holds-at.ts'
 import { projectHref } from '../../shell/navigation.ts'
 import { NotFoundPage } from '../../shell/not-found.tsx'
 import { isSlug } from '../target/params.ts'
+import { nounPhrase } from '../target/phrases.ts'
 import { useGuardedPlan } from '../targets/plan-request.ts'
 import { FormDialog } from '../wave9/form-dialog.tsx'
-import { ActionButton, SelectField, useHolds } from '../wave9/parts.tsx'
+import { ActionButton, SelectField } from '../wave9/parts.tsx'
 import {
   aliasRows,
   bindingsToSend,
@@ -147,6 +152,7 @@ function ExecutionRolesOfProject({
               </p>
             ) : (
               <ExecutionRoles
+                productId={row.project.productId}
                 projectId={row.project.id}
                 product={product}
                 project={project}
@@ -178,41 +184,66 @@ function ProjectLink({
   )
 }
 
+/** The product and project the page is about: what a scoped permission check needs. */
+const ScopeContext = createContext<{ readonly productId: string; readonly projectId: string }>({
+  productId: '',
+  projectId: '',
+})
+
 function ExecutionRoles({
+  productId,
   projectId,
   product,
   project,
   show,
 }: {
+  readonly productId: string
   readonly projectId: string
   readonly product: string
   readonly project: string
   readonly show: ExceptionFilter
 }): ReactNode {
   const { client } = useApi()
-  const query = useQuery(executionRolesQuery(client, projectId))
+  const me = useMe()
+  // A project read needs migrations.read on the installation, the product or the project; an
+  // environment binding does not cover it and the server answers NOT_FOUND (REV-WEB1 P1-2).
+  const permitted = holdsAt(me, 'migrations.read', { productId, projectId })
+  const query = useQuery({ ...executionRolesQuery(client, projectId), enabled: permitted })
+  const refused =
+    query.isError && ['not_permitted', 'not_found'].includes(classifyFailure(query.error).kind)
+  if (!permitted || refused) {
+    return (
+      <NotPermittedState
+        what={nounPhrase('executionRoles.what')}
+        permission="migrations.read"
+        headingLevel={2}
+      />
+    )
+  }
   return (
-    <ReadableView
-      readable={toReadable(query)}
-      what={t('executionRoles.what')}
-      onRetry={() => void query.refetch()}
-      onRefresh={() => void query.refetch()}
-      busy={query.isFetching}
-      headingLevel={2}
-      ready={(roles) => (
-        <div className="flex flex-col gap-10">
-          <ProjectMap roles={roles} />
-          <Environments roles={roles} projectId={projectId} />
-          <Exceptions
-            roles={roles}
-            projectId={projectId}
-            product={product}
-            project={project}
-            show={show}
-          />
-        </div>
-      )}
-    />
+    <ScopeContext.Provider value={{ productId, projectId }}>
+      <ReadableView
+        readable={toReadable(query)}
+        what={nounPhrase('executionRoles.what')}
+        onRetry={() => void query.refetch()}
+        onRefresh={() => void query.refetch()}
+        busy={query.isFetching}
+        headingLevel={2}
+        ready={(roles) => (
+          <div className="flex flex-col gap-10">
+            <ProjectMap roles={roles} />
+            <Environments roles={roles} projectId={projectId} />
+            <Exceptions
+              roles={roles}
+              projectId={projectId}
+              product={product}
+              project={project}
+              show={show}
+            />
+          </div>
+        )}
+      />
+    </ScopeContext.Provider>
   )
 }
 
@@ -395,11 +426,21 @@ function EnvironmentRoles({
   )
 }
 
-function useManageReason(): string | undefined {
-  const holds = useHolds()
-  return holds('registry.manage')
-    ? undefined
-    : t('executionRoles.notPermitted', { permission: 'registry.manage' })
+/**
+ * Why the person may not plan a change in an environment: `registry.manage` must cover the
+ * environment (an installation, product, project or that environment's binding). Without an
+ * environment, any environment of the project counts.
+ */
+function useManageReason(environmentIds?: readonly string[]): string | undefined {
+  const me = useMe()
+  const { productId, projectId } = useContext(ScopeContext)
+  const covered =
+    environmentIds === undefined
+      ? holdsAt(me, 'registry.manage', { productId, projectId })
+      : environmentIds.some((environmentId) =>
+          holdsAt(me, 'registry.manage', { productId, projectId, environmentId }),
+        )
+  return covered ? undefined : t('executionRoles.notPermitted', { permission: 'registry.manage' })
 }
 
 /**
@@ -419,7 +460,7 @@ function ChangeBindings({
   const { client } = useApi()
   const createPlan = useGuardedPlan()
   const id = useId()
-  const notPermitted = useManageReason()
+  const notPermitted = useManageReason([environment.environmentId])
   const aliases = Object.keys(defaults).sort()
   const [open, setOpen] = useState(false)
   const [fields, setFields] = useState<Readonly<Record<string, string>>>({})
@@ -485,7 +526,9 @@ function ChangeBindings({
         <p className="m-0 text-xs text-foreground-light">
           {Object.keys(roles).length === 0
             ? t('executionRoles.bindings.none')
-            : t('executionRoles.bindings.count', { count: Object.keys(roles).length })}
+            : Object.keys(roles).length === 1
+              ? t('executionRoles.bindings.countOne')
+              : t('executionRoles.bindings.count', { count: Object.keys(roles).length })}
         </p>
       </FormDialog>
     </>
@@ -521,24 +564,28 @@ function Exceptions({
         description={t('executionRoles.exceptions.description')}
         action={<DeclareException roles={roles} projectId={projectId} />}
       />
-      <nav aria-label={t('executionRoles.exceptions.filter')} className="flex gap-3 text-sm">
-        <Link
-          href={base}
-          aria-current={show === 'active' ? 'page' : undefined}
-          className={
-            show === 'active' ? 'font-medium' : 'text-foreground-light underline focus-ring'
-          }
-        >
-          {t('executionRoles.exceptions.show.active')}
-        </Link>
-        <Link
-          href={`${base}?show=all`}
-          aria-current={show === 'all' ? 'page' : undefined}
-          className={show === 'all' ? 'font-medium' : 'text-foreground-light underline focus-ring'}
-        >
-          {t('executionRoles.exceptions.show.all', { count: revoked })}
-        </Link>
-      </nav>
+      {revoked === 0 && show === 'active' ? null : (
+        <nav aria-label={t('executionRoles.exceptions.filter')} className="flex gap-3 text-sm">
+          <Link
+            href={base}
+            aria-current={show === 'active' ? 'page' : undefined}
+            className={
+              show === 'active' ? 'font-medium' : 'text-foreground-light underline focus-ring'
+            }
+          >
+            {t('executionRoles.exceptions.show.active')}
+          </Link>
+          <Link
+            href={`${base}?show=all`}
+            aria-current={show === 'all' ? 'page' : undefined}
+            className={
+              show === 'all' ? 'font-medium' : 'text-foreground-light underline focus-ring'
+            }
+          >
+            {t('executionRoles.exceptions.show.all', { count: revoked })}
+          </Link>
+        </nav>
+      )}
       {shown.length === 0 ? (
         <p className="m-0 text-sm text-foreground-light" data-empty="exceptions">
           {show === 'all'
@@ -658,7 +705,7 @@ function DeclareException({
   const { client } = useApi()
   const createPlan = useGuardedPlan()
   const id = useId()
-  const notPermitted = useManageReason()
+  const notPermitted = useManageReason(roles.environments.map((e) => e.environmentId))
   const first = roles.environments[0]?.environmentId ?? ''
   const [open, setOpen] = useState(false)
   const [environmentId, setEnvironmentId] = useState(first)
@@ -778,7 +825,7 @@ function RevokeException({
   const { client } = useApi()
   const createPlan = useGuardedPlan()
   const id = useId()
-  const notPermitted = useManageReason()
+  const notPermitted = useManageReason([exception.environmentId])
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
   const issue = reasonProblem(reason, 1)

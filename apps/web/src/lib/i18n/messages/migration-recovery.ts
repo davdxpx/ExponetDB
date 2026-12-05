@@ -60,6 +60,10 @@ export const migrationRecoveryMessages = {
   'migrationRecovery.import.files.hint': 'Choose the .sql files of the legacy history.',
   'migrationRecovery.import.files.chosen': '{count} files, from {first} to {last}.',
   'migrationRecovery.import.files.reading': 'The files are still being read.',
+  'migrationRecovery.import.files.unreadable':
+    'A file could not be read as UTF-8 text. Save the legacy files as UTF-8 and choose them again.',
+  'migrationRecovery.import.scratch.noneExists':
+    'An analysis needs an empty nonprod target of this project to replay on, and there is none. Register one first.',
   'migrationRecovery.import.files.none': 'Choose at least one legacy .sql file.',
   'migrationRecovery.import.files.name':
     'Every file name must end in .sql and use letters, digits, dots, hyphens and underscores.',

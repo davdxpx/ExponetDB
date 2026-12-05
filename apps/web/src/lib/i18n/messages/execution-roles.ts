@@ -40,6 +40,7 @@ export const executionRolesMessages = {
   'executionRoles.bindings.none':
     'No alias is bound: the plan removes every binding of this environment.',
   'executionRoles.bindings.count': '{count} aliases bound to their own role.',
+  'executionRoles.bindings.countOne': '1 alias bound to its own role.',
   'executionRoles.bindings.problem': '{alias}: {problem}',
   'executionRoles.role.empty': 'Enter the PostgreSQL role.',
   'executionRoles.role.tooLong': 'A role name has at most 63 bytes.',
@@ -61,9 +62,9 @@ export const executionRolesMessages = {
   'executionRoles.exceptions.description':
     'A role that bypasses row-level security serves as an execution role only where an exception for it is declared. Nothing but BYPASSRLS is ever excused.',
   'executionRoles.exceptions.filter': 'Exceptions shown',
-  'executionRoles.exceptions.show.active': 'In force',
+  'executionRoles.exceptions.show.active': 'Not revoked',
   'executionRoles.exceptions.show.all': 'All, including {count} revoked',
-  'executionRoles.exceptions.empty.active': 'No exception is in force.',
+  'executionRoles.exceptions.empty.active': 'No exception is declared.',
   'executionRoles.exceptions.empty.all': 'No exception was ever declared for this project.',
   'executionRoles.exception.bypassrls': 'BYPASSRLS excused',
   'executionRoles.exception.state.active': 'In force',
