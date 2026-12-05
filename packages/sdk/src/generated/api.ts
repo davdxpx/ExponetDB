@@ -793,13 +793,13 @@ export type ConfirmationRequirements = {
   readonly humanOnly: boolean
   readonly proof: {
     readonly required: boolean
-    readonly sources: ReadonlyArray<"action" | "policy">
+    readonly sources: ReadonlyArray<"action" | "policy" | "cli_production">
     readonly withinSeconds: number | null
   }
   readonly ruleIds: readonly string[]
   readonly selfApproveInOneStep: boolean
   readonly typed: "none" | "path" | "path_and_effect"
-  readonly why: ReadonlyArray<"kind_requires_proof" | "policy_requires_proof" | "policy_requires_approval" | "critical_self_approval_cooling" | "critical_human_only" | "class_typed_path" | "class_typed_effect" | "policy_requires_other">
+  readonly why: ReadonlyArray<"kind_requires_proof" | "policy_requires_proof" | "cli_production_requires_proof" | "policy_requires_approval" | "critical_self_approval_cooling" | "critical_human_only" | "class_typed_path" | "class_typed_effect" | "policy_requires_other">
 }
 
 export type ConnectionCancelRequest = {

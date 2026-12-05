@@ -540,6 +540,21 @@ explicit set of their own active plans (`POST /authorization-windows`):
   window never changes what it was created with, is never deleted, and its
   plans are each marked used once (bundle `authorization-windows`).
 
+### 6.3 Unattended CLI grants (maturation D-12, 2026-12-05)
+
+**[DECIDED]** A person's first-party CLI grant used without a proof of
+presence is treated as **unattended** for production writes: the server
+refuses `plan.apply` of an active plan whose recorded tier is production,
+or which names a target, cluster, node or server of unknown tier, from the
+person's CLI grant unless the request redeems a step-up receipt (ADR-0026)
+or a matching authorization window (§6.2) stands for the proof
+(`REAUTH_REQUIRED`); `--yes` is a local prompt and never suffices. The step
+-up request accepts such plans (`plan.apply` binding v1). Nonprod CLI
+applies are unchanged. A repeat of an already accepted plan only answers its
+operation and needs nothing. `PlanRead.confirmation` names the source
+`cli_production`. This closes the gap where a coding agent driving a
+person's logged-in CLI counted as the person (approval-ux §5.1).
+
 ## 7. Tests
 
 - Matrix tests per action: permission present/absent × scope present/absent ×

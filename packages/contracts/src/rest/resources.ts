@@ -1393,11 +1393,11 @@ export const ConfirmationRequirementsSchema = z
       required: z.boolean(),
       withinSeconds: z.int().min(1).nullable(),
       sources: z
-        .array(z.enum(['action', 'policy']))
-        .max(2)
+        .array(z.enum(['action', 'policy', 'cli_production']))
+        .max(3)
         .meta({
           description:
-            'Why: the kind always asks for a fresh proof (`action`), or a policy rule requires one (`policy`).',
+            "Why: the kind always asks for a fresh proof (`action`), a policy rule requires one (`policy`), or a production apply through a person's CLI needs a step-up or an authorization window (`cli_production`, maturation D-12).",
         }),
     }),
     approvals: z.int().min(0).meta({
@@ -1423,6 +1423,7 @@ export const ConfirmationRequirementsSchema = z
         z.enum([
           'kind_requires_proof',
           'policy_requires_proof',
+          'cli_production_requires_proof',
           'policy_requires_approval',
           'critical_self_approval_cooling',
           'critical_human_only',

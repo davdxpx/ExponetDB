@@ -6,6 +6,20 @@ import { type PlanRecord, readPolicySettings } from '@exponetdb/operations'
 import { approvalSelfApproval, resolveParams } from '@exponetdb/policy'
 
 /**
+ * Maturation D-12: whether a plan writes to production as far as a person's
+ * CLI is concerned: its recorded tier is production, or it names a target,
+ * cluster, node or server whose tier is not known (unknown fails closed).
+ */
+export function productionWrite(plan: Pick<PlanRecord, 'body'>): boolean {
+  const subject = plan.body['subject']
+  if (!isJsonObject(subject)) return false
+  const tier = subject['tier']
+  if (tier === 'prod') return true
+  if (tier === 'nonprod') return false
+  return ['targetId', 'clusterId', 'nodeId', 'serverId'].some((k) => typeof subject[k] === 'string')
+}
+
+/**
  * What applying a stored plan will require (maturation P4): derived from the
  * plan's stored decision (its requirements and the rules that did not
  * pass), the kind's static re-authentication, the plan's class and the
@@ -40,13 +54,20 @@ export async function confirmationOf(
       : definition.reauthentication
         ? (definition.reauthWithinSeconds ?? 300)
         : null
-  const sources: ('action' | 'policy')[] = []
+  // D-12: a production apply through a person's CLI needs a step-up or a window, never `--yes`.
+  const cliProof = plan.actor.client === 'cli' && productionWrite(plan) ? 300 : null
+  const sources: ('action' | 'policy' | 'cli_production')[] = []
   if (kindProof !== null) sources.push('action')
   if (policyProof !== null) sources.push('policy')
+  if (cliProof !== null) sources.push('cli_production')
   const within =
-    kindProof === null && policyProof === null
+    kindProof === null && policyProof === null && cliProof === null
       ? null
-      : Math.min(kindProof ?? Number.POSITIVE_INFINITY, policyProof ?? Number.POSITIVE_INFINITY)
+      : Math.min(
+          kindProof ?? Number.POSITIVE_INFINITY,
+          policyProof ?? Number.POSITIVE_INFINITY,
+          cliProof ?? Number.POSITIVE_INFINITY,
+        )
   const critical = plan.actionClass === 'critical'
   const params = resolveParams(approvalSelfApproval, await readPolicySettings(q, {}), {})
   const allowed = params.ok && params.value['allowed'] === true
@@ -67,6 +88,7 @@ export async function confirmationOf(
   const why: ConfirmationRequirements['why'] = []
   if (kindProof !== null) why.push('kind_requires_proof')
   if (policyProof !== null) why.push('policy_requires_proof')
+  if (cliProof !== null) why.push('cli_production_requires_proof')
   if (approvals > 0) why.push('policy_requires_approval')
   if (coolingSeconds !== null && coolingSeconds > 0) why.push('critical_self_approval_cooling')
   if (critical) why.push('critical_human_only')
