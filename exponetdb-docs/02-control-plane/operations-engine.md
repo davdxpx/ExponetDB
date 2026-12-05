@@ -771,6 +771,16 @@ Wave 6 notification rule above ("refused without a channel"):
   a delivery is announced in the same transaction. Webhooks: port 443, no
   internal or wildcard-DNS names, resolved addresses checked and pinned at
   delivery, only error classes stored.
+- **Re-review fixes (REV-BG N-1, N-2, 2026-12-05).** The activation lock also
+  locks the credential the request came with (the Web App session, or the
+  person's delegated OAuth grant of the CLI) and refuses unless it is still
+  live (a session not revoked, not expired, of the identity's current session
+  epoch; a grant active and not expired), so a sign-out everywhere, a recovery
+  or a grant revocation committed before the lock check refuses the
+  activation. The webhook client reports only the status number of an answer,
+  never throws outside its promise, and a status outside 100 to 599 is stored
+  as `http_invalid`; `fec0::/10` and `::ffff:0:0:0/96` are refused addresses.
+  The confirmation summary shows `basedOnPlanId`.
 - **Reach.** Migration apply, rollback (a lossy rollback without a fresh
   backup) and resume plan requests take `breakGlassGrantId`, checked the same
   way (the caller's own usable grant on the target, never MCP or a service
