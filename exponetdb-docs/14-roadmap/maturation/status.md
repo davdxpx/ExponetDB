@@ -16,7 +16,7 @@ Each session writes its report to [`reports/<ID>.md`](./reports/).
 | Id | Scope | Session | Branch | State |
 |---|---|---|---|---|
 | BG | Break-glass v2 backend (revocation, dispatch check, fresh proof, idempotency, notification outbox with webhook, degraded mode, tiers, limits, independent review) | `session_01LmQmgAPX18DqYsenssCkkQ` | `feat/maturation-break-glass` | running |
-| SEC | Security findings SEC-01 to SEC-10 | `session_01LmQmg925NdbgpaCpQgcGPj` | `feat/maturation-security` | running |
+| SEC | Security findings SEC-01 to SEC-10 | `session_01LmQmg925NdbgpaCpQgcGPj` | `feat/maturation-security` | done ([report](./reports/SEC.md)); reworking SEC-07 to warn by default (refusing a plaintext Control Store would stop reos-01 at its next deploy) |
 | STAB | Stability findings STB-01 to STB-19 | `session_01LmQmgBG1aHyLZJDNZSCjSi` | `feat/maturation-stability` | running |
 | APR | Approval UX: apply and self-approve, batch approval with impact preview, authorization windows, server-computed requirements, declared tier, unattended CLI | `session_01LmQmg98mDBa2FxAdbrmzCb` | `feat/maturation-approvals` | running |
 | AGT | Agent experience: next steps, error remediation, bundle ingest gap, lifecycle visibility, whoami and policy explanation | `session_01LmQmg7wjALgHbmZTUfQ4st` | `feat/maturation-agent-experience` | running |
@@ -25,12 +25,13 @@ Each session writes its report to [`reports/<ID>.md`](./reports/).
 | CI | Quickstart lab test (`DATA_READ_NOT_PERMITTED` on staging) | `session_01LmQmg85EM6jYLDcEMMz4By` | `feat/maturation-ci-quickstart` | **done, integrated** (`96c4d10e`): root cause OD-68 (b) memory check (agents read no rows of a cluster without a declared memory limit, since `bc752dc`); new CLI `cluster declare-memory-limit`, lab targets under a real 1 GiB cgroup limit; quickstart lab 21/21 locally ([report](./reports/CI.md)); misleading remediation text handed to AGT |
 | LAB | Browser walkthrough lab (`tooling/dev/walkthrough`) | `session_01LmQmg8F4Cpe3mtYawN6QBD` | `feat/maturation-walkthrough-lab` | **done, integrated** (`db6540fe`): 60/60 pages rendered for 4 people with passkey sign-in, password+TOTP 8/8, REST and MCP ([report](./reports/LAB.md)) |
 | REL | Release train with bundling (exponet-bot), PR template and checks, labels, issue forms, CI aggregate check | `session_01LmQmgATmz8nDr3FTFVdTs4` | `feat/maturation-release-process` | running |
+| MIG | Migration authoring, server side (UXT-1: lint semantics and visibility, revise/discard of pending bundles, developer read permissions, failure messages, lock-risk false alarm, connection info for developers) | `session_01LmQmg7zR8hAL51VMhpWngz` | `feat/maturation-migration-authoring` | running |
 | BG-UI | Break-glass Web App and CLI | — | — | waits for BG |
-| UXT-1 | Walkthrough: newcomer + developer (Sonnet) | `session_01LmQmg7Esm1iBRdU1vRwixa` | `feat/maturation-uxt-1` | running |
+| UXT-1 | Walkthrough: newcomer + developer (Sonnet) | `session_01LmQmg7Esm1iBRdU1vRwixa` | `feat/maturation-uxt-1` | **done** ([report](./walkthroughs/UXT-1.md)): the Web App cannot plan a migration (P1), denied plans hide their lint findings (P1), no way forward for a blocked bundle (P1), developers cannot see how to connect (P1); handed to WEB-1 and MIG |
 | UXT-2 | Walkthrough: PostgreSQL admin + infrastructure engineer (Sonnet) | `session_01LmQmg7RPmnYaidySjjkgbo` | `feat/maturation-uxt-2` | running |
-| UXT-3 | Walkthrough: security admin + restricted users (Sonnet) | `session_01LmQmg7ixD7pExQQ9fhqCUT` | `feat/maturation-uxt-3` | running |
+| UXT-3 | Walkthrough: security admin + restricted users (Sonnet) | `session_01LmQmg7ixD7pExQQ9fhqCUT` | `feat/maturation-uxt-3` | **done** ([report](./walkthroughs/UXT-3.md)): no exploit; no Web path to give a service account a role, no expiring bindings, audit of access changes says "system:worker" (P1s); handed to WEB-2, APR, WEB-1 and a second-wave ACC session |
 | UXT-4 | Walkthrough: incident responder + expiring authorization (Sonnet) | `session_01LmQmgAc16BWxJENMqBDMM4` | `feat/maturation-uxt-4` | running |
-| UXT-5 | Walkthrough: autonomous AI agent over MCP (Sonnet) | `session_01LmQmgBJCnv7kxoURKWf4yD` | `feat/maturation-uxt-5` | running |
+| UXT-5 | Walkthrough: autonomous AI agent over MCP (Sonnet) | `session_01LmQmgBJCnv7kxoURKWf4yD` | `feat/maturation-uxt-5` | **done, partial** ([report](./walkthroughs/UXT-5.md)): production apply not executed (the tester's own permission guard refused it); bundle format undiscoverable over MCP, denied plans returned as success (P1s); handed to AGT |
 | REV | Independent adversarial reviews of each integrated workstream | — | — | waits for integration |
 
 Done in the orchestrating session: CI fixes on the integration branch (VC-056
