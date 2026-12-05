@@ -14,6 +14,7 @@ import { clusterAdminMessages } from './messages/cluster-admin.ts'
 import { connectSheetMessages } from './messages/connect-sheet.ts'
 import { connectionsMessages } from './messages/connections.ts'
 import { draftExecutionMessages } from './messages/draft-execution.ts'
+import { errorCodeMessages } from './messages/error-codes.ts'
 import { executionRolesMessages } from './messages/execution-roles.ts'
 import { fleetMessages } from './messages/fleet.ts'
 import { infrastructureMessages } from './messages/infrastructure.ts'
@@ -145,6 +146,7 @@ export const CATALOG_PARTS = {
   migrationRevise: migrationReviseMessages,
   sqlstate: sqlstateMessages,
   planLint: planLintMessages,
+  errorCodes: errorCodeMessages,
 } as const
 
 export const en = {
@@ -177,6 +179,7 @@ export const en = {
   ...migrationReviseMessages,
   ...sqlstateMessages,
   ...planLintMessages,
+  ...errorCodeMessages,
 } as const
 
 export type MessageKey = keyof typeof en
