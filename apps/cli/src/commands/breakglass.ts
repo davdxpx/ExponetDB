@@ -530,6 +530,7 @@ export const breakGlassCommands: readonly CommandSpec[] = [
         const r = must(
           needsManage(
             await remote.sdk.call('revokeAllBreakGlassGrants', {
+              idempotencyKey: randomUUID(),
               body: checkedBody('revokeAllBreakGlassGrants', {
                 reason,
                 ...(flag(input, 'target') === undefined ? {} : { target: flag(input, 'target') }),
@@ -560,8 +561,18 @@ export const breakGlassCommands: readonly CommandSpec[] = [
       ) as never
       const g = must(
         input.flags['admin'] === true
-          ? needsManage(await remote.sdk.call('revokeBreakGlassGrant', { params: { grant }, body }))
-          : await remote.sdk.call('revokeMyBreakGlassGrant', { params: { grant }, body }),
+          ? needsManage(
+              await remote.sdk.call('revokeBreakGlassGrant', {
+                params: { grant },
+                body,
+                idempotencyKey: randomUUID(),
+              }),
+            )
+          : await remote.sdk.call('revokeMyBreakGlassGrant', {
+              params: { grant },
+              body,
+              idempotencyKey: randomUUID(),
+            }),
       )
       return result({
         command: 'break-glass revoke',

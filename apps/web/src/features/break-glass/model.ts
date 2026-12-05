@@ -243,6 +243,29 @@ export function capsOf(av: Availability, degraded: boolean): Caps {
     : { maxMinutes: caps.maxMinutes, maxUses: caps.maxUses }
 }
 
+/**
+ * The limits for the chosen rules: the caps of their highest risk tier from the server's
+ * `capsByRiskTier` (and, in degraded mode, the lower of those and the degraded caps), so an
+ * elevated rule is not held to a critical rule's limits. Without per-tier caps (an older server)
+ * or without a chosen rule, the caps of the strictest offered rule (`capsOf`).
+ */
+export function capsFor(
+  av: Availability,
+  risk: RiskTier | null,
+  degraded: boolean,
+): Caps & { readonly byTier: boolean } {
+  const tiers = av.capsByRiskTier
+  const tier = risk === null || tiers === undefined ? null : tiers[risk]
+  if (tier === null || tier === undefined) return { ...capsOf(av, degraded), byTier: false }
+  const down = degraded ? (tiers?.degraded ?? null) : null
+  if (degraded && down === null) return { ...capsOf(av, degraded), byTier: false }
+  return {
+    maxMinutes: down === null ? tier.maxMinutes : Math.min(tier.maxMinutes, down.maxMinutes),
+    maxUses: down === null ? tier.maxUses : Math.min(tier.maxUses, down.maxUses),
+    byTier: true,
+  }
+}
+
 const DURATIONS = [15, 30, 60, 90, 120] as const
 
 /** The durations offered, within the cap; the cap itself is always offered. */

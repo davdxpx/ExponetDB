@@ -54,11 +54,21 @@ export function RevokeGrantButton({
       destructive
       onConfirm={async () => {
         const body = reason.trim() === '' ? {} : { reason }
+        // Revocations honor Idempotency-Key: a lost answer is replayed, not answered CONFLICT.
+        const idempotencyKey = crypto.randomUUID()
         try {
           if (own) {
-            await client.operation('revokeMyBreakGlassGrant', { params: { grant: grantId }, body })
+            await client.operation('revokeMyBreakGlassGrant', {
+              params: { grant: grantId },
+              body,
+              idempotencyKey,
+            })
           } else {
-            await client.operation('revokeBreakGlassGrant', { params: { grant: grantId }, body })
+            await client.operation('revokeBreakGlassGrant', {
+              params: { grant: grantId },
+              body,
+              idempotencyKey,
+            })
           }
         } catch (failure) {
           throw actionFailed(failure)

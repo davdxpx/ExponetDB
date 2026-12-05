@@ -38,6 +38,8 @@ const core = {
   'reauth.canceled': 'Canceled. Nothing was changed.',
   'reauth.title': 'Confirm it is you',
   'reauth.description': 'This action needs a recent confirmation of your identity.',
+  'reauth.description.breakGlass':
+    'This confirms exactly the break-glass activation you entered ({targets, plural, one {# target} other {# targets}}). A change to it needs a new confirmation.',
   'reauth.passkey': 'Confirm with passkey',
   'reauth.code.label': 'Or enter the code from your authenticator app',
   'reauth.code.submit': 'Confirm with code',

@@ -25,7 +25,7 @@ import { targetsQuery } from '../settings/keys.ts'
 import { type Activation, type Availability, availabilityQuery, breakGlassKeys } from './keys.ts'
 import {
   availabilityStatus,
-  capsOf,
+  capsFor,
   choosableRules,
   defaultDuration,
   durationOptions,
@@ -195,8 +195,14 @@ function ActivationForm({
   const [extras, setExtras] = useState<readonly ExtraTarget[]>([])
   const [incident, setIncident] = useState('')
   const [reason, setReason] = useState('')
-  const caps = capsOf(av, degraded)
-  const [duration, setDuration] = useState(String(defaultDuration(caps.maxMinutes)))
+  const risk = highestRisk(rules.filter((r) => chosen.has(r.id)).map((r) => r.riskTier))
+  const caps = capsFor(av, risk, degraded)
+  const [durationChoice, setDuration] = useState<string | undefined>()
+  // A duration chosen under higher caps falls back to the default when the rules change.
+  const duration =
+    durationChoice !== undefined && Number(durationChoice) <= caps.maxMinutes
+      ? durationChoice
+      : String(defaultDuration(caps.maxMinutes))
   const [uses, setUses] = useState('1')
   const [acknowledged, setAcknowledged] = useState(false)
   // One typed path per production target: each is confirmed by name, none by another's.
@@ -246,7 +252,6 @@ function ActivationForm({
     ...extras,
   ]
   const production = allTargets.filter((target) => isProductionTier(target.tier))
-  const risk = highestRisk(rules.filter((r) => chosen.has(r.id)).map((r) => r.riskTier))
   const problems = {
     rules: chosen.size === 0 ? t('breakGlass.activate.rules.none') : undefined,
     incident: incidentProblem(incident),
@@ -275,21 +280,29 @@ function ActivationForm({
     // One key per submission, kept across the re-authentication repeat: a lost answer is replayed,
     // never a second activation (C-12).
     const idempotencyKey = crypto.randomUUID()
+    // The body is fixed here: the proof is bound to exactly it (targets, rules, duration, uses,
+    // incident, plan, mode and the reason by digest), and the repeat after the proof sends the
+    // same object. A change in the form is a new submission and asks for a new proof.
+    const targetIds = allTargets.map((target) => target.id)
+    const request = {
+      rules: rules.filter((r) => chosen.has(r.id)).map((r) => r.id),
+      reason,
+      durationMinutes: Number(duration),
+      maxUses: Number(uses),
+      ...(incident === '' ? {} : { incidentRef: incident }),
+      ...(planId === undefined ? {} : { basedOnPlanId: planId }),
+      ...(degraded ? { acknowledgeDegradedNotification: true } : {}),
+    }
     try {
-      const activation = await withReauth(client, confirmIdentity, () =>
-        client.operation('activateBreakGlassOnTargets', {
-          idempotencyKey,
-          body: {
-            targets: allTargets.map((target) => target.id),
-            rules: rules.filter((r) => chosen.has(r.id)).map((r) => r.id),
-            reason,
-            durationMinutes: Number(duration),
-            maxUses: Number(uses),
-            ...(incident === '' ? {} : { incidentRef: incident }),
-            ...(planId === undefined ? {} : { basedOnPlanId: planId }),
-            ...(degraded ? { acknowledgeDegradedNotification: true } : {}),
-          },
-        }),
+      const activation = await withReauth(
+        client,
+        confirmIdentity,
+        () =>
+          client.operation('activateBreakGlassOnTargets', {
+            idempotencyKey,
+            body: { targets: targetIds, ...request },
+          }),
+        { breakGlassActivation: { targets: targetIds, request } },
       )
       await queryClient.invalidateQueries({ queryKey: breakGlassKeys.all })
       onActivated(activation, new Map(allTargets.map((target) => [target.id, target.path])))
@@ -474,7 +487,7 @@ function ActivationForm({
             id={`${formId}-duration`}
             label={t('breakGlass.activate.duration')}
             description={
-              risk !== null && av.riskTier !== null && risk !== av.riskTier
+              !caps.byTier && risk !== null && av.riskTier !== null && risk !== av.riskTier
                 ? t('breakGlass.activate.duration.hintStrictest', { max: caps.maxMinutes })
                 : t('breakGlass.activate.duration.hint', { max: caps.maxMinutes })
             }

@@ -232,6 +232,8 @@ describe('break-glass revoke, list, show, availability', () => {
     expect(own.code, own.stderr).toBe(0)
     expect(own.stdout).toContain('revoked')
     expect(api.requests.at(-1)?.body).toEqual({ reason: 'Incident over.' })
+    // Revocations send an Idempotency-Key (the server replays a repeated revoke).
+    expect(api.requests.at(-1)?.headers['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/)
     expect((await api.cli(['break-glass', 'revoke', GRANT, '--admin'])).code).toBe(0)
     expect(api.requests.at(-1)?.path).toBe(`/break-glass-grants/${GRANT}/revoke`)
     expect((await api.cli(['break-glass', 'revoke', '--all'])).code).toBe(EXIT.usage)

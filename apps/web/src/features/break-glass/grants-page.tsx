@@ -333,7 +333,10 @@ function RevokeAll(): ReactNode {
           }
           line.clear()
           try {
-            const result = await client.operation('revokeAllBreakGlassGrants', { body: { reason } })
+            const result = await client.operation('revokeAllBreakGlassGrants', {
+              body: { reason },
+              idempotencyKey: crypto.randomUUID(),
+            })
             line.say(
               t('breakGlass.list.revokeAll.done', {
                 n: result.revoked.length,

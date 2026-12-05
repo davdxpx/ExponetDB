@@ -299,6 +299,13 @@ describe('the activation dialog', () => {
     // One Idempotency-Key per submission, the same on the repeat after the proof.
     expect(posts[0]?.headers['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/)
     expect(posts[1]?.headers['idempotency-key']).toBe(posts[0]?.headers['idempotency-key'])
+    // The proof is bound to exactly the activation that is then sent (no other content).
+    const proof = world.requests.find((r) => r.path === '/auth/reauth/totp')
+    const { targets, ...request } = (posts[1]?.body ?? {}) as { targets: string[] }
+    expect(proof?.body).toEqual({
+      code: '123456',
+      breakGlassActivation: { targets, request },
+    })
     expect(await axeViolations(document.body)).toEqual([])
     await user.click(within(done).getByRole('button', { name: 'Re-plan under this grant' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${NEW_PLAN}`))
@@ -447,5 +454,58 @@ describe('the activation dialog', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Activate break-glass' }))
     expect(dialog.textContent).toContain('Choose at least one rule.')
     expect(world.changes).toEqual([])
+  })
+
+  it('shows the caps of the chosen rules from the per-tier caps, not the strictest offered rule', async () => {
+    const user = userEvent.setup()
+    const world = planWorld(
+      availability({
+        rules: [
+          {
+            id: 'migration.staging-verify-digest',
+            overridable: true,
+            applicable: true,
+            riskTier: 'elevated',
+          },
+          {
+            id: 'migration.destructive-backup',
+            overridable: true,
+            applicable: true,
+            riskTier: 'critical',
+          },
+        ],
+        riskTier: 'critical',
+        caps: { maxMinutes: 30, maxUses: 3, degradedMaxMinutes: 30, degradedMaxUses: 3 },
+        capsByRiskTier: {
+          elevated: { maxMinutes: 120, maxUses: 10 },
+          high: { maxMinutes: 60, maxUses: 5 },
+          critical: { maxMinutes: 30, maxUses: 3 },
+          degraded: { maxMinutes: 30, maxUses: 3 },
+        },
+      }),
+    )
+    world.on('GET', '/api/v1/break-glass-grants', {
+      items: [],
+      nextCursor: null,
+      source: 'live',
+      observedAt: '2026-10-13T09:00:00Z',
+    })
+    mountApp(`/settings/break-glass?target=${TARGET}`, world)
+    const dialog = await screen.findByRole('dialog', { name: 'Activate break-glass' })
+    await within(dialog).findByText('Rules to override')
+    await user.click(
+      within(dialog).getByRole('checkbox', { name: /migration\.staging-verify-digest/ }),
+    )
+    const duration = within(dialog).getByLabelText('Duration') as HTMLSelectElement
+    expect([...duration.options].map((o) => o.value)).toEqual(['15', '30', '60', '90', '120'])
+    expect(within(dialog).getByLabelText('Uses')).toHaveAttribute('max', '10')
+    fireEvent.change(duration, { target: { value: '120' } })
+    // Adding the critical rule lowers the caps, and the chosen duration falls back within them.
+    await user.click(
+      within(dialog).getByRole('checkbox', { name: /migration\.destructive-backup/ }),
+    )
+    expect([...duration.options].map((o) => o.value)).toEqual(['15', '30'])
+    expect(duration.value).toBe('30')
+    expect(within(dialog).getByLabelText('Uses')).toHaveAttribute('max', '3')
   })
 })
