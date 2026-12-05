@@ -121,7 +121,7 @@ function settingsWorld(): World {
 }
 
 describe('the products and environments pages', () => {
-  it('lists products, and a new product is a plan whose review page opens', async () => {
+  it('lists products, and "New product" opens a sheet whose plan review page opens', async () => {
     const user = userEvent.setup()
     const world = settingsWorld()
     world.on('POST', '/api/v1/products', (request) => {
@@ -133,7 +133,14 @@ describe('the products and environments pages', () => {
       expect(document.querySelector(`[data-product="${PRODUCT}"]`)).not.toBeNull(),
     )
     expect(await axeViolations(container)).toEqual([])
+    // No always-visible form below the list: the header's primary action opens the sheet.
+    expect(document.getElementById('product-create')).toBeNull()
+    const opener = screen.getByRole('button', { name: 'New product' })
+    await user.click(opener)
+    const sheet = await screen.findByRole('dialog', { name: 'New product' })
+    expect(await axeViolations(sheet)).toEqual([])
     const form = document.getElementById('product-create') as HTMLElement
+    expect(within(form).getByText(/This creates a plan/)).toBeInTheDocument()
     fireEvent.change(within(form).getByLabelText('Slug'), { target: { value: 'Not A Slug' } })
     fireEvent.change(within(form).getByLabelText('Display name'), { target: { value: 'Acme' } })
     await user.click(within(form).getByRole('button', { name: 'Create plan to add product' }))
@@ -142,6 +149,41 @@ describe('the products and environments pages', () => {
     fireEvent.change(within(form).getByLabelText('Slug'), { target: { value: 'acme' } })
     await user.click(within(form).getByRole('button', { name: 'Create plan to add product' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
+  })
+
+  it('shows a refused product plan inside the sheet, and Cancel on an untouched sheet closes it', async () => {
+    const user = userEvent.setup()
+    const world = settingsWorld()
+    world.on('POST', '/api/v1/products', problem(409, 'REGISTRY_CONFLICT', 'The slug is taken.'))
+    mountApp('/settings/products', world)
+    const opener = await screen.findByRole('button', { name: 'New product' })
+    // By keyboard: in jsdom the section menu's resize handle takes focus on any pointer press.
+    opener.focus()
+    await user.keyboard('{Enter}')
+    let form = document.getElementById('product-create') as HTMLElement
+    await user.click(within(form).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(opener).toHaveFocus())
+    await user.keyboard('{Enter}')
+    form = document.getElementById('product-create') as HTMLElement
+    fireEvent.change(within(form).getByLabelText('Slug'), { target: { value: 'shop' } })
+    fireEvent.change(within(form).getByLabelText('Display name'), { target: { value: 'Shop' } })
+    await user.click(within(form).getByRole('button', { name: 'Create plan to add product' }))
+    expect(await within(form).findByRole('alert')).toHaveTextContent(
+      'The slug is taken. (REGISTRY_CONFLICT)',
+    )
+  })
+
+  it('offers "New product" in the empty list, and none without registry.manage', async () => {
+    const user = userEvent.setup()
+    const world = settingsWorld()
+    world.on('GET', '/api/v1/products', { items: [], nextCursor: null })
+    mountApp('/settings/products', world)
+    const empty = (await screen.findByText('No products yet')).closest('div') as HTMLElement
+    expect(screen.getAllByRole('button', { name: 'New product' })).toHaveLength(2)
+    await user.click(screen.getAllByRole('button', { name: 'New product' })[1] as HTMLElement)
+    expect(await screen.findByRole('dialog', { name: 'New product' })).toBeInTheDocument()
+    expect(empty).toBeInTheDocument()
   })
 
   it('shows loading, a failed read and partial products truthfully', async () => {
@@ -161,12 +203,22 @@ describe('the products and environments pages', () => {
     cleanup()
 
     const partial = settingsWorld()
-    partial.on('GET', '/api/v1/products', {
-      items: [{ id: PRODUCT, slug: 'shop', displayName: 'Shop' }],
-      nextCursor: 'more',
-    })
+    partial.on('GET', '/api/v1/products', (request) => ({
+      json:
+        request.search.get('cursor') === 'more'
+          ? {
+              items: [{ id: `${PRODUCT.slice(0, -1)}2`, slug: 'blog', displayName: 'Blog' }],
+              nextCursor: null,
+            }
+          : { items: [{ id: PRODUCT, slug: 'shop', displayName: 'Shop' }], nextCursor: 'more' },
+    }))
     mountApp('/settings/products', partial)
     expect(await screen.findByText('Showing part of Product list')).toBeInTheDocument()
+    // One paging component: "Load more" reads the next page and the notice goes away.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Load more products' }))
+    expect(await screen.findByText('Blog')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('Showing part of Product list')).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Load more products' })).toBeNull()
   })
 
   it('shows tiers from the contract with the production chip, the evidence chain, and plans a change', async () => {
@@ -197,8 +249,12 @@ describe('the products and environments pages', () => {
     expect(screen.getByText('development → staging → production')).toBeInTheDocument()
     expect(await axeViolations(container)).toEqual([])
 
-    await user.click(within(staging).getByRole('button', { name: 'Change' }))
-    const form = within(staging).getByRole('form', { name: 'Change environment staging' })
+    // No always-visible "add" form under each product: the header and the rows open the sheet.
+    expect(document.getElementById('environment-create')).toBeNull()
+    await user.click(within(staging).getByRole('button', { name: 'Edit environment staging' }))
+    const form = await screen.findByRole('form', { name: 'Change environment staging' })
+    expect(screen.getByRole('dialog', { name: 'Edit environment staging' })).toBeInTheDocument()
+    expect(await axeViolations(document.body)).toEqual([])
     await user.click(
       within(form).getByRole('button', { name: 'Create plan to change environment' }),
     )
@@ -213,6 +269,56 @@ describe('the products and environments pages', () => {
       within(form).getByRole('button', { name: 'Create plan to change environment' }),
     )
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
+  })
+})
+
+describe('a new environment', () => {
+  it('is chosen for a product in the sheet, offers that product\'s environments as evidence, and is a plan', async () => {
+    const user = userEvent.setup()
+    const world = settingsWorld()
+    world.on('POST', `/api/v1/products/${PRODUCT}/environments`, (request) => {
+      expect(request.body).toEqual({
+        slug: 'qa',
+        displayName: 'QA',
+        tier: 'nonprod',
+        evidenceFrom: 'development',
+      })
+      return { status: 201, json: plan() }
+    })
+    const { router } = mountApp('/settings/environments', world)
+    await user.click(await screen.findByRole('button', { name: 'New environment' }))
+    const form = await waitFor(() => {
+      const found = document.getElementById('environment-create')
+      if (found === null) throw new Error('no sheet')
+      return found
+    })
+    await user.click(within(form).getByRole('button', { name: 'Create plan to add environment' }))
+    expect(await within(form).findByText('Choose a product.')).toBeInTheDocument()
+    expect(world.changes).toEqual([])
+    await user.selectOptions(await within(form).findByLabelText('Product'), PRODUCT)
+    await within(form).findByRole('option', { name: 'development' })
+    fireEvent.change(within(form).getByLabelText('Slug'), { target: { value: 'qa' } })
+    fireEvent.change(within(form).getByLabelText('Display name'), { target: { value: 'QA' } })
+    await user.selectOptions(within(form).getByLabelText('Evidence from'), 'development')
+    await user.click(within(form).getByRole('button', { name: 'Create plan to add environment' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
+  })
+
+  it('is offered in the empty list of a product, with that product chosen', async () => {
+    const user = userEvent.setup()
+    const world = settingsWorld()
+    world.on('GET', `/api/v1/products/${PRODUCT}/environments`, { items: [], nextCursor: null })
+    mountApp('/settings/environments', world)
+    expect(await screen.findByText('No environments yet')).toBeInTheDocument()
+    const actions = screen.getAllByRole('button', { name: 'New environment' })
+    expect(actions).toHaveLength(2)
+    await user.click(actions[1] as HTMLElement)
+    const form = await waitFor(() => {
+      const found = document.getElementById('environment-create')
+      if (found === null) throw new Error('no sheet')
+      return found
+    })
+    expect(await within(form).findByLabelText('Product')).toHaveValue(PRODUCT)
   })
 })
 

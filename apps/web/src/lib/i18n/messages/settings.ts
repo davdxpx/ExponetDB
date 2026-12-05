@@ -26,16 +26,14 @@ export const settingsMessages = {
   'settings.products.what': 'Product list',
   'settings.products.caption': 'Products of the registry',
   'settings.products.more':
-    'Only the first {count} products are shown. Others exist but are not listed here.',
+    'The first {count} products are shown. More exist: load more to list them.',
+  'settings.products.loadMore': 'Load more products',
   'settings.products.empty.title': 'No products yet',
   'settings.products.empty.body':
     'Products are the first part of every target path. Add one to register projects and targets under it.',
   'settings.products.column.name': 'Name',
   'settings.products.column.slug': 'Slug',
   'settings.products.column.id': 'Product ID',
-  'settings.products.create.title': 'Add a product',
-  'settings.products.create.description':
-    'This creates a plan. Nothing exists until the plan is approved and applied; its review page opens next.',
   'settings.products.create.submit': 'Create plan to add product',
 
   // ----- projects -----
@@ -45,7 +43,8 @@ export const settingsMessages = {
   'settings.projects.list': 'Projects',
   'settings.projects.what': 'Project list',
   'settings.projects.more':
-    'Only the first {count} projects are shown. Others exist but are not listed here.',
+    'The first {count} projects are shown. More exist: load more to list them.',
+  'settings.projects.loadMore': 'Load more projects',
   'settings.projects.empty.title': 'No projects yet',
   'settings.projects.empty.body':
     'Every target belongs to a project. Add one to register targets under it.',
@@ -66,7 +65,8 @@ export const settingsMessages = {
   'settings.projects.evidence.follows': 'Follows the evidence chain of its product',
   'settings.projects.evidence.skipped': 'Skips the evidence chain for',
   'settings.projects.edit': 'Edit project',
-  'settings.projects.edit.hide': 'Hide the form',
+  'settings.projects.edit.sheet': 'Edit project',
+  'settings.projects.edit.what': 'Project',
   'settings.projects.edit.form': 'Change project {path}',
   'settings.projects.edit.submit': 'Create project change plan',
   'settings.projects.edit.noChange':
@@ -83,9 +83,6 @@ export const settingsMessages = {
   'settings.projects.diff.nothing': 'None',
   'settings.projects.diff.note':
     'This is what you typed against what the registry holds now. The plan review shows what the server decides, including how much approval the change needs.',
-  'settings.projects.create.title': 'Add a project',
-  'settings.projects.create.description':
-    'This creates a plan. Nothing exists until the plan is approved and applied; its review page opens next.',
   'settings.projects.create.product': 'Product',
   'settings.projects.create.product.placeholder': 'Choose a product',
   'settings.projects.create.product.required': 'Choose a product.',
@@ -119,12 +116,13 @@ export const settingsMessages = {
   'settings.environments.tier.hint': 'Production gets its own scopes, approvals and frame.',
   'settings.environments.tier.prodNote':
     'Production: changes here need verified evidence and, from agents, a human approval. The plan’s review shows what this tier change affects.',
-  'settings.environments.edit': 'Change',
-  'settings.environments.edit.hide': 'Close',
+  'settings.environments.edit': 'Edit',
+  'settings.environments.noProducts':
+    'Environments belong to a product. Add a product first, then its environments.',
   'settings.environments.edit.form': 'Change environment {slug}',
   'settings.environments.edit.submit': 'Create plan to change environment',
   'settings.environments.edit.noChange': 'Nothing was changed. Change a field first.',
-  'settings.environments.create.title': 'Add an environment',
+  'settings.environments.create.title': 'New environment',
   'settings.environments.create.submit': 'Create plan to add environment',
 
   // ----- policies -----
