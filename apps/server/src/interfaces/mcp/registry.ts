@@ -7,6 +7,8 @@ import {
   MCP_CATALOG_TEXT_CAPS,
   MCP_SERVED_TOOL_LIST,
   MCP_TOOLS,
+  MCP_VERIFICATION_FAILURES_CAP,
+  MCP_VERIFICATION_RUNS_CAP,
   type McpEra,
   type McpToolDefinition,
   mcpToolDefinition,
@@ -270,6 +272,7 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
       kind: a.kind,
       state: a.state,
       actor: a.actor,
+      planId: a.planId,
       ...page(a),
     }),
   operation_cancel: (app, caller, a) => app.cancelOperation(caller, a.operationId),
@@ -309,6 +312,54 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
       grant: a.grant,
       ...page(a),
     }),
+}
+
+/**
+ * The bounded verification results of one operation for an agent
+ * (maturation AGT, S8): the newest runs and their first failing
+ * expectations, from the REST read's full list, which the MCP schema drops.
+ */
+export function withVerificationResults(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null) return value
+  const runs = (value as Record<string, unknown>)['verifications']
+  if (!Array.isArray(runs) || runs.length === 0) return value
+  let truncated = runs.length > MCP_VERIFICATION_RUNS_CAP
+  const newest = runs.slice(-MCP_VERIFICATION_RUNS_CAP).reverse()
+  const layers = ['structural', 'runtime', 'engine'] as const
+  const summary = newest.map((run: Record<string, unknown>) => {
+    const failures: Record<string, unknown>[] = []
+    let failedChecks = 0
+    for (const layer of layers) {
+      const l = run[layer] as Record<string, unknown> | undefined
+      if (l === undefined) continue
+      failedChecks += typeof l['failed'] === 'number' ? l['failed'] : 0
+      const list = Array.isArray(l['failures']) ? (l['failures'] as Record<string, unknown>[]) : []
+      const total = typeof l['failuresTotal'] === 'number' ? l['failuresTotal'] : list.length
+      if (total > list.length) truncated = true
+      for (const f of list) {
+        if (failures.length === MCP_VERIFICATION_FAILURES_CAP) {
+          truncated = true
+          break
+        }
+        failures.push({
+          layer,
+          kind: f['kind'],
+          object: f['object'],
+          failed: f['failed'],
+          excused: f['excused'] === true,
+        })
+      }
+    }
+    return {
+      verificationId: run['verificationId'],
+      migrationId: run['migrationId'],
+      status: run['status'],
+      finishedAt: run['finishedAt'],
+      failedChecks,
+      failures,
+    }
+  })
+  return { ...value, verificationResults: { runs: summary, truncated } }
 }
 
 /** Operation states that never change again (a wait ends at once). */
@@ -476,6 +527,13 @@ export function usable(
   }
 }
 
+/** The output schemas of the tools that return one operation (operation_get adds its verification results). */
+const OPERATION_OUTPUTS: ReadonlySet<unknown> = new Set(
+  MCP_TOOLS.filter((t) => t.name === 'operation_get' || t.name === 'plan_apply').map(
+    (t) => t.output,
+  ),
+)
+
 /** Lines of the text block written from server facts only (ids, states, codes, links, the grant's scopes). */
 function serverLines(
   tool: ToolContract,
@@ -484,10 +542,7 @@ function serverLines(
 ): string[] {
   const str = (k: string) => (typeof value[k] === 'string' ? (value[k] as string) : undefined)
   const id = str('id')
-  if (
-    tool.output === MCP_TOOLS.find((t) => t.name === 'operation_get')?.output &&
-    id !== undefined
-  ) {
+  if (OPERATION_OUTPUTS.has(tool.output) && id !== undefined) {
     const lines = [
       `Operation ${id}: state ${str('state')}, apply ${str('applyOutcome')}, verification ${str('verificationOutcome')}. Applied is not verified; observe it with operation_get.`,
     ]
@@ -709,6 +764,7 @@ export function createToolHost(
         const next = (value as Record<string, unknown>)['nextCursor'] as string
         value = { ...value, nextCursor: await cursors.seal(binding_, next) }
       }
+      value = withVerificationResults(value)
       const output = tool.output.safeParse(value)
       if (!output.success) {
         logger.error('mcp.output_contract_violation', { tool: name })

@@ -9,6 +9,7 @@ import {
   type Result,
 } from '@exponetdb/kernel'
 import type * as z from 'zod'
+import { remediationOf, resolutionOf } from './error-guidance.ts'
 import {
   ERRORS,
   type ErrorCode,
@@ -78,8 +79,15 @@ export function internalProblem(requestId: RequestId): Problem {
     code: 'INTERNAL',
     message: ERRORS.INTERNAL.message,
     retryable: ERRORS.INTERNAL.retryable,
+    ...remediationField('INTERNAL'),
+    resolution: resolutionOf('INTERNAL'),
     requestId,
   }
+}
+
+function remediationField(code: ErrorCode): { remediation?: string } {
+  const text = remediationOf(code)
+  return text === undefined ? {} : { remediation: text }
 }
 
 /** `VALIDATION_FAILED` from boundary validation issues. */
@@ -129,7 +137,8 @@ function body(
     message: def.message,
     retryable: def.retryable,
     ...(details === undefined ? {} : { details }),
-    ...(def.remediation === undefined ? {} : { remediation: def.remediation }),
+    ...remediationField(code),
+    resolution: resolutionOf(code, details),
     requestId: input.requestId,
     ...(input.operationId === undefined ? {} : { operationId: input.operationId }),
     ...(input.planId === undefined ? {} : { planId: input.planId }),

@@ -796,6 +796,8 @@ export const ROUTES = [
       kind: z.string().max(64).optional(),
       state: OperationStateSchema.optional(),
       actor: z.enum(['self', 'any']).optional(),
+      // Maturation AGT, additive: the operation of one plan (at most one).
+      planId: PlanIdSchema.optional(),
       ...page(200, 50),
     }),
     response: { status: 200, schema: pageSchema(OperationReadSchema) },

@@ -179,6 +179,7 @@ import { AuditChainReader } from './audit-chain.ts'
 import { type AuditExportQuery, auditExportNdjson, readAuditExport } from './audit-export.ts'
 import { BackupUseCases } from './backups.ts'
 import { BreakGlassUseCases } from './breakglass.ts'
+import { explainedDenial } from './denials.ts'
 import { type InstallationHealthSources, readInstallationHealth } from './installation-health.ts'
 import { MigrationUseCases } from './migrations.ts'
 import { NodeUseCases } from './nodes.ts'
@@ -728,7 +729,7 @@ export class Application {
       ) {
         this.#auditDenial(action, caller, subject, result.reason, result.error)
       }
-      throw result.error
+      throw explainedDenial(action, result.reason, result.error)
     }
     return result
   }
@@ -847,7 +848,7 @@ export class Application {
       if (isActionId(action) && isHighRiskAction(action) && AUDITED_DENIALS.has(result.reason)) {
         this.#auditDenial(action, caller, INSTALLATION, result.reason, result.error)
       }
-      throw result.error
+      throw explainedDenial(action, result.reason, result.error)
     }
     return result
   }
@@ -1503,6 +1504,7 @@ export class Application {
       readonly kind?: string | undefined
       readonly state?: string | undefined
       readonly actor?: 'self' | 'any' | undefined
+      readonly planId?: string | undefined
       readonly limit?: number | undefined
       readonly cursor?: string | undefined
     },
@@ -1530,6 +1532,7 @@ export class Application {
             AND ($3::text IS NULL OR o.state = $3)
             AND ($4::text IS NULL OR o.actor_id = $4)
             AND ($5::text IS NULL OR o.operation_id < $5)
+            AND ($7::text IS NULL OR o.plan_id = $7)
           ORDER BY o.operation_id DESC
           LIMIT $6`,
         [
@@ -1539,6 +1542,7 @@ export class Application {
           query.actor === 'self' ? identity : null,
           after,
           SCAN_LIMIT + 1,
+          query.planId ?? null,
         ],
       )
       let scanned = 0

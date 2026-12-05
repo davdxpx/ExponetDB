@@ -869,3 +869,42 @@ call the application use cases that REST calls.
 - **Fail closed.** A plan whose audit event cannot be written is not made
   (§11). `mcp-data.int.test.ts` revokes the audit insert grant: a data read
   returns no rows and a plan fails.
+
+## 13. Next step, approval and blocking on the operation read (maturation AGT, 2026-12-05)
+
+**[DECIDED]** (maturation initiative, workstream AGT; provisional per
+[`decisions.md`](../14-roadmap/maturation/decisions.md)) The operation read
+(`Operation`, REST and MCP) carries three additive fields, computed in
+`packages/application/src/views.ts` from stored facts only:
+
+- `approval` `{required, given, outcome, expiresAt}`, present when the
+  plan required approvals. `outcome` is `pending`, `approved`, `rejected`
+  (a person's `rejected` row in `approvals.plan_approvals`), `expired`
+  (`errorCode` `APPROVAL_EXPIRED`) or `withdrawn` (the requester canceled
+  before a decision). Rejection and expiry both cancel with nothing run and
+  consume the plan. `expiresAt` is set while pending: the request (or the
+  end of the latest approval's cooling period) plus `APPROVAL_WINDOW_SECONDS`
+  (§3.3), the same expression the expiry job uses.
+- `blockedBy` `{operationId, state, actor}`, present when the operation is
+  `queued` behind (`waitingFor`) an operation in `needs_attention`
+  (`actor: person`) or `needs_reconciliation` (`actor: operator`). Such an
+  operation keeps its exclusivity domains and is never claimed again by
+  itself (§7), so waiting alone does not end the queue. The blocking
+  operation holds the same domain (the same target), whose id `waitingFor`
+  already names; its state adds no subject the caller cannot see.
+- `resolution` (the `Resolution` of [`error-model.md` §3.1](./error-model.md)):
+  `ask_human` while awaiting approval (with the deadline), when blocked, in
+  `needs_reconciliation` (stop polling in a tight loop), in
+  `needs_attention`, and after an applied change whose verification failed;
+  `wait` with `pollAfterSeconds` while queued, running or verifying;
+  `replan` after a rejected or expired approval, after a failure with
+  nothing applied, and after a partial apply (`migration_resume_plan`);
+  `none` when succeeded or withdrawn. Its `reason` is fixed server text.
+
+`nextAction` (what a person does) now answers `replan`, not `none`, for an
+operation canceled by a rejected or expired approval; a requester's own
+cancel stays `none`. The list of operations filters by `planId` (REST
+`GET /operations?planId=`, MCP `operation_list`): after a lost answer of an
+apply, the plan's operation is found without guessing (the plan read also
+names it, `operationId`). Tested in
+`apps/server/test/mcp-lifecycle.int.test.ts` against PostgreSQL 17.
