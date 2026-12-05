@@ -24,6 +24,7 @@ Each session writes its report to [`reports/<ID>.md`](./reports/).
 | WEB-2 | One create/edit pattern, Access detail pages, typed erasure, URL state, visual noise | `session_01LmQmgBMFr5MEobWL2TJZbh` | `feat/maturation-web-patterns` | running |
 | CI | Quickstart lab test (`DATA_READ_NOT_PERMITTED` on staging) | `session_01LmQmg85EM6jYLDcEMMz4By` | `feat/maturation-ci-quickstart` | **done, integrated** (`96c4d10e`): root cause OD-68 (b) memory check (agents read no rows of a cluster without a declared memory limit, since `bc752dc`); new CLI `cluster declare-memory-limit`, lab targets under a real 1 GiB cgroup limit; quickstart lab 21/21 locally ([report](./reports/CI.md)); misleading remediation text handed to AGT |
 | LAB | Browser walkthrough lab (`tooling/dev/walkthrough`) | `session_01LmQmg8F4Cpe3mtYawN6QBD` | `feat/maturation-walkthrough-lab` | **done, integrated** (`db6540fe`): 60/60 pages rendered for 4 people with passkey sign-in, password+TOTP 8/8, REST and MCP ([report](./reports/LAB.md)) |
+| REL | Release train with bundling (exponet-bot), PR template and checks, labels, issue forms, CI aggregate check | `session_01LmQmgATmz8nDr3FTFVdTs4` | `feat/maturation-release-process` | running |
 | BG-UI | Break-glass Web App and CLI | — | — | waits for BG |
 | UXT-1 | Walkthrough: newcomer + developer (Sonnet) | `session_01LmQmg7Esm1iBRdU1vRwixa` | `feat/maturation-uxt-1` | running |
 | UXT-2 | Walkthrough: PostgreSQL admin + infrastructure engineer (Sonnet) | `session_01LmQmg7RPmnYaidySjjkgbo` | `feat/maturation-uxt-2` | running |
