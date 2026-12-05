@@ -941,8 +941,9 @@ export function resolutionOfOperation(o: {
       if (o.applyOutcome === 'not_applied' || o.applyOutcome === 'not_started') {
         return {
           kind: 'replan',
-          reason:
-            'Nothing was applied and the plan is consumed. Fix the cause (errorCode) and plan again.',
+          reason: o.kind.startsWith('migration.')
+            ? 'Nothing was applied and the plan is consumed. migrations[].condition names the cause and migrations[].nextSteps the way forward (revise: the same migration id with corrected files; discard: the bundle will never be applied; retry; fix_forward: a later bundle). Then plan again.'
+            : 'Nothing was applied and the plan is consumed. Fix the cause (errorCode) and plan again.',
         }
       }
       if (o.applyOutcome === 'partially_applied') {
