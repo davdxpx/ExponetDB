@@ -1473,6 +1473,10 @@ export const ACTIONS = {
   'role.list': accessRead('List built-in roles'),
   'role.get': accessRead('Get a role and its permissions'),
   'role_binding.list': accessRead('List role bindings'),
+  'access_review.list': accessRead('Review live role bindings that reach production', {
+    wave: 'after 9',
+    basis: 'authorization.md §3.3 (maturation initiative, UXT-3 F-2)',
+  }),
   'policy_settings.get': accessRead('Get policy settings and rule parameters'),
   'approval.list': read('List operations awaiting approval', 'plan', 'plans.approve', {
     clientKinds: ['web'],

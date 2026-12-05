@@ -334,6 +334,26 @@ A role binding may carry an **end** (`expiresAt`):
   decision of the maturation order) and is flagged in the access review
   ([§3.3](#33-access-review)).
 
+### 3.3 Access review
+
+**[DECIDED]** (maturation initiative, 2026-12-05, UXT-3 F-2) `GET
+/api/v1/access-review` (action `access_review.list`, permission
+`access.read`, people only) lists the **live** role bindings that reach
+production, read at one database instant (`observedAt`): who holds the
+binding (identity id, kind, pseudonymous label, display name, state), the
+role and scope with the scope's registry name, who granted it (the actor of
+the creating operation; none for the bootstrap owner), since (`createdAt`)
+and until (`expiresAt`, null without an end), the production targets it
+covers now (count and up to 50 paths) and flags for a reviewer: `no_end`,
+`global_scope`, `owner_role`, `service_account`. Bindings without an end come
+first. A binding reaches production when its scope is global, a product or
+project whose product has a production environment, a production
+environment, or a production target (live, not decommissioned).
+`reach=all` lists every live binding. **Use of a binding is not recorded**:
+`lastUsedAt` is always null and `lastUseRecorded` false, so the page says
+"not recorded" instead of inventing a time (a per-binding use record would be
+a write on every authorized request; not built, [OD-95](../00-product/open-decisions.md#od-95-time-bound-access-defaults)).
+
 ## 4. OAuth scopes
 
 **[DECIDED]** Scopes are what a **client** may do on the identity's behalf. They

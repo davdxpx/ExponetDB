@@ -1,5 +1,6 @@
 import { appendAuditEvent } from '@exponetdb/audit'
 import {
+  type AuditEventInput,
   type BindingScope,
   BindingScopeSchema,
   type BuiltInRoleId,
@@ -45,7 +46,7 @@ import {
 import { liveBinding, scopeColumns } from '../authorization/scope.ts'
 import { AuthError } from '../errors.ts'
 import { readIdentity } from '../identities.ts'
-import { expireLapsedBindings } from './expiry.ts'
+import { bindingAuditSubject, expireLapsedBindings, identityAuditLabel } from './expiry.ts'
 import { type AccessChange, accessFactProvider, computeAccessFacts } from './facts.ts'
 
 /**
@@ -700,6 +701,51 @@ export async function reevaluateAccessPlan(
 const sqlstate = (error: unknown) =>
   error instanceof ControlStoreError ? error.sqlstate : undefined
 
+/** The person (or service) who applied an operation, as audit actor and client. */
+async function operationApplier(
+  q: Queryable,
+  operationId: string,
+): Promise<
+  | {
+      readonly actor: AuditEventInput['actor']
+      readonly client: NonNullable<AuditEventInput['client']>
+    }
+  | undefined
+> {
+  const { rows } = await q.query(
+    'auth.kind.operation_applier',
+    `SELECT o.actor_kind, o.actor_id, o.client_kind, o.client_id, i.label_number
+       FROM operations.operations o LEFT JOIN auth.identities i ON i.identity_id = o.actor_id
+      WHERE o.operation_id = $1`,
+    [operationId],
+  )
+  const row = rows[0]
+  const kind = row?.text('actor_kind')
+  const identityId = row?.textOrNull('actor_id') ?? null
+  const labelNumber = row?.intOrNull('label_number') ?? null
+  const clientKind = row?.text('client_kind')
+  const clientId = row?.textOrNull('client_id') ?? null
+  if (
+    row === undefined ||
+    (kind !== 'human' && kind !== 'service') ||
+    !isId('idn', identityId) ||
+    labelNumber === null ||
+    (clientKind !== 'web' &&
+      clientKind !== 'rest' &&
+      clientKind !== 'mcp' &&
+      clientKind !== 'cli' &&
+      clientKind !== 'ci' &&
+      clientKind !== 'system') ||
+    (clientId !== null && !isId('cli', clientId))
+  ) {
+    return undefined
+  }
+  return {
+    actor: { kind, identityId, label: `${kind} #${labelNumber}` },
+    client: { clientId, kind: clientKind },
+  }
+}
+
 abstract class AccessKind implements OperationKind {
   abstract readonly kind: string
   readonly version = 1
@@ -725,22 +771,41 @@ abstract class AccessKind implements OperationKind {
   abstract verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'>
   abstract reconcile(ctx: ExecutionContext): Promise<'applied' | 'not_applied' | 'unknown'>
 
-  protected async audit(tx: Tx, ctx: ExecutionContext, changes: JsonObject): Promise<void> {
+  /**
+   * The completion event of an access change (audit.md §2.1, maturation F-3):
+   * the actor is the person who applied the plan (the operation's actor, with
+   * their client), the worker is named as executor in `changes.executor`, and
+   * the subject is the target when the change is scoped to one. An operation
+   * without a person (never for access kinds) keeps the worker as actor.
+   */
+  protected async audit(
+    tx: Tx,
+    ctx: ExecutionContext,
+    changes: JsonObject,
+    extra: {
+      readonly subject?: AuditEventInput['subject'] | undefined
+      readonly reason?: string | undefined
+    } = {},
+  ): Promise<void> {
     if (!isId('op', ctx.operationId)) {
       throw new AuthError('INTERNAL')
     }
+    const applier = await operationApplier(tx, ctx.operationId)
     await appendAuditEvent(
       tx,
       {
         action: this.kind,
         phase: 'completed',
-        actor: { kind: 'system', identityId: null, label: WORKER_ACTOR.label },
+        actor: applier?.actor ?? { kind: 'system', identityId: null, label: WORKER_ACTOR.label },
+        ...(applier === undefined ? {} : { client: applier.client }),
+        ...(extra.subject === undefined ? {} : { subject: extra.subject }),
         refs: {
           operationId: ctx.operationId,
           planId: ctx.plan.planId,
           planHash: ctx.plan.planHash,
         },
-        changes: { ...changes },
+        ...(extra.reason === undefined ? {} : { reason: extra.reason }),
+        changes: { ...changes, executor: WORKER_ACTOR.label },
         result: { status: 'succeeded', applyOutcome: 'applied' },
       },
       { clock: this.clock },
@@ -834,15 +899,21 @@ export class RoleBindingCreateKind extends AccessKind {
           content.expiresAt ?? null,
         ],
       )
-      await this.audit(tx, ctx, {
-        bindingId: content.bindingId,
-        identityId: content.identityId,
-        roleId: content.roleId,
-        scopeKind: kind,
-        scopeId: id,
-        expiresAt: content.expiresAt ?? null,
-        ...(content.purpose === undefined ? {} : { purpose: content.purpose }),
-      })
+      await this.audit(
+        tx,
+        ctx,
+        {
+          bindingId: content.bindingId,
+          identityId: content.identityId,
+          identityLabel: await identityAuditLabel(tx, content.identityId),
+          roleId: content.roleId,
+          scopeKind: kind,
+          scopeId: id,
+          expiresAt: content.expiresAt ?? null,
+          ...(content.purpose === undefined ? {} : { purpose: content.purpose }),
+        },
+        { subject: await bindingAuditSubject(tx, kind, id), reason: content.reason },
+      )
       return true
     })
   }
@@ -898,17 +969,36 @@ export class RoleBindingDeleteKind extends AccessKind {
   async execute(ctx: ExecutionContext) {
     const bindingId = this.#bindingId(ctx.plan)
     return this.effect(async (tx) => {
-      const { rowCount } = await tx.query(
+      const { rows, rowCount } = await tx.query(
         'auth.kind.binding_delete.revoke',
         `UPDATE auth.role_bindings SET state = 'revoked', revoked_at = clock_timestamp(),
                 revoke_reason = 'operation', revoked_by_operation_id = $2
-          WHERE binding_id = $1 AND state = 'active'`,
+          WHERE binding_id = $1 AND state = 'active'
+          RETURNING identity_id, role_id, scope_kind, scope_id,
+                    to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS expires_at`,
         [bindingId ?? null, ctx.operationId],
       )
-      if (rowCount !== 1) {
+      const row = rows[0]
+      if (rowCount !== 1 || row === undefined) {
         return false
       }
-      await this.audit(tx, ctx, { bindingId: bindingId ?? null })
+      const identityId = row.text('identity_id')
+      const scopeKind = row.text('scope_kind')
+      const scopeId = row.textOrNull('scope_id')
+      await this.audit(
+        tx,
+        ctx,
+        {
+          bindingId: bindingId ?? null,
+          identityId,
+          identityLabel: await identityAuditLabel(tx, identityId),
+          roleId: row.text('role_id'),
+          scopeKind,
+          scopeId,
+          expiresAt: row.textOrNull('expires_at'),
+        },
+        { subject: await bindingAuditSubject(tx, scopeKind, scopeId) },
+      )
       return true
     })
   }
@@ -966,7 +1056,17 @@ export class PolicySettingsUpdateKind extends AccessKind {
           content.scopeId,
         ],
       )
-      await this.audit(tx, ctx, { ruleId: content.ruleId, revision: content.revision })
+      await this.audit(
+        tx,
+        ctx,
+        {
+          ruleId: content.ruleId,
+          revision: content.revision,
+          scopeKind: content.scopeKind,
+          scopeId: content.scopeId,
+        },
+        { subject: await bindingAuditSubject(tx, content.scopeKind, content.scopeId) },
+      )
       return true
     })
   }
@@ -1024,7 +1124,12 @@ export class IdentityEnableKind extends AccessKind {
          VALUES ($1, 'step_finished', jsonb_build_object('step', 'identity_enabled'))`,
         [ctx.operationId],
       )
-      await this.audit(tx, ctx, { identityId: identityId ?? null, from: 'disabled', to: 'active' })
+      await this.audit(tx, ctx, {
+        identityId: identityId ?? null,
+        identityLabel: identityId === undefined ? null : await identityAuditLabel(tx, identityId),
+        from: 'disabled',
+        to: 'active',
+      })
       return true
     })
   }
@@ -1134,6 +1239,7 @@ export class IdentityEraseKind extends AccessKind {
       )
       await this.audit(tx, ctx, {
         identityId,
+        identityLabel: await identityAuditLabel(tx, identityId),
         sessionsEnded: sessions.rowCount,
         bindingsRevoked: bindings.rowCount,
         factorsDeleted: factors.rowCount,

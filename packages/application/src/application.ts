@@ -7,6 +7,7 @@ import {
   AuthError,
   type Authorization,
   type Authorizer,
+  accessReview,
   applyAccessPlan,
   approvalQueue,
   approve,
@@ -67,10 +68,12 @@ import {
 } from '@exponetdb/auth'
 import { EXECUTION_DISABLED, type ExecutionSettings } from '@exponetdb/backups'
 import {
+  type AccessReview,
   type ActionId,
   type ApiKeyView,
   type ApprovalQueueItem,
   type ApprovalView,
+  AuditAccessDetailSchema,
   type AuditChain,
   AuditEventSchema,
   type AuthenticationCredential,
@@ -1366,6 +1369,18 @@ export class Application {
     })
     const items = all.filter((b) => query.state === undefined || b.state === query.state)
     return { items: items.slice(0, query.limit), nextCursor: null }
+  }
+
+  /** The access review (authorization.md §3.3): live bindings reaching production. */
+  async accessReview(
+    caller: Caller,
+    query: { readonly reach?: 'production' | 'all' | undefined; readonly limit: number },
+  ): Promise<AccessReview> {
+    await this.#authorize(this.#d.auth.store, 'access_review.list', caller, INSTALLATION)
+    return accessReview(this.#d.auth.store, {
+      reach: query.reach ?? 'production',
+      limit: query.limit,
+    })
   }
 
   async policySettings(caller: Caller): Promise<PolicySettingsView> {
@@ -3387,6 +3402,65 @@ function decodeAuditCursor(cursor: string | undefined): string | null {
 
 type AuditEventView = ReturnType<typeof AuditEventSchema.parse>
 
+/** Events whose `changes` say who got what (maturation F-3): their projection carries `access`. */
+const ACCESS_DETAIL_ACTION = /^(?:access\.|api_key\.|service_account\.|oauth\.grant_created$)/
+
+/**
+ * The `access` member of an audit view: the known access fields of `changes`,
+ * each only when it has the expected shape (a stored event is data; anything
+ * else is left out, never guessed).
+ */
+function accessDetail(action: string | null, changes: Record<string, unknown>) {
+  if (action === null || !ACCESS_DETAIL_ACTION.test(action)) return null
+  const text = (key: string, max = 128) => {
+    const v = changes[key]
+    return typeof v === 'string' && v.length <= max ? { [key]: v } : {}
+  }
+  const int = (key: string) => {
+    const v = changes[key]
+    return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? { [key]: v } : {}
+  }
+  const list = (key: string) => {
+    const v = changes[key]
+    return Array.isArray(v) && v.length <= 64 && v.every((x) => typeof x === 'string')
+      ? { [key]: v as string[] }
+      : {}
+  }
+  const detail = {
+    ...text('executor'),
+    ...text('bindingId'),
+    ...text('identityId'),
+    ...text('identityLabel'),
+    ...text('roleId', 32),
+    ...text('scopeKind'),
+    ...text('scopeId', 64),
+    ...text('expiresAt', 40),
+    ...text('purpose'),
+    ...text('serviceAccountId'),
+    ...text('serviceAccountLabel'),
+    ...text('apiKeyId'),
+    // The key's label, or the name of a created service account.
+    ...(typeof changes['label'] === 'string'
+      ? text('label')
+      : typeof changes['name'] === 'string' && changes['name'].length <= 128
+        ? { label: changes['name'] }
+        : {}),
+    ...list('scopes'),
+    ...list('tiers'),
+    ...text('targets', 32),
+    ...int('lifetimeDays'),
+    ...text('ruleId'),
+    ...int('revision'),
+  }
+  // Keep only members whose shape the contract vouches for; a stored oddity is dropped.
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(detail)) {
+    const one = AuditAccessDetailSchema.safeParse({ [key]: value })
+    if (one.success) out[key] = value
+  }
+  return out
+}
+
 /**
  * The REST read projection of a stored audit event (pseudonymous actor; no
  * changes, request or decision, except a denial's action, reason and tool).
@@ -3444,6 +3518,7 @@ function auditView(e: Record<string, unknown>): AuditEventView {
             tool: str(changes['tool']),
           }
         : null,
+    access: accessDetail(str(e['action']), changes),
     result: {
       // An event without a result records a request; it read as succeeded so far.
       status: status ?? 'succeeded',

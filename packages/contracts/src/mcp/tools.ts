@@ -826,7 +826,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'audit_search',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Search audit',
     description:
       'Audit events with pseudonymized actors, filtered by time, target, action, actor, result, client and grant; paged, no bulk export. Changes, data reads (sql_query, sql_explain) and refusals of high-risk actions are audited; other reads and refusals are not.' +

@@ -2368,6 +2368,9 @@ The workstream took these defaults; each is reversible in code:
    narrowest incident grant possible; it needs a new role, a new Control Store
    bundle seeding it and a contract change of `RoleId`. Not built.
 3. Longest end of any binding: 365 days (the Control Store allows 366).
-4. Incident access needs no second person; an approval rule for production
+4. The access review shows no last use of a binding: recording it would
+   write on every authorized request. Option: a throttled per-binding
+   last-use record like the API keys' (5 minutes).
+5. Incident access needs no second person; an approval rule for production
    access grants (UXT-3 F-S4) is a separate question for the approvals work.
 
