@@ -1,0 +1,43 @@
+name: Open decision (OD)
+description: A question only the owner can decide; mirrored in open-decisions.md.
+title: "OD-: "
+labels: ["kind: open-decision", "needs-decision"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Open decisions are never decided silently (CLAUDE.md). This issue tracks the
+        question; the record is a row in `exponetdb-docs/00-product/open-decisions.md`.
+  - type: input
+    id: number
+    attributes:
+      label: OD number
+      description: The next free OD-n of open-decisions.md.
+      placeholder: OD-80
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: Options
+      description: "(a), (b), (c): each with its consequences."
+    validations:
+      required: true
+  - type: textarea
+    id: default
+    attributes:
+      label: Recommended default
+      description: The option the work proceeds on until the owner decides, and why.
+    validations:
+      required: true
+  - type: input
+    id: blocks
+    attributes:
+      label: Blocks
+      description: The wave, gate or pull request that waits for it.
