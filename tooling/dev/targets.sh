@@ -46,6 +46,9 @@ password="$(cat "$out/superuser")"
 start() {
   local name="$1" image="$2" port="$3" tls="$4"
   if docker inspect "$name" >/dev/null 2>&1; then
+    # An exited container (a restarted daemon or a recycled machine) is started
+    # again with its own configuration; a running one is left as it is.
+    docker start "$name" >/dev/null
     return
   fi
   if [ "$tls" = "on" ]; then
