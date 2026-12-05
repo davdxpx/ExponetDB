@@ -631,7 +631,8 @@ describe('Wave 8 completion: the parity additions', () => {
       ['listSchemaObjects', 'get', '/targets/{target}/schema/objects', 'schema.search'],
       ['listDriftChecks', 'get', '/targets/{target}/drift-checks', 'target.finding.list'],
     ])
-    // No new action: the permission is the closest read's, and neither is an MCP tool.
+    // No new action: the permission is the closest read's. The drift history became the MCP tool
+    // drift_checks_list in the maturation initiative (AGT, 2026-12-05); the schema list stays REST.
     expect(ACTIONS['schema.search'].permission).toEqual({
       kind: 'fixed',
       permission: 'schema.read',
@@ -641,7 +642,9 @@ describe('Wave 8 completion: the parity additions', () => {
       permission: 'diagnostics.read',
     })
     expect(MCP_TOOL_LIST.some((t) => t.restOperationId === 'listSchemaObjects')).toBe(false)
-    expect(MCP_TOOL_LIST.some((t) => t.restOperationId === 'listDriftChecks')).toBe(false)
+    expect(
+      MCP_TOOL_LIST.filter((t) => t.restOperationId === 'listDriftChecks').map((t) => t.name),
+    ).toEqual(['drift_checks_list'])
     expect(route('listSchemaObjects')?.errors).toContain('SCHEMA_FINGERPRINT_MISMATCH')
   })
 

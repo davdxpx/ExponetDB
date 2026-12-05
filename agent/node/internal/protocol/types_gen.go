@@ -49,7 +49,7 @@ type CapAgentDiagnosticsResult struct {
 type CapAgentDiagnosticsResultJournal struct {
 	Bytes   int64 `json:"bytes"`
 	Entries int64 `json:"entries"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	OldestAt *string `json:"oldestAt"`
 }
 
@@ -112,7 +112,7 @@ type CapBackupListResultArchiveItem struct {
 // CapBackupListResultBackup is part of an exponetdb.node/v1 message.
 type CapBackupListResultBackup struct {
 	Error bool `json:"error"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	FinishedAt *string `json:"finishedAt"`
 	// One of: "full", "differential", "incremental", "logical".
 	Kind string `json:"kind"`
@@ -125,7 +125,7 @@ type CapBackupListResultBackup struct {
 	PostgresMajor       *int64  `json:"postgresMajor"`
 	RepositorySizeBytes *int64  `json:"repositorySizeBytes"`
 	SizeBytes           *int64  `json:"sizeBytes"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	StartedAt string `json:"startedAt"`
 	// First WAL segment.
 	WALStart *string `json:"walStart"`
@@ -175,11 +175,11 @@ type CapBackupTimersResult struct {
 type CapBackupTimersResultTimer struct {
 	// The unit it starts (host text).
 	Activates string `json:"activates"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	LastAt *string `json:"lastAt"`
 	// Result of the last run of the activated unit.
 	LastResult *string `json:"lastResult"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	NextAt *string `json:"nextAt"`
 	// Timer unit name (host text).
 	Unit string `json:"unit"`
@@ -580,11 +580,11 @@ type CapLogInspectArgs struct {
 	MaxLines int64       `json:"maxLines"`
 	// One of: "debug", "info", "notice", "warning", "error", "fatal", "panic".
 	MinSeverity string `json:"minSeverity"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	Since string `json:"since"`
 	// One of: "postgresql", "agent", "helper".
 	Source string `json:"source"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	Until string `json:"until"`
 }
 
@@ -596,7 +596,7 @@ type CapLogInspectResult struct {
 
 // CapLogInspectResultLine is part of an exponetdb.node/v1 message.
 type CapLogInspectResultLine struct {
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	At *string `json:"at"`
 	// Severity as logged.
 	Severity *string `json:"severity"`
@@ -682,7 +682,7 @@ type CapPostgresReloadArgs struct {
 type CapPostgresReloadResult2 struct {
 	FileErrors     []ShownFileError `json:"fileErrors"`
 	PendingRestart []string         `json:"pendingRestart"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	ReloadedAt string `json:"reloadedAt"`
 }
 
@@ -729,9 +729,9 @@ type CapPostgresRestartPlanResult2ReplicationSlot struct {
 type CapPostgresRestartResult struct {
 	AcceptingConnections bool     `json:"acceptingConnections"`
 	PendingRestart       []string `json:"pendingRestart"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	PostmasterStartTimeAfter string `json:"postmasterStartTimeAfter"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	PostmasterStartTimeBefore string `json:"postmasterStartTimeBefore"`
 	// server_version
 	Version string `json:"version"`
@@ -748,7 +748,7 @@ type CapPostgresStatusResult struct {
 	// Pattern: ^\/[^\x00]*$
 	DataDirectory string `json:"dataDirectory"`
 	InRecovery    *bool  `json:"inRecovery"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	PostmasterStartTime *string `json:"postmasterStartTime"`
 	Running             bool    `json:"running"`
 	// server_version
@@ -926,7 +926,7 @@ type CapRolesInspectResult2Role struct {
 	Password    string `json:"password"`
 	Replication bool   `json:"replication"`
 	Superuser   bool   `json:"superuser"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	ValidUntil *string `json:"validUntil"`
 }
 
@@ -1018,7 +1018,7 @@ type CapRunCancelResult struct {
 type CapRunStartedResult struct {
 	// Pattern: ^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$
 	RunID string `json:"runId"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	StartedAt string `json:"startedAt"`
 	// Pattern: ^exponetdb-run-run_[0-7][0-9A-HJKMNP-TV-Z]{25}\.service$
 	Unit string `json:"unit"`
@@ -1041,7 +1041,7 @@ type CapRunStatusResult struct {
 	// The engine output, redacted on the host, last lines only.
 	Excerpt  string `json:"excerpt"`
 	ExitCode *int64 `json:"exitCode"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	FinishedAt *string                     `json:"finishedAt"`
 	Found      bool                        `json:"found"`
 	Outcome    *CapRunStatusResultOutcome  `json:"outcome"`
@@ -1054,7 +1054,7 @@ type CapRunStatusResult struct {
 	StartArgsHash *string `json:"startArgsHash"`
 	// Pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
 	StartJobID *string `json:"startJobId"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	StartedAt *string `json:"startedAt"`
 	// One of: "starting", "running", "succeeded", "failed", "canceled", "lost",
 	// "not_found".
@@ -1068,7 +1068,7 @@ type CapRunStatusResultOutcome struct {
 	Label  *string                          `json:"label"`
 	Phases []CapRunStatusResultOutcomePhase `json:"phases"`
 	Port   *int64                           `json:"port"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	RecoveryReachedAt *string `json:"recoveryReachedAt"`
 	// Pattern: ^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$
 	RecoveryReachedLsn *string `json:"recoveryReachedLsn"`
@@ -1089,13 +1089,13 @@ type CapRunStatusResultOutcomeCheck struct {
 
 // CapRunStatusResultOutcomePhase is part of an exponetdb.node/v1 message.
 type CapRunStatusResultOutcomePhase struct {
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	FinishedAt *string `json:"finishedAt"`
 	// One of: "restore", "recover", "verify", "stop".
 	Name string `json:"name"`
 	// One of: "running", "passed", "failed".
 	Outcome string `json:"outcome"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	StartedAt string `json:"startedAt"`
 }
 
@@ -1121,7 +1121,7 @@ type CapServiceStatusResultUnit struct {
 	ActiveState string `json:"activeState"`
 	// One of: "postgresql", "agent", "helper".
 	Kind string `json:"kind"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	Since *string `json:"since"`
 	// systemd SubState
 	SubState string `json:"subState"`
@@ -1195,7 +1195,7 @@ type CapTlsRotateArgs struct {
 type CapTlsRotateResult struct {
 	// Pattern: ^sha256:[0-9a-f]{64}$
 	Fingerprint string `json:"fingerprint"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	NotAfter string `json:"notAfter"`
 	// What a fresh TLS connection to the instance presented after the reload.
 	PresentedFingerprint string `json:"presentedFingerprint"`
@@ -1215,11 +1215,11 @@ type CapWalArchiveStatusResult struct {
 	ArchiveMode   string `json:"archiveMode"`
 	ArchivedCount int64  `json:"archivedCount"`
 	FailedCount   int64  `json:"failedCount"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	LastArchivedAt *string `json:"lastArchivedAt"`
 	// A name read from PostgreSQL or the host.
 	LastArchivedWAL *string `json:"lastArchivedWal"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	LastFailedAt *string `json:"lastFailedAt"`
 	// A name read from PostgreSQL or the host.
 	LastFailedWAL *string `json:"lastFailedWal"`
@@ -1270,9 +1270,9 @@ type CertificateSummary struct {
 	Issuer string `json:"issuer"`
 	// Key algorithm and size.
 	KeyType string `json:"keyType"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	NotAfter string `json:"notAfter"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	NotBefore string `json:"notBefore"`
 	// Subject distinguished name.
 	Subject string `json:"subject"`
@@ -1280,7 +1280,7 @@ type CertificateSummary struct {
 
 // ClaimRequest is a message of exponetdb.node/v1.
 type ClaimRequest struct {
-	// Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// nod_ id (ULID).
 	NodeID      string `json:"nodeId"`
 	WaitSeconds int64  `json:"waitSeconds"`
 }
@@ -1319,7 +1319,7 @@ type EnrollRequest struct {
 	TLSKey string `json:"tlsKey"`
 	// 64 bytes, base64url without padding.
 	TLSKeyProof string `json:"tlsKeyProof"`
-	// Entity id `^ent_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// ent_ id (ULID).
 	TokenID string `json:"tokenId"`
 }
 
@@ -1328,18 +1328,18 @@ type EnrollResponse struct {
 	// DER certificates as base64url: the node certificate first, then the issuing
 	// CA certificate; never the root, which the agent pins by fingerprint.
 	CertificateChain []string `json:"certificateChain"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	CertificateExpiresAt string `json:"certificateExpiresAt"`
-	// Entity id `^ins_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// ins_ id (ULID).
 	InstallationID string `json:"installationId"`
 	// Job-signing public keys; the agent aborts unless each hashes to the token's
 	// fingerprint for its key id.
 	JobKeys []EnrollResponseJobKey `json:"jobKeys"`
-	// Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// nod_ id (ULID).
 	NodeID string `json:"nodeId"`
-	// Entity id `^srv_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// srv_ id (ULID).
 	ServerID string `json:"serverId"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	ServerTime string `json:"serverTime"`
 }
 
@@ -1371,11 +1371,11 @@ type HeartbeatRequest struct {
 	Clusters     []HeartbeatRequestCluster `json:"clusters"`
 	Host         HeartbeatRequestHost      `json:"host"`
 	InFlightJobs []string                  `json:"inFlightJobs"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	NodeCertificateExpiresAt string `json:"nodeCertificateExpiresAt"`
-	// Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// nod_ id (ULID).
 	NodeID string `json:"nodeId"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	SentAt string `json:"sentAt"`
 }
 
@@ -1393,7 +1393,7 @@ type HeartbeatRequestCluster struct {
 	// PostgreSQL major/cluster name, e.g. 17/main.
 	LocalName      string `json:"localName"`
 	PendingRestart bool   `json:"pendingRestart"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	ServerCertificateExpiresAt *string `json:"serverCertificateExpiresAt"`
 	// One of: "running", "stopped", "starting", "stopping", "failed", "unknown".
 	ServiceState      string `json:"serviceState"`
@@ -1403,9 +1403,9 @@ type HeartbeatRequestCluster struct {
 // HeartbeatRequestClusterArchiver is part of an exponetdb.node/v1 message.
 type HeartbeatRequestClusterArchiver struct {
 	FailedCount int64 `json:"failedCount"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	LastArchivedAt *string `json:"lastArchivedAt"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	LastFailedAt *string `json:"lastFailedAt"`
 }
 
@@ -1431,7 +1431,7 @@ type HeartbeatRequestHostMount struct {
 // HeartbeatResponse is a message of exponetdb.node/v1.
 type HeartbeatResponse struct {
 	Instructions HeartbeatResponseInstructions `json:"instructions"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	ServerTime string `json:"serverTime"`
 }
 
@@ -1449,14 +1449,14 @@ type HelloRequest struct {
 	Clusters     []LocalCluster      `json:"clusters"`
 	Host         HostFacts           `json:"host"`
 	Journal      HelloRequestJournal `json:"journal"`
-	// Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// nod_ id (ULID).
 	NodeID         string  `json:"nodeId"`
 	ProtocolMajors []int64 `json:"protocolMajors"`
 }
 
 // HelloRequestClock is part of an exponetdb.node/v1 message.
 type HelloRequestClock struct {
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	AgentTime string `json:"agentTime"`
 }
 
@@ -1469,7 +1469,7 @@ type HelloRequestJournal struct {
 
 // HelloRequestJournalInFlightItem is part of an exponetdb.node/v1 message.
 type HelloRequestJournalInFlightItem struct {
-	// Entity id `^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// job_ id (ULID).
 	JobID    string `json:"jobId"`
 	LastStep int64  `json:"lastStep"`
 	// One of: "started".
@@ -1481,7 +1481,7 @@ type HelloResponse struct {
 	AcceptedCapabilities []Capability              `json:"acceptedCapabilities"`
 	Instructions         HelloResponseInstructions `json:"instructions"`
 	ProtocolMajor        int64                     `json:"protocolMajor"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	ServerTime string `json:"serverTime"`
 }
 
@@ -1515,11 +1515,11 @@ type InstalledExtension struct {
 
 // JobCompleteRequest is a message of exponetdb.node/v1.
 type JobCompleteRequest struct {
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	FinishedAt string `json:"finishedAt"`
-	// Entity id `^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// job_ id (ULID).
 	JobID string `json:"jobId"`
-	// Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// nod_ id (ULID).
 	NodeID string `json:"nodeId"`
 	// nr1 by the node signing key over this request without nodeSignature
 	// (protocol.md §7.5).
@@ -1566,19 +1566,19 @@ type JobEnvelope struct {
 	ArgsHash   string     `json:"argsHash"`
 	Attempt    int64      `json:"attempt"`
 	Capability Capability `json:"capability"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	ExpiresAt string `json:"expiresAt"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	IssuedAt string `json:"issuedAt"`
-	// Entity id `^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// job_ id (ULID).
 	JobID string `json:"jobId"`
-	// Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// nod_ id (ULID).
 	NodeID string `json:"nodeId"`
 	// 16 bytes, base64url without padding.
 	Nonce string `json:"nonce"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	NotBefore string `json:"notBefore"`
-	// Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// op_ id (ULID).
 	OperationID string               `json:"operationId"`
 	Signature   JobEnvelopeSignature `json:"signature"`
 }
@@ -1596,11 +1596,11 @@ type JobEnvelopeSignature struct {
 // JobProgressRequest is a message of exponetdb.node/v1. Renews the lease; sent
 // at least every 20 s while running.
 type JobProgressRequest struct {
-	// Entity id `^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// job_ id (ULID).
 	JobID string `json:"jobId"`
-	// Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// nod_ id (ULID).
 	NodeID string `json:"nodeId"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	SentAt string    `json:"sentAt"`
 	Steps  []JobStep `json:"steps"`
 }
@@ -1608,30 +1608,30 @@ type JobProgressRequest struct {
 // JobProgressResponse is a message of exponetdb.node/v1.
 type JobProgressResponse struct {
 	CancelRequested bool `json:"cancelRequested"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	LeaseExpiresAt string `json:"leaseExpiresAt"`
 }
 
 // JobStartRequest is a message of exponetdb.node/v1. Sent after the journal
 // records the start and before execution.
 type JobStartRequest struct {
-	// Entity id `^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// job_ id (ULID).
 	JobID string `json:"jobId"`
-	// Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// nod_ id (ULID).
 	NodeID string `json:"nodeId"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	StartedAt string `json:"startedAt"`
 }
 
 // JobStartResponse is a message of exponetdb.node/v1.
 type JobStartResponse struct {
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	LeaseExpiresAt string `json:"leaseExpiresAt"`
 }
 
 // JobStep is part of an exponetdb.node/v1 message.
 type JobStep struct {
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	At    string `json:"at"`
 	Index int64  `json:"index"`
 	// Redacted on the host.
@@ -1687,7 +1687,7 @@ type ProtocolError struct {
 
 // RenewRequest is a message of exponetdb.node/v1.
 type RenewRequest struct {
-	// Entity id `^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.
+	// nod_ id (ULID).
 	NodeID string `json:"nodeId"`
 	// 64 bytes, base64url without padding.
 	NodeSignature string `json:"nodeSignature"`
@@ -1702,7 +1702,7 @@ type RenewResponse struct {
 	// DER certificates as base64url: the node certificate first, then the issuing
 	// CA certificate; never the root, which the agent pins by fingerprint.
 	CertificateChain []string `json:"certificateChain"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	CertificateExpiresAt string `json:"certificateExpiresAt"`
 }
 
@@ -1712,7 +1712,7 @@ type RestoreTarget struct {
 	Label *string `json:"label"`
 	// Pattern: ^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$
 	Lsn *string `json:"lsn"`
-	// RFC 3339 UTC timestamp ending in Z.
+	// RFC 3339, UTC (Z).
 	Time     *string `json:"time"`
 	Timeline *int64  `json:"timeline"`
 }

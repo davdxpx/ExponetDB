@@ -12,6 +12,7 @@ import {
 import { initPki, nodePolicySubject, planNodeOperation } from '@exponetdb/nodes'
 import { createLogger, MetricsRegistry } from '@exponetdb/observability'
 import {
+  claimNextOperation,
   type DispatchAdmission,
   KindRegistry,
   type OperationKind,
@@ -35,6 +36,7 @@ import {
 } from '../src/composition/access.ts'
 import { operationalGauges, readOperationalCounts } from '../src/composition/ops-metrics.ts'
 import { registryPolicy } from '../src/composition/registry.ts'
+import { liveWorkerCheck } from '../src/composition/role.ts'
 import type { ServeConfig } from '../src/config/env.ts'
 import { createPublicApp, httpMetrics } from '../src/interfaces/http/app.ts'
 import {
@@ -902,7 +904,19 @@ describe('the operational metrics (VC-037)', () => {
     const plan = await planReload(w, node)
     const applied = await owner.browser.call('POST', `/api/v1/plans/${plan.id}/apply`, {})
     expect(applied.body).toMatchObject({ state: 'queued' })
+    // STB-09: a claim whose worker vanished leaves an expired lease, which the gauges show.
+    await claimNextOperation(storeOf(db, 'exdb_worker'), {
+      workerId: newId('prc', Date.now()),
+      kinds: ['postgres.reload'],
+      clock: systemClock,
+      leaseMs: 1,
+    })
+    await new Promise((r) => setTimeout(r, 20))
     const counts = await readOperationalCounts(storeOf(db, 'exdb_worker'))
+    expect(counts.expiredLeases['queued']).toBeGreaterThanOrEqual(1)
+    expect(counts.oldestInStateSeconds['queued']).toBeGreaterThanOrEqual(0)
+    expect(counts.catalogRefreshFailed24h).toBeGreaterThanOrEqual(0)
+    expect(counts.maintenanceRunningSeconds).toBeGreaterThanOrEqual(0)
     expect(counts.operations['queued']).toBeGreaterThanOrEqual(1)
     expect(counts.oldestWaitingSeconds).toBeGreaterThanOrEqual(0)
     expect(counts.nodes['active'] ?? 0).toBeGreaterThanOrEqual(1)
@@ -917,6 +931,13 @@ describe('the operational metrics (VC-037)', () => {
     expect(text).toContain('exdb_operations{state="queued"}')
     expect(text).toContain('exdb_node_certificate_not_after_timestamp_seconds ')
     expect(text).toContain('exdb_metrics_refreshed_timestamp_seconds ')
+    expect(text).toMatch(/exdb_operation_leases_expired\{state="queued"\} [1-9]/)
+    expect(text).toContain('exdb_operation_oldest_seconds{state="running"} 0')
+    expect(text).toContain('exdb_backup_catalog_refresh_failed_24h ')
+    expect(text).toContain('exdb_maintenance_task_running_seconds ')
+    // serve exports the age of the newest worker heartbeat on its own (-1: none beat here).
+    await liveWorkerCheck(storeOf(db, 'exdb_serve'), registry).run()
+    expect(registry.render()).toMatch(/exdb_worker_heartbeat_age_seconds -?\d+/)
     await drive()
     await node.stop()
   })

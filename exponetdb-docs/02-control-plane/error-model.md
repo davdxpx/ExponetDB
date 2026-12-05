@@ -331,6 +331,48 @@ request id) on MCP and REST. **[ASSUMPTION]** The wording is for the
 owner's review; a change of wording changes the replay transcripts
 (`packages/testkit/fixtures/mcp-replay/`), not the tool digests.
 
+### 3.1 Resolution class and remediation of every code (maturation AGT, 2026-12-05)
+
+**[DECIDED]** (maturation initiative, workstream AGT; provisional per
+[`decisions.md`](../14-roadmap/maturation/decisions.md)) Every catalog code
+has a **resolution class** and a **remediation**, so a refusal says not only
+what is wrong but who acts next:
+
+| Kind | Meaning for a client |
+|---|---|
+| `retry` | the same request may succeed later unchanged (after `pollAfterSeconds`) |
+| `wait` | the server or another operation is still working: observe, do not repeat |
+| `replan` | the plan or operation can no longer run: make a new plan |
+| `fix_input` | change the request (arguments, bundle, filters) and send it again |
+| `ask_human` | only a person can continue (an approval, a human-only step, a stuck operation): stop and tell your human |
+| `ask_admin` | an administrator must change configuration, roles, grants or the installation |
+| `none` | nothing to do |
+
+- The class and the remediation texts that the catalog entries lacked live
+  in `packages/contracts/src/error-guidance.ts` (`ERROR_GUIDANCE`,
+  `satisfies Record<ErrorCode, …>`, so a new code without guidance does not
+  compile); the catalog entries of `errors.ts` are unchanged. A code has
+  exactly one remediation source (`remediationOf`), checked by
+  `packages/contracts/test/error-guidance.test.ts`, which also requires a
+  `retry` or `wait` class for every `retryable` code (except
+  `AUDIT_CLOCK_SKEW`, which an administrator resolves).
+- **Wire, additive in v1:** every problem document and MCP tool error
+  carries `resolution: {kind, pollAfterSeconds?}` (schema `Resolution`) next
+  to `remediation`; `pollAfterSeconds` comes from `details.retryAfterSeconds`
+  where the code has it, else from a catalog default. `internalProblem`
+  carries both as well. The `exponetdb://guides/error-codes` resource lists
+  the class per code. Kinds are an open set: a client treats an unknown kind
+  as `ask_human`.
+- A code may guide by `details.reason` (`byReason`): the cause's own
+  remediation and class replace the code's. `DATA_READ_NOT_PERMITTED` with
+  `target_memory_unlimited` (OD-68 (b)) is `ask_admin`: an administrator
+  declares the cluster's memory limit; without a reason it stays the
+  `data.read` rule's refusal (`ask_human`). The error-codes resource lists
+  `byReason`.
+- The same `Resolution` structure is the `resolution` of an operation
+  (`OperationView`, [`operations-engine.md`](./operations-engine.md)), so a
+  client reads one field for refusals and for terminal or blocked states.
+
 ## 4. Visibility rule
 
 **[DECIDED]** To avoid leaking existence, a caller who may not see a resource
@@ -393,3 +435,22 @@ Measured before (2026-10-13, in process against PostgreSQL 17): an unknown
 target p50 6.1 ms, a target outside the grant 8.4 ms; after: 54.2 ms and
 54.3 ms. A path slower than the floor (a slow database) still differs; the
 rate limits bound how many samples a caller gets.
+
+### 4.1 Details of `PERMISSION_DENIED` (maturation AGT, 2026-12-05)
+
+**[DECIDED]** (provisional, maturation AGT) `PERMISSION_DENIED` carries
+optional `details` `{action, reason, permission?, subjectKind?}`:
+`reason` is one of `human_only`, `client_kind`, `role`,
+`grant_restriction`, `tier_unknown`, `other`. **Concealment rule:** the
+details are attached in the application at the two points where an engine
+denial becomes an error (`#admit`, `#authorize`; `packages/application/src/denials.ts`),
+only to a `PERMISSION_DENIED` without a `concealed` reason, i.e. after the
+engine already decided that the caller may learn of the subject (a hidden
+subject is a `*_NOT_FOUND` before this point). They name only facts of the
+public action catalog (the action the caller asked for, its permission, its
+subject kind) and the class of the caller's own refusal; never the subject,
+its id or path, a role binding, a tier of a subject the caller cannot read,
+or another identity. At admission (before any lookup) the details are the
+same for an existing and an unknown path, so they reveal nothing the
+answer did not. A code-built `PERMISSION_DENIED` elsewhere (a use case's own
+`throw`) carries no details.

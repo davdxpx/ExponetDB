@@ -18,7 +18,15 @@ import {
   registerProcess,
 } from '@exponetdb/control-store'
 import { newId, type ProcessInstanceId } from '@exponetdb/kernel'
-import { fail, type HealthCheck, pass, Readiness, SafeError, warn } from '@exponetdb/observability'
+import {
+  fail,
+  type HealthCheck,
+  type MetricsRegistry,
+  pass,
+  Readiness,
+  SafeError,
+  warn,
+} from '@exponetdb/observability'
 import { type Keyring, keyringStatus, loadKeyring } from '@exponetdb/secrets'
 import { BUILD } from '../config/build-info.ts'
 import type { RoleConfig } from '../config/env.ts'
@@ -302,13 +310,30 @@ export async function composeRole(
 }
 
 /** serve: is any worker alive? (degrading: serve stays ready, operations would not progress). */
-export function liveWorkerCheck(store: ControlStore): HealthCheck {
+export function liveWorkerCheck(store: ControlStore, metrics?: MetricsRegistry): HealthCheck {
+  // STB-09: the worker refreshes the operational gauges itself, so they freeze with it; serve
+  // exports the age of the newest worker heartbeat (-1 when no worker ever beat) on its own.
+  const age = metrics?.gauge(
+    'exdb_worker_heartbeat_age_seconds',
+    'Seconds since the newest heartbeat of a running worker, as serve reads it (-1 for none).',
+    {},
+  )
   return {
     name: 'workers',
     severity: 'degrading',
-    run: async () =>
-      (await liveProcesses(store)).some((p) => p.role === 'worker')
+    run: async () => {
+      if (age !== undefined) {
+        const { rows } = await store.query(
+          'heartbeat.worker_age',
+          `SELECT floor(extract(epoch FROM clock_timestamp() - max(heartbeat_at)))::bigint AS s
+             FROM control.process_heartbeats WHERE role = 'worker' AND stopped_at IS NULL`,
+        )
+        const s = rows[0]?.textOrNull('s')
+        age.set({}, s === null || s === undefined ? -1 : Number(s))
+      }
+      return (await liveProcesses(store)).some((p) => p.role === 'worker')
         ? pass()
-        : warn('no_live_worker'),
+        : warn('no_live_worker')
+    },
   }
 }

@@ -44,6 +44,17 @@ export interface OperationalCounts {
   /** When the soonest certificate of a node that can still connect ends (epoch seconds). */
   readonly nodeCertificateNotAfter: number
   readonly targets: Readonly<Record<string, number>>
+  /**
+   * STB-09: per non-terminal state, how long its oldest operation has been in that state (since
+   * its last transition; a lease renewal does not count), 0 for none.
+   */
+  readonly oldestInStateSeconds: Readonly<Record<string, number>>
+  /** STB-09: operations whose worker lease has run out, by state (a lease nobody renews). */
+  readonly expiredLeases: Readonly<Record<string, number>>
+  /** STB-09: catalog refresh operations that ended without success in the last 24 hours. */
+  readonly catalogRefreshFailed24h: number
+  /** STB-08, STB-09: how long the longest-running maintenance task has held its lease, 0 for none. */
+  readonly maintenanceRunningSeconds: number
 }
 
 export async function readOperationalCounts(q: Queryable): Promise<OperationalCounts> {
@@ -80,6 +91,36 @@ export async function readOperationalCounts(q: Queryable): Promise<OperationalCo
        JOIN registry.targets t ON t.target_id = s.target_id AND t.state <> 'decommissioned'
       GROUP BY s.state`,
   )
+  const inState = await q.query(
+    'metrics.oldest_in_state',
+    `SELECT o.state,
+            coalesce(floor(max(extract(epoch FROM clock_timestamp() - coalesce(
+              (SELECT max(e.at) FROM operations.operation_events e
+                WHERE e.operation_id = o.operation_id AND e.kind IN ('created', 'transition')),
+              o.created_at)))), 0)::bigint AS s
+       FROM operations.operations o
+      WHERE o.state IN ('awaiting_approval', 'queued', 'running', 'verifying', 'needs_reconciliation', 'needs_attention')
+      GROUP BY o.state`,
+  )
+  const expired = await q.query(
+    'metrics.leases_expired',
+    `SELECT state, count(*)::int AS n FROM operations.operations
+      WHERE lease_owner IS NOT NULL AND lease_expires_at < clock_timestamp()
+        AND state IN ('queued', 'running', 'verifying', 'needs_reconciliation', 'needs_attention')
+      GROUP BY state`,
+  )
+  const refreshFailed = await q.query(
+    'metrics.catalog_refresh_failed',
+    `SELECT count(*)::int AS n FROM operations.operations
+      WHERE kind = 'backup.catalog.refresh'
+        AND state IN ('failed', 'verification_failed', 'needs_attention')
+        AND updated_at > clock_timestamp() - interval '24 hours'`,
+  )
+  const running = await q.query(
+    'metrics.maintenance_running',
+    `SELECT coalesce(floor(max(extract(epoch FROM clock_timestamp() - last_started_at))), 0)::bigint AS s
+       FROM control.maintenance_tasks WHERE lease_owner IS NOT NULL`,
+  )
   const counts = (rows: typeof ops.rows) =>
     Object.fromEntries(rows.map((r) => [r.text('state'), r.int('n')]))
   const soonest = cert.rows[0]?.textOrNull('ts')
@@ -90,8 +131,16 @@ export async function readOperationalCounts(q: Queryable): Promise<OperationalCo
     nodeCertificateNotAfter:
       soonest === null || soonest === undefined ? NO_CERTIFICATE_TIMESTAMP : Number(soonest),
     targets: counts(targets.rows),
+    oldestInStateSeconds: Object.fromEntries(
+      inState.rows.map((r) => [r.text('state'), Number(r.text('s'))]),
+    ),
+    expiredLeases: counts(expired.rows),
+    catalogRefreshFailed24h: failedCount(refreshFailed.rows[0]?.int('n')),
+    maintenanceRunningSeconds: Number(running.rows[0]?.text('s') ?? 0),
   }
 }
+
+const failedCount = (n: number | undefined): number => n ?? 0
 
 /** Registers the gauges once per registry and returns the function that sets them from the counts. */
 export function operationalGauges(
@@ -127,7 +176,33 @@ export function operationalGauges(
   const targets = metrics.gauge<'state'>('exdb_targets', 'Registered targets by health state.', {
     state: { values: TARGET_HEALTH_STATES },
   })
+  const oldestInState = metrics.gauge<'state'>(
+    'exdb_operation_oldest_seconds',
+    'Per state that has not finished, how long its oldest operation has been in it (0 for none). Alert on running, verifying or needs_reconciliation older than the longest job window.',
+    { state: { values: WAITING_OPERATION_STATES } },
+  )
+  const expiredLeases = metrics.gauge<'state'>(
+    'exdb_operation_leases_expired',
+    'Operations whose worker lease ran out and was not renewed, by state (a lost or stuck worker).',
+    { state: { values: WAITING_OPERATION_STATES } },
+  )
+  const refreshFailed = metrics.gauge(
+    'exdb_backup_catalog_refresh_failed_24h',
+    'Catalog refresh operations that ended without success in the last 24 hours.',
+    {},
+  )
+  const maintenance = metrics.gauge(
+    'exdb_maintenance_task_running_seconds',
+    'How long the longest-running maintenance task has been running (0 for none).',
+    {},
+  )
   return (counts, nowMs = Date.now()) => {
+    for (const state of WAITING_OPERATION_STATES) {
+      oldestInState.set({ state }, counts.oldestInStateSeconds[state] ?? 0)
+      expiredLeases.set({ state }, counts.expiredLeases[state] ?? 0)
+    }
+    refreshFailed.set({}, counts.catalogRefreshFailed24h)
+    maintenance.set({}, counts.maintenanceRunningSeconds)
     for (const state of WAITING_OPERATION_STATES)
       operations.set({ state }, counts.operations[state] ?? 0)
     for (const state of NODE_STATES) nodes.set({ state }, counts.nodes[state] ?? 0)

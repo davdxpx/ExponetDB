@@ -63,26 +63,40 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // target_memory_unlimited; only the data reader's list holds it.
 // Re-pinned 2026-11-03 (ADR-0039): target_get at toolVersion 2, its result names the target's mode
 // (managed or observed) and its description the refusal TARGET_OBSERVED_ONLY; every list holds it.
+// Re-pinned 2026-12-05 (maturation AGT): the plan and operation tools carry operationId, approval,
+// blockedBy, resolution, operation_get bounded verification results, operation_list a planId filter.
+// Re-pinned 2026-12-05 (maturation AGT, wave M): whoami, plan_explain, findings_list, drift_checks_list
+// for every reader; bundles_list, bundle_ingest and migration_resume_plan where migrations scopes are held
+// (the project tools only for a grant covering both tiers: a restricted grant never covers a project).
+// Re-pinned 2026-12-05 (maturation AGT): migration_plan, plan_apply, operation_get and operation_list
+// describe the recovery path, idempotency keys, resolution and the own pending approvals.
+// Re-pinned 2026-12-05 (maturation AGT, UXT-5 follow-up): plan_list for every plan reader; operations
+// carry failure; shorter descriptions of the wave M tools.
+// Re-pinned 2026-12-05 (REV-AGT, UXT-5 rest): migration_validate, operations carry clientId and filter
+// by client, migration_status marks planned ids, plan_explain approval facts; shorter shared
+// descriptions (timestamps, entity ids, observation source) to keep tool-list headroom (REV-AGT P3-3).
+// Re-pinned 2026-12-05 (REV-AGT addendum): plan_list client filter, untrusted lint messages
+// (migration_lint, migration_validate open-world), nextAction values described again.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
-    tools: 15,
-    digest: 'sha256:46d575f7544a053a5b993f9dcc56d855dde3affdbcd1911637c92361f53b95af',
+    tools: 20,
+    digest: 'sha256:2025d784b71acfdaf66989da8807ccc80a78aaef31e0ba71465af8f73db0f606',
   },
   'every read, nonprod': {
-    tools: 19,
-    digest: 'sha256:046d87995fc3cdfcf99fe6c053ebc9ce8eefdebd8bad0f9ad87371e36841e385',
+    tools: 25,
+    digest: 'sha256:832d53f31d293bd7bf5dcb77cc83ff0787346a77a827171535cdbfbd51c12614',
   },
   'agent, nonprod': {
-    tools: 25,
-    digest: 'sha256:0847a9ef57c7bd07d582cd062508ffdf8e0a21f73de274cfc626898fc36d35e8',
+    tools: 32,
+    digest: 'sha256:9ae40c8f0a2bc4a8b85e8fddca5fa1dc524a21747f3883b12363426c002d4b1c',
   },
   'agent, both tiers': {
-    tools: 26,
-    digest: 'sha256:50fcbdcc122c6adba192d0eb97fff2ce0098a2d935bb50ce6abb7e0596132ffa',
+    tools: 35,
+    digest: 'sha256:4b418ac8cb50c9f1a61ab8e35ff57863e49c395bacb742f083b49bb2e8d12353',
   },
   'data reader, nonprod': {
-    tools: 22,
-    digest: 'sha256:d57c35b6d210680a88b9537c8e5ea60d0b3430f4a7cc5b7be7388dba048c65b1',
+    tools: 28,
+    digest: 'sha256:fa23b1297f2e079b18e60ebcfcbf2053142e7b3fd701e53052d0f6a3535e8378',
   },
 }
 
