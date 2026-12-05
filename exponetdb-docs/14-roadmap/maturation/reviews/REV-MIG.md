@@ -546,3 +546,150 @@ Suggest an entry in `PRE-WAVE-11-REVIEW.md` or a new OD.
 Note: the local test containers had stopped during this session (exit 255);
 I restarted them with `docker start` before the runs. No real host was
 contacted.
+
+## Round 3: final re-review (`4f13249`)
+
+| | |
+|---|---|
+| Reviewed | `feat/maturation-migration-authoring` at `4f13249`: `88d003a` (P1-1b), `8c2741c` (D-MIG-5, PRE-1), `ca2e3bb` (merge of `origin/main` `4e672e0`, #82 AGT), `4f13249` (replay transcripts) |
+| Method | Code read of every changed file; scratch integration tests on PostgreSQL 17, not committed; the suites and repository checks below |
+
+### Verdict, round 3
+
+**Merge.** No P0 or P1 remains. P1-1b and PRE-1 are fixed, and I could not
+defeat either fix. One new P2 (R3-1) and one pre-existing P2 (R3-2) should be
+follow-ups; neither opens a path to production without an approval.
+
+| Id | Sev | Status | Short |
+|---|---|---|---|
+| P1-1b | — | FIXED, verified | Temporary tables are never `createdTable` |
+| PRE-1 | — | FIXED, verified by code read (MIG's REST tests cover the roles) | On a target that is not nonprod, the verify-check `detail` goes only to a caller who passes the `sql_query` decision |
+| R3-1 | P2 | CONFIRMED (plan level) | A table created and then dropped in the same bundle leaves its name "new": a live table moved under that name by `ALTER TABLE … SET SCHEMA` has its later locks dropped from the lock severity (`none`) |
+| R3-2 | P2 (pre-existing) | CONFIRMED | `ALTER TABLE … SET SCHEMA` records no lock (it takes ACCESS EXCLUSIVE) |
+| R3-3 | P3 | CONFIRMED | Two next-step vocabularies on a failed migration operation (AGT `resolution.kind` and MIG `migrations[].nextSteps`, both with a `retry`), linked by text only |
+
+### P1-1b: attempts to defeat the parser fix (`88d003a`)
+
+The scratch test planned each bundle on a production target whose evidence
+comes from staging, where `public.big` exists on both:
+
+| Form | Result |
+|---|---|
+| `CREATE TEMP TABLE big …; DROP TABLE big; CREATE TABLE big …; ALTER TABLE public.big …` | severity `high`, lock-risk fails (the DROP of the unqualified `big` counts as a lock on `public.big`; the persistent CREATE would fail at run time anyway) |
+| `CREATE LOCAL TEMP TABLE big AS SELECT …; ALTER TABLE public.big …` | `high`, fails; `uncovered_statement` blocks |
+| `CREATE TABLE pg_temp_3.big …`, `CREATE TABLE "PG_TEMP".big …`, `searchPath: [pg_temp, public]` with an unqualified `CREATE TABLE big` | not reached through the scratch harness (my `migration.yaml` rewrite was refused as `invalid_directory_name`); by code read: `pg_temp`/`pg_temp_N` match `isTemporary`; `"PG_TEMP"` is an ordinary, case-sensitive schema and correctly persistent; with `pg_temp` first in the path the created key resolves to `pg_temp.big`, which never equals a permanent table's key, and a lock on the unqualified `big` is then really on the temporary table |
+| rename swap: `CREATE TABLE public.tmpx; DROP TABLE public.tmpx; ALTER TABLE public.big RENAME TO tmpx; … ON public.tmpx; RENAME back` | `high`, fails (the RENAME's own lock on `public.big` counts), but the locks on `tmpx` are marked `onNewTable: true` (see R3-1) |
+| the same with `SET SCHEMA` instead of RENAME | **severity `none`, lock-risk passes**: R3-1 |
+
+UNLOGGED tables stay persistent, as intended.
+
+### R3-1 Created-then-dropped name reused by a moved table (P2, CONFIRMED at plan level)
+
+**Where.** `onNewTable` and the `created` set (`packages/migrations/src/lint/lint.ts`)
+treat a name as new from its `CREATE TABLE` to the end of the bundle; a
+later `DROP TABLE` of the same name does not end it.
+
+**Scenario** (production plan, PostgreSQL 17):
+
+```sql
+CREATE SCHEMA r3c;
+CREATE TABLE r3c.big (id bigint NOT NULL, c int);
+GRANT SELECT ON r3c.big TO PUBLIC;
+DROP TABLE r3c.big;
+ALTER TABLE public.big SET SCHEMA r3c;      -- the live table takes the name
+CREATE INDEX big_chain ON r3c.big (c);      -- SHARE lock on the live table
+```
+
+```
+prod: {"sev":"none","lockRisk":"pass",
+       "locks":[null,null,null,["high","r3c.big",true],null,["high","r3c.big",true]], ...}
+```
+
+**Why not P1.** On the same plan `migration.compatibility` (`unknown` for
+SET SCHEMA) and `migration.destructive-backup` (DROP) still require
+approvals, so no production path without a person exists. Also, in the test
+world the migrator role may not `CREATE SCHEMA` (42501 on staging), so the
+chain needs a second schema where it has CREATE. The approver is still
+shown "lock severity none" and no lock-risk requirement, and
+`create_index_without_concurrently` is skipped because the `created` set
+treats the table as new and small: wrong facts on an approval page.
+
+**Fix.** End the "new" status of a name at a `DROP TABLE` (or at any rename or
+`SET SCHEMA` that targets it), and count any table that a later statement
+moves into a created name as existing. Add the scenario as a lint unit test.
+
+### R3-2 `SET SCHEMA` records no lock (P2, pre-existing)
+
+On the same plan the `ALTER TABLE public.big SET SCHEMA r3c` statement has
+`lock: null`, and a bundle made only of `ALTER TABLE public.big2 SET SCHEMA
+r3p` plans with severity `none`. PostgreSQL takes ACCESS EXCLUSIVE for it.
+This parser gap predates MIG (no MIG change touches it). Approval still comes
+from `migration.compatibility` (`unknown`). Fix it in the parser's lock table.
+
+### PRE-1 fix (`8c2741c`, D-MIG-5 / OD-86)
+
+- **One entry point.** `operationView` is called only from `#operationFor`
+  (`application.ts`), which every operation read, list, apply, verify, cancel
+  and retry result goes through (REST, Web App, every MCP tool that returns an
+  operation, and #82's agent projections, which take the masked
+  `OperationRead`). `migration.get` (`MigrationUseCases.detail`) masks
+  separately. No other reader returns a layer's `firstFailure.detail`
+  (`contractLayer`/`layerFrom` appear only in `views.ts`;
+  `coveredVerification` returns status only).
+- **Who sees it.** On a target that is not nonprod the detail is shown only
+  when the caller passes all of these:
+  - `query.run` authorization: permission, `data.read:<tier>` scope and a
+    restricted grant's targets;
+  - the `data.read` rule passes and the decision is `allow` (`humans_only`
+    for agents by default, so an agent key holding `data.read:prod` gets the
+    marker);
+  - the target has no column marked sensitive.
+
+  An observed target and an unknown target give `false`. Nonprod is unchanged
+  (the owner can revisit that in OD-86).
+- **Audit and logs.** No audit event or log line carries a check detail; the
+  apply kind's audit details are error codes and outcomes.
+- **The idempotent replay of `plan_apply`.** It stores the view as masked for
+  the requesting principal and replays it only to that principal.
+- **Residual (P3, no action).** `hasCheckDetail` and `withholdCheckDetails`
+  look at `firstFailure.detail` only; `failures[]` entries carry no detail
+  today. If a later change adds one, the mask must follow.
+
+### Merge with #82 (AGT)
+
+- **MCP tool versions.** Append-only: none of `main`'s pins changed. The new
+  versions are `operation_get`/`operation_list`/`operation_cancel` 4,
+  `plan_apply` 4 and `migration_verify` 5, all above `main`'s.
+  `golden:history origin/main` (`4e672e0`): 80 versions unchanged, 5 newly
+  pinned.
+- **Catalog and replay fixtures.** `catalog.json` is additive (+97 lines,
+  checked by `verify:generated`). The replay transcripts (`4f13249`) change
+  only the tool definitions and the operation `resolution.reason` text,
+  re-recorded and replayed.
+- **Error guidance.** `MIGRATION_BUNDLE_NOT_DISCARDABLE` gets AGT's
+  `resolution: ask_human`; no second remediation structure was added to the
+  error catalog. R3-3 (P3): failed migration operations carry both AGT's
+  `resolution` (`replan`) and MIG's `migrations[].nextSteps`. They overlap in
+  `retry`, and only the operation's `reason` text links them. If one
+  vocabulary is wanted, map `nextSteps` to `ResolutionKind` plus a typed hint,
+  or document `nextSteps` as the detail of `resolution: replan`.
+
+### Commands, round 3 (2026-12-05, on `4f13249`)
+
+| Command | Result |
+|---|---|
+| `bun run typecheck` | pass |
+| `bun run check` | 2 515 files, no fixes |
+| `bun run boundaries` | hold (44 components) |
+| `bun run golden:check` | 16 files, all locked |
+| `bun run golden:history origin/main` | intact against `4e672e0`; 453 vectors unchanged; 21 frozen bundles byte-identical; 80 MCP tool versions unchanged, 5 newly pinned |
+| `bun run verify:generated` | 10 files up to date |
+| `bun run secrets` | no secrets in 3 592 tracked files |
+| unit: `packages/postgres` / `migrations` / `migrations-engine` / `application` / `contracts` / `apps/server` | 1 449 / 430 / 91 / 99 / 231 / 227 passed |
+| `packages/migrations-engine` integration (all files) | 24 files, 280 passed |
+| `apps/server` integration `http-migrations`, `http-migration-authoring`, `mcp`, `mcp-plans` | 4 files, 58 passed |
+| Scratch reproductions (PostgreSQL 17, not committed) | P1-1b: 3 temp-table forms run on a production plan, none exploitable; the `pg_temp`-schema and search-path forms checked by code read only; R3-1 reproduced at plan level; R3-2 reproduced |
+
+Note: the session's Docker daemon and the test containers had stopped. I
+restarted them with `tooling/dev/cloud-session.sh` and `docker start`. No real
+host was contacted.
