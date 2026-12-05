@@ -55,6 +55,21 @@ describe('isTextEntryTarget', () => {
     expect(isTextEntryTarget(item)).toBe(true)
   })
 
+  it('is true for a code editor in a shadow root, whose keys target its host (UXT-1 F-05)', () => {
+    // The SQL editor marks its host; a key typed in it reaches the document with the host as target.
+    expect(isTextEntryTarget(append('div', { 'data-exdb-editor': 'sql' }))).toBe(true)
+    // Any open shadow root: what has the focus inside decides.
+    const host = append('div')
+    const root = host.attachShadow({ mode: 'open' })
+    const editable = document.createElement('div')
+    editable.setAttribute('contenteditable', 'true')
+    editable.tabIndex = 0
+    root.append(editable)
+    expect(isTextEntryTarget(host)).toBe(false)
+    editable.focus()
+    expect(isTextEntryTarget(host)).toBe(true)
+  })
+
   it('is false for the page itself, a button and a link', () => {
     expect(isTextEntryTarget(document.body)).toBe(false)
     expect(isTextEntryTarget(append('button'))).toBe(false)
