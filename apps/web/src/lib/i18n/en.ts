@@ -20,6 +20,7 @@ import { fleetMessages } from './messages/fleet.ts'
 import { infrastructureMessages } from './messages/infrastructure.ts'
 import { migrationRecoveryMessages } from './messages/migration-recovery.ts'
 import { migrationReviseMessages } from './messages/migration-revise.ts'
+import { nodeEnrollmentMessages } from './messages/node-enrollment.ts'
 import { oauthMessages } from './messages/oauth.ts'
 import { planLintMessages } from './messages/plan-lint.ts'
 import { plansMessages } from './messages/plans.ts'
@@ -147,6 +148,7 @@ export const CATALOG_PARTS = {
   sqlstate: sqlstateMessages,
   planLint: planLintMessages,
   errorCodes: errorCodeMessages,
+  nodeEnrollment: nodeEnrollmentMessages,
 } as const
 
 export const en = {
@@ -180,6 +182,7 @@ export const en = {
   ...sqlstateMessages,
   ...planLintMessages,
   ...errorCodeMessages,
+  ...nodeEnrollmentMessages,
 } as const
 
 export type MessageKey = keyof typeof en

@@ -350,5 +350,5 @@ export const plansMessages = {
   'credentials.mismatch': 'The two passwords differ. Nothing was sent.',
   'credentials.short': 'The password has fewer than 16 characters. Nothing was sent.',
   'credentials.done':
-    'Submitted version {version} of the {role} password: pending until the worker verifies it. Your terminal shows when it is active.',
+    'Submitted version {version} of the {role} password: pending until the worker verifies it. The state above changes to active then; this page checks it on its own.',
 } as const satisfies Readonly<Record<string, string>>
