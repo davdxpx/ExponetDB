@@ -231,4 +231,18 @@ Also in this round:
 
 ### 7.3 End-to-end suite
 
-`bun run test:e2e` runs locally after `bash tooling/dev/cloud-session.sh`, which maps the pinned Chromium. At `4b4e253` it passed: **10 files, 52 tests**. The first attempt had stopped at the bundle budget (see 7.2). No e2e test or visual baseline was changed.
+`bun run test:e2e` runs locally after `bash tooling/dev/cloud-session.sh`, which maps the pinned Chromium. It passed at `4b4e253` and again at `aaf93c1`, with all of the MIG rendering in: **10 files, 52 tests**. The first attempt had stopped at the bundle budget (see 7.2). No e2e test or visual baseline was changed.
+
+**Risk for the integrator:** at `aaf93c1` the entry chunk is **307.7 of 308.0 kB**, so any further import into the entry will fail the build.
+
+### 7.4 Suites at `aaf93c1`
+
+| Suite | Result |
+|---|---|
+| Web (`apps/web` vitest) | **179 files, 2610 tests, all pass** |
+| `packages/ui-data` | 41 files, 777 tests, all pass |
+| `packages/ui-patterns` | 1150 tests, all pass (run after the shortcut change; untouched since) |
+| `bun run ui-safety`, `third-party`, `boundaries` | hold |
+| Biome on `apps/web` and the UI packages | clean |
+| Typecheck of `apps/web` and `packages/ui-data` | clean |
+| `bun run test:e2e` | 10 files, 52 tests, all pass |
