@@ -112,9 +112,13 @@ once per installation; without it the `node.enroll` operation fails with
 remediation, [error-model.md §4.2](../02-control-plane/error-model.md#42-installation-preconditions-of-precondition_failed-maturation-dbx-2026-12-05)),
 the gateway listens (`EXPONETDB_GATEWAY_LISTEN`) at the address given to
 `node-pki init`, the server record is active and has no live node. A token
-exists only after the operation succeeded; the server page offers "Reveal
-token" only for a token the server reports as revealable by the reader
-(§3.1). The local lab (`exponetdb dev up`) initializes the PKI and opens
+exists only after the operation succeeded; the Web App's server and nodes
+pages read each applied enrollment plan's operation and offer "Reveal
+token" only when it succeeded less than 30 minutes ago. A failed enrollment
+shows its error code, its reason in words and a link to the operation; a
+running one says it runs; a refused reveal (`NOT_FOUND`, which says nothing
+about tokens of others) is explained as "revealed already, window over, or
+applied by another person". The local lab (`exponetdb dev up`) initializes the PKI and opens
 the gateway listener, so enrollment can be exercised end to end there.
 
 **[DECIDED]** Token properties:
