@@ -167,3 +167,17 @@ this workstream.
 Tests at this head: typecheck, check, boundaries, verify:generated, golden
 check and history, secrets; contracts 231, application 90, server unit 221,
 server integration 37 files / 451, all pass.
+
+## 8. Re-review addendum R-1 to R-7 (2026-12-05)
+
+`origin/main` (the release train, #80) merged in without conflict.
+
+| Finding | Resolution |
+|---|---|
+| R-1 `plan_list` `actor: self` covers the whole identity | new `client` filter (MCP `plan_list`, REST `GET /plans?client=`); the description says exactly what `self` covers (every client and the Web App) and how to narrow to one client |
+| R-2 guide says no tool lists aliases | the guide names `migration_validate` for the aliases and for the lint |
+| R-3 descriptions cut too far | the `nextAction` values are back in the schema the agent reads (one line); served list 210 076 / 220 000 |
+| R-4 `migration_validate` vs AGT-6 | recorded as decision **AGT-7** in [`decisions.md`](../decisions.md), owner check **yes** |
+| R-5 planned ids from expired plans | the planned query counts an active plan only before its `expires_at` |
+| R-6 withdrawn plan text "Apply it with plan_apply" | the plan line says "It is <state> and can no longer be applied" for anything not active |
+| R-7 lint messages | `LintFinding.message` is untrusted; `migration_lint` and `migration_validate` are open-world and say so |

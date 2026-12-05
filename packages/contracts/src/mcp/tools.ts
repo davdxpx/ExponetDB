@@ -509,13 +509,12 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_lint',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Lint migrations',
-    description:
-      'Lints migration bundles of a registered project the caller can see and returns findings, checksums and digests computed by the same code the server and the CLI use. An unknown or hidden project is NOT_FOUND, so register the project first. A finding for a refused verify.sql carries the catalog code: MIGRATION_STATEMENT_FORBIDDEN for a statement form, VERIFY_CONSTRUCT_UNSUPPORTED for a construct. Changes nothing. The project is a path <product>/<project> or a prj_ id.',
+    description: `Lints migration bundles of a registered project the caller can see and returns findings, checksums and digests computed by the same code the server and the CLI use. An unknown or hidden project is NOT_FOUND, so register the project first. A finding for a refused verify.sql carries the catalog code: MIGRATION_STATEMENT_FORBIDDEN for a statement form, VERIFY_CONSTRUCT_UNSUPPORTED for a construct. Changes nothing. The project is a path <product>/<project> or a prj_ id.${UNTRUSTED_NOTE}`,
     action: 'migration.lint',
     restOperationId: 'lintMigrations',
-    annotations: RO,
+    annotations: RO_OPEN,
     input: z.strictObject({
       project: z
         .string()
@@ -963,7 +962,7 @@ export const MCP_TOOLS = [
     toolVersion: 1,
     title: 'List plans',
     description:
-      'Plans this grant can see, newest first (plan_get has the details); filters target, kind, state, actor. A lost plan id: state active, actor self.',
+      'Plans this grant can see, newest first (plan_get has the details). actor self is the person behind this grant, through every client and the Web App; client (cli_ id, whoami names yours) narrows to one client. A lost plan id: state active, actor self, client yours.',
     action: 'plan.list',
     restOperationId: 'listPlans',
     annotations: RO,
@@ -972,6 +971,7 @@ export const MCP_TOOLS = [
       kind: z.string().max(64).optional(),
       state: PlanStateSchema.optional(),
       actor: z.enum(['self', 'any']).optional(),
+      client: OAuthClientIdSchema.optional(),
       limit: limit(200, 50),
       cursor,
     }),
@@ -998,11 +998,10 @@ export const MCP_TOOLS = [
     name: 'migration_validate',
     toolVersion: 1,
     title: 'Validate migrations',
-    description:
-      'For a target: the execution role aliases it resolves (for defaults.role) and, with bundles, every lint finding at once. Reads no database, stores nothing; the authoring guide resource has a minimal bundle.',
+    description: `For a target: the execution role aliases it resolves (for defaults.role) and, with bundles, every lint finding at once. Reads no database, stores nothing; the authoring guide resource has a minimal bundle.${UNTRUSTED_NOTE}`,
     action: 'migration.validate',
     restOperationId: 'validateMigrations',
-    annotations: RO,
+    annotations: RO_OPEN,
     input: z.strictObject({
       target,
       bundles: z.array(BundleSubmissionSchema).max(50).optional(),

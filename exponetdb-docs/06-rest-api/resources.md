@@ -152,7 +152,7 @@ answers `REAUTH_REQUIRED`. A Web App session never names a receipt
 
 | Method & path | Purpose | Permission / scope |
 |---|---|---|
-| `GET /plans`, `GET /plans/{id}` | plans, newest first; filters `target`, `kind`, `state`, `actor=self`; cursor pages (the list: Wave 6). **[OBSERVED]** (Wave 8) A plan read carries `operationId`: the operation that applied it (at most one per plan), `null` while it was not applied; the MCP plan tools do not carry it | read permission of the kind, or `plans.approve` (Web App session), at a scope covering the subject (OD-26 (c), see below) |
+| `GET /plans`, `GET /plans/{id}` | plans, newest first; filters `target`, `kind`, `state`, `actor=self` (the identity, every client), **[DECIDED]** (maturation AGT, REV-AGT R-1, additive) `client` (`cli_`: one client); cursor pages (the list: Wave 6). **[OBSERVED]** (Wave 8) A plan read carries `operationId`: the operation that applied it (at most one per plan), `null` while it was not applied; the MCP plan tools do not carry it | read permission of the kind, or `plans.approve` (Web App session), at a scope covering the subject (OD-26 (c), see below) |
 | `POST /plans/{id}/apply` | apply (idempotent); repeating it on an operation that waits after a `critical` self-approval releases it once the cooling period passed and the actor re-authenticated (OD-9, Wave 3A) | kind/tier scope |
 | `POST /plans/{id}/withdraw` | withdraw | plan actor |
 | `GET /approvals?state=pending` | approval queue: operations awaiting approval (Wave 3A) | `plans.approve` (human) |

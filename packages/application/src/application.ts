@@ -2011,6 +2011,7 @@ export class Application {
       readonly kind?: string | undefined
       readonly state?: string | undefined
       readonly actor?: 'self' | 'any' | undefined
+      readonly client?: string | undefined
       readonly limit?: number | undefined
       readonly cursor?: string | undefined
     },
@@ -2032,6 +2033,7 @@ export class Application {
             AND ($3::text IS NULL OR state = $3)
             AND ($4::text IS NULL OR actor_id = $4)
             AND ($5::text IS NULL OR plan_id < $5)
+            AND ($7::text IS NULL OR client_id = $7)
           ORDER BY plan_id DESC
           LIMIT $6`,
         [
@@ -2041,6 +2043,7 @@ export class Application {
           query.actor === 'self' ? identity : null,
           after,
           SCAN_LIMIT + 1,
+          query.client ?? null,
         ],
       )
       const items: PlanView[] = []

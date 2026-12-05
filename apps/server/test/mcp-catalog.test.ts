@@ -75,26 +75,28 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // Re-pinned 2026-12-05 (REV-AGT, UXT-5 rest): migration_validate, operations carry clientId and filter
 // by client, migration_status marks planned ids, plan_explain approval facts; shorter shared
 // descriptions (timestamps, entity ids, observation source) to keep tool-list headroom (REV-AGT P3-3).
+// Re-pinned 2026-12-05 (REV-AGT addendum): plan_list client filter, untrusted lint messages
+// (migration_lint, migration_validate open-world), nextAction values described again.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:4f1f9e94d014fa5514c3d6508b13449f74c081c33074abc326048a6ea643139b',
+    digest: 'sha256:2025d784b71acfdaf66989da8807ccc80a78aaef31e0ba71465af8f73db0f606',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:e319124ec6485be134dcb27e543f50049df5ecd8e96dfb2edefe028e4822c8c2',
+    digest: 'sha256:832d53f31d293bd7bf5dcb77cc83ff0787346a77a827171535cdbfbd51c12614',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:63188a95faf0b9900ef9c5e1c4ddf51269cd32ab354690bc50b756e789960760',
+    digest: 'sha256:9ae40c8f0a2bc4a8b85e8fddca5fa1dc524a21747f3883b12363426c002d4b1c',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:c1118d23fa97d1528d9205a24da7501c8bd36d4becd0a1d5cb2d306dfbd4bd8f',
+    digest: 'sha256:4b418ac8cb50c9f1a61ab8e35ff57863e49c395bacb742f083b49bb2e8d12353',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:c7dfe0b6fb53ede202345f97463e8b60a2fb5a934d806e3370f3210df029c8a2',
+    digest: 'sha256:fa23b1297f2e079b18e60ebcfcbf2053142e7b3fd701e53052d0f6a3535e8378',
   },
 }
 
