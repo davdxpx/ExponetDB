@@ -225,3 +225,17 @@ lease lost):
 5. If evidence is contradictory (event says applied, row missing), the operation
    goes to `needs_attention` and the target gets a blocking finding; no automatic
    decision.
+
+**[DECIDED]** (maturation STB-13 to STB-17, 2026-12-05) What a reconciliation
+finds is recorded as execute would have recorded it, and nothing of a
+superseded attempt reaches the target:
+
+- a plan of several migrations of which only some are in the ledger is
+  `partially_applied`, never `applied` (STB-13);
+- a migration found applied gets its `migration.apply` audit event (STB-14);
+- a baseline found in the target's ledger writes the mirror and moves its
+  import report to `baselined`, so a second baseline is not offered (STB-15;
+  fix by reading, no crash-window regression test yet);
+- the verification row on the target is written only while the worker still
+  holds the operation's lease (STB-17); a worker that lost it writes nothing
+  there, and its successor verifies once.

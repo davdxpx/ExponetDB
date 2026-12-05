@@ -297,6 +297,54 @@ describe('failures before COMMIT (E1, E6, E30)', () => {
   })
 })
 
+// STB-17: the verification row on the target was written without the lease fence, so a worker
+// that lost its lease mid-verify still left a row of a superseded attempt in the target's history.
+describe('a verification whose worker lost its lease', () => {
+  it('writes no verification row on the target; the takeover verifies once', async () => {
+    const id = w.ulid()
+    let expired = false
+    const expireOnVerify = (connector: Connector): Connector =>
+      new Proxy(connector, {
+        get(real, prop) {
+          const value = Reflect.get(real, prop, real)
+          if (prop !== 'forTarget' || typeof value !== 'function') {
+            return typeof value === 'function' ? value.bind(real) : value
+          }
+          return async (...args: Parameters<Connector['forTarget']>) => {
+            const name = String(args[2])
+            if (!expired && name.startsWith('verify/')) {
+              expired = true
+              await w.h.worker.query(
+                'test.failures.expire_lease',
+                `UPDATE operations.operations SET lease_expires_at = clock_timestamp() - interval '1 second'
+                  WHERE operation_id = $1`,
+                [name.slice('verify/'.length)],
+              )
+            }
+            return real.forTarget(...args)
+          }
+        },
+      })
+    const op = await w.apply(
+      await w.plan(t, {
+        bundles: [
+          w.bundle({
+            id,
+            name: 'leaselost',
+            up: 'CREATE TABLE public.leaselost (id int);\n',
+            dependsOn: [base],
+          }),
+        ],
+      }),
+      { wrap: expireOnVerify },
+    )
+    expect(expired).toBe(true)
+    expect(op).toMatchObject({ state: 'succeeded', applyOutcome: 'applied' })
+    const rows = (await verifications(t, id)).filter((r) => r.operationId === op.operationId)
+    expect(rows).toHaveLength(1)
+  })
+})
+
 describe('the reply to COMMIT never arrives (E3)', () => {
   it('reconciles a committed migration as applied: one ledger row, one applied event, verified', async () => {
     const id = w.ulid()

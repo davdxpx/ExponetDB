@@ -3015,8 +3015,35 @@ export class MigrationBaselineKind implements OperationKind {
         })
         const rows = await opened.session.readOnly((rtx) => readLedgerRows(rtx))
         const row = rows.find((r) => r.migrationId === c.baselineId)
-        if (row === undefined) return 'not_applied'
-        return row.operationId === ctx.operationId ? 'applied' : 'not_applied'
+        if (row === undefined || row.operationId !== ctx.operationId) return 'not_applied'
+        // STB-15: the target shows this baseline, so what execute would have recorded after its
+        // COMMIT is recorded here: the mirror and the report's `baselined` state, so the import
+        // report never stays `open` and offers a second baseline.
+        await fenced(
+          {
+            store: this.#deps.store,
+            operationId: ctx.operationId,
+            leaseOwner: ctx.leaseOwner,
+          },
+          'migrations.baseline.reconciled',
+          async (tx) => {
+            await writeMirror(tx, {
+              targetId: target.targetId,
+              generation: c.target.generation,
+              rows,
+              ledgerStateHash: ledgerHashOf(rows, c.baselineId),
+              baselineId: c.baselineId,
+            })
+            await tx.query(
+              'migrations.baseline.report',
+              `UPDATE migrations.import_reports
+                  SET state = 'baselined', baseline_operation_id = $2, baselined_at = clock_timestamp()
+                WHERE report_id = $1 AND state = 'open'`,
+              [c.reportId, ctx.operationId],
+            )
+          },
+        )
+        return 'applied'
       } finally {
         await release?.().catch(() => undefined)
         await opened.session.close()
