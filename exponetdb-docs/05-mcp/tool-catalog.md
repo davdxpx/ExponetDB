@@ -279,6 +279,14 @@ separate call. The tool body limit is the 16 MiB of the bundle-carrying
 tools (§3 of [`architecture.md`](./architecture.md)); larger sets go in
 several calls.
 
+**[DECIDED]** Descriptions and server instructions name the recovery path
+(after a lost `plan_apply` answer: the same `planId` again, or
+`operation_list {planId}`), the duplicate-plan hazard of `migration_plan`
+without `idempotencyKey`, the own pending approvals (`operation_list
+{state: awaiting_approval, actor: self}`, the count in `whoami`), the
+4-hour approval window and how to read `resolution`. Descriptions stay
+hints (C-10): no rule lives only there.
+
 Not offered: a verification retry (§5 note), drift acceptance (a person's
 plan, `drift.accept.plan` is human-only), and a pre-flight of a plan that
 is not stored (OD to come; `plan_explain` explains a stored plan only).
