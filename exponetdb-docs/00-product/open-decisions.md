@@ -98,6 +98,9 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-80 | Maximum lifetime of production-capable API keys and machine grants (maturation SEC-08) | open (2026-12-05); nothing is built | (b) 90 days at most for a key or machine grant holding any `:prod` scope, 365 days for the others; existing keys keep their expiry | nothing | yes |
 | OD-81 | Node scopes at MCP consent (maturation SEC-02) | open (2026-12-05); the engine part is built | (a) mark `nodes.plan` and `nodes.operate:*` not MCP-grantable, so consent no longer offers an MCP client scopes the engine refuses it anyway; scope names stay | nothing | yes |
 | OD-82 | Refusing an unverified Control Store connection by default (maturation SEC-07) | open (2026-12-05); the staged part is built | (a) refuse by default in the first release after every known installation set `EXPONETDB_CONTROL_STORE_TLS=disable` or `sslmode=verify-full`, announced in the release notes as a breaking change | nothing (a planned breaking change) | yes |
+| OD-83 | Worker concurrency lanes (maturation STB-07, ADR-0041) | open (2026-12-05); nothing is built | (c) one operation at a time, as today (default if undecided) | nothing | yes |
+| OD-84 | Retention of system refresh operations (maturation STB-10) | open (2026-12-05); nothing is built | (c) nothing is deleted (default if undecided) | nothing | yes |
+| OD-85 | A dispatch re-check for the access kinds (maturation STB-05) | open (2026-12-05); the exemption is pinned by a test | the exemption stays, pinned by `dispatch-coverage.test.ts` (default if undecided) | nothing | yes |
 
 ---
 
@@ -2284,6 +2287,53 @@ History:
 - **Recommendation.** (a): the finding tells the owner when it is safe; nobody is surprised.
 - **Regression test once decided.** The default case of `config.test.ts` turns from "starts,
   marked plaintext" into "refused with `tls_required`".
+
+## OD-83. Worker concurrency lanes
+
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream STAB, finding STB-07; numbered
+  after OD-74 to OD-77 (break-glass) and OD-78 to OD-82 (SEC) of the same initiative).
+- **Question.** The worker runs one operation at a time; a node job or a catalog refresh holds
+  every other operation of the installation, on every target, for minutes. Should the worker
+  run several lanes, with long node and backup kinds kept out of at least one lane?
+- **Options.** (a) N lanes in one worker (default 4), a `long` lane filter by kind, pool raised
+  ([ADR-0041](../01-architecture/adr/0041-worker-lanes-and-refresh-growth.md) §1). (b) Run
+  several worker processes instead (no code change; more containers and logins). (c) Keep one
+  operation at a time and shorten the waits.
+- **Default if undecided.** (c) as today: nothing changes.
+
+## OD-84. Retention of system refresh operations
+
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream STAB, finding STB-10).
+- **Question.** Since OD-73 about 288 system refresh operations per cluster per day are
+  recorded, each with a plan, events and audit; `data-retention.md` keeps operations that
+  changed something permanently, and nothing prunes them (VC-041). How are they bounded?
+- **Options.** (a) A retention class for succeeded system refreshes (30 days, bounds 7 to 400;
+  audit kept). (b) Record a refresh that changes nothing as an aggregated observation instead
+  of an operation. (c) Keep everything and size the Control Store disk for it (OD-70)
+  ([ADR-0041](../01-architecture/adr/0041-worker-lanes-and-refresh-growth.md) §2).
+- **Default if undecided.** (c): nothing is deleted.
+
+## OD-85. A dispatch re-check for the access kinds
+
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream STAB, finding STB-05, kept
+  open by the review REV-STAB F2). Pre-existing: these kinds never had a dispatch re-check.
+- **Question.** The worker's dispatch admission re-checks authority, policy and approvals for
+  every kind it runs except the five `access.*` kinds (`access.role_binding.create`,
+  `access.role_binding.delete`, `access.identity.enable`, `access.identity.erase`,
+  `access.policy_settings.update`), which the access engine accepts with its own policy
+  (`reevaluateAccessPlan`, reauthentication, the database's last-owner invariant); the registry
+  re-check refuses every access plan. So a role binding accepted by a person who then loses
+  `access.manage`, or whose approver withdraws, is still created. These are the
+  privilege-granting kinds.
+- **Options.** (a) A dispatch admission for the access kinds through the access engine
+  (`reevaluateAccessPlan` for the recorded actor, plus the approval recount), failing
+  `GRANT_REVOKED` or `PLAN_STALE` before anything runs. (b) Keep the exemption and document it
+  as accepted risk (access plans start within seconds of acceptance unless they wait for an
+  approval).
+- **Default if undecided.** The exemption stays, pinned by
+  `apps/server/test/dispatch-coverage.test.ts`; that test fails when the list changes, and the
+  acceptance criterion of (a) is an empty exemption list with an integration case that revokes
+  `access.manage` between accept and dispatch.
 
 ## Decisions of the verification campaign fixes (2026-11-02, under the owner's delegation)
 
