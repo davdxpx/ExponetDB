@@ -1,0 +1,250 @@
+import '@testing-library/jest-dom/vitest'
+import { cleanup, configure, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
+import {
+  legacyFilesProblem,
+  sortLegacyFiles,
+} from '../../src/features/migrations/recovery-model.ts'
+import {
+  ledgerEntry,
+  ledgerStatus,
+  mountOps,
+  OpsWorld,
+  project,
+  TARGET,
+  ulid,
+  withDefaults,
+} from './support.tsx'
+
+vi.mock('../../src/shell/app-shell.tsx', async () => ({
+  AppShell: (await import('../target/test-shell.tsx')).TestShell,
+}))
+
+configure({ asyncUtilTimeout: 5_000 })
+vi.setConfig({ testTimeout: 30_000 })
+
+afterEach(cleanup)
+
+const enc = encodeURIComponent(TARGET)
+const PLANNED = `pln_${ulid(40)}`
+const STARTED = `op_${ulid(41)}`
+const PERMISSIONS = [
+  'migrations.read',
+  'migrations.plan',
+  'migrations.apply',
+  'migrations.import',
+  'operations.recover',
+] as const
+
+function world(status: Record<string, unknown> = {}): OpsWorld {
+  const w = new OpsWorld()
+  project(w)
+  w.sample(TARGET)
+  withDefaults(w)
+  w.permissions = [...PERMISSIONS]
+  w.on('GET', new RegExp(`/api/v1/targets/${enc}/migrations$`), ledgerStatus(status))
+  w.on(
+    'POST',
+    /-plans$|\/import-analyses$|\/purge$/,
+    { id: PLANNED, kind: 'migration.rollback' },
+    201,
+  )
+  w.on('POST', /\/verifications$/, { id: STARTED, state: 'queued' }, 201)
+  return w
+}
+
+const page = (view = 'history') => `/t/${TARGET}/migrations?view=${view}`
+
+async function row(n: number): Promise<HTMLElement> {
+  return waitFor(() => {
+    const element = document.querySelector<HTMLElement>(`[data-migration="${ulid(n)}"]`)
+    if (element === null) throw new Error('no row')
+    return element
+  })
+}
+
+describe('legacy files of an import analysis', () => {
+  it('are sorted by name and checked like the contract', () => {
+    expect(
+      sortLegacyFiles([
+        { name: '20240102_b.sql', text: '' },
+        { name: '20240101_a.sql', text: '' },
+      ]).map((f) => f.name),
+    ).toEqual(['20240101_a.sql', '20240102_b.sql'])
+    expect(legacyFilesProblem([])).toBe('none')
+    expect(legacyFilesProblem([{ name: '../x.sql', text: '' }])).toBe('name')
+    expect(legacyFilesProblem([{ name: 'a.txt', text: '' }])).toBe('name')
+    expect(legacyFilesProblem([{ name: 'a.sql', text: 'x'.repeat(4 * 1024 * 1024 + 1) }])).toBe(
+      'tooLarge',
+    )
+    expect(legacyFilesProblem([{ name: 'a.sql', text: 'select 1;' }])).toBeUndefined()
+  })
+})
+
+describe('recovery from the migration history', () => {
+  it('plans a rollback from the row menu at once and opens the plan', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    const { router } = mountOps(page(), w)
+    await user.click(within(await row(1)).getByRole('button', { name: 'Actions for add_orders_1' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Plan rollback' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLANNED}`))
+    expect(
+      w.callsTo('POST', new RegExp(`/targets/${enc}/migrations/${ulid(1)}/rollback-plans$`))[0]
+        ?.body,
+    ).toEqual({})
+  })
+
+  it('shows why a rollback is refused, with the dependents the server names', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    w.fail('POST', /rollback-plans$/, 409, 'MIGRATION_ROLLBACK_BLOCKED', {
+      dependents: [ulid(2)],
+    })
+    mountOps(page(), w)
+    const r = await row(1)
+    await user.click(within(r).getByRole('button', { name: 'Actions for add_orders_1' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Plan rollback' }))
+    const alert = await within(r).findByRole('alert')
+    expect(alert).toHaveTextContent('MIGRATION_ROLLBACK_BLOCKED')
+    expect(alert).toHaveTextContent('Dependents')
+    expect(alert).toHaveTextContent(ulid(2))
+  })
+
+  it('starts a verification after asking and opens its operation', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    const { router } = mountOps(page(), w)
+    await user.click(within(await row(2)).getByRole('button', { name: 'Actions for add_orders_2' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Verify again' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Run the verification again' })
+    expect(await axeViolations()).toEqual([])
+    await user.click(within(dialog).getByRole('button', { name: 'Start verification' }))
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/changes/operations/${STARTED}`),
+    )
+    expect(w.callsTo('POST', /\/verifications$/)).toHaveLength(1)
+  })
+
+  it('offers no rollback for a reverted or imported row', async () => {
+    mountOps(
+      page(),
+      world({
+        applied: [
+          ledgerEntry(1, { reverted: true }),
+          ledgerEntry(2, { origin: 'legacy_import', migrationId: 'legacy:0001_init' }),
+        ],
+      }),
+    )
+    const r = await row(1)
+    expect(within(r).queryByRole('button', { name: /Actions for/ })).toBeNull()
+    expect(document.querySelector('[data-row-actions="legacy:0001_init"]')).toBeNull()
+  })
+
+  it('plans the resume of a stopped non-transactional bundle, with the cleanup', async () => {
+    const user = userEvent.setup()
+    const w = world({ incompleteNontransactional: [ulid(7)] })
+    const { router } = mountOps(page(), w)
+    await user.click(await screen.findByRole('button', { name: `Plan resume of ${ulid(7)}` }))
+    const dialog = await screen.findByRole('dialog', { name: 'Plan resuming the migration' })
+    await user.click(within(dialog).getByRole('checkbox'))
+    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLANNED}`))
+    expect(w.callsTo('POST', /resume-plans$/)[0]?.body).toEqual({ cleanup: true })
+  })
+
+  it('plans a ledger reconciliation with a note when the mirror differs', async () => {
+    const user = userEvent.setup()
+    const w = world({ mirror: { inSync: false, checkedAt: new Date().toISOString() } })
+    const { router } = mountOps(page(), w)
+    await user.click(await screen.findByRole('button', { name: 'Plan ledger reconciliation' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Plan a ledger reconciliation' })
+    expect(within(dialog).getByText(/OD-59/)).toBeVisible()
+    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
+    expect(within(dialog).getByText('Write a note explaining the decision.')).toBeVisible()
+    await user.type(within(dialog).getByLabelText('Note'), 'Restored from backup.')
+    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLANNED}`))
+    expect(w.callsTo('POST', /reconcile-plans$/)[0]?.body).toEqual({
+      decision: 'adopt_target',
+      note: 'Restored from backup.',
+    })
+  })
+
+  it('offers no reconciliation while the mirror is in sync', async () => {
+    mountOps(page(), world())
+    await row(1)
+    expect(screen.queryByRole('button', { name: 'Plan ledger reconciliation' })).toBeNull()
+  })
+
+  it('names the missing permission instead of offering the actions', async () => {
+    const user = userEvent.setup()
+    const w = world({ incompleteNontransactional: [ulid(7)] })
+    w.permissions = ['migrations.read']
+    mountOps(page(), w)
+    const resume = await screen.findByRole('button', { name: `Plan resume of ${ulid(7)}` })
+    expect(resume).toBeDisabled()
+    await user.click(within(await row(1)).getByRole('button', { name: 'Actions for add_orders_1' }))
+    expect(await screen.findByRole('menuitem', { name: 'Plan rollback' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+  })
+})
+
+describe('the import analysis', () => {
+  it('reads the chosen files, sends them sorted and opens the plan', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    const { router } = mountOps(page('import'), w)
+    await user.click(await screen.findByRole('button', { name: 'Plan an import analysis' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Plan a legacy import analysis' })
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole('option', { name: 'shop/platform/development' }),
+      ).toBeInTheDocument(),
+    )
+    await user.selectOptions(
+      within(dialog).getByLabelText('Scratch target'),
+      'shop/platform/development',
+    )
+    await user.type(within(dialog).getByLabelText('Baseline name'), 'legacy-2026')
+    await user.upload(within(dialog).getByLabelText('Legacy SQL files'), [
+      new File(['create table b ();'], '0002_b.sql', { type: 'application/sql' }),
+      new File(['create table a ();'], '0001_a.sql', { type: 'application/sql' }),
+    ])
+    expect(await within(dialog).findByText('2 files, from 0001_a.sql to 0002_b.sql.')).toBeVisible()
+    await user.click(within(dialog).getByLabelText('supabase'))
+    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLANNED}`))
+    expect(w.callsTo('POST', /import-analyses$/)[0]?.body).toEqual({
+      scratchTarget: 'shop/platform/development',
+      baseline: 'legacy-2026',
+      files: [
+        { name: '0001_a.sql', text: 'create table a ();' },
+        { name: '0002_b.sql', text: 'create table b ();' },
+      ],
+      ledgers: ['supabase'],
+    })
+  })
+})
+
+describe('purging bundle revisions', () => {
+  it('plans the purge with a reason from the timeline', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    const { router } = mountOps(page('timeline'), w)
+    await user.click(await screen.findByRole('button', { name: 'Purge unused revisions' }))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Plan purging unused bundle revisions',
+    })
+    await user.type(within(dialog).getByLabelText('Reason'), 'Store cleanup.')
+    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLANNED}`))
+    expect(w.callsTo('POST', /bundle-revisions\/purge$/)[0]?.body).toEqual({
+      reason: 'Store cleanup.',
+    })
+  })
+})
