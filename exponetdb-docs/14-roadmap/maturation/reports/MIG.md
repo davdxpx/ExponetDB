@@ -19,6 +19,7 @@ Labels as in the [README](../README.md): **IMPLEMENTED**, **TESTED LOCALLY**,
 | `fix(authorization): let a developer bound to staging lint, classify and read the project's bundles` | F-07, F-08 |
 | `feat(migrations): discard a pending bundle that will never be applied` | F-03, F-10, F-13 |
 | `fix(registry): show the target's ledger summary instead of a constant null` | F-14 (UXT-5 F15) |
+| `fix(authorization): keep project reads refused to tier-restricted delegations` | F-07 (narrowing) |
 | `docs(maturation): MIG report, OD-41 evidence` | F-04, this report |
 
 ## Per finding
