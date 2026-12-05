@@ -343,8 +343,8 @@ export async function operationView(
             CASE WHEN p.decision = 'require' THEN
               (SELECT max((r->>'count')::int)
                  FROM operations.plan_bodies b,
-                      jsonb_array_elements(CASE WHEN jsonb_typeof(b.body::jsonb->'policy'->'requirements') = 'array'
-                                                THEN b.body::jsonb->'policy'->'requirements' ELSE '[]'::jsonb END) r
+                      jsonb_array_elements(CASE WHEN jsonb_typeof(replace(b.body, '\\u0000', '\\ufffd')::jsonb->'policy'->'requirements') = 'array'
+                                                THEN replace(b.body, '\\u0000', '\\ufffd')::jsonb->'policy'->'requirements' ELSE '[]'::jsonb END) r
                 WHERE b.plan_id = o.plan_id AND r->>'kind' = 'approval'
                   AND jsonb_typeof(r->'count') = 'number')
             END AS approvals_required,

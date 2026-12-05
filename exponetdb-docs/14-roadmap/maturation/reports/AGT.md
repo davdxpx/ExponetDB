@@ -1,0 +1,102 @@
+# Workstream AGT report: agent and MCP experience
+
+| | |
+|---|---|
+| Status | Done on branch `feat/maturation-agent-experience` (not merged; the orchestrating session integrates) |
+| Date | 2026-12-05 |
+| Input | [`../discovery/agent-experience.md`](../discovery/agent-experience.md) |
+| Accepts | nothing: every decision below is provisional for the owner ([`../decisions.md`](../decisions.md)) |
+
+Labels as in [`../README.md`](../README.md): **IMPLEMENTED**, **TESTED LOCALLY**, **NOT EXECUTED**.
+
+## 1. Commits
+
+| Commit | What |
+|---|---|
+| `70aa0d3` | feat(agent): one next-step structure on refusals and operations (scope items 1, 2, 4, 7) |
+| `2f86c19` | feat(mcp): orientation tools and the agent bundle path (items 3, 5) |
+| `fdfcaa7` | docs(mcp): recovery path, idempotency keys and resolution in descriptions and instructions (item 6) |
+| last commit | fix(agent): VC-056-safe body cast, explicit gates in the new use cases; this report |
+
+## 2. What changed (IMPLEMENTED, TESTED LOCALLY)
+
+1. **`Resolution`** `{kind, pollAfterSeconds?, reason?}` with kinds `retry`,
+   `wait`, `replan`, `fix_input`, `ask_human`, `ask_admin`, `none`
+   (`packages/contracts/src/resolution.ts`). Designed once, used on refusals
+   (`ToolError`, `Problem`) and on `OperationView.resolution` and
+   `PlanExplanation.resolution`. Doc: `error-model.md` §3.1,
+   `operations-engine.md` §13.
+2. **Error catalog:** all 136 codes have a resolution class and exactly one
+   remediation (`error-guidance.ts`, `satisfies Record<ErrorCode, …>`: a new
+   code without guidance does not compile; `test/error-guidance.test.ts`
+   checks completeness, one source, no secret-like text, retryable ⇒
+   retry/wait). The `errors.ts` entries are unchanged; the guidance is a
+   separate map, to keep parallel edits of `errors.ts` conflict-free.
+3. **`PERMISSION_DENIED` details** `{action, reason, permission?, subjectKind?}`
+   attached in the application (`denials.ts`) only to a non-concealed
+   denial at `#admit`/`#authorize`. Concealment rule written down in
+   `error-model.md` §4.1: only public catalog facts and the class of the
+   caller's own refusal, never the subject, a binding or another identity.
+4. **Lifecycle:** `approval` (`pending|approved|rejected|expired|withdrawn`,
+   `expiresAt` while pending), `blockedBy` (queued behind `needs_attention`
+   → `person`, `needs_reconciliation` → `operator`), `resolution`;
+   `nextAction` is `replan` (was `none`) after a rejected or expired approval;
+   plans carry `operationId` over MCP; `operation_list` and
+   `GET /operations` filter by `planId`; `operation_get` carries bounded
+   `verificationResults` (5 runs × 10 failures, `object` untrusted).
+5. **Tools (wave `M`, 30 → 37 served):** `whoami` (new read
+   `credential.current.get`, `GET /me/credential`), `plan_explain`,
+   `bundle_ingest`, `bundles_list` (new `GET /projects/{id}/bundles`),
+   `migration_resume_plan`, `findings_list`, `drift_checks_list`
+   (`tool-catalog.md` §10a; `ai-agent-safety.md` §7).
+6. **Descriptions and server instructions:** recovery after a lost answer,
+   `idempotencyKey` advice, own pending approvals, the 4-hour window, how
+   to read `resolution`.
+
+## 3. Decisions taken (provisional, for the owner)
+
+| Id | Decision | Reason |
+|---|---|---|
+| AGT-1 | Agent bundle ingest is offered (`bundle_ingest`) | `migration.bundle.ingest` was already MCP-callable in the action registry and inline `migration_plan` already stores bundles; ingest stores untrusted content under the same validation, quota and audit, and plans nothing |
+| AGT-2 | No verification-retry tool | Not a plan but a direct action; on production it would run `verify.sql` against production data without the approval `migration_verify` needs from an agent |
+| AGT-3 | `whoami` needs `targets.read` (a new read action, not a new permission kind) | Avoids an engine change; every useful grant holds it; a missing scope answers `INSUFFICIENT_SCOPE` with the step-up |
+| AGT-4 | Wave 7 tool-list budget raised 150 000 → 175 000 characters; whole served list newly bounded at 220 000 | The baseline stood at 148 023; the new operation fields alone needed ~10 000. Net coverage is stronger (the whole list had no bound) |
+| AGT-5 | `PERMISSION_DENIED` details only after the concealment step, catalog facts only | Answers the discovery's open question without weakening existence concealment |
+| AGT-6 | A nonprod-only grant is not offered the project tools (`bundle_ingest`, `bundles_list`) | Existing rule: a restricted grant never covers a project subject; such agents keep inline bundles. Changing it is an authorization decision (open for the owner) |
+
+## 4. Tests
+
+| Command | Result |
+|---|---|
+| `bun run typecheck` | 29/29 pass |
+| `bun run check`, `verify:generated`, `boundaries`, `golden:check`, `golden:history origin/main`, `secrets` | pass (16 tool versions newly pinned, nothing released changed) |
+| `packages/contracts` unit | 229 pass |
+| `apps/server` unit | 218 pass |
+| `bun run test` (turbo, `--continue`) | 28 of 29 packages pass; `@exponetdb/tokens` fails before any assertion because this container lacks the Playwright browser build it asks for (`chromium_headless_shell-1194`); no file of that package was changed |
+| `tooling` unit (incl. the VC-056 guard against a bare `body::jsonb`, which caught the first version of the approval query) | 192 pass |
+| `apps/server` integration (all 37 files incl. `mcp-adversarial`, `mcp-evals`, `mcp-replay`, new `mcp-lifecycle`, `mcp-agent-tools`) | 444 pass |
+| New: rejected / expired / withdrawn approval, queued behind `needs_attention`, plan idempotency (`mcp-lifecycle.int.test.ts`) | pass |
+| New: the seven tools over the real program (`mcp-agent-tools.int.test.ts`) | pass |
+
+**Changed tests (deliberate, explained in each):** the internal-problem key
+list gained `remediation`/`resolution`; `mcp.int` now expects `operationId`
+on the MCP plan (it asserted the gap); `wave8` expects `listDriftChecks` to
+be served by `drift_checks_list`; the served-wave allowlist and the Wave 6
+route list gained `M` and `listBundles`; the text-free tool list gained the
+new text-free tools; catalog digests and replay transcripts re-recorded
+(additive answer changes). No test was skipped or disabled.
+
+**NOT EXECUTED:** conformance, lab, `mcp-approval.e2e`, model evals
+(`mcp-evals.model`), CI.
+
+## 5. Open for the owner / follow-ups
+
+- Pre-flight without a stored plan (`plan_preview`, discovery G4/P1-5) and
+  named autonomy profiles (P2-11): not built; they need an owner decision.
+- AGT-6: whether a nonprod-only grant may ingest into a project.
+- `migration_plan` replay with an idempotency key does not yet return the
+  plan's `operationId` when it was applied meanwhile (`plan_get` does).
+- Shared files touched minimally (appended): `errors.ts` (one details
+  schema), `actions.ts` (one action), `routes.ts` (`AGENT_ROUTES`, `planId`
+  query), `application.ts`, `api.ts`. A code added to `ERRORS` by another
+  workstream needs an `ERROR_GUIDANCE` entry (the type check says so).

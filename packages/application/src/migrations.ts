@@ -161,11 +161,9 @@ export class MigrationUseCases {
     projectRef: string,
     request: BundleIngestRequest,
   ): Promise<BundleIngestResult> {
-    return this.ingest(
-      caller,
-      await this.#projectRef('migration.bundle.ingest', caller, projectRef),
-      request,
-    )
+    const projectId = await this.#projectRef('migration.bundle.ingest', caller, projectRef)
+    await this.#project('migration.bundle.ingest', caller, projectId)
+    return this.ingest(caller, projectId, request)
   }
 
   /**
