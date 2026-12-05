@@ -50,7 +50,7 @@ export function oauthClient(over: Partial<OAuthClient> = {}): OAuthClient {
     createdAt: T0,
     firstParty: false,
     grantTypes: ['authorization_code', 'refresh_token'],
-    id: ulid('ocl'),
+    id: ulid('cli'),
     keys: [],
     kind: 'mcp',
     metadataExpiresAt: null,
