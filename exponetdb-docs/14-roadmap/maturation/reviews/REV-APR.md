@@ -261,3 +261,173 @@ Not executed: the full e2e matrix, lab and host suites.
   which the owner did not want. With P1-1 fixed (the impact on the
   confirming page) and P2-1 (a meaningful per-plan page), the CLI side also
   meets the goal.
+
+## Round 2: re-review of the fixes (2026-12-05)
+
+| | |
+|---|---|
+| Reviewed | `feat/maturation-approvals` at `3ee59b4` (APR's fix `f8234de`, the plan summary `88e9124`/`921dc78`, the merges of `origin/main` with #80, #82 and #83), against the round-1 head `d7a5aa7` |
+| Inputs | [`reports/APR.md`](../reports/APR.md) §8, the diff `d7a5aa7..3ee59b4` |
+| Code changed by this review | none (one scratch probe test and eight scratch mutations, all removed; the review branch carries only this file) |
+
+### Round 2 verdict
+
+**Merge.** P1-1 and P2-1 are fixed on the server, not only on the page: the
+step-up now carries its plan set from the server's own records, and a window
+can only be created for exactly the set the person was shown. P2-2 is fixed
+for M3, M4 and M6. What is left is P3: two window guards still have no test
+that kills their removal, a duplicate plan in a step-up request answers
+`500`, and the page does not say when a listed plan is no longer active.
+
+### P1-1 and P2-1: does the page show what the window authorizes? Fixed · CONFIRMED
+
+- **Swap after display.** The window step-up's set is stored in
+  `stepup.step_up_plans` (bundle `01M9448J7KT2DYMG3G1RGW5ASH`) in the
+  step-up's creating transaction. The guard refuses an insert unless the
+  step-up is a window step-up whose row was written in this transaction
+  (`xmin`), refuses `UPDATE` and `DELETE`, and caps the set at 25. `TRUNCATE`
+  is rejected. `exdb_serve` has `SELECT, INSERT` only, and `verify.sql`
+  checks that. The page reads these rows and the plans' current records
+  (`#withPlans`). A plan's hash never changes (`operations.plans` grants
+  `UPDATE` on `state, state_changed_at` only), so the hashes shown are the
+  hashes bound. The step-up's binding (v2) is computed over the same list in
+  the same transaction.
+- **Digest mismatch and partial lists.** Window creation requires three
+  equalities: the receipt's binding matches `body.digest`, the stored set's
+  digest equals `body.digest`, and `body.digest` equals the digest of
+  `body.plans`. Probes against local PostgreSQL with a confirmed step-up for
+  {A, B}:
+  - a window for {A} only: `401 REAUTH_REQUIRED`;
+  - a window for {A, C}: `401 REAUTH_REQUIRED`;
+  - a window for {A, B}: `201`, receipt `redeemed`.
+
+  The check is exact.
+- **Plans of another person.**
+  - Another person reading the step-up gets `404 NOT_FOUND`.
+  - Another person's CLI binding my plan in a step-up request gets
+    `404 NOT_FOUND`.
+  - Creation checks own plans again, and so does the window plan guard.
+- **Plans that change state between display and confirm.** A plan that is no
+  longer active at creation refuses the whole window (`not_active`,
+  application code). My probe's withdrawal through the CLI was itself refused
+  (`401`), so this step was verified by code reading only. The page does not
+  show a plan's state (see R2-P3-3).
+- **No confirmation without the plans.** For `plan.apply` and
+  `authorization_window.create` the page disables the confirm button and says
+  why when `plans` is missing. The server does not refuse such a
+  confirmation, but a window cannot be created from a step-up with no stored
+  set (`stored.rows.length === 0`). So the server-side guarantee holds
+  without relying on the page.
+- **P2-1.** A `plan.apply` step-up now shows its one plan: kind, the summary
+  sentence ("Enroll a node: {subject}." in the probe), tier, class and hash.
+
+### P2-2: mutants re-applied by this reviewer · CONFIRMED fixed
+
+| Mutation at `3ee59b4` | Result |
+|---|---|
+| M3: drop `approval.approve` authorization on `selfApprove` | killed (new test "M3 … M6") |
+| M4: a window counts for any action (`engine.ts`) | killed (`packages/auth/test/window-proof.test.ts`, "counts for plan.apply only") |
+| M6: batch "alike" reduced to non-critical | killed (same new server test) |
+| N2: no stored set for a window step-up | killed (the CLI window test asserts the shown set) |
+| N3: a policy settings plan allowed in a window | killed ("refuses a window that lists a policy settings plan") |
+| M5b: window tier match removed (`$6::text IS NOT NULL`, valid SQL this time) | **survived** |
+| M8b: window session or grant binding removed (`$5::text IS NOT NULL`) | **survived** |
+| N1: stored-set digest check removed at window creation | **survived** |
+
+### Round 2 findings
+
+**R2-P3-1 · CONFIRMED.** Two window guards have no test that kills their
+removal.
+- M8b matters most: with it removed, a window created in one Web App session
+  would serve the same person's other session, and a window created through
+  one CLI grant would serve that person's other CLI grant. Both are refused
+  today only by the code.
+- M5b is redundant with the plan id and hash binding, because a plan's tier
+  is fixed in its body.
+- Add one test that uses a window from a second session of the same person
+  and from a second CLI grant.
+
+**R2-P3-2 · CONFIRMED.** `POST /api/v1/step-ups` with the same plan twice
+answers `500 INTERNAL`: the stored set's primary key refuses the second row.
+Nothing is committed. `StepUpRequest.plans` has no uniqueness refinement,
+unlike `AuthorizationWindowRequest.plans`. Add the same `refine`.
+
+**R2-P3-3 · CONFIRMED.** `PlanSetItem` has no plan state. The step-up page
+lists a withdrawn, expired or invalidated plan like an active one. Creation
+then refuses the window, so this is not a safety gap, but the person confirms
+something that cannot happen. Show the state, or mark such plans.
+
+**R2-P3-4 · PLAUSIBLE.** N1, the stored-digest check at creation, is defense
+in depth. The binding and the stored set are made from one list in one
+transaction, so only a change to the database could make them differ. Keep
+the check, and add a test that tampers with the stored set as superuser,
+with triggers disabled, as the auth suites do.
+
+**R2-P3-5 · CONFIRMED, cosmetic.** A `plan.apply` step-up shows its plan
+through the window impact block, including a "Set digest" of the window
+purpose for one plan.
+
+### Plan summary (`confirmation.subject`, `summary`)
+
+- **Untrusted text.** Every name and every content string is a fact with
+  `data: true`, rendered with `UntrustedName`. The sentence is ExponetDB's
+  own text with `{fact}` placeholders (`packages/application/src/plan-summary.ts`).
+- **Unknown tier.** `production: 'unknown'` is treated as production: the
+  dialog tier is `prod` unless the subject says `no`, and the page says "Its
+  tier is not known, so it is treated as production."
+- **Secret or row data.** The summary reads only the stored plan body and
+  registry or identity names. Generic facts are the top-level scalar members
+  of `content`, which the same person can already read on `GET /plans/{id}`.
+  Values are capped at 200 characters and 12 facts. I found no plan kind
+  whose content holds a secret value: credentials and verifiers are written
+  to write-only storage before planning. Identity facts show a display name
+  or email, which the plan page already shows.
+
+### The merge with #82 and the bundle chain
+
+- **MCP.** `McpPlanSchema = PlanReadSchema.omit({ confirmation: true })`.
+  `mcp.int.test.ts` asserts that `plan_get`'s `structuredContent` has no
+  `confirmation` (15 tests pass).
+- **Golden history.** `golden:history origin/main` is intact against
+  `4e672e0`: 453 vectors, 21 frozen bundles byte-identical, 80 MCP tool
+  versions unchanged.
+- **Bundle chain.**
+  - `01M9448J7KT2DYMG3G1RGW5ASH` depends on the windows bundle
+    `01M93Y8Y45Z9G5RCGX6NM0VH4E`, which depends on `01M6VGR6HJW1C82CC3N1ADVWVK`.
+  - main's `01M93WHEXTQ6JKYEVVJ236EH20` (#83) depends on the same parent.
+  - So the graph forks there; it is **not a single chain**. Forks already
+    exist in the history (for example `01M46KHY80…` has six children), the
+    runner orders them deterministically, and `registry-schema.int.test.ts`
+    asserts the resulting order with all three ids.
+  - The two branches touch disjoint objects (operations versus approvals and
+    stepup). I see no defect. If the owner wants a strict chain, make the
+    windows bundle depend on `01M93WHEXT…` before either is released, since
+    neither is frozen.
+
+### Round 2 commands and results (at `3ee59b4`, real PostgreSQL 17)
+
+| Command | Result |
+|---|---|
+| `bun run typecheck`, `check`, `boundaries`, `golden:check`, `verify:generated`, `secrets` | pass |
+| `bun run golden:history origin/main` | pass (453 vectors, 21 frozen bundles, 80 MCP tool versions unchanged) |
+| server integration: `http-approval-ux` (22), `http-stepup` (6), `node-operations` (26), `cli-import` (3), `http-auth.int` (34), `mcp.int` (15) | 106 pass |
+| Control Store integration | 119 pass |
+| unit: auth 132, CLI 237; Web `test/step-up`, `test/approvals`, `test/plans` 127 | pass |
+| probes R2-1 to R2-7 (scratch, removed) | as quoted above |
+| mutations M3, M4, M6, M5b, M8b, N1 to N3 (scratch, restored) | as in the table |
+
+The first run of the integration suites failed with `ECONNREFUSED`: the
+test containers had stopped when this container was restarted. After
+`docker start` and `pg_isready` the suites passed. This was an environment
+event, not a code defect.
+
+Not executed in round 2: browser e2e. The step-up page change is covered by
+the Web unit tests in `test/step-up`.
+
+### Round 2: the owner's goal
+
+The CLI path now meets it. A person confirms one browser page for up to 25
+plans and sees each plan in words, with its tier, class, target and hash. The
+server binds the window to exactly that set. The agent can neither change the
+set after the page was shown nor reuse the receipt for another set. Less work
+for the person, with no less security.
