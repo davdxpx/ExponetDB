@@ -77,26 +77,29 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // descriptions (timestamps, entity ids, observation source) to keep tool-list headroom (REV-AGT P3-3).
 // Re-pinned 2026-12-05 (REV-AGT addendum): plan_list client filter, untrusted lint messages
 // (migration_lint, migration_validate open-world), nextAction values described again.
+// Re-pinned 2026-12-05 (REV-DBX P2-3, maturation DBX): the operation failure carries the kind's reason
+// (failure.reason, e.g. node_pki_not_initialized); operation_get, operation_list, operation_cancel and
+// plan_apply at toolVersion 4, migration_verify at 5.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:2025d784b71acfdaf66989da8807ccc80a78aaef31e0ba71465af8f73db0f606',
+    digest: 'sha256:6f3056f875567c1856003c49cde4dc8d85aa308ce63bb0976b2ffd913519a643',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:832d53f31d293bd7bf5dcb77cc83ff0787346a77a827171535cdbfbd51c12614',
+    digest: 'sha256:c2cff963a4d39327194ea03cf4f9397a35375369f6e43697ea69ffbdd496d67d',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:9ae40c8f0a2bc4a8b85e8fddca5fa1dc524a21747f3883b12363426c002d4b1c',
+    digest: 'sha256:0d75b17cd2327e87d6580c526849ca56ab16ab79fdf0c0e13ba07611adb9bcf8',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:4b418ac8cb50c9f1a61ab8e35ff57863e49c395bacb742f083b49bb2e8d12353',
+    digest: 'sha256:ad21d8dda81bed49d08130af50bde3940768ea2fad7a5c4c17c0a82a6e24a18f',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:fa23b1297f2e079b18e60ebcfcbf2053142e7b3fd701e53052d0f6a3535e8378',
+    digest: 'sha256:5fef543330eac5de393b8c4c1946fed122c53cde6d282052bd8158d0b7de7041',
   },
 }
 
