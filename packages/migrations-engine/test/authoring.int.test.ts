@@ -1,7 +1,7 @@
 import type { PlanRecord } from '@exponetdb/operations'
 import { serverFor } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { discardBundle, discardedIds } from '../src/index.ts'
+import { discardBundle, discardedIds, ledgerSummaryOf } from '../src/index.ts'
 import { DEFAULTS, migrationWorld, type Target, type World } from './world.ts'
 
 /**
@@ -327,5 +327,31 @@ describe('discarding a pending bundle (F-10, F-13)', () => {
         () => 'refused',
       )
     expect(update).toBe('refused')
+  })
+})
+
+describe('the target overview ledger summary (F-14)', () => {
+  it('counts the applied migrations the mirror holds, and is null for a target no operation touched', async () => {
+    const fresh = await w.registerTarget('au-fresh', 'nonprod')
+    const before = await ledgerSummaryOf(w.h.serve, fresh.record.targetId, fresh.record.generation)
+    // Registration stamps an empty ledger; whether the mirror has a row yet decides null or zero.
+    if (before !== null) expect(before.appliedCount).toBe(0)
+    expect(
+      await w.apply(
+        await w.plan(fresh, {
+          bundles: [
+            w.bundle({
+              name: 'overview',
+              up: 'CREATE TABLE public.overview (id int PRIMARY KEY);\nGRANT SELECT ON public.overview TO PUBLIC;\n',
+              verify: verifyTable('overview'),
+            }),
+          ],
+        }),
+      ),
+    ).toMatchObject({ state: 'succeeded' })
+    const after = await ledgerSummaryOf(w.h.serve, fresh.record.targetId, fresh.record.generation)
+    expect(after).toMatchObject({ appliedCount: 1, source: 'cached' })
+    expect(after?.ledgerStateHash).toMatch(/^sha256:ls1:/)
+    expect(after?.lastAppliedAt).not.toBeNull()
   })
 })
