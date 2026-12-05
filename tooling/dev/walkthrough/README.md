@@ -24,6 +24,7 @@ example:
 node tooling/dev/walkthrough/screenshot.ts viewer /tmp/shots / /audit
 bun  tooling/dev/walkthrough/token.ts developer                 # REST token
 bun  tooling/dev/walkthrough/mcp.ts developer targets_list      # one MCP tool call
+bun  tooling/dev/walkthrough/enroll.ts [server] [token file]     # node.enroll and a one-time reveal (0600 file)
 bash tooling/dev/walkthrough/down.sh --destroy                  # remove it all
 ```
 
@@ -235,3 +236,25 @@ queries. The pages show these refusals as errors with the code
 `proof/` holds four of the screenshots: the owner's overview, the
 developer's staging migrations, the developer's production target (not
 visible) and the viewer's approvals (refused).
+
+## Node enrollment in the lab (maturation DBX)
+
+`dev up` initializes the agent PKI for `gateway.walk.exdb-lab.test:7443`
+(lab network only), so `enroll.ts` plans and applies `node.enroll` as the
+owner and reveals the token into a new 0600 file. The Go agent can redeem it
+from a throwaway container on the lab network (verified on 2026-12-05:
+`enrolled as nod_…`, a 72-hour certificate):
+
+```sh
+S=$(mktemp -d); (cd agent/node && CGO_ENABLED=0 go build -o $S/exponetdb-node ./cmd/exponetdb-node)
+printf '{"schema":"exponetdb.node-config/v1","stateDirectory":"/var/lib/exponetdb-node","helperSocket":"/run/exponetdb-node/helper.sock","disabledCapabilities":[],"instances":[]}' > $S/config.json
+head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n' > $S/machine-id
+docker run --rm --network exdb-lab-walk -v $S/machine-id:/etc/machine-id:ro \
+  -v $S/exponetdb-node:/usr/local/bin/exponetdb-node:ro -v $S/config.json:/etc/exponetdb-node/config.json:ro \
+  -v <token file>:/root/token:ro --tmpfs /var/lib/exponetdb-node:mode=0700 --entrypoint sh <a lab target image> \
+  -c 'exponetdb-node enroll --config /etc/exponetdb-node/config.json --token-file /root/token'
+```
+
+Only enrollment is exercised this way: `run` needs the helper, systemd and a
+local PostgreSQL (`dev test host:<scenario>`, 15-cli/lab.md).
+
