@@ -692,15 +692,20 @@ the server added on `feat/maturation-migration-authoring`
   used by a plan or operation, depended on) and the ids. Below the pending
   list, "Discarded migrations" lists `discarded[]` with revision and time.
 - **A failed migration on the operation page.** Besides the error code,
-  statement and SQLSTATE, the row names PostgreSQL's `condition` and, on a
-  nonprod target, its `serverMessage` as untrusted text (marked, never
-  markup). On production, where the server keeps no message, it says the
-  message is withheld and to reproduce on staging. "What to do next" follows
-  the server's `nextSteps` per migration: `revise` opens the revise sheet,
-  `discard` the discard dialog (only with `migrations.plan` on the project or
-  target), `retry` links to the pending list to plan the same revision again,
-  `resume` links to the history whose warning plans the resume. An older
-  server without `nextSteps` keeps the earlier sentences.
+  statement and SQLSTATE, the row names PostgreSQL's `condition`. The server
+  never keeps PostgreSQL's message on any tier, because it can quote row values
+  (MIG D-MIG-4). So for a failed statement the page says where to read it: run
+  the statement where the person may read the data, such as a SQL editor draft
+  on a nonprod copy. "What to do next" follows the server's `nextSteps` per
+  migration:
+  - `revise` opens the revise sheet;
+  - `discard` opens the discard dialog, only with `migrations.plan` on the
+    project or target;
+  - `retry` links to the pending list to plan the same revision again;
+  - `fix_forward` links to the SQL editor to draft a follow-up migration;
+  - `resume` links to the history, whose warning plans the resume.
+
+  An older server without `nextSteps` keeps the earlier sentences.
 - **Lock on a new table.** A statement's lock with `onNewTable: true` says
   "on a table this migration creates; waits for nobody" after its mode and
   severity.

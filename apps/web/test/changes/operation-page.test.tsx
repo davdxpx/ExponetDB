@@ -544,7 +544,6 @@ describe('the operation page', () => {
           sqlstate: '42P01',
           statementIndex: 1,
           condition: 'undefined_table',
-          serverMessage: `relation "public.refunds" does not exist${BIDI}<b>x</b>`,
           nextSteps: ['revise', 'discard'],
         },
       ],
@@ -555,11 +554,11 @@ describe('the operation page', () => {
       '[data-operation-block="migrations"] tr[data-migration]',
     ) as HTMLElement
     expect(row.querySelector('[data-condition]')).toHaveTextContent('Condition undefined_table')
-    const said = row.querySelector('[data-server-message]') as HTMLElement
-    expect(said).toHaveTextContent('relation "public.refunds" does not exist')
-    // Untrusted text: marked, never markup.
-    expect(said.textContent).toContain('U+202E')
-    expect(said.querySelector('b')).toBeNull()
+    // The message is never kept on any tier (it can quote row values): the page says where to read it.
+    expect(row.querySelector('[data-server-message]')).toBeNull()
+    expect(row.querySelector('[data-server-message-withheld]')).toHaveTextContent(
+      'PostgreSQL’s message is not kept, because it can quote row values.',
+    )
     const next = frame.querySelector('[data-operation-block="next"]') as HTMLElement
     const steps = next.querySelector(
       '[data-next-steps="01M4S9000000000000000000AB"]',
@@ -581,7 +580,7 @@ describe('the operation page', () => {
     expect(await axeViolations()).toEqual([])
   })
 
-  it('says production withholds the message; offers retry and resume as links, and no discard without the permission', async () => {
+  it('offers retry, resume and a follow-up migration as links, and no discard without the permission', async () => {
     const world = worldWith({
       state: 'failed',
       applyOutcome: 'partially_applied',
@@ -595,7 +594,7 @@ describe('the operation page', () => {
           sqlstate: '55P03',
           statementIndex: 0,
           condition: 'lock_not_available',
-          nextSteps: ['retry', 'revise', 'discard'],
+          nextSteps: ['retry', 'revise', 'discard', 'fix_forward'],
         },
         {
           migrationId: '01M4S9000000000000000000AC',
@@ -611,10 +610,7 @@ describe('the operation page', () => {
     })
     const { frame } = await openOperation(world)
     const rows = frame.querySelectorAll('[data-operation-block="migrations"] tr[data-migration]')
-    expect(rows[0]?.querySelector('[data-server-message-withheld]')).toHaveTextContent(
-      'withheld on production',
-    )
-    expect(rows[0]?.querySelector('[data-server-message]')).toBeNull()
+    expect(rows[0]?.querySelector('[data-server-message-withheld]')).not.toBeNull()
     const next = frame.querySelector('[data-operation-block="next"]') as HTMLElement
     const first = next.querySelector(
       '[data-next-steps="01M4S9000000000000000000AB"]',
@@ -625,6 +621,11 @@ describe('the operation page', () => {
       }),
     ).toHaveAttribute('href', expect.stringMatching(/\/migrations\?view=pending$/))
     expect(first.querySelector('[data-step="discard"]')).toBeNull()
+    expect(
+      within(first.querySelector('[data-step="fix_forward"]') as HTMLElement).getByRole('link', {
+        name: 'Draft it in the SQL editor',
+      }),
+    ).toHaveAttribute('href', expect.stringMatching(/\/sql$/))
     const second = next.querySelector(
       '[data-next-steps="01M4S9000000000000000000AC"]',
     ) as HTMLElement
