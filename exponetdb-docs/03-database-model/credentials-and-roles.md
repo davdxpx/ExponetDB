@@ -472,6 +472,30 @@ worker verifies every 30 s):
   logins as the role fail for at most one round. The cluster page labels the
   link "Rotate the … password" for a role with an active version.
 
+**[DECIDED]** (REV-DBX P2-1, P2-2, P3-1) The rule is the server's, once:
+`handOverMode(management_mode)` in `packages/registry/src/credentials.ts`
+gives `staged` for an external cluster and `node` for an agent-managed one;
+the verification round uses it, and the credential list names it
+(`handOver: {mode, waitSeconds, fastCheckSeconds, slowCheckSeconds}`). The
+Web App never guesses: on `node` it shows no hand-over fields and sends the
+person to "Rotate" (`credential.rotate`) on the cluster page; without a
+`handOver` it offers no rotation. A pending staged version carries
+`waitUntil` (submission plus one day); when the wait ends unseen it fails
+with `cluster_change_not_seen` (no longer `authentication_failed`). The
+round tries a staged version at every round for its first 10 minutes, then
+once in each 5-minute window (about 300 tries a day instead of 2,880 known-
+wrong logins, which a fail2ban-style guard could punish). The shown
+statement is bound to its version: it carries the deadline, and the page
+hides it with a warning ("do not run a copy") as soon as that version is no
+longer pending (activated, superseded, expired).
+**Hazard and recovery.** A copy of a statement run after its version was
+superseded or expired leaves the active version with a password the cluster
+no longer accepts. The frozen `registry` bundle does not let a failed
+version become active again, so ExponetDB does not revive it. The recourse
+always exists: hand over a **new** password; it is staged even while the
+active version is broken, and running its statement repairs the role at the
+next round (tested on PostgreSQL 17, `registry.int.test.ts`).
+
 Rotation interval rationale: the roles are reachable only over a private network
 with TLS and `pg_hba` source restrictions; the main risk is secret disclosure from
 the Control Store, which rotation limits in time. 90 days balances that against

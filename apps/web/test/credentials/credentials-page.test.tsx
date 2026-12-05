@@ -19,7 +19,7 @@ function credential(over: Partial<CredentialView> = {}): CredentialView {
     id: 'crd_01M4S9000000000000000000AK',
     clusterId: CLUSTER,
     accessRole: 'reader',
-    roleName: 'exdb_reader',
+    roleName: 'exponetdb_reader',
     version: 1,
     state: 'active',
     failureCode: null,
@@ -201,6 +201,78 @@ describe('the credentials hand-off', () => {
     expect(document.body.innerHTML).not.toContain(PASSWORD)
     await user.click(screen.getByRole('button', { name: 'Hide statement' }))
     expect(document.querySelector('[data-credential-statement]')).toBeNull()
+  })
+
+  it('hides the statement once its version is no longer pending and says not to run it (REV-DBX P2-2)', async () => {
+    const user = userEvent.setup()
+    const w = world([credential()])
+    const { queryClient } = await open(w)
+    await waitFor(() =>
+      expect(document.querySelector('[data-credential-steps]')).toHaveAttribute(
+        'data-credential-steps',
+        'rotate',
+      ),
+    )
+    await user.type(field('credential-password'), PASSWORD)
+    await user.type(field('credential-confirm'), PASSWORD)
+    // The list now holds the new version as pending with its deadline.
+    w.credentials.set(CLUSTER, [
+      credential(),
+      credential({
+        id: 'crd_01M4S9000000000000000000AJ',
+        version: 2,
+        state: 'pending',
+        verifiedAt: null,
+        waitUntil: '2026-10-14T08:06:00.000Z',
+      }),
+    ])
+    await user.click(screen.getByRole('button', { name: 'Save password' }))
+    await waitFor(() =>
+      expect(document.querySelector('[data-credential-statement] pre')).not.toBeNull(),
+    )
+    expect(document.querySelector('[data-statement-deadline]')).toHaveTextContent('2026-10-14')
+    // Superseded by another hand-over: the statement goes, with a warning.
+    w.credentials.set(CLUSTER, [
+      credential(),
+      credential({
+        id: 'crd_01M4S9000000000000000000AJ',
+        version: 2,
+        state: 'failed',
+        failureCode: 'superseded',
+        verifiedAt: null,
+      }),
+    ])
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(document.querySelector('[data-credential-statement]')).toBeNull())
+    expect(document.querySelector('[data-statement-gone]')).toHaveTextContent(
+      /version 2 was hidden because that version is now failed. Do not run a copy/,
+    )
+  })
+
+  it('sends an agent-managed cluster to the node rotation, with no hand-over form (REV-DBX P2-1)', async () => {
+    const w = world([credential()])
+    w.handOverMode = 'node'
+    await open(w)
+    await waitFor(() =>
+      expect(document.querySelector('[data-credential-steps]')).toHaveAttribute(
+        'data-credential-steps',
+        'node',
+      ),
+    )
+    expect(
+      screen.getByText(/A new password for exponetdb_reader is set through the node/),
+    ).toBeInTheDocument()
+    expect(document.getElementById('credential-password')).toBeNull()
+    expect(document.querySelector('[data-credential-statement]')).toBeNull()
+  })
+
+  it('offers no rotation while the server has not said how the cluster takes a password', async () => {
+    const w = world([credential()])
+    w.handOverMode = undefined
+    await open(w)
+    await screen.findByText(/Version 1 is active/)
+    expect(document.querySelector('[data-credential-steps]')).toBeNull()
+    expect(document.getElementById('credential-password')).toBeNull()
   })
 
   it('asks for the cluster first on a first password and shows no statement', async () => {

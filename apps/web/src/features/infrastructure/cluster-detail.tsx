@@ -783,7 +783,7 @@ function CredentialsHandOff({
               <span className="text-xs text-foreground-light">
                 {t('infra.cluster.credentials.afterConfirm')}
               </span>
-            ) : (
+            ) : activeRoles.has(role) && credentials.data?.handOver?.mode !== 'staged' ? null : (
               <Link href={href} className="text-primary underline focus-ring">
                 {activeRoles.has(role)
                   ? t('infra.cluster.credentials.rotateLink', { role })

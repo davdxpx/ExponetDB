@@ -448,7 +448,12 @@ function read(world: World, p: string, url: URL): Response {
     return json(200, { items: world.observations })
   }
   if (/^\/api\/v1\/clusters\/[^/]+\/credentials$/.test(p)) {
-    return json(200, { items: world.credentialItems, truncated: false })
+    const mode = world.clusters[0]?.managementMode === 'agent' ? 'node' : 'staged'
+    return json(200, {
+      items: world.credentialItems,
+      truncated: false,
+      handOver: { mode, waitSeconds: 86_400, fastCheckSeconds: 600, slowCheckSeconds: 300 },
+    })
   }
   m = /^\/api\/v1\/operations\/([^/]+)$/.exec(p)
   if (m !== null) {
