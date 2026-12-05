@@ -15,6 +15,7 @@ export {
 } from './format.ts'
 export * from './plan-actions.tsx'
 export * from './plan-analysis-block.tsx'
+export * from './plan-change-summary.tsx'
 export * from './plan-checklist.tsx'
 export * from './plan-details-list.tsx'
 export * from './plan-evidence-block.tsx'

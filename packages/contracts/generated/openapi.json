@@ -5609,6 +5609,10 @@
               "facts": {
                 "items": {
                   "properties": {
+                    "data": {
+                      "description": "The value is registry or person data (or a value from the plan): render it as untrusted text.",
+                      "type": "boolean"
+                    },
                     "label": {
                       "maxLength": 64,
                       "type": "string"
@@ -5620,17 +5624,13 @@
                     "value": {
                       "maxLength": 200,
                       "type": "string"
-                    },
-                    "x-untrusted": {
-                      "description": "Registry or person data: render as untrusted text.",
-                      "type": "boolean"
                     }
                   },
                   "required": [
                     "name",
                     "label",
                     "value",
-                    "untrusted"
+                    "data"
                   ],
                   "type": "object"
                 },

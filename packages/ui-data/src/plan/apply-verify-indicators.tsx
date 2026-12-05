@@ -65,7 +65,7 @@ const APPLY: Readonly<Record<string, OutcomeText>> = {
     label: 'Applied',
     icon: Check,
     tone: 'neutral',
-    meaning: 'The change ran on the target. Applied is not verified.',
+    meaning: 'The change ran. Applied is not verified.',
   },
   partially_applied: {
     label: 'Partially applied',

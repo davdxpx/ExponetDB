@@ -19,6 +19,11 @@ export interface ConfirmationRequirementsView {
   readonly selfApproveInOneStep: boolean
   readonly why: readonly string[]
   readonly ruleIds: readonly string[]
+  /** What an approver will need (UXT-4 F7); null or absent when no approval is needed. */
+  readonly approve?: {
+    readonly proof: { readonly required: boolean; readonly withinSeconds: number | null }
+    readonly selfApprovalAcknowledged: boolean
+  } | null
 }
 
 function minutes(seconds: number): string {
@@ -28,8 +33,11 @@ function minutes(seconds: number): string {
 /** The requirements as a short list for the apply dialog. */
 export function ConfirmationRequirementsList({
   confirmation,
+  title = 'What applying needs',
 }: {
   readonly confirmation: ConfirmationRequirementsView
+  /** The region's name; the same list serves the dialog and the plan page ("Before you start"). */
+  readonly title?: string
 }): ReactNode {
   const lines: string[] = []
   lines.push(
@@ -48,9 +56,17 @@ export function ConfirmationRequirementsList({
     )
   }
   if (confirmation.humanOnly) lines.push('Only a person may apply it.')
+  const approve = confirmation.approve
+  if (approve !== undefined && approve !== null) {
+    lines.push(
+      approve.proof.required
+        ? `The approver confirms their identity in the Web App (a passkey or authenticator, at most ${minutes(approve.proof.withinSeconds ?? 300)} old) when approving${approve.selfApprovalAcknowledged ? '; approving your own plan is recorded as a self-approval' : ''}.`
+        : 'The approver decides in the Web App.',
+    )
+  }
   return (
-    <section aria-label="What applying needs" className="flex flex-col gap-1 text-sm">
-      <p className="m-0 font-medium">What applying needs, as the server computed it</p>
+    <section aria-label={title} className="flex flex-col gap-1 text-sm">
+      <p className="m-0 font-medium">{title}</p>
       <ul className="m-0 pl-5" data-confirmation={confirmation.typed}>
         {lines.map((line) => (
           <li key={line}>{line}</li>

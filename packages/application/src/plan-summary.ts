@@ -116,16 +116,16 @@ async function genericFacts(q: Queryable, content: JsonObject): Promise<Fact[]> 
         name: key,
         label: humanize(key),
         value: cut(/Id$/.test(key) ? await nameOf(q, value) : value),
-        untrusted: true,
+        data: true,
       })
     } else if (typeof value === 'number' || typeof value === 'boolean') {
-      facts.push({ name: key, label: humanize(key), value: String(value), untrusted: false })
+      facts.push({ name: key, label: humanize(key), value: String(value), data: false })
     } else if (isJsonArray(value)) {
       facts.push({
         name: key,
         label: humanize(key),
         value: `${value.length} item${value.length === 1 ? '' : 's'}`,
-        untrusted: false,
+        data: false,
       })
     }
   }
@@ -144,7 +144,7 @@ export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summa
     name,
     label,
     value: cut(value),
-    untrusted,
+    data: untrusted,
   })
   switch (plan.kind) {
     case 'access.role_binding.create':

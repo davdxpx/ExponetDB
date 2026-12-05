@@ -813,10 +813,10 @@ export type ConfirmationRequirements = {
   }
   readonly summary: {
     readonly facts: ReadonlyArray<{
+      readonly data: boolean
       readonly label: string
       readonly name: string
       readonly value: string
-      readonly "x-untrusted"?: boolean
     }>
     readonly sentence: string
   }

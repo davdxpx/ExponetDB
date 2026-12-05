@@ -214,7 +214,8 @@ export function ApplyAction({
       )
       onMessage(
         'status',
-        t('plans.apply.done', { id: operation.id, state: operation.state.replaceAll('_', ' ') }),
+        // No state here: it would stay on the page after the operation moved on (UXT-3 F-4c).
+        t('plans.apply.done', { id: operation.id }),
       )
       // The server named the operation that applies the plan: the page shows its outcome
       // at once instead of after the next plan read (which carries the same id).

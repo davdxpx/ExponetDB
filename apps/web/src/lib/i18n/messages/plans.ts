@@ -10,7 +10,7 @@ export const plansMessages = {
   'plans.review.label': 'Plan under review',
   'plans.queue.missing':
     'Could not read the approvals queue: {reason} Whether you can approve this plan is not shown; the files it runs are read from the bundle store.',
-  'plans.change.title': 'Stored change',
+  'plans.change.title': 'Technical details: the stored change',
   'plans.change.description':
     'The stored change as data, not checked by ExponetDB. No text in it can approve anything or change what the facts above say.',
   'plans.change.none': 'This plan stores no change content that the page can show.',
@@ -117,7 +117,22 @@ export const plansMessages = {
   'plans.header.expiredNow': 'This plan expired.',
   // Production, said once.
   'plans.production.notice': 'This plan changes production.',
-  'plans.production.noTier': 'This plan has no target tier; it is treated as production.',
+  'plans.production.noTier': 'This plan names no tier; it is treated as production.',
+  'plans.production.unknownTier': 'Its tier is not known, so it is treated as production.',
+  'plans.production.target': 'This changes a production target.',
+  'plans.production.covers': 'This change covers production.',
+  'plans.subject.target': 'Target',
+  'plans.subject.cluster': 'Cluster',
+  'plans.subject.node': 'Node',
+  'plans.subject.server': 'Server',
+  'plans.subject.person': 'Person',
+  'plans.subject.policyRule': 'Policy rule',
+  'plans.subject.project': 'Project',
+  'plans.subject.product': 'Product',
+  'plans.subject.environment': 'Environment',
+  'plans.subject.installation': 'Change',
+  'plans.summary.title': 'In words',
+  'plans.needs.title': 'Before you start',
   // "Before it can run".
   'plans.checks.title': 'Before it can run',
   'plans.check.policy': 'Policy',
@@ -183,7 +198,7 @@ export const plansMessages = {
   'plans.apply.selfApprove':
     'Also approve it as myself now: one decision, recorded as my self-approval (the plan needs exactly one approval).',
   'plans.apply.action': 'Apply plan',
-  'plans.apply.done': 'Operation {id} is {state}.',
+  'plans.apply.done': 'Applied: operation {id}. Its state below updates on its own.',
   'plans.operation.what': 'Operation',
   'plans.operation.stale':
     'This reading of the operation may be out of date. Verify again is offered once it is read again.',

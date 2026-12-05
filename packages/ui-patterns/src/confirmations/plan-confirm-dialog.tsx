@@ -45,6 +45,15 @@ export interface PlanConfirmFacts {
    * applies, so a missing or lighter value never lowers the ladder.
    */
   readonly typed?: 'none' | 'path' | 'path_and_effect'
+  /**
+   * The real subject as the server names it (maturation UXT findings): the row label
+   * ("Target", "Person", "Server") and what the typed text is ("the target path", "the
+   * person's name"). A plan without them keeps "Target" and "the target path".
+   */
+  readonly subjectLabel?: string
+  readonly typedName?: string
+  /** The sentence beside the production cue, in terms of the real subject. */
+  readonly productionCue?: string
 }
 
 export interface PlanConfirmDialogProps extends Omit<ConfirmDialogBaseProps, 'tier'> {
@@ -98,6 +107,9 @@ function factsOf(plan: PlanConfirmFacts): PlanConfirmFacts {
     targetPath: plan.targetPath,
     ...(plan.effect === undefined ? {} : { effect: plan.effect }),
     ...(plan.typed === undefined ? {} : { typed: plan.typed }),
+    ...(plan.subjectLabel === undefined ? {} : { subjectLabel: plan.subjectLabel }),
+    ...(plan.typedName === undefined ? {} : { typedName: plan.typedName }),
+    ...(plan.productionCue === undefined ? {} : { productionCue: plan.productionCue }),
   }
 }
 
@@ -132,7 +144,7 @@ function PlanConfirmBody({
     : critical
       ? {
           ready: typedPath.matches && typedEffect.matches,
-          reason: 'Type the target path and the effect exactly as shown to continue.',
+          reason: `Type ${shown.typedName ?? 'the target path'} and the effect exactly as shown to continue.`,
           onBlockedAttempt: () => {
             typedPath.markTried()
             typedEffect.markTried()
@@ -141,7 +153,7 @@ function PlanConfirmBody({
       : typedNeeded
         ? {
             ready: typedPath.matches,
-            reason: 'Type the target path exactly as shown to continue.',
+            reason: `Type ${shown.typedName ?? 'the target path'} exactly as shown to continue.`,
             onBlockedAttempt: typedPath.markTried,
           }
         : { ready: true, reason: '' }
@@ -160,6 +172,7 @@ function PlanConfirmBody({
     <ConfirmLayout
       {...layout}
       tier={tier}
+      {...(shown.productionCue === undefined ? {} : { productionCue: shown.productionCue })}
       action={action}
       onConfirm={confirm}
       gate={gate}
@@ -167,7 +180,7 @@ function PlanConfirmBody({
     >
       {children}
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
-        <dt className="text-foreground-light">Target</dt>
+        <dt className="text-foreground-light">{shown.subjectLabel ?? 'Target'}</dt>
         <dd>
           <MarkedCode text={shown.targetPath} />
         </dd>
@@ -199,7 +212,7 @@ function PlanConfirmBody({
       {typedNeeded && !effectMissing ? (
         <TypedConfirmationField
           expectedText={shown.targetPath}
-          expectedTextName="the target path"
+          expectedTextName={shown.typedName ?? 'the target path'}
           typed={typedPath}
           busy={action.locked}
           actionRef={actionRef}

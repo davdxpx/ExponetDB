@@ -1487,8 +1487,9 @@ export const ConfirmationRequirementsSchema = z
             name: z.string().max(64),
             label: z.string().max(64),
             value: z.string().max(200),
-            untrusted: z.boolean().meta({
-              description: 'Registry or person data: render as untrusted text.',
+            data: z.boolean().meta({
+              description:
+                'The value is registry or person data (or a value from the plan): render it as untrusted text.',
             }),
           }),
         )
