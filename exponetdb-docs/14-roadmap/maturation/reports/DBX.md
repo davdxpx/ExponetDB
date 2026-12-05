@@ -155,6 +155,7 @@ visual pattern work), not changed here.
 | integration: `http-nodes`, `http-registry`, `registry.int`, `diagnostics.int`, `nodes` | pass |
 | full `bun run test:integration` | first run: 5 failures in `node-credential-rotation.int` (the staged rotation also held a refused password on an agent-managed cluster); fixed in the commit after the report's first draft (staged rotation only on external clusters); re-run: **12 of 12 tasks pass**, `apps/server` integration 432/432 |
 | `bun run --cwd apps/web build` | pass |
+| `bun run test:e2e` (Browser end-to-end) | first run: 4 failures, a reload loop on `/approvals#operation=` caused by my fragment-binding change (the redirect to the plan changed the hash before the page unmounted); fixed (reload only for a new fragment on the same page, with a unit test); re-run **52 of 52 pass**, visual baselines unchanged |
 | lab: `up.sh` fresh and `--rebuild`, enrollment with the Go agent, browser rotation, 1280/390 checks | pass |
 | `bun run go:test` | not run: `agent/node` not changed |
 | `apps/cli/test/dev-lab.lab.test.ts` (needs `EXDB_LAB_IMAGE`) | NOT EXECUTED; the walkthrough lab exercised the same `dev up` path twice |
