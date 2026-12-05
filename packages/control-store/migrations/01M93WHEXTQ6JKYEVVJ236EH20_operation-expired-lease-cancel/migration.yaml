@@ -1,0 +1,25 @@
+schema: exponetdb.migration/v1
+id: 01M93WHEXTQ6JKYEVVJ236EH20
+name: operation-expired-lease-cancel
+description: |
+  STB-02 (maturation stability report): a queued operation that a worker
+  once claimed kept lease_owner after a crash or a failed start, and the
+  guard refused serve every change of a leased operation, so a person could
+  never cancel it (HTTP 500, then for ever). This bundle replaces
+  operations.operation_guard() with the same signature, owner and trigger as
+  the operation-force-release bundle and one more case: serve may cancel a
+  queued operation whose lease has run out (lease_expires_at in the past by
+  the database clock). The guard itself clears the expired lease of that
+  cancel, so serve's column grant stays as it is (state and outcomes only).
+  A live lease still refuses serve: a worker that holds one may be starting
+  the operation, and its own transition then wins or loses on the row lock.
+  Nothing else changes; the earlier verify.sql files stay true.
+dependsOn:
+  - 01M6VGR6HJW1C82CC3N1ADVWVK
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql
