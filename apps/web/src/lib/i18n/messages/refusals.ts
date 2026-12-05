@@ -90,5 +90,6 @@ export const refusalMessages = {
   // MIGRATION_BUNDLE_NOT_DISCARDABLE (MIG D-MIG-3).
   'refusal.reason.applied': 'It is applied on a target',
   'refusal.reason.in_use': 'A plan or operation uses it',
+  'refusal.reason.partially_applied': 'It is partially applied on a target',
   'refusal.reason.dependents': 'Other migrations depend on it',
 } as const satisfies Readonly<Record<string, string>>

@@ -33,7 +33,6 @@ import {
   readableValue,
   TierChip,
   UntrustedName,
-  UntrustedText,
   useLinkComponent,
 } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
@@ -490,7 +489,7 @@ function OperationView({
       <PlanStepsBlock headingLevel={2} steps={stepsOf(operation)} />
       {operation.migrations === undefined || operation.migrations.length === 0 ? null : (
         <>
-          <MigrationProgressBlock migrations={operation.migrations} tier={operation.subject.tier} />
+          <MigrationProgressBlock migrations={operation.migrations} />
           <MigrationNextSteps
             migrations={operation.migrations}
             targetPath={operation.subject.targetPath}
@@ -664,11 +663,8 @@ function OutcomeWords({
 
 function MigrationProgressBlock({
   migrations,
-  tier,
 }: {
   readonly migrations: readonly MigrationProgress[]
-  /** The operation's tier: production never keeps PostgreSQL's message (MIG F-09). */
-  readonly tier: string | null
 }): ReactNode {
   return (
     <PlanBlock
@@ -744,25 +740,16 @@ function MigrationProgressBlock({
                         />
                       </span>
                     )}
-                    {migration.serverMessage !== undefined ? (
-                      <span className="flex flex-col gap-0.5 text-xs" data-server-message="">
-                        <span className="text-foreground-light">
-                          {t('migrationFailure.serverMessage')}
-                        </span>
-                        <UntrustedText
-                          text={migration.serverMessage}
-                          maxLines={4}
-                          label={t('migrationFailure.serverMessage')}
-                        />
-                      </span>
-                    ) : migration.sqlstate !== null && tier === 'prod' ? (
+                    {/* PostgreSQL's message is never kept on any tier: it can quote row
+                        values (MIG D-MIG-4). The page says where to read it instead. */}
+                    {migration.sqlstate === null ? null : (
                       <span
                         className="text-xs text-foreground-light"
                         data-server-message-withheld=""
                       >
                         {t('migrationFailure.withheld')}
                       </span>
-                    ) : null}
+                    )}
                   </span>
                 )}
               </TableCell>
@@ -881,6 +868,7 @@ function ServerNextSteps({
   const history =
     targetPath === null ? undefined : targetHrefOf(targetPath, '/migrations?view=history')
   const environment = targetPath === null ? undefined : targetPathParts(targetPath)?.environment
+  const sqlDraft = targetPath === null ? undefined : targetHrefOf(targetPath, '/sql')
   const link = (href: string | undefined, key: MessageKey) =>
     href === undefined ? null : (
       <Link href={href} className="text-primary underline focus-ring">
@@ -909,6 +897,12 @@ function ServerNextSteps({
                 <p className="m-0" data-step="retry">
                   {t('migrationFailure.step.retry')}{' '}
                   {link(pending, 'migrationFailure.step.retryLink')}
+                </p>
+              ) : null}
+              {steps.includes('fix_forward') ? (
+                <p className="m-0" data-step="fix_forward">
+                  {t('migrationFailure.step.fixForward')}{' '}
+                  {link(sqlDraft, 'migrationFailure.step.fixForwardLink')}
                 </p>
               ) : null}
               {steps.includes('resume') ? (

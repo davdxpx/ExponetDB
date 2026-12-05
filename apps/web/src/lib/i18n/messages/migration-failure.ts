@@ -1,13 +1,11 @@
 /**
  * Messages of a failed migration on the operation page (`src/features/changes/operation-page.tsx`,
- * MIG F-09): PostgreSQL's condition, its message on nonprod targets as untrusted text, the note
- * that production withholds it, and the server's next steps per migration.
+ * MIG F-09, D-MIG-4): PostgreSQL's condition, where to read its message (never kept), and the server's next steps per migration.
  */
 export const migrationFailureMessages = {
   'migrationFailure.condition': 'Condition',
-  'migrationFailure.serverMessage': 'PostgreSQL said',
   'migrationFailure.withheld':
-    'PostgreSQL’s message is withheld on production because it can quote row values. Reproduce the failure on staging to read it.',
+    'PostgreSQL’s message is not kept, because it can quote row values. To read it, run the statement where you may read the data, for example as a draft in the SQL editor on a nonprod copy.',
   'migrationFailure.steps.for': 'For the migration',
   'migrationFailure.step.retry':
     'The failure is transient (a lock timeout, deadlock or serialization failure): plan the same revision again from the pending migrations.',
@@ -15,6 +13,9 @@ export const migrationFailureMessages = {
   'migrationFailure.step.resume':
     'It stopped part-way: plan its resume from the warning in the migration history.',
   'migrationFailure.step.resumeLink': 'Open the migration history',
+  'migrationFailure.step.fixForward':
+    'It is applied somewhere, so it is not revised or discarded: write a follow-up migration that depends on it.',
+  'migrationFailure.step.fixForwardLink': 'Draft it in the SQL editor',
   'migrationFailure.step.revise': 'Fix its SQL in a new revision of the same migration:',
   'migrationFailure.step.discard': 'Or, if it is no longer wanted, discard it:',
 } as const satisfies Readonly<Record<string, string>>
