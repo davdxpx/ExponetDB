@@ -90,8 +90,12 @@ Each first-parent commit of `main` is attributed to the pull request whose
 merge made it (`GET /commits/{sha}/pulls`, the pull request whose
 `merge_commit_sha` is that commit); its **title** and **labels**, read at the
 cut, decide. The merge subject does not matter ("Merge pull request #N
-from …", an edited message). Without a token (a local `release plan`) only a
-subject `<title> (#N)` can be read.
+from …", an edited message). With a token, a commit that no merged pull
+request made is a direct push: unattributed (below), whatever its subject
+says. Without a token (a local `release plan`) only a subject
+`<title> (#N)` can be read. Cost: one API call per first-parent commit since
+the base tag in every run (cached within the run); with daily cuts that is a
+few dozen calls, far below the installation token's rate limit.
 
 | Title or label | While the major is 0 | From 1.0.0 | Changelog section |
 |---|---|---|---|
@@ -133,7 +137,11 @@ changelog with pull request links, the warnings of §3, and when the next cut
 happens. A component with nothing pending has no draft. Drafts are found by
 their tag name `<component>@…`, never by their text, and a draft whose tag
 already exists belongs to an interrupted cut: it is published by the next
-cut, never reused or deleted. Drafts are never published by a push.
+cut, never reused or deleted. Drafts are never published by a push. Drafts
+and cuts run in parallel (§5), so every draft write re-reads the release and
+its tag first and never sends `draft`: a drafts run that planned before a cut
+cannot turn the just-published release back into a draft or delete it (the
+remaining window is the few milliseconds between that read and the write).
 
 **When a cut happens.**
 

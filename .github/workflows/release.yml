@@ -110,8 +110,14 @@ jobs:
           fi
           # Never let a job with `environment: release` create the environment
           # unprotected: it must exist and allow deployments from main only.
-          if ! env_json="$(gh api "repos/$REPO/environments/release" 2>/dev/null)"; then
-            echo "::error::the environment \"release\" does not exist; create it with deployment branches limited to main before the train runs (versioning.md §9)"
+          # Only a 404 means "missing"; any other failure is reported as it is.
+          err="$(mktemp)"
+          if ! env_json="$(gh api "repos/$REPO/environments/release" 2>"$err")"; then
+            if grep -q 'HTTP 404' "$err"; then
+              echo "::error::the environment \"release\" does not exist; create it with deployment branches limited to main before the train runs (versioning.md §9)"
+            else
+              echo "::error::reading the environment \"release\" failed: $(tr '\n' ' ' < "$err")"
+            fi
             exit 1
           fi
           policy="$(jq -c '.deployment_branch_policy' <<<"$env_json")"
@@ -119,7 +125,10 @@ jobs:
             echo "::error::the environment \"release\" does not limit deployment branches (policy: $policy); allow the branch main only (versioning.md §9)"
             exit 1
           fi
-          branches="$(gh api "repos/$REPO/environments/release/deployment-branch-policies" --jq '[.branch_policies[] | (.type // "branch") + ":" + .name] | sort | join(",")')"
+          if ! branches="$(gh api "repos/$REPO/environments/release/deployment-branch-policies" --jq '[.branch_policies[] | (.type // "branch") + ":" + .name] | sort | join(",")' 2>"$err")"; then
+            echo "::error::reading the deployment branches of \"release\" failed: $(tr '\n' ' ' < "$err")"
+            exit 1
+          fi
           if [ "$branches" != "branch:main" ]; then
             echo "::error::the environment \"release\" allows \"$branches\"; it must allow the branch main only (versioning.md §9)"
             exit 1

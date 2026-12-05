@@ -89,6 +89,8 @@ function fakeGitHub(options: {
   refs?: Record<string, string>
   /** A refusal of every move of main (a ruleset), with this message. */
   refuseRefUpdates?: string
+  /** Releases a parallel cut published after they were listed. */
+  publishedMeanwhile?: number[]
 }) {
   const calls: Call[] = []
   const releases: Record<string, unknown>[] = []
@@ -163,6 +165,12 @@ function fakeGitHub(options: {
     }
     if (method === 'POST' && path === '/git/refs') return json(201, {})
     if (method === 'GET' && path === '/releases') return json(200, releases)
+    if (method === 'GET' && /^\/releases\/\d+$/.test(path)) {
+      const id = Number(path.split('/')[2])
+      const r = releases.find((x) => x['id'] === id)
+      if (r === undefined) return json(404, { message: 'Not Found' })
+      return json(200, options.publishedMeanwhile?.includes(id) ? { ...r, draft: false } : r)
+    }
     if (method === 'POST' && path === '/releases') {
       const r = { ...(body as object), id: nextId++, html_url: 'x' }
       releases.push(r)
@@ -479,5 +487,32 @@ describe('the release train', () => {
       [99, 'cli@0.6.1', false],
     ])
     expect(String(gh.releases[0]?.['body'])).toContain('- a fix')
+  })
+
+  it('warns about a direct push even when its subject looks like a changelog entry (N-1)', async () => {
+    tagBase()
+    commit('fix(cli): via a pull request (#2)', { 'apps/cli/src/a.ts': 'export {}\n' })
+    commit('fix(cli): pushed straight to main', { 'apps/cli/src/b.ts': 'export {}\n' })
+    const gh = fakeGitHub({})
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    expect(await main(['drafts'], env(), { root: work, fetch: gh.fetch })).toBe(0)
+    const out = log.mock.calls.flat().join('\n')
+    vi.restoreAllMocks()
+    const body = String(gh.releases[0]?.['body'])
+    expect(body).toContain('via a pull request')
+    expect(body).toContain('**Warning: 1 change not attributed')
+    expect(body).toContain('a direct push to main')
+    expect(out).toContain('warning: cli: 1 change not attributed')
+  })
+
+  it('never turns a release a parallel cut published back into a draft (N-3)', async () => {
+    tagBase()
+    commit('fix(cli): a fix (#2)', { 'apps/cli/src/a.ts': 'export {}\n' })
+    const gh = fakeGitHub({ publishedMeanwhile: [7] })
+    gh.releases.push({ id: 7, tag_name: 'cli@0.6.1', draft: true, body: 'old', html_url: 'x' })
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    expect(await main(['drafts'], env(), { root: work, fetch: gh.fetch })).toBe(0)
+    vi.restoreAllMocks()
+    expect(gh.calls.filter((c) => c.method === 'PATCH' || c.method === 'DELETE')).toEqual([])
   })
 })

@@ -117,6 +117,16 @@ export class GitHub {
     return this.request('PATCH', this.r(`/releases/${id}`), input)
   }
 
+  /** One release as it is now, or `undefined` when it was deleted meanwhile. */
+  async getRelease(id: number): Promise<Release | undefined> {
+    try {
+      return await this.request<Release>('GET', this.r(`/releases/${id}`))
+    } catch (e) {
+      if (e instanceof GitHubError && e.status === 404) return undefined
+      throw e
+    }
+  }
+
   deleteRelease(id: number): Promise<void> {
     return this.request('DELETE', this.r(`/releases/${id}`))
   }
