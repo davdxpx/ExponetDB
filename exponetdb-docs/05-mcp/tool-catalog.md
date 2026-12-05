@@ -30,7 +30,7 @@ unlisted.
 `node_plan` is not offered through MCP (OD-29, F9). **[DECIDED]** (maturation
 SEC-02, 2026-12-05, enforcing OD-29 (c)) This no longer rests on the tool list
 alone: the action catalog names no `mcp` client kind for `node.plan` or any
-`nodes.operate` kind (nor for `node.inspect`, a read job: **[PROPOSED]**, owner
+`nodes.operate` kind (nor for `node.inspect`, a read job: **[OPEN: D-SEC-2]**, owner
 check pending), so the engine refuses an MCP caller planning, applying,
 withdrawing or canceling a node plan (`PERMISSION_DENIED`, deny reason
 `client_kind`), also for a plan in its own name and whatever scopes its grant

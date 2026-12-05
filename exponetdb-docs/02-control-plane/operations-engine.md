@@ -825,7 +825,7 @@ call the application use cases that REST calls.
   **[DECIDED]** (maturation SEC-02, 2026-12-05, enforcing OD-29 (c)) For
   node changes this is enforced by the engine, not only by the tool list:
   `node.plan` and every `nodes.operate` kind exclude the client kind `mcp`
-  (and `node.inspect`, a read job: **[PROPOSED]**, owner check pending), and the generic `plan.apply`, `plan.withdraw` and
+  (and `node.inspect`, a read job: **[OPEN: D-SEC-2]**, a provisional decision of the [maturation initiative](../14-roadmap/maturation/decisions.md)), and the generic `plan.apply`, `plan.withdraw` and
   `operation.cancel` take their clients from the plan's kind. The node
   scopes stay MCP-grantable at consent (a change of consent waits for the
   owner) but grant an MCP client nothing on a node.
