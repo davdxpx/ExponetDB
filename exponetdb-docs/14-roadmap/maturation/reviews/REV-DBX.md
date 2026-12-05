@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Reviewed | `feat/maturation-db-operations` at `e064f6cf` (11 commits on `main` at `ba7e293b`) |
+| Reviewed | `feat/maturation-db-operations` at `e064f6cf` (11 commits on `main` at `ba7e293b`), then `9afe823f` (fragment-binding reload fix) at the orchestrator's request |
 | Author's report | [DBX](../reports/DBX.md) |
 | Walkthrough answered | UXT-2 (F2, F6, F7, F9, F11, F12, F13; read from `feat/maturation-uxt-2`) |
 | Reviewer | REV-DBX (adversarial, did not write the code) |
@@ -48,7 +48,7 @@ PostgreSQL 17 and 18 (checked name by name, §3).
 | `apps/server` integration `http-nodes`, `http-registry` | pass (16 tests) |
 | `packages/registry` integration, external-cluster block | pass (8 tests incl. DBX's two new ones) plus my probe (§2, P2-2) |
 | `packages/diagnostics` integration, settings and roles | pass (2 tests) |
-| `apps/web` unit | running when this record was first committed; result added in the next commit |
+| `apps/web` unit | pass at `e064f6cf` (169 files, 2528 tests); at `9afe823f` the credentials, approvals and step-up tests pass (3 files, 39 tests) |
 | Probes (removed after the run; DBX's code unchanged) | registry rotation probe (P2-2), web probe on an agent-managed cluster (P2-1), `pg_settings` source probe (P3-2), name-by-name withholding check on PG 17 and 18 |
 | Lab walk (enrollment with the Go agent, browser rotation, 1280/390) | NOT EXECUTED: needs an image build of the lab; the paths were traced in code instead |
 | `go test ./...` | not needed: no Go changed |
@@ -190,7 +190,28 @@ the reason shows both. Fix: interfaces prefer the reason text when
 `errorReason` is present, or the catalog message becomes neutral ("A
 precondition of this action is not met") through the usual catalog change.
 
-### P3-6 Smaller items
+### P3-6 Fragment binding after `9afe823f`: no new loop; two traps remain (one pre-existing)
+
+`9afe823f` reloads only when the pathname is the one the page mounted on, the
+fragment is non-empty and differs from the first one. Traced: no loop (after a
+reload `initial` is read from the same router state that `current` comes from;
+the approvals redirect to `/changes/plans/<id>` changes the pathname and is
+skipped; history traversal still reloads through `hashchange`).
+
+- **Same page, fragment removed** (`current === ''`): an in-app link to
+  `/credentials` or `/approvals` without a fragment keeps the previous subject
+  on screen under a URL that no longer names it; a refresh then shows another
+  page. Before DBX this was the same; with `9afe823f` it is now the one
+  router-driven fragment change that does not reload. Fix: reload on any
+  change from `initial` on the same pathname, empty included.
+- **Pre-existing:** the shell's skip link (`app-shell.tsx`, `href="#content"`)
+  is a native anchor; on `/approvals#operation=…` (inside `_app`) it fires
+  `hashchange`, which reloads the page at `/approvals#content` and loses the
+  operation. Keyboard users who use the skip link lose their subject. Fix: the
+  skip link focuses `#content` without changing the fragment
+  (`preventDefault` and `focus()`), or the binding ignores `#content`.
+
+### P3-7 Smaller items
 
 - `alterRoleStatement` builds `exponetdb_<role>` itself instead of using the
   `roleName` the credential view already carries (the page's own test fixture
