@@ -297,7 +297,7 @@ describe('the overview: each block reads and fails on its own', () => {
     expect(document.body.textContent).not.toContain('No ledger state is recorded yet')
   })
 
-  it('uses the target read\'s own ledger summary when the server fills it (MIG F-14)', async () => {
+  it("uses the target read's own ledger summary when the server fills it (MIG F-14)", async () => {
     const world = readyWorld()
     world.update(STAGING, {
       ledger: {
