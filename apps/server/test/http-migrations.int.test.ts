@@ -583,6 +583,8 @@ describe('migrations over REST', () => {
       verificationOutcome: 'passed',
       nextAction: 'none',
       waitingFor: null,
+      // Maturation F-16: the operation names its target by path, like its plan.
+      subject: { targetId: ids.stagingTarget, targetPath: `${slug}/platform/staging` },
       // The driver's steps, from the operation's events (what a CLI watch shows).
       steps: [
         expect.objectContaining({ index: 0, name: 'execute', state: 'succeeded' }),

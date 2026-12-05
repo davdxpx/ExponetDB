@@ -26,6 +26,7 @@ import type { AuthDeps } from '../deps.ts'
 import { AuthError } from '../errors.ts'
 import type { SessionContext } from '../sessions.ts'
 import { newToken, tokenHash } from '../tokens.ts'
+import { API_KEY_TOUCH_SECONDS } from './bearer.ts'
 import {
   CLIENT_COLUMNS,
   clientFingerprint,
@@ -644,6 +645,7 @@ function apiKeyFromRow(row: Row): ApiKeyView {
     lastUsedAt: row.textOrNull('key_last_used_at'),
     revokedAt: row.textOrNull('key_revoked_at'),
     state: state === 'revoked' ? 'revoked' : state === 'expired' ? 'expired' : 'active',
+    lastUse: { precisionSeconds: API_KEY_TOUCH_SECONDS, clientRecorded: false },
   }
 }
 

@@ -1,4 +1,5 @@
 import {
+  type ApprovalRulesView,
   BUILT_IN_ROLE_IDS,
   BUILT_IN_ROLES,
   type BuiltInRoleId,
@@ -11,7 +12,7 @@ import {
 import type { Queryable } from '@exponetdb/control-store'
 import { type IdentityId, isId } from '@exponetdb/kernel'
 import { readPolicySettings } from '@exponetdb/operations'
-import type { RuleRegistry } from '@exponetdb/policy'
+import { type Rule, type RuleRegistry, resolveParams, type SettingRow } from '@exponetdb/policy'
 import { bindingScope, type Grant, liveBinding, loadGrants } from '../authorization/scope.ts'
 import { AuthError } from '../errors.ts'
 import { readIdentity } from '../identities.ts'
@@ -128,8 +129,13 @@ export async function policySettingsView(
   q: Queryable,
   registry: RuleRegistry,
   ruleIds: readonly string[],
+  caller?: { readonly identityId: IdentityId | null },
 ): Promise<PolicySettingsView> {
   const settings = await readPolicySettings(q, {})
+  const approvals =
+    caller === undefined
+      ? undefined
+      : await approvalRules(q, registry, ruleIds, settings, caller.identityId)
   const { rows } = await q.query(
     'auth.policy_settings.rows',
     `SELECT rule_id, revision, operation_id,
@@ -168,6 +174,96 @@ export async function policySettingsView(
         },
       ]
     }),
+    ...(approvals === undefined ? {} : { approvals }),
+  }
+}
+
+/**
+ * The approval rules in effect at the installation (maturation F-10): who may
+ * approve (the roles holding `plans.approve`), the self-approval rule's
+ * effective parameters, every `require` rule's approval count, and who may
+ * change them (tighten: `policy.manage`; loosen: an owner, `access.policy-safety`).
+ */
+async function approvalRules(
+  q: Queryable,
+  registry: RuleRegistry,
+  ruleIds: readonly string[],
+  settings: readonly SettingRow[],
+  callerId: IdentityId | null,
+): Promise<ApprovalRulesView> {
+  const installation = settings.filter((s) => s.scopeKind === 'installation')
+  const effective = (rule: Rule) => {
+    const resolved = resolveParams(rule, installation, {})
+    if (!resolved.ok) throw new AuthError('CONTROL_PLANE_DEGRADED')
+    const own = installation.filter((s) => s.ruleId === rule.id)
+    const revision = own.reduce<number | null>(
+      (max, s) => (max === null || s.revision > max ? s.revision : max),
+      null,
+    )
+    return { params: resolved.value, revision }
+  }
+  const { rows } = await q.query(
+    'auth.approval_rules.overrides',
+    `SELECT rule_id, count(DISTINCT scope_id)::int AS n FROM policy.rule_settings
+      WHERE scope_kind = 'target' GROUP BY rule_id`,
+  )
+  const overrides = new Map(rows.map((r) => [r.text('rule_id'), r.int('n')] as const))
+  const self = registry.get('approval.self-approval')
+  if (self === undefined) throw new AuthError('INTERNAL')
+  const selfParams = effective(self)
+  const allowed = selfParams.params['allowed']
+  const cooling = selfParams.params['criticalCoolingSeconds']
+  const requirements: ApprovalRulesView['requirements'] = []
+  for (const id of ruleIds) {
+    const rule = registry.get(id)
+    if (rule === undefined || rule.severity !== 'require') continue
+    const { params, revision } = effective(rule)
+    const approvals = rule
+      .requirements(params)
+      .reduce((n, r) => (r.kind === 'approval' ? Math.max(n, r.count) : n), 0)
+    requirements.push({
+      ruleId: rule.id,
+      description: rule.description,
+      appliesTo: [...rule.appliesTo],
+      approvals,
+      source: revision === null ? 'default' : 'setting',
+      targetOverrides: overrides.get(rule.id) ?? 0,
+    })
+  }
+  const callerIsOwner =
+    callerId === null
+      ? false
+      : (
+          await q.query(
+            'auth.approval_rules.owner',
+            `SELECT 1 FROM auth.role_bindings b JOIN auth.identities i USING (identity_id)
+              WHERE b.identity_id = $1 AND b.role_id = 'owner' AND b.scope_kind = 'global'
+                AND b.state = 'active' AND i.state = 'active'`,
+            [callerId],
+          )
+        ).rows.length > 0
+  return {
+    approvers: {
+      permission: 'plans.approve',
+      roles: BUILT_IN_ROLE_IDS.filter((r) =>
+        (BUILT_IN_ROLES[r].permissions as readonly string[]).includes('plans.approve'),
+      ),
+      humanOnly: true,
+    },
+    selfApproval: {
+      ruleId: 'approval.self-approval',
+      allowed: allowed === true,
+      criticalCoolingSeconds: typeof cooling === 'number' && cooling >= 0 ? cooling : 0,
+      source: selfParams.revision === null ? 'default' : 'setting',
+      revision: selfParams.revision,
+    },
+    requirements,
+    changeBy: {
+      planKind: 'access.policy_settings.update',
+      tighten: 'policy.manage',
+      loosen: 'owner',
+      callerIsOwner,
+    },
   }
 }
 

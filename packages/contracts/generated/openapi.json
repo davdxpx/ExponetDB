@@ -487,6 +487,27 @@
               }
             ]
           },
+          "lastUse": {
+            "description": "Maturation F-14, additive: what the last-use record says and not.",
+            "properties": {
+              "clientRecorded": {
+                "const": false,
+                "description": "Which client used the key (address, agent) is not recorded.",
+                "type": "boolean"
+              },
+              "precisionSeconds": {
+                "description": "lastUsedAt is written at most once in this many seconds: the key may have been used since.",
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "precisionSeconds",
+              "clientRecorded"
+            ],
+            "type": "object"
+          },
           "lastUsedAt": {
             "anyOf": [
               {
@@ -1178,6 +1199,162 @@
           "plan",
           "clientName",
           "sources"
+        ],
+        "type": "object"
+      },
+      "ApprovalRules": {
+        "properties": {
+          "approvers": {
+            "properties": {
+              "humanOnly": {
+                "const": true,
+                "type": "boolean"
+              },
+              "permission": {
+                "const": "plans.approve",
+                "type": "string"
+              },
+              "roles": {
+                "items": {
+                  "$ref": "#/components/schemas/RoleId"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "permission",
+              "roles",
+              "humanOnly"
+            ],
+            "type": "object"
+          },
+          "changeBy": {
+            "properties": {
+              "callerIsOwner": {
+                "type": "boolean"
+              },
+              "loosen": {
+                "const": "owner",
+                "description": "Lowering safety, or a change whose effect is unknown, needs an owner (rule access.policy-safety).",
+                "type": "string"
+              },
+              "planKind": {
+                "const": "access.policy_settings.update",
+                "type": "string"
+              },
+              "tighten": {
+                "const": "policy.manage",
+                "description": "Any holder of policy.manage (owner, admin) may tighten.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "planKind",
+              "tighten",
+              "loosen",
+              "callerIsOwner"
+            ],
+            "type": "object"
+          },
+          "requirements": {
+            "items": {
+              "properties": {
+                "appliesTo": {
+                  "items": {
+                    "maxLength": 64,
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "approvals": {
+                  "description": "Approvals the rule requires at the installation (0: the rule asks none).",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "description": {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "ruleId": {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                "source": {
+                  "enum": [
+                    "default",
+                    "setting"
+                  ],
+                  "type": "string"
+                },
+                "targetOverrides": {
+                  "description": "Targets with their own setting of this rule (may require more or fewer).",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "ruleId",
+                "description",
+                "appliesTo",
+                "approvals",
+                "source",
+                "targetOverrides"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "selfApproval": {
+            "properties": {
+              "allowed": {
+                "type": "boolean"
+              },
+              "criticalCoolingSeconds": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "revision": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ruleId": {
+                "const": "approval.self-approval",
+                "type": "string"
+              },
+              "source": {
+                "enum": [
+                  "default",
+                  "setting"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "ruleId",
+              "allowed",
+              "criticalCoolingSeconds",
+              "source",
+              "revision"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "approvers",
+          "selfApproval",
+          "requirements",
+          "changeBy"
         ],
         "type": "object"
       },
@@ -17341,6 +17518,10 @@
       },
       "PolicySettings": {
         "properties": {
+          "approvals": {
+            "$ref": "#/components/schemas/ApprovalRules",
+            "description": "Maturation F-10, additive: the approval rules in effect."
+          },
           "rules": {
             "items": {
               "$ref": "#/components/schemas/PolicyRule"

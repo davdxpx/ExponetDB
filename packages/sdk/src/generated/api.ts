@@ -78,6 +78,10 @@ export type ApiKey = {
   readonly expiresAt: string
   readonly id: string
   readonly label: string | null
+  readonly lastUse?: {
+    readonly clientRecorded: false
+    readonly precisionSeconds: number
+  }
   readonly lastUsedAt: string | null
   readonly restrictions: GrantRestrictions
   readonly revokedAt: string | null
@@ -137,6 +141,35 @@ export type ApprovalReview = {
   readonly clientName: string | null
   readonly plan: PlanView
   readonly sources: readonly ReviewSource[]
+}
+
+export type ApprovalRules = {
+  readonly approvers: {
+    readonly humanOnly: true
+    readonly permission: "plans.approve"
+    readonly roles: readonly RoleId[]
+  }
+  readonly changeBy: {
+    readonly callerIsOwner: boolean
+    readonly loosen: "owner"
+    readonly planKind: "access.policy_settings.update"
+    readonly tighten: "policy.manage"
+  }
+  readonly requirements: ReadonlyArray<{
+    readonly appliesTo: readonly string[]
+    readonly approvals: number
+    readonly description: string
+    readonly ruleId: string
+    readonly source: "default" | "setting"
+    readonly targetOverrides: number
+  }>
+  readonly selfApproval: {
+    readonly allowed: boolean
+    readonly criticalCoolingSeconds: number
+    readonly revision: number | null
+    readonly ruleId: "approval.self-approval"
+    readonly source: "default" | "setting"
+  }
 }
 
 export type AuditAccessDetail = {
@@ -2419,6 +2452,7 @@ export type PolicyRuleResult = {
 }
 
 export type PolicySettings = {
+  readonly approvals?: ApprovalRules
   readonly rules: readonly PolicyRule[]
 }
 

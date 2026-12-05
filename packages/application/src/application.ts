@@ -1385,7 +1385,9 @@ export class Application {
 
   async policySettings(caller: Caller): Promise<PolicySettingsView> {
     await this.#authorize(this.#d.auth.store, 'policy_settings.get', caller, INSTALLATION)
-    return policySettingsView(this.#d.auth.store, this.#d.policy.registry, this.#d.ruleIds)
+    return policySettingsView(this.#d.auth.store, this.#d.policy.registry, this.#d.ruleIds, {
+      identityId: identityOf(caller),
+    })
   }
 
   async approvals(caller: Caller): Promise<{ items: ApprovalQueueItem[] }> {
