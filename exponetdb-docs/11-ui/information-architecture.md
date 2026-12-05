@@ -517,6 +517,7 @@ never written.
 
 | Step | UI pattern |
 |---|---|
+| Create plan | **[DECIDED, maturation WEB-1, approval-ux P5]** no confirmation dialog: creating a plan is a `record` action that changes nothing, so the button (or the form's submit) asks the server at once and opens the review page; a refusal shows below the control with its details (`FailureReport`). A dialog stays only where creating the plan itself submits or reveals secret material, or where the form needs input (a reason, an acknowledgement the contract requires). Inline operations that start work (a re-verification, a catalog refresh) keep their dialog |
 | Plan created | **Plan review page** (`/changes/plans/<id>`): what will run, analysis (classes, locks, rewrites, blast radius), evidence, policy decision with rule ids, required approvals, expiry countdown; before/after where meaningful (settings, grants, schema diff) |
 | Approve | button only for eligible approvers; a plan created by an AI agent acting for a person can be approved by that person (agent proposes, human approves); a plan created by a person needs a different approver unless the self-approval rule of [OD-9](../00-product/open-decisions.md#od-9-approval-model-for-a-one-person-organization) applies; re-authentication; approval binds to the plan hash shown on the page |
 | Apply | for `high`/`critical` plans: typed confirmation of the **target path** (not a generic word); for `critical` also the effect ("replaces placement of reosa/platform/production"), typed as well (**[DECIDED]** by the Wave 8 order §8) |

@@ -673,7 +673,7 @@ describe('adding and retiring endpoints', () => {
 })
 
 describe('rotating the credentials of an agent-managed cluster', () => {
-  it('offers Rotate for each role, plans the rotation after a confirmation and opens the plan page', async () => {
+  it('offers Rotate for each role and creates the rotation plan at once, opening its page', async () => {
     const user = userEvent.setup()
     const world = new World()
     const { router } = mountApp(DETAIL, world)
@@ -683,20 +683,17 @@ describe('rotating the credentials of an agent-managed cluster', () => {
         within(section).getByRole('button', { name: `Rotate the ${role} password` }),
       ).toBeVisible()
     }
-    await user.click(within(section).getByRole('button', { name: 'Rotate the migrator password' }))
-    const dialog = await screen.findByRole('alertdialog')
-    expect(within(dialog).getByText('Create the rotation plan?')).toBeVisible()
-    expect(dialog.textContent).toContain('exponetdb_migrator')
-    expect(dialog.textContent).toContain('Nobody sees the password')
     expect(world.changes).toEqual([])
-    await user.click(within(dialog).getByRole('button', { name: 'Create rotation plan' }))
+    // Creating the plan changes nothing (approval-ux P5): no dialog; the review page confirms.
+    await user.click(within(section).getByRole('button', { name: 'Rotate the migrator password' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(world.changes).toEqual([
       { method: 'POST', path: `/api/v1/clusters/${CLUSTER}/credentials/migrator/rotate`, body: {} },
     ])
   })
 
-  it('shows the production cue, and the refusal of a node that is offline', async () => {
+  it('shows the refusal of a node that is offline next to the button and stays', async () => {
     const user = userEvent.setup()
     const world = new World()
     world.clusters = [cluster({ declaredTier: null })]
@@ -708,11 +705,9 @@ describe('rotating the credentials of an agent-managed cluster', () => {
     const { router } = mountApp(DETAIL, world)
     const section = await waitFor(() => byId('cluster-credentials'))
     await user.click(within(section).getByRole('button', { name: 'Rotate the observer password' }))
-    const dialog = await screen.findByRole('alertdialog')
-    expect(dialog.querySelector('[data-slot="confirm-frame"]')).toHaveAttribute('data-tier', 'prod')
-    await user.click(within(dialog).getByRole('button', { name: 'Create rotation plan' }))
-    expect(await within(dialog).findByText('The node of this cluster is offline.')).toBeVisible()
-    expect(within(dialog).getByText('NODE_OFFLINE')).toBeVisible()
+    const alert = await within(section).findByRole('alert')
+    expect(within(alert).getByText('The node of this cluster is offline.')).toBeVisible()
+    expect(within(alert).getByText('NODE_OFFLINE')).toBeVisible()
     expect(router.state.location.pathname).toBe(DETAIL)
   })
 
@@ -744,8 +739,6 @@ describe('rotating the credentials of an agent-managed cluster', () => {
     const { router } = mountApp(DETAIL, world)
     const section = await waitFor(() => byId('cluster-credentials'))
     await user.click(within(section).getByRole('button', { name: 'Rotate the reader password' }))
-    const dialog = await screen.findByRole('alertdialog')
-    await user.click(within(dialog).getByRole('button', { name: 'Create rotation plan' }))
     await proof(user)
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
     expect(world.changes).toHaveLength(2)

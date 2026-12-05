@@ -12,11 +12,13 @@ import {
   TableRow,
 } from '@exponetdb/ui'
 import {
+  type ActionFailure,
+  Admonition,
+  FailureReport,
   MarkedCode,
   NotPermittedState,
   ObservedTime,
   ReadableView,
-  TypedConfirmDialog,
   UntrustedName,
 } from '@exponetdb/ui-patterns'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -26,6 +28,7 @@ import { withReauth } from '../../lib/api/reauth.ts'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
+import { failureOf } from '../plans/failure.ts'
 import { usePlanRequest } from './actions.ts'
 import { infraKeys, ROLES_INSPECT, rolesObservationQuery } from './keys.ts'
 import {
@@ -210,23 +213,15 @@ export function DesiredRolesForm({
   const counter = useRef(1)
   const [roles, setRoles] = useState<readonly DesiredRole[]>(() => [emptyRole('role-0')])
   const [alert, setAlert] = useState('')
-  const [confirming, setConfirming] = useState(false)
+  const [failure, setFailure] = useState<ActionFailure | undefined>(undefined)
   const [busy, setBusy] = useState(false)
 
   const update = (key: string, change: (role: DesiredRole) => DesiredRole): void =>
     setRoles((all) => all.map((role) => (role.key === key ? change(role) : role)))
 
-  const send = (): Promise<unknown> =>
-    request((client) =>
-      client.operation('planNodeOperation', {
-        params: { nodeId: node.id },
-        body: {
-          clusterId: cluster.id,
-          change: { kind: 'postgres.roles.apply', steps: roleSteps(roles) },
-        },
-      }),
-    )
-
+  // Creating the plan changes nothing (approval-ux P5): no dialog first. A dangerous grant makes
+  // the plan `critical` on the server, so its Apply dialog asks for the effect typed; the page
+  // names the grants next to the button before the plan is made.
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault()
     if (busy) return
@@ -236,19 +231,30 @@ export function DesiredRolesForm({
       return
     }
     setAlert('')
-    if (dangerousGrants(roles).length > 0) {
-      setConfirming(true)
-      return
-    }
+    setFailure(undefined)
     setBusy(true)
-    send()
-      .catch((error: unknown) => setAlert(describeError(error)))
+    request((client) =>
+      client.operation('planNodeOperation', {
+        params: { nodeId: node.id },
+        body: {
+          clusterId: cluster.id,
+          change: { kind: 'postgres.roles.apply', steps: roleSteps(roles) },
+        },
+      }),
+    )
+      .catch((error: unknown) => setFailure(failureOf(error)))
       .finally(() => setBusy(false))
   }
 
   const grants = dangerousGrants(roles)
   return (
-    <form id="roles-form" className="flex flex-col gap-4" onSubmit={submit} noValidate>
+    <form
+      id="roles-form"
+      className="flex flex-col gap-4"
+      onSubmit={submit}
+      noValidate
+      data-tier={tier}
+    >
       <p className="text-sm text-foreground-light">{t('infra.roles.desired.hint')}</p>
       <ul className="flex flex-col gap-3">
         {roles.map((role, index) => (
@@ -266,6 +272,26 @@ export function DesiredRolesForm({
           />
         ))}
       </ul>
+      {grants.length === 0 ? null : (
+        <Admonition
+          type="warning"
+          title={t('infra.roles.dangerous.title')}
+          description={t('infra.roles.dangerous.description')}
+          data-dangerous-grants=""
+        >
+          <ul
+            className="m-0 flex flex-col gap-1 p-0 text-sm"
+            aria-label={t('infra.roles.dangerous.list')}
+          >
+            {grants.map((grant) => (
+              <li key={`${grant.role}:${grant.attribute}`} className="list-none">
+                {t('infra.roles.dangerous.grant', { attribute: grant.attribute.toUpperCase() })}{' '}
+                <MarkedCode text={grant.role} />
+              </li>
+            ))}
+          </ul>
+        </Admonition>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button
           type="button"
@@ -287,26 +313,7 @@ export function DesiredRolesForm({
       <p className="alert text-sm text-destructive" role="alert">
         {alert}
       </p>
-      <TypedConfirmDialog
-        open={confirming}
-        onOpenChange={setConfirming}
-        title={t('infra.roles.dangerous.title')}
-        description={t('infra.roles.dangerous.description')}
-        actionLabel={t('infra.roles.dangerous.action')}
-        tier={tier}
-        expectedText={cluster.displayName}
-        resetKey={JSON.stringify(grants)}
-        onConfirm={send}
-      >
-        <ul className="flex flex-col gap-1 text-sm" aria-label={t('infra.roles.dangerous.list')}>
-          {grants.map((grant) => (
-            <li key={`${grant.role}:${grant.attribute}`}>
-              {t('infra.roles.dangerous.grant', { attribute: grant.attribute.toUpperCase() })}{' '}
-              <MarkedCode text={grant.role} />
-            </li>
-          ))}
-        </ul>
-      </TypedConfirmDialog>
+      {failure === undefined ? null : <FailureReport failure={failure} />}
     </form>
   )
 }
