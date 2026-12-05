@@ -75,6 +75,7 @@ exit codes are in [`README.md`](./README.md).
 | [`cluster database retire`](#cluster-database-retire) | remote | plan | Plan retiring a registered database record that is no current placement (decommission its target first); the database itself is not touched. |
 | [`cluster retire`](#cluster-retire) | remote | plan | Plan retiring a cluster record with its endpoint and credential records (registry.md §4.4): only when no database is registered on it; nothing changes on the PostgreSQL cluster. |
 | [`cluster declare-tier`](#cluster-declare-tier) | remote | plan | Plan declaring the tier a cluster is meant for (OD-22): prod makes every database registered on it need production authority; nonprod leaves it to the environment. |
+| [`cluster declare-memory-limit`](#cluster-declare-memory-limit) | remote | plan | Plan declaring whether a cluster’s PostgreSQL runs under a memory limit (OD-68): without cgroup or overcommit, agents read no rows of its targets and people are warned. |
 | [`cluster database register`](#cluster-database-register) | remote | plan | Plan registering a database of a cluster. |
 | [`cluster credential submit`](#cluster-credential-submit) | remote | read | Open the Web App’s write-only form for a role’s password, then wait until the worker verified it. |
 | [`cluster credential rotate`](#cluster-credential-rotate) | remote | plan | Plan rotating a cluster credential through the node (a new SCRAM verifier, set locally). |
@@ -1299,6 +1300,27 @@ Runs: against the server; effect: plan; action: `registry.cluster.declare_tier.p
 |---|---|
 | `cluster` (required) | A cluster id. |
 | `--tier <prod\|nonprod>` | The declared tier. (required) |
+| `--apply` | Apply the plan at once and wait until applied and verified. |
+| `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
+| `--no-wait` | With --apply: return once the server accepted the operation. |
+| `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
+### cluster declare-memory-limit
+
+Plan declaring whether a cluster’s PostgreSQL runs under a memory limit (OD-68): without cgroup or overcommit, agents read no rows of its targets and people are warned.
+
+cgroup: the PostgreSQL service runs under a memory limit (a container or systemd limit); overcommit: the host runs vm.overcommit_memory=2; none: neither. Declare only what is true of the host. The same rules as the REST API: registry.manage:prod whichever value; applying it (--apply or plan apply) needs a fresh re-authentication.
+
+```text
+exponetdb cluster declare-memory-limit <cluster> [flags]
+```
+
+Runs: against the server; effect: plan; action: `registry.cluster.declare_memory_limit.plan`; scopes: `registry.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `cluster` (required) | A cluster id. |
+| `--limit <cgroup\|overcommit\|none>` | The declared memory limit. (required) |
 | `--apply` | Apply the plan at once and wait until applied and verified. |
 | `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
 | `--no-wait` | With --apply: return once the server accepted the operation. |
