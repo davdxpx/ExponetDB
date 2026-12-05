@@ -108,7 +108,9 @@ curl -H "authorization: Bearer $(jq -r .access_token .exdb-walkthrough/tokens/ow
 ```
 
 The consent is given over HTTP with the person's passkey session, as on the
-consent page. For REST calls with a person's cookie session (as the Web App
+consent page. An access token lives 10 minutes; run the script again for a
+new one (or use the `refresh_token` at `/oauth/token`). Production scopes
+(`:prod`) need `--tier nonprod,prod`. For REST calls with a person's cookie session (as the Web App
 makes them), `sessionOf('owner')` in `lib.ts` returns a signed-in `Session`
 with `call`, `must` and `reauth`.
 
