@@ -248,13 +248,18 @@ export class BreakGlassUseCases {
       if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
       if (!targets.some((t) => t.targetId === target.targetId)) targets.push(target)
     }
-    for (const target of targets) {
-      await this.#h.authorize(this.#h.store, 'breakglass.activate', caller, {
-        kind: 'target',
-        targetId: target.targetId,
-      })
+    // A CLI request carries a step-up receipt (ADR-0026) that is matched in the transaction; the
+    // engine sees its proof only then, so such a request is authorized there.
+    const viaStepUp = (caller as { readonly stepUpId?: string }).stepUpId !== undefined
+    if (!viaStepUp) {
+      for (const target of targets) {
+        await this.#h.authorize(this.#h.store, 'breakglass.activate', caller, {
+          kind: 'target',
+          targetId: target.targetId,
+        })
+      }
     }
-    const actor = this.#h.planActor(caller)
+    let actor = this.#h.planActor(caller)
     const identityId = this.#h.identityOf(caller)
     const rules = [...new Set(request.rules)].sort()
     const reasonSha256 = sha256Text(request.reason)
@@ -291,12 +296,19 @@ export class BreakGlassUseCases {
       const result = await this.#h.store.transaction(
         'application.breakglass.activate',
         async (tx) => {
+          const stepUp = await this.#h.withStepUp(tx, caller, {
+            action: 'breakglass.activate',
+            planId: null,
+            planHash: null,
+            tokenId: null,
+          })
           for (const target of targets) {
-            await this.#h.authorize(tx, 'breakglass.activate', caller, {
+            await this.#h.authorize(tx, 'breakglass.activate', stepUp.caller, {
               kind: 'target',
               targetId: target.targetId,
             })
           }
+          actor = this.#h.planActor(stepUp.caller)
           if (idempotency !== undefined) {
             const started = await beginIdempotent(tx, {
               principal: this.#d.principal(caller),
@@ -483,6 +495,7 @@ export class BreakGlassUseCases {
               response: JSON.parse(JSON.stringify(fresh)),
             })
           }
+          await stepUp.redeem()
           return { fresh, pending }
         },
       )

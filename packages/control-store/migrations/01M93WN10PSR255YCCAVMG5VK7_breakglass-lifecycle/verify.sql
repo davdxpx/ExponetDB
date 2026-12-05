@@ -24,3 +24,8 @@ SELECT count(*) = 10 AS ok
    ('auth.identities', 'identities_breakglass_revoke'),
    ('auth.role_bindings', 'role_bindings_breakglass_revoke'),
    ('auth.web_sessions', 'web_sessions_breakglass_revoke'));
+
+-- check: the CLI step-up admits a break-glass activation
+SELECT pg_get_constraintdef(c.oid) LIKE '%breakglass.activate%' AS ok
+  FROM pg_catalog.pg_constraint c
+ WHERE c.conrelid = 'stepup.step_ups'::regclass AND c.conname = 'step_ups_action_check';

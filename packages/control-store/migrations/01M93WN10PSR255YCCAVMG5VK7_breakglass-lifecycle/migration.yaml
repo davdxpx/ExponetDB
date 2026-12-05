@@ -12,8 +12,10 @@ description: |
   escalation, stopped work). System revocation happens in the same
   transaction as the access change that causes it: an identity disabled or
   erased, its last owner binding revoked, or its other sessions ended
-  (sign out everywhere, recovery). Additive: new tables, functions and
-  triggers; the frozen breakglass.grants table and its guard stay as they
+  (sign out everywhere, recovery). The step-up action list admits
+  breakglass.activate, so the CLI activates with a browser-confirmed step-up.
+  Additive (new tables, functions and triggers, one widened CHECK):
+  the frozen breakglass.grants table and its guard stay as they
   are, and every earlier verify.sql stays true.
 dependsOn:
   - 01M6VGR6HJW1C82CC3N1ADVWVK
