@@ -21,6 +21,7 @@ import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
 import { LoadMore } from '../target-ops/paged.tsx'
 import { useAccessAction } from './actions.ts'
+import { type ConnectedAppsSearch, FILTERS, isFilter } from './connected-apps-search.ts'
 import { Field, holds, NativeSelect } from './fields.tsx'
 import { ACCESS_PAGE_LIMIT } from './keys.ts'
 import { ListView } from './list-view.tsx'
@@ -49,7 +50,6 @@ import { actionFailed, type StatusLine, StatusLines, useStatusLine } from './sta
  * the grant at once; it needs `access.manage`, a confirmation and a fresh
  * proof of identity. A person's own grants are on the account page.
  */
-const FILTERS: readonly GrantFilter[] = ['active', 'revoked', 'expired', 'all']
 
 function filterLabel(filter: GrantFilter): string {
   switch (filter) {
@@ -62,20 +62,6 @@ function filterLabel(filter: GrantFilter): string {
     case 'all':
       return t('connectedApps.filter.all')
   }
-}
-
-function isFilter(value: unknown): value is GrantFilter {
-  return typeof value === 'string' && (FILTERS as readonly string[]).includes(value)
-}
-
-/** The grant filter as a URL parameter (`?state=revoked`); "active" is the default and not written. */
-export interface ConnectedAppsSearch {
-  readonly state?: Exclude<GrantFilter, 'active'>
-}
-
-export function connectedAppsSearch(raw: Readonly<Record<string, unknown>>): ConnectedAppsSearch {
-  const state = raw['state']
-  return isFilter(state) && state !== 'active' ? { state } : {}
 }
 
 export function ConnectedAppsPage({

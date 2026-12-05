@@ -28,7 +28,6 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
 import { CreateButton } from '../../lib/ui/create-button.tsx'
-import { isKeyStateFilter, type KeyStateFilter } from './api-keys-model.ts'
 import { ApiKeysOverview } from './api-keys-overview.tsx'
 import { ACCESS_PAGE_LIMIT, serviceAccountsQuery } from './keys.ts'
 import { ListView } from './list-view.tsx'
@@ -42,6 +41,7 @@ import {
   type RoleBinding,
   roleLabel,
 } from './people-model.ts'
+import type { ServiceAccountsSearch } from './service-accounts-search.ts'
 import { ServiceCreateSheet } from './service-create-form.tsx'
 
 /**
@@ -50,18 +50,6 @@ import { ServiceCreateSheet } from './service-create-form.tsx'
  * lifecycle live; the overview of every API key above it. "New service account" in the header
  * (and in the empty list) opens the resource sheet and then the new account's page.
  */
-/** The key filter of the overview as a URL parameter (`?keys=expiring`); "all" is not written. */
-export interface ServiceAccountsSearch {
-  readonly keys?: Exclude<KeyStateFilter, 'all'>
-}
-
-export function serviceAccountsSearch(
-  raw: Readonly<Record<string, unknown>>,
-): ServiceAccountsSearch {
-  const keys = raw['keys']
-  return typeof keys === 'string' && isKeyStateFilter(keys) && keys !== 'all' ? { keys } : {}
-}
-
 export function ServiceAccountsPage({
   search = {},
   onSearch = () => undefined,

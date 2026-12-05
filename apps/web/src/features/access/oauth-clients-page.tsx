@@ -34,6 +34,7 @@ import { installationQuery } from '../settings/keys.ts'
 import { LoadMore } from '../target-ops/paged.tsx'
 import { CimdSheet } from './cimd-form.tsx'
 import { stateVariant } from './client-card.tsx'
+import { type ClientsSearch, isStateFilter, STATE_FILTERS } from './clients-search.ts'
 import { Field, NativeSelect } from './fields.tsx'
 import { ACCESS_PAGE_LIMIT, type ClientStateFilter, oauthClientsQuery } from './keys.ts'
 import { ListView } from './list-view.tsx'
@@ -47,28 +48,6 @@ import {
 import { NoMatch } from './no-match.tsx'
 import { loadedPages } from './paged-list.ts'
 import { StatusLines, useStatusLine } from './status.tsx'
-
-const STATE_FILTERS: readonly ClientStateFilter[] = [
-  'all',
-  'pending',
-  'active',
-  'rejected',
-  'disabled',
-]
-
-function isStateFilter(value: unknown): value is ClientStateFilter {
-  return typeof value === 'string' && (STATE_FILTERS as readonly string[]).includes(value)
-}
-
-/** The state filter of the list as a URL parameter (`?state=pending`); another value is dropped. */
-export interface ClientsSearch {
-  readonly state?: Exclude<ClientStateFilter, 'all'>
-}
-
-export function clientsSearch(raw: Readonly<Record<string, unknown>>): ClientsSearch {
-  const state = raw['state']
-  return isStateFilter(state) && state !== 'all' ? { state } : {}
-}
 
 function stateFilterLabel(filter: ClientStateFilter): string {
   return filter === 'all' ? t('access.clients.filter.all') : clientStateLabel(filter)

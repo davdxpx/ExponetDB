@@ -1,8 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
-import {
-  ServiceAccountsPage,
-  serviceAccountsSearch,
-} from '../../../../features/access/service-accounts-page.tsx'
+import { ServiceAccountsPage } from '../../../../features/access/service-accounts-page.tsx'
+import { serviceAccountsSearch } from '../../../../features/access/service-accounts-search.ts'
 
 /**
  * `/access/service-accounts[?keys=…]`: service accounts, each leading to its page (identity.md
