@@ -8,7 +8,7 @@ import type {
   OAuthClient,
   ServiceAccount,
 } from '../../src/features/access/model.ts'
-import type { Identity } from '../../src/features/access/people-model.ts'
+import type { Identity, RoleBinding } from '../../src/features/access/people-model.ts'
 import type { TargetChoice } from '../../src/features/access/scope-reads.ts'
 import { createReauthBridge } from '../../src/features/reauth/reauth.tsx'
 import { ApiClient } from '../../src/lib/api/client.ts'
@@ -221,6 +221,8 @@ export class World {
   grants: MachineGrant[] = []
   /** `GET /identities`, all states; the read filters by the `state` query. */
   identities: Identity[] = []
+  /** `GET /role-bindings`, active ones; the read filters by the `identity` query. */
+  bindings: RoleBinding[] = []
   /** A cursor for the list read at this path (a list with more entries than one read). */
   readonly cursors = new Map<string, string>()
   permissions: Permission[] = ['access.read', 'access.manage']
@@ -315,7 +317,15 @@ export function answer(world: World, input: string | URL | Request, init?: Reque
     return found === undefined ? problem(404, 'NOT_FOUND', 'Not found.') : json(200, found)
   }
   if (method === 'GET' && path === '/api/v1/role-bindings') {
-    return json(200, { items: [], nextCursor: null })
+    const of = url.searchParams.get('identity')
+    const items = world.bindings.filter((b) => of === null || b.identityId === of)
+    return json(200, { items, nextCursor: null })
+  }
+  if (method === 'GET' && path === '/api/v1/roles') {
+    return json(200, { items: [] })
+  }
+  if (method === 'DELETE' && /^\/api\/v1\/role-bindings\/rbd_[^/]+$/.test(path)) {
+    return json(201, { id: 'pln_01JZ0000000000000000000001' })
   }
   if (method === 'GET' && path === '/api/v1/api-keys') {
     return json(200, {
@@ -472,6 +482,9 @@ function change(
         return json(201, { apiKey: created, secret: SECRET })
       }
     }
+  }
+  if (path === '/api/v1/role-bindings') {
+    return json(201, { id: 'pln_01JZ0000000000000000000001' })
   }
   const identityChange =
     /^\/api\/v1\/identities\/([^/]+)\/(disable|enable-plans|erasure-plans)$/.exec(path)

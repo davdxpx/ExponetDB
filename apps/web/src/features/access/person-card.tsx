@@ -118,6 +118,7 @@ export function PersonDetail({
           line={line}
           canManage={canManage && live}
           partial={bindingsPartial}
+          holder={identity.displayName ?? identity.email ?? identity.label}
         />
         {canManage && (identity.state === 'active' || identity.state === 'invited') ? (
           <BindingForm identityId={identity.id} line={line} />
@@ -129,17 +130,21 @@ export function PersonDetail({
   )
 }
 
-function Bindings({
+/** The active role bindings of one identity (a person or a service account), each removable. */
+export function Bindings({
   bindings,
   line,
   canManage,
   partial,
+  holder,
 }: {
   readonly bindings: readonly RoleBinding[] | undefined
   readonly line: StatusLine
   readonly canManage: boolean
   /** The binding read stopped at its bound: a person with none read may still hold a role. */
   readonly partial: boolean
+  /** Who holds the roles, named in the removal dialog. */
+  readonly holder?: string
 }): ReactNode {
   if (bindings === undefined) {
     return <p className="text-sm text-foreground-lighter">{t('people.bindings.unknown')}</p>
@@ -153,7 +158,13 @@ function Bindings({
   return (
     <ul className="bindings flex flex-col gap-1">
       {bindings.map((binding) => (
-        <BindingRow key={binding.id} binding={binding} line={line} canManage={canManage} />
+        <BindingRow
+          key={binding.id}
+          binding={binding}
+          line={line}
+          canManage={canManage}
+          {...(holder === undefined ? {} : { holder })}
+        />
       ))}
     </ul>
   )
@@ -164,12 +175,15 @@ export function BindingRow({
   line,
   canManage,
   who,
+  holder,
 }: {
   readonly binding: RoleBinding
   readonly line: StatusLine
   readonly canManage: boolean
   /** The person, when the row stands outside their card (the Roles page). */
   readonly who?: ReactNode
+  /** Who holds the role, as text for the removal dialog (untrusted, shown as text only). */
+  readonly holder?: string
 }): ReactNode {
   const { client } = useApi()
   const createPlan = usePlanAction()
@@ -199,7 +213,23 @@ export function BindingRow({
             </Button>
           }
           title={t('people.binding.remove.title')}
-          description={t('people.binding.remove.body')}
+          description={
+            <>
+              <span data-slot="binding-removal-subject">
+                {holder === undefined
+                  ? t('people.binding.remove.what', {
+                      role: roleLabel(binding.roleId),
+                      scope: scopeText(binding.scope),
+                    })
+                  : t('people.binding.remove.whatWho', {
+                      role: roleLabel(binding.roleId),
+                      scope: scopeText(binding.scope),
+                      who: holder,
+                    })}
+              </span>{' '}
+              {t('people.binding.remove.body')}
+            </>
+          }
           actionLabel={t('people.binding.remove.action')}
           onConfirm={async () => {
             line.clear()

@@ -10,6 +10,7 @@ import {
   UntrustedName,
   useLinkComponent,
 } from '@exponetdb/ui-patterns'
+import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useId, useState } from 'react'
 import { usePlanAction } from '../../lib/api/plan-action.ts'
 import { t } from '../../lib/i18n/i18n.ts'
@@ -18,6 +19,7 @@ import { useAccessAction } from './actions.ts'
 import { ApiKeySecret, type RevealedKey } from './api-key-secret.tsx'
 import { toApiKeyRequest, toGrantRequest } from './authority.ts'
 import { AuthorityForm } from './authority-form.tsx'
+import { BindingForm } from './binding-form.tsx'
 import { DetailSection } from './detail-frame.tsx'
 import { ErasureImpact } from './erasure-impact.tsx'
 import { accessKeys } from './keys.ts'
@@ -31,8 +33,9 @@ import {
   type ServiceAccount,
   targetsText,
 } from './model.ts'
-import { peopleKeys } from './people-keys.ts'
+import { identityBindingsQuery, peopleKeys } from './people-keys.ts'
 import { type Identity, identityName, reasonBody } from './people-model.ts'
+import { Bindings } from './person-card.tsx'
 import { PublicKeysForm } from './public-keys-form.tsx'
 import { ReasonField } from './reason-field.tsx'
 import { actionFailed, type StatusLine } from './status.tsx'
@@ -74,6 +77,7 @@ export function ServiceAccountDetail({
 }: ServiceAccountCardProps): ReactNode {
   const action = useAccessAction()
   const Link = useLinkComponent()
+  const roles = useQuery(identityBindingsQuery(action.client, account.id))
   const params = { identityId: account.id }
   const active = account.state === 'active'
   const activeGrant = account.grants.some((grant) => grant.state === 'active')
@@ -141,6 +145,21 @@ export function ServiceAccountDetail({
     <article className={`state-${account.state} flex flex-col gap-10`} data-service={account.id}>
       <DetailSection id="service-facts" title={t('access.detail.facts')}>
         <KeyValueList items={facts} />
+      </DetailSection>
+
+      <DetailSection
+        id="service-roles"
+        title={t('people.bindings.title')}
+        description={t('access.service.roles.description')}
+      >
+        <Bindings
+          bindings={roles.data?.items}
+          line={line}
+          canManage={canManage && account.state !== 'erased'}
+          partial={roles.data?.nextCursor != null}
+          holder={account.displayName ?? account.label}
+        />
+        {canManage && active ? <BindingForm identityId={account.id} line={line} /> : null}
       </DetailSection>
 
       <DetailSection

@@ -230,13 +230,13 @@ describe('enabling and erasing a service account', () => {
     expect(impact.textContent).toContain('The erasure plan removes')
     await waitFor(() =>
       expect(impact.querySelector('[data-impact="bindings"]')?.textContent).toContain(
-        'its active role bindings: 0',
+        'Its active role bindings: 0',
       ),
     )
     expect(impact.querySelector('[data-impact="api-keys"]')?.textContent).toContain(
-      'active API keys: 0',
+      'Active API keys: 0',
     )
-    expect(impact.textContent).toContain('the last owner of the installation can never be erased')
+    expect(impact.textContent).toContain('The last owner of the installation can never be erased')
     const action = within(dialog).getByRole('button', { name: 'Create erasure plan' })
     expect(action).toHaveAttribute('aria-disabled', 'true')
     const field = within(dialog).getByLabelText(/To confirm, type the account name/)
@@ -422,5 +422,81 @@ describe('ending a machine grant', () => {
     for (const name of ['Disable', 'Plan enabling', 'Plan erasure']) {
       expect(within(card('Nightly checks')).queryByRole('button', { name })).toBeNull()
     }
+  })
+})
+
+describe('the roles of a service account (UXT-3 F-1, F-5, F-12)', () => {
+  const BINDING = 'rbd_01JZ0000000000000000000031'
+
+  function roleWorld(): World {
+    const world = worldWith()
+    const account = world.accounts[0]
+    if (account === undefined) throw new Error('no account')
+    world.bindings = [
+      {
+        createdAt: '2026-10-13T09:00:00Z',
+        createdByOperationId: null,
+        id: BINDING,
+        identityId: account.id,
+        revokedAt: null,
+        roleId: 'viewer',
+        scope: { kind: 'global' },
+        state: 'active',
+      },
+    ]
+    return world
+  }
+
+  it('lists its roles on its page and plans a new binding for the account itself', async () => {
+    const user = userEvent.setup()
+    const world = roleWorld()
+    const account = world.accounts[0]
+    if (account === undefined) throw new Error('no account')
+    const { router, container } = mountApp(accountPage(world), world)
+    const roles = await waitFor(() => {
+      const found = document.getElementById('service-roles')
+      if (found === null) throw new Error('no roles section')
+      return found
+    })
+    await waitFor(() => expect(roles.querySelector(`[data-binding="${BINDING}"]`)).not.toBeNull())
+    expect(roles.textContent).toContain('Viewer')
+    const form = within(roles).getByRole('form', { name: 'Plan a role binding' })
+    await user.selectOptions(within(form).getByLabelText('Role'), 'developer')
+    await user.click(within(form).getByRole('button', { name: 'Create plan to bind role' }))
+    await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/changes\/plans\//))
+    const sent = world.changes.find((r) => r.path === '/api/v1/role-bindings')
+    expect(sent?.body).toMatchObject({ identityId: account.id, roleId: 'developer' })
+    expect(container.querySelector('script')).toBeNull()
+  })
+
+  it('names the account, the role and the scope in the removal dialog', async () => {
+    const user = userEvent.setup()
+    const world = roleWorld()
+    mountApp(accountPage(world), world)
+    const remove = await screen.findByRole('button', { name: /^Remove role Viewer/ })
+    await user.click(remove)
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Plan removing this role binding',
+    })
+    expect(dialog.querySelector('[data-slot="binding-removal-subject"]')?.textContent).toContain(
+      'Viewer',
+    )
+    expect(dialog.textContent).toContain('from Nightly checks')
+    expect(world.changes).toEqual([])
+  })
+
+  it('shows the roles of each account in the list, never "No role" when the read failed', async () => {
+    const world = roleWorld()
+    mountApp('/access/service-accounts', world)
+    await waitFor(() =>
+      expect(document.querySelector('tr[data-service] [data-roles]')).toHaveTextContent('Viewer'),
+    )
+    cleanup()
+    const failed = roleWorld()
+    failed.failures.set('GET /api/v1/role-bindings', { status: 500, code: 'INTERNAL' })
+    mountApp('/access/service-accounts', failed)
+    await waitFor(() =>
+      expect(document.querySelector('tr[data-service] [data-roles]')).toHaveTextContent('Not read'),
+    )
   })
 })
