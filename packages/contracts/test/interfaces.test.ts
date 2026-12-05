@@ -314,7 +314,14 @@ describe('MCP tools', () => {
       'nodes_list',
       'node_status',
       'target_health',
-      'migration_lint',
+      // Maturation AGT: server facts, ids, digests and the plan's stored rule texts (as plan_get).
+      'whoami',
+      'plan_explain',
+      'plan_list',
+      'bundle_ingest',
+      'bundles_list',
+      'migration_resume_plan',
+      'drift_checks_list',
     ])
     for (const t of MCP_TOOL_LIST) {
       expect(

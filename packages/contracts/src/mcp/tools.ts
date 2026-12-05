@@ -20,14 +20,26 @@ import {
 } from '../common.ts'
 import { BundleSubmissionSchema } from '../manifest/bundle.ts'
 import { ProjectDefaultsSchema } from '../manifest/project.ts'
-import { MIGRATION_REQUEST_LIMITS, SourceClaimSchema } from '../rest/migrations.ts'
+import {
+  BundleSummarySchema,
+  CallerCredentialSchema,
+  MigrationValidationSchema,
+  PlanExplanationSchema,
+} from '../rest/agent.ts'
+import {
+  BundleIngestResultSchema,
+  MIGRATION_REQUEST_LIMITS,
+  SourceClaimSchema,
+} from '../rest/migrations.ts'
 import {
   AdvisorCategorySchema,
   AdvisorRunSchema,
   AuditEventSchema,
   BackupCatalogSchema,
   DriftCheckSchema,
+  DriftCheckSummarySchema,
   ExplainResultSchema,
+  FindingSchema,
   LockGraphSchema,
   McpMigrationStatusSchema,
   MigrationLintResultSchema,
@@ -35,7 +47,8 @@ import {
   NodeStatusSchema,
   OperationSchema,
   OperationStateSchema,
-  PlanViewSchema,
+  PlanReadSchema,
+  PlanStateSchema,
   QueryCancelResultSchema,
   QueryParamSchema,
   QueryResultSchema,
@@ -117,7 +130,7 @@ export interface ToolContract {
   readonly output: z.ZodType
   readonly limits: ToolLimits
   /** The wave that serves it. */
-  readonly wave: '7' | '9'
+  readonly wave: '7' | '9' | 'M'
   readonly status: ToolStatus
   readonly rateClass: ToolRateClass
   /** Its input may carry migration bundles: the large request body tier (16 MiB). */
@@ -199,21 +212,72 @@ export const MCP_RESULT_BYTE_CAP = 5 * 1024 * 1024
  * not offered through MCP (OD-29). The catalog grows additively; a breaking
  * change is a new tool name or a new catalog version.
  */
+/** Caps of the verification results an MCP operation carries (maturation AGT). */
+export const MCP_VERIFICATION_RUNS_CAP = 5
+export const MCP_VERIFICATION_FAILURES_CAP = 10
+
 /**
- * The operation as MCP tools return it: without the verification runs the
- * REST read carries (Part A follow-up 3, F2), whose failure lists would not
- * fit the tool list's token budget. An agent reads the outcome here and the
- * failures through the REST API or the CLI; the tools' definitions, and so
- * their toolVersion, are unchanged.
+ * The verification results of an operation as an agent reads them
+ * (maturation AGT, S8): the newest runs, each with its status and at most
+ * ten failing expectations (object names come from the bundle and the
+ * catalog: untrusted), never row values. The complete lists stay on the
+ * REST read and the CLI.
+ */
+export const McpVerificationResultsSchema = z
+  .object({
+    runs: z
+      .array(
+        z.object({
+          verificationId: z.string().max(64),
+          migrationId: z.string().max(64),
+          status: z.enum(['passed', 'failed', 'partial', 'error']),
+          finishedAt: TimestampSchema,
+          failedChecks: z.int().min(0),
+          failures: z
+            .array(
+              z.object({
+                layer: z.enum(['structural', 'runtime', 'engine']),
+                kind: z.string().max(64),
+                object: z.string().max(300).meta({ untrusted: true }),
+                failed: z.array(z.string().max(32)).max(16),
+                excused: z.boolean(),
+              }),
+            )
+            .max(MCP_VERIFICATION_FAILURES_CAP),
+        }),
+      )
+      .max(MCP_VERIFICATION_RUNS_CAP),
+    truncated: z.boolean(),
+  })
+  .meta({
+    description:
+      'The newest 5 verification runs, at most 10 failing expectations each (object: untrusted text); all of them over REST.',
+  })
+
+/**
+ * The operation as MCP tools return it: without the full verification runs
+ * the REST read carries (Part A follow-up 3, F2), whose failure lists would
+ * not fit the tool list's token budget, and with a bounded summary of them
+ * instead (maturation AGT).
  */
 const McpOperationSchema = OperationSchema.omit({ verifications: true }).meta({
   description: 'Apply and verification outcomes are separate fields (C-13).',
 })
 
+/** `operation_get` only: the operation with its bounded verification results (maturation AGT). */
+const McpOperationDetailSchema = McpOperationSchema.extend({
+  verificationResults: McpVerificationResultsSchema.optional(),
+}).meta({
+  description: 'Apply and verification outcomes are separate fields (C-13).',
+})
+
+/** A plan as MCP tools return it: with the operation that applied it (maturation AGT). */
+const McpPlanSchema = PlanReadSchema
+
 export const MCP_TOOLS = [
   {
     name: 'targets_list',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'List targets',
     description:
       'Lists the targets the grant can see, with path, tier, state and a health summary with its source and time. Filters by product, project, environment, tier and state. Use the path or tgt_ id of a result as the target of the other tools.',
@@ -237,7 +301,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'target_get',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Get target',
     description:
       'Target detail: environment, tier, generation, mode (an observed target is read only and refuses writes and row reads with TARGET_OBSERVED_ONLY), placement summary without addresses, ledger head, open findings. The target is a path <product>/<project>/<environment> or a tgt_ id from targets_list.' +
@@ -254,7 +318,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'target_health',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Target health',
     description:
       'Health state of a target with named conditions, probes, node and backup state, each with its source and time. A failed read is an error, never a healthy state.' +
@@ -271,7 +335,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'schema_inspect',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Inspect schema',
     description:
       'Without object: the schema overview of a target with counts and the fingerprint. With object (schema.name, or schema.function(arguments) for a function, the arguments as schema_search returns them) and kind: the object detail (columns, constraints, indexes, policies, grants, triggers, sizes). Function bodies, view definitions and policy expressions are withheld unless include names them; long catalog text is cut and the cut fields are listed.' +
@@ -322,7 +386,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'schema_search',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Search schema',
     description: `Finds the objects of a target whose name contains a pattern, optionally of given kinds.${UNTRUSTED_NOTE}`,
     action: 'schema.search',
@@ -343,7 +407,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'schema_diff',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Diff schemas',
     description: `Structural diff of two targets (or stored fingerprints), grouped by object class; for example staging against production.${UNTRUSTED_NOTE}`,
     action: 'schema.diff',
@@ -358,7 +422,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'drift_check',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Check drift',
     description:
       "Runs a drift check on a target and returns the findings by kind with triage buckets. Changes no database; the findings are recorded in ExponetDB's own store as the target's drift history." +
@@ -376,7 +440,7 @@ export const MCP_TOOLS = [
   {
     name: 'sql_query',
     // 2: OD-68 (b), the result's warnings (target_memory_unlimited).
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Run read-only SQL',
     description:
       'Runs exactly one read-only statement on a target in a read-only transaction and returns typed rows (capped, truncation shown). Writes are refused: schema and data changes go through migration_plan. Requires data.read for the target tier; on production targets row reads may be limited to humans.' +
@@ -402,7 +466,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'sql_explain',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Explain read-only SQL',
     description:
       'EXPLAIN of one read-only statement on a target: the redacted plan and a summary (cost, rows, sequential scans). Agents get EXPLAIN without ANALYZE. Requires data.read for the target tier.' +
@@ -429,7 +493,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'sql_cancel',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Cancel a running query',
     description:
       'Cancels one of your own running sql_query or sql_explain calls, named by the queryId you gave it; exactly that query stops. When none of yours with that id is running (it ended, or never started) the answer is finished. Requires data.read for the target tier.',
@@ -445,13 +509,12 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_lint',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Lint migrations',
-    description:
-      'Lints migration bundles of a registered project the caller can see and returns findings, checksums and digests computed by the same code the server and the CLI use. An unknown or hidden project is NOT_FOUND, so register the project first. A finding for a refused verify.sql carries the catalog code: MIGRATION_STATEMENT_FORBIDDEN for a statement form, VERIFY_CONSTRUCT_UNSUPPORTED for a construct. Changes nothing. The project is a path <product>/<project> or a prj_ id.',
+    description: `Lints migration bundles of a registered project the caller can see and returns findings, checksums and digests computed by the same code the server and the CLI use. An unknown or hidden project is NOT_FOUND, so register the project first. A finding for a refused verify.sql carries the catalog code: MIGRATION_STATEMENT_FORBIDDEN for a statement form, VERIFY_CONSTRUCT_UNSUPPORTED for a construct. Changes nothing. The project is a path <product>/<project> or a prj_ id.${UNTRUSTED_NOTE}`,
     action: 'migration.lint',
     restOperationId: 'lintMigrations',
-    annotations: RO,
+    annotations: RO_OPEN,
     input: z.strictObject({
       project: z
         .string()
@@ -474,7 +537,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_status',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Migration status',
     description:
       'Applied and pending migrations of a target with their verification status, read live from the target ledger; applied and verified are separate.' +
@@ -491,10 +554,10 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_plan',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Plan migrations',
     description:
-      'Plans migrations on a target: inline bundles (migration.yaml, up.sql, verify.sql, optional down.sql) or migrationIds of bundles ingested earlier. Returns the full plan: analysis per statement, lock levels, evidence, the policy decision with its rules, the required approval, the plan hash and expiry. Creates a plan; changes no database. Apply it with plan_apply.',
+      'Plans migrations on a target: inline bundles (migration.yaml, up.sql, verify.sql, optional down.sql) or migrationIds of bundles stored with bundle_ingest (bundles_list lists them). Returns the full plan: analysis per statement, lock levels, evidence, the policy decision with its rules, the required approval, the plan hash and expiry (plan_explain says why). Creates a plan; changes no database. Without idempotencyKey every call is a new, appliable plan: pass one, so a retry after a timeout returns the first plan. Apply it with plan_apply.',
     action: 'migration.plan',
     restOperationId: 'planMigrations',
     annotations: RECORDS,
@@ -513,7 +576,7 @@ export const MCP_TOOLS = [
       lockWaitSeconds: z.int().min(1).max(600).optional(),
       idempotencyKey,
     }),
-    output: PlanViewSchema,
+    output: McpPlanSchema,
     limits: { maxItems: MIGRATION_REQUEST_LIMITS.bundles },
     wave: '7',
     status: 'served',
@@ -522,7 +585,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_rollback_plan',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Plan a rollback',
     description:
       'Plans the rollback of one applied migration on a target with its down.sql: rollback digest, analysis and dependants. Creates a plan; changes no database. Apply it with plan_apply.',
@@ -530,7 +593,7 @@ export const MCP_TOOLS = [
     restOperationId: 'planMigrationRollback',
     annotations: RECORDS,
     input: z.strictObject({ target, migrationId, idempotencyKey }),
-    output: PlanViewSchema,
+    output: McpPlanSchema,
     limits: {},
     wave: '7',
     status: 'served',
@@ -538,7 +601,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_verify',
-    toolVersion: 3,
+    toolVersion: 4,
     title: 'Verify a migration again',
     description: `Runs the verify.sql of an applied migration on a target again and returns the operation; observe it with operation_get. The checks run in a READ ONLY transaction that is always rolled back, and only allowlisted built-in functions are accepted, so it changes no data.${UNTRUSTED_NOTE}`,
     action: 'migration.verify',
@@ -558,7 +621,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'plan_get',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Get plan',
     description:
       'A plan with its decision, state, requirements and approval status. Readable with the read scope of the plan kind on its subject.',
@@ -566,7 +629,7 @@ export const MCP_TOOLS = [
     restOperationId: 'getPlan',
     annotations: RO,
     input: z.strictObject({ planId: PlanIdSchema }),
-    output: PlanViewSchema,
+    output: McpPlanSchema,
     limits: {},
     wave: '7',
     status: 'served',
@@ -574,9 +637,9 @@ export const MCP_TOOLS = [
   },
   {
     name: 'plan_apply',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Apply a plan',
-    description: `Applies a plan from migration_plan or migration_rollback_plan and returns the operation at once; it never waits for the outcome. Takes only the plan id: what runs is fixed by the plan. A plan that needs a human approval returns the operation awaiting_approval with an approvalUrl to give to the human; production plans may require it. Observe the operation with operation_get.${UNTRUSTED_NOTE}`,
+    description: `Applies a plan from migration_plan or migration_rollback_plan and returns the operation at once; it never waits for the outcome. Takes only the plan id: what runs is fixed by the plan. A plan that needs a human approval returns the operation awaiting_approval with an approvalUrl to give to the human (at most 20 own operations wait at once; a critical plan is applied by a person: HUMAN_APPLY_REQUIRED). After a lost answer, plan_apply with the same planId returns the same operation. Observe it with operation_get.${UNTRUSTED_NOTE}`,
     action: 'plan.apply',
     restOperationId: 'applyPlan',
     annotations: {
@@ -594,7 +657,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'plan_withdraw',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Withdraw a plan',
     description:
       'Withdraws an active plan the same identity and client created; it can no longer be applied.',
@@ -602,7 +665,7 @@ export const MCP_TOOLS = [
     restOperationId: 'withdrawPlan',
     annotations: SETTLES,
     input: z.strictObject({ planId: PlanIdSchema }),
-    output: PlanViewSchema,
+    output: McpPlanSchema,
     limits: {},
     wave: '7',
     status: 'served',
@@ -610,9 +673,9 @@ export const MCP_TOOLS = [
   },
   {
     name: 'operation_get',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Get operation',
-    description: `Operation state with the apply outcome and the verification outcome as separate fields, per-migration outcomes (a migration the pre-commit gate rolled back carries gate: the assertions run and failed, and the first failing object), steps and the next action. Applied is not verified. With waitSeconds it answers at the next change of state, at the latest after that many seconds; poll again until the state is final.${UNTRUSTED_NOTE}`,
+    description: `Operation state with the apply outcome and the verification outcome as separate fields, per-migration outcomes (a migration the pre-commit gate rolled back carries gate: the assertions run and failed, and the first failing object), steps, the approval round and resolution: the next step (wait: look again after pollAfterSeconds; replan: the plan is consumed, plan again; ask_human or ask_admin: stop and report, as when blockedBy names a stuck operation). Applied is not verified. With waitSeconds it answers at the next change of state, at the latest after that many seconds.${UNTRUSTED_NOTE}`,
     action: 'operation.get',
     restOperationId: 'getOperation',
     annotations: RO_OPEN,
@@ -627,7 +690,7 @@ export const MCP_TOOLS = [
           description: `Wait up to this many seconds (at most ${MCP_OPERATION_WAIT_SECONDS}) for the state to change before answering.`,
         }),
     }),
-    output: McpOperationSchema,
+    output: McpOperationDetailSchema,
     limits: {},
     wave: '7',
     status: 'served',
@@ -635,9 +698,9 @@ export const MCP_TOOLS = [
   },
   {
     name: 'operation_list',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'List operations',
-    description: `Operations this grant can see, newest first, filtered by target, kind, state or actor (self: the operations of the identity behind this grant).${UNTRUSTED_NOTE}`,
+    description: `Operations this grant can see, newest first, filtered by target, kind, state, planId or actor (self: the operations of the identity behind this grant). Own operations waiting for a person: state awaiting_approval, actor self.${UNTRUSTED_NOTE}`,
     action: 'operation.list',
     restOperationId: 'listOperations',
     annotations: RO_OPEN,
@@ -646,6 +709,13 @@ export const MCP_TOOLS = [
       kind: z.string().max(64).optional(),
       state: OperationStateSchema.optional(),
       actor: z.enum(['self', 'any']).optional(),
+      client: OAuthClientIdSchema.optional().meta({
+        description: 'Only operations requested through this client (cli_ id; whoami names yours).',
+      }),
+      planId: PlanIdSchema.optional().meta({
+        description:
+          'Only the operation that applied this plan (at most one): find it after a lost plan_apply answer.',
+      }),
       limit: limit(200, 50),
       cursor,
     }),
@@ -657,7 +727,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'operation_cancel',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Cancel an operation',
     description: `Cancels an operation that has not started (queued or awaiting approval). Only the identity and client that applied its plan may cancel it; a running or finished operation is not changed.${UNTRUSTED_NOTE}`,
     action: 'operation.cancel',
@@ -672,7 +742,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'sessions_list',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'List sessions',
     description:
       'Database sessions of a target with pid, backend start, role, application, state, wait event, ages and a redacted, shortened statement.' +
@@ -695,7 +765,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'locks_list',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'List locks',
     description:
       'Lock graph of a target with waiting-to-blocking chains; ExponetDB lock holders are named.' +
@@ -712,7 +782,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'query_stats',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Statement statistics',
     description:
       'Normalized statements with metrics; CAPABILITY_UNAVAILABLE when pg_stat_statements is absent.' +
@@ -735,7 +805,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'table_stats',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Table statistics',
     description:
       'Table and index sizes, scans, dead tuples, vacuum and analyze times, bloat estimate, unused, duplicate or invalid indexes, xid age.' +
@@ -756,7 +826,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'advisors_run',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Run advisors',
     description:
       "Runs the live security, performance, operations and change-safety advisors on a target and returns their findings with remediation. Changes no database; the run and its findings are recorded in ExponetDB's own store as the target's advisor history." +
@@ -776,7 +846,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'backups_list',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'List backups',
     description:
       'Backups of a cluster as its engine lists them, with verification state, WAL coverage, measured RPO and RTO, the last drill and why the cluster is not protected; no location, key or credential.' +
@@ -793,7 +863,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'nodes_list',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'List nodes',
     description:
       'Nodes with state, versions and last heartbeat. Reading only: node changes are not offered through MCP.',
@@ -809,7 +879,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'node_status',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Node status',
     description:
       'Capabilities, host metrics, PostgreSQL service status, certificate expiry and pending restart of a node (nod_ id from nodes_list).' +
@@ -826,7 +896,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'audit_search',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Search audit',
     description:
       'Audit events with pseudonymized actors, filtered by time, target, action, actor, result, client and grant; paged, no bulk export. Changes, data reads (sql_query, sql_explain) and refusals of high-risk actions are audited; other reads and refusals are not.' +
@@ -851,6 +921,201 @@ export const MCP_TOOLS = [
     output: pageSchema(AuditEventSchema),
     limits: { maxItems: 500, defaultItems: 100 },
     wave: '7',
+    status: 'served',
+    rateClass: 'read',
+  },
+  // ----- Maturation AGT (2026-12-05): where an agent stands, and the paths it lacked -----
+  {
+    name: 'whoami',
+    toolVersion: 1,
+    title: 'Describe this grant',
+    description:
+      'This grant: identity, client, grant id, scopes, tiers, target restriction and own operations awaiting approval. No secret; each call is still decided by roles, grant and policy.',
+    action: 'credential.current.get',
+    restOperationId: 'getCurrentCredential',
+    annotations: RO,
+    input: z.strictObject({}),
+    output: CallerCredentialSchema,
+    limits: {},
+    wave: 'M',
+    status: 'served',
+    rateClass: 'read',
+  },
+  {
+    name: 'plan_explain',
+    toolVersion: 1,
+    title: 'Explain a plan decision',
+    description:
+      'Why a stored plan is allowed, requires something or is denied: requirements with their rules, who satisfies each and how; denying rules with remediation; a resolution. Evaluates and stores nothing.',
+    action: 'plan.get',
+    restOperationId: 'getPlan',
+    annotations: RO,
+    input: z.strictObject({ planId: PlanIdSchema }),
+    output: PlanExplanationSchema,
+    limits: {},
+    wave: 'M',
+    status: 'served',
+    rateClass: 'read',
+  },
+  {
+    name: 'plan_list',
+    toolVersion: 1,
+    title: 'List plans',
+    description:
+      'Plans this grant can see, newest first (plan_get has the details). actor self is the person behind this grant, through every client and the Web App; client (cli_ id, whoami names yours) narrows to one client. A lost plan id: state active, actor self, client yours.',
+    action: 'plan.list',
+    restOperationId: 'listPlans',
+    annotations: RO,
+    input: z.strictObject({
+      target: target.optional(),
+      kind: z.string().max(64).optional(),
+      state: PlanStateSchema.optional(),
+      actor: z.enum(['self', 'any']).optional(),
+      client: OAuthClientIdSchema.optional(),
+      limit: limit(200, 50),
+      cursor,
+    }),
+    output: pageSchema(
+      PlanReadSchema.pick({
+        id: true,
+        kind: true,
+        state: true,
+        decision: true,
+        subject: true,
+        createdAt: true,
+        expiresAt: true,
+        clientId: true,
+        approvals: true,
+        operationId: true,
+      }),
+    ),
+    limits: { maxItems: 200, defaultItems: 50 },
+    wave: 'M',
+    status: 'served',
+    rateClass: 'read',
+  },
+  {
+    name: 'migration_validate',
+    toolVersion: 1,
+    title: 'Validate migrations',
+    description: `For a target: the execution role aliases it resolves (for defaults.role) and, with bundles, every lint finding at once. Reads no database, stores nothing; the authoring guide resource has a minimal bundle.${UNTRUSTED_NOTE}`,
+    action: 'migration.validate',
+    restOperationId: 'validateMigrations',
+    annotations: RO_OPEN,
+    input: z.strictObject({
+      target,
+      bundles: z.array(BundleSubmissionSchema).max(50).optional(),
+      defaults: ProjectDefaultsSchema.optional(),
+      postgresMajor: z.union([z.literal(16), z.literal(17), z.literal(18)]).optional(),
+    }),
+    output: MigrationValidationSchema,
+    limits: { maxItems: 50 },
+    wave: 'M',
+    status: 'served',
+    rateClass: 'read',
+    bundleBody: true,
+  },
+  {
+    name: 'bundle_ingest',
+    toolVersion: 1,
+    title: 'Store migration bundles',
+    description:
+      'Stores bundles of a project without planning (validated as by REST and the CLI) for migration_plan migrationIds. Changes no database; revisions are permanent and count against a daily quota. Project: <product>/<project> or prj_ id.',
+    action: 'migration.bundle.ingest',
+    restOperationId: 'ingestBundles',
+    annotations: SETTLES,
+    input: z.strictObject({
+      project: z
+        .string()
+        .regex(/^(prj_[0-7][0-9A-HJKMNP-TV-Z]{25}|[a-z][a-z0-9-]{0,38}\/[a-z][a-z0-9-]{0,38})$/),
+      bundles: z.array(BundleSubmissionSchema).min(1).max(MIGRATION_REQUEST_LIMITS.bundles),
+      defaults: ProjectDefaultsSchema.optional(),
+      source: SourceClaimSchema.optional(),
+    }),
+    output: BundleIngestResultSchema,
+    limits: { maxItems: MIGRATION_REQUEST_LIMITS.bundles },
+    wave: 'M',
+    status: 'served',
+    rateClass: 'plan',
+    bundleBody: true,
+  },
+  {
+    name: 'bundles_list',
+    toolVersion: 1,
+    title: 'List stored bundles',
+    description:
+      'Stored bundles of a project, newest first: id, name, checksum, revision, dependencies; ids for migration_plan migrationIds. Project: <product>/<project> or prj_ id.',
+    action: 'migration.bundle.get',
+    restOperationId: 'listBundles',
+    annotations: RO,
+    input: z.strictObject({
+      project: z
+        .string()
+        .regex(/^(prj_[0-7][0-9A-HJKMNP-TV-Z]{25}|[a-z][a-z0-9-]{0,38}\/[a-z][a-z0-9-]{0,38})$/),
+      limit: limit(200, 50),
+      cursor,
+    }),
+    output: pageSchema(BundleSummarySchema),
+    limits: { maxItems: 200, defaultItems: 50 },
+    wave: 'M',
+    status: 'served',
+    rateClass: 'read',
+  },
+  {
+    name: 'migration_resume_plan',
+    toolVersion: 1,
+    title: 'Plan resuming a migration',
+    description:
+      'Plans continuing a non-transactional migration that stopped part-way, optionally cleaning an invalid concurrent index. Creates a plan; changes no database; apply with plan_apply.',
+    action: 'migration.resume.plan',
+    restOperationId: 'planMigrationResume',
+    annotations: RECORDS,
+    input: z.strictObject({
+      target,
+      migrationId,
+      cleanup: z.boolean().optional(),
+      idempotencyKey,
+    }),
+    output: McpPlanSchema,
+    limits: {},
+    wave: 'M',
+    status: 'served',
+    rateClass: 'plan',
+  },
+  {
+    name: 'findings_list',
+    toolVersion: 1,
+    title: 'List findings',
+    description: `Open (and, on request, resolved) findings of a target: drift, advisor and health findings with severity, state and times. Accepting drift is a person's decision in the Web App.${UNTRUSTED_NOTE}`,
+    action: 'target.finding.list',
+    restOperationId: 'listTargetFindings',
+    annotations: RO_OPEN,
+    input: z.strictObject({
+      target,
+      includeResolved: z.boolean().optional(),
+      kind: z.enum(['drift', 'health']).optional(),
+      severity: z.enum(['info', 'warning', 'critical']).optional(),
+      limit: limit(200, 50),
+      cursor,
+    }),
+    output: pageSchema(FindingSchema),
+    limits: { maxItems: 200, defaultItems: 50 },
+    wave: 'M',
+    status: 'served',
+    rateClass: 'read',
+  },
+  {
+    name: 'drift_checks_list',
+    toolVersion: 1,
+    title: 'List drift checks',
+    description: 'Drift checks of a target, newest first: status, fingerprints, counts, who asked.',
+    action: 'target.finding.list',
+    restOperationId: 'listDriftChecks',
+    annotations: RO,
+    input: z.strictObject({ target, limit: limit(200, 50), cursor }),
+    output: pageSchema(DriftCheckSummarySchema),
+    limits: { maxItems: 200, defaultItems: 50 },
+    wave: 'M',
     status: 'served',
     rateClass: 'read',
   },

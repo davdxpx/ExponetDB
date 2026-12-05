@@ -104,6 +104,7 @@ import {
   MigrationPlanRequestSchema,
   MigrationResumeRequestSchema,
   MigrationRollbackRequestSchema,
+  MigrationValidateRequestSchema,
   MigrationVerifyRequestSchema,
   MyBreakGlassGrantListQuerySchema,
   NodeConfigUpdateRequestSchema,
@@ -716,6 +717,8 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         kind: optionalText(call.query, 'kind'),
         state: optional(call.query, 'state', (v) => OperationStateSchema.parse(v)),
         actor: actor === 'self' || actor === 'any' ? actor : undefined,
+        planId: optional(call.query, 'planId', (v) => PlanIdSchema.parse(v)),
+        client: optional(call.query, 'client', (v) => OAuthClientIdSchema.parse(v)),
         ...pageOf(call.query),
       }),
     )
@@ -747,6 +750,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         kind: optionalText(call.query, 'kind'),
         state: optional(call.query, 'state', (v) => PlanStateSchema.parse(v)),
         actor: actor === 'self' || actor === 'any' ? actor : undefined,
+        client: optional(call.query, 'client', (v) => OAuthClientIdSchema.parse(v)),
         ...pageOf(call.query),
       }),
     )
@@ -1464,6 +1468,24 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         MigrationLintRequestSchema.parse(call.body),
       ),
     ),
+  // Maturation AGT: the stored bundles of a project, and the calling credential (whoami).
+  listBundles: async (app, call) =>
+    value(
+      await app.migrations.bundles(
+        caller(call),
+        ProjectIdSchema.parse(field(call.params, 'projectId')),
+        pageOf(call.query),
+      ),
+    ),
+  validateMigrations: async (app, call) =>
+    value(
+      await app.migrations.validate(
+        caller(call),
+        target(call),
+        MigrationValidateRequestSchema.parse(call.body ?? {}),
+      ),
+    ),
+  getCurrentCredential: async (app, call) => value(await app.currentCredential(caller(call))),
   getBundle: async (app, call) =>
     value(
       await app.migrations.bundle(
