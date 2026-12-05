@@ -13,6 +13,7 @@ import {
   HOSTILE,
   mountApp,
   PLAN,
+  SERVER,
   World,
 } from './support.tsx'
 
@@ -172,6 +173,49 @@ describe('registering an external cluster', () => {
         },
       },
     ])
+  })
+
+  it('attaches the cluster to a chosen server, or to the server whose page opened it (UXT-2 F8)', async () => {
+    const user = userEvent.setup()
+    const fill = (form: HTMLElement) => {
+      fireEvent.change(within(form).getByLabelText('Display name'), {
+        target: { value: 'acme-db' },
+      })
+      fireEvent.change(within(form).getByLabelText('CA bundle (PEM)'), { target: { value: PEM } })
+      fireEvent.change(within(form).getByLabelText('Label'), { target: { value: 'main' } })
+      fireEvent.change(within(form).getByLabelText('Host'), { target: { value: '10.8.2.5' } })
+      fireEvent.change(within(form).getByLabelText('TLS server name'), {
+        target: { value: 'db.internal.example' },
+      })
+    }
+    const world = new World()
+    const list = mountApp(LIST, world)
+    const form = await openRegister()
+    const select = await within(form).findByLabelText('Server')
+    expect(select).toHaveValue('')
+    await user.selectOptions(select, SERVER)
+    fill(form)
+    await user.click(within(form).getByRole('button', { name: 'Create cluster registration plan' }))
+    await waitFor(() => expect(list.router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
+    expect(world.changes.at(-1)?.body).toMatchObject({ displayName: 'acme-db', serverId: SERVER })
+    cleanup()
+
+    // From the server's page the server is fixed and named, not chosen.
+    const other = new World()
+    const page = mountApp(`/infrastructure/servers/${SERVER}`, other)
+    await user.click(await screen.findByRole('button', { name: 'Register cluster on this server' }))
+    await screen.findByRole('dialog', { name: 'Register an external cluster' })
+    const fixed = byId('register-cluster-form')
+    expect(within(fixed).queryByLabelText('Server')).toBeNull()
+    expect(fixed.querySelector(`[data-register-server="${SERVER}"]`)?.textContent).toContain(
+      'acme-db-01',
+    )
+    fill(fixed)
+    await user.click(
+      within(fixed).getByRole('button', { name: 'Create cluster registration plan' }),
+    )
+    await waitFor(() => expect(page.router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
+    expect(other.changes.at(-1)?.body).toMatchObject({ serverId: SERVER })
   })
 
   it('adds and removes endpoint rows, at most eight', async () => {

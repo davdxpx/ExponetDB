@@ -1,16 +1,20 @@
 import { KeyValueList, ReadableView, TierChip, UntrustedName } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
+import { useMe } from '../../lib/session/guard.tsx'
+import { CreateButton } from '../../lib/ui/create-button.tsx'
 import { NotFoundPage } from '../../shell/not-found.tsx'
+import { holds } from '../access/fields.tsx'
 import { EnrollmentTokens, EnrollNodeButton } from './enrollment.tsx'
 import { clustersQuery, isServerId, nodesQuery, serverQuery } from './keys.ts'
 import { clusterPath, nodePath } from './model.ts'
 import { InfraPage, InfraSection, NodeStateBadge, ObjectLink } from './parts.tsx'
 import { ProviderName } from './provider.tsx'
+import { RegisterClusterSheet } from './register-cluster.tsx'
 import { RetiredBadge, RetirementSection } from './retirement.tsx'
 import { ServerFacts } from './servers-page.tsx'
 
@@ -31,6 +35,8 @@ function ServerDetail({ serverId }: { readonly serverId: string }): ReactNode {
   const server = useQuery(serverQuery(client, serverId))
   const nodes = useQuery(nodesQuery(client))
   const clusters = useQuery(clustersQuery(client))
+  const me = useMe()
+  const [registering, setRegistering] = useState(false)
   if (server.isError && classifyFailure(server.error).kind === 'not_found') return <NotFoundPage />
   const value = server.data
   return (
@@ -135,6 +141,21 @@ function ServerDetail({ serverId }: { readonly serverId: string }): ReactNode {
         />
       </InfraSection>
       <InfraSection id="server-clusters" title={t('infra.server.clusters.title')}>
+        {value === undefined ||
+        value.state === 'retired' ||
+        !holds(me, 'registry.manage') ? null : (
+          <div>
+            <CreateButton onClick={() => setRegistering(true)}>
+              {t('infra.server.clusters.register')}
+            </CreateButton>
+          </div>
+        )}
+        {registering && value !== undefined ? (
+          <RegisterClusterSheet
+            server={{ id: value.id, displayName: value.displayName }}
+            onClose={() => setRegistering(false)}
+          />
+        ) : null}
         <ReadableView
           readable={toReadable(clusters, {
             missing: (v) =>
