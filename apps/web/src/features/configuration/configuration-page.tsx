@@ -125,9 +125,22 @@ function TargetFacts({ target }: { readonly target: Target }): ReactNode {
             ),
           },
           {
+            // The environment is a name, the tier a class: one row each, so "staging" is never
+            // read as the tier (UXT-2 F11).
+            id: 'environment',
+            label: t('configuration.target.environment'),
+            value: (
+              <UntrustedName
+                name={target.environment.slug}
+                mono
+                label={t('configuration.target.environment')}
+              />
+            ),
+          },
+          {
             id: 'tier',
             label: t('configuration.target.tier'),
-            value: <TierChip tier={target.tier} name={target.environment.slug} />,
+            value: <TierChip tier={target.tier} />,
           },
           { id: 'state', label: t('configuration.target.state'), value: target.state },
           {
