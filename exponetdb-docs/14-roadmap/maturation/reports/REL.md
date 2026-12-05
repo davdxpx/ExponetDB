@@ -105,7 +105,7 @@ In this order ([`versioning.md` §9](../../../12-operations/versioning.md#9-owne
 
 | Command | Result |
 |---|---|
-| `bunx vitest run` in `tooling` (incl. the new `release-train`, `release-cli`, `pr-quality`, `workflows` tests) | 278 passed (after the review fixes) |
+| `bunx vitest run` in `tooling` (incl. the new `release-train`, `release-cli`, `pr-quality`, `workflows` tests) | 280 passed (after the review and re-review fixes) |
 | `apps/cli`: `vitest run test/foundation.test.ts` | 38 passed |
 | `bun run check` (Biome) | green, 2493 files |
 | `bun run typecheck` (turbo, 29 tasks) | green |
@@ -168,4 +168,9 @@ Review: `exponetdb-docs/14-roadmap/maturation/reviews/REV-REL.md` (branch
 | P3-2 labels read at cut time | **Accepted** (by design; follow-up possible, §6) | — |
 | P3-3 `security` sticky after a retitle | **Fixed** as a warning that says what the label still does (also for `breaking`) | `quality.ts` |
 | P3-4 required checks are self-attesting | **Documented** (pull-requests.md §7) | — |
+| N-1 (re-review) a direct push with a conventional subject counts without a warning | **Fixed.** With a token, a commit no merged pull request made is unattributed (warning, not counted) | `train.ts` `classify` (`lookedUp`), `main.ts` |
+| N-2 (re-review) the preflight reports every API error as "environment does not exist" | **Fixed.** Only HTTP 404 means missing; other failures print GitHub's message | `release.yml` `preflight` |
+| N-3 (re-review) a parallel drafts run can re-draft a just-published release | **Fixed.** Every draft update or deletion re-reads the release (`GET /releases/{id}`) and its tag first and is skipped unless it is still a draft without a tag; updates never send `draft` | `main.ts` `refreshDrafts`, `github.ts` `getRelease` |
+| N-4 (re-review) one pulls call per pending commit | **Documented** (versioning.md §3) | — |
+| Go fuzz "context deadline exceeded" on #80 | **Left unchanged.** `go help testflag` (Go 1.24) describes `-fuzzminimizetime` as the duration of each minimization attempt and does not say that the coordinator's deadline error comes from minimization or that the flag prevents it; without that justification ci.yml is not changed | — |
 | P3-5 ruleset path in pr-quality.yml; lowercase exception line; version tag overwritten; deployment noise; build.sh override; `%`/CR escaping | **Fixed**, except the deployment records (documented): comment corrected, case-insensitive check, publish-image refuses a published version tag, build.sh refuses a release version other than `VERSION`, workflow command escaping | `pr-quality.yml`, `quality.ts`, `publish-image.yml`, `build.sh`, `main.ts` |

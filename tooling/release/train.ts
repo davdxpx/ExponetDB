@@ -22,6 +22,11 @@ export interface Change {
    * the merge subject says. Absent without a token or for a direct push.
    */
   readonly pr?: { readonly number: number; readonly title: string } | undefined
+  /**
+   * The pull request was looked up through the API: a commit without one is
+   * a direct push, unattributed whatever its subject says.
+   */
+  readonly lookedUp?: boolean | undefined
 }
 
 export const LABEL = {
@@ -75,6 +80,15 @@ export function classify(change: Change, component?: ComponentId): Classified {
   const base = { change, forceMajor: false, section: undefined, unattributed: false }
   if (isReleaseSubject(change.subject)) {
     return { ...base, title: undefined, level: 'none', ignored: 'release commit' }
+  }
+  if (change.lookedUp === true && change.pr === undefined) {
+    return {
+      ...base,
+      title: undefined,
+      level: 'none',
+      ignored: 'no merged pull request made this commit (a direct push to main)',
+      unattributed: true,
+    }
   }
   const parsed = parseTitle(entryText(change), { merge: true })
   if (!parsed.ok) {

@@ -153,8 +153,13 @@ async function withPullRequests(ctx: Context, changes: readonly Change[]): Promi
     }
     out.push(
       found === null
-        ? c
-        : { ...c, pr: { number: found.number, title: found.title }, labels: found.labels },
+        ? { ...c, lookedUp: true }
+        : {
+            ...c,
+            lookedUp: true,
+            pr: { number: found.number, title: found.title },
+            labels: found.labels,
+          },
     )
   }
   return out
@@ -306,12 +311,29 @@ async function refreshDrafts(
   const gh = ctx.gh
   if (gh === undefined) throw new ReleaseError('drafts need GITHUB_TOKEN and GITHUB_REPOSITORY')
   const releases = await gh.listReleases()
+  // Drafts and cuts run in parallel (separate concurrency groups): every write
+  // re-reads the release and the tag first, so a drafts run that planned before
+  // a cut never turns a just-published release back into a draft or deletes it
+  // (review REV-REL N-3). Updates never send `draft`.
+  const stillPendingDraft = async (r: Release): Promise<boolean> => {
+    const fresh = await gh.getRelease(r.id)
+    return (
+      fresh !== undefined &&
+      fresh.draft &&
+      (await gh.getRef(`tags/${fresh.tag_name}`)) === undefined
+    )
+  }
   for (const p of pendings) {
     const spec = componentSpec(p.component)
     const drafts = pendingDrafts(ctx, releases, p.component)
     if (!isPending(p)) {
-      for (const d of drafts) await gh.deleteRelease(d.id)
-      if (drafts.length > 0) log(ctx, `- ${p.component}: nothing pending, draft removed`)
+      let removed = 0
+      for (const d of drafts) {
+        if (!(await stillPendingDraft(d))) continue
+        await gh.deleteRelease(d.id)
+        removed += 1
+      }
+      if (removed > 0) log(ctx, `- ${p.component}: nothing pending, draft removed`)
       continue
     }
     // A cut that ran after this run fetched main already released this version.
@@ -327,9 +349,16 @@ async function refreshDrafts(
       prerelease: mustParseVersion(p.next, p.component).pre.length > 0,
     }
     const [first, ...extra] = drafts
-    if (first === undefined) await gh.createRelease(input)
-    else await gh.updateRelease(first.id, input)
-    for (const d of extra) await gh.deleteRelease(d.id)
+    if (first === undefined) {
+      await gh.createRelease(input)
+    } else if (await stillPendingDraft(first)) {
+      const { draft: _draft, ...update } = input
+      await gh.updateRelease(first.id, update)
+    } else {
+      log(ctx, `- ${p.component}: its draft was published meanwhile; left to the next run`)
+      continue
+    }
+    for (const d of extra) if (await stillPendingDraft(d)) await gh.deleteRelease(d.id)
     log(ctx, `- ${p.component}: draft ${p.next} (${p.counted.length} changes)`)
   }
 }
