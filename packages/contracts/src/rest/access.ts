@@ -344,8 +344,62 @@ export const PolicyRuleViewSchema = z
   })
   .meta({ id: 'PolicyRule' })
 
+/**
+ * The approval rules in effect at the installation (maturation F-10, additive;
+ * policy-engine.md): who may approve, whether a person may approve their own
+ * plan, which changes need an approval, and who may change these settings.
+ * Read from the rule registry and the stored settings at one instant;
+ * target-level overrides are counted, not resolved per target.
+ */
+export const ApprovalRulesViewSchema = z
+  .object({
+    approvers: z.object({
+      permission: z.literal('plans.approve'),
+      roles: z.array(RoleIdSchema),
+      humanOnly: z.literal(true),
+    }),
+    selfApproval: z.object({
+      ruleId: z.literal('approval.self-approval'),
+      allowed: z.boolean(),
+      criticalCoolingSeconds: z.int().min(0),
+      source: z.enum(['default', 'setting']),
+      revision: z.int().min(1).nullable(),
+    }),
+    requirements: z.array(
+      z.object({
+        ruleId: z.string().max(128),
+        description: z.string().max(512),
+        appliesTo: z.array(z.string().max(64)),
+        approvals: z.int().min(0).meta({
+          description: 'Approvals the rule requires at the installation (0: the rule asks none).',
+        }),
+        source: z.enum(['default', 'setting']),
+        targetOverrides: z.int().min(0).meta({
+          description: 'Targets with their own setting of this rule (may require more or fewer).',
+        }),
+      }),
+    ),
+    changeBy: z.object({
+      planKind: z.literal('access.policy_settings.update'),
+      tighten: z.literal('policy.manage').meta({
+        description: 'Any holder of policy.manage (owner, admin) may tighten.',
+      }),
+      loosen: z.literal('owner').meta({
+        description:
+          'Lowering safety, or a change whose effect is unknown, needs an owner (rule access.policy-safety).',
+      }),
+      callerIsOwner: z.boolean(),
+    }),
+  })
+  .meta({ id: 'ApprovalRules' })
+
 export const PolicySettingsViewSchema = z
-  .object({ rules: z.array(PolicyRuleViewSchema) })
+  .object({
+    rules: z.array(PolicyRuleViewSchema),
+    approvals: ApprovalRulesViewSchema.optional().meta({
+      description: 'Maturation F-10, additive: the approval rules in effect.',
+    }),
+  })
   .meta({ id: 'PolicySettings' })
 
 export const ApprovalViewSchema = z
@@ -538,6 +592,7 @@ export type FactorView = z.infer<typeof FactorViewSchema>
 export type EffectivePermission = z.infer<typeof EffectivePermissionSchema>
 export type Me = z.infer<typeof MeSchema>
 export type PolicySettingsView = z.infer<typeof PolicySettingsViewSchema>
+export type ApprovalRulesView = z.infer<typeof ApprovalRulesViewSchema>
 export type ApprovalView = z.infer<typeof ApprovalViewSchema>
 export type ApprovalQueueItem = z.infer<typeof ApprovalQueueItemSchema>
 export type AccessChangeView = z.infer<typeof AccessChangeViewSchema>

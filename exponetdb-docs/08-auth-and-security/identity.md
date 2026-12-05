@@ -152,8 +152,10 @@ completed by the human in the Web App (approval URL pattern: the
   10-minute access token (no refresh token), optionally narrowed by `scope`.
 - **API keys** (`api_key.create`, `api_key.revoke`, inline,
   re-authentication): the same authority rules; `exak_…` returned once,
-  stored as a hash; label, mandatory expiry (at most 365 days); last use
-  recorded at most every 5 minutes; REST API only.
+  stored as a hash; label (generated when none is given: the account's
+  name, the UTC day and the end of the key id; maturation F-14), mandatory
+  expiry (at most 365 days); last use recorded at most every 5 minutes, the
+  using client is not recorded (the view says so: `lastUse`); REST API only.
 - Neither a scope nor a key gives a permission: a service account with no
   role binding is refused everything, whatever its grant lists.
 - Disabling or erasing the service identity ends its grants and API keys

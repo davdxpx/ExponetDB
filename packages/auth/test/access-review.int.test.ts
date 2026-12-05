@@ -1,6 +1,7 @@
 import { newId } from '@exponetdb/kernel'
+import { ACCESS_RULES } from '@exponetdb/policy'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { accessReview, type SessionContext } from '../src/index.ts'
+import { accessReview, policySettingsView, type SessionContext } from '../src/index.ts'
 import {
   type AccessHarness,
   accessHarness,
@@ -125,5 +126,48 @@ describe('the access review', () => {
       kind: 'environment',
       environmentId: ids.prodEnv,
     })
+  })
+
+  it('the policy view states the approval rules in effect and who may change them (F-10)', async () => {
+    const ids = ACCESS_RULES.map((r) => r.id)
+    const asOwner = await policySettingsView(h.deps.store, a.context.registry, ids, {
+      identityId: owner.identityId as never,
+    })
+    expect(asOwner.approvals).toEqual({
+      approvers: {
+        permission: 'plans.approve',
+        roles: ['owner', 'admin', 'operator'],
+        humanOnly: true,
+      },
+      selfApproval: {
+        ruleId: 'approval.self-approval',
+        allowed: true,
+        criticalCoolingSeconds: 600,
+        source: 'default',
+        revision: null,
+      },
+      requirements: [
+        expect.objectContaining({
+          ruleId: 'access.erase-approval',
+          appliesTo: ['access.identity.erase'],
+          approvals: 1,
+          source: 'default',
+          targetOverrides: 0,
+        }),
+      ],
+      changeBy: {
+        planKind: 'access.policy_settings.update',
+        tighten: 'policy.manage',
+        loosen: 'owner',
+        callerIsOwner: true,
+      },
+    })
+    const asDana = await policySettingsView(h.deps.store, a.context.registry, ids, {
+      identityId: dana.identityId as never,
+    })
+    expect(asDana.approvals?.changeBy.callerIsOwner).toBe(false)
+    expect(
+      (await policySettingsView(h.deps.store, a.context.registry, ids)).approvals,
+    ).toBeUndefined()
   })
 })
