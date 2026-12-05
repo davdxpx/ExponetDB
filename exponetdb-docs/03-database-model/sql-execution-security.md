@@ -330,7 +330,8 @@ values.
 **[DECIDED]** (Wave 8 order §9; owner decision 2026-10-13 that the SQL editor
 shows live what a statement is) `POST /api/v1/sql/classifications`
 (`classifySql`, action `sql.classify`, permission `migrations.read` at the
-installation; REST only, no MCP tool). **[OBSERVED]**
+installation, or on at least one target since maturation F-07 (2026-12-05);
+REST only, no MCP tool). **[OBSERVED]**
 (`packages/diagnostics/src/sql-classification.ts`,
 `packages/application/src/sql-classification.ts`) It is a **pure parse**:
 no target is touched, nothing is executed, stored, logged or audited (a

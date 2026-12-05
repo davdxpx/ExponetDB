@@ -49,6 +49,7 @@ import {
   isObserved,
   RegistryError,
   type TargetRecord,
+  targetIdsOf,
 } from '@exponetdb/registry'
 import type { CallerLike, Idempotency, RegistryHost } from './registry.ts'
 
@@ -97,6 +98,34 @@ export class MigrationUseCases {
       throw new RegistryError('NOT_FOUND')
     }
     await this.#h.authorize(this.#h.store, action, caller, { kind: 'project', projectId })
+  }
+
+  /**
+   * A project-level migration read (lint, stream, stored bundles and their files) for a caller
+   * whose bindings cover the project, or at least one of its targets with `migration.status.get`
+   * (the same `migrations.read` permission, maturation F-07/F-08): a developer bound to staging
+   * may check and read the project's bundles, which are project source, not production state.
+   * The stream stays filtered per target. Without either, the refusal is the project's own
+   * (NOT_FOUND where the project is concealed), so existence is not revealed.
+   */
+  async #projectRead(action: string, caller: CallerLike, projectId: string): Promise<void> {
+    await this.#h.admit(this.#h.store, action, caller)
+    if ((await getProject(this.#h.store, projectId)) === undefined) {
+      throw new RegistryError('NOT_FOUND')
+    }
+    const project = { kind: 'project', projectId } as const
+    if (await this.#h.allowed(this.#h.store, action, caller, project)) return
+    for (const targetId of await targetIdsOf(this.#h.store, projectId)) {
+      if (
+        await this.#h.allowed(this.#h.store, 'migration.status.get', caller, {
+          kind: 'target',
+          targetId,
+        })
+      ) {
+        return
+      }
+    }
+    await this.#h.authorize(this.#h.store, action, caller, project)
   }
 
   /** `migration.bundle.ingest`: stores bundles (validated and hashed here) without planning. */
@@ -162,7 +191,7 @@ export class MigrationUseCases {
     request: MigrationLintRequest,
   ): Promise<MigrationLintResult> {
     const projectId = await this.#projectId(caller, projectRef)
-    await this.#project('migration.lint', caller, projectId)
+    await this.#projectRead('migration.lint', caller, projectId)
     return (await lintProject(this.#h.store, projectId, request)) as unknown as MigrationLintResult
   }
 
@@ -514,7 +543,7 @@ export class MigrationUseCases {
    * left out with no count (a count would say what the caller may not see).
    */
   async stream(caller: CallerLike, projectId: string): Promise<MigrationStream> {
-    await this.#project('migration.stream.get', caller, projectId)
+    await this.#projectRead('migration.stream.get', caller, projectId)
     return this.#h.store.transaction(
       'application.migrations.stream',
       (tx) =>
@@ -526,7 +555,7 @@ export class MigrationUseCases {
   }
 
   async bundle(caller: CallerLike, projectId: string, migrationId: string): Promise<BundleView> {
-    await this.#project('migration.bundle.get', caller, projectId)
+    await this.#projectRead('migration.bundle.get', caller, projectId)
     return (await bundleView(this.#h.store, projectId, migrationId)) as unknown as BundleView
   }
 
@@ -537,7 +566,7 @@ export class MigrationUseCases {
     revision: number,
     file: 'migration.yaml' | 'up.sql' | 'verify.sql' | 'down.sql',
   ): Promise<BundleFile> {
-    await this.#project('migration.bundle.get', caller, projectId)
+    await this.#projectRead('migration.bundle.get', caller, projectId)
     return (await bundleFile(
       this.#h.store,
       projectId,
