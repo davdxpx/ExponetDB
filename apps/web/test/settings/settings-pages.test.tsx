@@ -434,13 +434,25 @@ describe('the installation, notifications pages', () => {
     expect(screen.queryByText('Operational')).toBeNull()
   })
 
-  it('shows notifications as the OD-21 named state, with no form or list', async () => {
-    const { container } = mountApp('/settings/notifications', settingsWorld())
-    expect(
-      await screen.findByText('Notification channels is not available yet'),
-    ).toBeInTheDocument()
-    expect(screen.getByText(/OD-21/)).toBeInTheDocument()
-    expect(container.querySelector('form')).toBeNull()
+  it('shows the notification inbox instead of a page that is not available yet', async () => {
+    const world = settingsWorld()
+    world.on('GET', '/api/v1/me/notifications', {
+      items: [],
+      unacknowledged: 0,
+      nextCursor: null,
+      source: 'live',
+      observedAt: '2026-10-13T09:00:00Z',
+    })
+    world.on('GET', '/api/v1/notification-channels', {
+      items: [],
+      enabledExternal: 0,
+      source: 'live',
+      observedAt: '2026-10-13T09:00:00Z',
+    })
+    const { container } = mountApp('/settings/notifications', world)
+    expect(await screen.findByText('No notifications')).toBeInTheDocument()
+    expect(screen.queryByText(/not available yet/)).toBeNull()
+    expect(screen.queryByText(/OD-21/)).toBeNull()
     expect(await axeViolations(container)).toEqual([])
   })
 })
