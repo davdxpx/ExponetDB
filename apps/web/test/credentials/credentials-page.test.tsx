@@ -388,6 +388,15 @@ describe('the credentials hand-off', () => {
     await waitFor(() => expect(reload).toHaveBeenCalled())
   })
 
+  it('reloads when an in-app link removes the fragment (REV-DBX P3-6)', async () => {
+    const reload = vi.spyOn(pageReload, 'reload').mockImplementation(() => {})
+    const { router } = await open(world())
+    await (router as unknown as { navigate: (o: { href: string }) => Promise<void> }).navigate({
+      href: '/credentials',
+    })
+    await waitFor(() => expect(reload).toHaveBeenCalled())
+  })
+
   it('never reloads when a navigation leaves the page (the approvals redirect)', async () => {
     const reload = vi.spyOn(pageReload, 'reload').mockImplementation(() => {})
     const { router } = await open(world())

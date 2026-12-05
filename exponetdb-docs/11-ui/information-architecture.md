@@ -605,7 +605,10 @@ app frame (a route outside `_app`, kept because the CLI and the sign-in
 return target link it); moving it into the frame is a WEB-2 pattern change.
 A fragment changed by an in-app link (router `pushState`, no `hashchange`)
 reloads the page like a typed one, so a role switch by link is never applied
-to the previous role's form.
+to the previous role's form; a removed fragment reloads too, and a
+navigation to another page does not (REV-DBX P3-6). The shell's skip link
+focuses `#content` without changing the address, so it never reloads a page
+bound to its fragment.
 
 ## 6. States every page must render
 
