@@ -292,3 +292,149 @@ SEC-01 role column rules emptied               settings-leak.int: 48 failed, all
 No existing test was skipped or weakened. One existing assertion was retargeted
 (`data-read.int.test.ts`: `pg_settings` -> `pg_stat_database` as the readable catalog example),
 which follows from the intended behavior change.
+
+## Addendum: re-review (2026-12-05)
+
+Scope: the fixes on `feat/maturation-security` after this review, which are `f6e4a7e`
+(R-01, R-02), `47fb674` (R-03, R-04, R-06), `e0942e6` (R-07) and the report `0045a2b`, on top of
+the merge of `origin/main` (`0f5ff8f`). I checked them out in a separate worktree at `0045a2b`,
+with a second worktree at the base `origin/xolo/eloquent-archimedes-17t124` for differential
+checks. I did not change any code.
+
+### Final verdict: **merge**
+
+Every finding of this review is resolved or recorded for the owner. There is no remaining P0, P1
+or P2. Three P3 notes follow (N-1 to N-3); none blocks the merge.
+
+| Finding | Resolution | Re-review |
+|---|---|---|
+| R-01 alias bypass | an alias column list is refused when the statement reads `pg_roles`/`pg_user` (`admission.ts` `renamesColumns`), and whenever a masked column is in scope (`sensitive.ts`) | **resolved** (attacks below) |
+| R-02 vacuous test | a global `ALTER ROLE … SET` canary, its premise asserted in `pg_roles` and `pg_user`, plus the alias forms | **resolved**: with the alias rule switched off, 60 cases fail and 18 of the failures are now canary leaks (`not to contain`) |
+| R-03 classifier vs driver | `store-transport.ts` classifies with `pg-connection-string` and the resulting `host`/`ssl`; loopback is a literal address only | **resolved**; see N-1 |
+| R-04 silent one-shot programs | `commandRuntime` warns for every command | **resolved** (every `openStore` path in `composition/commands.ts` goes through `commandRuntime`) |
+| R-05 break-glass clock | not changed; recorded in the SEC report | **open (P3, latent while OD-21 refuses activation)**, acceptable |
+| R-06 verify profile | the settings rules apply to the `read` profile only | **resolved**: identical to the base (below) |
+| R-07 labels | HSTS, `node.inspect` and the SEC-07 staging are `[PROPOSED]` with rows D-SEC-1 to D-SEC-5 in `maturation/decisions.md` | **resolved**; see N-3 |
+| R-08 | OD-81 | unchanged, correct |
+
+### Attacks tried against the R-01 fix (CONFIRMED refused)
+
+Parser, PostgreSQL 16, 17 and 18 (`admitReadSync`). All of the following are refused with reason
+`setting`:
+- whole-row and record forms: `to_jsonb(pg_roles)` (unaliased whole row), `pg_roles`,
+  `row_to_json(pg_roles)`, `jsonb_each(to_jsonb(r))`, `array_agg(r)`, `ROW(r.*)`;
+- lateral and grouping forms: `LATERAL (SELECT r)`, `LATERAL (SELECT r.*)`,
+  `DISTINCT ON (rolname) r`;
+- joins and set operations: `v.*` over a `VALUES` join, a `UNION ALL` whose first branch names
+  the column, a `NATURAL JOIN` to `pg_user` with an alias list;
+- CTEs and subqueries: `WITH … MATERIALIZED (SELECT r.* …)`, a CTE alias list, `to_jsonb(q)`
+  over `SELECT * FROM pg_user`, `TABLE pg_catalog.pg_user`, `SELECT u FROM pg_user u`;
+- `EXPLAIN` and `EXPLAIN (VERBOSE)` of the alias form.
+
+The walker's first pass sets `settingBearing` before any check, so nesting depth and clause order
+do not matter.
+
+On real PostgreSQL, as `exponetdb_reader` through `executeDataRead`, I ran a scratch copy of the
+new `settings-leak.int.test.ts` with 11 of these forms × agent/human × query/EXPLAIN × PG 16/17/18,
+using the database canary, the `IN DATABASE` canary and the **global** role canary. Every case
+was refused and no output contained a canary. The control `SELECT rolname FROM pg_catalog.pg_roles
+WHERE rolname = current_user` was answered. The 6 failures in that run were my own control row
+under EXPLAIN (outcome `explain`, not `query`), an artifact of the scratch assertion.
+
+Masked-column oracle (`sensitiveReference`, mask on `email`). These are refused:
+`accounts AS a(id, e) WHERE e LIKE`, `LATERAL (SELECT a.email) l(x)`,
+`LATERAL (SELECT a.email AS x) l WHERE l.x`, `(SELECT a)`, `to_jsonb(a)->>'email'`, a subquery
+rename, a CTE column list, `ORDER BY 2`, `GROUP BY email`, and a `VALUES` join with an alias list.
+A plain output of the masked column is still admitted (and masked).
+
+Legitimate reads still work: `SELECT rolname, rolsuper FROM pg_catalog.pg_roles WHERE …`, a join
+of `pg_roles` with `pg_auth_members`, `generate_series(1,3) AS t(i)` without a masked column or
+`pg_roles` in scope, and the readable built-in settings. Diagnostics, advisors and the MCP data
+suites stay green (below).
+
+### R-06: differential check of the verify profile (CONFIRMED identical)
+
+I ran 17 `verify.sql`-shaped texts on PG 16, 17 and 18 (51 results) through `admitVerifySync`
+on the base and on the fixed branch. The two outputs are **byte-identical**. The texts cover
+custom and non-allowlisted `current_setting`, a computed name, `pg_settings`, `pg_file_settings`,
+`pg_hba_file_rules`, `rolconfig`, the alias form, `r.*`, `pg_user` with an alias list, and the
+`t.current_setting` attribute form. `pg_db_role_setting` and `pg_authid` are still refused in
+both. The new `admission.test.ts` case pins this; it fails with `47fb674`'s admission change
+reverted.
+
+The residual is accepted as D-SEC-4 (owner check pending). A bundle author, agent or person, can
+read a setting in `verify.sql` as before SEC-01. Their `up.sql` already runs arbitrary DDL as the
+migrator, so this adds no capability.
+
+### R-03: classifier compared with the driver (CONFIRMED)
+
+I ran 28 URLs through `classifyStoreTransport` and through `pg/lib/connection-parameters`. They
+included the three URLs of R-03, IPv4 forms (`0x7f000001`, `2130706433`, `127.1`), IPv4-mapped
+IPv6, `LOCALHOST`, `localhost.`, `ssl=true|1|0`, `ssl=false` together with `sslmode`, a mixed-case
+`Sslmode`, an empty `host=`, a socket `host=/tmp`, `uselibpqcompat`, `no-verify`, `verify-ca`,
+`prefer`, `allow`, a bogus `sslmode`, and `sslrootcert`. In every case the class matches the
+driver's resulting `host`/`ssl`. The non-canonical loopback forms are classified as `plaintext`,
+which is a false warning in the safe direction. The classifier strips `sslrootcert`/`sslcert`/`sslkey`
+before parsing, so it does not read files; the driver later fails on a missing file, as before.
+
+The new dependency, `pg-connection-string` 2.14.1, is MIT licensed, and `bun run licenses` passes
+(287 shipped packages). It sits in `apps/server/src/config` (configuration, an outer layer), and
+`bun run boundaries` holds.
+
+### New notes (P3)
+
+- **N-1 (P3, PLAUSIBLE): the classifier's parser is pinned apart from the driver's.**
+  `apps/server/package.json` pins `pg-connection-string` 2.14.1. `pg` 8.23.1 depends on
+  `^2.14.1` (`bun.lock:1727`). Today they deduplicate to one copy. A later lockfile refresh can
+  move `pg`'s copy alone, and then R-03's class of divergence returns silently. The upcoming
+  `pg` 9 / `pg-connection-string` 3 switch of `require`/`prefer`/`verify-ca` to libpq meanings,
+  which both libraries warn about at runtime, is exactly such a change. *Fix:* a unit test that
+  resolves `pg-connection-string` from `pg`'s location and asserts the same version as the
+  server's, or import the parser through `pg`.
+- **N-2 (P3, observation): broad alias refusal.** Any alias column list is refused when the
+  statement reads `pg_roles`/`pg_user`, or when a masked column is in scope. That includes
+  harmless ones such as `pg_catalog.generate_series(1,2) AS t(g)` beside `pg_roles`, or
+  `VALUES … v(x)` beside a masked table. This fails closed and the refusal names
+  `column alias list`. It is acceptable, but an SQL-editor user may hit it; documenting it in the
+  refusal advice would help.
+- **N-3 (P3, nit): `[PROPOSED]` is not one of CLAUDE.md's statement marks.** The allowed marks are
+  `[OBSERVED]`, `[DECIDED]`, `[PLANNED]`, `[ASSUMPTION]`, `[OPEN: OD-n]` and `[NON-GOAL]`.
+  `[PROPOSED]` was already used in the maturation discovery files, and the five rows in
+  `maturation/decisions.md` make the owner check explicit. *Fix:* define the mark in the
+  initiative README, or use `[ASSUMPTION]` with the decision row.
+
+### Commands run (worktree at `0045a2b`, test containers from `cloud-session.sh`)
+
+```text
+$ bun run typecheck            # 29 successful
+$ bun run check                # 2481 files, no fixes
+$ bun run boundaries           # hold (44 components)
+$ bun run secrets              # no secrets in 3492 tracked files
+$ bun run licenses             # hold (287 shipped, 339 development packages)
+$ bun run third-party          # register holds (171 copied files)
+$ bun run verify:generated     # up to date (10 files)
+$ bun run golden:check         # intact (16 files)
+$ bun run golden:history origin/main
+  first run exit 1 against a stale local origin/main ref; after `git fetch origin main`:
+  intact against ba7e293b200f: 453 vectors unchanged, 21 frozen bundles identical,
+  41 MCP tool versions unchanged
+$ packages/postgres unit       # 12 files, 1619 passed
+$ packages/auth unit           # 9 files, 130 passed
+$ packages/policy unit         # 9 files, 126 passed
+$ apps/server unit             # 18 files, 226 passed
+$ packages/migrations unit     # 9 files, 397 passed
+$ packages/postgres integration          # 13 files, 498 passed
+$ packages/diagnostics unit + integration # 10 files 168 passed; 7 files 526 passed
+$ packages/migrations-engine integration # 22 files, 261 passed
+$ apps/server integration: server, gateway, mcp-data, mcp-adversarial, http-raw-statement,
+  http-wave8-sql, node-operations        # 7 files, 97 passed
+
+Revert checks (one change at a time, restored with git checkout):
+  admission alias rule off      settings-leak.int: 60 failed | 246 passed (18 canary leaks)
+  sensitive alias rule off      sensitive.test: 12 failed; data-read.int: 3 failed
+  env.ts from f6e4a7e (R-03)    config.test: 3 failed | 17 passed
+  commands/index.ts (R-04)      command-transport.test: 1 failed | 1 passed
+  admission.ts from f6e4a7e     admission.test: 1 failed | 825 passed (the R-06 pin)
+Differential (R-06): admitVerifySync, 51 results, base vs fix: identical
+Driver comparison (R-03): 28 URLs, classifier == pg ConnectionParameters
+```
