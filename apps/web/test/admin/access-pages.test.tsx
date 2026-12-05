@@ -454,12 +454,21 @@ describe('the Connected applications page', () => {
   it('reads another state when the filter changes', async () => {
     const user = userEvent.setup()
     const world = appsWorld()
-    mountApp('/access/connected-apps', world)
+    const { router } = mountApp('/access/connected-apps', world)
     await waitFor(() => expect(grantCard()).toBeInTheDocument())
     world.on('GET', '/api/v1/grants', { items: [], nextCursor: null })
     await user.selectOptions(screen.getByLabelText('Show'), 'revoked')
     expect(await screen.findByText('No grants')).toBeInTheDocument()
     expect(world.reads('/api/v1/grants').at(-1)?.search.get('state')).toBe('revoked')
+    // The filter is in the address; a link to it opens the same view.
+    expect(router.state.location.search).toEqual({ state: 'revoked' })
+    cleanup()
+    const linked = appsWorld()
+    mountApp('/access/connected-apps?state=expired', linked)
+    await waitFor(() =>
+      expect(linked.reads('/api/v1/grants').at(-1)?.search.get('state')).toBe('expired'),
+    )
+    expect(screen.getByLabelText('Show')).toHaveValue('expired')
     expect(T0).toBeDefined()
   })
 })

@@ -29,6 +29,7 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
 import { CreateButton } from '../../lib/ui/create-button.tsx'
+import { isKeyStateFilter, type KeyStateFilter } from './api-keys-model.ts'
 import { ApiKeysOverview } from './api-keys-overview.tsx'
 import { ACCESS_PAGE_LIMIT, serviceAccountsQuery } from './keys.ts'
 import { ListView } from './list-view.tsx'
@@ -43,7 +44,25 @@ import { ServiceCreateSheet } from './service-create-form.tsx'
  * lifecycle live; the overview of every API key above it. "New service account" in the header
  * (and in the empty list) opens the resource sheet and then the new account's page.
  */
-export function ServiceAccountsPage(): ReactNode {
+/** The key filter of the overview as a URL parameter (`?keys=expiring`); "all" is not written. */
+export interface ServiceAccountsSearch {
+  readonly keys?: Exclude<KeyStateFilter, 'all'>
+}
+
+export function serviceAccountsSearch(
+  raw: Readonly<Record<string, unknown>>,
+): ServiceAccountsSearch {
+  const keys = raw['keys']
+  return typeof keys === 'string' && isKeyStateFilter(keys) && keys !== 'all' ? { keys } : {}
+}
+
+export function ServiceAccountsPage({
+  search = {},
+  onSearch = () => undefined,
+}: {
+  readonly search?: ServiceAccountsSearch
+  readonly onSearch?: (next: ServiceAccountsSearch) => void
+}): ReactNode {
   const { client } = useApi()
   const me = useMe()
   const canManage = canManageAccess(me)
@@ -106,7 +125,11 @@ export function ServiceAccountsPage(): ReactNode {
           </ListView>
         </section>
         <section aria-label={t('access.services.overview')} className="pt-10 pb-12">
-          <ApiKeysOverview accounts={accounts} />
+          <ApiKeysOverview
+            accounts={accounts}
+            filter={search.keys ?? 'all'}
+            onFilter={(next) => onSearch(next === 'all' ? {} : { keys: next })}
+          />
         </section>
       </PageContainer>
       {creating ? <ServiceCreateSheet onClose={() => setCreating(false)} /> : null}

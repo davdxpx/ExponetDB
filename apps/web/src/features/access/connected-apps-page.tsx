@@ -64,17 +64,34 @@ function filterLabel(filter: GrantFilter): string {
   }
 }
 
-function isFilter(value: string): value is GrantFilter {
-  return (FILTERS as readonly string[]).includes(value)
+function isFilter(value: unknown): value is GrantFilter {
+  return typeof value === 'string' && (FILTERS as readonly string[]).includes(value)
 }
 
-export function ConnectedAppsPage(): ReactNode {
+/** The grant filter as a URL parameter (`?state=revoked`); "active" is the default and not written. */
+export interface ConnectedAppsSearch {
+  readonly state?: Exclude<GrantFilter, 'active'>
+}
+
+export function connectedAppsSearch(raw: Readonly<Record<string, unknown>>): ConnectedAppsSearch {
+  const state = raw['state']
+  return isFilter(state) && state !== 'active' ? { state } : {}
+}
+
+export function ConnectedAppsPage({
+  search = {},
+  onSearch = () => undefined,
+}: {
+  readonly search?: ConnectedAppsSearch
+  readonly onSearch?: (next: ConnectedAppsSearch) => void
+}): ReactNode {
   const { client } = useApi()
   const me = useMe()
   const canManage = holds(me, 'access.manage')
   const line = useStatusLine()
   const filterId = useId()
-  const [filter, setFilter] = useState<GrantFilter>('active')
+  const filter: GrantFilter = search.state ?? 'active'
+  const setFilter = (next: GrantFilter): void => onSearch(next === 'active' ? {} : { state: next })
   const grants = useInfiniteQuery(grantsQuery(client, filter))
   const identities = useQuery(identitiesQuery(client))
   const readable = toReadable(loadedPages(grants), {

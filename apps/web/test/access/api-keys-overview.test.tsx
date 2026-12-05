@@ -233,18 +233,40 @@ describe('the All API keys overview', () => {
   it('filters by state and says "No match" with a Reset when none fits, unlike an empty list', async () => {
     const user = userEvent.setup()
     const world = overviewWorld()
-    mountApp('/access/service-accounts', world)
+    const { router } = mountApp('/access/service-accounts', world)
     await open()
     await waitFor(() => expect(rows()).toHaveLength(3))
     await user.selectOptions(within(section()).getByLabelText('State'), 'revoked')
-    expect(rows().map((r) => r.getAttribute('data-api-key'))).toEqual([kid(3)])
+    await waitFor(() => expect(rows().map((r) => r.getAttribute('data-api-key'))).toEqual([kid(3)]))
     expect(screen.getByText('Showing 1 of 3 API keys.')).toBeInTheDocument()
+    // The filter is in the address.
+    expect(router.state.location.search).toEqual({ keys: 'revoked' })
     await user.selectOptions(within(section()).getByLabelText('State'), 'expired')
     expect(await screen.findByText('No match')).toBeInTheDocument()
     expect(rows()).toHaveLength(0)
     await user.click(screen.getByRole('button', { name: 'Reset filters' }))
-    expect(rows()).toHaveLength(3)
+    await waitFor(() => expect(rows()).toHaveLength(3))
     expect(within(section()).getByLabelText('State')).toHaveValue('all')
+    expect(router.state.location.search).toEqual({})
+  })
+
+  it('opens the overview filtered from its address, and drops a filter of another shape', async () => {
+    const world = overviewWorld()
+    mountApp('/access/service-accounts?keys=revoked', world)
+    // A set filter opens the section without a click.
+    await waitFor(() => expect(rows().map((r) => r.getAttribute('data-api-key'))).toEqual([kid(3)]))
+    expect(within(section()).getByLabelText('State')).toHaveValue('revoked')
+    // Each key's account leads to the account's page, where the key is managed.
+    const link = within(rows()[0] as HTMLElement).getByRole('link')
+    expect(link.getAttribute('href')).toMatch(/^\/access\/service-accounts\/idn_/)
+    cleanup()
+    mountApp('/access/service-accounts?keys=everything', overviewWorld())
+    await waitFor(() => expect(section()).toBeInTheDocument())
+    expect(rows()).toHaveLength(0)
+    expect(within(section()).getByRole('button', { name: 'All API keys' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
   })
 
   it('shows where a limited key may act, with paths when the registry can be read and IDs otherwise', async () => {
