@@ -1437,6 +1437,63 @@ export const ConfirmationRequirementsSchema = z
       description:
         'The stored rules that did not pass (fail, unknown): where the requirements come from.',
     }),
+    // Maturation walkthroughs UXT-2 F5/F10, UXT-3 F-4, UXT-4 F7 (additive).
+    subject: z.object({
+      kind: z.enum([
+        'target',
+        'cluster',
+        'node',
+        'server',
+        'person',
+        'policy_rule',
+        'project',
+        'product',
+        'environment',
+        'installation',
+      ]),
+      label: z.string().max(200).meta({
+        description:
+          'The subject in words (a target path, a cluster or server name, a person); registry data, render as untrusted text. It is also what a typed confirmation asks for.',
+      }),
+      typedName: z.string().max(64).meta({
+        description:
+          'What the label is, for a typed confirmation ("the target path", "the cluster name").',
+      }),
+      production: z.enum(['yes', 'no', 'unknown']).meta({
+        description:
+          "Whether production is affected: from the plan's tier, or an access change's computed coverage; unknown is treated as production.",
+      }),
+    }),
+    approve: z
+      .object({
+        proof: z.object({ required: z.boolean(), withinSeconds: z.int().min(1).nullable() }),
+        selfApprovalAcknowledged: z.boolean().meta({
+          description: "The plan's own person approving must acknowledge a self-approval.",
+        }),
+      })
+      .nullable()
+      .meta({
+        description:
+          'What an approver will need (a passkey or TOTP proof of at most 300 seconds, through the Web App); null when the plan needs no approval.',
+      }),
+    summary: z.object({
+      sentence: z.string().max(300).meta({
+        description:
+          "The change in one sentence, ExponetDB's own text with `{name}` placeholders for the facts; never contains a name itself.",
+      }),
+      facts: z
+        .array(
+          z.object({
+            name: z.string().max(64),
+            label: z.string().max(64),
+            value: z.string().max(200),
+            untrusted: z.boolean().meta({
+              description: 'Registry or person data: render as untrusted text.',
+            }),
+          }),
+        )
+        .max(12),
+    }),
   })
   .meta({ id: 'ConfirmationRequirements' })
 export type ConfirmationRequirements = z.infer<typeof ConfirmationRequirementsSchema>

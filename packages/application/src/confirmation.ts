@@ -4,6 +4,7 @@ import type { Queryable } from '@exponetdb/control-store'
 import { isJsonArray, isJsonObject } from '@exponetdb/kernel'
 import { type PlanRecord, readPolicySettings } from '@exponetdb/operations'
 import { approvalSelfApproval, resolveParams } from '@exponetdb/policy'
+import { planSubject, planSummary } from './plan-summary.ts'
 
 /**
  * Maturation D-12: whether a plan writes to production as far as a person's
@@ -119,5 +120,15 @@ export async function confirmationOf(
       oneStepPlanRefusal(plan) === undefined,
     why,
     ruleIds,
+    subject: await planSubject(q, plan),
+    // An approver decides in the Web App with a fresh proof (approval.approve, EXR01: 300 s).
+    approve:
+      approvals > 0
+        ? {
+            proof: { required: true, withinSeconds: 300 },
+            selfApprovalAcknowledged: selfPossible,
+          }
+        : null,
+    summary: await planSummary(q, plan),
   }
 }

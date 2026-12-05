@@ -5446,6 +5446,51 @@
             "minimum": 0,
             "type": "integer"
           },
+          "approve": {
+            "anyOf": [
+              {
+                "properties": {
+                  "proof": {
+                    "properties": {
+                      "required": {
+                        "type": "boolean"
+                      },
+                      "withinSeconds": {
+                        "anyOf": [
+                          {
+                            "maximum": 9007199254740991,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "required",
+                      "withinSeconds"
+                    ],
+                    "type": "object"
+                  },
+                  "selfApprovalAcknowledged": {
+                    "description": "The plan's own person approving must acknowledge a self-approval.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "proof",
+                  "selfApprovalAcknowledged"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What an approver will need (a passkey or TOTP proof of at most 300 seconds, through the Web App); null when the plan needs no approval."
+          },
           "coolingSeconds": {
             "anyOf": [
               {
@@ -5514,6 +5559,96 @@
             "description": "The plan's own person may apply and self-approve in one request from the Web App (D-7: non-critical, exactly one approval, self-approval allowed).",
             "type": "boolean"
           },
+          "subject": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "target",
+                  "cluster",
+                  "node",
+                  "server",
+                  "person",
+                  "policy_rule",
+                  "project",
+                  "product",
+                  "environment",
+                  "installation"
+                ],
+                "type": "string"
+              },
+              "label": {
+                "description": "The subject in words (a target path, a cluster or server name, a person); registry data, render as untrusted text. It is also what a typed confirmation asks for.",
+                "maxLength": 200,
+                "type": "string"
+              },
+              "production": {
+                "description": "Whether production is affected: from the plan's tier, or an access change's computed coverage; unknown is treated as production.",
+                "enum": [
+                  "yes",
+                  "no",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "typedName": {
+                "description": "What the label is, for a typed confirmation (\"the target path\", \"the cluster name\").",
+                "maxLength": 64,
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "label",
+              "typedName",
+              "production"
+            ],
+            "type": "object"
+          },
+          "summary": {
+            "properties": {
+              "facts": {
+                "items": {
+                  "properties": {
+                    "label": {
+                      "maxLength": 64,
+                      "type": "string"
+                    },
+                    "name": {
+                      "maxLength": 64,
+                      "type": "string"
+                    },
+                    "value": {
+                      "maxLength": 200,
+                      "type": "string"
+                    },
+                    "x-untrusted": {
+                      "description": "Registry or person data: render as untrusted text.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "label",
+                    "value",
+                    "untrusted"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 12,
+                "type": "array"
+              },
+              "sentence": {
+                "description": "The change in one sentence, ExponetDB's own text with `{name}` placeholders for the facts; never contains a name itself.",
+                "maxLength": 300,
+                "type": "string"
+              }
+            },
+            "required": [
+              "sentence",
+              "facts"
+            ],
+            "type": "object"
+          },
           "typed": {
             "description": "What the Web App asks to be typed before applying (a misclick guard by class; the server binds the plan hash, not the text).",
             "enum": [
@@ -5550,7 +5685,10 @@
           "typed",
           "selfApproveInOneStep",
           "why",
-          "ruleIds"
+          "ruleIds",
+          "subject",
+          "approve",
+          "summary"
         ],
         "type": "object"
       },

@@ -1,0 +1,313 @@
+import { actionDefinition, type ConfirmationRequirements, isActionId } from '@exponetdb/contracts'
+import type { Queryable } from '@exponetdb/control-store'
+import { isId, isJsonArray, isJsonObject, type JsonObject, type JsonValue } from '@exponetdb/kernel'
+import type { PlanRecord } from '@exponetdb/operations'
+
+/**
+ * The readable side of a stored plan (maturation walkthroughs UXT-2 F5, F10
+ * and UXT-3 F-4): what it changes in one sentence with its key facts, and
+ * the real subject a person confirms (target, cluster, node, server, person,
+ * policy rule or the installation) with whether production is affected.
+ * Derived from the stored plan body and the registry's names; every name is
+ * data the interfaces render as untrusted text. The sentence carries
+ * `{fact}` placeholders, never a name, so an interface can render each fact
+ * inertly; the sentence itself is ExponetDB's own text.
+ */
+type Summary = ConfirmationRequirements['summary']
+type Fact = Summary['facts'][number]
+type Subject = ConfirmationRequirements['subject']
+
+const MAX_FACTS = 12
+const MAX_VALUE = 200
+
+function text(value: JsonValue | undefined): string | undefined {
+  return typeof value === 'string' ? value : undefined
+}
+
+async function one(q: Queryable, sql: string, id: string): Promise<string | undefined> {
+  const { rows } = await q.query('application.plan_summary.name', sql, [id])
+  return rows[0]?.textOrNull('name') ?? undefined
+}
+
+/** A registry or identity id as a person reads it; the id itself when its name cannot be read. */
+async function nameOf(q: Queryable, id: string): Promise<string> {
+  const found = isId('idn', id)
+    ? await one(
+        q,
+        `SELECT coalesce(display_name, email, kind || ' #' || label_number) AS name FROM auth.identities WHERE identity_id = $1`,
+        id,
+      )
+    : isId('tgt', id)
+      ? await one(q, 'SELECT path AS name FROM registry.targets WHERE target_id = $1', id)
+      : isId('cls', id)
+        ? await one(
+            q,
+            'SELECT display_name AS name FROM registry.clusters WHERE cluster_id = $1',
+            id,
+          )
+        : isId('srv', id)
+          ? await one(
+              q,
+              'SELECT display_name AS name FROM registry.servers WHERE server_id = $1',
+              id,
+            )
+          : isId('prd', id)
+            ? await one(q, 'SELECT slug AS name FROM registry.products WHERE product_id = $1', id)
+            : isId('prj', id)
+              ? await one(
+                  q,
+                  `SELECT p.slug || '/' || j.slug AS name FROM registry.projects j
+                     JOIN registry.products p ON p.product_id = j.product_id WHERE j.project_id = $1`,
+                  id,
+                )
+              : isId('env', id)
+                ? await one(
+                    q,
+                    `SELECT p.slug || ' ' || e.slug AS name FROM registry.environments e
+                       JOIN registry.products p ON p.product_id = e.product_id WHERE e.environment_id = $1`,
+                    id,
+                  )
+                : isId('dbs', id)
+                  ? await one(q, 'SELECT name FROM registry.databases WHERE database_id = $1', id)
+                  : undefined
+  return found ?? id
+}
+
+function cut(value: string): string {
+  return value.length > MAX_VALUE ? `${value.slice(0, MAX_VALUE - 1)}…` : value
+}
+
+function humanize(key: string): string {
+  const words = key
+    .replace(/Id$/, '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+async function scopeText(q: Queryable, scope: JsonValue | undefined): Promise<string> {
+  if (!isJsonObject(scope)) return 'an unknown scope'
+  const kind = scope['kind']
+  if (kind === 'global') return 'everything (global)'
+  for (const key of ['productId', 'projectId', 'environmentId', 'targetId']) {
+    const id = text(scope[key])
+    if (id !== undefined) return `${String(kind)} ${await nameOf(q, id)}`
+  }
+  return 'an unknown scope'
+}
+
+/** One line of compact parameters (`mode=humans_only, approvals=1`). */
+function paramsText(params: JsonValue | undefined): string {
+  if (!isJsonObject(params)) return ''
+  return cut(
+    Object.entries(params)
+      .map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`)
+      .join(', '),
+  )
+}
+
+/** The top-level scalar members of the content as facts, ids resolved to names. */
+async function genericFacts(q: Queryable, content: JsonObject): Promise<Fact[]> {
+  const facts: Fact[] = []
+  for (const [key, value] of Object.entries(content)) {
+    if (facts.length >= MAX_FACTS) break
+    if (typeof value === 'string') {
+      facts.push({
+        name: key,
+        label: humanize(key),
+        value: cut(/Id$/.test(key) ? await nameOf(q, value) : value),
+        untrusted: true,
+      })
+    } else if (typeof value === 'number' || typeof value === 'boolean') {
+      facts.push({ name: key, label: humanize(key), value: String(value), untrusted: false })
+    } else if (isJsonArray(value)) {
+      facts.push({
+        name: key,
+        label: humanize(key),
+        value: `${value.length} item${value.length === 1 ? '' : 's'}`,
+        untrusted: false,
+      })
+    }
+  }
+  return facts
+}
+
+function titleOf(kind: string): string {
+  return isActionId(kind) ? actionDefinition(kind).title : 'A change'
+}
+
+/** The plan's change in one sentence with placeholders and its key facts. */
+export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summary> {
+  const content = isJsonObject(plan.body['content']) ? plan.body['content'] : {}
+  const subject = isJsonObject(plan.body['subject']) ? plan.body['subject'] : {}
+  const fact = (name: string, label: string, value: string, untrusted = true): Fact => ({
+    name,
+    label,
+    value: cut(value),
+    untrusted,
+  })
+  switch (plan.kind) {
+    case 'access.role_binding.create':
+    case 'access.role_binding.delete': {
+      const identity = text(content['identityId'])
+      const role = text(content['roleId'])
+      const facts = [
+        fact('person', 'Person', identity === undefined ? 'not named' : await nameOf(q, identity)),
+        fact('role', 'Role', role ?? 'not named'),
+        fact('scope', 'Applies to', await scopeText(q, content['scope'])),
+      ]
+      return {
+        sentence:
+          plan.kind === 'access.role_binding.create'
+            ? 'Give {person} the role {role} on {scope}.'
+            : 'Remove the role {role} of {person} on {scope}.',
+        facts,
+      }
+    }
+    case 'access.policy_settings.update': {
+      const scopeKind = text(content['scopeKind']) ?? 'installation'
+      const scopeId = text(content['scopeId'])
+      return {
+        sentence: 'Set the policy rule {rule} for {scope} to {params}.',
+        facts: [
+          fact('rule', 'Rule', text(content['ruleId']) ?? 'not named'),
+          fact(
+            'scope',
+            'Applies to',
+            scopeId === undefined || scopeId === '' || scopeKind === 'installation'
+              ? 'the whole installation'
+              : `${scopeKind} ${await nameOf(q, scopeId)}`,
+          ),
+          fact('params', 'New parameters', paramsText(content['params'])),
+        ],
+      }
+    }
+    default:
+      break
+  }
+  if (plan.kind.startsWith('access.identity.') || plan.kind.startsWith('access.')) {
+    const identity = text(content['identityId'])
+    if (identity !== undefined) {
+      return {
+        sentence: `${titleOf(plan.kind)}: {person}.`,
+        facts: [fact('person', 'Person', await nameOf(q, identity))],
+      }
+    }
+  }
+  if (plan.kind.startsWith('migration.')) {
+    const bundles = isJsonArray(content['bundles']) ? content['bundles'].length : undefined
+    const ids = isJsonArray(content['migrationIds']) ? content['migrationIds'].length : undefined
+    const count = bundles ?? ids
+    const where = text(subject['targetPath'])
+    const facts = [
+      ...(where === undefined ? [] : [fact('target', 'Target', where)]),
+      ...(count === undefined ? [] : [fact('count', 'Migrations', String(count), false)]),
+    ]
+    return {
+      sentence: `${titleOf(plan.kind)}${count === undefined ? '' : ' ({count} migrations)'}${where === undefined ? '' : ' on {target}'}.`,
+      facts,
+    }
+  }
+  // Every other kind: the catalog's title, its subject and the content's own members.
+  const label = await subjectLabel(q, plan)
+  const facts = await genericFacts(q, content)
+  return {
+    sentence:
+      label.kind === 'installation'
+        ? `${titleOf(plan.kind)}.`
+        : `${titleOf(plan.kind)}: {subject}.`,
+    facts: [
+      ...(label.kind === 'installation'
+        ? []
+        : [fact('subject', SUBJECT_LABELS[label.kind], label.label)]),
+      ...facts,
+    ].slice(0, MAX_FACTS),
+  }
+}
+
+const SUBJECT_LABELS: Readonly<Record<Subject['kind'], string>> = {
+  target: 'Target',
+  cluster: 'Cluster',
+  node: 'Node',
+  server: 'Server',
+  person: 'Person',
+  policy_rule: 'Policy rule',
+  project: 'Project',
+  product: 'Product',
+  environment: 'Environment',
+  installation: 'Installation',
+}
+
+const TYPED_NAMES: Readonly<Record<Subject['kind'], string>> = {
+  target: 'the target path',
+  cluster: 'the cluster name',
+  node: 'the node id',
+  server: 'the server name',
+  person: 'the person’s name',
+  policy_rule: 'the rule id',
+  project: 'the project',
+  product: 'the product',
+  environment: 'the environment',
+  installation: 'the change',
+}
+
+async function subjectLabel(
+  q: Queryable,
+  plan: PlanRecord,
+): Promise<{ kind: Subject['kind']; label: string }> {
+  const subject = isJsonObject(plan.body['subject']) ? plan.body['subject'] : {}
+  const content = isJsonObject(plan.body['content']) ? plan.body['content'] : {}
+  const path = text(subject['targetPath'])
+  if (path !== undefined) return { kind: 'target', label: path }
+  const target = text(subject['targetId'])
+  if (target !== undefined) return { kind: 'target', label: await nameOf(q, target) }
+  // A record this plan creates has no name in the registry yet: its own display name then.
+  const named = async (id: string) => {
+    const name = await nameOf(q, id)
+    return name === id ? (text(content['displayName']) ?? id) : name
+  }
+  const cluster = text(subject['clusterId']) ?? text(content['clusterId'])
+  if (cluster !== undefined) return { kind: 'cluster', label: await named(cluster) }
+  const node = text(subject['nodeId']) ?? text(content['nodeId'])
+  if (node !== undefined) return { kind: 'node', label: node }
+  const server = text(subject['serverId']) ?? text(content['serverId'])
+  if (server !== undefined) return { kind: 'server', label: await named(server) }
+  if (plan.kind === 'access.policy_settings.update') {
+    return { kind: 'policy_rule', label: text(content['ruleId']) ?? 'policy rule' }
+  }
+  const identity = text(content['identityId'])
+  if (identity !== undefined) return { kind: 'person', label: await nameOf(q, identity) }
+  for (const [key, kind] of [
+    ['environmentId', 'environment'],
+    ['projectId', 'project'],
+    ['productId', 'product'],
+  ] as const) {
+    const id = text(subject[key]) ?? text(content[key])
+    if (id !== undefined) return { kind, label: await nameOf(q, id) }
+  }
+  return { kind: 'installation', label: titleOf(plan.kind) }
+}
+
+/**
+ * The subject a person confirms, what they type when the class asks for a
+ * typed confirmation, and whether production is affected: `yes` and `no`
+ * only when the plan's tier (or an access change's computed coverage) says
+ * so; anything else is `unknown`, which the interfaces treat as production
+ * (fail closed) while saying that the tier is not known.
+ */
+export async function planSubject(q: Queryable, plan: PlanRecord): Promise<Subject> {
+  const label = await subjectLabel(q, plan)
+  const subject = isJsonObject(plan.body['subject']) ? plan.body['subject'] : {}
+  const tier = subject['tier']
+  let production: Subject['production'] =
+    tier === 'prod' ? 'yes' : tier === 'nonprod' ? 'no' : 'unknown'
+  const analysis = plan.body['analysis']
+  const covers = isJsonObject(analysis) ? analysis['coversProduction'] : undefined
+  if (production === 'unknown' && typeof covers === 'boolean') production = covers ? 'yes' : 'no'
+  return {
+    kind: label.kind,
+    label: cut(label.label),
+    typedName: TYPED_NAMES[label.kind],
+    production,
+  }
+}
