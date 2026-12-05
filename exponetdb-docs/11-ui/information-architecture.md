@@ -106,7 +106,11 @@ API keys, counted: a token or key authenticates only an active identity,
 `packages/auth/src/oauth/bearer.ts`) and what stays (audit, plans and
 operations with the id and a pseudonymous label; the last owner can never be
 erased). A new service account is created from the header's "New service
-account" sheet and opens on its page.
+account" sheet and opens on its page; a person is invited from the header's
+"Invite person" sheet, the one-time link is shown once on the list page, and
+"Assign a role" leads to the new person's page. The people list keeps its
+filters in the address (`/access/people?q=…&state=…`, validated: an unknown
+state or a text with control characters is dropped, never echoed).
 
 **[OBSERVED]** (Wave 8, `apps/web/src/shell/`) The shell's icon rail lists the
 eight sections above (Overview, Databases, Changes, Infrastructure, Backups,

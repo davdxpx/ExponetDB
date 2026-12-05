@@ -23,6 +23,21 @@ export const accessDetailMessages = {
   'access.services.sheet.description':
     'It starts active with no role and no credential. You are the person responsible for it.',
 
+  // ----- the person page -----
+  'people.page.title': 'Person',
+  'people.page.what': 'Person',
+  'people.page.description':
+    'A person signs in with their own factors and acts with the roles bound to them.',
+  'people.erase.typed': "The person's name",
+  'people.column.name': 'Name',
+  'people.column.email': 'Address',
+  'people.column.state': 'State',
+  'people.column.roles': 'Roles',
+  'people.roles.none': 'No role',
+  'people.roles.unknown': 'Not read',
+  'people.roles.partial': 'Not all read',
+  'people.new': 'Invite person',
+
   // ----- the lifecycle block -----
   'access.lifecycle.title': 'Lifecycle',
   'access.lifecycle.erased': 'An erased identity has no lifecycle actions left.',
