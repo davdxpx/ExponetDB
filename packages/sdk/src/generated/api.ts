@@ -3427,6 +3427,7 @@ export type StatementSampling = {
 export type StepUp = {
   readonly action: string
   readonly activation?: ({
+    readonly basedOnPlanId?: string | null
     readonly degraded: boolean
     readonly durationMinutes: number
     readonly incidentRef: string | null

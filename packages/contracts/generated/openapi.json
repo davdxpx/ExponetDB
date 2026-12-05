@@ -23617,6 +23617,19 @@
             "anyOf": [
               {
                 "properties": {
+                  "basedOnPlanId": {
+                    "anyOf": [
+                      {
+                        "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                        "pattern": "^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The plan the activation was asked from, shown so the person sees it."
+                  },
                   "degraded": {
                     "type": "boolean"
                   },
