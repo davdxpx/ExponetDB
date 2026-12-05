@@ -1,0 +1,170 @@
+# DBX: database and node operations experience
+
+| | |
+|---|---|
+| Workstream | DBX (maturation initiative), session under `session_01LmQmg8gLiqSdebuY1cBSWF` |
+| Branch | `feat/maturation-db-operations` (no pull request, as ordered) |
+| Base | `main` at `ba7e293b` |
+| Input | [UXT-2](../walkthroughs/UXT-2.md) findings F2, F6, F7, F9, F11, F12, F13 (read from `feat/maturation-uxt-2`) |
+| Accepts | nothing; every gate stays the owner's |
+
+Labels as in the [README](../README.md): **IMPLEMENTED**, **TESTED LOCALLY**,
+**NOT EXECUTED**, **PLANNED**.
+
+## 1. Results per finding
+
+### F2 Node enrollment: PRECONDITION_FAILED without a reason — fixed
+
+Root cause (confirmed in code and in the lab): `node.enroll` creates its token
+record only when an agent PKI job key exists; `exponetdb dev up` never ran
+`node-pki init`, so the worker threw a bare `PRECONDITION_FAILED`, and the node
+kinds dropped error details on the way to the operation.
+
+- **(a) Reason and remediation** (`c626c506`, IMPLEMENTED, TESTED LOCALLY):
+  `PRECONDITION_FAILED` gains an optional typed `details.reason`
+  (`node_pki_not_initialized`, `job_key_not_active`) with one fixed remediation
+  each (`PRECONDITION_REMEDIATIONS`, contracts). Every enrollment/job-key site in
+  `packages/nodes` names its reason; `NodeKind` keeps the details with the code;
+  the operation read gains the additive fields `errorReason` and
+  `errorRemediation` (REST, SDK, CLI). The operation page names the reason in
+  words, shows the remediation and links the Certificates page.
+  Doc: [error-model.md §4.2](../../../02-control-plane/error-model.md).
+- **(b) The lab initializes the PKI** (`a5079eb8`, TESTED LOCALLY):
+  `dev up` runs `node-pki init` with the worker login (own minimal env file;
+  its config reader refuses foreign variables, which the first lab run showed),
+  keeps the root key 0600 with the lab secrets, starts the gateway with
+  `EXPONETDB_GATEWAY_LISTEN` on `gateway.<lab>.exdb-lab.test:7443` (lab network
+  only) and retrofits an existing lab at its next `dev up`.
+  **Evidence:** a fresh walkthrough lab, `tooling/dev/walkthrough/enroll.ts`
+  (server, plan, apply, one-time reveal into a 0600 file), then the real Go
+  agent in a throwaway container on the lab network:
+  `enrolled as nod_01M942QGT9DHP4C8KM7199PWRY … certificate valid until …`.
+- **(c) State-driven "Reveal token"** (`d4f0512e`, TESTED LOCALLY): each
+  applied enrollment plan's operation is read; "Reveal token" appears only after
+  the operation succeeded and within its 30 minutes; a failed one shows its code,
+  reason and a link to the operation; a running or unreadable one says so; a
+  refused reveal explains what `NOT_FOUND` can mean. No new server action (the
+  plan read already carries `operationId`).
+
+### F6/F7 Credentials without a terminal; rotation without an outage — fixed with a documented constraint
+
+Constraint (real, documented): ExponetDB's own roles need the *password* —
+the worker signs in with it — so, unlike consumer role verifiers, a
+browser-derived verifier alone cannot replace the hand-over. The password stays
+inside the secret boundary exactly as before (sealed at once by `serve`, never
+logged or returned).
+
+`7cab1911` (IMPLEMENTED, TESTED LOCALLY against PostgreSQL 17 and in the lab browser):
+
+- **Staged rotation** (server, `packages/registry/src/credentials.ts`): on an
+  external cluster, while another version of the role is active (agent-managed
+  clusters rotate through the node and fail a refused hand-over as before), a refused login keeps a new submission
+  `pending` ("waits for the change on the cluster", at most a day) instead of
+  failing it; the first verification round after the change (every 30 s)
+  activates it and retires the old one. A first password still fails at once.
+- **Web App**: cluster name and link back, ordered steps (first password vs
+  rotation), observer-first before the confirmation (also on the cluster page,
+  which now says "Rotate the … password" for a role with an active version),
+  a self-updating state line instead of "your terminal shows", refusals in words
+  (`cluster_not_confirmed`, `cluster_retired`), and after a rotation's
+  submission the `ALTER ROLE exponetdb_<role> PASSWORD '<SCRAM verifier>'`
+  statement derived in the browser (the password never enters a SQL client
+  history or the server log). A fragment changed by an in-app link now reloads
+  the page like a typed one (the role-switch bug of F6).
+- **Browser evidence (lab)**: reader rotated through the page; the new version
+  waited 35 s while version 1 stayed active; 15 s after the shown statement ran
+  on the cluster the page said "Version 2 is active"; the statement did not
+  contain the password.
+- **Open for the owner: [OD-100](../../../00-product/open-decisions.md#od-100-rotation-of-exponetdbs-own-password-on-an-external-cluster)**
+  — option (b), the worker rotating via `ALTER ROLE CURRENT_USER` (no person
+  runs SQL, gap of milliseconds, scheduled rotation possible), is a new write
+  path to targets and was not built.
+
+### F9 Settings and roles on the target pages — fixed
+
+`f8088f60`, `f4c1f2a8` (IMPLEMENTED, TESTED LOCALLY on PostgreSQL 17, REST and browser):
+`GET /targets/{id}/settings` (`pg_setting.list`) and `GET /targets/{id}/roles`
+(`pg_role.list`), both `diagnostics.read`, engine-authored SQL on the
+identity-checked observer session with the diagnostic limits — never
+`data.read`. Settings that can carry a secret (dotted custom/extension names,
+`conninfo`, `_command`, `password`, `passphrase`, `secret`, `_key`, `_key_file`,
+`_token`) are not read at all (`NULL` in SQL, `withheld`). Roles from `pg_roles`
+without `rolpassword` or `rolconfig`. Both carry `source` and `observedAt`.
+The browser check found that settings set by the read's own connection
+(`default_transaction_read_only`, `lock_timeout`, …) appeared as the cluster's;
+they are now `read_session` with no value ("not visible to the read").
+The Configuration page shows filterable tables (changed settings first, pending
+restart, when a change applies; pg_ roles on request); the former "Cluster
+roles" section is renamed "ExponetDB's credentials on this cluster".
+
+### F11 Contradicting facts — partly (my pages only)
+
+Fixed (`92ec34ed`): Configuration "Tier: staging" (environment name in the tier
+chip) → separate Environment and Tier facts. **Not done (WEB-1's pages):**
+overview "No ledger state" vs "1 applied", plan page stale "is queued",
+overview "Degraded" without a link, cluster table "Derived tier: No database
+yet" — handed to WEB-1.
+
+### F12 Register-target dead end — fixed
+
+`92ec34ed`: no free database → says whether none is registered or all are
+targets and links the cluster's "Register a database" section; "Declare a
+cluster tier" opens that cluster's tier section; the unrelated credentials link
+is gone; the environment note and a sentence next to the summary explain a
+Production badge on a non-production environment.
+
+### F13 Table widths — checked on my pages
+
+Browser (Playwright, 1280 and 390 px, lab): no page overflows sideways on
+Configuration, Credentials, Register target and cluster detail; at 390 px the
+settings, roles and credential tables scroll inside their own containers (the
+shared `Table` already wraps a `ShadowScrollArea`). The UXT-2 complaint "faded
+edge but no visible scrollbar" is the shared component's styling (WEB-2's
+visual pattern work), not changed here.
+
+## 2. Files changed (for coordination)
+
+- contracts: `errors.ts` (PRECONDITION_FAILED details), `rest/resources.ts`
+  (Operation `errorReason`/`errorRemediation`; PgSetting/PgRole schemas),
+  `rest/routes.ts` (2 routes), `actions.ts` (2 read actions, wave `M`),
+  `mcp/tools.ts` (MCP operation omits the two new fields); generated artifacts.
+- `packages/nodes` (tokens, pki, jobs, capability-plans, kinds),
+  `packages/application` (views, registry), `packages/registry/src/credentials.ts`,
+  `packages/diagnostics/src/cluster-config.ts` (new), `apps/server` (api handlers),
+  `apps/cli/src/lab` (stack, state), `tooling/dev/walkthrough/enroll.ts` (new).
+- Web App (additive within my lane): `changes/operation-page.tsx` (only
+  `ErrorCodeBlock` props and its call), `changes/model.ts` (reason texts),
+  `infrastructure/enrollment.tsx`, `infrastructure/model.ts`,
+  `infrastructure/cluster-detail.tsx` (only `CredentialsHandOff`),
+  `credentials/credentials-page.tsx`, `approvals/fragment-binding.ts`,
+  `configuration/configuration-page.tsx`, `target-ops/keys.ts`,
+  `targets/register-page.tsx`, `targets/register-model.ts`, i18n messages, tests.
+- Docs: error-model §4.2, enrollment.md, 15-cli/lab.md, walkthrough README,
+  credentials-and-roles §5, information-architecture, sql-execution-security §1,
+  06-rest-api/resources.md, studio-parity, open-decisions OD-100.
+
+## 3. Checks run (this container)
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` | pass (29 tasks) |
+| `bun run check`, `boundaries`, `golden:check`, `verify:generated`, `secrets` | pass |
+| contracts, auth, policy, application, registry unit | pass (222, 125, 124, 79, 12) |
+| `apps/server` unit | pass (218) after adding wave `M` to the served-wave list (same line as AGT) |
+| `apps/web` unit | 2528 tests; one i18n sentence-case failure fixed in `bc8aa674`, affected files re-run green |
+| integration: `http-nodes`, `http-registry`, `registry.int`, `diagnostics.int`, `nodes` | pass |
+| full `bun run test:integration` | first run: 5 failures in `node-credential-rotation.int` (the staged rotation also held a refused password on an agent-managed cluster); fixed in the commit after the report's first draft (staged rotation only on external clusters); re-run: **12 of 12 tasks pass**, `apps/server` integration 432/432 |
+| `bun run --cwd apps/web build` | pass |
+| lab: `up.sh` fresh and `--rebuild`, enrollment with the Go agent, browser rotation, 1280/390 checks | pass |
+| `bun run go:test` | not run: `agent/node` not changed |
+| `apps/cli/test/dev-lab.lab.test.ts` (needs `EXDB_LAB_IMAGE`) | NOT EXECUTED; the walkthrough lab exercised the same `dev up` path twice |
+
+## 4. Hand-offs and open items
+
+- **AGT**: MCP `operation_get` does not carry `errorReason`/`errorRemediation`
+  (five toolVersions and the token budget); the two new reads have no MCP tools.
+- **WEB-1**: remaining F11 items (§1).
+- **WEB-2**: the credentials page still uses the interstitial layout, not the
+  app frame; the `ShadowScrollArea` scroll affordance (F13).
+- **Owner**: OD-100 (b) worker self-rotation.
+- F8 (attach a cluster to a server) was outside this scope.
