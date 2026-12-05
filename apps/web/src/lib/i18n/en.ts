@@ -7,6 +7,7 @@
  */
 import { accessMessages } from './messages/access.ts'
 import { accessAdminMessages } from './messages/access-admin.ts'
+import { accessDetailMessages } from './messages/access-detail.ts'
 import { accountMessages } from './messages/account.ts'
 import { auditMessages } from './messages/audit.ts'
 import { changesMessages } from './messages/changes.ts'
@@ -129,6 +130,7 @@ export const CATALOG_PARTS = {
   audit: auditMessages,
   settings: settingsMessages,
   resourceForms: resourceFormMessages,
+  accessDetail: accessDetailMessages,
 } as const
 
 export const en = {
@@ -153,6 +155,7 @@ export const en = {
   ...auditMessages,
   ...settingsMessages,
   ...resourceFormMessages,
+  ...accessDetailMessages,
 } as const
 
 export type MessageKey = keyof typeof en

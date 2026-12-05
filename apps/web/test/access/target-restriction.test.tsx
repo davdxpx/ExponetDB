@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import {
+  accountCard,
+  accountPage,
   apiKey,
   mountApp,
   oauthClient,
@@ -20,17 +22,13 @@ const BIDI = `admin${String.fromCodePoint(0x202e)}gpj.exe`
 const HOSTILE = '<script>document.title="x"</script><img src=x onerror=alert(1)>'
 
 function card(name: string): HTMLElement {
-  const found = [...document.querySelectorAll<HTMLElement>('li[data-service]')].find((li) =>
-    li.querySelector('h2')?.textContent?.includes(name),
-  )
-  if (found === undefined) throw new Error(`no card for ${name}`)
-  return found
+  return accountCard(name)
 }
 
 /** The part of a card that holds one authority form: "API keys" or "Machine grant". */
 function part(name: string, heading: string): HTMLElement {
   const section = [...card(name).querySelectorAll<HTMLElement>('section')].find(
-    (s) => s.querySelector('h3')?.textContent === heading,
+    (s) => s.querySelector('h2')?.textContent === heading,
   )
   if (section === undefined) throw new Error(`no section ${heading}`)
   return section
@@ -57,7 +55,7 @@ async function openKeyForm(): Promise<HTMLElement> {
 describe('limiting an API key or a machine grant to targets', () => {
   it('defaults to all targets and says so next to the button, without any registry read', async () => {
     const world = worldWith(PROD, STAGING)
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
     expect(card('Nightly checks').textContent).toContain(
       'Scopes: targets.read. Tiers: Non-production. Lifetime: 90 days. Targets: all the roles reach.',
@@ -70,7 +68,7 @@ describe('limiting an API key or a machine grant to targets', () => {
   it('warns in words, not as an error, when production is allowed for all targets', async () => {
     const user = userEvent.setup()
     const world = worldWith(PROD, STAGING)
-    const { container } = mountApp('/access/service-accounts', world)
+    const { container } = mountApp(accountPage(world), world)
     const keys = await openKeyForm()
     expect(within(keys).queryByText(/Production is allowed for every target/)).toBeNull()
     await user.click(within(keys).getByRole('checkbox', { name: 'Production' }))
@@ -93,7 +91,7 @@ describe('limiting an API key or a machine grant to targets', () => {
   it('takes the warning away once the key is limited to named targets', async () => {
     const user = userEvent.setup()
     const world = worldWith(PROD, STAGING)
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     const keys = await openKeyForm()
     await user.click(within(keys).getByRole('checkbox', { name: 'Production' }))
     expect(within(keys).getByText(/Production is allowed for every target/)).toBeInTheDocument()
@@ -104,7 +102,7 @@ describe('limiting an API key or a machine grant to targets', () => {
   it('lists the targets only once "only the targets I choose" is picked, with their paths and tiers', async () => {
     const user = userEvent.setup()
     const world = worldWith(PROD, STAGING)
-    const { container } = mountApp('/access/service-accounts', world)
+    const { container } = mountApp(accountPage(world), world)
     const keys = await openKeyForm()
     await user.selectOptions(within(keys).getByLabelText('Limit to targets'), 'list')
     const prod = await within(keys).findByRole('checkbox', { name: /shop\/app\/production/ })
@@ -122,7 +120,7 @@ describe('limiting an API key or a machine grant to targets', () => {
   it('sends the chosen target IDs, once each, and refuses an empty choice before any request', async () => {
     const user = userEvent.setup()
     const world = worldWith(PROD, STAGING)
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     const keys = await openKeyForm()
     await user.selectOptions(within(keys).getByLabelText('Limit to targets'), 'list')
     await within(keys).findByRole('checkbox', { name: /shop\/app\/production/ })
@@ -152,7 +150,7 @@ describe('limiting an API key or a machine grant to targets', () => {
         client: oauthClient({ registration: 'pre_registered', kind: 'ci', state: 'active' }),
       }),
     ]
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
     const grants = part('Nightly checks', 'Machine grant')
     await user.click(within(grants).getByRole('button', { name: 'Change scopes and limits' }))
@@ -171,7 +169,7 @@ describe('limiting an API key or a machine grant to targets', () => {
       targetItem({ id: tid(index + 1), path: `shop/app/env-${index + 1}`, tier: 'nonprod' }),
     )
     const world = worldWith(...many)
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     const keys = await openKeyForm()
     await user.selectOptions(within(keys).getByLabelText('Limit to targets'), 'list')
     await within(keys).findByRole('checkbox', { name: /env-1\s*Non-production$/ })
@@ -194,7 +192,7 @@ describe('limiting an API key or a machine grant to targets', () => {
   it('narrows the list by a search, and says "No match" with a way back when nothing fits', async () => {
     const user = userEvent.setup()
     const world = worldWith(PROD, STAGING)
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     const keys = await openKeyForm()
     await user.selectOptions(within(keys).getByLabelText('Limit to targets'), 'list')
     await within(keys).findByRole('checkbox', { name: /shop\/app\/production/ })
@@ -212,7 +210,7 @@ describe('limiting an API key or a machine grant to targets', () => {
   it('adds a target by its ID, checks the shape, and shows one the list does not hold until it is removed', async () => {
     const user = userEvent.setup()
     const world = worldWith(PROD)
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     const keys = await openKeyForm()
     await user.selectOptions(within(keys).getByLabelText('Limit to targets'), 'list')
     await within(keys).findByRole('checkbox', { name: /shop\/app\/production/ })
@@ -240,7 +238,7 @@ describe('limiting an API key or a machine grant to targets', () => {
   it('points out a chosen target whose tier the authority does not include', async () => {
     const user = userEvent.setup()
     const world = worldWith(PROD, STAGING)
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     const keys = await openKeyForm()
     await user.selectOptions(within(keys).getByLabelText('Limit to targets'), 'list')
     await user.click(await within(keys).findByRole('checkbox', { name: /shop\/app\/production/ }))
@@ -259,7 +257,7 @@ describe('limiting an API key or a machine grant to targets', () => {
       code: 'INTERNAL',
       message: 'The server failed.',
     })
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     const keys = await openKeyForm()
     await user.selectOptions(within(keys).getByLabelText('Limit to targets'), 'list')
     expect(await within(keys).findByText(/Could not read Target list/)).toBeInTheDocument()
@@ -280,14 +278,14 @@ describe('limiting an API key or a machine grant to targets', () => {
     const user = userEvent.setup()
     const world = worldWith(PROD)
     world.cursors.set('/api/v1/targets', 'more')
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     let keys = await openKeyForm()
     await user.selectOptions(within(keys).getByLabelText('Limit to targets'), 'list')
     expect(await within(keys).findByText(/Only the first 200 are listed/)).toBeInTheDocument()
     cleanup()
 
     const empty = worldWith()
-    mountApp('/access/service-accounts', empty)
+    mountApp(accountPage(empty), empty)
     keys = await openKeyForm()
     await user.selectOptions(within(keys).getByLabelText('Limit to targets'), 'list')
     expect(
@@ -300,7 +298,7 @@ describe('limiting an API key or a machine grant to targets', () => {
     const world = worldWith(
       targetItem({ id: tid(1), path: `shop/${BIDI}${HOSTILE}`, tier: 'prod' }),
     )
-    const { container } = mountApp('/access/service-accounts', world)
+    const { container } = mountApp(accountPage(world), world)
     const keys = await openKeyForm()
     await user.selectOptions(within(keys).getByLabelText('Limit to targets'), 'list')
     const label = await waitFor(() => {
@@ -349,7 +347,7 @@ describe('the restriction of keys and grants in the lists', () => {
         ],
       }),
     ]
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
     const row = (id: string): HTMLElement => {
       const found = [...card('Nightly checks').querySelectorAll('li')].find((li) =>

@@ -85,6 +85,29 @@ server, the CLI and earlier documents link them). **Access → Connect a
 client** (`/connect[?client=<id>]`) explains how to connect an MCP client to
 this installation; it belongs to the Access section menu.
 
+**[OBSERVED]** (maturation, 2026-12) Access resources have pages of their own,
+so audit, approvals and plans can link "the actor" or "the client" to the
+place where it is managed: a service account at
+`/access/service-accounts/<idn_…>` (`GET /service-accounts/{id}`), a person at
+`/access/people/<idn_…>` (`GET /identities/{id}`) and an OAuth client at
+`/access/oauth-clients/<cli_…>` (`GET /oauth-clients/{id}`). Each page has the
+same layout (design-system.md §3 "Detail pages"): the name as the title with
+its state beside it, its key facts, its own sections, and one lifecycle block
+last (disable, enable, revoke, erase). The lists show one row per resource,
+whose name is a whole-row link to the page; the cards that expanded in place
+are gone. An id outside its grammar is "page not found" without a request;
+the three paths are sign-in return targets
+(`apps/web/src/lib/navigation/links.ts`) and have a breadcrumb trail
+(Access, the list, the id). Erasing a person or a service account is a typed
+confirmation with the name, and the dialog states what the erasure plan
+removes (name, e-mail, profile, sessions, factors, unused links, the active
+role bindings with their count), what only stops working (active grants and
+API keys, counted: a token or key authenticates only an active identity,
+`packages/auth/src/oauth/bearer.ts`) and what stays (audit, plans and
+operations with the id and a pseudonymous label; the last owner can never be
+erased). A new service account is created from the header's "New service
+account" sheet and opens on its page.
+
 **[OBSERVED]** (Wave 8, `apps/web/src/shell/`) The shell's icon rail lists the
 eight sections above (Overview, Databases, Changes, Infrastructure, Backups,
 Access, Audit, Settings), each with an icon, a tooltip while collapsed and a

@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import {
+  accountCard,
+  accountPage,
   grantItem,
   identityItem,
   mountApp,
@@ -19,11 +21,7 @@ const BIDI = `admin${String.fromCodePoint(0x202e)}gpj.exe`
 const HOSTILE = '<script>document.title="x"</script><img src=x onerror=alert(1)>'
 
 function card(name: string): HTMLElement {
-  const found = [...document.querySelectorAll<HTMLElement>('li[data-service]')].find((li) =>
-    li.querySelector('h2')?.textContent?.includes(name),
-  )
-  if (found === undefined) throw new Error(`no card for ${name}`)
-  return found
+  return accountCard(name)
 }
 
 const statusLine = (): HTMLElement | null => document.querySelector('p.status')
@@ -47,21 +45,29 @@ describe('the responsible person of a service account', () => {
   it('is shown by name when the people read has them, and by ID when it has not', async () => {
     const world = worldWith()
     world.identities = [identityItem({ displayName: 'Ada Lovelace' })]
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
     await waitFor(() => expect(card('Nightly checks').textContent).toContain('Ada Lovelace'))
-    expect(card('Nightly checks').textContent).not.toContain('idn_01JZ0000000000000000000001')
+    // The responsible person's row names them (the page shows the account's own ID elsewhere).
+    expect(card('Nightly checks').textContent).toContain('Responsible personAda Lovelace')
+    expect(card('Nightly checks').textContent).not.toContain('Responsible personidn_')
+    // The name leads to the person's page.
+    expect(
+      within(card('Nightly checks')).getByRole('link', { name: /Ada Lovelace/ }),
+    ).toHaveAttribute('href', '/access/people/idn_01JZ0000000000000000000001')
     cleanup()
 
     // The read answers, but not with this person: the ID stands in.
     const unknown = worldWith()
     unknown.identities = [identityItem({ id: 'idn_01JZ0000000000000000000077' })]
-    mountApp('/access/service-accounts', unknown)
+    mountApp(accountPage(unknown), unknown)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
     await waitFor(() =>
       expect(unknown.requests.some((r) => r.path.startsWith('/api/v1/identities'))).toBe(true),
     )
-    expect(card('Nightly checks').textContent).toContain('idn_01JZ0000000000000000000001')
+    expect(card('Nightly checks').textContent).toContain(
+      'Responsible personidn_01JZ0000000000000000000001',
+    )
     cleanup()
 
     // The read failed: the ID stands in, and nothing says the person is unknown.
@@ -71,15 +77,17 @@ describe('the responsible person of a service account', () => {
       code: 'INTERNAL',
       message: 'The server failed.',
     })
-    mountApp('/access/service-accounts', failed)
+    mountApp(accountPage(failed), failed)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
-    expect(card('Nightly checks').textContent).toContain('idn_01JZ0000000000000000000001')
+    expect(card('Nightly checks').textContent).toContain(
+      'Responsible personidn_01JZ0000000000000000000001',
+    )
   })
 
   it('shows a hostile name as text with hidden characters named', async () => {
     const world = worldWith()
     world.identities = [identityItem({ displayName: `${BIDI}${HOSTILE}` })]
-    const { container } = mountApp('/access/service-accounts', world)
+    const { container } = mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks').textContent).toContain('⟨U+202E⟩'))
     expect(card('Nightly checks').textContent).toContain('<script>')
     expect(container.querySelector('script')).toBeNull()
@@ -92,7 +100,7 @@ describe('disabling a service account', () => {
     const user = userEvent.setup()
     const world = worldWith()
     world.needsProof = true
-    const { container } = mountApp('/access/service-accounts', world)
+    const { container } = mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
 
     await user.click(within(card('Nightly checks')).getByRole('button', { name: 'Disable' }))
@@ -141,7 +149,7 @@ describe('disabling a service account', () => {
   it('sends no reason when none was typed', async () => {
     const user = userEvent.setup()
     const world = worldWith()
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
     await user.click(within(card('Nightly checks')).getByRole('button', { name: 'Disable' }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Disable this service account' })
@@ -158,7 +166,7 @@ describe('disabling a service account', () => {
       code: 'IDENTITY_STATE_INVALID',
       message: 'The identity is not in a state that allows this.',
     })
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
     await user.click(within(card('Nightly checks')).getByRole('button', { name: 'Disable' }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Disable this service account' })
@@ -175,7 +183,7 @@ describe('enabling and erasing a service account', () => {
   it('plans enabling a disabled account and opens the plan; nothing is enabled here', async () => {
     const user = userEvent.setup()
     const world = worldWith({ state: 'disabled' })
-    const { router } = mountApp('/access/service-accounts', world)
+    const { router } = mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
     await user.click(within(card('Nightly checks')).getByRole('button', { name: 'Plan enabling' }))
     const dialog = await screen.findByRole('alertdialog', {
@@ -197,7 +205,7 @@ describe('enabling and erasing a service account', () => {
 
   it('offers enabling only to a disabled account and disabling only to an active one', async () => {
     const world = worldWith()
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
     expect(
       within(card('Nightly checks')).getByRole('button', { name: 'Disable' }),
@@ -210,13 +218,25 @@ describe('enabling and erasing a service account', () => {
   it('plans erasure only after the account’s name is typed exactly', async () => {
     const user = userEvent.setup()
     const world = worldWith()
-    const { router } = mountApp('/access/service-accounts', world)
+    const { router } = mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
     await user.click(within(card('Nightly checks')).getByRole('button', { name: 'Plan erasure' }))
     const dialog = await screen.findByRole('alertdialog', {
       name: 'Plan erasing this service account',
     })
     expect(dialog.textContent).toContain('critical plan')
+    // What the erasure removes, what stops working and what stays, with the counts read.
+    const impact = dialog.querySelector('[data-erasure-impact]') as HTMLElement
+    expect(impact.textContent).toContain('The erasure plan removes')
+    await waitFor(() =>
+      expect(impact.querySelector('[data-impact="bindings"]')?.textContent).toContain(
+        'its active role bindings: 0',
+      ),
+    )
+    expect(impact.querySelector('[data-impact="api-keys"]')?.textContent).toContain(
+      'active API keys: 0',
+    )
+    expect(impact.textContent).toContain('the last owner of the installation can never be erased')
     const action = within(dialog).getByRole('button', { name: 'Create erasure plan' })
     expect(action).toHaveAttribute('aria-disabled', 'true')
     const field = within(dialog).getByLabelText(/To confirm, type the account name/)
@@ -250,7 +270,7 @@ describe('enabling and erasing a service account', () => {
   it('cancels erasure without a request, and asks for the label when the account has no name', async () => {
     const user = userEvent.setup()
     const world = worldWith({ displayName: null, label: 'svc-anonymous' })
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     await waitFor(() => expect(card('svc-anonymous')).toBeInTheDocument())
     await user.click(within(card('svc-anonymous')).getByRole('button', { name: 'Plan erasure' }))
     const dialog = await screen.findByRole('alertdialog', {
@@ -264,9 +284,9 @@ describe('enabling and erasing a service account', () => {
   it('names a hidden character of the account name in the typed confirmation', async () => {
     const user = userEvent.setup()
     const world = worldWith({ displayName: `ops${String.fromCodePoint(0x200b)}bot` })
-    mountApp('/access/service-accounts', world)
-    await waitFor(() => expect(document.querySelector('li[data-service]')).not.toBeNull())
-    const li = document.querySelector('li[data-service]') as HTMLElement
+    mountApp(accountPage(world), world)
+    await waitFor(() => expect(document.querySelector('article[data-service]')).not.toBeNull())
+    const li = document.querySelector('article[data-service]') as HTMLElement
     await user.click(within(li).getByRole('button', { name: 'Plan erasure' }))
     const dialog = await screen.findByRole('alertdialog', {
       name: 'Plan erasing this service account',
@@ -304,7 +324,7 @@ describe('ending a machine grant', () => {
     const user = userEvent.setup()
     const { world, active, revoked } = grantWorld()
     world.needsProof = true
-    const { container } = mountApp('/access/service-accounts', world)
+    const { container } = mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
     // Only the active grant has a Revoke.
     expect(
@@ -361,7 +381,7 @@ describe('ending a machine grant', () => {
   it('offers no revoke, disable or erase without access.manage', async () => {
     const { world } = grantWorld()
     world.permissions = ['access.read']
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
     expect(
       screen.queryByRole('button', {
@@ -388,7 +408,7 @@ describe('ending a machine grant', () => {
         ],
       },
     ]
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
     expect(card('Nightly checks').textContent).toContain(
       'Targets: limited to 1 target (tgt_01JZ0000000000000000000011).',
@@ -397,7 +417,7 @@ describe('ending a machine grant', () => {
 
   it('shows no lifecycle action on an erased account', async () => {
     const world = worldWith({ state: 'erased' })
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
     for (const name of ['Disable', 'Plan enabling', 'Plan erasure']) {
       expect(within(card('Nightly checks')).queryByRole('button', { name })).toBeNull()
