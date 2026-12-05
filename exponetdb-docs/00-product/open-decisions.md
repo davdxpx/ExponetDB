@@ -2201,6 +2201,28 @@ History:
   ([ADR-0041](../01-architecture/adr/0041-worker-lanes-and-refresh-growth.md) §2).
 - **Default if undecided.** (c): nothing is deleted.
 
+## OD-85. A dispatch re-check for the access kinds
+
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream STAB, finding STB-05, kept
+  open by the review REV-STAB F2). Pre-existing: these kinds never had a dispatch re-check.
+- **Question.** The worker's dispatch admission re-checks authority, policy and approvals for
+  every kind it runs except the five `access.*` kinds (`access.role_binding.create`,
+  `access.role_binding.delete`, `access.identity.enable`, `access.identity.erase`,
+  `access.policy_settings.update`), which the access engine accepts with its own policy
+  (`reevaluateAccessPlan`, reauthentication, the database's last-owner invariant); the registry
+  re-check refuses every access plan. So a role binding accepted by a person who then loses
+  `access.manage`, or whose approver withdraws, is still created. These are the
+  privilege-granting kinds.
+- **Options.** (a) A dispatch admission for the access kinds through the access engine
+  (`reevaluateAccessPlan` for the recorded actor, plus the approval recount), failing
+  `GRANT_REVOKED` or `PLAN_STALE` before anything runs. (b) Keep the exemption and document it
+  as accepted risk (access plans start within seconds of acceptance unless they wait for an
+  approval).
+- **Default if undecided.** The exemption stays, pinned by
+  `apps/server/test/dispatch-coverage.test.ts`; that test fails when the list changes, and the
+  acceptance criterion of (a) is an empty exemption list with an integration case that revokes
+  `access.manage` between accept and dispatch.
+
 ## Decisions of the verification campaign fixes (2026-11-02, under the owner's delegation)
 
 On 2026-11-02 the owner told the fix session of the verification campaign of 2026-10-28

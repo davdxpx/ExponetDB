@@ -197,18 +197,8 @@ export function hasInternalCause(error: unknown): boolean {
   return (
     (error.name === 'ControlStoreError' && CONTROL_STORE_DEGRADED.has(error.code)) ||
     (error.name === 'AuditWriteError' && error.code === 'audit_append_failed') ||
-    (error.name === 'OperationError' && INTERNAL_OPERATION_CODES[error.code] !== undefined) ||
-    storeConflict(error)
+    (error.name === 'OperationError' && INTERNAL_OPERATION_CODES[error.code] !== undefined)
   )
-}
-
-/** A Control Store refusal by a state guard of the operations engine (STB-02). */
-function storeConflict(error: unknown): boolean {
-  if (!(error instanceof Error) || error.name !== 'ControlStoreError') {
-    return false
-  }
-  const sqlstate = 'sqlstate' in error ? error.sqlstate : undefined
-  return sqlstate === 'EXO01' || sqlstate === 'EXO02'
 }
 
 export function errorCodeOf(error: unknown): ErrorCode {
@@ -226,11 +216,6 @@ export function errorCodeOf(error: unknown): ErrorCode {
     const mapped =
       error.name === 'OperationError' ? INTERNAL_OPERATION_CODES[error.code] : undefined
     if (mapped !== undefined) return mapped
-    // STB-02: a refusal by a state guard of the operations engine (EXO01, EXO02) on a row the
-    // request found in one state is a lost race with the worker, answered as a conflict (409), not
-    // as an internal error; the cause stays in the journal (hasInternalCause). A refused role grant
-    // (42501) stays INTERNAL: that is a deployment defect, not a race.
-    if (storeConflict(error)) return 'CONFLICT'
   }
   if (
     error instanceof Error &&

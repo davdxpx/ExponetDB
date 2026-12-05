@@ -82,26 +82,23 @@ describe('a refusal the catalog knows answers its code', () => {
     expect((await answer(invalid)).status).toBe(500)
   })
 
-  // STB-02: a cancel that lost the race with the worker hit the guard and answered 500.
-  it('maps a refusal by the operations state guard to CONFLICT, and keeps a refused grant INTERNAL', async () => {
-    for (const sqlstate of ['EXO01', 'EXO02']) {
+  // REV-STAB F3: a guard refusal (EXO01, EXO02) of any table can signal a defect, so it stays
+  // INTERNAL here; the operations engine turns only the race with a worker into a conflict
+  // (operation_state_changed, answered CONFLICT), see packages/operations transitions.ts.
+  it('keeps a raw guard refusal and a refused grant INTERNAL; a lost race with the worker is CONFLICT', async () => {
+    for (const sqlstate of ['EXO01', 'EXO02', '42501']) {
       const guard = Object.assign(new Error('A Control Store statement failed.'), {
         name: 'ControlStoreError',
-        code: 'control_store_query_failed',
+        code:
+          sqlstate === '42501' ? 'control_store_permission_denied' : 'control_store_query_failed',
         sqlstate,
       })
-      expect(await answer(guard), sqlstate).toMatchObject({
-        status: 409,
-        body: { code: 'CONFLICT' },
-      })
-      expect(hasInternalCause(guard)).toBe(true)
+      expect((await answer(guard)).status, sqlstate).toBe(500)
     }
-    const grant = Object.assign(new Error('refused'), {
-      name: 'ControlStoreError',
-      code: 'control_store_permission_denied',
-      sqlstate: '42501',
+    expect(await answer(new OperationError('operation_state_changed'))).toMatchObject({
+      status: 409,
+      body: { code: 'CONFLICT' },
     })
-    expect((await answer(grant)).status).toBe(500)
   })
 
   it('leaves what is a bug as INTERNAL', async () => {

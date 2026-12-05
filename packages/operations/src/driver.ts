@@ -1,5 +1,6 @@
 import type { ControlStore, Tx } from '@exponetdb/control-store'
 import type { Clock, ProcessInstanceId } from '@exponetdb/kernel'
+import { BINDING_CHECK_DEADLINE_MS } from './accept.ts'
 import { WORKER_ACTOR } from './actors.ts'
 import { type ChangedBinding, OperationError } from './errors.ts'
 import type { ExecutionContext, KindRegistry, OperationKind } from './kinds.ts'
@@ -72,7 +73,7 @@ export interface DriverOptions {
   readonly onStepError?: (event: StepError) => void
   /**
    * How long the kind's binding check may take in the start (STB-01, default
-   * {@link DISPATCH_DEADLINE_MS}). It is kept below the lease and below the Control Store's
+   * {@link DISPATCH_DEADLINE_MS}). It is never shorter than accept's and stays below the Control Store's
    * `idle_in_transaction_session_timeout`, because the start transaction is open meanwhile.
    */
   readonly dispatchDeadlineMs?: number
@@ -85,9 +86,11 @@ export interface DriverOptions {
 /**
  * The binding check of a start runs inside the start's Control Store transaction, under the
  * domain locks; past this the start is abandoned (`bindings_timeout`), rolled back and retried
- * later. Below the 30 s lease, and well below the 60 s idle-in-transaction timeout (STB-01).
+ * later (STB-01). It equals accept's deadline (REV-STAB F1): a check that passed at acceptance is
+ * never refused at dispatch for its length alone. The start renews its lease, so the lease does
+ * not bound it; the Control Store's 60 s idle-in-transaction timeout does, and this stays below.
  */
-export const DISPATCH_DEADLINE_MS = 20_000
+export const DISPATCH_DEADLINE_MS = BINDING_CHECK_DEADLINE_MS
 /** A start that failed this many times ends the operation (`failed`, nothing started). */
 export const START_ATTEMPTS = 5
 
