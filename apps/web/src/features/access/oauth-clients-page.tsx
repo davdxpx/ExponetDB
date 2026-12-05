@@ -12,31 +12,27 @@ import {
   Admonition,
   PageContainer,
   PageHeader,
+  PageHeaderAside,
   PageHeaderDescription,
   PageHeaderMeta,
   PageHeaderSummary,
   PageHeaderTitle,
-  PageSection,
-  PageSectionContent,
-  PageSectionDescription,
-  PageSectionMeta,
-  PageSectionSummary,
-  PageSectionTitle,
   ROW_LINK_ROW,
   RowLink,
   TimestampInfo,
   UntrustedName,
 } from '@exponetdb/ui-patterns'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { type ReactNode, useId } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { CreateButton } from '../../lib/ui/create-button.tsx'
 import { installationQuery } from '../settings/keys.ts'
 import { LoadMore } from '../target-ops/paged.tsx'
-import { CimdForm } from './cimd-form.tsx'
+import { CimdSheet } from './cimd-form.tsx'
 import { stateVariant } from './client-card.tsx'
 import { Field, NativeSelect } from './fields.tsx'
 import { ACCESS_PAGE_LIMIT, type ClientStateFilter, oauthClientsQuery } from './keys.ts'
@@ -107,6 +103,7 @@ export function OAuthClientsPage({
   const canManage = canManageAccess(me)
   const line = useStatusLine()
   const filterId = useId()
+  const [adding, setAdding] = useState(false)
   const filter: ClientStateFilter = search.state ?? 'all'
   const setFilter = (next: ClientStateFilter): void =>
     onSearch(next === 'all' ? {} : { state: next })
@@ -129,6 +126,11 @@ export function OAuthClientsPage({
             <PageHeaderTitle>{t('access.clients.title')}</PageHeaderTitle>
             <PageHeaderDescription>{t('access.clients.description')}</PageHeaderDescription>
           </PageHeaderSummary>
+          {canManage ? (
+            <PageHeaderAside>
+              <CreateButton onClick={() => setAdding(true)}>{t('access.clients.new')}</CreateButton>
+            </PageHeaderAside>
+          ) : null}
         </PageHeaderMeta>
       </PageHeader>
       <PageContainer>
@@ -147,19 +149,7 @@ export function OAuthClientsPage({
           />
           <StatusLines line={line} />
         </div>
-        {canManage ? (
-          <PageSection>
-            <PageSectionMeta>
-              <PageSectionSummary>
-                <PageSectionTitle>{t('access.cimd.title')}</PageSectionTitle>
-                <PageSectionDescription>{t('access.cimd.description')}</PageSectionDescription>
-              </PageSectionSummary>
-            </PageSectionMeta>
-            <PageSectionContent>
-              <CimdForm line={line} />
-            </PageSectionContent>
-          </PageSection>
-        ) : (
+        {canManage ? null : (
           <p className="pt-6 text-sm text-foreground-light">{t('access.manage.missing')}</p>
         )}
         <section aria-label={t('access.clients.list')} className="flex flex-col gap-4 pt-12 pb-12">
@@ -196,6 +186,13 @@ export function OAuthClientsPage({
             }
             emptyTitle={t('access.clients.empty.title')}
             emptyDescription={t('access.clients.empty.body')}
+            emptyAction={
+              canManage ? (
+                <CreateButton onClick={() => setAdding(true)}>
+                  {t('access.clients.new')}
+                </CreateButton>
+              ) : undefined
+            }
             onRetry={() => void query.refetch()}
             busy={query.isFetching && !query.isFetchingNextPage}
           >
@@ -219,6 +216,7 @@ export function OAuthClientsPage({
           </ListView>
         </section>
       </PageContainer>
+      {adding ? <CimdSheet line={line} onClose={() => setAdding(false)} /> : null}
     </>
   )
 }

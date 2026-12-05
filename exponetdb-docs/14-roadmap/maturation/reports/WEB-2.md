@@ -1,0 +1,149 @@
+# WEB-2 report: consistent resource patterns in the Web App
+
+| | |
+|---|---|
+| Workstream | WEB-2 (maturation initiative, ordered 2026-12-05) |
+| Branch | `feat/maturation-web-patterns` (no pull request; the orchestrating session integrates) |
+| Input | [`discovery/web-ux.md`](../discovery/web-ux.md) §1, §2, §4, §7: P1-4, P1-5, P1-6, P2-1, P2-2, P2-4, P2-5, P2-8, P3-1 |
+| Accepts | nothing; no gate is passed by this work |
+
+Labels as in the initiative's [README](../README.md): **IMPLEMENTED**, **TESTED LOCALLY**,
+**NOT EXECUTED**, **PLANNED**.
+
+## 1. What was done
+
+### 1.1 Earlier attempt, reviewed
+
+- `72bb8c9` (ResourceSheet, RowLink, quieter Badge and TierChip): **kept unchanged**. Its tests
+  pass, `packages/ui-patterns` typechecks, the Badge text colors stay pairs the contrast sweep
+  checks (`foreground-light on muted (surface-200)`), and the change of the Supabase-derived
+  `badge.tsx` is recorded in its register row (ADR-0030 allows changes after the copy).
+- `dc652e4` (WIP: `CreateButton`, `ListView.emptyAction`, `SettingsFrame.actions`, resource-form
+  messages): **kept and finished**; every piece is used below, the messages were completed and
+  obsolete ones removed.
+
+### 1.2 One create/edit pattern (P1-4) — IMPLEMENTED, TESTED LOCALLY
+
+Products, projects, environments, servers, clusters, service accounts, people and OAuth clients (CIMD) no longer have
+an always-visible create form below their list. Each page has the primary action in its header
+("New product", "New project", "New environment", "Register server", "Register cluster", "New
+service account", "Invite person", "Add client") and the same action in the empty state of its list; a row's
+"Edit" (projects, environments) opens the same `ResourceSheet`. Refusals show inside the sheet.
+The project edit sheet has its own URL (`/settings/projects?edit=<prj_…>`, read with the until
+now unused `getProject`). `InfraPage` and `SettingsFrame` take a page action.
+Commits `0df8110`, `9053eb4`, `f646b27`, `3bc9286`.
+
+### 1.3 Access detail pages (P1-5) — IMPLEMENTED, TESTED LOCALLY
+
+| Resource | URL | Read |
+|---|---|---|
+| Person | `/access/people/<idn_…>` | `getIdentity`, `listRoleBindings?identity=` |
+| Service account | `/access/service-accounts/<idn_…>` | `getServiceAccount`, `getIdentity` (responsible person) |
+| OAuth client | `/access/oauth-clients/<cli_…>` | `getOAuthClient` |
+
+One layout (`AccessDetailFrame`, `DetailSection`, the new `LifecycleSection` pattern in
+`packages/ui-patterns`): name and state as the title, key facts, the resource's sections, one
+lifecycle block last. Lists are tables with one whole-row link per resource (`RowLink`); the
+expanding cards are gone. An id outside the grammar is "page not found" without a request; the
+three paths are sign-in return targets (`links.ts`) and have breadcrumb trails. The API key
+overview links each key to its account's page; the responsible person links to their page.
+Commits `f646b27`, `3bc9286`, `118b40d`.
+
+### 1.4 Typed erasure with its impact (P1-6) — IMPLEMENTED, TESTED LOCALLY
+
+Erasing a person was a plain `ConfirmDialog` although the plan is critical; it is now a
+`TypedConfirmDialog` with the person's name, like a service account's. Both dialogs state, from
+the erase kind in `packages/auth/src/access/operations.ts` and the reads the page can make:
+
+- removed: name, e-mail, profile; sessions, factors, unused links; active role bindings (count);
+- stops working, not revoked: active grants (count) and, for a service account, active API keys
+  (count), because `packages/auth/src/oauth/bearer.ts` authenticates only an `active` identity;
+- stays: audit, plans and operations with the id and a pseudonymous label; the last owner can
+  never be erased.
+
+A count that could not be read is said to be unknown, never zero.
+
+### 1.5 URL state and paging (P2-4, P2-5) — IMPLEMENTED, TESTED LOCALLY
+
+- URL state (validated, an unknown shape dropped and never sent): `/access/people?q=&state=`,
+  `/access/oauth-clients?state=`, `/access/service-accounts?keys=` (opens the key overview),
+  `/access/connected-apps?state=`, `/settings/projects?edit=`. Commits `3bc9286`, `118b40d`,
+  `7cad1b6`.
+- "Load more" through the server's cursor instead of a fixed "more exist" notice: products,
+  projects, servers, clusters, nodes (U4 #33/#34). Commits `0df8110`, `9053eb4`, `1e28420`.
+
+### 1.6 Visual noise (P2-1, P2-2, P3-1) — IMPLEMENTED, TESTED LOCALLY
+
+Quiet `Badge` (12 px, sentence case, no hairline; from `72bb8c9`); `RetiredBadge` is the quiet
+`Badge`; one tier column on the clusters list (the derived tier as the chip, the declared tier in
+words) instead of two chip columns; middots removed (server facts, a person's factors); single
+sentences unboxed (the retired note, the retirement effects Card, the service-account ceiling
+callout); bordered row cards replaced by divided rows (projects, environments, installation
+health). Commits `9053eb4`, `5c79e14`.
+
+## 2. Tests and checks (this container)
+
+| Check | Result |
+|---|---|
+| `bun run --cwd apps/web typecheck` | pass |
+| `packages/ui-patterns` typecheck; `test/resource-sheet`, `test/row-link`, `test/badges`, new `test/lifecycle-section` | pass |
+| `packages/ui` `test/badge.test.tsx` | pass |
+| affected web suites (access, admin, infrastructure, settings, account, truthful-states, shell, navigation, security, targets) | pass (see §2.1 for the full suite) |
+| `bun run ui-safety`, `bun run third-party`, `bun run boundaries` | hold |
+| `bunx biome check` on every changed path | clean |
+
+### 2.1 Full suites
+
+FULL_SUITE_RESULTS
+
+Tests were migrated, never weakened: every list test that acted on a card now acts on the
+resource's page, and keeps its assertions (hostile text, read states, proofs, secrets once, no
+cache exposure); new tests cover the sheets, the empty-state actions, whole-row links, URL state
+round trips and rejection of malformed values, Load more, the detail pages' read states
+(`test/access/detail-pages.test.tsx`, registered in the truthful-state registry), the erasure
+impact and the lifecycle block. One test fixture was corrected to the contract: an OAuth
+client's id is `cli_…` (it was `ocl_…`).
+
+No browser walkthrough was run (NOT EXECUTED): the pages were not checked visually in Chromium.
+
+## 3. Files outside the listed ownership (small, additive)
+
+- `apps/web/src/shell/breadcrumb-trail.ts`: three trail entries for the new routes.
+- `apps/web/src/features/infrastructure/parts.tsx`: `InfraPage` takes `actions`.
+- `apps/web/src/features/infrastructure/retirement.tsx`: `RetiredBadge` renders `Badge`; the
+  `Effects` Card and the retired note are unboxed. WEB-1 may touch this file for a generic
+  impact preflight (P1-1); the changes are local to three components.
+- `apps/web/src/features/infrastructure/nodes-page.tsx` and `keys.ts`: Load more and row links.
+- `apps/web/src/routeTree.gen.ts`: regenerated by the router generator (four routes moved to
+  `index.tsx`, three detail routes added).
+
+## 4. Not done, and what it needs
+
+- **Product/project edit entry on the project home**: `features/projects` belongs to WEB-1. The
+  entry is ready to link: `/settings/projects?edit=<projectId>` opens the edit sheet for any
+  project, past the first page too. WEB-1 (or the integration) can add an "Edit project" button
+  that links there.
+- **One page frame** (P2-8): `SettingsFrame`, `InfraPage` and the Access pages' frames still
+  differ in width and header size; merging them touches WEB-1's detail pages. PLANNED.
+- **Service account and people lists page through their first 200** with the existing "more
+  exist" notice; `listIdentities` has no `q` (U4 #6), so a text search past the first page needs
+  the backend.
+- **Backend needs** (contracts and application are outside this workstream):
+  1. Identity erasure revokes neither grants nor API keys; they only stop authenticating. An
+     explicit revocation in the erase kind would make the records say so (`revoked_reason =
+     identity_erased`) and let the dialog say "revoked".
+  2. A `last owner` preflight (`GET /identities/{id}/erasure-preflight` or a field on the
+     identity) so the dialog can say before the plan that this person cannot be erased.
+  3. `q` on `listIdentities`, `listOAuthClients`, `listServers`, `listClusters`, `listNodes`
+     (U4 #6, #8, discovery P2-3).
+- **Remaining middots** outside this workstream's files: `sql/side-panel.tsx`,
+  `infrastructure/cluster-detail.tsx`, `infrastructure/node-detail.tsx`,
+  `targets/register-page.tsx`.
+
+## 5. Documents updated
+
+- `exponetdb-docs/11-ui/design-system.md`: "Create and edit", "Whole-row links" (from
+  `72bb8c9`), "Detail pages" with `LifecycleSection`, the quiet-badge rule.
+- `exponetdb-docs/11-ui/information-architecture.md`: Access resource pages, erasure impact,
+  URL filters, settings and infrastructure create/paging.
+- `exponetdb-docs/11-ui/third-party-register.md`: the `badge.tsx` row (from `72bb8c9`).

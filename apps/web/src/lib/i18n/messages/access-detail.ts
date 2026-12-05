@@ -47,6 +47,7 @@ export const accessDetailMessages = {
   'access.client.lifecycle.none': 'Nothing to decide for this client.',
   'access.client.disable.grants': 'Active grants now: {count}.',
   'access.client.disable.grants.notReported': 'The server does not report its active grants.',
+  'access.clients.new': 'Add client',
   'access.clients.column.name': 'Name',
   'access.clients.column.registration': 'Registration',
   'access.clients.column.state': 'State',
