@@ -43,7 +43,16 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     title: 'ExponetDB',
     description: 'the Control Plane image (serve, worker, gateway) with the Web App',
     workspaceRoots: ['apps/server', 'apps/web'],
-    extraPaths: ['Dockerfile', '.dockerignore', 'bun.lock', 'package.json'],
+    // The image bundles the notices and licenses (apps/server/scripts/bundle.ts).
+    extraPaths: [
+      'Dockerfile',
+      '.dockerignore',
+      'bun.lock',
+      'package.json',
+      'THIRD_PARTY_NOTICES.md',
+      'LICENSE',
+      'LICENSES/',
+    ],
     versionFiles: [
       { kind: 'package-json', path: 'apps/server/package.json' },
       { kind: 'dockerfile-arg', path: 'Dockerfile', name: 'EXPONETDB_VERSION' },
@@ -57,7 +66,7 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     title: 'ExponetDB CLI',
     description: 'the `exponetdb` command-line client (packed tarball)',
     workspaceRoots: ['apps/cli'],
-    extraPaths: ['bun.lock', 'package.json'],
+    extraPaths: ['bun.lock', 'package.json', 'LICENSE'],
     versionFiles: [
       { kind: 'package-json', path: 'apps/cli/package.json' },
       { kind: 'ts-const', path: 'apps/cli/src/version.ts', name: 'CLI_VERSION' },
