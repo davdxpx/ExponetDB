@@ -4368,7 +4368,7 @@
       "tierSemantics": "none",
       "title": "Review live role bindings that reach production",
       "verification": "none",
-      "wave": "after 9"
+      "wave": "maturation"
     },
     {
       "basis": "resources.md (Access)",
