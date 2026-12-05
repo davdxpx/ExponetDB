@@ -70,7 +70,12 @@ import { AdoptRepository, RepositoriesTable } from './repositories.tsx'
  * inline operations, never a direct restore: execution is human-only on the
  * plan page.
  */
-export function TargetBackupsPage(): ReactNode {
+export function TargetBackupsPage({
+  showRetired = false,
+}: {
+  /** `?repositories=all`: retired repository records are listed too. */
+  readonly showRetired?: boolean
+}): ReactNode {
   return (
     <TargetPage section="backups" description={t('wave9.backups.description')}>
       {(target) =>
@@ -83,7 +88,11 @@ export function TargetBackupsPage(): ReactNode {
             <p>{t('wave9.backups.noPlacement.body')}</p>
           </StateMessage>
         ) : (
-          <ClusterBackups target={target} clusterId={target.placement.clusterId} />
+          <ClusterBackups
+            target={target}
+            clusterId={target.placement.clusterId}
+            showRetired={showRetired}
+          />
         )
       }
     </TargetPage>
@@ -98,9 +107,11 @@ interface Started {
 function ClusterBackups({
   target,
   clusterId,
+  showRetired,
 }: {
   readonly target: Target
   readonly clusterId: string
+  readonly showRetired: boolean
 }): ReactNode {
   const { client } = useApi()
   const Link = useLinkComponent()
@@ -129,6 +140,7 @@ function ClusterBackups({
     refusals,
   } as const
   const cluster = clusterPath(clusterId)
+  const backupsHref = `/t/${target.path.split('/').map(encodeURIComponent).join('/')}/backups`
   return (
     <div className="flex flex-col gap-8">
       <Section
@@ -218,6 +230,8 @@ function ClusterBackups({
               repositories={value.repositories}
               refusals={refusals}
               onRunbook={setRunbook}
+              showRetired={showRetired}
+              filterHrefs={{ live: backupsHref, all: `${backupsHref}?repositories=all` }}
             />
           )}
         />
