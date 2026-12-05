@@ -49,6 +49,7 @@ import {
   type VerificationFilter,
 } from './history-model.ts'
 import { EvidenceNote, PlanBundlesAction } from './plan-bundles.tsx'
+import { LedgerRowActions, ReconcileAction, ResumeAction } from './recovery.tsx'
 
 /**
  * The target's ledger (`GET /targets/{t}/migrations`, `migrations.read`): the
@@ -186,6 +187,7 @@ function LedgerBody({
           type="warning"
           title={t('migrations.ledger.mirrorDiffers.title')}
           description={t('migrations.ledger.mirrorDiffers.body')}
+          actions={<ReconcileAction targetPath={context.path} />}
         />
       )}
       {status.incompleteNontransactional === undefined ||
@@ -203,6 +205,13 @@ function LedgerBody({
                 </span>
               ))}
             </>
+          }
+          actions={
+            <div className="flex flex-wrap gap-3">
+              {status.incompleteNontransactional.map((id) => (
+                <ResumeAction key={id} migrationId={id} targetPath={context.path} />
+              ))}
+            </div>
           }
         />
       )}
@@ -528,21 +537,24 @@ function LedgerTable({
                 <Verification entry={entry} />
               </TableCell>
               <TableCell>
-                {isMigrationId(entry.migrationId) ? (
-                  <ViewSqlButton
-                    bundle={{
-                      projectId: context.projectId,
-                      migrationId: entry.migrationId,
-                      name: entry.name,
-                      targetPath: context.path,
-                    }}
-                    // The open panel is in the address (`?migration=`), so a link opens it again.
-                    open={search.migration === entry.migrationId}
-                    onOpenChange={(open) =>
-                      change({ migration: open ? entry.migrationId : undefined })
-                    }
-                  />
-                ) : null}
+                <div className="flex flex-col items-end gap-1">
+                  {isMigrationId(entry.migrationId) ? (
+                    <ViewSqlButton
+                      bundle={{
+                        projectId: context.projectId,
+                        migrationId: entry.migrationId,
+                        name: entry.name,
+                        targetPath: context.path,
+                      }}
+                      // The open panel is in the address (`?migration=`), so a link opens it again.
+                      open={search.migration === entry.migrationId}
+                      onOpenChange={(open) =>
+                        change({ migration: open ? entry.migrationId : undefined })
+                      }
+                    />
+                  ) : null}
+                  <LedgerRowActions entry={entry} targetPath={context.path} />
+                </div>
               </TableCell>
             </TableRow>
           )

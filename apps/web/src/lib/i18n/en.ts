@@ -16,6 +16,7 @@ import { connectionsMessages } from './messages/connections.ts'
 import { executionRolesMessages } from './messages/execution-roles.ts'
 import { fleetMessages } from './messages/fleet.ts'
 import { infrastructureMessages } from './messages/infrastructure.ts'
+import { migrationRecoveryMessages } from './messages/migration-recovery.ts'
 import { oauthMessages } from './messages/oauth.ts'
 import { plansMessages } from './messages/plans.ts'
 import { projectsMessages } from './messages/projects.ts'
@@ -135,6 +136,7 @@ export const CATALOG_PARTS = {
   executionRoles: executionRolesMessages,
   repositoryLifecycle: repositoryLifecycleMessages,
   clusterAdmin: clusterAdminMessages,
+  migrationRecovery: migrationRecoveryMessages,
 } as const
 
 export const en = {
@@ -162,6 +164,7 @@ export const en = {
   ...executionRolesMessages,
   ...repositoryLifecycleMessages,
   ...clusterAdminMessages,
+  ...migrationRecoveryMessages,
 } as const
 
 export type MessageKey = keyof typeof en

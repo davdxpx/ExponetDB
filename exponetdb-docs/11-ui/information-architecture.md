@@ -368,6 +368,22 @@ else on this page still holds.
   history (`q`, `origin`, `verification`, `sort`, `page`, `size`, the open SQL
   panel `migration`), the timeline's newest 25 bundles widened by 100 on
   request, the import report summarized and paged with undecided items first.
+  **[DECIDED, maturation WEB-1]** Recovery lives where a person meets the
+  problem: each applied row of the history has an "Actions" menu with
+  "Verify again" (`verifyMigration`, an operation that runs verify.sql after
+  a dialog, then its operation page) and "Plan rollback"
+  (`planMigrationRollback`, created at once: a plan changes nothing and its
+  review page is the confirmation; a refusal such as dependents applied shows
+  its details in the row); the warning about a stopped non-transactional
+  bundle carries "Plan resume of <id>" (`planMigrationResume`, optional
+  cleanup); the warning that the mirror differs carries "Plan ledger
+  reconciliation" (`planLedgerReconcile`, `adopt_target` with a note;
+  `flag_untrusted` is not offered while OD-59 is open). The import view
+  without a report offers "Plan an import analysis" (`planImportAnalysis`:
+  an empty nonprod scratch target of the project, a baseline name, the
+  legacy `.sql` files read in the browser and sent in name order, the legacy
+  ledgers to read). The timeline view ends with "Purge unused revisions"
+  (`planRevisionPurge`, OD-70, `operations.recover`, a reason).
 - **Servers and clusters** end with "Remove from ExponetDB"
   ([`registry.md` §4.4](../02-control-plane/registry.md#44-retiring-a-server-or-a-cluster)):
   what removal does and never does, what blocks it now bottom-up with links,
