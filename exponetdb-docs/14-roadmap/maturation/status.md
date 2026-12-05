@@ -23,9 +23,13 @@ Each session writes its report to [`reports/<ID>.md`](./reports/).
 | WEB-1 | Web entries for every backend capability without one, structured refusal details, no confirmation on effect-free plan creation | `session_01LmQmg8oGSeheSBiHdZuzkq` | `feat/maturation-web-lifecycle` | running |
 | WEB-2 | One create/edit pattern, Access detail pages, typed erasure, URL state, visual noise | `session_01LmQmgBMFr5MEobWL2TJZbh` | `feat/maturation-web-patterns` | running |
 | CI | Quickstart lab test (`DATA_READ_NOT_PERMITTED` on staging) | `session_01LmQmg85EM6jYLDcEMMz4By` | `feat/maturation-ci-quickstart` | running |
-| LAB | Browser walkthrough lab (`tooling/dev/walkthrough`) | `session_01LmQmg8F4Cpe3mtYawN6QBD` | `feat/maturation-walkthrough-lab` | running |
+| LAB | Browser walkthrough lab (`tooling/dev/walkthrough`) | `session_01LmQmg8F4Cpe3mtYawN6QBD` | `feat/maturation-walkthrough-lab` | **done, integrated** (`db6540fe`): 60/60 pages rendered for 4 people with passkey sign-in, password+TOTP 8/8, REST and MCP ([report](./reports/LAB.md)) |
 | BG-UI | Break-glass Web App and CLI | — | — | waits for BG |
-| UXT | Persona walkthroughs in the browser | — | — | waits for LAB |
+| UXT-1 | Walkthrough: newcomer + developer (Sonnet) | `session_01LmQmg7Esm1iBRdU1vRwixa` | `feat/maturation-uxt-1` | running |
+| UXT-2 | Walkthrough: PostgreSQL admin + infrastructure engineer (Sonnet) | `session_01LmQmg7RPmnYaidySjjkgbo` | `feat/maturation-uxt-2` | running |
+| UXT-3 | Walkthrough: security admin + restricted users (Sonnet) | `session_01LmQmg7ixD7pExQQ9fhqCUT` | `feat/maturation-uxt-3` | running |
+| UXT-4 | Walkthrough: incident responder + expiring authorization (Sonnet) | `session_01LmQmgAc16BWxJENMqBDMM4` | `feat/maturation-uxt-4` | running |
+| UXT-5 | Walkthrough: autonomous AI agent over MCP (Sonnet) | `session_01LmQmgBJCnv7kxoURKWf4yD` | `feat/maturation-uxt-5` | running |
 | REV | Independent adversarial reviews of each integrated workstream | — | — | waits for integration |
 
 Done in the orchestrating session: CI fixes on the integration branch (VC-056
