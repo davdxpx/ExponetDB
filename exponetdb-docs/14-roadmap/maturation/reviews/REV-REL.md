@@ -187,3 +187,67 @@ environment or setting was created or changed.
 5. Merge; immediately run `release` → `bootstrap` on the merge commit, `components=all`, dry run first.
 6. Run `label-sync` once by hand.
 7. Apply the ruleset (replace `EXPONET_BOT_APP_ID`) only after a first cut by the app has worked (P2-4).
+
+## Addendum: re-review of d0c3ddc
+
+| | |
+|---|---|
+| Reviewed | `feat/maturation-release-process` at `d0c3ddc`; the fix commits `3854f56`, `a9a39c4`, `d0c3ddc` on top of the merge of `main` (`34baa7c`); diff `34baa7c..d0c3ddc` (20 files, +1188 −358) |
+| Resolution table | [REL report §7](../reports/REL.md) |
+| GitHub | PR #80 (draft) at `d0c3ddc`: check runs read with `gh api`, nothing written |
+| Date | 2026-12-05 |
+
+### Final verdict: merge (once PR #80's own checks are green)
+
+Every P1 and P2 finding is fixed or deliberately documented, and the fixes
+hold up under the scenarios below. The fixes introduced no new P1 or P2.
+Four new P3 points remain (below); none of them blocks the merge. Merge
+conditions that are not code:
+
+1. **PR #80's `PR checks` is red, correctly.** Its description carries the
+   session footer, so the check reports "a link to an assistant session" and
+   "a 'generated with' badge" (check run 145829372626). This is a true
+   positive. The description must lose the footer before the merge, or the
+   owner decides otherwise. Every session-opened PR will hit the same rule.
+2. `ci-ok` and the TypeScript job of PR #80 were still running at the time of
+   this addendum; they must finish green.
+3. The owner steps of `versioning.md` §9 in that order: environment first,
+   then the merge, the bootstrap, and `RELEASE_TRAIN=on`.
+
+### The original findings, checked
+
+| Finding | Status | Evidence |
+|---|---|---|
+| P1-1 pending cut cancelled | **Fixed.** | `release.yml`: job-level groups `release-drafts` (cancel-in-progress) and `release-cut` (never cancels a running cut). A drafts run can no longer displace a cut. A pending cut replaced by a newer pending cut loses nothing: `decideCut` (`train.ts`) now derives the immediate cut from every pending counted merge with `release: now`/`security`/`security:` instead of the triggering SHA. The schedule cut also cuts urgent merges. **Cut twice?** No: once cut, the base tag moves and the merge is no longer pending; `[skip ci]` keeps the release commit from producing a `workflow_run`. |
+| P1-2 attribution by subject | **Fixed.** | `withPullRequests` (`main.ts`) resolves each first-parent commit through `GET /commits/{sha}/pulls` and keeps the PR whose `merge_commit_sha` is the commit and that is merged. Real run with a token: #60 to #78 are attributed with links; the two non-PR merges of the simulated history (`34baa7c`, `96c4d10`) appear as **warnings** in the run and in the plan or draft body, not in a collapsed block. Squash merges are covered through `merge_commit_sha`. With several PRs per commit, only the PR whose merge made the commit counts. Rate: one call per first-parent commit per run (cached per run); fine for the installation token, see N-4 for `github.token`. |
+| P2-1 tagged but unpublished | **Fixed.** | `buildPlan` marks a base tag on a release commit without a published release as interrupted; `finishInterrupted` publishes it (it reuses a draft with that tag name). Drafts are matched by `tag_name`; a draft whose tag exists is never reused or deleted (`pendingDrafts`). |
+| P2-2 major label | **Fixed.** | `major: <component>` per component; `bump(1.0.0-alpha.1, forceMajor)` now gives `1.0.0` (`semver.ts`); `breaking: <component>` narrows `!`. Tests cover both. |
+| P2-3 root files | **Fixed.** | Root `package.json`/`bun.lock` are no component paths. A `bun.lock` diff becomes `bun.lock#<key>` per changed package entry and counts only for components whose run-time closure (resolved in `bun.lock`) contains it. Spot checks on real commits: `af94830c` (hono, @hono/node-server, seroval, cross-spawn) gives `exponetdb` only; `0e23af0e` (zod, undici, fast-uri) gives `exponetdb,cli`. The simulated plan no longer lists the release-train tooling commit for ExponetDB or the CLI. |
+| P2-4 422 under a ruleset | **Fixed.** | After 422/409, `getRef(heads/main)` decides: unchanged gives red with GitHub's message and the fallback hint, without a retry or orphan commits; moved gives a re-plan. |
+| P2-5 provenance | **Fixed, consistent with CLAUDE.md.** | One `ATTRIBUTION` set for title, description and every commit message: assistant or bot `Co-Authored-By`, `Claude-Session:`, `claude.ai/code`, session ids, the assistant e-mail address, "generated with" badges, "written by Claude". Product names and `claude.ai/oauth/…` pass. Confirmed on GitHub: PR #80's footer is caught. |
+| P2-6 red before bootstrap, unprotected environment | **Fixed.** | The preflight job (no environment, `actions: read`) stops green with a notice unless `RELEASE_TRAIN=on`. On every event it refuses a missing `release` environment or one whose deployment branches are anything but `branch:main`. Hence no job with `environment: release` can create the environment. See N-2 for the error text. |
+| P2-7 never ran on GitHub | **Fixed for CI and PR checks.** | PR #80: "Workflows and labels (actionlint)" **success** on the runner (with shellcheck), "Changes" success, labels written (`area: …`, `risk: high`, `size: XL`, `type: feat`), the single comment written. `release.yml` itself cannot run before the merge (push, schedule and `workflow_run` on `main`). Its first real run is the owner's `workflow_dispatch` `plan`. |
+| P2-8 CI gate vs red `main` | **Documented** (orchestrator's decision). | Acceptable: fails closed. |
+| P3-1 to P3-5 | Fixed or documented as listed in REL §7. | `escapeText`, tag-name draft matching, sticky-label warnings, case-insensitive exception line, `publish-image` refuses an existing version tag, `%`/CR escaping. |
+
+### New or remaining points (all P3)
+
+- **N-1 · Direct pushes with a conventional subject count silently. CONFIRMED.** A first-parent commit without a pull request whose subject parses (`feat: …`) counts on its subject, without labels and without a warning. Only an unparseable subject is "unattributed". In the simulated plan, `e966cad` and `a9a39c4` (no PRs) are counted for node-agent with a commit link. REL §7 suggests every change without an attributable PR warns, and the orchestrator's brief expected a warning. Impact is small: under the ruleset only exponet-bot can push, and its commits are release commits. Fix: mark every commit without a PR as unattributed (still counted if its subject parses, but listed in the warning block), or correct the claim. Rebase merges (forbidden by the ruleset) would count the non-last commits on their own subjects next to the PR title.
+- **N-2 · Preflight reports every API failure as "does not exist". PLAUSIBLE.** `release.yml` preflight: `gh api …/environments/release 2>/dev/null` failing for any reason (403 from a token permission, rate limit, 5xx) yields "the environment does not exist". It fails closed, which is right, but the text misleads. Whether `actions: read` is enough for the two environment endpoints is not verifiable before the merge. Fix: print the HTTP status. The owner's first `workflow_dispatch` `plan` proves it.
+- **N-3 · Drafts and cuts now run in parallel. PLAUSIBLE, self-healing.** A drafts run that read the releases before a concurrent cut published `<c>@<v>` can still PATCH that release back to `draft: true`. Its `getRef(tags/…)` check narrows the window but does not close it. The next cut's interrupted detection (tagged release commit, no published release) republishes it, so nothing is lost for good. Also, a skip-path cut and a drafts run can both create a draft; the next run deletes the extra. Fix if wanted: let `publish` create a new release and delete the draft afterwards, so a drafts PATCH can only hit a draft.
+- **N-4 · Calls per run grow with the pending range. PLAUSIBLE.** `GET /commits/{sha}/pulls` runs for every first-parent commit since each component's base, on every push (drafts) and every CI completion. The manual-only SDK can accumulate a long range. With the `github.token` fallback (1000 requests/hour) a long unreleased SDK range and frequent merges could hit the limit. With the app token this is not a concern. Fix: cache by SHA across runs (e.g. in the draft body) or stop at the newest tag of any component for shared commits.
+- A manual `cut` of chosen components that replaces a pending immediate cut in `release-cut` releases only the chosen components. An urgent merge of another component then waits for the next CI success or the daily cut. This is noted only; manual cuts are deliberate.
+
+### Commands run (addendum)
+
+| Command | Result |
+|---|---|
+| `git diff 34baa7c..origin/feat/maturation-release-process` | read in full for `.github/workflows/`, `tooling/release/*`, `tooling/pr/quality.ts` |
+| `cd tooling && bunx vitest run` (worktree at `d0c3ddc`) | 277 passed, 1 failed: TC-050 model evals, which runs vitest inside `apps/server` whose `node_modules` the worktree lacked (environment, not the change); the release, PR-quality and workflow suites: **86 passed** |
+| `bunx biome check tooling .github` | clean |
+| `release plan` on a clone with tags at `2c6634a`, head `d0c3ddc`, with and without a read token | exit 0; attribution and warnings as in the table; tooling commit no longer counted for ExponetDB and the CLI |
+| `changedPaths` and `componentsForPaths` on real lockfile commits | `af94830c` gives exponetdb; `0e23af0e` gives exponetdb, cli; `383852a3` (vite) gives exponetdb |
+| `gh api …/commits/d0c3ddca/check-runs` | actionlint **success**, Changes success, host scenarios and backup lab success so far; `PR checks` failure (true positive, see above); TypeScript, PostgreSQL, browser, image, Go, `ci-ok` still running |
+| `gh api …/issues/80/labels`, `…/comments` | derived labels and the single PR-checks comment present |
+
+Nothing was written to GitHub by this review.
