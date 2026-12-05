@@ -5,7 +5,7 @@ software-engineering agent that must get a schema change into production for
 its human, using only `/mcp`. Lab: `tooling/dev/walkthrough` (commit
 `db6540f`), people `owner`, `admin`, `developer` (staging only), `viewer`.
 Date: 2026-12-05. The discovery reports were not read before the test.
-Full call log: [`UXT-5/calls.md`](./UXT-5/calls.md) (condensed; 81 calls).
+Full call log: [`UXT-5/calls.md`](./UXT-5/calls.md) (condensed; 76 calls).
 
 **Labels.** EXECUTED = I ran it against the lab and saw the response.
 INFERRED = concluded from responses or schemas, not run. NOT EXECUTED =
