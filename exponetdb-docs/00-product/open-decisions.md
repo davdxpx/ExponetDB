@@ -2205,6 +2205,12 @@ History:
 
 - **Status.** OPEN (raised 2026-12-05 by the maturation workstream STAB, finding STB-05, kept
   open by the review REV-STAB F2). Pre-existing: these kinds never had a dispatch re-check.
+- **Provisional decision.** Option (a) is adopted provisionally by the orchestrating session's
+  [D-25](../14-roadmap/maturation/decisions.md) (2026-12-05, review REV-ACC R-1), because
+  time-bound and incident access make a lapsed applier routine: the access kinds re-check the
+  applier's live authority (`planAuthorityHolds`) and the approvals at dispatch, without the
+  registry policy re-check, and fail `GRANT_REVOKED` before anything runs. The exemption list is
+  empty. Stays open for the owner's confirmation.
 - **Question.** The worker's dispatch admission re-checks authority, policy and approvals for
   every kind it runs except the five `access.*` kinds (`access.role_binding.create`,
   `access.role_binding.delete`, `access.identity.enable`, `access.identity.erase`,
