@@ -32,7 +32,7 @@ const OPEN_REFRESH = `SELECT 1 FROM operations.operations o
   JOIN operations.plan_bodies b ON b.plan_id = o.plan_id
   WHERE o.kind = 'backup.catalog.refresh'
     AND o.state IN ('awaiting_approval', 'queued', 'running', 'verifying', 'needs_reconciliation')
-    AND (b.body::jsonb #>> '{content,clusterId}') = $1
+    AND (replace(b.body, '\\u0000', '\\ufffd')::jsonb #>> '{content,clusterId}') = $1
   LIMIT 1`
 
 /**
