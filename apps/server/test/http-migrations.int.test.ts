@@ -906,10 +906,13 @@ describe('break-glass over REST', () => {
           WHERE action = 'breakglass.activated' ORDER BY seq DESC LIMIT 1`,
       ),
     )
+    // The reason is bound by digest and length, never copied (BG-5).
     expect(audit.rows[0]?.changes).toMatchObject({
       grantId: granted.body.grantId,
-      reason: 'Hotfix for an outage, staging is down.',
+      reasonLength: 'Hotfix for an outage, staging is down.'.length,
+      reasonSha256: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
     })
+    expect(audit.rows[0]?.changes).not.toHaveProperty('reason')
 
     const planned = await owner.browser.call(
       'POST',

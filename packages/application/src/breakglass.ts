@@ -138,10 +138,13 @@ export class BreakGlassUseCases {
               targetPath: target.path,
               tier: target.tier,
             } as never,
+            // The reason is bound by its digest and length (BG-5): it is up to 2,000 characters of
+            // untrusted text kept with the grant, while a change value holds at most 256.
             changes: {
               grantId: grant.grantId,
               rules: [...grant.rules],
-              reason: grant.reason,
+              reasonLength: [...grant.reason].length,
+              reasonSha256: sha256Text(grant.reason),
               expiresAt: grant.expiresAt,
               maxUses: grant.maxUses,
             },
@@ -252,7 +255,7 @@ export class BreakGlassUseCases {
             grantState: record.state,
             activatedBy: record.activatedBy.identityId,
             noteLength: [...request.note].length,
-            noteSha256: `sha256:${createHash('sha256').update(request.note, 'utf8').digest('hex')}`,
+            noteSha256: sha256Text(request.note),
           },
           result: { status: 'succeeded' },
         },
@@ -284,4 +287,9 @@ async function recipients(
     identityId: r.text('identity_id') as IdentityId,
     email: r.textOrNull('email'),
   }))
+}
+
+/** `sha256:` and the hex digest of a text's UTF-8 bytes (an audit binding without the text). */
+function sha256Text(text: string): string {
+  return `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`
 }
