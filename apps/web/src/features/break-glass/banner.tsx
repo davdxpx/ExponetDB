@@ -43,8 +43,8 @@ export function BreakGlassBanner({ pathname }: { readonly pathname: string }): R
   return (
     <div className="flex flex-col empty:hidden" data-break-glass-banner="">
       {holds(me, 'breakglass.activate') ? <OwnGrants /> : null}
-      {/* In-product notifications go to owners, admins and activators only. */}
-      {manager || holds(me, 'breakglass.activate') ? <Notifications manager={manager} /> : null}
+      {/* The inbox is the owners' and admins' (policy.manage); activators are owners. */}
+      {manager ? <Notifications manager={manager} /> : null}
       {target === undefined ? null : (
         <TargetGrants
           path={target.path}
