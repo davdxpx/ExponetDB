@@ -89,6 +89,9 @@ describe('the People page', () => {
       expect(card(OTHER).textContent).toContain('Product prd_01JZ0000000000000000000001'),
     )
     expect(screen.getByRole('region', { name: 'Lifecycle' })).toBeInTheDocument()
+    // The factors are statements one per line, never joined by separator characters.
+    expect(card(OTHER).querySelectorAll('[data-factors] li')).toHaveLength(4)
+    expect(card(OTHER).textContent).not.toContain(' · ')
     expectInert(page.container)
     expect(await axeViolations(page.container)).toEqual([])
   })

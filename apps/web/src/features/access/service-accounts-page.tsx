@@ -9,7 +9,6 @@ import {
   TableRow,
 } from '@exponetdb/ui'
 import {
-  Admonition,
   PageContainer,
   PageHeader,
   PageHeaderAside,
@@ -95,11 +94,14 @@ export function ServiceAccountsPage({
       </PageHeader>
       <PageContainer>
         <div className="flex flex-col gap-4 pt-6">
-          <Admonition
-            type="info"
-            title={t('access.services.ceiling.title')}
-            description={t('access.services.ceiling.body')}
-          />
+          {/* One rule in a sentence: plain text under the header, not a boxed callout. */}
+          <p className="m-0 max-w-prose text-sm text-foreground-light" id="service-ceiling">
+            <span className="font-medium text-foreground">
+              {t('access.services.ceiling.title')}
+            </span>
+            {'. '}
+            {t('access.services.ceiling.body')}
+          </p>
           {canManage ? null : (
             <p className="m-0 text-sm text-foreground-light">{t('access.manage.missing')}</p>
           )}
