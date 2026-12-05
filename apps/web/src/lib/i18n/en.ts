@@ -19,6 +19,7 @@ import { oauthMessages } from './messages/oauth.ts'
 import { plansMessages } from './messages/plans.ts'
 import { projectsMessages } from './messages/projects.ts'
 import { refusalMessages } from './messages/refusals.ts'
+import { repositoryLifecycleMessages } from './messages/repository-lifecycle.ts'
 import { schemaMessages } from './messages/schema.ts'
 import { settingsMessages } from './messages/settings.ts'
 import { sqlMessages } from './messages/sql.ts'
@@ -131,6 +132,7 @@ export const CATALOG_PARTS = {
   settings: settingsMessages,
   refusals: refusalMessages,
   executionRoles: executionRolesMessages,
+  repositoryLifecycle: repositoryLifecycleMessages,
 } as const
 
 export const en = {
@@ -156,6 +158,7 @@ export const en = {
   ...settingsMessages,
   ...refusalMessages,
   ...executionRolesMessages,
+  ...repositoryLifecycleMessages,
 } as const
 
 export type MessageKey = keyof typeof en
