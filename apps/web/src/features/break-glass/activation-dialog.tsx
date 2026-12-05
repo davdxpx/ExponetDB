@@ -160,7 +160,11 @@ function ActivationForm({
   const status = availabilityStatus(av)
   const degraded = av.notification.enabledChannels === 0
   const rules = choosableRules(av)
-  const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(rules.map((r) => r.id)))
+  // Preselected only from a denied plan (its failed rules); from a target nothing is chosen for
+  // the person: overriding more than needed raises the risk tier and the blast radius.
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(
+    () => new Set(planId === undefined ? [] : rules.map((r) => r.id)),
+  )
   const [extras, setExtras] = useState<readonly ExtraTarget[]>([])
   const [incident, setIncident] = useState('')
   const [reason, setReason] = useState('')

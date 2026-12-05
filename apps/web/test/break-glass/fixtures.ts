@@ -175,7 +175,7 @@ export function grantDetail(over: Partial<GrantDetail> = {}): GrantDetail {
         operation: {
           state: 'succeeded',
           applyOutcome: 'applied',
-          verificationOutcome: 'verified',
+          verificationOutcome: 'passed',
           errorCode: null,
         },
       },

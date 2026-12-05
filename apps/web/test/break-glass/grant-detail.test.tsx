@@ -37,7 +37,7 @@ describe('the grant detail', () => {
     expect(timeline.textContent).toContain('The system')
     expect(timeline.textContent).toContain(NEW_PLAN)
     const use = document.querySelector('[data-use="1"]') as HTMLElement
-    expect(use.textContent).toContain('Apply applied, verification verified')
+    expect(use.textContent).toContain('Apply applied, verification passed')
     expect(within(use).getByRole('link', { name: OP2 })).toHaveAttribute(
       'href',
       `/changes/operations/${OP2}`,

@@ -343,7 +343,10 @@ export function reviewChecklist(detail: GrantDetail): readonly CheckItem[] {
   if (uses.length === 0) {
     items.push({ id: 'outcomes', ok: true, text: t('breakGlass.review.check.outcomesNone') })
   } else {
-    const verified = uses.filter((use) => use.operation.verificationOutcome === 'verified').length
+    // The operation's verification outcome is `passed` (older wording `verified` counts too).
+    const verified = uses.filter((use) =>
+      ['passed', 'verified'].includes(use.operation.verificationOutcome),
+    ).length
     items.push({
       id: 'outcomes',
       ok: verified === uses.length,
