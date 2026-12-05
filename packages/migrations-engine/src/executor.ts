@@ -62,26 +62,8 @@ export type StepResult =
       readonly position: number | null
       /** L0: the gate's summary (never target data). */
       readonly gate: JsonObject | null
-      /**
-       * The server's message and hint of a failed statement (maturation F-09): untrusted text that
-       * may quote data; the kind decides what of it is kept. Absent for every other failure.
-       */
-      readonly server?: StatementServerText
     }
   | { readonly result: 'unknown' }
-
-/** What PostgreSQL said about a failed statement, without DETAIL (it can carry row values). */
-export interface StatementServerText {
-  readonly message: string | null
-  readonly hint: string | null
-}
-
-function serverTextOf(error: unknown): StatementServerText | undefined {
-  if (!(error instanceof TargetError)) return undefined
-  const message = error.server.message ?? null
-  const hint = error.server.hint ?? null
-  return message === null && hint === null ? undefined : { message, hint }
-}
 
 export interface StepInput {
   readonly session: TargetSession
@@ -126,7 +108,6 @@ function failed(
     readonly sqlstate?: string | null
     readonly position?: number | null
     readonly gate?: JsonObject | null
-    readonly server?: StatementServerText | undefined
   } = {},
 ): StepResult {
   return {
@@ -136,7 +117,6 @@ function failed(
     sqlstate: options.sqlstate ?? null,
     position: options.position ?? null,
     gate: options.gate ?? null,
-    ...(options.server === undefined ? {} : { server: options.server }),
   }
 }
 
@@ -316,7 +296,6 @@ export async function runTransactional(input: StepInput): Promise<StepResult> {
             statementIndex: statement.index,
             sqlstate: sqlstateOf(error),
             position: error instanceof TargetError ? (error.server.position ?? null) : null,
-            server: serverTextOf(error),
           },
         )
       }
@@ -510,7 +489,6 @@ export async function runReplayAutocommit(input: StepInput): Promise<StepResult>
           statementIndex: statement.index,
           sqlstate: sqlstateOf(error),
           position: error instanceof TargetError ? (error.server.position ?? null) : null,
-          server: serverTextOf(error),
         },
       )
     }
@@ -568,7 +546,6 @@ export type NontxResult =
       readonly position: number | null
       readonly partial: boolean
       readonly gate: JsonObject | null
-      readonly server?: StatementServerText
     }
   | { readonly result: 'unknown'; readonly statementIndex: number | null }
 
@@ -638,7 +615,6 @@ export async function runNontransactional(
     position: number | null,
     gate: JsonObject | null,
     leftArtifact: boolean,
-    server?: StatementServerText,
   ): Promise<NontxResult> => {
     const partial = k > from || from > 0 || leftArtifact
     if (session.usable) {
@@ -660,7 +636,6 @@ export async function runNontransactional(
       position,
       partial,
       gate,
-      ...(server === undefined ? {} : { server }),
     }
   }
   if (from === 0) {
@@ -751,7 +726,6 @@ export async function runNontransactional(
         error instanceof TargetError ? (error.server.position ?? null) : null,
         null,
         statement.autocommitOnly && ARTIFACT.test(statement.text),
-        serverTextOf(error),
       )
     }
     const changed = changedGuards(before, await readEngineGuards(reader))

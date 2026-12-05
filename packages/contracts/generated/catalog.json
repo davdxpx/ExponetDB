@@ -10269,6 +10269,7 @@
           "reason": {
             "enum": [
               "applied",
+              "partially_applied",
               "in_use",
               "dependents"
             ],
@@ -10292,7 +10293,7 @@
       },
       "group": "migrations",
       "message": "The bundle is applied on a target, in use by a plan or operation, or needed by another bundle.",
-      "remediation": "applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.",
+      "remediation": "applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or clean it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.",
       "retryable": false,
       "status": 409,
       "title": "Bundle cannot be discarded",

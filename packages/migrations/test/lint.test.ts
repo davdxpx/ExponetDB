@@ -996,3 +996,30 @@ describe('lock severity of tables created in the same bundle (maturation F-12)',
     expect(['high', 'critical']).toContain(r.bundles[1]?.lockSeverity)
   })
 })
+
+describe('IF NOT EXISTS never proves a new table (review REV-MIG P1-1)', () => {
+  const EXISTING =
+    'CREATE TABLE IF NOT EXISTS public.big (id bigint PRIMARY KEY, c int);\nGRANT SELECT ON public.big TO app;\nALTER TABLE public.big ADD COLUMN d int;\nCREATE INDEX big_c ON public.big (c);\n'
+  const NEW =
+    'CREATE TABLE public.big (id bigint PRIMARY KEY, c int);\nGRANT SELECT ON public.big TO app;\nALTER TABLE public.big ADD COLUMN d int;\nCREATE INDEX big_c ON public.big (c);\n'
+
+  for (const major of [16, 17, 18] as const) {
+    it(`counts every lock after IF NOT EXISTS on PostgreSQL ${major}`, () => {
+      const r = lint([bundle({ up: EXISTING, declared: 'potentially_breaking' })], { major })
+      expect(['high', 'critical']).toContain(r.bundles[0]?.lockSeverity)
+    })
+
+    it(`does not count the locks after an unconditional CREATE TABLE on PostgreSQL ${major}`, () => {
+      const r = lint([bundle({ up: NEW, declared: 'potentially_breaking' })], { major })
+      expect(['high', 'critical']).not.toContain(r.bundles[0]?.lockSeverity)
+    })
+  }
+
+  it('treats an IF NOT EXISTS table as one of unknown size for the size-gated rules', () => {
+    const r = lint([bundle({ up: EXISTING, declared: 'potentially_breaking' })])
+    // CREATE INDEX without CONCURRENTLY on a table that may exist and be large blocks production.
+    expect(finding(r, 'create_index_without_concurrently')).toMatchObject({ blocking: true })
+    const fresh = lint([bundle({ up: NEW, declared: 'potentially_breaking' })])
+    expect(finding(fresh, 'create_index_without_concurrently')?.blocking ?? false).toBe(false)
+  })
+})

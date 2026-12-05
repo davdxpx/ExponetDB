@@ -5609,17 +5609,13 @@
                       "revise",
                       "discard",
                       "retry",
-                      "resume"
+                      "resume",
+                      "fix_forward"
                     ],
                     "type": "string"
                   },
                   "maxItems": 4,
                   "type": "array"
-                },
-                "serverMessage": {
-                  "description": "Redacted; nonprod only.",
-                  "type": "string",
-                  "untrusted": true
                 },
                 "sqlstate": {
                   "anyOf": [
@@ -6723,17 +6719,13 @@
                       "revise",
                       "discard",
                       "retry",
-                      "resume"
+                      "resume",
+                      "fix_forward"
                     ],
                     "type": "string"
                   },
                   "maxItems": 4,
                   "type": "array"
-                },
-                "serverMessage": {
-                  "description": "Redacted; nonprod only.",
-                  "type": "string",
-                  "untrusted": true
                 },
                 "sqlstate": {
                   "anyOf": [
@@ -7843,17 +7835,13 @@
                       "revise",
                       "discard",
                       "retry",
-                      "resume"
+                      "resume",
+                      "fix_forward"
                     ],
                     "type": "string"
                   },
                   "maxItems": 4,
                   "type": "array"
-                },
-                "serverMessage": {
-                  "description": "Redacted; nonprod only.",
-                  "type": "string",
-                  "untrusted": true
                 },
                 "sqlstate": {
                   "anyOf": [
@@ -8405,17 +8393,13 @@
                             "revise",
                             "discard",
                             "retry",
-                            "resume"
+                            "resume",
+                            "fix_forward"
                           ],
                           "type": "string"
                         },
                         "maxItems": 4,
                         "type": "array"
-                      },
-                      "serverMessage": {
-                        "description": "Redacted; nonprod only.",
-                        "type": "string",
-                        "untrusted": true
                       },
                       "sqlstate": {
                         "anyOf": [
@@ -8942,17 +8926,13 @@
                       "revise",
                       "discard",
                       "retry",
-                      "resume"
+                      "resume",
+                      "fix_forward"
                     ],
                     "type": "string"
                   },
                   "maxItems": 4,
                   "type": "array"
-                },
-                "serverMessage": {
-                  "description": "Redacted; nonprod only.",
-                  "type": "string",
-                  "untrusted": true
                 },
                 "sqlstate": {
                   "anyOf": [

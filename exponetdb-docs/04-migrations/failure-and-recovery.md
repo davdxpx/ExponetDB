@@ -48,41 +48,37 @@ automatically, nothing in the ledger is edited
 
 ### 1.1 A failed statement, explained (E1)
 
-**[DECIDED]** (maturation F-09, 2026-12-05) The per-migration progress of
-the operation (`migrations[]` on the operation view, REST and MCP) explains
-a statement that failed with `MIGRATION_EXECUTION_FAILED` or
-`MIGRATION_LOCK_TIMEOUT`, besides `statementIndex` (counted from 0) and
-`sqlstate`:
+**[DECIDED]** (maturation F-09, 2026-12-05; corrected after review REV-MIG
+P1-2, [D-MIG-4](../14-roadmap/maturation/decisions.md)) The per-migration
+progress of the operation (`migrations[]` on the operation view, REST and
+MCP) explains a statement that failed with `MIGRATION_EXECUTION_FAILED` or
+`MIGRATION_LOCK_TIMEOUT` by **value-free facts only**, besides
+`statementIndex` (counted from 0) and `sqlstate`:
 
 - `condition`: PostgreSQL's condition name for the SQLSTATE (for example
   `undefined_table` for `42P01`), or of its class; on every tier, also for
   operations recorded before this change.
-- `serverMessage`: PostgreSQL's message, followed by its hint (`Hint: …`);
-  never `DETAIL`. Redacted like a verification detail (control characters
-  removed, e-mail addresses, runs of eight or more digits and long
-  token-like runs masked), at most 200 characters, marked untrusted.
-  **Nonprod targets only.** A message can quote a value of a row (an
-  invalid cast of existing data, a `RAISE` in a trigger): on production it
-  is not kept (the stored document records `messageWithheld: true`). The
-  person reproduces on the evidence target, where the message is shown.
-  This differs on purpose from data reads
-  ([`sql-execution-security.md`](../03-database-model/sql-execution-security.md)),
-  which never return a server message: a migration's statement is reviewed
-  bundle code run on a nonprod target by its author; a data read is a
-  question about rows.
-- `nextSteps`: the supported ways forward, most likely first: `revise` (the
-  bundle was applied nowhere, so its id may get a new revision with
-  corrected files: plan it again under the same migration id), `discard`
-  (the bundle will never be applied: [`migration-bundles.md`](./migration-bundles.md),
-  "Discarding a pending bundle"), `retry` (the same revision once a cause
-  outside the bundle is gone; first for a lock timeout, a deadlock or a
-  serialization failure), `resume` (only, when a non-transactional bundle
-  stopped part-way, §2).
+- `nextSteps`: the supported ways forward, most likely first. While the id
+  is applied on no target (a nonprod failure of a new bundle): `revise` (the
+  same migration id with corrected files is the next revision), `discard`
+  ([`migration-bundles.md`](./migration-bundles.md#revising-and-discarding-a-pending-bundle)),
+  `retry`. On production, or once any target has the id applied, its text
+  can no longer change: `fix_forward` (a later bundle that depends on it) and
+  `retry`. `retry` comes first for a lock timeout, a deadlock or a
+  serialization failure. Only `resume` when a non-transactional bundle
+  stopped part-way (§2).
 
-The engine stores the condition and the redacted text in the progress row's
-`gate` document under `failure` (no Control Store schema change); a guard
-or L0 failure keeps its own shape. The fields are flat and short because
-they are repeated in five MCP tool schemas under the tool-page budget.
+**PostgreSQL's message, hint and DETAIL are never read into the record.**
+A message can quote row values (an invalid cast of existing data quotes the
+value; a `RAISE` can carry a query result), and the operation is readable
+with `targets.read`, which is neither `data.read` nor subject to the masking
+of sensitive columns; redaction cannot make free text safe. The engine
+stores the condition name in the progress row's `gate` document under
+`failure` (no Control Store schema change). A person reads the message by
+reproducing the statement where they may read the data (a nonprod copy, the
+SQL editor's draft). Tested with a canary value in a failing cast and in a
+`RAISE` (`authoring.int.test.ts`): the canary is in no record of the
+operation.
 
 ## 2. Non-transactional migrations
 

@@ -1673,8 +1673,7 @@ export type MigrationProgress = {
   readonly gate?: MigrationGate
   readonly migrationId: string
   readonly name: string
-  readonly nextSteps?: ReadonlyArray<"revise" | "discard" | "retry" | "resume">
-  readonly serverMessage?: string
+  readonly nextSteps?: ReadonlyArray<"revise" | "discard" | "retry" | "resume" | "fix_forward">
   readonly sqlstate: string | null
   readonly statementIndex: number | null
   readonly verificationOutcome: "not_applicable" | "pending" | "passed" | "failed" | "partial" | "error"

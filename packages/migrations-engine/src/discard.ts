@@ -1,4 +1,5 @@
 import type { Queryable, Tx } from '@exponetdb/control-store'
+import type { PlanContent } from './content.ts'
 import { MigrationError } from './errors.ts'
 import { revisionsOf, storedStream } from './store.ts'
 
@@ -59,11 +60,13 @@ export async function discardBundle(
   },
 ): Promise<DiscardResult> {
   const { projectId, migrationId } = input
-  // One discard decision per project at a time: dependents and in-flight work are read once.
+  // One discard decision per project at a time, and none while a plan of the project is being
+  // made (planners hold the same key shared, review REV-MIG P2-2): a plan either committed before
+  // (and is seen as in_use) or reads this discard.
   await tx.query(
     'migrations.discards.lock',
     'SELECT pg_advisory_xact_lock(1163412546, hashtext($1))',
-    [`bundle-discard/${projectId}`],
+    [discardLockKey(projectId)],
   )
   const newest = (await revisionsOf(tx, projectId, migrationId))[0]
   if (newest === undefined) throw new MigrationError('NOT_FOUND')
@@ -95,6 +98,30 @@ export async function discardBundle(
       migrationId,
       reason: 'applied',
       targetIds: applied.rows.map((r) => r.text('target_id')).slice(0, 20),
+    })
+  }
+  // A non-transactional bundle that stopped part-way has no ledger row, but statements of it took
+  // effect and the target is blocked until resume or cleanup (review REV-MIG P2-1): the newest
+  // attempt per target decides.
+  const partial = await tx.query(
+    'migrations.discards.partial',
+    `SELECT DISTINCT ON (p.target_id) p.target_id, om.apply_outcome
+       FROM migrations.operation_migrations om
+       JOIN operations.operations o ON o.operation_id = om.operation_id
+       JOIN operations.plans p ON p.plan_id = o.plan_id
+       JOIN registry.targets t ON t.target_id = p.target_id
+      WHERE t.project_id = $1 AND om.migration_id = $2
+      ORDER BY p.target_id, o.created_at DESC, o.operation_id DESC`,
+    [projectId, migrationId],
+  )
+  const stuck = partial.rows
+    .filter((r) => ['partially_applied', 'unknown'].includes(r.text('apply_outcome')))
+    .map((r) => r.text('target_id'))
+  if (stuck.length > 0) {
+    throw new MigrationError('MIGRATION_BUNDLE_NOT_DISCARDABLE', {
+      migrationId,
+      reason: 'partially_applied',
+      targetIds: stuck.slice(0, 20),
     })
   }
   const quoted = `"${migrationId}"`
@@ -161,4 +188,35 @@ export async function discardedAt(
   const at = rows[0]?.date('discarded_at')
   if (at === undefined) throw new MigrationError('INTERNAL')
   return at.toISOString()
+}
+
+export function discardLockKey(projectId: string): string {
+  return `bundle-discard/${projectId}`
+}
+
+/** Planners: hold the project's discard lock shared until the plan commits (REV-MIG P2-2). */
+export async function holdDiscardLockShared(tx: Tx, projectId: string): Promise<void> {
+  await tx.query(
+    'migrations.discards.lock_shared',
+    'SELECT pg_advisory_xact_lock_shared(1163412546, hashtext($1))',
+    [discardLockKey(projectId)],
+  )
+}
+
+/** The binding a discard after planning changes: checked at accept and at execution start. */
+export async function discardedBindings(
+  q: Queryable,
+  content: Pick<PlanContent, 'projectId' | 'migrations'>,
+): Promise<{ binding: string; actual: string; hint: string }[]> {
+  const discards = await discardedRevisions(q, content.projectId)
+  const hit = content.migrations.find((m) => m.revision <= (discards.get(m.migrationId) ?? 0))
+  return hit === undefined
+    ? []
+    : [
+        {
+          binding: 'content',
+          actual: 'discarded',
+          hint: `${hit.migrationId} revision ${hit.revision} was discarded after this plan was made.`,
+        },
+      ]
 }

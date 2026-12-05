@@ -16,7 +16,6 @@ import {
   readLedgerMeta,
   readLedgerRows,
   readMigrationEvents,
-  redactDetail,
   TargetError,
   type TargetSession,
   takeTargetLock,
@@ -31,6 +30,7 @@ import {
   type ResumeBinding,
 } from './content.ts'
 import { type MigrationKindDeps, projectRegistry } from './deps.ts'
+import { discardedBindings } from './discard.ts'
 import { MigrationError } from './errors.ts'
 import { evidenceTrust, readEvidenceTarget } from './evidence.ts'
 import { boundExceptionsHold, executionRolesFor } from './execution-roles.ts'
@@ -39,7 +39,6 @@ import {
   type NontxResult,
   runNontransactional,
   runTransactional,
-  type StatementServerText,
   type StepInput,
   type StepResult,
   statementsOf,
@@ -300,6 +299,9 @@ export class MigrationApplyKind implements OperationKind {
     }
     const registry = await this.#registryBindings(content)
     if (registry.changed.length > 0 || registry.target === undefined) return registry.changed
+    // Review REV-MIG P2-2: a revision discarded after planning is never applied.
+    const discarded = await discardedBindings(this.#deps.store, content)
+    if (discarded.length > 0) return discarded
     const live = await this.#liveBindings(content, registry.target, options.signal)
     if (live.length > 0) return live
     return this.#evidenceBindings(content)
@@ -626,7 +628,7 @@ export class MigrationApplyKind implements OperationKind {
             statementIndex: step.statementIndex,
             sqlstate: step.sqlstate,
             errorCode: step.errorCode,
-            gate: withStatementFailure(step.gate, step, content.target.tier),
+            gate: withStatementFailure(step.gate, step),
           })
           await this.#audit(tx, ctx, content, 'migration.failed', [item], {
             status: 'failed',
@@ -1150,27 +1152,16 @@ export function aggregate(
 
 /**
  * The failed statement's explanation kept with the progress row (maturation F-09), in the row's
- * `gate` document under `failure` (no schema change): the SQLSTATE's condition name on every
- * tier; on a nonprod target also PostgreSQL's message and hint, redacted (control characters,
- * e-mail addresses, long digit and token runs) and at most 200 characters each, as untrusted
- * text. A production target never keeps them: a message can quote a value of a row (an invalid
- * cast of existing data, a RAISE in a trigger). DETAIL is never read.
+ * `gate` document under `failure` (no schema change): the SQLSTATE's condition name only.
+ * PostgreSQL's message and hint are never read or kept: they can quote row values (an invalid
+ * cast of existing data, a RAISE of a query result), and the operation is readable with
+ * `targets.read`, which is not `data.read` (review REV-MIG P1-2).
  */
 export function withStatementFailure(
   gate: JsonObject | null,
-  step: { readonly sqlstate: string | null; readonly server?: StatementServerText },
-  tier: string,
+  step: { readonly sqlstate: string | null },
 ): JsonObject | null {
   const condition = conditionOf(step.sqlstate)
-  if (condition === null && step.server === undefined) return gate
-  const keep = tier !== 'prod' && step.server !== undefined
-  const message = keep ? redactDetail(step.server?.message ?? '') : ''
-  const hint = keep ? redactDetail(step.server?.hint ?? '') : ''
-  const failure: JsonObject = {
-    ...(condition === null ? {} : { condition }),
-    ...(message === '' ? {} : { message }),
-    ...(hint === '' ? {} : { hint }),
-    ...(tier === 'prod' && step.server !== undefined ? { messageWithheld: true } : {}),
-  }
-  return { ...(gate ?? {}), failure }
+  if (condition === null) return gate
+  return { ...(gate ?? {}), failure: { condition } }
 }

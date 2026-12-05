@@ -64,27 +64,27 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // Re-pinned 2026-11-03 (ADR-0039): target_get at toolVersion 2, its result names the target's mode
 // (managed or observed) and its description the refusal TARGET_OBSERVED_ONLY; every list holds it.
 // Re-pinned 2026-12-05 (maturation F-09): the tools that return an operation carry a failed
-// statement's condition, redacted server message (untrusted, nonprod) and next steps; toolVersion raised.
+// statement's condition and next steps (no server message, review REV-MIG P1-2); toolVersion raised.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 15,
-    digest: 'sha256:df137648a4fcf2eefeb8149485a0b6d33c5e370685b8af4436fa9a50eb99f6e4',
+    digest: 'sha256:93158e3ac2e668cfae9f73873959d026de59f365a4cb67bacdd1fabfbf340ba4',
   },
   'every read, nonprod': {
     tools: 19,
-    digest: 'sha256:dc94bc940e499dabbdc43a214022e9aab33bed737bf5308d1d00bbbc1230c6ec',
+    digest: 'sha256:6529760c86c5c7e4a76edaa87ab853b3240099766934f6a24c7b4e4a0cf2bb66',
   },
   'agent, nonprod': {
     tools: 25,
-    digest: 'sha256:fb3188b3b6398d9a6f0a127fa22acc809137eb05230b6527bc58f00fb0564677',
+    digest: 'sha256:3f8238c512563d6cb03eddc76e21df0e8c7dba646d27d84dbf08b0060e668884',
   },
   'agent, both tiers': {
     tools: 26,
-    digest: 'sha256:2344e4435d05b89f950565364462ab9815261f1dedf8bf37cca14f6d37bf05e9',
+    digest: 'sha256:72acdee12fe3d2d791a392328ec5a1fae15959c138c749cbce0046e3d791833f',
   },
   'data reader, nonprod': {
     tools: 22,
-    digest: 'sha256:20bbb5bfa134a01349de855dcfb8369ea42bb83d136825c86122bd7c433535bf',
+    digest: 'sha256:ac81e152fb0593837905da966960a0d5c866106441223426cdf75054815b88d8',
   },
 }
 
