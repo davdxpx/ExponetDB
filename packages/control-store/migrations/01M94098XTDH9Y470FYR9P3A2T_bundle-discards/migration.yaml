@@ -13,7 +13,7 @@ description: |
   revision of the same id revives it. Additive: one table, its append-only
   trigger and grants; no earlier object changes.
 dependsOn:
-  - 01M6VGR6HJW1C82CC3N1ADVWVK
+  - 01M93WHEXTQ6JKYEVVJ236EH20
 execution:
   transactional: true
 compatibility:

@@ -1,0 +1,31 @@
+name: Security hardening
+description: A hardening idea or a defense in depth that is NOT an exploitable vulnerability.
+title: "security: "
+labels: ["security", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Stop if this is a vulnerability** (someone could read data, change a target,
+        escalate a permission, bypass an approval or see a secret): report it privately
+        through [Security → Report a vulnerability](https://github.com/davdxpx/ExponetDB/security/advisories/new)
+        or by e-mail as described in SECURITY.md. Public issues are only for hardening.
+  - type: checkboxes
+    id: not-a-vulnerability
+    attributes:
+      label: Not a vulnerability
+      options:
+        - label: This describes no exploitable weakness of a released version; it is hardening only.
+          required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Hardening
+      description: What to add or tighten, and against which threat (threat-model.md).
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Where
+      description: Components, files or documents.

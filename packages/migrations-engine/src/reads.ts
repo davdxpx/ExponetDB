@@ -209,11 +209,27 @@ export async function migrationStatus(deps: ReadDeps, target: TargetRecord) {
       : await supersededImportedRows(deps.store, baseline.planId)
   const applied = new Set(state.ledger.map((r) => r.migrationId))
   const stream = await storedStream(deps.store, target.projectId)
+  // UXT-5 F9: what is planned for this target, apart from what the project merely knows: the ids
+  // an active plan or an unfinished operation of this target names.
+  const plannedRows = await deps.store.query(
+    'migrations.reads.planned_ids',
+    `SELECT DISTINCT m->>'migrationId' AS id
+       FROM operations.plans p JOIN operations.plan_bodies b USING (plan_id),
+            jsonb_array_elements(
+              CASE WHEN jsonb_typeof(replace(b.body, '\\u0000', '\\ufffd')::jsonb->'content'->'migrations') = 'array'
+                   THEN replace(b.body, '\\u0000', '\\ufffd')::jsonb->'content'->'migrations' ELSE '[]'::jsonb END) m
+      WHERE p.target_id = $1 AND p.kind IN ('migration.apply', 'migration.resume')
+        AND ((p.state = 'active' AND p.expires_at > clock_timestamp()) OR EXISTS (
+              SELECT FROM operations.operations o WHERE o.plan_id = p.plan_id
+                AND o.state IN ('awaiting_approval', 'queued', 'running', 'verifying')))`,
+    [target.targetId],
+  )
+  const planned = new Set(plannedRows.rows.map((r) => r.textOrNull('id')))
   // Maturation F-10: a discarded bundle (its newest revision covered) is not pending.
   const discards = await discardedRevisions(deps.store, target.projectId)
-  const pending: { migrationId: string; name: string; checksum: string }[] = []
   const discarded: { migrationId: string; name: string; revision: number; discardedAt: string }[] =
     []
+  const pending: { migrationId: string; name: string; checksum: string; planned: boolean }[] = []
   for (const [id, s] of stream) {
     if (applied.has(id)) continue
     const newest = (await revisionsOf(deps.store, target.projectId, id))[0]
@@ -227,7 +243,12 @@ export async function migrationStatus(deps: ReadDeps, target: TargetRecord) {
       })
       continue
     }
-    pending.push({ migrationId: id, name: newest?.name ?? '', checksum: s.checksum })
+    pending.push({
+      migrationId: id,
+      name: newest?.name ?? '',
+      checksum: s.checksum,
+      planned: planned.has(id),
+    })
   }
   const { rows } = await deps.store.query(
     'migrations.reads.mirror_state',

@@ -180,6 +180,65 @@ describe('the writer', () => {
     expect(rows[0]?.int('n')).toBe(0)
   })
 
+  // STB-04: a deadlock that ends in the append was reported as audit_append_failed ("audit cannot
+  // be written, mutations stop"), which it is not: the transaction lost a race and may be retried.
+  it('reports a deadlock in the append as the retriable serialization failure, not an audit failure', async () => {
+    const id = newId('prc', Date.now())
+    const insert = (tx: Parameters<Parameters<ControlStore['transaction']>[1]>[0]) =>
+      tx.query(
+        'test.audit.deadlock.row',
+        `INSERT INTO control.process_heartbeats (process_id, role, build_version, build_commit)
+         VALUES ($1, 'worker', 'test', 'abcdef1')`,
+        [id],
+      )
+    let chainTaken!: () => void
+    const taken = new Promise<void>((resolve) => {
+      chainTaken = resolve
+    })
+    // B holds the chain lock and later wants the row; A holds the row and then appends. A waits
+    // first, so PostgreSQL's deadlock check runs in A and aborts A inside its append.
+    const b = as('exdb_worker')
+      .transaction('test.audit.deadlock.b', async (tx) => {
+        await appendAuditEvent(tx, input(), { clock: systemClock })
+        chainTaken()
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        await insert(tx)
+      })
+      .then(
+        () => 'ok',
+        (e: unknown) => e,
+      )
+    await taken
+    const a = as('exdb_worker')
+      .transaction('test.audit.deadlock.a', async (tx) => {
+        await insert(tx)
+        await appendAuditEvent(tx, input(), { clock: systemClock })
+      })
+      .then(
+        () => 'ok',
+        (e: unknown) => e,
+      )
+    const results = await Promise.all([a, b])
+    const failed = results.filter((r) => r !== 'ok')
+    expect(failed).toHaveLength(1)
+    expect(failed[0]).not.toBeInstanceOf(AuditWriteError)
+    expect(failed[0]).toMatchObject({
+      name: 'ControlStoreError',
+      code: 'control_store_serialization_failure',
+      sqlstate: '40P01',
+    })
+    expect(results[0]).toBe(failed[0])
+  })
+
+  // REV-STAB F5: the worker's maintenance task stops verifying when its lease is lost.
+  it('stops a verification whose signal is aborted, concluding nothing', async () => {
+    const controller = new AbortController()
+    controller.abort(new Error('lease_lost'))
+    await expect(
+      verifyAuditChain(as('exdb_worker'), { signal: controller.signal }),
+    ).rejects.toThrow('lease_lost')
+  })
+
   it('rolls the event back with the change when the caller fails after appending', async () => {
     const before = await head()
     await expect(
