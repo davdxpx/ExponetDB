@@ -264,7 +264,7 @@ describe('the plan review page', () => {
       ),
     )
     expect(document.querySelector('[data-production-notice]')).toHaveTextContent(
-      'This plan has no target tier; it is treated as production.',
+      'This plan names no tier; it is treated as production.',
     )
     expect(productionChips()).toHaveLength(1)
     cleanup()
@@ -303,7 +303,7 @@ describe('the plan review page', () => {
     expect(header.textContent).not.toContain(IDENTITY)
     expect(header).toHaveTextContent(/Expires in/)
     expect(document.querySelector('[data-production-notice]')).toHaveTextContent(
-      'This plan has no target tier; it is treated as production.',
+      'This plan names no tier; it is treated as production.',
     )
     expect(productionChips()).toHaveLength(1)
     // Facts that do not apply to a node plan are left out, not shown as "not known".
@@ -686,7 +686,9 @@ describe('the plan review page', () => {
     )
     await user.click(within(dialog).getByRole('button', { name: 'Apply plan' }))
     await waitFor(() => expect(world.posts(`/plans/${PLAN}/apply`)).toHaveLength(1))
-    expect(await screen.findByText(`Operation ${OP} is queued.`)).toHaveClass('status')
+    expect(
+      await screen.findByText(`Applied: operation ${OP}. Its state below updates on its own.`),
+    ).toHaveClass('status')
   })
 
   it('rejects from the header through a confirmation with the shown hash', async () => {
@@ -903,6 +905,85 @@ describe('the plan review page', () => {
     })
   })
 
+  it('names the real subject, says the change in words and what is needed, and never keeps a stale state (UXT findings)', async () => {
+    const user = userEvent.setup()
+    const world = new World()
+    world.plans.set(
+      PLAN,
+      hostilePlan({
+        state: 'active',
+        operationId: null,
+        kind: 'access.role_binding.create',
+        class: 'high',
+        subject: { targetId: null, targetPath: null, clusterId: null, nodeId: null, tier: null },
+        confirmation: {
+          proof: { required: true, withinSeconds: 300, sources: ['action'] },
+          approvals: 1,
+          coolingSeconds: null,
+          humanOnly: true,
+          typed: 'path',
+          selfApproveInOneStep: false,
+          why: ['kind_requires_proof', 'policy_requires_approval', 'class_typed_path'],
+          ruleIds: [],
+          subject: {
+            kind: 'person',
+            label: 'Dana <b>Ops</b>',
+            typedName: 'the person’s name',
+            production: 'yes',
+          },
+          approve: {
+            proof: { required: true, withinSeconds: 300 },
+            selfApprovalAcknowledged: true,
+          },
+          summary: {
+            sentence: 'Give {person} the role {role} on {scope}.',
+            facts: [
+              { name: 'person', label: 'Person', value: 'Dana <b>Ops</b>', data: true },
+              { name: 'role', label: 'Role', value: 'operator', data: true },
+              {
+                name: 'scope',
+                label: 'Applies to',
+                value: 'target shop/platform/production',
+                data: true,
+              },
+            ],
+          },
+        },
+      } as never),
+    )
+    mountApp(`/changes/plans/${PLAN}`, world)
+    const header = await pageHeader()
+    // The change in words: names inert, never markup.
+    const words = await screen.findByRole('region', { name: 'In words' })
+    expect(words.querySelector('[data-summary-sentence]')?.textContent).toMatch(
+      /Give .*Dana .*Ops.* the role .*operator.* on .*shop\/platform\/production/,
+    )
+    expect(words.querySelector('b')).toBeNull()
+    // What is needed, for the applier and the approver, before anyone starts.
+    const needs = screen.getByRole('region', { name: 'Before you start' })
+    expect(needs).toHaveTextContent(/The approver confirms their identity in the Web App/)
+    expect(screen.getByText('This change covers production.')).toBeInTheDocument()
+    expect(screen.queryByText(/production target/)).toBeNull()
+    expect(await axeViolations(document.body)).toEqual([])
+    await user.click(await within(header).findByRole('button', { name: 'Apply' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Apply this plan?' })
+    // The person is the subject: no plan id to type, no "target".
+    expect(within(dialog).getByText('Person')).toBeInTheDocument()
+    expect(within(dialog).queryByText('Target')).toBeNull()
+    expect(within(dialog).getByText('This change covers production.')).toBeInTheDocument()
+    const field = within(dialog).getByLabelText(/To confirm, type the person’s name/)
+    await user.type(field, 'Dana <b>Ops</b>')
+    await user.click(within(dialog).getByRole('button', { name: 'Apply plan' }))
+    await waitFor(() => expect(world.posts(`/plans/${PLAN}/apply`)).toHaveLength(1))
+    // The message names the operation and never a state that would go stale beside its badge.
+    expect(
+      await screen.findByText(
+        new RegExp(`Applied: operation ${OP}\\. Its state below updates on its own\\.`),
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/is queued\./)).toBeNull()
+  })
+
   it('offers no one-step self-approval when the server does not say so', async () => {
     const user = userEvent.setup()
     const world = new World()
@@ -990,7 +1071,7 @@ describe('the plan review page', () => {
     mountApp(`/changes/plans/${PLAN}`, world)
     await screen.findByRole('heading', { level: 1, name: 'Enroll a node on server tour host' })
     await user.click(screen.getByText('Technical details'))
-    await user.click(screen.getByText('Stored change'))
+    await user.click(screen.getByText('Technical details: the stored change'))
     await act(async () => {})
     expect(await axeViolations(document.body)).toEqual([])
   })

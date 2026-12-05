@@ -840,13 +840,13 @@ describe('the plan in words and its real subject (walkthroughs UXT-2 F5/F10, UXT
     const c = read.body.confirmation
     expect(c.summary.sentence).toBe('Give {person} the role {role} on {scope}.')
     expect(c.summary.facts).toEqual([
-      { name: 'person', label: 'Person', value: 'Dana <b>Ops</b>', untrusted: true },
-      { name: 'role', label: 'Role', value: 'operator', untrusted: true },
+      { name: 'person', label: 'Person', value: 'Dana <b>Ops</b>', data: true },
+      { name: 'role', label: 'Role', value: 'operator', data: true },
       {
         name: 'scope',
         label: 'Applies to',
         value: `target ${w.ids.slug}/platform/production`,
-        untrusted: true,
+        data: true,
       },
     ])
     // The sentence never carries a name: the names are facts, rendered as untrusted text.
@@ -872,7 +872,7 @@ describe('the plan in words and its real subject (walkthroughs UXT-2 F5/F10, UXT
     expect(read.body.confirmation.summary.sentence).not.toMatch(/target/i)
     expect(read.body.confirmation.summary.facts).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ name: 'displayName', value: 'words host', untrusted: true }),
+        expect.objectContaining({ name: 'displayName', value: 'words host', data: true }),
       ]),
     )
     const prod = await productionTargetPlan()
