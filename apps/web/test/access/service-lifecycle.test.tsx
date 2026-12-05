@@ -237,6 +237,14 @@ describe('enabling and erasing a service account', () => {
       'Active API keys: 0',
     )
     expect(impact.textContent).toContain('The last owner of the installation can never be erased')
+    // What the Control Store revokes in the same step is named as revoked, with the client.
+    expect(impact.textContent).toContain('Revoked in the same step (reason: identity erased)')
+    expect(impact.querySelector('[data-impact="client"]')).toHaveTextContent(
+      'Its OAuth client is disabled.',
+    )
+    expect(impact.textContent).not.toMatch(/not revoked|records stay/)
+    // A service account has no sessions, factors or invitation links to remove.
+    expect(impact.textContent).not.toContain('sign-in factor')
     const action = within(dialog).getByRole('button', { name: 'Create erasure plan' })
     expect(action).toHaveAttribute('aria-disabled', 'true')
     const field = within(dialog).getByLabelText(/To confirm, type the account name/)
@@ -459,6 +467,7 @@ describe('the roles of a service account (UXT-3 F-1, F-5, F-12)', () => {
       return found
     })
     await waitFor(() => expect(roles.querySelector(`[data-binding="${BINDING}"]`)).not.toBeNull())
+    expect(roles.textContent).not.toContain('This person')
     expect(roles.textContent).toContain('Viewer')
     const form = within(roles).getByRole('form', { name: 'Plan a role binding' })
     await user.selectOptions(within(form).getByLabelText('Role'), 'developer')
@@ -498,5 +507,16 @@ describe('the roles of a service account (UXT-3 F-1, F-5, F-12)', () => {
     await waitFor(() =>
       expect(document.querySelector('tr[data-service] [data-roles]')).toHaveTextContent('Not read'),
     )
+  })
+
+  it('says what no role means for an account, never that a person can sign in', async () => {
+    const world = worldWith()
+    mountApp(accountPage(world), world)
+    const roles = await waitFor(() => {
+      const found = document.querySelector('#service-roles [data-bindings="none"]')
+      if (found === null) throw new Error('no empty roles')
+      return found
+    })
+    expect(roles).toHaveTextContent('No role: every request of this account is refused.')
   })
 })

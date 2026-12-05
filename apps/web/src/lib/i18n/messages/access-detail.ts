@@ -55,6 +55,11 @@ export const accessDetailMessages = {
 
   'access.service.roles.description':
     'What the account may do. Its keys and grants can only narrow these roles, never widen them.',
+  'access.bindings.none.erased': 'An erased identity holds no role.',
+  'people.bindings.none.disabled': 'No role. A disabled person cannot sign in.',
+  'access.service.roles.none': 'No role: every request of this account is refused.',
+  'people.lifecycle.self':
+    'You cannot disable, erase or remove your own roles here. Another owner or administrator can.',
   'people.binding.remove.what': 'This removes the role {role} at {scope}.',
   'people.binding.remove.whatWho': 'This removes the role {role} at {scope} from {who}.',
   'access.services.column.roles': 'Roles',
@@ -73,15 +78,12 @@ export const accessDetailMessages = {
     'Every session, sign-in factor and unused invitation or recovery link',
   'access.erase.impact.bindings': 'Its active role bindings: {count}',
   'access.erase.impact.bindings.unknown': 'Its active role bindings (how many could not be read)',
-  'access.erase.impact.stops': 'Stops working, but is not revoked',
-  'access.erase.impact.grants':
-    'Active grants: {count}. A token authenticates only an active identity; the grant records stay.',
-  'access.erase.impact.grants.unknown':
-    'Its active grants (how many could not be read). A token authenticates only an active identity.',
-  'access.erase.impact.apiKeys':
-    'Active API keys: {count}. A key authenticates only an active account; the key records stay.',
-  'access.erase.impact.apiKeys.unknown':
-    'Its active API keys (how many could not be read). A key authenticates only an active account.',
+  'access.erase.impact.revokes': 'Revoked in the same step (reason: identity erased)',
+  'access.erase.impact.grants': 'Active grants: {count}. Every token of them stops working.',
+  'access.erase.impact.grants.unknown': 'Its active grants (how many could not be read).',
+  'access.erase.impact.apiKeys': 'Active API keys: {count}.',
+  'access.erase.impact.apiKeys.unknown': 'Its active API keys (how many could not be read).',
+  'access.erase.impact.client': 'Its OAuth client is disabled.',
   'access.erase.impact.atLeast': 'At least {count}',
   'access.erase.impact.stays': 'Stays',
   'access.erase.impact.audit':

@@ -48,7 +48,7 @@ describe('the clusters page', () => {
     ]
     const { container } = mountApp('/infrastructure/clusters', world)
     const table = await screen.findByRole('table', { name: 'Clusters' })
-    expect(within(table).getByText('Undeclared, treated as production')).toBeInTheDocument()
+    expect(within(table).getByText('Declared: none, treated as production')).toBeInTheDocument()
     // One tier column: the derived tier is the one chip, the declared tier is words beneath it.
     expect(
       within(table)
@@ -57,6 +57,8 @@ describe('the clusters page', () => {
     ).not.toContain('Declared tier')
     const first = table.querySelector(`[data-cluster="${CLUSTER}"]`) as HTMLElement
     expect(first.querySelector('[data-declared]')?.textContent).toMatch(/^Declared: /)
+    // The derived tier is labeled too, so the two facts never read as one contradicting another.
+    expect(first.textContent).toContain('Targets:')
     // The name is the row's link to the cluster page; the server stays its own link above it.
     const links = within(first).getAllByRole('link')
     expect(links[0]).toHaveAttribute('href', DETAIL)

@@ -5,13 +5,13 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { identityBindingsQuery, identityGrantsQuery } from './people-keys.ts'
 
 /**
- * What erasing an identity removes and what it leaves (identity.md §7; the erase kind in
- * `packages/auth/src/access/operations.ts`), shown in the typed erasure dialog: the fixed
- * effects of the plan, then the counts this page could read for the identity (its active role
- * bindings, its active grants, a service account's active API keys). A count that could not be
- * read is said to be unknown, never zero. Grants and API keys are not revoked by the erasure
- * itself; they stop working because a token or key authenticates only an active identity
- * (`packages/auth/src/oauth/bearer.ts`), and their records stay.
+ * What erasing an identity removes and what it leaves (identity.md §7), shown in the typed
+ * erasure dialog: the fixed effects of the plan (the erase kind in
+ * `packages/auth/src/access/operations.ts`), then what the Control Store revokes in the same
+ * transaction (`oauth.identity_left_active()`: every active grant and API key with the reason
+ * `identity_erased`, and a service account's OAuth client disabled), with the counts this page
+ * could read. A count that could not be read is said to be unknown, never zero. A service account
+ * has no sessions, factors or invitation links, so those are not listed for it.
  */
 export function ErasureImpact({
   identityId,
@@ -46,7 +46,7 @@ export function ErasureImpact({
               ? t('access.erase.impact.person.identity')
               : t('access.erase.impact.service.identity')}
           </li>
-          <li>{t('access.erase.impact.sessions')}</li>
+          {kind === 'person' ? <li>{t('access.erase.impact.sessions')}</li> : null}
           <li data-impact="bindings">
             {bindingCount === undefined
               ? t('access.erase.impact.bindings.unknown')
@@ -55,7 +55,7 @@ export function ErasureImpact({
         </ul>
       </div>
       <div className="flex flex-col gap-1">
-        <p className="m-0 font-medium text-foreground">{t('access.erase.impact.stops')}</p>
+        <p className="m-0 font-medium text-foreground">{t('access.erase.impact.revokes')}</p>
         <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-foreground-light">
           <li data-impact="grants">
             {grantCount === undefined
@@ -63,11 +63,14 @@ export function ErasureImpact({
               : t('access.erase.impact.grants', { count: grantCount })}
           </li>
           {kind === 'service' ? (
-            <li data-impact="api-keys">
-              {activeApiKeys === undefined
-                ? t('access.erase.impact.apiKeys.unknown')
-                : t('access.erase.impact.apiKeys', { count: activeApiKeys })}
-            </li>
+            <>
+              <li data-impact="api-keys">
+                {activeApiKeys === undefined
+                  ? t('access.erase.impact.apiKeys.unknown')
+                  : t('access.erase.impact.apiKeys', { count: activeApiKeys })}
+              </li>
+              <li data-impact="client">{t('access.erase.impact.client')}</li>
+            </>
           ) : null}
         </ul>
       </div>

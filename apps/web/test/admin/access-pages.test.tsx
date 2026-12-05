@@ -13,6 +13,7 @@ import {
   expectInert,
   HOSTILE,
   json,
+  ME,
   mountApp,
   OTHER,
   PLAN,
@@ -288,6 +289,8 @@ describe('the People page', () => {
       ),
     )
     expect(erase.querySelector('[data-impact="grants"]')).toBeInTheDocument()
+    expect(erase.textContent).toContain('Revoked in the same step (reason: identity erased)')
+    expect(erase.textContent).not.toMatch(/not revoked|records stay/)
     expect(erase.querySelector('[data-impact="api-keys"]')).toBeNull()
     expect(world.changes).toEqual([])
     expect(await axeViolations(document.body)).toEqual([])
@@ -566,3 +569,53 @@ function installation(extra: Record<string, unknown>): Record<string, unknown> {
     ...extra,
   }
 }
+
+describe('a person page by state and by who looks (REV-WEB2 F-3, F-8)', () => {
+  it('never says an erased or disabled person can sign in', async () => {
+    const world = peopleWorld()
+    world.on('GET', '/api/v1/identities', {
+      items: [identity({ state: 'erased', email: null, displayName: null })],
+      nextCursor: null,
+    })
+    world.on('GET', '/api/v1/role-bindings', { items: [], nextCursor: null })
+    mountApp(PERSON, world)
+    const none = await waitFor(() => {
+      const found = card(OTHER).querySelector('[data-bindings="none"]')
+      if (found === null) throw new Error('no empty roles')
+      return found
+    })
+    expect(none).toHaveTextContent('An erased identity holds no role.')
+    expect(card(OTHER).textContent).not.toContain('can sign in')
+    cleanup()
+    const disabled = peopleWorld()
+    disabled.on('GET', '/api/v1/identities', {
+      items: [identity({ state: 'disabled' })],
+      nextCursor: null,
+    })
+    disabled.on('GET', '/api/v1/role-bindings', { items: [], nextCursor: null })
+    mountApp(PERSON, disabled)
+    await waitFor(() =>
+      expect(card(OTHER).querySelector('[data-bindings="none"]')).toHaveTextContent(
+        'A disabled person cannot sign in.',
+      ),
+    )
+  })
+
+  it('offers no removal of your own roles and no disable or erase of yourself', async () => {
+    const world = peopleWorld()
+    world.on('GET', '/api/v1/identities', { items: [identity({ id: ME })], nextCursor: null })
+    world.on('GET', '/api/v1/role-bindings', {
+      items: [binding({ identityId: ME })],
+      nextCursor: null,
+    })
+    mountApp(`/access/people/${ME}`, world)
+    await waitFor(() => expect(card(ME).querySelector('[data-binding]')).not.toBeNull())
+    expect(within(card(ME)).queryByRole('button', { name: /^Remove role/ })).toBeNull()
+    expect(within(card(ME)).queryByRole('button', { name: /Disable|Plan erasure/ })).toBeNull()
+    expect(
+      within(screen.getByRole('region', { name: 'Lifecycle' })).getByText(
+        /You cannot disable, erase or remove your own roles here/,
+      ),
+    ).toBeInTheDocument()
+  })
+})

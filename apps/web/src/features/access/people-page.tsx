@@ -264,9 +264,15 @@ function PeopleTable({
       <TableHeader>
         <TableRow>
           <TableHead scope="col">{t('people.column.name')}</TableHead>
-          <TableHead scope="col">{t('people.column.email')}</TableHead>
-          <TableHead scope="col">{t('people.column.state')}</TableHead>
-          <TableHead scope="col">{t('people.column.roles')}</TableHead>
+          <TableHead scope="col" className="hidden md:table-cell">
+            {t('people.column.email')}
+          </TableHead>
+          <TableHead scope="col" className="hidden sm:table-cell">
+            {t('people.column.state')}
+          </TableHead>
+          <TableHead scope="col" className="hidden sm:table-cell">
+            {t('people.column.roles')}
+          </TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -275,6 +281,22 @@ function PeopleTable({
             bindings === undefined
               ? undefined
               : [...new Set(bindingsOf(identity.id, bindings).map((b) => roleLabel(b.roleId)))]
+          const roleText =
+            roles === undefined
+              ? t('people.roles.unknown')
+              : roles.length === 0
+                ? bindingsPartial
+                  ? t('people.roles.partial')
+                  : t('people.roles.none')
+                : roles.join(', ')
+          const state = (
+            <Badge
+              variant={identity.state === 'active' ? 'success' : 'default'}
+              data-state={identity.state}
+            >
+              {identityStateLabel(identity.state)}
+            </Badge>
+          )
           return (
             <TableRow key={identity.id} data-identity={identity.id} className={ROW_LINK_ROW}>
               <TableCell>
@@ -285,30 +307,22 @@ function PeopleTable({
                   </RowLink>
                   {identity.id === you ? <Badge variant="default">{t('people.you')}</Badge> : null}
                 </span>
+                {/* A phone has no room for the columns: state and roles sit under the name. */}
+                <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-foreground-light sm:hidden">
+                  {state}
+                  <span>{roleText}</span>
+                </span>
               </TableCell>
-              <TableCell className="text-sm text-foreground-light">
+              <TableCell className="hidden text-sm text-foreground-light md:table-cell">
                 {identity.email === null ? (
                   t('people.email.none')
                 ) : (
                   <UntrustedName name={identity.email} mono label={t('people.email')} />
                 )}
               </TableCell>
-              <TableCell>
-                <Badge
-                  variant={identity.state === 'active' ? 'success' : 'default'}
-                  data-state={identity.state}
-                >
-                  {identityStateLabel(identity.state)}
-                </Badge>
-              </TableCell>
-              <TableCell className="text-sm text-foreground-light" data-roles>
-                {roles === undefined
-                  ? t('people.roles.unknown')
-                  : roles.length === 0
-                    ? bindingsPartial
-                      ? t('people.roles.partial')
-                      : t('people.roles.none')
-                    : roles.join(', ')}
+              <TableCell className="hidden sm:table-cell">{state}</TableCell>
+              <TableCell className="hidden text-sm text-foreground-light sm:table-cell" data-roles>
+                {roleText}
               </TableCell>
             </TableRow>
           )
