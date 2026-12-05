@@ -6,6 +6,7 @@ import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import {
   AGO,
   BIDI,
+  ledgerStatus,
   mountOps,
   NOW,
   OpsWorld,
@@ -288,6 +289,90 @@ describe('plan a pending bundle on this target', () => {
     mountOps(page(PROD_TARGET), w)
     const block = await pendingBlock()
     expect(await within(block).findByText('Verified on staging.')).toBeInTheDocument()
+  })
+})
+
+const DISCARD = new RegExp(`/api/v1/projects/${PROJECT}/bundles/${PENDING}/discard$`)
+
+describe('discard a pending bundle (MIG D-MIG-3)', () => {
+  it('is offered only with migrations.plan, sends the reason, and says what happened', async () => {
+    const user = userEvent.setup()
+    const hidden = world()
+    mountOps(page(), hidden)
+    const without = await pendingBlock()
+    expect(within(without).queryByRole('button', { name: 'Discard' })).toBeNull()
+    cleanup()
+
+    const w = world()
+    w.permissions = ['migrations.plan']
+    w.on('POST', DISCARD, {
+      migrationId: PENDING,
+      revision: 1,
+      status: 'discarded',
+      discardedAt: NOW(),
+    })
+    mountOps(page(), w)
+    const block = await pendingBlock()
+    await user.click(within(block).getByRole('button', { name: 'Discard' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Discard this migration' })
+    expect(dialog).toHaveTextContent('Nothing runs on a database')
+    await user.type(within(dialog).getByLabelText('Reason (optional)'), '  replaced by a fix  ')
+    await user.click(within(dialog).getByRole('button', { name: 'Discard migration' }))
+    await waitFor(() =>
+      expect(block.querySelector('[data-discard-status]')).toHaveTextContent(
+        'Discarded revision 1 of add_invoices.',
+      ),
+    )
+    const sent = w.callsTo('POST', DISCARD)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.body).toEqual({ reason: 'replaced by a fix' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('shows the refusal with its reason and the ids, and sends no empty reason', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    w.permissions = ['migrations.plan']
+    w.fail('POST', DISCARD, 409, 'MIGRATION_BUNDLE_NOT_DISCARDABLE', {
+      migrationId: PENDING,
+      reason: 'applied',
+      targetIds: ['tgt_00000000000000000000000002'],
+    })
+    mountOps(page(), w)
+    const block = await pendingBlock()
+    await user.click(within(block).getByRole('button', { name: 'Discard' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Discard this migration' })
+    await user.click(within(dialog).getByRole('button', { name: 'Discard migration' }))
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveTextContent('MIGRATION_BUNDLE_NOT_DISCARDABLE')
+    expect(alert).toHaveTextContent('It is applied on a target')
+    expect(alert).toHaveTextContent('tgt_00000000000000000000000002')
+    expect(w.callsTo('POST', DISCARD)[0]?.body).toEqual({})
+    expect(await axeViolations()).toEqual([])
+  })
+
+  it('lists the discarded bundles with their revision', async () => {
+    const w = world()
+    w.on(
+      'GET',
+      new RegExp(`/api/v1/targets/${enc(TARGET)}/migrations$`),
+      ledgerStatus({
+        discarded: [
+          { migrationId: ulid(8), name: `old${BIDI}_step`, revision: 2, discardedAt: AGO(60_000) },
+        ],
+      }),
+    )
+    mountOps(page(), w)
+    const pending = await section('Pending bundles')
+    const list = await waitFor(() => {
+      const found = pending.querySelector('[data-discarded-block]')
+      if (!(found instanceof HTMLElement)) throw new Error('no discarded list')
+      return found
+    })
+    expect(within(list).getByRole('heading', { name: 'Discarded migrations' })).toBeInTheDocument()
+    const row = list.querySelector(`[data-discarded="${ulid(8)}"]`) as HTMLElement
+    expect(row).toHaveTextContent('Revision 2')
+    expect(row.textContent).toContain('U+202E')
   })
 })
 

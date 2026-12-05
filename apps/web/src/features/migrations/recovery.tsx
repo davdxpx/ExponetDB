@@ -73,7 +73,7 @@ function useTargetHolds(): (permission: Permission) => boolean {
         })
 }
 
-function useNotPermitted(): (permission: Permission) => string | undefined {
+export function useNotPermitted(): (permission: Permission) => string | undefined {
   const holds = useTargetHolds()
   return (permission) =>
     holds(permission) ? undefined : t('migrationRecovery.notPermitted', { permission })

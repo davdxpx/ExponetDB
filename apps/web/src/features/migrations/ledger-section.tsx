@@ -39,6 +39,7 @@ import { Section } from '../target-ops/section.tsx'
 import { evidenceOf, isMigrationId } from './bundle-model.ts'
 import { BundleCheckbox, SelectAllCheckbox, useBundleSelection } from './bundle-select.tsx'
 import { ViewSqlButton } from './bundle-sheet.tsx'
+import { DiscardButton } from './discard.tsx'
 import {
   DEFAULT_HISTORY_SIZE,
   HISTORY_SEARCH_MAX_LENGTH,
@@ -55,6 +56,7 @@ import {
   ReconcileAction,
   ResumeAction,
   type RowFailure,
+  useNotPermitted,
   useRecoveryNote,
 } from './recovery.tsx'
 import { ReviseButton } from './revise.tsx'
@@ -117,7 +119,12 @@ export function PendingSection({ target }: { readonly target: Target }): ReactNo
         query={query}
         what={nounPhrase('migrations.ledger.what')}
         permission="migrations.read"
-        ready={(status) => <PendingBlock pending={status.pending} context={context} />}
+        ready={(status) => (
+          <div className="flex flex-col gap-6">
+            <PendingBlock pending={status.pending} context={context} />
+            <DiscardedBlock discarded={status.discarded ?? []} />
+          </div>
+        )}
       />
     </Section>
   )
@@ -670,8 +677,14 @@ function PendingBlock({
   // One page of rows; the selection (and "select all") still spans every pending bundle.
   const [pageNumber, setPageNumber] = useState(1)
   const page = pageSlice(pending, pageNumber, PENDING_PAGE_SIZE)
+  // Discard is offered only to a person who may plan migrations here (MIG D-MIG-3).
+  const mayDiscard = useNotPermitted()('migrations.plan') === undefined
+  const [discarded, setDiscarded] = useState('')
   return (
     <div className="flex flex-col gap-2" data-pending-block>
+      <p className="m-0 text-sm empty:hidden" role="status" data-discard-status="">
+        {discarded}
+      </p>
       {pending.length === 0 ? (
         <p className="m-0 text-sm text-foreground-light">{t('migrations.pending.empty')}</p>
       ) : (
@@ -758,6 +771,15 @@ function PendingBlock({
                             targetPath={context.path}
                             environment={context.environment}
                           />
+                          {mayDiscard ? (
+                            <DiscardButton
+                              projectId={context.projectId}
+                              migrationId={bundle.migrationId}
+                              name={bundle.name}
+                              notPermitted={undefined}
+                              onDone={setDiscarded}
+                            />
+                          ) : null}
                         </div>
                       ) : null}
                     </TableCell>
@@ -792,5 +814,47 @@ function PendingBlock({
         </>
       )}
     </div>
+  )
+}
+
+/**
+ * The bundles discarded from the pending list (MIG D-MIG-3, `discarded` of the target's
+ * migration read): named with their revision and when, so a person sees where a bundle went.
+ */
+function DiscardedBlock({
+  discarded,
+}: {
+  readonly discarded: NonNullable<MigrationStatus['discarded']>
+}): ReactNode {
+  const id = useId()
+  if (discarded.length === 0) return null
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-2" data-discarded-block="">
+      <h3 id={id} className="m-0 text-sm font-medium">
+        {t('bundleDiscard.list.title')}
+      </h3>
+      <p className="m-0 text-xs text-foreground-light">{t('bundleDiscard.list.description')}</p>
+      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-sm">
+        {discarded.map((bundle) => (
+          <li
+            key={`${bundle.migrationId}:${bundle.revision}`}
+            className="flex flex-wrap items-baseline gap-x-2"
+            data-discarded={bundle.migrationId}
+          >
+            <UntrustedName name={bundle.name} label={t('migrations.ledger.column.migration')} />
+            <UntrustedName
+              name={bundle.migrationId}
+              mono
+              label={t('migrations.ledger.column.migration')}
+            />
+            <span className="text-xs text-foreground-light">
+              {t('bundleDiscard.list.revision', { revision: bundle.revision })} ·{' '}
+              {t('bundleDiscard.list.when')}{' '}
+              <ObservedTime observedAt={bundle.discardedAt} withDate />
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
