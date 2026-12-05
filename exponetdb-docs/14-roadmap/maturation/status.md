@@ -5,19 +5,36 @@ inside each table.
 
 ## Workstreams
 
-| Id | Scope | Model | State | Branch / worktree |
+Since 2026-12-05 19:54 UTC every workstream runs as its own Claude Code
+session (own chat, own container) under the orchestrating session, on its
+own branch; the orchestrating session integrates the branches into
+`xolo/eloquent-archimedes-17t124` (draft PR `davdxpx/ExponetDB#79`). A first
+attempt with in-process sub-agents was stopped at the owner's request; its
+little unfinished work was moved onto the `feat/maturation-web-*` branches.
+Each session writes its report to [`reports/<ID>.md`](./reports/).
+
+| Id | Scope | Session | Branch | State |
 |---|---|---|---|---|
-| CI | Make CI green (base `main` was red in 4 jobs) | orchestrator + CI-LAB agent | jsonb cast (VC-056), pgBackRest version in TestPglab, Go 1.26.11 (GO-2026-6859) fixed and pushed; quickstart lab test under investigation (CI-LAB) | session branch, worktree |
-| WEB-1 | Web entries for backend capabilities without one (execution roles, backup repository lifecycle, cluster admin plans, migration recovery actions), structured refusal details, no confirmation on effect-free plan creation | Opus | running | worktree |
-| WEB-2 | One create/edit pattern, Access detail pages, typed erasure, URL state, visual noise | Opus | running | worktree |
-| AGT | Agent experience: next steps, error remediation and resolution class, bundle ingest gap, lifecycle visibility, whoami and policy explanation tools | Opus | running | worktree |
-| BG-A | Break-glass v2 backend: revocation, dispatch check, fresh proof, idempotency, notification outbox with webhook, degraded mode, tiers, limits, review independence | Opus | running | worktree |
-| BG-B | Break-glass Web App and CLI | Opus | waits for BG-A | — |
-| SEC | Security findings SEC-01 to SEC-10 | Opus | running | worktree |
-| APR | Approval UX: apply and self-approve, batch approval with impact preview, authorization windows, server-computed requirements, declared tier, unattended CLI | Opus | running | worktree |
-| STAB | Stability findings STB-01 to STB-19 | Opus | running | worktree |
-| LAB | Browser walkthrough lab (`tooling/dev/walkthrough`) | Opus | running | session branch |
-| UXT | Persona walkthroughs in the browser | Sonnet | waits for LAB | — |
+| BG | Break-glass v2 backend (revocation, dispatch check, fresh proof, idempotency, notification outbox with webhook, degraded mode, tiers, limits, independent review) | `session_01LmQmgAPX18DqYsenssCkkQ` | `feat/maturation-break-glass` | running |
+| SEC | Security findings SEC-01 to SEC-10 | `session_01LmQmg925NdbgpaCpQgcGPj` | `feat/maturation-security` | running |
+| STAB | Stability findings STB-01 to STB-19 | `session_01LmQmgBG1aHyLZJDNZSCjSi` | `feat/maturation-stability` | running |
+| APR | Approval UX: apply and self-approve, batch approval with impact preview, authorization windows, server-computed requirements, declared tier, unattended CLI | `session_01LmQmg98mDBa2FxAdbrmzCb` | `feat/maturation-approvals` | running |
+| AGT | Agent experience: next steps, error remediation, bundle ingest gap, lifecycle visibility, whoami and policy explanation | `session_01LmQmg7wjALgHbmZTUfQ4st` | `feat/maturation-agent-experience` | running |
+| WEB-1 | Web entries for every backend capability without one, structured refusal details, no confirmation on effect-free plan creation | `session_01LmQmg8oGSeheSBiHdZuzkq` | `feat/maturation-web-lifecycle` | running |
+| WEB-2 | One create/edit pattern, Access detail pages, typed erasure, URL state, visual noise | `session_01LmQmgBMFr5MEobWL2TJZbh` | `feat/maturation-web-patterns` | running |
+| CI | Quickstart lab test (`DATA_READ_NOT_PERMITTED` on staging) | `session_01LmQmg85EM6jYLDcEMMz4By` | `feat/maturation-ci-quickstart` | **done, integrated** (`96c4d10e`): root cause OD-68 (b) memory check (agents read no rows of a cluster without a declared memory limit, since `bc752dc`); new CLI `cluster declare-memory-limit`, lab targets under a real 1 GiB cgroup limit; quickstart lab 21/21 locally ([report](./reports/CI.md)); misleading remediation text handed to AGT |
+| LAB | Browser walkthrough lab (`tooling/dev/walkthrough`) | `session_01LmQmg8F4Cpe3mtYawN6QBD` | `feat/maturation-walkthrough-lab` | **done, integrated** (`db6540fe`): 60/60 pages rendered for 4 people with passkey sign-in, password+TOTP 8/8, REST and MCP ([report](./reports/LAB.md)) |
+| BG-UI | Break-glass Web App and CLI | — | — | waits for BG |
+| UXT-1 | Walkthrough: newcomer + developer (Sonnet) | `session_01LmQmg7Esm1iBRdU1vRwixa` | `feat/maturation-uxt-1` | running |
+| UXT-2 | Walkthrough: PostgreSQL admin + infrastructure engineer (Sonnet) | `session_01LmQmg7RPmnYaidySjjkgbo` | `feat/maturation-uxt-2` | running |
+| UXT-3 | Walkthrough: security admin + restricted users (Sonnet) | `session_01LmQmg7ixD7pExQQ9fhqCUT` | `feat/maturation-uxt-3` | running |
+| UXT-4 | Walkthrough: incident responder + expiring authorization (Sonnet) | `session_01LmQmgAc16BWxJENMqBDMM4` | `feat/maturation-uxt-4` | running |
+| UXT-5 | Walkthrough: autonomous AI agent over MCP (Sonnet) | `session_01LmQmgBJCnv7kxoURKWf4yD` | `feat/maturation-uxt-5` | running |
+| REV | Independent adversarial reviews of each integrated workstream | — | — | waits for integration |
+
+Done in the orchestrating session: CI fixes on the integration branch (VC-056
+jsonb cast, pgBackRest version in TestPglab, Go 1.26.11 for GO-2026-6859),
+`tooling/dev/cloud-session.sh` (setup of a fresh session container).
 
 ## Discovery
 
@@ -38,4 +55,6 @@ inside each table.
 | `bun run toolchain` | pass (after installing Node 24.22.1) |
 | `bun run typecheck` | pass (29 tasks) |
 | `tooling` unit tests | 1 failure (`plan-body-jsonb`, VC-056 regression in `packages/backups/src/auto-refresh.ts`): **fixed** in `745f954d` |
+| `bun run test:integration` | pass (12 of 12 tasks) |
+| `bun run test` (unit) | `packages/postgres` admission timing test (2 s bound on a large IN list) failed twice while the container ran many parallel agents (2.1 and 3.1 s); turbo stopped after it, so the run is incomplete; to be rerun quietly |
 | CI on `main` (last run) | red: image quickstart lab test, Go (govulncheck), TypeScript (the VC-056 test), backup lab (pgBackRest 2.60.1) |

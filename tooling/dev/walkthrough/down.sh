@@ -24,7 +24,7 @@ fi
 case "${1:-}" in
   --destroy)
     exdb dev destroy --lab "$lab" --yes --interrupt
-    rm -rf "$state/cli/labs/$lab" "$state/tokens" "$state/screenshots"
+    rm -rf "$state/cli/labs/$lab" "$state/tokens" "$state/screenshots" "$state/walk"
     rm -f "$state/identities.json" "$state/stack.json" "$state/cluster-passwords.json" \
       "$state"/totp-*.step "$state"/totp-*.lock
     ;;

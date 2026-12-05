@@ -16,7 +16,15 @@ import {
   generateKeyPairSync,
   randomBytes,
 } from 'node:crypto'
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -431,30 +439,64 @@ export interface BrowserLike {
   close(): Promise<void>
 }
 export interface PlaywrightLike {
-  readonly chromium: { launch(options?: object): Promise<BrowserLike> }
+  readonly chromium: {
+    launch(options?: object): Promise<BrowserLike>
+    executablePath(): string
+  }
 }
+
+/** Chromium binaries tried when the loaded Playwright's own build is not installed. */
+const CHROMIUM_FALLBACKS = ['/opt/pw-browsers/chromium', '/opt/pw-browsers/chromium_headless_shell']
 
 /**
  * Loads Playwright: `EXDB_PLAYWRIGHT` (a package directory) if set, else the
- * `playwright` package wherever Node resolves it, else the sandbox's
- * preinstalled copy in /opt/node-tools (its Chromium is under
- * PLAYWRIGHT_BROWSERS_PATH). The repository's own pinned `playwright-core`
- * needs a Chromium build of its own version, which may not be installed.
+ * `playwright` package wherever Node resolves it, else the repository's pinned
+ * `playwright-core` (apps/server devDependency, installed by `bun install`).
+ *
+ * The browser: `EXDB_CHROMIUM` (a Chrome or Chromium binary) if set, else the
+ * Chromium build that belongs to the loaded Playwright if it is installed
+ * (`playwright-core/cli.js install chromium`), else the cloud container's
+ * preinstalled Chromium under /opt/pw-browsers. A newer Chromium speaks the
+ * CDP subset these helpers use (pages, screenshots, virtual WebAuthn).
  */
 export function loadPlaywright(): PlaywrightLike {
   const require = createRequire(import.meta.url)
   const candidates = [
     process.env['EXDB_PLAYWRIGHT'],
     'playwright',
-    '/opt/node-tools/node_modules/playwright',
+    join(REPO, 'apps', 'server', 'node_modules', 'playwright-core'),
   ]
+  let loaded: PlaywrightLike | undefined
   for (const c of candidates) {
     if (c === undefined) continue
     try {
-      return require(c) as PlaywrightLike
+      loaded = require(c) as PlaywrightLike
+      break
     } catch {
       // the next candidate
     }
   }
-  throw new Error('Playwright not found: set EXDB_PLAYWRIGHT to a playwright package directory')
+  if (loaded === undefined) {
+    throw new Error(
+      'Playwright not found: run `bun install` (pins playwright-core) or set EXDB_PLAYWRIGHT',
+    )
+  }
+  const pw = loaded
+  const own = (() => {
+    try {
+      return pw.chromium.executablePath()
+    } catch {
+      return ''
+    }
+  })()
+  const binary =
+    process.env['EXDB_CHROMIUM'] ??
+    (own !== '' && existsSync(own) ? undefined : CHROMIUM_FALLBACKS.find((f) => existsSync(f)))
+  if (binary === undefined) return pw
+  return {
+    chromium: {
+      executablePath: () => binary,
+      launch: (options: object = {}) => pw.chromium.launch({ executablePath: binary, ...options }),
+    },
+  }
 }
