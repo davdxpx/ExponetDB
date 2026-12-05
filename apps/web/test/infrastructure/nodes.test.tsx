@@ -203,27 +203,43 @@ describe('the node page', () => {
     expect(screen.getByText('No heartbeat received')).toBeInTheDocument()
   })
 
-  it('needs the node id typed before it plans a revocation, on the production frame', async () => {
+  it('creates the revocation plan at once on the production frame; Apply asks for the node id', async () => {
     const user = userEvent.setup()
     const world = new World()
     world.servers = [server({ derivedTier: 'prod' })]
     const { router, container } = mountApp(DETAIL, world)
-    await user.click(await screen.findByRole('button', { name: 'Revoke node' }))
-    const dialog = await screen.findByRole('alertdialog', {
-      name: 'Plan the revocation of this node?',
-    })
+    const button = await screen.findByRole('button', { name: 'Plan revocation' })
     await waitFor(() => expect(container.querySelector('[data-production-frame]')).not.toBeNull())
-    const action = within(dialog).getByRole('button', { name: 'Plan revocation' })
-    expect(action).toHaveAttribute('aria-disabled', 'true')
-    await user.click(action)
+    expect(screen.getByText(/A revoked node does not come back/)).toBeVisible()
     expect(world.changes).toEqual([])
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: NODE } })
-    await waitFor(() => expect(action).not.toHaveAttribute('aria-disabled', 'true'))
-    await user.click(action)
+    await user.click(button)
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(world.changes).toEqual([
       { method: 'POST', path: `/api/v1/nodes/${NODE}/revoke`, body: {} },
     ])
+  })
+
+  it('shows a refused decommissioning below its button with the code', async () => {
+    const user = userEvent.setup()
+    const world = new World()
+    world.failures.set(`POST /api/v1/nodes/${NODE}/decommission`, {
+      status: 409,
+      code: 'REGISTRY_CONFLICT',
+      message: 'The node has open jobs.',
+    })
+    const { router } = mountApp(DETAIL, world)
+    const button = await screen.findByRole('button', { name: 'Plan decommissioning' })
+    await user.click(button)
+    const alert = await waitFor(() => {
+      const found = button.parentElement?.querySelector<HTMLElement>('[data-failure]')
+      if (found === null || found === undefined) throw new Error('no failure')
+      return found
+    })
+    expect(alert).toHaveAttribute('role', 'alert')
+    expect(alert).toHaveTextContent('The node has open jobs.')
+    expect(alert).toHaveTextContent('REGISTRY_CONFLICT')
+    expect(router.state.location.pathname).toBe(DETAIL)
   })
 
   it('plans a job key update and checks the key ids first', async () => {
@@ -263,7 +279,7 @@ describe('the node page', () => {
     expect(
       await screen.findByText('This node is no longer served; no operation is offered.'),
     ).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Revoke node' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Plan revocation' })).toBeNull()
   })
 })
 
