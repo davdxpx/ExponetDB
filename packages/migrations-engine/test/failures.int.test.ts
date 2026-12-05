@@ -329,6 +329,14 @@ describe('the reply to COMMIT never arrives (E3)', () => {
     expect(rows.map((r) => r.operationId)).toEqual([op.operationId])
     const applied = (await events(t, id)).filter((e) => e.event === 'applied')
     expect(applied).toHaveLength(1)
+    // STB-14: the change the takeover found is audited like an execute that recorded it.
+    const audited = await w.h.worker.query(
+      'test.failures.audit',
+      `SELECT count(*)::int AS n FROM audit.audit_events
+        WHERE operation_id = $1 AND action = 'migration.apply'`,
+      [op.operationId],
+    )
+    expect(audited.rows[0]?.int('n')).toBe(1)
     expect((await readProgress(w.h.worker, op.operationId))[0]).toMatchObject({
       applyOutcome: 'applied',
       verificationOutcome: 'passed',

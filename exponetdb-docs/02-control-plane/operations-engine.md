@@ -488,6 +488,8 @@ blip between them cannot turn a known outcome into a reconciliation. A
 kind's `reconcile` may answer `partially_applied` (a migration plan of which
 only some migrations are in the target's ledger), so a takeover never
 overstates what ran; the operation then verifies as `partially_applied`.
+A migration the reconcile finds applied but not recorded gets the same
+`migration.apply` audit event execute would have written (STB-14).
 
 **[DECIDED]** (maturation STB-02, 2026-12-05) **Cancel after a lost
 worker.** A person may cancel a `queued` operation whose lease has run out
