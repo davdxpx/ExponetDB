@@ -48,7 +48,7 @@ and `/roles`, `diagnostics.read`), on the identity-checked observer session
 with the diagnostic limits, never on the data-read path. Settings that can
 carry a secret are not read at all: the SQL returns `NULL` for a dotted
 (custom or extension) name and for names matching `conninfo`, `_command`,
-`password`, `passphrase`, `secret`, `_key`, `_key_file` or `_token`, and the
+`password`, `passphrase`, `secret`, `_key`, `_key_file`, `_keyfile` or `_token`, and the
 answer marks them `withheld`. Roles come from `pg_roles` without
 `rolpassword` and without `rolconfig` (role settings can hold application
 secrets). The data-read path's refusal of unqualified system views stays as

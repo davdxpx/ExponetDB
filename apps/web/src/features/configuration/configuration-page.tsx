@@ -312,9 +312,9 @@ function PostgresSettings({ target }: { readonly target: Target }): ReactNode {
             settings={value.settings.filter(
               (s) =>
                 (!changedOnly ||
-                  (s.source !== 'default' &&
-                    s.source !== 'override' &&
-                    s.source !== 'read_session')) &&
+                  // A setting the read's session sets itself may still differ on the cluster:
+                  // it stays in the changed view with its "not visible" note (REV-DBX P3-3).
+                  (s.source !== 'default' && s.source !== 'override')) &&
                 (filter === '' ||
                   s.name.toLowerCase().includes(filter.toLowerCase()) ||
                   s.category.toLowerCase().includes(filter.toLowerCase())),
