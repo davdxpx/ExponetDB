@@ -174,6 +174,7 @@ import {
   type RegistryActor,
   RegistryError,
   operationActor as registryOperationActor,
+  targetIdsOf,
 } from '@exponetdb/registry'
 import { AuditChainReader } from './audit-chain.ts'
 import { type AuditExportQuery, auditExportNdjson, readAuditExport } from './audit-export.ts'
@@ -1278,11 +1279,36 @@ export class Application {
   /**
    * Live statement classification (`sql.classify`, Wave 8): a pure parse of
    * submitted text with the migration analysis and the read-only admission.
-   * Installation-level `migrations.read`; no target is touched, nothing is
-   * stored, logged or audited, and the text is never echoed.
+   * Installation-level `migrations.read`, or `migrations.read` on at least
+   * one target (maturation F-07: Draft mode for a developer bound to
+   * staging); no target is touched, nothing is stored, logged or audited,
+   * and the text is never echoed.
    */
   async classifySql(caller: Caller, request: SqlClassificationRequest): Promise<SqlClassification> {
-    await this.#authorize(this.#d.auth.store, 'sql.classify', caller, INSTALLATION)
+    const store = this.#d.auth.store
+    const may = async (action: string, subject: SubjectRef) =>
+      (
+        await this.#d.authorizer.authorize(
+          store,
+          {
+            action,
+            principal: principalOf(caller),
+            ...(caller.kind === 'bearer' ? { resource: caller.resource } : {}),
+          },
+          subject,
+        )
+      ).allowed
+    let allowed = await may('sql.classify', INSTALLATION)
+    if (!allowed) {
+      for (const targetId of await targetIdsOf(store, null)) {
+        if (await may('migration.status.get', { kind: 'target', targetId })) {
+          allowed = true
+          break
+        }
+      }
+    }
+    // Neither: the installation-level refusal, as before.
+    if (!allowed) await this.#authorize(store, 'sql.classify', caller, INSTALLATION)
     return classifySubmittedSql(request, this.#d.policy.clock)
   }
 

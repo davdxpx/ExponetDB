@@ -1,6 +1,8 @@
 import { appendAuditEvent } from '@exponetdb/audit'
 import { AuthError } from '@exponetdb/auth'
 import type {
+  BundleDiscardRequest,
+  BundleDiscardResult,
   BundleFile,
   BundleIngestRequest,
   BundleIngestResult,
@@ -22,6 +24,7 @@ import {
   bundleView,
   compareSource,
   decideImportItem,
+  discardBundle,
   type ImportAnalysisInput,
   type ImportItemState,
   importReportView,
@@ -49,6 +52,7 @@ import {
   isObserved,
   RegistryError,
   type TargetRecord,
+  targetIdsOf,
 } from '@exponetdb/registry'
 import type { CallerLike, Idempotency, RegistryHost } from './registry.ts'
 
@@ -97,6 +101,47 @@ export class MigrationUseCases {
       throw new RegistryError('NOT_FOUND')
     }
     await this.#h.authorize(this.#h.store, action, caller, { kind: 'project', projectId })
+  }
+
+  /**
+   * A project-level migration read (lint, stream, stored bundles and their files) for a caller
+   * whose bindings cover the project, or at least one of its targets with `migration.status.get`
+   * (the same `migrations.read` permission, maturation F-07/F-08): a developer bound to staging
+   * may check and read the project's bundles, which are project source, not production state.
+   * The stream stays filtered per target. Without either, the refusal is the project's own
+   * (NOT_FOUND where the project is concealed), so existence is not revealed. A delegation
+   * restricted to tiers or targets gets no fallback (it never addresses a project).
+   */
+  async #projectRead(
+    action: string,
+    caller: CallerLike,
+    projectId: string,
+    /** The target-level action that stands in for the project (the same permission). */
+    targetAction = 'migration.status.get',
+  ): Promise<void> {
+    await this.#h.admit(this.#h.store, action, caller)
+    if ((await getProject(this.#h.store, projectId)) === undefined) {
+      throw new RegistryError('NOT_FOUND')
+    }
+    const project = { kind: 'project', projectId } as const
+    if (await this.#h.allowed(this.#h.store, action, caller, project)) return
+    // A delegation restricted to tiers or targets never addresses a project (resources.md); it
+    // keeps the project's refusal (the MCP catalog does not offer it the project tools either).
+    const restricted = this.#h.restrictions(caller)
+    const narrowed =
+      restricted !== undefined &&
+      (restricted.targetIds !== undefined || (restricted.tiers?.length ?? 0) < 2)
+    for (const targetId of narrowed ? [] : await targetIdsOf(this.#h.store, projectId)) {
+      if (
+        await this.#h.allowed(this.#h.store, targetAction, caller, {
+          kind: 'target',
+          targetId,
+        })
+      ) {
+        return
+      }
+    }
+    await this.#h.authorize(this.#h.store, action, caller, project)
   }
 
   /** `migration.bundle.ingest`: stores bundles (validated and hashed here) without planning. */
@@ -162,7 +207,7 @@ export class MigrationUseCases {
     request: MigrationLintRequest,
   ): Promise<MigrationLintResult> {
     const projectId = await this.#projectId(caller, projectRef)
-    await this.#project('migration.lint', caller, projectId)
+    await this.#projectRead('migration.lint', caller, projectId)
     return (await lintProject(this.#h.store, projectId, request)) as unknown as MigrationLintResult
   }
 
@@ -514,7 +559,7 @@ export class MigrationUseCases {
    * left out with no count (a count would say what the caller may not see).
    */
   async stream(caller: CallerLike, projectId: string): Promise<MigrationStream> {
-    await this.#project('migration.stream.get', caller, projectId)
+    await this.#projectRead('migration.stream.get', caller, projectId)
     return this.#h.store.transaction(
       'application.migrations.stream',
       (tx) =>
@@ -525,8 +570,51 @@ export class MigrationUseCases {
     )
   }
 
+  /**
+   * `migration.bundle.discard` (maturation F-10): a pending bundle that was applied nowhere and
+   * will never be applied leaves the pending list, by an append-only record written with its
+   * audit event. `migrations.plan` on the project, or on one of its targets (checked as
+   * `migration.plan`): the bundle reached no database, so no tier's authority is bypassed.
+   */
+  async discard(
+    caller: CallerLike,
+    projectId: string,
+    migrationId: string,
+    request: BundleDiscardRequest,
+  ): Promise<BundleDiscardResult> {
+    await this.#projectRead('migration.bundle.discard', caller, projectId, 'migration.plan')
+    return this.#h.store.transaction('application.migrations.discard', async (tx) => {
+      const result = await discardBundle(tx, {
+        projectId,
+        migrationId,
+        identityId: this.#h.identityOf(caller),
+        reason: request.reason ?? null,
+      })
+      if (result.status === 'discarded') {
+        await appendAuditEvent(
+          tx,
+          {
+            action: 'migration.bundle.discarded',
+            phase: 'completed',
+            ...this.#h.auditParties(caller),
+            refs: { migrationIds: [migrationId as never] },
+            // The reason is a person's text: its length is audited, not the text.
+            changes: {
+              projectId,
+              revision: result.revision,
+              reasonChars: request.reason?.length ?? 0,
+            },
+            result: { status: 'succeeded' },
+          },
+          { clock: this.#h.clock },
+        )
+      }
+      return result as unknown as BundleDiscardResult
+    })
+  }
+
   async bundle(caller: CallerLike, projectId: string, migrationId: string): Promise<BundleView> {
-    await this.#project('migration.bundle.get', caller, projectId)
+    await this.#projectRead('migration.bundle.get', caller, projectId)
     return (await bundleView(this.#h.store, projectId, migrationId)) as unknown as BundleView
   }
 
@@ -537,7 +625,7 @@ export class MigrationUseCases {
     revision: number,
     file: 'migration.yaml' | 'up.sql' | 'verify.sql' | 'down.sql',
   ): Promise<BundleFile> {
-    await this.#project('migration.bundle.get', caller, projectId)
+    await this.#projectRead('migration.bundle.get', caller, projectId)
     return (await bundleFile(
       this.#h.store,
       projectId,

@@ -723,6 +723,14 @@ export const ACTIONS = {
     perm('migrations.plan'),
     scopeOf('migrations.plan'),
   ),
+  // Maturation F-10: a pending bundle that will never be applied leaves the pending list.
+  'migration.bundle.discard': record(
+    'Discard a pending bundle that was applied nowhere',
+    'project',
+    perm('migrations.plan'),
+    scopeOf('migrations.plan'),
+    { wave: 'maturation', basis: 'migration-bundles.md "Discarding a pending bundle"' },
+  ),
   'migration.import.analyze': record(
     'Analyze a legacy import',
     'target',

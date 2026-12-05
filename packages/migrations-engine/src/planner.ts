@@ -48,9 +48,10 @@ import {
   readBreakGlassGrant,
   type TargetRecord,
 } from '@exponetdb/registry'
-import { type LintEntry, migrationAnalysis, resolutionFinding } from './analysis.ts'
+import { type LintEntry, lintEntry, migrationAnalysis, resolutionFinding } from './analysis.ts'
 import { isCoveredRow } from './baseline-covers.ts'
 import type { PlanContent, PlanItem } from './content.ts'
+import { discardedRevisions } from './discard.ts'
 import { divergenceDetails, ledgerDivergence } from './divergence.ts'
 import { MigrationError } from './errors.ts'
 import { collectEvidence, evidenceTargetOf } from './evidence.ts'
@@ -462,6 +463,18 @@ async function readLive(
     chosen,
     observed !== null,
   )
+  // Maturation F-10: a discarded revision is never planned again; a newer revision revives it.
+  const discards = await discardedRevisions(tx, project.projectId)
+  const refused = order.filter((r) => r.revision <= (discards.get(r.migrationId) ?? 0))
+  if (refused.length > 0) {
+    throw new RegistryError('VALIDATION_FAILED', {
+      errors: refused.slice(0, 20).map((r) => ({
+        path: '/migrationIds',
+        code: 'bundle_discarded',
+        message: `${r.migrationId} (revision ${r.revision}) was discarded; submit a new revision of it to plan it again.`,
+      })),
+    })
+  }
   const verifications = observed === null ? await readVerifications(rtx) : []
   const roles = [
     ...new Set(order.map((r) => resolved.roles[executionAlias(r)]).filter((r) => r !== undefined)),
@@ -928,6 +941,12 @@ export async function planMigrationApply(
     perMigration.reduce((n, a) => n + a.lint.filter((l) => l.blocking).length, 0) +
     report.findings.filter((f) => f.blocking).length +
     (report.graph.valid ? 0 : 1)
+  // Maturation F-02: the rules that block, and what a production plan of the same bundles would
+  // refuse (on a production plan the same count), so a staging plan already says it.
+  const allLint = [...perMigration.flatMap((a) => a.lint), ...report.findings.map(lintEntry)]
+  const blockingRules = [...new Set(allLint.filter((l) => l.blocking).map((l) => l.rule))].sort()
+  const productionBlockingFindings =
+    allLint.filter((l) => l.blocksProduction ?? l.blocking).length + (report.graph.valid ? 0 : 1)
   const compatibility = worstCompatibility(perMigration.map((a) => a.compatibility.observed))
   const lockSeverity: LockSeverity = worstSeverity(perMigration.map((a) => a.lockSeverity))
   const consumerCode = [...live.verify.values()].reduce(
@@ -952,6 +971,7 @@ export async function planMigrationApply(
       verifyDigest: r.verifyDigest,
     })),
     state.fingerprint,
+    state.ledger,
   )
 
   const executionRoles: Record<string, string> = {}
@@ -1008,10 +1028,20 @@ export async function planMigrationApply(
     lockSeverity,
     nontransactional,
     blockingFindings,
+    ...(blockingRules.length === 0 ? {} : { blockingRules: blockingRules.slice(0, 32) }),
+    productionBlockingFindings,
     consumerCode,
     requirementsUnmet: [...requirementsUnmet].sort(),
     evidence: evidence.fact,
     lineage: evidence.lineage,
+    ...(evidence.lineageDifference === undefined
+      ? {}
+      : {
+          lineageDifference: {
+            missingHere: [...evidence.lineageDifference.missingHere],
+            onlyHere: [...evidence.lineageDifference.onlyHere],
+          },
+        }),
     dependenciesVerified: dependenciesVerified(
       order,
       state.ledger,
@@ -1079,6 +1109,7 @@ export async function planMigrationApply(
       nontransactional,
       consumerCodeChecks: consumerCode,
       blockingLints: blockingFindings,
+      productionBlockingLints: productionBlockingFindings,
     },
     evidence: [...evidence.items],
     executionRoleExceptions: exceptionsUsed.map((role) => {

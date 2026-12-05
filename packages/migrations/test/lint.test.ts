@@ -893,3 +893,106 @@ describe('invalid bundles', () => {
     expect(finding(r, 'parse_error')?.message).toContain('MIGRATION_BUNDLE_INVALID')
   })
 })
+
+describe('lint levels and production blocking (maturation F-02, F-03)', () => {
+  const NO_GRANT = 'CREATE TABLE public.invoice (id bigint PRIMARY KEY);\n'
+  const all = (r: LintReport) => [...r.findings, ...r.bundles.flatMap((b) => b.findings)]
+
+  it('never reports a blocking finding as a warning', () => {
+    const bundles = [
+      bundle({ up: NO_GRANT }),
+      bundle({ up: TABLE, verify: null, lockTimeout: '2m' }),
+      bundle({ up: 'CREATE INDEX lead_note ON public.lead (note);', declared: 'additive' }),
+    ]
+    for (const tier of ['prod', 'nonprod'] as const) {
+      for (const f of all(lint(bundles, { tier }))) {
+        if (f.blocking) expect(f.level, `${f.rule} on ${tier}`).toBe('error')
+        if (f.level === 'warn' || f.level === 'info') expect(f.blocking).toBe(false)
+      }
+    }
+  })
+
+  it('marks table_without_grant on staging as a warning that blocks production', () => {
+    const f = finding(lint([bundle({ up: NO_GRANT })], { tier: 'nonprod' }), 'table_without_grant')
+    expect(f).toMatchObject({
+      level: 'warn',
+      blocking: false,
+      blocksProduction: true,
+      escalatedFrom: null,
+    })
+    expect(f?.message).toContain('this same bundle')
+    expect(f?.message).toContain('GRANT SELECT, INSERT, UPDATE, DELETE ON public.invoice')
+    expect(f?.remediation).toContain('same bundle')
+  })
+
+  it('escalates table_without_grant to an error on production', () => {
+    expect(finding(lint([bundle({ up: NO_GRANT })]), 'table_without_grant')).toMatchObject({
+      level: 'error',
+      blocking: true,
+      blocksProduction: true,
+      escalatedFrom: 'warn',
+    })
+  })
+
+  it('keeps advisory findings advisory on both tiers', () => {
+    const f = finding(lint([bundle({ up: TABLE, lockTimeout: '2m' })]), 'long_lock_timeout')
+    expect(f).toMatchObject({ level: 'warn', blocking: false, blocksProduction: false })
+  })
+
+  it('counts a GRANT in a later bundle of the request that depends on the table bundle', () => {
+    const first = bundle({ up: NO_GRANT })
+    const id = first.directory.slice(0, 26)
+    const grant = bundle({
+      up: 'GRANT SELECT ON public.invoice TO app;',
+      dependsOn: [id],
+    })
+    const r = lint([first, grant])
+    expect(finding(r, 'table_without_grant')).toBeUndefined()
+  })
+
+  it('does not count a GRANT in a bundle with no order after the table bundle', () => {
+    const first = bundle({ up: NO_GRANT })
+    const unrelated = bundle({ up: 'GRANT SELECT ON public.invoice TO app;' })
+    const r = lint([first, unrelated])
+    expect(finding(r, 'table_without_grant')).toMatchObject({ blocking: true })
+  })
+
+  it('does not count a GRANT the table bundle itself depends on', () => {
+    const before = bundle({ up: 'GRANT SELECT ON public.invoice TO app;' })
+    const first = bundle({ up: NO_GRANT, dependsOn: [before.directory.slice(0, 26)] })
+    expect(finding(lint([before, first]), 'table_without_grant')).toMatchObject({ blocking: true })
+  })
+})
+
+describe('lock severity of tables created in the same bundle (maturation F-12)', () => {
+  const NEW =
+    'CREATE TABLE public.payment (id bigint PRIMARY KEY, lead bigint);\nCREATE INDEX payment_lead ON public.payment (lead);\nGRANT SELECT ON public.payment TO app;\n'
+
+  it('does not count an index build on a table the transaction created', () => {
+    const r = lint([bundle({ up: NEW })])
+    expect(r.bundles[0]?.lockSeverity).not.toBe('high')
+    expect(r.bundles[0]?.lockSeverity).not.toBe('critical')
+  })
+
+  it('still counts an index build on an existing table', () => {
+    const r = lint([bundle({ up: 'CREATE INDEX lead_note ON public.lead (note);\n' })])
+    expect(['high', 'critical']).toContain(r.bundles[0]?.lockSeverity)
+  })
+
+  it('still counts an index build on an existing table next to a new table', () => {
+    const r = lint([bundle({ up: `${NEW}CREATE INDEX lead_note ON public.lead (note);\n` })])
+    expect(['high', 'critical']).toContain(r.bundles[0]?.lockSeverity)
+  })
+
+  it('counts a table created by an earlier bundle, which other sessions can already see', () => {
+    const first = bundle({
+      up: 'CREATE TABLE public.payment (id bigint PRIMARY KEY, lead bigint);\nGRANT SELECT ON public.payment TO app;\n',
+    })
+    const second = bundle({
+      up: 'CREATE INDEX payment_lead ON public.payment (lead);\n',
+      dependsOn: [first.directory.slice(0, 26)],
+    })
+    const r = lint([first, second])
+    expect(['high', 'critical']).toContain(r.bundles[1]?.lockSeverity)
+  })
+})
