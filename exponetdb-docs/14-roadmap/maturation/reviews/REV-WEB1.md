@@ -1,0 +1,293 @@
+# Review REV-WEB1: Web App lifecycle completeness (WEB-1)
+
+| | |
+|---|---|
+| Reviewer | REV-WEB1 (independent, adversarial; did not write the change) |
+| Change under review | `feat/maturation-web-lifecycle`, reviewed on `feat/maturation-review-web1` at `38f42f2`; diff `origin/xolo/eloquent-archimedes-17t124...HEAD` (67 files, +4632/−641) |
+| Implementer's report | [`reports/WEB-1.md`](../reports/WEB-1.md) |
+| Date | 2026-12-05 |
+| Accepts | **nothing**: a review passes no gate |
+
+## Verdict
+
+**Merge after fixes.** Nothing found is P0: no server text is rendered as
+markup, no secret-submitting flow lost its dialog, and every one of the five
+P5 dialog removals is safe on the server side (plan creation stores a plan and
+its audit event only, and the typed confirmations moved to the Apply dialog
+where the server class demands them). The fixes asked before merge are the
+three P1 findings: recovery actions offered where the backend predictably
+refuses them (with a refusal that then breaks the ledger table), a page and a
+header link offered to a role that cannot read it, and dialogs that drop focus
+on cancel. The P2 and P3 findings can follow.
+
+Labels: **CONFIRMED** (reproduced in the browser lab or in code with the
+evidence named), **PLAUSIBLE** (read from code, not reproduced).
+
+## What was checked and holds
+
+- **Untrusted text (review item 1).** `FailureReport`
+  (`packages/ui-patterns/src/confirmations/failure-report.tsx:111-151`) draws
+  every server value through `UntrustedName`/`UntrustedText`; message and
+  remediation are React text (no `dangerouslySetInnerHTML` anywhere in the
+  diff); a link is built only by `planPath`/`operationPath`, which check the
+  id grammar (`plans/plan-model.ts:54`, `target-ops/ids.ts:30`).
+  `problemOf` drops `details` and `remediation` for an `UNKNOWN` body and
+  bounds remediation at 1,024 characters (`lib/api/errors.ts:61-77`). Tests
+  cover markup-as-text and a U+202E code point
+  (`ui-patterns/test/confirmations/failure-report.test.tsx:56`). Holds.
+- **P5 safety (review item 2), all five places.** Plan creation has no side
+  effect:
+  - target suspend/resume/decommission: `planTargetStateChange` only calls
+    `store` (`packages/registry/src/plans.ts:1507-1560`; no `UPDATE`/`INSERT`
+    outside `store` in the file); decommission is `critical`
+    (`plans.ts:1449`), so the Apply dialog asks for the typed target path and
+    effect (`plans/plan-model.ts:340-359`, subject `targetPath` is set at
+    `plans.ts:1528`);
+  - node revoke/decommission: stored plans, `high`, subject carries `nodeId`
+    (`packages/nodes/src/plans.ts:157`), so Apply asks for the node id typed;
+  - role changes: `roleStepClass` makes `createrole`/`replication`/`bypassrls`
+    and privileged memberships `critical`
+    (`packages/nodes/src/capability-plans.ts:454-488`), which is a superset of
+    the web's `DANGEROUS_ATTRIBUTES` (`infrastructure/model.ts:179`); the
+    grants are now named next to the button before the plan is made
+    (`cluster-roles.tsx:275-294`);
+  - credential rotation: the worker generates the password at apply; the page
+    sends none;
+  - plan bundles: `planMigrations` is a `record` action.
+  The role verifier form still submits only a SCRAM verifier and never had a
+  dialog; no credential submission lost a dialog. Holds.
+- **Contracts.** Every new request body matches its schema:
+  `planBackupRepositoryOwnership` (`rest/backups.ts:242`), retirement
+  (`:254`), attestation including the client copy of the key-like rule
+  (`repository-lifecycle.tsx:105-112` equals `rest/backups.ts:267-270`),
+  `planExecutionRoleBindings`/`Exception`/`Revocation`
+  (`rest/registry.ts:702-743`), `planLedgerReconcile`
+  (`rest/migrations.ts:1051`), `planMigrationResume` (`:788`). Permissions in
+  the page match `actions.ts` (`migration.rollback.plan` and
+  `migration.resume.plan` → `migrations.plan`, `migration.verify` →
+  `migrations.apply`, `ledger.reconcile.plan` and `migration.import.analyze`
+  → `migrations.import`, `migration.revisions.purge.plan` →
+  `operations.recover`, registry plans → `registry.manage`).
+- **Truthful states.** A failed read of the execution roles is an error with
+  its code, never an empty page; stale, empty and partial are tested
+  (`test/projects/execution-roles.test.tsx:248-283`).
+- **Visual check in the browser lab** (built from this checkout): execution
+  roles, project home, migration centre (history, import, timeline), cluster
+  administration, backups and configuration as owner, developer and viewer at
+  1280 px, owner at 390 px. No horizontal page scroll at 390 px
+  (`scrollWidth` 390 on every page). A bindings plan created from the page
+  opened its review page (`/changes/plans/pln_…`, production frame).
+
+## Findings
+
+### P1-1 Ledger row "Plan rollback" offered for every applied migration; the refusal then breaks the table — CONFIRMED
+
+- **Where.** `apps/web/src/features/migrations/recovery.tsx:72-74`
+  (`canRollBack`: any non-reverted `exponetdb` row), the refusal drawn inside
+  the table cell at `recovery.tsx:163-165`, the cell at
+  `ledger-section.tsx:540-557`.
+- **Scenario.** Owner, `demo/app/staging`, migration centre, the seeded
+  `customers-and-orders` bundle (no `down.sql`). Row menu → "Plan rollback".
+  The server refuses `MIGRATION_ROLLBACK_BLOCKED`, reason `no_down_sql`.
+- **Evidence.** [`REV-WEB1/2-rollback-refusal-in-cell-1280.png`](./REV-WEB1/2-rollback-refusal-in-cell-1280.png):
+  the alert sits in the last column, the migration id wraps one or two
+  characters per line, the Applied column breaks into five lines, the row grows
+  to several screens of height. At 390 px
+  ([`REV-WEB1/3-rollback-refusal-390.png`](./REV-WEB1/3-rollback-refusal-390.png))
+  the alert pushes the row columns out of view. The machine word is drawn as
+  "No down sql". The catalog's next step ("Roll back the later or dependent
+  migrations first, or write a forward migration") does not fit the
+  `no_down_sql` reason (server catalog text, outside WEB-1, but the page makes
+  it prominent).
+- **Why P1.** The task asked for recovery actions "only offered when the
+  backend would accept them". The most common case (a bundle without
+  `down.sql`) is offered, then refused, and the refusal degrades the table for
+  every following row.
+- **Suggested fix.** Offer "Plan rollback" only when the bundle has a
+  `down.sql` (the bundle read the "View SQL" panel already uses knows its
+  files), or label it as "Plan rollback (needs down.sql)" with the reason on
+  the disabled item. Draw a row refusal outside the table (a status region
+  above the table naming the row, or the plan-failure panel used by
+  `CreatePlanButton` placed under the table), not inside a cell. Word
+  `no_down_sql` as "No down.sql" (a `refusal.reason.*` label instead of
+  `wordsOf`, `plans/failure.ts:203-207`).
+
+### P1-2 "Execution roles" link and page offered to a person who cannot read them — CONFIRMED
+
+- **Where.** `apps/web/src/features/projects/project-page.tsx` (header link,
+  diff lines +31), `execution-roles-page.tsx:205-230`.
+- **Scenario.** `developer` (developer on the staging environment only) opens
+  `/p/demo/app`: the header shows "Execution roles"
+  ([`REV-WEB1/4-developer-project-home-link.png`](./REV-WEB1/4-developer-project-home-link.png)).
+  Following it, the read of `getProjectExecutionRoles` fails with
+  `NOT_FOUND`, drawn as "Could not read Execution roles … This does not mean
+  there is no Execution roles." with "Try again"
+  ([`REV-WEB1/5-developer-execution-roles-not-found.png`](./REV-WEB1/5-developer-execution-roles-not-found.png)).
+- **Why P1.** The task's bar: no action offered to roles that cannot use it.
+  A retry button on a permanent visibility refusal invites a pointless retry,
+  and the sentence is ungrammatical (the capitalized `what` word inside a
+  sentence).
+- **Suggested fix.** Show the link only when the session holds the read
+  permission at project scope (`migrations.read` on the project, the action
+  `project.execution_roles.get`), and draw a `NotPermittedState` instead of
+  the read error when the read is refused as not visible. Make
+  `executionRoles.what` lowercase ("execution roles"), as the shared error
+  sentence expects.
+
+### P1-3 Every new form dialog loses focus on cancel — CONFIRMED
+
+- **Where.** `apps/web/src/features/wave9/form-dialog.tsx:73-110` (a
+  controlled `Dialog` with no `DialogTrigger` and no `onCloseAutoFocus`), used
+  by all new dialogs: `cluster-admin.tsx`, `recovery.tsx` (verify, resume,
+  reconcile, import analysis, purge), `repository-lifecycle.tsx` (three),
+  `execution-roles-page.tsx` (three).
+- **Scenario.** Owner, cluster `lab production`, Administration → "Declare
+  memory limit" → Escape. `document.activeElement` is `BODY`
+  (Playwright, 1280 px); keyboard users restart from the top of the page.
+- **Why P1.** Focus return is in the review bar and WCAG 2.4.3. The pattern
+  predates WEB-1 (wave9 dialogs) but this change spreads it to twelve new
+  dialogs on long pages (cluster detail, execution roles).
+- **Suggested fix.** In `FormDialog`, remember the element focused at open
+  and restore it in `onCloseAutoFocus` (or take a `trigger` prop and use
+  `DialogTrigger`); add one test that closes a dialog with Escape and asserts
+  focus on the trigger.
+
+### P2-1 Viewer sees a row menu of disabled items and a permission sentence in every ledger row — CONFIRMED
+
+- **Where.** `recovery.tsx:112-162`.
+- **Scenario.** `viewer`, `demo/app/production`, migration centre.
+- **Evidence.** [`REV-WEB1/1-viewer-ledger-row-actions.png`](./REV-WEB1/1-viewer-ledger-row-actions.png):
+  each row carries "Actions" plus "Needs the permission migrations.plan."; with
+  50 rows per page the sentence repeats 50 times and squeezes the Applied and
+  Verification columns. When only one of the two permissions is missing, the
+  disabled menu item gives no reason at all (`recovery.tsx:131-147`; the
+  sentence is drawn only when both are missing).
+- **Suggested fix.** Hide the menu when neither action is permitted and say
+  the missing permission once above the table; give a disabled item its
+  reason (a description line in the item, or a tooltip).
+
+### P2-2 Removed typed-confirmation tests have no replacement at the Apply step — CONFIRMED (test gap)
+
+- **Where.** Deleted in `test/target-pages/configuration-lifecycle.test.tsx`
+  (near-miss, wrong case and prefix of the target path; cancel sends nothing;
+  production frame), `test/infrastructure/nodes.test.tsx` (node id typed),
+  `test/infrastructure/clusters.test.tsx` (cluster name with U+202E).
+- **Scenario.** The report's safety argument for P5 is "the Apply dialog asks
+  for the typed subject". No web test proves it for a plan whose subject has
+  no `targetPath`: `test/plans/plan-model.test.ts:57-70` covers a target plan
+  only; nothing renders the Apply dialog of a `node.revoke` plan (subject
+  `nodeId`) or a `critical` role plan (subject `clusterId`, typed effect).
+- **Suggested fix.** Add `confirmFactsOf` cases for node and cluster subjects
+  and one plan-page test that applies a `high` node plan and a `critical`
+  `postgres.roles.apply` plan, asserting the typed field, the near misses, and
+  that nothing is sent before the match. That restores the deleted coverage
+  where the confirmation now lives.
+
+### P2-3 Permission checks ignore scope and tier — PLAUSIBLE
+
+- **Where.** `cluster-admin.tsx:43-48`, `recovery.tsx:51-57`,
+  `execution-roles-page.tsx:386-391`, all through `holds()`
+  (`features/access/fields.tsx:65`: "at any scope").
+- **Scenario.** A person with `registry.manage` on nonprod only sees "Declare
+  memory limit" and "Adopt with the node agent" enabled, although both need
+  `registry.manage:prod` "whatever the cluster's tier" (the section's own
+  description says so); a person with `migrations.apply` on staging sees
+  "Verify again" enabled on production. The server refuses; the page offered
+  it. Not reproduced: the lab has no nonprod-only `registry.manage` person;
+  `developer` cannot open the production target at all.
+- **Suggested fix.** A scoped `holdsAt(me, permission, {tier, environmentId})`
+  helper (the `effectivePermissions` entries carry the scope) for the new
+  actions; at least for the two cluster administration actions, which are
+  production-only by definition.
+
+### P2-4 "Declare memory limit" preselects a value that may be the current one — PLAUSIBLE
+
+- **Where.** `cluster-admin.tsx:62-73` (always `cgroup`), server
+  `registry/src/plans.ts:771-777` (`no_change` refusal).
+- **Scenario.** A cluster already declared `cgroup`: opening the dialog and
+  pressing "Create plan" gets a validation refusal. The report names the
+  missing `memoryLimit` read (gap 3.1); until it exists the dialog should not
+  preselect, or should say the current value is unknown to the page.
+
+### P2-5 Legacy import analysis opens with no usable scratch target — CONFIRMED
+
+- **Where.** `recovery.tsx:350-370`, `:411-421`.
+- **Scenario.** Owner, `demo/app/staging`, Legacy import → "Plan an import
+  analysis": the only option is "No nonprod target of this project", the form
+  can never be sent. The button should be disabled with that reason before
+  the dialog opens. Also: `choose` (`:372-383`) has no `catch`; an unreadable
+  file leaves an unhandled rejection and the previous file list in place; and
+  `file.text()` silently replaces invalid UTF-8, so the replayed text may
+  differ from the file on disk without a word.
+
+### P2-6 Repository lifecycle not exercised in a browser — NOT PROVEN
+
+The lab registers no backup repository, so "Allow runs", "Attest offline key",
+"Retire" and the `?repositories=all` filter were seen only through the
+vitest/axe tests (`test/wave9/repository-lifecycle.test.tsx`, 11 tests, pass).
+The table now has nine columns, the last holding up to three stacked buttons;
+at 390 px it relies on the horizontal scroller. Worth one lab seed of an
+adopted repository before merge.
+
+### P3-1 Visual and wording polish — CONFIRMED unless noted
+
+- Ledger cell: a bordered "View SQL" button above a borderless "Actions" text
+  button, right-aligned, two button dialects stacked
+  (`ledger-section.tsx:540`).
+- Exceptions filter: "In force" lists active exceptions whose review date
+  passed, shown as "Review date passed, excuses nothing"
+  (`execution-roles-model.ts:30-37`); the filter label contradicts the rows.
+  "All, including 0 revoked" reads oddly when there are none
+  ([`REV-WEB1/6-owner-execution-roles.png`](./REV-WEB1/6-owner-execution-roles.png)).
+- `executionRoles.bindings.count` gives "1 aliases bound…" (no plural form).
+- Text links in the new pages use the old underlined-light style next to the
+  page header (`execution-roles-page.tsx:185-191`, the `demo/app` link) and
+  for the filters, where the owner's bar prefers fewer text links; consistent
+  with existing pages, so not blocking.
+- "Purge unused revisions" is a project-wide action placed under a target's
+  timeline tab (`migrations-page.tsx:105-109`); a person on staging purges for
+  every environment of the project. The heading says "this project's", but
+  the placement suggests a target scope.
+- Aliases and refusal field labels are drawn as raw text (`execution-roles-page.tsx:279`,
+  `failure-report.tsx:137`); the contract does not constrain the read
+  record's keys (`rest/registry.ts:770`), so a control or direction character
+  in an alias would not be made visible. PLAUSIBLE, low risk (aliases are
+  checked at write, `manifest/migration.ts:62`).
+- `PlanBundlesAction` and `ReasonedPlan` guard double submission with state,
+  not a ref like `CreatePlanButton` (`plan-bundles.tsx:110`,
+  `lifecycle-section.tsx:146`); the button's `loading` covers it in practice.
+  PLAUSIBLE.
+
+### P3-2 Shared-file changes other sessions must know — CONFIRMED (risk, not a defect)
+
+- `confirm-shell.tsx`: `ActionFailure` and `actionFailureOf` moved to
+  `failure-report.tsx` and are re-exported; the dialog body now renders
+  `FailureReport`. APR edits the same lines.
+- Route id of the project home changed from `/_app/p/$product/$project` to
+  `/_app/p/$product/$project/` (file moved to `$project/index.tsx`);
+  `breadcrumb-trail.ts` matches the new id. Any branch that references the old
+  route id (`useParams({ from })`, `Route.fullPath`) breaks at typecheck after
+  merge.
+- Removed message keys (`promote.plan.*`, `infra.credential.rotate.*`,
+  `infra.node.{revoke,decommission}.{title,action}`,
+  `infra.roles.dangerous.action`, `configuration.lifecycle.*.confirm.*`,
+  `target.placeholder.reason`, `target.state.wave9.reason`) and the `wave9`
+  `Requirement`: WEB-2 must rebase before reusing them.
+- `test/fleet/support.tsx` gained a `handlers` hook and exports `json`;
+  harmless, but every suite using `World` now walks the handler list first.
+
+## Commands run
+
+| Command | Result |
+|---|---|
+| `bash tooling/dev/cloud-session.sh` | ready |
+| `bash tooling/dev/walkthrough/up.sh` (image built from this checkout) | lab `walk` up, seed done, exit 0 |
+| Playwright scripts (owner, developer, viewer at 1280 px; owner and developer at 390 px; dialogs, row menu, rollback, bindings plan) | screenshots read; findings above |
+| `bun run --cwd apps/web typecheck` | pass |
+| `vitest run` on the 13 touched web test files/dirs | 51 files, 787 tests, pass |
+| `vitest run` in `packages/ui-patterns` | 91 files, 1146 tests, pass |
+| `vitest run` full `apps/web` suite | running at the time of this commit; result added in a follow-up commit |
+| `bun run check` (Biome, 2497 files) | pass |
+| `bun run ui-safety` | holds (1102 files, 1 documented exception) |
+| `bun run third-party` | holds (171 copied files registered and reviewed) |
+| `bun run boundaries` | holds (44 components) |
