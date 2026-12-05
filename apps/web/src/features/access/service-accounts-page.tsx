@@ -33,8 +33,15 @@ import { ApiKeysOverview } from './api-keys-overview.tsx'
 import { ACCESS_PAGE_LIMIT, serviceAccountsQuery } from './keys.ts'
 import { ListView } from './list-view.tsx'
 import { canManageAccess, type ServiceAccount, serviceStateLabel } from './model.ts'
-import { identitiesQuery } from './people-keys.ts'
-import { type Identity, identityIndex, identityName } from './people-model.ts'
+import { bindingsQuery, identitiesQuery } from './people-keys.ts'
+import {
+  bindingsOf,
+  type Identity,
+  identityIndex,
+  identityName,
+  type RoleBinding,
+  roleLabel,
+} from './people-model.ts'
 import { ServiceCreateSheet } from './service-create-form.tsx'
 
 /**
@@ -77,6 +84,8 @@ export function ServiceAccountsPage({
   const people = useQuery(identitiesQuery(client))
   const index = identityIndex(readableValue(toReadable(people))?.items ?? [])
   const accounts = readableValue(readable)?.items
+  // The roles of each account, so a review of who has access sees machine identities too.
+  const bindings = readableValue(toReadable(useQuery(bindingsQuery(client))))
   const create = canManage ? (
     <CreateButton onClick={() => setCreating(true)}>{t('access.services.new')}</CreateButton>
   ) : undefined
@@ -121,7 +130,12 @@ export function ServiceAccountsPage({
           >
             {(page) =>
               page.items.length === 0 ? null : (
-                <ServiceAccountTable accounts={page.items} index={index} />
+                <ServiceAccountTable
+                  accounts={page.items}
+                  index={index}
+                  bindings={bindings?.items}
+                  bindingsPartial={bindings?.nextCursor != null}
+                />
               )
             }
           </ListView>
@@ -142,9 +156,14 @@ export function ServiceAccountsPage({
 function ServiceAccountTable({
   accounts,
   index,
+  bindings,
+  bindingsPartial,
 }: {
   readonly accounts: readonly ServiceAccount[]
   readonly index: ReadonlyMap<string, Identity>
+  /** Every active binding read, or undefined when the read failed or runs. */
+  readonly bindings: readonly RoleBinding[] | undefined
+  readonly bindingsPartial: boolean
 }): ReactNode {
   return (
     <Table id="service-list">
@@ -153,6 +172,7 @@ function ServiceAccountTable({
         <TableRow>
           <TableHead scope="col">{t('access.services.column.name')}</TableHead>
           <TableHead scope="col">{t('access.services.column.state')}</TableHead>
+          <TableHead scope="col">{t('access.services.column.roles')}</TableHead>
           <TableHead scope="col">{t('access.services.column.responsible')}</TableHead>
           <TableHead scope="col">{t('access.services.column.credentials')}</TableHead>
         </TableRow>
@@ -160,6 +180,10 @@ function ServiceAccountTable({
       <TableBody>
         {accounts.map((account) => {
           const responsible = index.get(account.responsibleIdentityId)
+          const roles =
+            bindings === undefined
+              ? undefined
+              : [...new Set(bindingsOf(account.id, bindings).map((b) => roleLabel(b.roleId)))]
           return (
             <TableRow key={account.id} data-service={account.id} className={ROW_LINK_ROW}>
               <TableCell>
@@ -177,6 +201,15 @@ function ServiceAccountTable({
                 >
                   {serviceStateLabel(account.state)}
                 </Badge>
+              </TableCell>
+              <TableCell className="text-sm text-foreground-light" data-roles>
+                {roles === undefined
+                  ? t('people.roles.unknown')
+                  : roles.length === 0
+                    ? bindingsPartial
+                      ? t('people.roles.partial')
+                      : t('people.roles.none')
+                    : roles.join(', ')}
               </TableCell>
               <TableCell>
                 {responsible === undefined ? (

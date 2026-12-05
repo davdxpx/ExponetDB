@@ -284,7 +284,7 @@ describe('the People page', () => {
     expect(within(erase).getByLabelText(/To confirm, type the person's name/)).toBeInTheDocument()
     await waitFor(() =>
       expect(erase.querySelector('[data-impact="bindings"]')).toHaveTextContent(
-        'its active role bindings: 1',
+        'Its active role bindings: 1',
       ),
     )
     expect(erase.querySelector('[data-impact="grants"]')).toBeInTheDocument()
