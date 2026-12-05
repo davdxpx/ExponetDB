@@ -733,6 +733,13 @@ export class BreakGlassUseCases {
           ? null
           : { maxMinutes, maxUses, degradedMaxMinutes: dm, degradedMaxUses: du }
       }
+      const tierCaps = (key: string) => {
+        const o = param('breakglass.scope', key)
+        if (o === null || typeof o !== 'object') return null
+        const m = (o as JsonObject)['maxMinutes']
+        const u = (o as JsonObject)['maxUses']
+        return typeof m === 'number' && typeof u === 'number' ? { maxMinutes: m, maxUses: u } : null
+      }
       const own = (
         await openBreakGlassGrants(tx, {
           targetId: target.targetId,
@@ -756,6 +763,12 @@ export class BreakGlassUseCases {
         notification: { enabledChannels: external, degradedAllowed },
         modes: { external: await evaluate(false), degraded: await evaluate(true) },
         caps: caps(riskTier),
+        capsByRiskTier: {
+          elevated: tierCaps('elevated'),
+          high: tierCaps('high'),
+          critical: tierCaps('critical'),
+          degraded: tierCaps('degraded'),
+        },
         usableGrant:
           own === undefined
             ? null
@@ -791,9 +804,10 @@ export class BreakGlassUseCases {
     caller: CallerLike,
     grantId: string,
     request: { readonly reason?: string | undefined },
+    idempotency?: Idempotency,
   ): Promise<BreakGlassGrantRecord> {
     await this.#h.authorize(this.#h.store, 'breakglass.revoke', caller, INSTALLATION)
-    return this.#revoke(caller, grantId, request.reason ?? null, 'any')
+    return this.#revoke(caller, grantId, request.reason ?? null, 'any', idempotency)
   }
 
   /** The person revokes their own grant (`breakglass.revoke_own`). */
@@ -801,6 +815,7 @@ export class BreakGlassUseCases {
     caller: CallerLike,
     grantId: string,
     request: { readonly reason?: string | undefined },
+    idempotency?: Idempotency,
   ): Promise<BreakGlassGrantRecord> {
     await this.#h.admit(this.#h.store, 'breakglass.revoke_own', caller)
     const grant = await readBreakGlassGrant(this.#h.store, grantId)
@@ -811,7 +826,7 @@ export class BreakGlassUseCases {
       kind: 'target',
       targetId: grant.targetId,
     })
-    return this.#revoke(caller, grantId, request.reason ?? null, 'own')
+    return this.#revoke(caller, grantId, request.reason ?? null, 'own', idempotency)
   }
 
   async #revoke(
@@ -819,10 +834,13 @@ export class BreakGlassUseCases {
     grantId: string,
     reason: string | null,
     mode: 'any' | 'own',
+    idempotency: Idempotency | undefined,
   ): Promise<BreakGlassGrantRecord> {
     const identityId = this.#h.identityOf(caller)
     const actor = this.#h.planActor(caller)
     return this.#h.store.transaction('application.breakglass.revoke', async (tx) => {
+      const replay = await this.#beginIdempotent(tx, caller, idempotency)
+      if (replay !== undefined) return BreakGlassGrantRecordSchema.parse(replay)
       const grant = await readBreakGlassGrant(tx, grantId)
       if (grant === undefined || (mode === 'own' && grant.identityId !== identityId)) {
         throw new AuthError('NOT_FOUND')
@@ -843,7 +861,38 @@ export class BreakGlassUseCases {
       if (outcome === undefined) throw new AuthError('CONFLICT')
       const record = await readBreakGlassRecord(tx, grantId)
       if (record === undefined) throw new AuthError('NOT_FOUND')
-      return BreakGlassGrantRecordSchema.parse(record)
+      const result = BreakGlassGrantRecordSchema.parse(record)
+      await this.#completeIdempotent(tx, caller, idempotency, result)
+      return result
+    })
+  }
+
+  /** Starts an idempotent request; the earlier answer when it is a replay. */
+  async #beginIdempotent(
+    tx: Tx,
+    caller: CallerLike,
+    idempotency: Idempotency | undefined,
+  ): Promise<unknown> {
+    if (idempotency === undefined) return undefined
+    const started = await beginIdempotent(tx, {
+      principal: this.#d.principal(caller),
+      key: idempotency.key,
+      requestHash: idempotency.requestHash,
+    })
+    return started.status === 'replay' ? started.response : undefined
+  }
+
+  async #completeIdempotent(
+    tx: Tx,
+    caller: CallerLike,
+    idempotency: Idempotency | undefined,
+    response: unknown,
+  ): Promise<void> {
+    if (idempotency === undefined) return
+    await completeIdempotent(tx, {
+      principal: this.#d.principal(caller),
+      key: idempotency.key,
+      response: JSON.parse(JSON.stringify(response)),
     })
   }
 
@@ -851,6 +900,7 @@ export class BreakGlassUseCases {
   async revokeAll(
     caller: CallerLike,
     request: { readonly reason: string; readonly target?: string | undefined },
+    idempotency?: Idempotency,
   ): Promise<BreakGlassRevokeAllResult> {
     await this.#h.authorize(this.#h.store, 'breakglass.revoke', caller, INSTALLATION)
     let targetId: string | undefined
@@ -863,6 +913,8 @@ export class BreakGlassUseCases {
     const actor = this.#h.planActor(caller)
     return this.#h.store.transaction('application.breakglass.revoke_all', async (tx) => {
       await this.#h.authorize(tx, 'breakglass.revoke', caller, INSTALLATION)
+      const replay = await this.#beginIdempotent(tx, caller, idempotency)
+      if (replay !== undefined) return BreakGlassRevokeAllResultSchema.parse(replay)
       const isOwner = (await ownersAndAdmins(tx, { admins: false })).includes(identityId)
       const revoked: string[] = []
       let plansInvalidated = 0
@@ -885,12 +937,14 @@ export class BreakGlassUseCases {
         'application.breakglass.now',
         `SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS now`,
       )
-      return BreakGlassRevokeAllResultSchema.parse({
+      const result = BreakGlassRevokeAllResultSchema.parse({
         revoked,
         plansInvalidated,
         operationsStopped,
         observedAt: rows[0]?.text('now'),
       })
+      await this.#completeIdempotent(tx, caller, idempotency, result)
+      return result
     })
   }
 

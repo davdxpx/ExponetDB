@@ -2636,7 +2636,7 @@ export const MIGRATION_ROUTES = [
     pathParams: z.strictObject({ grant: BreakGlassGrantIdSchema }),
     body: BreakGlassRevokeRequestSchema,
     response: { status: 200, schema: BreakGlassGrantRecordSchema },
-    errors: ['NOT_FOUND', 'CONFLICT', 'CSRF_FAILED', 'VALIDATION_FAILED'],
+    errors: ['NOT_FOUND', 'CONFLICT', 'CSRF_FAILED', 'IDEMPOTENCY_KEY_REUSED', 'VALIDATION_FAILED'],
   },
   {
     operationId: 'revokeAllBreakGlassGrants',
@@ -2648,7 +2648,7 @@ export const MIGRATION_ROUTES = [
     pathParams: noParams,
     body: BreakGlassRevokeAllRequestSchema,
     response: { status: 200, schema: BreakGlassRevokeAllResultSchema },
-    errors: ['TARGET_NOT_FOUND', 'CSRF_FAILED', 'VALIDATION_FAILED'],
+    errors: ['TARGET_NOT_FOUND', 'CSRF_FAILED', 'IDEMPOTENCY_KEY_REUSED', 'VALIDATION_FAILED'],
   },
   {
     operationId: 'listMyBreakGlassGrants',
@@ -2683,7 +2683,7 @@ export const MIGRATION_ROUTES = [
     pathParams: z.strictObject({ grant: BreakGlassGrantIdSchema }),
     body: BreakGlassRevokeRequestSchema,
     response: { status: 200, schema: BreakGlassGrantRecordSchema },
-    errors: ['NOT_FOUND', 'CONFLICT', 'CSRF_FAILED', 'VALIDATION_FAILED'],
+    errors: ['NOT_FOUND', 'CONFLICT', 'CSRF_FAILED', 'IDEMPOTENCY_KEY_REUSED', 'VALIDATION_FAILED'],
   },
   {
     operationId: 'listMyNotifications',

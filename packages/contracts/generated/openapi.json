@@ -4706,7 +4706,124 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The caps of the highest risk tier among the overridable rules."
+          },
+          "capsByRiskTier": {
+            "description": "The caps of every risk tier and of the degraded mode, from the policy parameters, so a client shows the caps of the rules the person chooses (the activation takes the highest tier of the chosen rules, and in degraded mode the lower of that tier and the degraded caps).",
+            "properties": {
+              "critical": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "maxMinutes": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "maxUses": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "maxMinutes",
+                      "maxUses"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "degraded": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "maxMinutes": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "maxUses": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "maxMinutes",
+                      "maxUses"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "elevated": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "maxMinutes": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "maxUses": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "maxMinutes",
+                      "maxUses"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "high": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "maxMinutes": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "maxUses": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "maxMinutes",
+                      "maxUses"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "elevated",
+              "high",
+              "critical",
+              "degraded"
+            ],
+            "type": "object"
           },
           "modes": {
             "description": "What an activation with the default duration and uses would answer now: without the degraded acknowledgement (external) and with it (degraded). Each refusal is the code and details the activation would return.",
@@ -27137,7 +27254,7 @@
           },
           "422": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: VALIDATION_FAILED."
+            "description": "Error codes: IDEMPOTENCY_KEY_REUSED, VALIDATION_FAILED."
           },
           "429": {
             "$ref": "#/components/responses/Problem",
@@ -27172,6 +27289,7 @@
           "CONTROL_PLANE_DEGRADED",
           "CSRF_FAILED",
           "GRANT_REVOKED",
+          "IDEMPOTENCY_KEY_REUSED",
           "INSUFFICIENT_SCOPE",
           "INTERNAL",
           "PERMISSION_DENIED",
@@ -27423,7 +27541,7 @@
           },
           "422": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: VALIDATION_FAILED."
+            "description": "Error codes: IDEMPOTENCY_KEY_REUSED, VALIDATION_FAILED."
           },
           "429": {
             "$ref": "#/components/responses/Problem",
@@ -27459,6 +27577,7 @@
           "CONTROL_PLANE_DEGRADED",
           "CSRF_FAILED",
           "GRANT_REVOKED",
+          "IDEMPOTENCY_KEY_REUSED",
           "INSUFFICIENT_SCOPE",
           "INTERNAL",
           "NOT_FOUND",
@@ -33618,7 +33737,7 @@
           },
           "422": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: VALIDATION_FAILED."
+            "description": "Error codes: IDEMPOTENCY_KEY_REUSED, VALIDATION_FAILED."
           },
           "429": {
             "$ref": "#/components/responses/Problem",
@@ -33654,6 +33773,7 @@
           "CONTROL_PLANE_DEGRADED",
           "CSRF_FAILED",
           "GRANT_REVOKED",
+          "IDEMPOTENCY_KEY_REUSED",
           "INSUFFICIENT_SCOPE",
           "INTERNAL",
           "NOT_FOUND",

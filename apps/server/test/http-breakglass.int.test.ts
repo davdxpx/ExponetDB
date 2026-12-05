@@ -694,6 +694,26 @@ async function activate(
   return options.channel === true ? withChannel(run) : run()
 }
 
+/** A Web App POST with an Idempotency-Key (the browser helper sends no extra header). */
+async function postWithKey(p: Person, path: string, body: unknown, key: string) {
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36',
+    origin: ORIGIN,
+    'idempotency-key': key,
+    cookie: [...p.browser.jar].map(([k, v]) => `${k}=${v}`).join('; '),
+  }
+  const csrf = p.browser.jar.get('__Host-exdb_csrf')
+  if (csrf !== undefined) headers['x-csrf-token'] = csrf
+  const response = await app.request(`${ORIGIN}${path}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  })
+  const text = await response.text()
+  return { status: response.status, body: text.length === 0 ? undefined : JSON.parse(text), text }
+}
+
 const lifecycle = () => runBreakGlassLifecycle(storeOf(db, 'exdb_worker'), systemClock)
 
 async function revokeAll() {
@@ -861,6 +881,13 @@ describe('activation without an external channel (decision D-2)', () => {
     expect(asOperator.body).toMatchObject({
       permitted: false,
       modes: { degraded: { possible: false } },
+      // The caps of every tier, so a client shows the caps of the rules the person chooses.
+      capsByRiskTier: {
+        elevated: { maxMinutes: 120, maxUses: 10 },
+        high: { maxMinutes: 60, maxUses: 5 },
+        critical: { maxMinutes: 30, maxUses: 3 },
+        degraded: { maxMinutes: 30, maxUses: 3 },
+      },
     })
     // A service account never reaches the person's break-glass reads.
     const key = await apiKey('admin', ['audit.read'])
@@ -1335,6 +1362,68 @@ describe('revocation', () => {
       ]),
     )
     expect(r.rows[0]).toEqual({ kind: 'system', cause: 'role_removed' })
+  })
+
+  it('honors an Idempotency-Key on every revocation route: same body same answer, other body refused', async () => {
+    const one = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(one.status, one.text).toBe(201)
+    const path = `/api/v1/break-glass-grants/${one.body.grantId}/revoke`
+    const first = await postWithKey(admin, path, { reason: 'Retry-safe stop.' }, 'revoke-key-1')
+    expect([first.status, first.body.state]).toEqual([200, 'revoked'])
+    // A retry with the same key and body answers the same record (without it: CONFLICT).
+    const again = await postWithKey(admin, path, { reason: 'Retry-safe stop.' }, 'revoke-key-1')
+    expect([again.status, again.body]).toEqual([200, first.body])
+    expect(await auditOf('breakglass.revoked', one.body.grantId)).toHaveLength(1)
+    const other = await postWithKey(admin, path, { reason: 'Another reason.' }, 'revoke-key-1')
+    expect([other.status, other.body.code]).toEqual([422, 'IDEMPOTENCY_KEY_REUSED'])
+    expect((await admin.browser.call('POST', path, { reason: 'Retry-safe stop.' })).body.code).toBe(
+      'CONFLICT',
+    )
+    // The person's own revocation.
+    const two = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(two.status, two.text).toBe(201)
+    const own = `/api/v1/me/break-glass-grants/${two.body.grantId}/revoke`
+    const mine = await postWithKey(owner, own, {}, 'revoke-own-key-1')
+    expect([mine.status, mine.body.state]).toEqual([200, 'revoked'])
+    expect((await postWithKey(owner, own, {}, 'revoke-own-key-1')).body).toEqual(mine.body)
+    // The emergency stop: a retry answers the grants the first call revoked, not an empty list.
+    const three = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(three.status, three.text).toBe(201)
+    const stop = { reason: 'Emergency stop, retried.' }
+    const all = await postWithKey(
+      owner,
+      '/api/v1/break-glass-grants/revoke-all',
+      stop,
+      'stop-key-1',
+    )
+    expect(all.status, all.text).toBe(200)
+    expect(all.body.revoked).toContain(three.body.grantId)
+    const retried = await postWithKey(
+      owner,
+      '/api/v1/break-glass-grants/revoke-all',
+      stop,
+      'stop-key-1',
+    )
+    expect(retried.body).toEqual(all.body)
+    const changed = await postWithKey(
+      owner,
+      '/api/v1/break-glass-grants/revoke-all',
+      { reason: 'Another stop.' },
+      'stop-key-1',
+    )
+    expect([changed.status, changed.body.code]).toEqual([422, 'IDEMPOTENCY_KEY_REUSED'])
   })
 
   it('stops everything with revoke-all, an emergency stop', async () => {
