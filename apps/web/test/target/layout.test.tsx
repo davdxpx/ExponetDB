@@ -158,23 +158,11 @@ describe('a target page', () => {
     expect(router.state.location.pathname).toBe('/t/shop/platform/staging/migrations')
   })
 
-  // Built sections (Phase 10) have their own tests in test/target-overview, test/schema and test/target-pages.
-  it.each(TARGET_NAV.filter((item) => !BUILT_SECTIONS.includes(item.id)))(
-    'has a page for $label that says it is not built yet',
-    async (item) => {
-      const world = worldWithProject()
-      mountApp(`/t/shop/platform/staging${item.suffix}`, world)
-      expect(await screen.findByRole('heading', { level: 1, name: item.label })).toBeInTheDocument()
-      // Pages that need the target reachable wait for its health; give it a sample.
-      expect(
-        await screen.findByRole('heading', {
-          level: 2,
-          name: `${item.label} is not available yet`,
-        }),
-      ).toBeInTheDocument()
-      expect(screen.getByText('This page of the Web App is not built yet.')).toBeInTheDocument()
-    },
-  )
+  // Every section has its own page and tests (test/target-overview, test/schema,
+  // test/target-pages, test/wave9): no section falls back to a "not built yet" page.
+  it('has a built page for every target section', () => {
+    expect(TARGET_NAV.filter((item) => !BUILT_SECTIONS.includes(item.id))).toEqual([])
+  })
 })
 
 describe('a target read that does not succeed', () => {
