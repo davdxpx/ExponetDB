@@ -65,7 +65,7 @@ export const ERROR_GUIDANCE = {
   APPROVAL_COOLING_PERIOD: {
     resolution: 'retry',
     remediation:
-      'Wait until the time in details, then apply again with a fresh re-authentication (a person only).',
+      'Only a person meets this code (an agent never applies a critical plan): after the time in details, the person applies again with a fresh re-authentication.',
   },
   SELF_APPROVAL_UNACKNOWLEDGED: {
     resolution: 'fix_input',
@@ -90,10 +90,10 @@ export const ERROR_GUIDANCE = {
   BREAK_GLASS_UNAVAILABLE: { resolution: HUMAN },
   OPERATION_NOT_FOUND: { resolution: 'fix_input' },
   OPERATION_CONFLICT: {
-    resolution: 'wait',
+    resolution: 'retry',
     pollAfterSeconds: 15,
     remediation:
-      'Another operation holds the same exclusivity domain (details.blockingOperationId). Observe it with operation_get and repeat the request once it finished.',
+      'Another operation holds the same exclusivity domain (details.blockingOperationId). Observe it with operation_get and send the request again once it finished.',
   },
   OPERATION_NOT_CANCELABLE: {
     resolution: 'none',
@@ -134,7 +134,7 @@ export const ERROR_GUIDANCE = {
       'Plan the missing dependency together with this migration, or apply it first (migration_status lists what is applied).',
   },
   MIGRATION_DEPENDENCY_UNVERIFIED: {
-    resolution: 'wait',
+    resolution: 'replan',
     remediation: 'Verify the dependency on this target first (migration_verify), then plan again.',
   },
   MIGRATION_DEPENDENCY_CYCLE: {
@@ -178,7 +178,7 @@ export const ERROR_GUIDANCE = {
     remediation:
       'An administrator must provide the PostgreSQL version or extension the manifest requires, or change the requirement in the bundle.',
   },
-  MIGRATION_INCOMPLETE: { resolution: HUMAN },
+  MIGRATION_INCOMPLETE: { resolution: 'replan' },
   MIGRATION_REVERTED: { resolution: 'fix_input' },
   MIGRATION_ROLLBACK_BLOCKED: { resolution: HUMAN },
   VERIFICATION_FAILED: {
@@ -237,8 +237,9 @@ export const ERROR_GUIDANCE = {
       'Read the denying rules (details, plan_get or plan_explain) and change the request so they pass; policy settings are changed only by people.',
   },
   MAINTENANCE_WINDOW_REQUIRED: {
-    resolution: 'wait',
-    remediation: 'Apply inside the maintenance window, or ask a person to plan it for the window.',
+    resolution: 'replan',
+    remediation:
+      'Plan and apply inside the maintenance window, or ask a person to schedule it for the window.',
   },
   BACKUP_REQUIRED: {
     resolution: ADMIN,
@@ -255,20 +256,45 @@ export const ERROR_GUIDANCE = {
     remediation: 'Sign in again (a new OAuth authorization for an MCP client).',
   },
   TOKEN_EXPIRED: {
-    resolution: 'retry',
-    remediation: 'Refresh the access token and repeat the request.',
+    resolution: 'fix_input',
+    remediation: 'Refresh the access token, then send the request with the new one.',
   },
   INSUFFICIENT_SCOPE: { resolution: HUMAN },
-  PERMISSION_DENIED: { resolution: ADMIN },
+  PERMISSION_DENIED: {
+    resolution: ADMIN,
+    byReason: {
+      // REV-AGT P2-1: no role makes a people-only action possible for an agent.
+      human_only: {
+        resolution: HUMAN,
+        remediation:
+          'Only a person through the Web App or the CLI can do this; no role or consent lets this client do it. Tell your human.',
+      },
+      client_kind: {
+        resolution: HUMAN,
+        remediation:
+          'This client kind may not do this; a person through the Web App or the CLI can. Tell your human.',
+      },
+      grant_restriction: {
+        resolution: HUMAN,
+        remediation:
+          'This grant excludes it (whoami lists its scopes and restrictions). Report it to your human; a wider consent is their decision.',
+      },
+      tier_unknown: {
+        resolution: ADMIN,
+        remediation:
+          "The target's tier is not known, so nothing tier-bound is allowed; an administrator must place it in an environment with a tier.",
+      },
+    },
+  },
   TARGET_NOT_IN_GRANT: {
     resolution: HUMAN,
     remediation:
-      "This grant is restricted to other targets. Ask your human for a new consent that includes the target (whoami lists the grant's restrictions).",
+      'This grant does not cover the target (whoami lists its restrictions). Report it to your human; a wider consent is their decision, and only if the task needs it.',
   },
   TIER_NOT_PERMITTED: {
     resolution: HUMAN,
     remediation:
-      "This grant covers the other tier only. Ask your human for a new consent with this tier (whoami lists the grant's tiers).",
+      'This grant does not cover this tier (whoami lists its tiers). Report it to your human; a wider consent is their decision, and only if the task needs it.',
   },
   GRANT_REVOKED: {
     resolution: HUMAN,
@@ -291,7 +317,8 @@ export const ERROR_GUIDANCE = {
   },
   CLIENT_METADATA_INVALID: {
     resolution: 'retry',
-    remediation: 'Correct or republish the client metadata document, then retry the authorization.',
+    remediation:
+      'Retry the authorization later; if it fails again, the client metadata document must be corrected or republished.',
   },
   AUTHENTICATION_FAILED: {
     resolution: HUMAN,
@@ -400,7 +427,7 @@ export const ERROR_GUIDANCE = {
   },
   NODE_CAPABILITY_FAILED: { resolution: HUMAN },
   HBA_WOULD_LOCK_OUT: { resolution: 'fix_input' },
-  NODE_OBSERVATION_STALE: { resolution: 'retry', pollAfterSeconds: 60 },
+  NODE_OBSERVATION_STALE: { resolution: 'replan' },
   // ----- Backup and restore -----
   BACKUP_FAILED: {
     resolution: ADMIN,
@@ -486,7 +513,7 @@ export const ERROR_GUIDANCE = {
     remediation:
       'Wait for the time in details.retryAfterSeconds (or Retry-After), then repeat the request.',
   },
-  AUDIT_CLOCK_SKEW: { resolution: ADMIN, pollAfterSeconds: 300 },
+  AUDIT_CLOCK_SKEW: { resolution: 'retry', pollAfterSeconds: 300 },
   CONTROL_PLANE_DEGRADED: {
     resolution: 'retry',
     pollAfterSeconds: 30,

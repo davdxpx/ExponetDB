@@ -187,9 +187,14 @@ describe('agent orientation tools', () => {
     })
     const rules = (why.structuredContent?.['denials'] ?? []) as { rule: string }[]
     expect(rules.map((r) => r.rule)).toContain('migration.staging-evidence')
-    // Another client's plan is not readable by id alone (the same rule as plan_get).
-    const missing = await agent.call('plan_explain', { planId: `pln_${newUlid(Date.now())}` })
-    expect(missing.content[0]?.text).toMatch(/^Refused: PLAN_NOT_FOUND\./)
+    // A real production plan is not readable through a nonprod grant (REV-AGT P2-2): it answers
+    // exactly like an unknown id, and its operation cannot be found by plan id either.
+    const foreign = await agent.call('plan_explain', { planId: prod.structuredContent?.['id'] })
+    const unknown = await agent.call('plan_explain', { planId: `pln_${newUlid(Date.now())}` })
+    expect(foreign.content[0]?.text).toMatch(/^Refused: PLAN_NOT_FOUND\./)
+    expect(unknown.content[0]?.text).toMatch(/^Refused: PLAN_NOT_FOUND\./)
+    const byPlan = await agent.call('operation_list', { planId: prod.structuredContent?.['id'] })
+    expect(byPlan.structuredContent?.['items']).toEqual([])
   })
 
   it('reads findings and the drift check history', async () => {
@@ -221,10 +226,8 @@ describe('agent orientation tools', () => {
     const body = JSON.parse(
       (refused.content[0]?.text ?? '').split('\n').find((l) => l.startsWith('{')) ?? '{}',
     )
-    expect(body).toMatchObject({
-      code: expect.any(String),
-      resolution: { kind: expect.any(String) },
-    })
+    // Nothing of this id stopped part-way on the target: nothing to continue (REV-AGT P2-2).
+    expect(body).toMatchObject({ code: 'NOT_FOUND', resolution: { kind: 'fix_input' } })
     expect(body.remediation).toEqual(expect.any(String))
   })
 
@@ -257,5 +260,25 @@ describe('agent orientation tools', () => {
       resource: 'api',
       scopes: ['targets.read'],
     })
+  })
+
+  it('whoami works for a person bound at one project, over MCP and REST (REV-AGT P1-1)', async () => {
+    const person = await w.invitePerson(`scoped-${Date.now()}@example.test`, 'developer', {
+      kind: 'project',
+      projectId: w.ids.project,
+    })
+    const token = (
+      await w.mcpToken(clientId, ['targets.read', 'migrations.read'], ['nonprod'], { person })
+    ).access_token
+    const scoped = new McpCaller(w.app, token)
+    const me = await scoped.call('whoami', {})
+    expect(me.isError, me.content[0]?.text.slice(0, 300)).toBeUndefined()
+    expect(me.structuredContent).toMatchObject({
+      client: { kind: 'mcp' },
+      scopes: ['migrations.read', 'targets.read'],
+    })
+    const cli = await w.apiToken(['targets.read'], ['nonprod'], person)
+    const rest = await w.rest(cli, 'GET', '/api/v1/me/credential')
+    expect(rest.status, rest.text).toBe(200)
   })
 })

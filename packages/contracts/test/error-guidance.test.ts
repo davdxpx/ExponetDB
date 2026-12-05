@@ -88,25 +88,20 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
     ] as const) {
       expect(ERROR_GUIDANCE[code].resolution, code).toBe('replan')
     }
-    // Every retryable code says retry or wait; a non-retryable one never says retry,
-    // except a refresh of the credential itself.
+    // REV-AGT P2-3: retryable exactly when the class is retry or wait, without exceptions; a
+    // wait never asks to send the request again.
     for (const code of ERROR_CODES) {
-      const kind = ERROR_GUIDANCE[code].resolution
-      if ((ERRORS[code] as ErrorDefinition).retryable) {
-        // The audit clock is corrected by an administrator; requests then succeed unchanged.
-        expect(code === 'AUDIT_CLOCK_SKEW' ? ['ask_admin'] : ['retry', 'wait'], code).toContain(
-          kind,
+      const kind: string = ERROR_GUIDANCE[code].resolution
+      expect(['retry', 'wait'].includes(kind), code).toBe(
+        (ERRORS[code] as ErrorDefinition).retryable,
+      )
+      if (kind === 'wait') expect(remediationOf(code), code).not.toMatch(/\b(repeat|again)\b/i)
+      for (const [reason, g] of Object.entries(
+        (ERROR_GUIDANCE[code] as ErrorGuidance).byReason ?? {},
+      )) {
+        expect(['retry', 'wait'].includes(g.resolution), `${code}/${reason}`).toBe(
+          (ERRORS[code] as ErrorDefinition).retryable,
         )
-      } else if (kind === 'retry') {
-        expect(
-          [
-            'TOKEN_EXPIRED',
-            'CLIENT_METADATA_INVALID',
-            'STAGING_EVIDENCE_UNREACHABLE',
-            'NODE_OBSERVATION_STALE',
-          ],
-          code,
-        ).toContain(code)
       }
     }
   })
@@ -167,8 +162,31 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
       const byReason = (ERROR_GUIDANCE[code] as ErrorGuidance).byReason ?? {}
       for (const reason of Object.keys(byReason)) {
         const schema = (ERRORS[code] as ErrorDefinition).details
-        expect(schema?.safeParse({ reason }).success, `${code}/${reason}`).toBe(true)
+        const accepted =
+          schema?.safeParse({ reason }).success === true ||
+          schema?.safeParse({ reason, action: 'plan.apply' }).success === true
+        expect(accepted, `${code}/${reason}`).toBe(true)
       }
     }
+  })
+
+  it('guides PERMISSION_DENIED by the class of the refusal (REV-AGT P2-1)', () => {
+    const kind = (reason?: string) => {
+      const built = buildToolError('PERMISSION_DENIED', {
+        requestId,
+        ...(reason === undefined ? {} : { details: { action: 'plan.apply', reason } }),
+      })
+      return built.ok ? [built.value.resolution?.kind, built.value.remediation] : []
+    }
+    expect(kind('human_only')[0]).toBe('ask_human')
+    expect(kind('human_only')[1]).toMatch(/Only a person/)
+    expect(kind('client_kind')[0]).toBe('ask_human')
+    expect(kind('grant_restriction')[0]).toBe('ask_human')
+    expect(kind('tier_unknown')[0]).toBe('ask_admin')
+    expect(kind('role')).toEqual([
+      'ask_admin',
+      'Ask an administrator for a role with this permission at this scope.',
+    ])
+    expect(kind()[0]).toBe('ask_admin')
   })
 })

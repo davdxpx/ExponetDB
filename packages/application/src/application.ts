@@ -1188,7 +1188,9 @@ export class Application {
    * answers with its own identity and no grant.
    */
   async currentCredential(caller: Caller): Promise<CallerCredential> {
-    await this.#authorize(this.#d.auth.store, 'credential.current.get', caller, INSTALLATION)
+    // REV-AGT P1-1: the caller's own credential needs targets.read at any scope (the engine's
+    // admission phase), not installation-wide: a person bound at one project describes its grant.
+    await this.#admit(this.#d.auth.store, 'credential.current.get', caller)
     const principal = principalOf(caller)
     if (principal.kind === 'anonymous') throw new AuthError('UNAUTHENTICATED')
     const delegated = principal.kind === 'delegated' ? principal : undefined

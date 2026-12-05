@@ -829,7 +829,8 @@ export function createToolHost(
         const next = (value as Record<string, unknown>)['nextCursor'] as string
         value = { ...value, nextCursor: await cursors.seal(binding_, next) }
       }
-      value = withVerificationResults(value)
+      // operation_get alone carries the bounded summary (REV-AGT P3-4).
+      if (name === 'operation_get') value = withVerificationResults(value)
       const output = tool.output.safeParse(value)
       if (!output.success) {
         logger.error('mcp.output_contract_violation', { tool: name })

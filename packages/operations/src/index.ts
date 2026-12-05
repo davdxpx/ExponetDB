@@ -8,6 +8,7 @@ export {
 export { type OperationActor, sameCaller, WORKER_ACTOR } from './actors.ts'
 export {
   APPROVAL_WINDOW_SECONDS,
+  approvalWindowStart,
   expireAwaitingApprovals,
   PAST_APPROVAL_WINDOW,
 } from './approval-window.ts'

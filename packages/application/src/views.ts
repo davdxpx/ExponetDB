@@ -23,7 +23,11 @@ import {
   type MigrationId,
 } from '@exponetdb/kernel'
 import { type Layer, layerFrom } from '@exponetdb/migrations-engine'
-import { APPROVAL_WINDOW_SECONDS, type PlanRecord } from '@exponetdb/operations'
+import {
+  APPROVAL_WINDOW_SECONDS,
+  approvalWindowStart,
+  type PlanRecord,
+} from '@exponetdb/operations'
 
 /**
  * Read projections of plans and operations for the REST contract
@@ -359,8 +363,7 @@ export async function operationView(
             (SELECT count(*)::int FROM approvals.plan_approvals a
               WHERE a.operation_id = o.operation_id AND a.decision = 'rejected') AS approvals_rejected,
             CASE WHEN o.state = 'awaiting_approval' THEN
-              to_char((greatest(o.created_at, coalesce((SELECT max(a.not_before) FROM approvals.plan_approvals a
-                        WHERE a.operation_id = o.operation_id AND a.decision = 'approved'), o.created_at))
+              to_char((${approvalWindowStart('o')}
                        + make_interval(secs => $2::double precision)) AT TIME ZONE 'UTC',
                       'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
             END AS approval_expires_at
