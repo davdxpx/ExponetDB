@@ -371,6 +371,27 @@ function stepUp(
   }
 }
 
+/**
+ * Maturation D-8: a person's own authorization windows, in the Web App or
+ * through their own first-party CLI grant (as step-ups are). Creating one
+ * needs a fresh proof: the session's, or a step-up confirmed for exactly
+ * that set of plans.
+ */
+function ownWindow(
+  title: string,
+  effect: 'read' | 'control_record',
+  reauthentication: boolean,
+): ActionDefinition {
+  return {
+    ...stepUp(title, effect, ['web', 'cli']),
+    reauthentication,
+    ...(reauthentication ? { reauthWithinSeconds: 300 } : {}),
+    // The approvals family (as approval.approve_batch); the maturation initiative is not a wave.
+    wave: '3A',
+    basis: 'maturation D-8 (2026-12-05): one fresh proof for an explicit set of own plans',
+  }
+}
+
 /** The authenticated human acting on their own identity, through the Web App only. */
 function selfService(
   title: string,
@@ -1506,29 +1527,21 @@ export const ACTIONS = {
       basis: 'maturation D-9, P7: the union of what a set of stored plans affects',
     },
   ),
-  'authorization_window.create': selfService(
+  'authorization_window.create': ownWindow(
     'Authorize the apply of a set of own plans for a short window',
     'control_record',
-    {
-      reauthentication: true,
-      reauthWithinSeconds: 300,
-      wave: '6',
-      basis: 'maturation D-8 (2026-12-05): one fresh proof for an explicit set of own plans',
-    },
+    true,
   ),
-  'authorization_window.list': selfService('List own authorization windows', 'read', {
-    wave: '6',
-    basis: 'maturation D-8',
-  }),
-  'authorization_window.revoke': selfService(
+  'authorization_window.list': ownWindow('List own authorization windows', 'read', false),
+  'authorization_window.revoke': ownWindow(
     'Revoke an own authorization window',
     'control_record',
-    { wave: '6', basis: 'maturation D-8' },
+    false,
   ),
-  'authorization_window.preview': selfService(
+  'authorization_window.preview': ownWindow(
     'Combined impact of a set of own active plans',
     'read',
-    { wave: '6', basis: 'maturation D-8, P7' },
+    false,
   ),
   'access.identity.invite': inlineAccess('Invite a person (identity without roles)'),
   'access.invitation.reissue': inlineAccess(

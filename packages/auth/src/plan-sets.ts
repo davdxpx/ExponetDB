@@ -156,7 +156,11 @@ export function planSetImpact(
       actors.set(key, { actor: item.actor, clientId: item.clientId, count: 1 })
     else known.count += 1
   }
-  const reasons = alikeReasons(entries, purpose === 'exponetdb/approval-batch/v1')
+  const batch = purpose === 'exponetdb/approval-batch/v1'
+  // A window may span kinds, classes and tiers (it records the strongest); it never lists a critical plan.
+  const reasons = alikeReasons(entries, batch).filter(
+    (r) => batch || r === 'critical_plan' || r === 'too_many',
+  )
   return {
     count: items.length,
     digest: planSetDigest(purpose, items),

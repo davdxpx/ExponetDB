@@ -2,6 +2,7 @@ import * as z from 'zod'
 import { ActionClassSchema, ActionIdSchema } from '../actions.ts'
 import {
   ClusterIdSchema,
+  entityId,
   NodeIdSchema,
   OAuthClientIdSchema,
   OperationIdSchema,
@@ -9,6 +10,7 @@ import {
   Sha256DigestSchema,
   TargetIdSchema,
   TargetPathSchema,
+  TimestampSchema,
 } from '../common.ts'
 import { ApprovalViewSchema } from './access.ts'
 import { LockSeveritySchema } from './migrations.ts'
@@ -169,3 +171,70 @@ export type PlanSetItem = z.infer<typeof PlanSetItemSchema>
 export type PlanSetImpact = z.infer<typeof PlanSetImpactSchema>
 export type ApprovalBatchRequest = z.infer<typeof ApprovalBatchRequestSchema>
 export type ApprovalBatchResult = z.infer<typeof ApprovalBatchResultSchema>
+
+// ----- authorization windows (maturation D-8) -----
+
+export const AuthorizationWindowIdSchema = entityId('awn')
+
+export const AuthorizationWindowViewSchema = z
+  .object({
+    id: AuthorizationWindowIdSchema,
+    client: z.enum(['web', 'cli']),
+    maxClass: z.enum(['low', 'standard', 'high']),
+    tiers: z.array(z.enum(['prod', 'nonprod', 'unknown'])).max(3),
+    actions: z.array(z.literal('plan.apply')).max(1),
+    digest: Sha256DigestSchema,
+    createdAt: TimestampSchema,
+    expiresAt: TimestampSchema,
+    revokedAt: TimestampSchema.nullable(),
+    maxUses: z.int().min(1).max(PLAN_SET_MAX),
+    uses: z.int().min(0).max(PLAN_SET_MAX),
+    state: z.enum(['active', 'ended', 'revoked']).meta({
+      description: 'active: usable now (database clock); ended: expired or every plan used.',
+    }),
+    plans: z
+      .array(
+        z.object({
+          planId: PlanIdSchema,
+          planHash: Sha256DigestSchema,
+          usedAt: TimestampSchema.nullable(),
+        }),
+      )
+      .max(PLAN_SET_MAX),
+  })
+  .meta({ id: 'AuthorizationWindow' })
+
+export const AuthorizationWindowRequestSchema = z.strictObject({
+  plans: z
+    .array(z.strictObject({ planId: PlanIdSchema, planHash: Sha256DigestSchema }))
+    .min(1)
+    .max(PLAN_SET_MAX)
+    .refine((plans) => new Set(plans.map((p) => p.planId)).size === plans.length, {
+      message: 'Each plan once.',
+    }),
+  digest: Sha256DigestSchema.meta({
+    description: 'The digest of the combined impact the person reviewed (`PlanSetImpact.digest`).',
+  }),
+  minutes: z.int().min(1).max(15).optional().meta({
+    description: 'How long the window lasts (default and at most 15; the policy may lower it).',
+  }),
+})
+
+/** `GET /authorization-windows/preview?plans=pln_…,pln_…` */
+export const AuthorizationWindowPreviewQuerySchema = z.strictObject({
+  plans: z
+    .string()
+    .max(PLAN_SET_MAX * 40)
+    .meta({
+      description: 'Comma-separated plan ids (at most 25) of the caller’s own active plans.',
+    }),
+})
+
+export const PlanIdListSchema = z
+  .array(PlanIdSchema)
+  .min(1)
+  .max(PLAN_SET_MAX)
+  .refine((ids) => new Set(ids).size === ids.length, { message: 'Each plan once.' })
+
+export type AuthorizationWindowView = z.infer<typeof AuthorizationWindowViewSchema>
+export type AuthorizationWindowRequest = z.infer<typeof AuthorizationWindowRequestSchema>

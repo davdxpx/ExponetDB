@@ -503,6 +503,42 @@ How it is implemented:
   covering the plan's subject count; an approver who lost the role no
   longer counts. Approvals never override `deny`.
 - A rejection cancels the operation; one decision per person and operation.
+- **[DECIDED]** (maturation D-9) Batch approval: up to 25 alike operations
+  (one kind family, class and tier, never `critical`) in one Web App
+  decision with one proof; each is authorized with `approval.approve_batch`
+  at its plan's subject and inserted through the approval guard as a single
+  approval; all or nothing ([operations-engine.md §6](../02-control-plane/operations-engine.md#6-approvals-and-re-authentication)).
+
+### 6.2 Authorization windows (maturation D-8, 2026-12-05)
+
+**[DECIDED]** With one fresh proof a person authorizes the apply of an
+explicit set of their own active plans (`POST /authorization-windows`):
+
+- **Bound to** the identity; the Web App session and its passkey or TOTP
+  re-authentication event (at most 300 s old, checked again by the Control
+  Store guard on the database clock), or the person's own first-party CLI
+  grant and a step-up confirmed for exactly this set (binding version 2,
+  `exponetdb/step-up/v2`, which adds the set's digest; version 1 is
+  unchanged); the list of `(planId, planHash)`; the strongest class of the
+  set (never `critical`); the set's tiers; the action `plan.apply`; at most
+  15 minutes and 25 plans (rule `authorization.window-limits`, raising a
+  cap lowers safety, owner-only); one use per listed plan.
+- **Consumed** by `plan.apply` only when the request carries no fresh proof
+  of its own and the plan's apply needs one: the window must list the plan
+  at its current hash, cover its class and tier, be unrevoked, unexpired and
+  not used up (database clock), and belong to the same identity and the
+  same session or CLI grant. It then stands for the proof in the central
+  engine (`freshProof`) and in the accept step's `requirementMet`; the use
+  is counted in the same transaction (`authorization_window.used`, besides
+  `operation.accepted`). Anything that does not match asks for a proof as
+  before. It never satisfies an approval, never a cooling period, never a
+  critical plan, and never another person's plan.
+- **Revocable** at once (`POST /authorization-windows/{id}/revoke`);
+  creation, use and revocation are audited. MCP and REST clients other than
+  the person's own CLI never create or use one.
+- The plan list is written only in the window's creating transaction; a
+  window never changes what it was created with, is never deleted, and its
+  plans are each marked used once (bundle `authorization-windows`).
 
 ## 7. Tests
 

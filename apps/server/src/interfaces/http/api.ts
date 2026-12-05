@@ -32,6 +32,9 @@ import {
   AuthenticationCredentialSchema,
   AuthFactorIdSchema,
   AuthorizationRequestHandleSchema,
+  AuthorizationWindowIdSchema,
+  AuthorizationWindowPreviewQuerySchema,
+  AuthorizationWindowRequestSchema,
   actionDefinition,
   BackupIdSchema,
   BackupPolicyBodySchema,
@@ -114,6 +117,7 @@ import {
   OperationIdSchema,
   OperationStateSchema,
   PasswordInputSchema,
+  PlanIdListSchema,
   PlanIdSchema,
   PlanStateSchema,
   PolicySettingsPlanRequestSchema,
@@ -664,6 +668,27 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
 
   // ----- /api/v1: approvals and plans -----
   listApprovals: async (app, call) => value(await app.approvals(caller(call))),
+  listAuthorizationWindows: async (app, call) =>
+    value(await app.authorizationWindows(caller(call))),
+  previewAuthorizationWindow: async (app, call) => {
+    const query = AuthorizationWindowPreviewQuerySchema.parse({ plans: field(call.query, 'plans') })
+    const ids = PlanIdListSchema.parse(query.plans.split(','))
+    return value(await app.authorizationWindowPreview(caller(call), ids))
+  },
+  createAuthorizationWindow: async (app, call) =>
+    value(
+      await app.createAuthorizationWindow(
+        caller(call),
+        AuthorizationWindowRequestSchema.parse(call.body),
+      ),
+    ),
+  revokeAuthorizationWindow: async (app, call) =>
+    value(
+      await app.revokeAuthorizationWindow(
+        caller(call),
+        AuthorizationWindowIdSchema.parse(field(call.params, 'windowId')),
+      ),
+    ),
   approvalImpact: async (app, call) => {
     const query = ApprovalImpactQuerySchema.parse({ operations: field(call.query, 'operations') })
     const ids = OperationIdListSchema.parse(query.operations.split(','))
@@ -749,12 +774,18 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     )
   },
   requestStepUp: async (app, call) => {
-    const body = call.body as { action: string; planId?: string; tokenId?: string }
+    const body = call.body as {
+      action: string
+      planId?: string
+      tokenId?: string
+      plans?: { planId: string; planHash: string }[]
+    }
     return value(
       await app.requestStepUp(caller(call), {
         action: body.action,
         planId: body.planId,
         tokenId: body.tokenId,
+        plans: body.plans,
       }),
     )
   },

@@ -1065,6 +1065,12 @@ export const StepUpRequestSchema = z
       .string()
       .regex(/^ent_[0-7][0-9A-HJKMNP-TV-Z]{25}$/)
       .optional(),
+    // Maturation D-8: the plan set of an authorization window (action authorization_window.create).
+    plans: z
+      .array(z.strictObject({ planId: PlanIdSchema, planHash: Sha256DigestSchema }))
+      .min(1)
+      .max(25)
+      .optional(),
   })
   .meta({ id: 'StepUpRequest' })
 
