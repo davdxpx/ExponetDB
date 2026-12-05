@@ -92,7 +92,7 @@ export function FormDialog(props: {
         onCloseAutoFocus={(event) => {
           const target = returnTo.current
           returnTo.current = null
-          if (target !== null && target.isConnected) {
+          if (target?.isConnected) {
             event.preventDefault()
             target.focus()
           }

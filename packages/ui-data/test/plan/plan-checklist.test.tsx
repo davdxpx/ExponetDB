@@ -85,7 +85,7 @@ describe('applyVerifyChecks', () => {
       operationState: 'failed',
     })
     expect(notRun.data).toMatchObject({ 'data-outcome': 'not_applicable' })
-    render(<>{notRun.line}</>)
+    render(notRun.line)
     expect(document.body.textContent).toContain('Nothing was applied, so the checks did not run.')
     expect(document.body.textContent).not.toContain('This change has no verification')
     cleanup()
@@ -93,7 +93,7 @@ describe('applyVerifyChecks', () => {
       applyOutcome: 'applied',
       verificationOutcome: 'not_applicable',
     })
-    render(<>{none.line}</>)
+    render(none.line)
     expect(document.body.textContent).toContain('This change has no verification.')
   })
 
