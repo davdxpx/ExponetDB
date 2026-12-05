@@ -82,7 +82,7 @@ analysis:                                # see analysis.md
       lockSeverity: low                                             # max over statements
       rollback: { available: true, declaredSafety: safe }
       conditionalDdl: false                                         # DO blocks branching on catalog state
-      lint: [ { rule: …, level: warn, message: … } ]
+      lint: [ { rule: …, level: warn, blocking: false, blocksProduction: true, message: …, file: up.sql, line: 1, remediation: … } ]   # level error when blocking (analysis.md §6)
       structuralExpectations: 4                                     # count; details in verification.md
       underivedStatements: 0
   summary:

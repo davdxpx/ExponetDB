@@ -95,6 +95,18 @@ export interface LintFinding {
   readonly factsUnavailable: boolean
   /** The project lowered the rule's level (shown in plans). */
   readonly lowered: { readonly from: LintLevel; readonly to: LintLevel } | null
+  /**
+   * The finding blocks a production plan of the same bundle (maturation F-02):
+   * equal to `blocking` on a production lint, and the warning a staging plan
+   * carries so a production-only refusal is never a surprise.
+   */
+  readonly blocksProduction: boolean
+  /**
+   * The rule's configured level when this tier escalated it to `error`
+   * (maturation F-02: a blocking finding is always an error; a `warn` is
+   * never blocking); null otherwise.
+   */
+  readonly escalatedFrom: LintLevel | null
 }
 
 export interface VerifyCheck {
@@ -308,19 +320,22 @@ class Rules {
         if (level === 'off') return
         const lowered = levelRank(level) < levelRank(r.level) ? { from: r.level, to: level } : null
         const large = at.large ?? null
-        const blocking =
+        const blocksOn = (tier: Tier): boolean =>
           level === 'info' || (lowered !== null && level !== 'error')
             ? false
             : r.blocking === 'always'
               ? true
               : r.blocking === 'prod'
-                ? this.#tier === 'prod'
+                ? tier === 'prod'
                 : r.blocking === 'prod_large'
-                  ? this.#tier === 'prod' && large !== false
+                  ? tier === 'prod' && large !== false
                   : false
+        const blocking = blocksOn(this.#tier)
+        // A blocking finding is an error on this tier; the configured level is kept beside it.
+        const escalatedFrom: LintLevel | null = blocking && level !== 'error' ? level : null
         out.push({
           rule: id,
-          level,
+          level: escalatedFrom === null ? level : 'error',
           blocking,
           message,
           remediation: r.remediation,
@@ -332,6 +347,8 @@ class Rules {
           ...(at.code === undefined ? {} : { code: at.code }),
           factsUnavailable: at.factsUnavailable ?? (r.blocking === 'prod_large' && large === null),
           lowered,
+          blocksProduction: blocksOn('prod'),
+          escalatedFrom,
         })
       },
     }
@@ -436,6 +453,15 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
   let parsedTokens = 0
   const forbiddenSchemas = new Set(ctx.project?.lint?.forbiddenSchemas ?? [])
   const forbiddenFunctions = new Set(ctx.project?.lint?.forbiddenFunctions ?? [])
+
+  // New tables without a GRANT in their own bundle, and the tables each bundle grants on.
+  const ungranted: {
+    migrationId: string
+    findings: LintFinding[]
+    table: string
+    statement: StatementFacts
+  }[] = []
+  const grantsBy = new Map<string, ReadonlySet<string>>()
 
   for (const input of inputs) {
     const findings: LintFinding[] = []
@@ -826,13 +852,10 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       }
       const granted = statements.some((x) => (x.details.grantOnTables ?? []).some((g) => same(g)))
       if (!granted && (grantSchemas.size === 0 || (schema !== null && grantSchemas.has(schema)))) {
-        emit(
-          'table_without_grant',
-          `${key(schema, t.name)} has no explicit GRANT in this migration.`,
-          {
-            statement: s,
-          },
-        )
+        // Decided after the graph: a GRANT in a later bundle of this request that depends on this
+        // one also counts (maturation F-03); until then the table exists without grants, which
+        // denies access rather than widening it.
+        ungranted.push({ migrationId: m.id, findings, table: key(schema, t.name), statement: s })
       }
     }
     // Transactional mode against the content.
@@ -1009,7 +1032,15 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       statements,
       rollbackStatements,
       compatibility: { declared: declaredClass, observed, flags },
-      lockSeverity: worstSeverity(statements.flatMap((s) => s.locks.map((l) => l.severity))),
+      // Maturation F-12: a lock on a table this transaction created is invisible to every other
+      // session until COMMIT, so it does not count towards the bundle's lock severity.
+      lockSeverity: worstSeverity(
+        statements.flatMap((s) =>
+          s.locks
+            .filter((l) => !(transactional && onNewTable(statements, searchPath, s.index, l.on)))
+            .map((l) => l.severity),
+        ),
+      ),
       autocommitStatements: autocommit.length,
       coverage: {
         derived: statements.filter((s) => s.coverage === 'derived').length,
@@ -1026,6 +1057,16 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       findings,
     }
     validated.push({ report, bundle, findings })
+    grantsBy.set(
+      m.id,
+      new Set(
+        statements.flatMap((x) =>
+          (x.details.grantOnTables ?? []).map((g) =>
+            key(g.schema ?? searchPath[0] ?? null, g.name),
+          ),
+        ),
+      ),
+    )
   }
 
   // ----- the graph over the submitted bundles and the known stream -----
@@ -1123,6 +1164,25 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
     }
   }
 
+  // ----- new tables without a grant: a later, dependent bundle of the request may grant -----
+  for (const u of ungranted) {
+    const g = graph
+    const grantedLater =
+      g !== undefined &&
+      [...grantsBy].some(
+        ([id, tables]) =>
+          id !== u.migrationId && tables.has(u.table) && g.ancestors(id).includes(u.migrationId),
+      )
+    if (grantedLater) continue
+    rules
+      .emitter(u.migrationId, u.findings)
+      .emit(
+        'table_without_grant',
+        `${u.table} is created without an explicit GRANT. Add the GRANT to up.sql of this same bundle (for example GRANT SELECT, INSERT, UPDATE, DELETE ON ${u.table} TO <application role>;), or to a later bundle that depends on this one and is planned together with it. A bundle applied on its own later does not clear this finding.`,
+        { statement: u.statement },
+      )
+  }
+
   for (const v of validated) reports.push(v.report)
   const all = [...graphFindings, ...reports.flatMap((r) => r.findings)]
   return {
@@ -1142,6 +1202,28 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
     warnings: all.filter((f) => f.level === 'warn').length,
     blocking: all.some((f) => f.blocking),
   }
+}
+
+/**
+ * Whether a lock of statement `index` is on a table a statement of the same bundle created at or
+ * before it (maturation F-12). Only meaningful for a transactional bundle: there the new table is
+ * invisible to other sessions until COMMIT, so its locks wait for nobody.
+ */
+export function onNewTable(
+  statements: readonly StatementFacts[],
+  searchPath: readonly string[],
+  index: number,
+  on: string,
+): boolean {
+  const norm = (schema: string | null, name: string) => key(schema ?? searchPath[0] ?? null, name)
+  const [a, b] = on.includes('.') ? (on.split('.', 2) as [string, string]) : [null, on]
+  const target = norm(a, b)
+  return statements.some(
+    (s) =>
+      s.index <= index &&
+      s.details.createdTable !== undefined &&
+      norm(s.details.createdTable.schema, s.details.createdTable.name) === target,
+  )
 }
 
 function coveredByObject(s: StatementFacts, covered: ReadonlySet<string>): boolean {

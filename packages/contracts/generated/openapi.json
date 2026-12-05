@@ -11090,6 +11090,11 @@
             ],
             "type": "string"
           },
+          "condition": {
+            "description": "SQLSTATE condition name.",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "type": "string"
+          },
           "errorCode": {
             "anyOf": [
               {
@@ -11115,6 +11120,25 @@
             "maxLength": 64,
             "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
             "type": "string"
+          },
+          "nextSteps": {
+            "items": {
+              "enum": [
+                "revise",
+                "discard",
+                "retry",
+                "resume"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "type": "array"
+          },
+          "serverMessage": {
+            "description": "Redacted; nonprod only.",
+            "maxLength": 200,
+            "type": "string",
+            "x-untrusted": true
           },
           "sqlstate": {
             "anyOf": [

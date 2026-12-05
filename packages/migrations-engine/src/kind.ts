@@ -16,6 +16,7 @@ import {
   readLedgerMeta,
   readLedgerRows,
   readMigrationEvents,
+  redactDetail,
   TargetError,
   type TargetSession,
   takeTargetLock,
@@ -38,6 +39,7 @@ import {
   type NontxResult,
   runNontransactional,
   runTransactional,
+  type StatementServerText,
   type StepInput,
   type StepResult,
   statementsOf,
@@ -53,6 +55,7 @@ import {
   writeVerificationMirror,
 } from './records.ts'
 import { readBack, resumeLog } from './resume.ts'
+import { conditionOf } from './sqlstate.ts'
 import { appliedElsewhere, readRevision, type StoredRevision } from './store.ts'
 import { ledgerHashOf, readTargetState } from './target.ts'
 import { type VerificationRun, verifyMigration } from './verification.ts'
@@ -623,7 +626,7 @@ export class MigrationApplyKind implements OperationKind {
             statementIndex: step.statementIndex,
             sqlstate: step.sqlstate,
             errorCode: step.errorCode,
-            gate: step.gate,
+            gate: withStatementFailure(step.gate, step, content.target.tier),
           })
           await this.#audit(tx, ctx, content, 'migration.failed', [item], {
             status: 'failed',
@@ -1143,4 +1146,31 @@ export function aggregate(
   if (applied.some((p) => p.verificationOutcome === 'failed')) return 'failed'
   if (applied.length < planned) return 'partial'
   return 'passed'
+}
+
+/**
+ * The failed statement's explanation kept with the progress row (maturation F-09), in the row's
+ * `gate` document under `failure` (no schema change): the SQLSTATE's condition name on every
+ * tier; on a nonprod target also PostgreSQL's message and hint, redacted (control characters,
+ * e-mail addresses, long digit and token runs) and at most 200 characters each, as untrusted
+ * text. A production target never keeps them: a message can quote a value of a row (an invalid
+ * cast of existing data, a RAISE in a trigger). DETAIL is never read.
+ */
+export function withStatementFailure(
+  gate: JsonObject | null,
+  step: { readonly sqlstate: string | null; readonly server?: StatementServerText },
+  tier: string,
+): JsonObject | null {
+  const condition = conditionOf(step.sqlstate)
+  if (condition === null && step.server === undefined) return gate
+  const keep = tier !== 'prod' && step.server !== undefined
+  const message = keep ? redactDetail(step.server?.message ?? '') : ''
+  const hint = keep ? redactDetail(step.server?.hint ?? '') : ''
+  const failure: JsonObject = {
+    ...(condition === null ? {} : { condition }),
+    ...(message === '' ? {} : { message }),
+    ...(hint === '' ? {} : { hint }),
+    ...(tier === 'prod' && step.server !== undefined ? { messageWithheld: true } : {}),
+  }
+  return { ...(gate ?? {}), failure }
 }

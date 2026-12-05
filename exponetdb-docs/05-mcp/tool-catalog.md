@@ -70,6 +70,11 @@ so `operation_get`, `operation_list`, `operation_cancel`, `plan_apply` and
 `migration_verify` are `openWorldHint: true` and say so in their descriptions;
 their definitions changed, so their `toolVersion` is raised (`migration_verify`
 3, the others 2) and the new digests are pinned.
+**[DECIDED]** (maturation F-09, 2026-12-05) The same five tools carry, for a
+failed statement, `migrations[].condition`, `serverMessage` (untrusted,
+redacted, nonprod only) and `nextSteps`
+([`failure-and-recovery.md` §1.1](../04-migrations/failure-and-recovery.md#11-a-failed-statement-explained-e1));
+`toolVersion` raised again (`migration_verify` 4, the others 3).
 `backups_list` is `served` as well (`backups.read` at the cluster; the backup catalog of `packages/application/src/backups.ts`, repository summaries without location or secret). The cancel and terminate actions are REST
 only (`POST /targets/{t}/sessions/{pid}/cancel` and `/terminate`); no MCP
 tool offers them.

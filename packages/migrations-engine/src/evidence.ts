@@ -50,6 +50,16 @@ export interface EvidenceResult {
   readonly fact: EvidenceFact
   readonly lineage: LineageFact
   readonly items: readonly EvidenceItem[]
+  /**
+   * When the lineage is a mismatch (maturation F-12): the migrations the evidence target had
+   * applied before the plan's first migration that the target lacks, and those the target has
+   * that the evidence target did not have then (each sorted, at most 32). Both empty means the
+   * difference is outside the ledgers (objects changed without a migration: drift).
+   */
+  readonly lineageDifference?: {
+    readonly missingHere: readonly string[]
+    readonly onlyHere: readonly string[]
+  }
   /** What the plan binds: the evidence target, its generation, the verification per migration. */
   readonly binding: {
     readonly targetId: string
@@ -275,6 +285,8 @@ export async function collectEvidence(
   target: TargetRecord,
   migrations: readonly EvidenceInput[],
   fingerprintNow: string,
+  /** The target's own ledger, to name a lineage difference (maturation F-12). */
+  targetLedger: readonly Pick<LedgerRecord, 'migrationId' | 'revertedAt'>[] = [],
 ): Promise<EvidenceResult> {
   if (target.tier !== 'prod') {
     return { fact: 'not_required', lineage: 'not_required', items: [], binding: null }
@@ -347,13 +359,49 @@ export async function collectEvidence(
       lineage: itemLineage,
     })
   }
+  const first = migrations[0]
+  const firstRow =
+    first === undefined
+      ? undefined
+      : read.ledger.find((r) => r.migrationId === first.migrationId && r.revertedAt === null)
+  const lineageDifference =
+    lineage === 'mismatch' && firstRow !== undefined
+      ? lineageDiff(read.ledger, firstRow, targetLedger)
+      : undefined
   return {
     fact,
     lineage,
     items,
+    ...(lineageDifference === undefined ? {} : { lineageDifference }),
     binding:
       fact === 'present'
         ? { targetId: evidence.targetId, generation: read.generation, verifications }
         : null,
+  }
+}
+
+const LINEAGE_NAMES = 32
+
+/** What the evidence ledger had before `first` against the target's ledger (maturation F-12). */
+export function lineageDiff(
+  evidenceLedger: readonly Pick<LedgerRecord, 'migrationId' | 'revertedAt' | 'appliedSeq'>[],
+  first: Pick<LedgerRecord, 'appliedSeq'>,
+  targetLedger: readonly Pick<LedgerRecord, 'migrationId' | 'revertedAt'>[],
+): { readonly missingHere: readonly string[]; readonly onlyHere: readonly string[] } {
+  const before = new Set(
+    evidenceLedger
+      .filter((r) => r.revertedAt === null && BigInt(r.appliedSeq) < BigInt(first.appliedSeq))
+      .map((r) => r.migrationId),
+  )
+  const here = new Set(targetLedger.filter((r) => r.revertedAt === null).map((r) => r.migrationId))
+  return {
+    missingHere: [...before]
+      .filter((id) => !here.has(id))
+      .sort()
+      .slice(0, LINEAGE_NAMES),
+    onlyHere: [...here]
+      .filter((id) => !before.has(id))
+      .sort()
+      .slice(0, LINEAGE_NAMES),
   }
 }

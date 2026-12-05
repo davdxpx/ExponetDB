@@ -5369,7 +5369,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.verify",
-        "cloud.exponet.db/toolVersion": 3
+        "cloud.exponet.db/toolVersion": 4
       },
       "annotations": {
         "destructiveHint": false,
@@ -5547,6 +5547,10 @@
                   ],
                   "type": "string"
                 },
+                "condition": {
+                  "description": "SQLSTATE condition name.",
+                  "type": "string"
+                },
                 "errorCode": {
                   "anyOf": [
                     {
@@ -5598,6 +5602,24 @@
                 "name": {
                   "description": "Kebab-case slug, at most 64 characters; not hashed.",
                   "type": "string"
+                },
+                "nextSteps": {
+                  "items": {
+                    "enum": [
+                      "revise",
+                      "discard",
+                      "retry",
+                      "resume"
+                    ],
+                    "type": "string"
+                  },
+                  "maxItems": 4,
+                  "type": "array"
+                },
+                "serverMessage": {
+                  "description": "Redacted; nonprod only.",
+                  "type": "string",
+                  "untrusted": true
                 },
                 "sqlstate": {
                   "anyOf": [
@@ -6487,7 +6509,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "plan.apply",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": true,
@@ -6639,6 +6661,10 @@
                   ],
                   "type": "string"
                 },
+                "condition": {
+                  "description": "SQLSTATE condition name.",
+                  "type": "string"
+                },
                 "errorCode": {
                   "anyOf": [
                     {
@@ -6690,6 +6716,24 @@
                 "name": {
                   "description": "Kebab-case slug, at most 64 characters; not hashed.",
                   "type": "string"
+                },
+                "nextSteps": {
+                  "items": {
+                    "enum": [
+                      "revise",
+                      "discard",
+                      "retry",
+                      "resume"
+                    ],
+                    "type": "string"
+                  },
+                  "maxItems": 4,
+                  "type": "array"
+                },
+                "serverMessage": {
+                  "description": "Redacted; nonprod only.",
+                  "type": "string",
+                  "untrusted": true
                 },
                 "sqlstate": {
                   "anyOf": [
@@ -7579,7 +7623,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "operation.get",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": false,
@@ -7737,6 +7781,10 @@
                   ],
                   "type": "string"
                 },
+                "condition": {
+                  "description": "SQLSTATE condition name.",
+                  "type": "string"
+                },
                 "errorCode": {
                   "anyOf": [
                     {
@@ -7788,6 +7836,24 @@
                 "name": {
                   "description": "Kebab-case slug, at most 64 characters; not hashed.",
                   "type": "string"
+                },
+                "nextSteps": {
+                  "items": {
+                    "enum": [
+                      "revise",
+                      "discard",
+                      "retry",
+                      "resume"
+                    ],
+                    "type": "string"
+                  },
+                  "maxItems": 4,
+                  "type": "array"
+                },
+                "serverMessage": {
+                  "description": "Redacted; nonprod only.",
+                  "type": "string",
+                  "untrusted": true
                 },
                 "sqlstate": {
                   "anyOf": [
@@ -8077,7 +8143,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "operation.list",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": false,
@@ -8277,6 +8343,10 @@
                         ],
                         "type": "string"
                       },
+                      "condition": {
+                        "description": "SQLSTATE condition name.",
+                        "type": "string"
+                      },
                       "errorCode": {
                         "anyOf": [
                           {
@@ -8328,6 +8398,24 @@
                       "name": {
                         "description": "Kebab-case slug, at most 64 characters; not hashed.",
                         "type": "string"
+                      },
+                      "nextSteps": {
+                        "items": {
+                          "enum": [
+                            "revise",
+                            "discard",
+                            "retry",
+                            "resume"
+                          ],
+                          "type": "string"
+                        },
+                        "maxItems": 4,
+                        "type": "array"
+                      },
+                      "serverMessage": {
+                        "description": "Redacted; nonprod only.",
+                        "type": "string",
+                        "untrusted": true
                       },
                       "sqlstate": {
                         "anyOf": [
@@ -8640,7 +8728,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "operation.cancel",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": false,
@@ -8792,6 +8880,10 @@
                   ],
                   "type": "string"
                 },
+                "condition": {
+                  "description": "SQLSTATE condition name.",
+                  "type": "string"
+                },
                 "errorCode": {
                   "anyOf": [
                     {
@@ -8843,6 +8935,24 @@
                 "name": {
                   "description": "Kebab-case slug, at most 64 characters; not hashed.",
                   "type": "string"
+                },
+                "nextSteps": {
+                  "items": {
+                    "enum": [
+                      "revise",
+                      "discard",
+                      "retry",
+                      "resume"
+                    ],
+                    "type": "string"
+                  },
+                  "maxItems": 4,
+                  "type": "array"
+                },
+                "serverMessage": {
+                  "description": "Redacted; nonprod only.",
+                  "type": "string",
+                  "untrusted": true
                 },
                 "sqlstate": {
                   "anyOf": [

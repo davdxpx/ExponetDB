@@ -48,7 +48,7 @@ import {
   readBreakGlassGrant,
   type TargetRecord,
 } from '@exponetdb/registry'
-import { type LintEntry, migrationAnalysis, resolutionFinding } from './analysis.ts'
+import { type LintEntry, lintEntry, migrationAnalysis, resolutionFinding } from './analysis.ts'
 import { isCoveredRow } from './baseline-covers.ts'
 import type { PlanContent, PlanItem } from './content.ts'
 import { divergenceDetails, ledgerDivergence } from './divergence.ts'
@@ -928,6 +928,12 @@ export async function planMigrationApply(
     perMigration.reduce((n, a) => n + a.lint.filter((l) => l.blocking).length, 0) +
     report.findings.filter((f) => f.blocking).length +
     (report.graph.valid ? 0 : 1)
+  // Maturation F-02: the rules that block, and what a production plan of the same bundles would
+  // refuse (on a production plan the same count), so a staging plan already says it.
+  const allLint = [...perMigration.flatMap((a) => a.lint), ...report.findings.map(lintEntry)]
+  const blockingRules = [...new Set(allLint.filter((l) => l.blocking).map((l) => l.rule))].sort()
+  const productionBlockingFindings =
+    allLint.filter((l) => l.blocksProduction ?? l.blocking).length + (report.graph.valid ? 0 : 1)
   const compatibility = worstCompatibility(perMigration.map((a) => a.compatibility.observed))
   const lockSeverity: LockSeverity = worstSeverity(perMigration.map((a) => a.lockSeverity))
   const consumerCode = [...live.verify.values()].reduce(
@@ -952,6 +958,7 @@ export async function planMigrationApply(
       verifyDigest: r.verifyDigest,
     })),
     state.fingerprint,
+    state.ledger,
   )
 
   const executionRoles: Record<string, string> = {}
@@ -1008,10 +1015,20 @@ export async function planMigrationApply(
     lockSeverity,
     nontransactional,
     blockingFindings,
+    ...(blockingRules.length === 0 ? {} : { blockingRules: blockingRules.slice(0, 32) }),
+    productionBlockingFindings,
     consumerCode,
     requirementsUnmet: [...requirementsUnmet].sort(),
     evidence: evidence.fact,
     lineage: evidence.lineage,
+    ...(evidence.lineageDifference === undefined
+      ? {}
+      : {
+          lineageDifference: {
+            missingHere: [...evidence.lineageDifference.missingHere],
+            onlyHere: [...evidence.lineageDifference.onlyHere],
+          },
+        }),
     dependenciesVerified: dependenciesVerified(
       order,
       state.ledger,
@@ -1079,6 +1096,7 @@ export async function planMigrationApply(
       nontransactional,
       consumerCodeChecks: consumerCode,
       blockingLints: blockingFindings,
+      productionBlockingLints: productionBlockingFindings,
     },
     evidence: [...evidence.items],
     executionRoleExceptions: exceptionsUsed.map((role) => {
