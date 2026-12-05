@@ -28,9 +28,10 @@ Phase 8 with the data-read path ([ADR-0028](../01-architecture/adr/0028-data-rea
 The Wave 9 tools (§6 `session_cancel`, `session_terminate`, §7, §8) stay
 unlisted.
 `node_plan` is not offered through MCP (OD-29, F9). **[DECIDED]** (maturation
-SEC-02, 2026-12-05) This no longer rests on the tool list alone: the action
-catalog names no `mcp` client kind for `node.plan`, `node.inspect` or any
-`nodes.operate` kind, so the engine refuses an MCP caller planning, applying,
+SEC-02, 2026-12-05, enforcing OD-29 (c)) This no longer rests on the tool list
+alone: the action catalog names no `mcp` client kind for `node.plan` or any
+`nodes.operate` kind (nor for `node.inspect`, a read job: **[PROPOSED]**, owner
+check pending), so the engine refuses an MCP caller planning, applying,
 withdrawing or canceling a node plan (`PERMISSION_DENIED`, deny reason
 `client_kind`), also for a plan in its own name and whatever scopes its grant
 holds. The state of each tool on

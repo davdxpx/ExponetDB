@@ -822,10 +822,10 @@ call the application use cases that REST calls.
   create plans; `migration_verify` starts a verification operation. No MCP
   tool plans a node, access, registry or restore change
   ([OD-29](../00-product/open-decisions.md#od-29-node-changes-by-machine-callers-through-mcp-g5-follow-up-f9)).
-  **[DECIDED]** (maturation SEC-02, 2026-12-05) For node changes this is
-  enforced by the engine, not only by the tool list: `node.plan`,
-  `node.inspect` and every `nodes.operate` kind exclude the client kind
-  `mcp`, and the generic `plan.apply`, `plan.withdraw` and
+  **[DECIDED]** (maturation SEC-02, 2026-12-05, enforcing OD-29 (c)) For
+  node changes this is enforced by the engine, not only by the tool list:
+  `node.plan` and every `nodes.operate` kind exclude the client kind `mcp`
+  (and `node.inspect`, a read job: **[PROPOSED]**, owner check pending), and the generic `plan.apply`, `plan.withdraw` and
   `operation.cancel` take their clients from the plan's kind. The node
   scopes stay MCP-grantable at consent (a change of consent waits for the
   owner) but grant an MCP client nothing on a node.
