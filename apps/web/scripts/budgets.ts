@@ -45,6 +45,10 @@ export const BUDGETS: Budgets = {
     // `sql-editor` at 138.0 kB; the same library, 134.7 kB, so the ceiling is unchanged.
     'cm-untrusted': 159_000,
     'schema-erd': 85_000, // @xyflow/react and the schema diagram, 73.1 kB
+    // 2026-12-05: the message catalog beyond its core (`src/lib/i18n/en.ts`), moved out of
+    // the entry and loaded by the root route beside the page's own chunk; 77.2 kB measured,
+    // plus 15 percent. The entry went from 293.5 kB to 216.7 kB with it.
+    en: 89_000,
   },
 }
 
