@@ -328,6 +328,48 @@ request id) on MCP and REST. **[ASSUMPTION]** The wording is for the
 owner's review; a change of wording changes the replay transcripts
 (`packages/testkit/fixtures/mcp-replay/`), not the tool digests.
 
+### 3.1 Resolution class and remediation of every code (maturation AGT, 2026-12-05)
+
+**[DECIDED]** (maturation initiative, workstream AGT; provisional per
+[`decisions.md`](../14-roadmap/maturation/decisions.md)) Every catalog code
+has a **resolution class** and a **remediation**, so a refusal says not only
+what is wrong but who acts next:
+
+| Kind | Meaning for a client |
+|---|---|
+| `retry` | the same request may succeed later unchanged (after `pollAfterSeconds`) |
+| `wait` | the server or another operation is still working: observe, do not repeat |
+| `replan` | the plan or operation can no longer run: make a new plan |
+| `fix_input` | change the request (arguments, bundle, filters) and send it again |
+| `ask_human` | only a person can continue (an approval, a human-only step, a stuck operation): stop and tell your human |
+| `ask_admin` | an administrator must change configuration, roles, grants or the installation |
+| `none` | nothing to do |
+
+- The class and the remediation texts that the catalog entries lacked live
+  in `packages/contracts/src/error-guidance.ts` (`ERROR_GUIDANCE`,
+  `satisfies Record<ErrorCode, …>`, so a new code without guidance does not
+  compile); the catalog entries of `errors.ts` are unchanged. A code has
+  exactly one remediation source (`remediationOf`), checked by
+  `packages/contracts/test/error-guidance.test.ts`, which also requires a
+  `retry` or `wait` class for every `retryable` code (except
+  `AUDIT_CLOCK_SKEW`, which an administrator resolves).
+- **Wire, additive in v1:** every problem document and MCP tool error
+  carries `resolution: {kind, pollAfterSeconds?}` (schema `Resolution`) next
+  to `remediation`; `pollAfterSeconds` comes from `details.retryAfterSeconds`
+  where the code has it, else from a catalog default. `internalProblem`
+  carries both as well. The `exponetdb://guides/error-codes` resource lists
+  the class per code. Kinds are an open set: a client treats an unknown kind
+  as `ask_human`.
+- A code may guide by `details.reason` (`byReason`): the cause's own
+  remediation and class replace the code's. `DATA_READ_NOT_PERMITTED` with
+  `target_memory_unlimited` (OD-68 (b)) is `ask_admin`: an administrator
+  declares the cluster's memory limit; without a reason it stays the
+  `data.read` rule's refusal (`ask_human`). The error-codes resource lists
+  `byReason`.
+- The same `Resolution` structure is the `resolution` of an operation
+  (`OperationView`, [`operations-engine.md`](./operations-engine.md)), so a
+  client reads one field for refusals and for terminal or blocked states.
+
 ## 4. Visibility rule
 
 **[DECIDED]** To avoid leaking existence, a caller who may not see a resource
@@ -391,13 +433,33 @@ target p50 6.1 ms, a target outside the grant 8.4 ms; after: 54.2 ms and
 54.3 ms. A path slower than the floor (a slow database) still differs; the
 rate limits bound how many samples a caller gets.
 
+### 4.1 Details of `PERMISSION_DENIED` (maturation AGT, 2026-12-05)
+
+**[DECIDED]** (provisional, maturation AGT) `PERMISSION_DENIED` carries
+optional `details` `{action, reason, permission?, subjectKind?}`:
+`reason` is one of `human_only`, `client_kind`, `role`,
+`grant_restriction`, `tier_unknown`, `other`. **Concealment rule:** the
+details are attached in the application at the two points where an engine
+denial becomes an error (`#admit`, `#authorize`; `packages/application/src/denials.ts`),
+only to a `PERMISSION_DENIED` without a `concealed` reason, i.e. after the
+engine already decided that the caller may learn of the subject (a hidden
+subject is a `*_NOT_FOUND` before this point). They name only facts of the
+public action catalog (the action the caller asked for, its permission, its
+subject kind) and the class of the caller's own refusal; never the subject,
+its id or path, a role binding, a tier of a subject the caller cannot read,
+or another identity. At admission (before any lookup) the details are the
+same for an existing and an unknown path, so they reveal nothing the
+answer did not. A code-built `PERMISSION_DENIED` elsewhere (a use case's own
+`throw`) carries no details.
+
 ### 4.2 Installation preconditions of `PRECONDITION_FAILED` (maturation DBX, 2026-12-05)
 
-**[DECIDED]** (maturation DBX, UXT-2 F2) Where `PRECONDITION_FAILED` means
-that something of the installation is missing rather than that an object
-changed, it carries `details.reason` from `PRECONDITION_REASONS`
-(`packages/contracts/src/errors.ts`), and every reason has one fixed
-remediation in `PRECONDITION_REMEDIATIONS`:
+**[DECIDED]** (maturation DBX, UXT-2 F2; unified with AGT's `failure` after
+REV-DBX P2-3) The catalog message of `PRECONDITION_FAILED` covers both of
+its meanings: an object changed since it was observed, or a setup step of
+the installation is missing. In the second case the error carries
+`details.reason`, and every reason has one fixed remediation
+(`packages/contracts/src/errors.ts`):
 
 | `reason` | Raised by | Remediation |
 |---|---|---|
@@ -406,14 +468,11 @@ remediation in `PRECONDITION_REMEDIATIONS`:
 
 A failing operation keeps the reason with its code: the operation kind
 returns `{outcome: 'not_applied', errorCode, detail}`, the driver writes the
-detail into the transition event, and the operation read (REST
-`GET /operations/{id}`, the SDK and the CLI) carries the additive fields
-`errorReason` and, for these reasons, `errorRemediation`. **[OPEN]** MCP's
-`operation_get` does not carry them yet (its output omits them like
-`verifications`): adding them raises five toolVersions and exceeds the tool
-list's token budget, so it is left to the agent-experience workstream (AGT);
-an agent sees `PRECONDITION_FAILED` with the catalog remediation, which
-points here. The Web App
-names the reason in words, shows the remediation and links the
-Certificates page for the agent PKI. Neither field carries request data.
+detail into the transition event, and the operation read carries it in the
+one failure object every interface reads (AGT's `failure`, also MCP's
+`operation_get`): `failure.reason` is the reason code and
+`failure.remediation` is that reason's fix instead of the code's general
+one. There is no second remediation field. The Web App names the reason in
+words, shows the remediation and links the Certificates page for the agent
+PKI. Neither field carries request data.
 

@@ -471,8 +471,10 @@ function OperationView({
       ) : null}
       <ErrorCodeBlock
         code={operation.errorCode}
-        reason={operation.errorReason}
-        remediation={operation.errorRemediation}
+        reason={operation.failure?.reason}
+        remediation={
+          operation.failure?.reason === undefined ? undefined : operation.failure.remediation
+        }
       />
       {attention ? (
         <section aria-labelledby={reconcileId} className="flex flex-col gap-1 text-sm">

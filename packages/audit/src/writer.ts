@@ -199,6 +199,16 @@ export async function appendAuditEvent(
     ) {
       throw error
     }
+    // STB-04: a deadlock or a serialization failure while waiting for the chain lock is the
+    // transaction losing a race, retriable as a whole, not an audit outage: it surfaces as the
+    // Control Store's serialization failure (CONTROL_PLANE_DEGRADED, retryable), and nothing of the
+    // transaction is written. Every other failure still refuses the change as an audit failure.
+    if (
+      error instanceof ControlStoreError &&
+      error.code === 'control_store_serialization_failure'
+    ) {
+      throw error
+    }
     throw new AuditWriteError('audit_append_failed', { cause: error })
   }
 }

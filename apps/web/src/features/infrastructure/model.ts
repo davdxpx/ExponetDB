@@ -169,7 +169,7 @@ export function tokenOffer(
         readonly state: string
         readonly updatedAt: string
         readonly errorCode: string | null
-        readonly errorReason?: string | undefined
+        readonly failure?: { readonly reason?: string | undefined } | undefined
       }
     | undefined,
   readFailed: boolean,
@@ -184,7 +184,7 @@ export function tokenOffer(
       : { kind: 'window_over' }
   }
   if (['failed', 'canceled', 'verification_failed', 'needs_attention'].includes(operation.state)) {
-    return { kind: 'failed', code: operation.errorCode, reason: operation.errorReason }
+    return { kind: 'failed', code: operation.errorCode, reason: operation.failure?.reason }
   }
   return { kind: 'running' }
 }

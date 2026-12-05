@@ -9,6 +9,7 @@ import {
   TimestampSchema,
   untrustedText,
 } from './common.ts'
+import { ResolutionSchema } from './resolution.ts'
 import { ScopeSchema } from './scopes.ts'
 
 /** Groups of the catalog ([error-model.md §3](../../../exponetdb-docs/02-control-plane/error-model.md#3-catalog)). */
@@ -117,6 +118,35 @@ const VerificationCheckSchema = z.strictObject({
   message: untrustedText(1024, 'Redacted failure description.').optional(),
 })
 
+/** Why a visible request was refused with PERMISSION_DENIED (error-model.md §4.1). */
+export const PERMISSION_DENIED_REASONS = [
+  'human_only',
+  'client_kind',
+  'role',
+  'grant_restriction',
+  'tier_unknown',
+  'other',
+] as const
+
+const PermissionDeniedDetailsSchema = z
+  .strictObject({
+    action: z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/),
+    reason: z.enum(PERMISSION_DENIED_REASONS),
+    permission: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/)
+      .optional(),
+    subjectKind: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]{0,31}$/)
+      .optional(),
+  })
+  .meta({
+    id: 'PermissionDeniedDetails',
+    description:
+      'The action asked for, the class of refusal (human_only: people only; client_kind: not for this client kind; role: no role holds the permission at this scope; grant_restriction: the grant excludes it; tier_unknown: the tier is not known), the permission the action needs and the kind of subject it is checked at. Never the subject, a role binding or another identity.',
+  })
+
 /**
  * Installation preconditions a PRECONDITION_FAILED can name (maturation DBX,
  * error-model.md §4.2). Each has one fixed remediation; neither carries data
@@ -133,12 +163,19 @@ export const PRECONDITION_REMEDIATIONS: Readonly<Record<PreconditionReason, stri
     'No job-signing key is active. An operator lists the keys with `exponetdb node-pki job-key list` and activates the staged one (`node-pki job-key activate <key id>`), then tries again.',
 }
 
+/** The fix of a precondition reason, or `undefined` for a reason this catalog does not know. */
+export function preconditionRemediation(reason: string | undefined): string | undefined {
+  return PRECONDITION_REASONS.some((r) => r === reason)
+    ? PRECONDITION_REMEDIATIONS[reason as PreconditionReason]
+    : undefined
+}
+
 const PreconditionFailedDetailsSchema = z
   .strictObject({ reason: z.enum(PRECONDITION_REASONS) })
   .meta({
     id: 'PreconditionFailedDetails',
     description:
-      'The installation precondition that is missing; PRECONDITION_REMEDIATIONS has the fix for each reason.',
+      'The installation setup step that is missing; an operation that fails with it names the fix in failure.remediation.',
   })
 
 /**
@@ -204,6 +241,13 @@ export const ERRORS = {
     retryable: false,
     title: 'Plan denied',
     message: 'The policy decision for this plan is deny; the plan exists for explanation only.',
+    // Maturation AGT (UXT-5 F2): the denying rule ids (catalog values) of a plan an MCP tool just
+    // created and stored; its id is the error's planId.
+    details: z
+      .strictObject({
+        rules: z.array(z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9-]+)+$/)).max(32),
+      })
+      .optional(),
   },
   APPROVAL_REQUIRED: {
     group: 'plans_and_operations',
@@ -406,9 +450,8 @@ export const ERRORS = {
     status: 412,
     retryable: false,
     title: 'Precondition failed',
-    message: 'The object changed since it was observed; the inline precondition no longer matches.',
-    remediation:
-      'Where details name the precondition, PRECONDITION_REMEDIATIONS (error-model.md §4.2) says how to fix it; otherwise read the object again and plan again.',
+    message:
+      'A precondition of this action is not met: the object changed since it was observed, or a setup step of the installation is missing.',
     // Maturation DBX (error-model.md §4.2): which installation precondition is missing.
     details: PreconditionFailedDetailsSchema.optional(),
   },
@@ -811,6 +854,10 @@ export const ERRORS = {
     title: 'Permission denied',
     message: 'The identity lacks the permission at this scope.',
     remediation: 'Ask an administrator for a role with this permission at this scope.',
+    // Maturation AGT (error-model.md §4.1): only facts of the public action catalog and the
+    // caller's own grant, never the subject, another identity or a role binding. Sent only
+    // where the engine already answers PERMISSION_DENIED, i.e. after its concealment step.
+    details: PermissionDeniedDetailsSchema.optional(),
   },
   TARGET_NOT_IN_GRANT: {
     group: 'authentication_and_authorization',
@@ -1611,6 +1658,10 @@ const errorBody = {
     .optional()
     .meta({ description: 'Code-specific details; schema per code in the catalog.' }),
   remediation: z.string().max(1024).optional(),
+  resolution: ResolutionSchema.optional().meta({
+    description:
+      'Maturation AGT, additive: who acts next (retry, wait, replan, fix_input, ask_human, ask_admin, none) and when to look again; the catalog class of the code.',
+  }),
   requestId: RequestIdSchema,
   operationId: OperationIdSchema.optional(),
   planId: PlanIdSchema.optional(),

@@ -193,6 +193,25 @@ of one person through one client wait for an approval at a time; a further
 `APPROVALS_PENDING_LIMIT` and the plan stays active. `[OBSERVED]` in
 `apps/server/test/mcp-plans.int.test.ts`.
 
+**[DECIDED]** (maturation AGT, 2026-12-05; provisional) The plan tools
+return the read of `GET /plans/{id}` with `operationId` (the operation that
+applied the plan, null before). The operation tools carry `approval`,
+`blockedBy` and `resolution` ([`operations-engine.md` §13](../02-control-plane/operations-engine.md));
+`operation_list` filters by `planId`; `operation_get` alone carries
+`verificationResults`: the newest 5 verification runs, each with at most 10
+failing expectations (`object` is untrusted bundle or catalog text, never a
+row value), `truncated` when anything was cut (the full lists stay on REST
+and the CLI). Their `toolVersion` was raised (`migration_plan`,
+`migration_rollback_plan`, `plan_get`, `plan_withdraw` 2; `plan_apply`,
+`operation_get`, `operation_list`, `operation_cancel` 3; `migration_verify`
+4). The budget of the Wave 7 tool list was raised from 150 000 to 175 000
+characters (the baseline stood at 148 023), and the whole served list is
+now bounded at 220 000 (`packages/contracts/test/mcp-tools.test.ts`).
+Verification retry (`POST /operations/{id}/retry-verification`) stays REST
+and CLI only: it is not a plan but a direct action, and on production it
+would read production data through `verify.sql` without the approval
+`migration_verify` needs from an agent (`migration.agent-production`).
+
 ## 6. Connections and locks
 
 | Tool | Scope | Ann. | Input | Output | REST | Wave |
@@ -232,6 +251,87 @@ of one person through one client wait for an approval at a time; a further
 |---|---|---|---|---|---|---|
 | `audit_search` | `audit.read` | RO | filters (time, target, action, actor `self` or `any` (absent = any, as REST), result, `client` (`cli_…`), `grant` (`grt_…`), Wave 7 for runbook RB-11), cursor | audit events (pseudonymized actors; `denial` names the action, reason and tool of an `authz.denied`); a restricted grant without a target sees the events of the targets it covers, never installation-wide ones. **[OBSERVED]** (Wave 8 completion) The REST route also filters by `identity` (an `idn_…` id); the tool has no such input (REST only) | `GET /audit-events` | 7, served |
 
+## 10a. Agent orientation (maturation AGT)
+
+**[DECIDED]** (maturation initiative, workstream AGT, 2026-12-05; provisional
+per [`decisions.md`](../14-roadmap/maturation/decisions.md)) Seven tools of
+wave `M` close the dead ends the [agent-experience discovery](../14-roadmap/maturation/discovery/agent-experience.md)
+found, and the [UXT-5 walkthrough](../14-roadmap/maturation/walkthroughs/UXT-5.md) confirmed with a real agent. Each calls the use case of its REST route (C-9):
+
+| Tool | Scope | Ann. | Input | Output | REST | Wave |
+|---|---|---|---|---|---|---|
+| `whoami` | `targets.read` | RO | none | identity id and kind, client kind and id, grant id, resource, scopes, tier and target restriction, own operations awaiting approval; no secret | `GET /me/credential` | M, served |
+| `plan_explain` | as `plan_get` | RO | `planId` | why the stored decision is allow, require or deny: each requirement with the rules that impose it, who satisfies it (person, admin, agent) and how; denying rules with remediation; warnings; `resolution`. From the plan's stored evaluation; evaluates and stores nothing | `GET /plans/{id}` | M, served |
+| `plan_list` | as `plan_get` | RO | filters: `target`, `kind`, `state`, `actor` (`self`: the person behind the grant, through every client and the Web App), `client` (`cli_`, one client), `limit`, `cursor` | plans without change and rule texts, each with `operationId` once applied; finds a plan whose id was lost (UXT-5 F6) | `GET /plans` | M, served |
+| `migration_validate` | `migrations.read` | RO | `target`, optional `bundles[]` (≤ 50), `defaults`, `postgresMajor` | the execution role aliases the target resolves and, with bundles, every lint finding at once; decided on the target, so a restricted grant can use it (UXT-5 F1; [decision AGT-7](../14-roadmap/maturation/decisions.md), owner check); lint messages are untrusted | `POST /targets/{id}/migrations/validate` | M, served |
+| `bundle_ingest` | `migrations.plan` | I | `project` (path or `prj_`), `bundles[]`, optional `defaults`, `source` (claimed) | per bundle: migration id, name, apply checksum, revision, `stored`/`unchanged`/… (the same ingest as REST and the CLI: validation, hashing, the 64 MiB daily quota, the audit event `migration.bundle.ingested`) | `POST /projects/{id}/bundles` | M, served |
+| `bundles_list` | `migrations.read` | RO | `project` (path or `prj_`), `limit`, `cursor` | stored bundles, newest revision each, newest id first; no file text | `GET /projects/{id}/bundles` | M, served |
+| `migration_resume_plan` | `migrations.plan` | — | `target`, `migrationId`, optional `cleanup`, `idempotencyKey` | a resume plan for a non-transactional migration that stopped part-way; applied with `plan_apply` (production: a person approves) | `POST /targets/{id}/migrations/{mid}/resume-plans` | M, served |
+| `findings_list` | `diagnostics.read` | RO | `target`, optional `includeResolved`, `kind`, `severity`, `limit`, `cursor` | findings (drift, advisor, health) with severity and state; summaries may quote object names (untrusted) | `GET /targets/{id}/findings` | M, served |
+| `drift_checks_list` | `diagnostics.read` | RO | `target`, `limit`, `cursor` | the history of drift checks (status, fingerprints, counts, who asked) | `GET /targets/{id}/drift-checks` | M, served |
+
+**[DECIDED]** Agent ingest is consistent with the safety model
+([`../08-auth-and-security/ai-agent-safety.md` §1, §7](../08-auth-and-security/ai-agent-safety.md)):
+`migration.bundle.ingest` was always open to MCP clients in the action
+registry (a `record` action, `migrations.plan`, every client kind), and
+`migration_plan` already ingests inline bundles; ingest only stores
+untrusted content, validated and hashed by the same code, under the same
+quota and audit, and never plans or applies anything. Planning stays a
+separate call. The tool body limit is the 16 MiB of the bundle-carrying
+tools (§3 of [`architecture.md`](./architecture.md)); larger sets go in
+several calls.
+
+**[DECIDED]** (UXT-5 follow-up) The result text of a denied plan names its
+blocking rules on its second line (`Blocked by: <rule ids>. Resolution
+fix_input: …`), and of a plan that requires something the requirements and
+their rules: a denied plan stays a result (it is stored for explanation), so
+an agent that checks only `isError` still reads the blockers first. A failed
+operation carries `failure` `{code, message, remediation, reason, changedBindings}`
+(for a plan that went stale in the queue: what changed; for a missing setup
+step, maturation DBX, the `reason` code and that reason's fix as
+`remediation`, error-model.md §4.2; `operation_get` 4, `operation_list`,
+`operation_cancel` and `plan_apply` 4, `migration_verify` 5). Withdrawing a plan
+its creator already withdrew returns the plan again instead of
+`PLAN_STALE`. `DATA_READ_NOT_PERMITTED` with `details.reason`
+`target_memory_unlimited` is `ask_admin` with the remediation to declare the
+cluster's memory limit (`exponetdb cluster declare-memory-limit`), not the
+`data.read` rule's text ([error-model.md §3.1](../02-control-plane/error-model.md)).
+The authoring guide resource has a complete minimal bundle (validated by
+`packages/migrations/test/guide-example.test.ts`) and explains the execution
+role alias.
+
+**[DECIDED]** (REV-AGT and UXT-5 rest, 2026-12-05) A plan that
+`migration_plan`, `migration_rollback_plan` or `migration_resume_plan` just
+created and the policy denies answers the refusal `PLAN_DENIED` (`isError`)
+with the stored plan's id as `planId`, `details.rules` (the denying rule ids)
+and `resolution: fix_input`; its second text line repeats the blockers.
+The plan stays readable (`plan_get`, `plan_explain`); REST keeps answering
+201 with the plan. `plan_explain` puts `selfApproval` (the effective
+parameter of `approval.self-approval` at the target, `null` when not
+knowable), `applyBefore` (the plan's expiry) and `approvalWindowSeconds`
+on an approval requirement; who may approve stays a permission
+(`plans.approve` at the target), never a list of people. `migration_status`
+marks each pending id `planned` (an active plan or an unfinished operation
+for this target names it) apart from ids only known in the project.
+`whoami` passes the engine's admission phase (`targets.read` at any scope),
+so a person bound at one project can describe its own grant. The shared
+descriptions of timestamps, entity ids and the observation source were
+shortened so the served list keeps headroom under its bound (208 484 of
+220 000 characters; the Wave 7 subset 147 825, under its old 150 000); the
+tools whose definitions changed were re-versioned.
+
+**[DECIDED]** Descriptions and server instructions name the recovery path
+(after a lost `plan_apply` answer: the same `planId` again, or
+`operation_list {planId}`), the duplicate-plan hazard of `migration_plan`
+without `idempotencyKey`, the own pending approvals (`operation_list
+{state: awaiting_approval, actor: self}`, the count in `whoami`), the
+4-hour approval window and how to read `resolution`. Descriptions stay
+hints (C-10): no rule lives only there.
+
+Not offered: a verification retry (§5 note), drift acceptance (a person's
+plan, `drift.accept.plan` is human-only), and a pre-flight of a plan that
+is not stored (OD to come; `plan_explain` explains a stored plan only).
+
 ## 11. Resources
 
 MCP **resources** expose reference material agents need to use the tools well
@@ -242,7 +342,7 @@ MCP **resources** expose reference material agents need to use the tools well
 |---|---|---|---|
 | `exponetdb://guides/migration-authoring` | the authoring guide (expand/contract, concurrent indexes, NOT NULL pattern, `verify.sql` contract, the workflow; data is never an instruction). Text in the contracts (`MIGRATION_AUTHORING_GUIDE`), also generated into [`resources/migration-authoring.md`](./resources/migration-authoring.md) | every authenticated MCP client | `public`, 1 h |
 | `exponetdb://schemas/migration-manifest/v1` | JSON Schema of `migration.yaml`; the same document is served without authentication at its `$id`, `https://db.exponet.cloud/schemas/migration-manifest/v1` (and the project schema at `/schemas/project-config/v1`) | every authenticated MCP client | `public`, 1 h |
-| `exponetdb://guides/error-codes` | the error catalog: code, retryability, message, remediation | every authenticated MCP client | `public`, 1 h |
+| `exponetdb://guides/error-codes` | the error catalog: code, retryability, message, remediation and resolution class (maturation AGT, [error-model.md §3.1](../02-control-plane/error-model.md)) | every authenticated MCP client | `public`, 1 h |
 | `exponetdb://targets/<tgt_id>/summary` | target summary: the same data as `target_get`, through the same use case | whoever `target_get` allows; any other target is "not found" | `private`, 60 s |
 
 `resources/list` lists the three static resources, then the summaries of the
