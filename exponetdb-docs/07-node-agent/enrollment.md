@@ -105,6 +105,18 @@ the issued certificate only if it carries the agent's own TLS key, has
 `CN` and SAN URI of this node and installation, and verifies against the
 pinned root with `clientAuth` through every intermediate.
 
+**[DECIDED]** (maturation DBX, UXT-2 F2) Preconditions on the Control
+Plane side, in this order: the agent PKI exists (`exponetdb node-pki init`,
+once per installation; without it the `node.enroll` operation fails with
+`PRECONDITION_FAILED`, `errorReason: node_pki_not_initialized` and the
+remediation, [error-model.md §4.2](../02-control-plane/error-model.md#42-installation-preconditions-of-precondition_failed-maturation-dbx-2026-12-05)),
+the gateway listens (`EXPONETDB_GATEWAY_LISTEN`) at the address given to
+`node-pki init`, the server record is active and has no live node. A token
+exists only after the operation succeeded; the server page offers "Reveal
+token" only for a token the server reports as revealable by the reader
+(§3.1). The local lab (`exponetdb dev up`) initializes the PKI and opens
+the gateway listener, so enrollment can be exercised end to end there.
+
 **[DECIDED]** Token properties:
 
 - single use, 30-minute lifetime, bound to one server record;

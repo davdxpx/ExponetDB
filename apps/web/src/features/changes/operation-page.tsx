@@ -58,6 +58,7 @@ import { targetHrefOf } from '../targets/model.ts'
 import { operationDetailQuery } from './keys.ts'
 import {
   APPLY_TEXT,
+  errorReasonTextKey,
   errorTextKey,
   operationPath,
   outcomeKey,
@@ -468,7 +469,11 @@ function OperationView({
           action={<p className="m-0 text-foreground-light">{t('changes.verifyAgain.hint')}</p>}
         />
       ) : null}
-      <ErrorCodeBlock code={operation.errorCode} />
+      <ErrorCodeBlock
+        code={operation.errorCode}
+        reason={operation.errorReason}
+        remediation={operation.errorRemediation}
+      />
       {attention ? (
         <section aria-labelledby={reconcileId} className="flex flex-col gap-1 text-sm">
           <h2 id={reconcileId} className="font-medium">
@@ -615,10 +620,24 @@ function OperationFacts({
   )
 }
 
-/** The error code of the operation with the catalog's text; an unknown code says so. */
-export function ErrorCodeBlock({ code }: { readonly code: string | null }): ReactNode {
+/**
+ * The error code of the operation with the catalog's text; an unknown code says so. A reason the
+ * kind reported (maturation DBX, UXT-2 F2) is named in words with the server's fixed remediation
+ * and, for the agent PKI, a link to the page that shows its state.
+ */
+export function ErrorCodeBlock({
+  code,
+  reason,
+  remediation,
+}: {
+  readonly code: string | null
+  readonly reason?: string | undefined
+  readonly remediation?: string | undefined
+}): ReactNode {
+  const Link = useLinkComponent()
   if (code === null) return null
   const key = errorTextKey(code)
+  const reasonKey = reason === undefined ? undefined : errorReasonTextKey(reason)
   return (
     <PlanBlock title={t('changes.error.title')} headingLevel={2} data-operation-block="error">
       <p className="text-sm">
@@ -627,6 +646,29 @@ export function ErrorCodeBlock({ code }: { readonly code: string | null }): Reac
       <p className="text-sm text-foreground-light" data-error-text="">
         {key === undefined ? t('changes.error.unknownCode') : t(key)}
       </p>
+      {reason === undefined ? null : (
+        <p className="text-sm" data-error-reason={reason}>
+          <span className="font-medium">{t('changes.error.reason')}</span>{' '}
+          {reasonKey === undefined ? (
+            <UntrustedName name={reason} mono label={t('changes.error.reason')} />
+          ) : (
+            t(reasonKey)
+          )}
+        </p>
+      )}
+      {remediation === undefined ? null : (
+        <p className="text-sm" data-error-remediation="">
+          <span className="font-medium">{t('changes.error.remediation')}</span>{' '}
+          <UntrustedName name={remediation} label={t('changes.error.remediation')} />
+        </p>
+      )}
+      {reason === 'node_pki_not_initialized' || reason === 'job_key_not_active' ? (
+        <p className="text-sm">
+          <Link href="/infrastructure/certificates" className="text-primary underline focus-ring">
+            {t('changes.error.openCertificates')}
+          </Link>
+        </p>
+      ) : null}
     </PlanBlock>
   )
 }

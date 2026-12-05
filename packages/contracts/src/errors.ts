@@ -118,6 +118,30 @@ const VerificationCheckSchema = z.strictObject({
 })
 
 /**
+ * Installation preconditions a PRECONDITION_FAILED can name (maturation DBX,
+ * error-model.md §4.2). Each has one fixed remediation; neither carries data
+ * of the request.
+ */
+export const PRECONDITION_REASONS = ['node_pki_not_initialized', 'job_key_not_active'] as const
+export type PreconditionReason = (typeof PRECONDITION_REASONS)[number]
+
+/** The fixed remediation of each precondition reason (shown by every interface). */
+export const PRECONDITION_REMEDIATIONS: Readonly<Record<PreconditionReason, string>> = {
+  node_pki_not_initialized:
+    'The agent PKI of this installation is not initialized. An operator runs `exponetdb node-pki init --gateway-url <https://host:port> --server-name <dns name> --root-key-out <new file>` once (login exdb_worker), then plans the enrollment again.',
+  job_key_not_active:
+    'No job-signing key is active. An operator lists the keys with `exponetdb node-pki job-key list` and activates the staged one (`node-pki job-key activate <key id>`), then tries again.',
+}
+
+const PreconditionFailedDetailsSchema = z
+  .strictObject({ reason: z.enum(PRECONDITION_REASONS) })
+  .meta({
+    id: 'PreconditionFailedDetails',
+    description:
+      'The installation precondition that is missing; PRECONDITION_REMEDIATIONS has the fix for each reason.',
+  })
+
+/**
  * The stable error catalog. Codes are never renamed or reused; deprecated codes
  * keep working (versioning.md).
  */
@@ -383,6 +407,10 @@ export const ERRORS = {
     retryable: false,
     title: 'Precondition failed',
     message: 'The object changed since it was observed; the inline precondition no longer matches.',
+    remediation:
+      'Where details name the precondition, PRECONDITION_REMEDIATIONS (error-model.md §4.2) says how to fix it; otherwise read the object again and plan again.',
+    // Maturation DBX (error-model.md §4.2): which installation precondition is missing.
+    details: PreconditionFailedDetailsSchema.optional(),
   },
   IDEMPOTENCY_KEY_REUSED: {
     group: 'plans_and_operations',

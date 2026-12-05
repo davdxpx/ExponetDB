@@ -160,7 +160,7 @@ later without changes).
 | `OPERATION_NOT_RELEASABLE` | 409 | no | [DECIDED] (VC-006, 2026-11-02): only an operation in `needs_attention` can be force-released (`operation.force_release`); `details.state` names the state it is in. |
 | `OPERATION_CANCELLED` | 409 | no | |
 | `OUTCOME_UNKNOWN` | 409 | no | Operation in `needs_reconciliation`; do not retry, wait for reconciliation. |
-| `PRECONDITION_FAILED` | 412 | no | Inline-plan precondition token no longer matches (object changed). |
+| `PRECONDITION_FAILED` | 412 | no | Inline-plan precondition token no longer matches (object changed), or an installation precondition is missing; `details.reason` names it then (§4.2). |
 | `IDEMPOTENCY_KEY_REUSED` | 422 | no | Same key, different request. |
 
 ### Migrations
@@ -390,3 +390,30 @@ Measured before (2026-10-13, in process against PostgreSQL 17): an unknown
 target p50 6.1 ms, a target outside the grant 8.4 ms; after: 54.2 ms and
 54.3 ms. A path slower than the floor (a slow database) still differs; the
 rate limits bound how many samples a caller gets.
+
+### 4.2 Installation preconditions of `PRECONDITION_FAILED` (maturation DBX, 2026-12-05)
+
+**[DECIDED]** (maturation DBX, UXT-2 F2) Where `PRECONDITION_FAILED` means
+that something of the installation is missing rather than that an object
+changed, it carries `details.reason` from `PRECONDITION_REASONS`
+(`packages/contracts/src/errors.ts`), and every reason has one fixed
+remediation in `PRECONDITION_REMEDIATIONS`:
+
+| `reason` | Raised by | Remediation |
+|---|---|---|
+| `node_pki_not_initialized` | the `node.enroll` operation (the token record needs a job key) | an operator runs `exponetdb node-pki init` once (login `exdb_worker`), then plans the enrollment again |
+| `job_key_not_active` | job creation, job-key activation, a node configuration change | an operator activates a job-signing key (`node-pki job-key list`, `activate`) |
+
+A failing operation keeps the reason with its code: the operation kind
+returns `{outcome: 'not_applied', errorCode, detail}`, the driver writes the
+detail into the transition event, and the operation read (REST
+`GET /operations/{id}`, the SDK and the CLI) carries the additive fields
+`errorReason` and, for these reasons, `errorRemediation`. **[OPEN]** MCP's
+`operation_get` does not carry them yet (its output omits them like
+`verifications`): adding them raises five toolVersions and exceeds the tool
+list's token budget, so it is left to the agent-experience workstream (AGT);
+an agent sees `PRECONDITION_FAILED` with the catalog remediation, which
+points here. The Web App
+names the reason in words, shows the remediation and links the
+Certificates page for the agent PKI. Neither field carries request data.
+

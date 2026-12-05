@@ -7,6 +7,9 @@ import {
   type PlanRead,
   type PlanView,
   type PolicyRuleResult,
+  PRECONDITION_REASONS,
+  PRECONDITION_REMEDIATIONS,
+  type PreconditionReason,
   type VerificationLayer,
 } from '@exponetdb/contracts'
 import type { Queryable } from '@exponetdb/control-store'
@@ -335,10 +338,14 @@ export async function operationView(
             to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
             to_char(o.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,
             p.target_id, p.tier,
-            (SELECT e.detail->>'errorCode' FROM operations.operation_events e
-              WHERE e.operation_id = o.operation_id AND e.detail ? 'errorCode'
-              ORDER BY e.event_id DESC LIMIT 1) AS error_code
+            err.error_code, err.error_reason
        FROM operations.operations o LEFT JOIN operations.plans p ON p.plan_id = o.plan_id
+       LEFT JOIN LATERAL (
+         -- The newest error and, from the same event, the reason the kind reported with it.
+         SELECT e.detail->>'errorCode' AS error_code, e.detail->>'reason' AS error_reason
+           FROM operations.operation_events e
+          WHERE e.operation_id = o.operation_id AND e.detail ? 'errorCode'
+          ORDER BY e.event_id DESC LIMIT 1) err ON true
       WHERE o.operation_id = $1`,
     [operationId],
   )
@@ -358,6 +365,16 @@ export async function operationView(
   const targetId = row.textOrNull('target_id')
   const tier = row.textOrNull('tier')
   const errorCode = row.textOrNull('error_code')
+  const reported = row.textOrNull('error_reason')
+  const errorReason =
+    errorCode !== null && reported !== null && /^[a-z][a-z0-9_]{0,63}$/.test(reported)
+      ? reported
+      : undefined
+  const remediation =
+    errorCode === 'PRECONDITION_FAILED' &&
+    PRECONDITION_REASONS.some((r: PreconditionReason) => r === errorReason)
+      ? PRECONDITION_REMEDIATIONS[errorReason as PreconditionReason]
+      : undefined
   const actor = actorOf(actorKind, actorId, via)
   const states = [
     'awaiting_approval',
@@ -421,6 +438,8 @@ export async function operationView(
     approvalUrl:
       operationState === 'awaiting_approval' ? `${publicOrigin}/approvals#operation=${id}` : null,
     errorCode: errorCode !== null && /^[A-Z][A-Z0-9_]{1,63}$/.test(errorCode) ? errorCode : null,
+    ...(errorReason === undefined ? {} : { errorReason }),
+    ...(remediation === undefined ? {} : { errorRemediation: remediation }),
     steps: progress.steps,
     ...(migrations === undefined ? {} : { migrations }),
     ...(runs.length === 0 ? {} : { verifications: runs }),

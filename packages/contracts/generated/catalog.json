@@ -9568,9 +9568,34 @@
     },
     {
       "code": "PRECONDITION_FAILED",
-      "details": null,
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$defs": {
+          "PreconditionFailedDetails": {
+            "additionalProperties": false,
+            "description": "The installation precondition that is missing; PRECONDITION_REMEDIATIONS has the fix for each reason.",
+            "properties": {
+              "reason": {
+                "enum": [
+                  "node_pki_not_initialized",
+                  "job_key_not_active"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          }
+        },
+        "$id": "https://db.exponet.cloud/schemas/errors/PRECONDITION_FAILED",
+        "$ref": "#/$defs/PreconditionFailedDetails",
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
       "group": "plans_and_operations",
       "message": "The object changed since it was observed; the inline precondition no longer matches.",
+      "remediation": "Where details name the precondition, PRECONDITION_REMEDIATIONS (error-model.md §4.2) says how to fix it; otherwise read the object again and plan again.",
       "retryable": false,
       "status": 412,
       "title": "Precondition failed",
