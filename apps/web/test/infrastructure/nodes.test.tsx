@@ -51,6 +51,11 @@ describe('the nodes page', () => {
       table.querySelector('[data-node-state="pending_enrollment"] [data-health="unknown"]'),
     ).not.toBeNull()
     expect(table.textContent).toContain('Offline: no heartbeat within 60 s')
+    // The node's id is the row's one link to its page; the server link stays above the row.
+    const first = table.querySelector('tr[data-node]') as HTMLElement
+    const links = within(first).getAllByRole('link')
+    expect(links[0]).toHaveAttribute('data-slot', 'row-link')
+    expect(links[0]?.getAttribute('href')).toMatch(/^\/infrastructure\/nodes\/nod_/)
     expect(await axeViolations(container)).toEqual([])
   })
 
@@ -67,8 +72,8 @@ describe('the nodes page', () => {
     world.hang.add('GET /api/v1/nodes')
     mountApp('/infrastructure/nodes', world, (queryClient) =>
       queryClient.setQueryData(
-        infraKeys.nodes(),
-        { items: [node()], nextCursor: null },
+        [...infraKeys.nodes(), 'pages'],
+        { pages: [{ items: [node()], nextCursor: null }], pageParams: [undefined] },
         { updatedAt: Date.now() - 5 * 60_000 },
       ),
     )
@@ -86,6 +91,18 @@ describe('the nodes page', () => {
     mountApp('/infrastructure/nodes', world)
     expect(await screen.findByText('Items after the first 200')).toBeInTheDocument()
     expect(screen.queryByText('No nodes yet')).toBeNull()
+  })
+
+  it('reads the next page with "Load more"', async () => {
+    const world = new World()
+    world.nodesNextCursor = 'next'
+    world.nodesNextPage = [node({ id: 'nod_01M4S9000000000000000009N0' })]
+    mountApp('/infrastructure/nodes', world)
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Load more nodes' }))
+    await waitFor(() =>
+      expect(document.querySelector('[data-node="nod_01M4S9000000000000000009N0"]')).not.toBeNull(),
+    )
+    expect(screen.queryByRole('button', { name: 'Load more nodes' })).toBeNull()
   })
 
   it('is empty only after a successful read', async () => {

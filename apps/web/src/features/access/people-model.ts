@@ -142,15 +142,18 @@ export function identityStateLabel(state: Identity['state']): string {
   }
 }
 
-/** "Passkeys: 1 · Password: set · Authenticator app: set · Recovery codes left: 9". */
-export function factorLine(factors: Identity['factors']): string {
-  const parts = [
+/**
+ * A person's sign-in factors as separate statements ("Passkeys: 1", "Password: set",
+ * "Authenticator app: set", "Recovery codes left: 9"), shown one per line, never joined by
+ * separator characters.
+ */
+export function factorParts(factors: Identity['factors']): readonly string[] {
+  return [
     t('people.factors.passkeys', { count: factors.passkeys }),
     factors.password ? t('people.factors.password') : t('people.factors.noPassword'),
     factors.totp ? t('people.factors.totp') : t('people.factors.noTotp'),
     t('people.factors.recovery', { count: factors.recoveryCodesRemaining }),
   ]
-  return parts.join(' · ')
 }
 
 /** The active bindings of one identity, in the order the server listed them. */

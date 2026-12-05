@@ -111,7 +111,7 @@ function registryWorld(): World {
 }
 
 function card(): HTMLElement {
-  const found = document.querySelector<HTMLElement>(`li[data-identity="${OTHER}"]`)
+  const found = document.querySelector<HTMLElement>(`article[data-identity="${OTHER}"]`)
   if (found === null) throw new Error('no card')
   return found
 }
@@ -125,7 +125,7 @@ describe('the role of a binding', () => {
   it('shows what the role catalog says the role is for, and follows the choice', async () => {
     const user = userEvent.setup()
     const world = registryWorld()
-    const { container } = mountApp('/access/people', world)
+    const { container } = mountApp(`/access/people/${OTHER}`, world)
     const f = await form()
     expect(await within(f).findByText('People who read and never change.')).toBeInTheDocument()
     await user.selectOptions(within(f).getByLabelText('Role'), 'developer')
@@ -142,7 +142,7 @@ describe('the role of a binding', () => {
     const user = userEvent.setup()
     const world = registryWorld()
     world.on('GET', '/api/v1/roles', { items: [ROLES.items[1]] })
-    mountApp('/access/people', world)
+    mountApp(`/access/people/${OTHER}`, world)
     const f = await form()
     expect(
       await within(f).findByText('The role catalog has no description for this role.'),
@@ -153,7 +153,7 @@ describe('the role of a binding', () => {
 
     const failing = registryWorld()
     failing.on('GET', '/api/v1/roles', () => problem(500, 'INTERNAL', 'The server failed.'))
-    mountApp('/access/people', failing)
+    mountApp(`/access/people/${OTHER}`, failing)
     expect(
       await within(await form()).findByText('The role description could not be read.'),
     ).toBeInTheDocument()
@@ -163,7 +163,7 @@ describe('the role of a binding', () => {
 describe('the scope of a binding, chosen by name', () => {
   it('offers the installation with a note that it includes production', async () => {
     const world = registryWorld()
-    mountApp('/access/people', world)
+    mountApp(`/access/people/${OTHER}`, world)
     const f = await form()
     expect(within(f).getByText('This scope includes production.')).toBeInTheDocument()
     expect(f.querySelector('[data-tier="production"]')).not.toBeNull()
@@ -183,7 +183,7 @@ describe('the scope of a binding, chosen by name', () => {
       })
       return { status: 201, json: plan() }
     })
-    const { router, container } = mountApp('/access/people', world)
+    const { router, container } = mountApp(`/access/people/${OTHER}`, world)
     const f = await form()
     await user.selectOptions(within(f).getByLabelText('Applies to'), 'product')
     expect(await within(f).findByRole('option', { name: 'Shop (shop)' })).toBeInTheDocument()
@@ -203,7 +203,7 @@ describe('the scope of a binding, chosen by name', () => {
       items: [ENVIRONMENTS.items[0]],
       nextCursor: null,
     })
-    mountApp('/access/people', world)
+    mountApp(`/access/people/${OTHER}`, world)
     const f = await form()
     await user.selectOptions(within(f).getByLabelText('Applies to'), 'product')
     await user.selectOptions(await within(f).findByLabelText('Product'), PRD)
@@ -218,7 +218,7 @@ describe('the scope of a binding, chosen by name', () => {
     world.on('GET', `/api/v1/products/${PRD}/environments`, () =>
       problem(500, 'INTERNAL', 'The server failed.'),
     )
-    mountApp('/access/people', world)
+    mountApp(`/access/people/${OTHER}`, world)
     const f = await form()
     await user.selectOptions(within(f).getByLabelText('Applies to'), 'product')
     await user.selectOptions(await within(f).findByLabelText('Product'), PRD)
@@ -237,7 +237,7 @@ describe('the scope of a binding, chosen by name', () => {
       expect(request.body).toMatchObject({ scope: { kind: 'project', projectId: PRJ } })
       return { status: 201, json: plan() }
     })
-    const { router } = mountApp('/access/people', world)
+    const { router } = mountApp(`/access/people/${OTHER}`, world)
     const f = await form()
     await user.selectOptions(within(f).getByLabelText('Applies to'), 'project')
     expect(await within(f).findByRole('option', { name: 'shop/app' })).toBeInTheDocument()
@@ -257,7 +257,7 @@ describe('the scope of a binding, chosen by name', () => {
       })
       return { status: 201, json: plan() }
     })
-    const { router } = mountApp('/access/people', world)
+    const { router } = mountApp(`/access/people/${OTHER}`, world)
     const f = await form()
     await user.selectOptions(within(f).getByLabelText('Applies to'), 'environment')
     // Environments belong to a product: it is chosen first.
@@ -282,7 +282,7 @@ describe('the scope of a binding, chosen by name', () => {
   it('picks a target by its path and shows its own tier', async () => {
     const user = userEvent.setup()
     const world = registryWorld()
-    mountApp('/access/people', world)
+    mountApp(`/access/people/${OTHER}`, world)
     const f = await form()
     await user.selectOptions(within(f).getByLabelText('Applies to'), 'target')
     expect(
@@ -298,7 +298,7 @@ describe('the scope of a binding, chosen by name', () => {
   it('keeps the typed ID as the value: a typed ID fills the choice and is checked as before', async () => {
     const user = userEvent.setup()
     const world = registryWorld()
-    mountApp('/access/people', world)
+    mountApp(`/access/people/${OTHER}`, world)
     const f = await form()
     await user.selectOptions(within(f).getByLabelText('Applies to'), 'target')
     await within(f).findByRole('option', { name: 'shop/app/production (Production)' })
@@ -321,7 +321,7 @@ describe('the scope of a binding, chosen by name', () => {
   it('does not carry an ID over to another kind of scope', async () => {
     const user = userEvent.setup()
     const world = registryWorld()
-    mountApp('/access/people', world)
+    mountApp(`/access/people/${OTHER}`, world)
     const f = await form()
     await user.selectOptions(within(f).getByLabelText('Applies to'), 'target')
     await within(f).findByRole('option', { name: 'shop/app/production (Production)' })
@@ -340,7 +340,7 @@ describe('the scope of a binding, chosen by name', () => {
       expect(request.body).toMatchObject({ scope: { kind: 'product', productId: PRD } })
       return { status: 201, json: plan() }
     })
-    const { router } = mountApp('/access/people', world)
+    const { router } = mountApp(`/access/people/${OTHER}`, world)
     const f = await form()
     await user.selectOptions(within(f).getByLabelText('Applies to'), 'product')
     expect(await within(f).findByText(/Could not read Product list/)).toBeInTheDocument()
@@ -356,7 +356,7 @@ describe('the scope of a binding, chosen by name', () => {
     world.on('GET', '/api/v1/products', { items: [product()], nextCursor: 'more' })
     world.on('GET', '/api/v1/projects', { items: [], nextCursor: null })
     world.on('GET', '/api/v1/targets', () => problem(403, 'PERMISSION_DENIED', 'Not permitted.'))
-    mountApp('/access/people', world)
+    mountApp(`/access/people/${OTHER}`, world)
     const f = await form()
     await user.selectOptions(within(f).getByLabelText('Applies to'), 'product')
     expect(await within(f).findByText(/Only the first 200 are listed/)).toBeInTheDocument()
@@ -375,7 +375,7 @@ describe('the scope of a binding, chosen by name', () => {
       items: [product({ displayName: `${BIDI}${HOSTILE}` })],
       nextCursor: null,
     })
-    const { container } = mountApp('/access/people', world)
+    const { container } = mountApp(`/access/people/${OTHER}`, world)
     const f = await form()
     await user.selectOptions(within(f).getByLabelText('Applies to'), 'product')
     const option = await waitFor(() => {

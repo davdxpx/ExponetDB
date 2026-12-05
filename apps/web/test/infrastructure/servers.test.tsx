@@ -12,16 +12,29 @@ afterEach(cleanup)
 const FAILED = 'Could not read Server list'
 const EMPTY = 'No servers yet'
 
+/** Opens the "Register server" sheet from the page header and returns its form. */
+async function openRegister(): Promise<HTMLElement> {
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Register server' }))
+  await screen.findByRole('dialog', { name: 'Register a server' })
+  return document.getElementById('server-register-form') as HTMLElement
+}
+
 describe('the servers page', () => {
-  it('lists the servers with a link built from the id only, and passes axe', async () => {
+  it('lists the servers with one whole-row link built from the id only, and passes axe', async () => {
     const world = new World()
     const { container } = mountApp('/infrastructure/servers', world)
     const table = await screen.findByRole('table', { name: 'Servers' })
-    expect(within(table).getByRole('link', { name: SERVER })).toHaveAttribute(
-      'href',
-      `/infrastructure/servers/${SERVER}`,
-    )
+    // The name is the row's one link (its hit area covers the row); the id stays as text.
+    const links = within(table).getAllByRole('link')
+    expect(links).toHaveLength(1)
+    expect(links[0]).toHaveAccessibleName(/acme-db-01/)
+    expect(links[0]).toHaveAttribute('href', `/infrastructure/servers/${SERVER}`)
+    expect(links[0]).toHaveAttribute('data-slot', 'row-link')
+    expect(links[0]?.closest('tr')?.className).toContain('relative')
+    expect(table.textContent).toContain(SERVER)
     expect(table.textContent).toContain('acme-db-01')
+    expect(table.textContent).not.toContain(' · ')
     expect(table.textContent).toContain('Hetzner Cloud')
     expect(table.textContent).toContain('8 CPUs, 32.0 GiB memory')
     expect(await axeViolations(container)).toEqual([])
@@ -62,8 +75,8 @@ describe('the servers page', () => {
     world.hang.add('GET /api/v1/servers')
     mountApp('/infrastructure/servers', world, (queryClient) =>
       queryClient.setQueryData(
-        infraKeys.servers(),
-        { items: [server()], nextCursor: null },
+        [...infraKeys.servers(), 'pages'],
+        { pages: [{ items: [server()], nextCursor: null }], pageParams: [undefined] },
         { updatedAt: Date.now() - 5 * 60_000 },
       ),
     )
@@ -84,13 +97,40 @@ describe('the servers page', () => {
     expect(screen.queryByText(EMPTY)).toBeNull()
   })
 
+  it('reads the next page with "Load more", and then says nothing is missing', async () => {
+    const user = userEvent.setup()
+    const world = new World()
+    world.serversNextCursor = 'next'
+    world.serversNextPage = [
+      server({ id: 'srv_01M4S9000000000000000000S2', displayName: 'acme-db-02' }),
+    ]
+    mountApp('/infrastructure/servers', world)
+    expect(await screen.findByText('Items after the first 1')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Load more servers' }))
+    const table = await screen.findByRole('table', { name: 'Servers' })
+    await waitFor(() => expect(table.textContent).toContain('acme-db-02'))
+    expect(screen.queryByText(/Items after the first/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Load more servers' })).toBeNull()
+  })
+
   it('is empty only after a successful read', async () => {
     const world = new World()
     world.servers = []
     const { container } = mountApp('/infrastructure/servers', world)
     expect(await screen.findByText(EMPTY)).toBeInTheDocument()
     expect(screen.queryByText(FAILED)).toBeNull()
+    // The empty list offers the page's primary action too.
+    expect(screen.getAllByRole('button', { name: 'Register server' })).toHaveLength(2)
     expect(await axeViolations(container)).toEqual([])
+  })
+
+  it('offers no registration without registry.manage, and no form below the list', async () => {
+    const world = new World()
+    world.permissions = ['nodes.read']
+    mountApp('/infrastructure/servers', world)
+    await screen.findByRole('table', { name: 'Servers' })
+    expect(screen.queryByRole('button', { name: 'Register server' })).toBeNull()
+    expect(document.getElementById('server-register-form')).toBeNull()
   })
 
   it('renders hostile names as text with visible code points', async () => {
@@ -109,11 +149,7 @@ describe('the servers page', () => {
     const user = userEvent.setup()
     const world = new World()
     const { router } = mountApp('/infrastructure/servers', world)
-    const form = await waitFor(() => {
-      const found = document.getElementById('server-register-form')
-      if (found === null) throw new Error('no form')
-      return found
-    })
+    const form = await openRegister()
     fireEvent.change(within(form).getByLabelText('Display name'), {
       target: { value: 'shop-db-02' },
     })
@@ -135,14 +171,11 @@ describe('the servers page', () => {
     const user = userEvent.setup()
     const world = new World()
     const { router, container } = mountApp('/infrastructure/servers', world)
-    const form = await waitFor(() => {
-      const found = document.getElementById('server-register-form')
-      if (found === null) throw new Error('no form')
-      return found
-    })
+    const form = await openRegister()
     const trigger = within(form).getByRole('combobox', { name: 'Provider' })
     expect(trigger).toHaveTextContent('Not known')
     expect(await axeViolations(container)).toEqual([])
+    expect(await axeViolations(document.body)).toEqual([])
     await user.click(trigger)
     const listbox = await screen.findByRole('listbox')
     for (const group of ['Cloud platforms', 'Dedicated and hosting', 'Own hardware and other']) {
@@ -245,11 +278,7 @@ describe('the servers page', () => {
     const user = userEvent.setup()
     const world = new World()
     mountApp('/infrastructure/servers', world)
-    const form = await waitFor(() => {
-      const found = document.getElementById('server-register-form')
-      if (found === null) throw new Error('no form')
-      return found
-    })
+    const form = await openRegister()
     fireEvent.change(within(form).getByLabelText('Display name'), {
       target: { value: 'a\u0007b' },
     })
