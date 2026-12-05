@@ -12,6 +12,7 @@ import { auditMessages } from './messages/audit.ts'
 import { changesMessages } from './messages/changes.ts'
 import { connectSheetMessages } from './messages/connect-sheet.ts'
 import { connectionsMessages } from './messages/connections.ts'
+import { executionRolesMessages } from './messages/execution-roles.ts'
 import { fleetMessages } from './messages/fleet.ts'
 import { infrastructureMessages } from './messages/infrastructure.ts'
 import { oauthMessages } from './messages/oauth.ts'
@@ -129,6 +130,7 @@ export const CATALOG_PARTS = {
   audit: auditMessages,
   settings: settingsMessages,
   refusals: refusalMessages,
+  executionRoles: executionRolesMessages,
 } as const
 
 export const en = {
@@ -153,6 +155,7 @@ export const en = {
   ...auditMessages,
   ...settingsMessages,
   ...refusalMessages,
+  ...executionRolesMessages,
 } as const
 
 export type MessageKey = keyof typeof en

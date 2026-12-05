@@ -64,7 +64,8 @@ import { Route as AppInfrastructureNodesIndexRouteImport } from './routes/_app/i
 import { Route as AppInfrastructureNodesNodeIdRouteImport } from './routes/_app/infrastructure/nodes/$nodeId'
 import { Route as AppInfrastructureServersIndexRouteImport } from './routes/_app/infrastructure/servers/index'
 import { Route as AppInfrastructureServersServerIdRouteImport } from './routes/_app/infrastructure/servers/$serverId'
-import { Route as AppPProductProjectRouteImport } from './routes/_app/p/$product/$project'
+import { Route as AppPProductProjectIndexRouteImport } from './routes/_app/p/$product/$project/index'
+import { Route as AppPProductProjectExecutionRolesRouteImport } from './routes/_app/p/$product/$project/execution-roles'
 import { Route as AppTProductProjectEnvironmentRouteImport } from './routes/_app/t/$product/$project/$environment'
 import { Route as AppTProductProjectEnvironmentIndexRouteImport } from './routes/_app/t/$product/$project/$environment/index'
 import { Route as AppTProductProjectEnvironmentActivityRouteImport } from './routes/_app/t/$product/$project/$environment/activity'
@@ -366,11 +367,17 @@ const AppInfrastructureServersServerIdRoute =
     path: '/infrastructure/servers/$serverId',
     getParentRoute: () => AppRoute,
   } as any)
-const AppPProductProjectRoute = AppPProductProjectRouteImport.update({
-  id: '/p/$product/$project',
-  path: '/p/$product/$project',
+const AppPProductProjectIndexRoute = AppPProductProjectIndexRouteImport.update({
+  id: '/p/$product/$project/',
+  path: '/p/$product/$project/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppPProductProjectExecutionRolesRoute =
+  AppPProductProjectExecutionRolesRouteImport.update({
+    id: '/p/$product/$project/execution-roles',
+    path: '/p/$product/$project/execution-roles',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppTProductProjectEnvironmentRoute =
   AppTProductProjectEnvironmentRouteImport.update({
     id: '/t/$product/$project/$environment',
@@ -517,13 +524,14 @@ export interface FileRoutesByFullPath {
   '/infrastructure/clusters/$clusterId': typeof AppInfrastructureClustersClusterIdRoute
   '/infrastructure/nodes/$nodeId': typeof AppInfrastructureNodesNodeIdRoute
   '/infrastructure/servers/$serverId': typeof AppInfrastructureServersServerIdRoute
-  '/p/$product/$project': typeof AppPProductProjectRoute
   '/changes/operations/': typeof AppChangesOperationsIndexRoute
   '/changes/plans/': typeof AppChangesPlansIndexRoute
   '/infrastructure/clusters/': typeof AppInfrastructureClustersIndexRoute
   '/infrastructure/nodes/': typeof AppInfrastructureNodesIndexRoute
   '/infrastructure/servers/': typeof AppInfrastructureServersIndexRoute
+  '/p/$product/$project/execution-roles': typeof AppPProductProjectExecutionRolesRoute
   '/t/$product/$project/$environment': typeof AppTProductProjectEnvironmentRouteWithChildren
+  '/p/$product/$project/': typeof AppPProductProjectIndexRoute
   '/t/$product/$project/$environment/activity': typeof AppTProductProjectEnvironmentActivityRoute
   '/t/$product/$project/$environment/advisors': typeof AppTProductProjectEnvironmentAdvisorsRoute
   '/t/$product/$project/$environment/backups': typeof AppTProductProjectEnvironmentBackupsRoute
@@ -588,12 +596,13 @@ export interface FileRoutesByTo {
   '/infrastructure/clusters/$clusterId': typeof AppInfrastructureClustersClusterIdRoute
   '/infrastructure/nodes/$nodeId': typeof AppInfrastructureNodesNodeIdRoute
   '/infrastructure/servers/$serverId': typeof AppInfrastructureServersServerIdRoute
-  '/p/$product/$project': typeof AppPProductProjectRoute
   '/changes/operations': typeof AppChangesOperationsIndexRoute
   '/changes/plans': typeof AppChangesPlansIndexRoute
   '/infrastructure/clusters': typeof AppInfrastructureClustersIndexRoute
   '/infrastructure/nodes': typeof AppInfrastructureNodesIndexRoute
   '/infrastructure/servers': typeof AppInfrastructureServersIndexRoute
+  '/p/$product/$project/execution-roles': typeof AppPProductProjectExecutionRolesRoute
+  '/p/$product/$project': typeof AppPProductProjectIndexRoute
   '/t/$product/$project/$environment/activity': typeof AppTProductProjectEnvironmentActivityRoute
   '/t/$product/$project/$environment/advisors': typeof AppTProductProjectEnvironmentAdvisorsRoute
   '/t/$product/$project/$environment/backups': typeof AppTProductProjectEnvironmentBackupsRoute
@@ -662,13 +671,14 @@ export interface FileRoutesById {
   '/_app/infrastructure/clusters/$clusterId': typeof AppInfrastructureClustersClusterIdRoute
   '/_app/infrastructure/nodes/$nodeId': typeof AppInfrastructureNodesNodeIdRoute
   '/_app/infrastructure/servers/$serverId': typeof AppInfrastructureServersServerIdRoute
-  '/_app/p/$product/$project': typeof AppPProductProjectRoute
   '/_app/changes/operations/': typeof AppChangesOperationsIndexRoute
   '/_app/changes/plans/': typeof AppChangesPlansIndexRoute
   '/_app/infrastructure/clusters/': typeof AppInfrastructureClustersIndexRoute
   '/_app/infrastructure/nodes/': typeof AppInfrastructureNodesIndexRoute
   '/_app/infrastructure/servers/': typeof AppInfrastructureServersIndexRoute
+  '/_app/p/$product/$project/execution-roles': typeof AppPProductProjectExecutionRolesRoute
   '/_app/t/$product/$project/$environment': typeof AppTProductProjectEnvironmentRouteWithChildren
+  '/_app/p/$product/$project/': typeof AppPProductProjectIndexRoute
   '/_app/t/$product/$project/$environment/activity': typeof AppTProductProjectEnvironmentActivityRoute
   '/_app/t/$product/$project/$environment/advisors': typeof AppTProductProjectEnvironmentAdvisorsRoute
   '/_app/t/$product/$project/$environment/backups': typeof AppTProductProjectEnvironmentBackupsRoute
@@ -736,13 +746,14 @@ export interface FileRouteTypes {
     | '/infrastructure/clusters/$clusterId'
     | '/infrastructure/nodes/$nodeId'
     | '/infrastructure/servers/$serverId'
-    | '/p/$product/$project'
     | '/changes/operations/'
     | '/changes/plans/'
     | '/infrastructure/clusters/'
     | '/infrastructure/nodes/'
     | '/infrastructure/servers/'
+    | '/p/$product/$project/execution-roles'
     | '/t/$product/$project/$environment'
+    | '/p/$product/$project/'
     | '/t/$product/$project/$environment/activity'
     | '/t/$product/$project/$environment/advisors'
     | '/t/$product/$project/$environment/backups'
@@ -807,12 +818,13 @@ export interface FileRouteTypes {
     | '/infrastructure/clusters/$clusterId'
     | '/infrastructure/nodes/$nodeId'
     | '/infrastructure/servers/$serverId'
-    | '/p/$product/$project'
     | '/changes/operations'
     | '/changes/plans'
     | '/infrastructure/clusters'
     | '/infrastructure/nodes'
     | '/infrastructure/servers'
+    | '/p/$product/$project/execution-roles'
+    | '/p/$product/$project'
     | '/t/$product/$project/$environment/activity'
     | '/t/$product/$project/$environment/advisors'
     | '/t/$product/$project/$environment/backups'
@@ -880,13 +892,14 @@ export interface FileRouteTypes {
     | '/_app/infrastructure/clusters/$clusterId'
     | '/_app/infrastructure/nodes/$nodeId'
     | '/_app/infrastructure/servers/$serverId'
-    | '/_app/p/$product/$project'
     | '/_app/changes/operations/'
     | '/_app/changes/plans/'
     | '/_app/infrastructure/clusters/'
     | '/_app/infrastructure/nodes/'
     | '/_app/infrastructure/servers/'
+    | '/_app/p/$product/$project/execution-roles'
     | '/_app/t/$product/$project/$environment'
+    | '/_app/p/$product/$project/'
     | '/_app/t/$product/$project/$environment/activity'
     | '/_app/t/$product/$project/$environment/advisors'
     | '/_app/t/$product/$project/$environment/backups'
@@ -1301,11 +1314,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppInfrastructureServersServerIdRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/p/$product/$project': {
-      id: '/_app/p/$product/$project'
+    '/_app/p/$product/$project/': {
+      id: '/_app/p/$product/$project/'
       path: '/p/$product/$project'
-      fullPath: '/p/$product/$project'
-      preLoaderRoute: typeof AppPProductProjectRouteImport
+      fullPath: '/p/$product/$project/'
+      preLoaderRoute: typeof AppPProductProjectIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/p/$product/$project/execution-roles': {
+      id: '/_app/p/$product/$project/execution-roles'
+      path: '/p/$product/$project/execution-roles'
+      fullPath: '/p/$product/$project/execution-roles'
+      preLoaderRoute: typeof AppPProductProjectExecutionRolesRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/t/$product/$project/$environment': {
@@ -1535,13 +1555,14 @@ interface AppRouteChildren {
   AppInfrastructureClustersClusterIdRoute: typeof AppInfrastructureClustersClusterIdRoute
   AppInfrastructureNodesNodeIdRoute: typeof AppInfrastructureNodesNodeIdRoute
   AppInfrastructureServersServerIdRoute: typeof AppInfrastructureServersServerIdRoute
-  AppPProductProjectRoute: typeof AppPProductProjectRoute
   AppChangesOperationsIndexRoute: typeof AppChangesOperationsIndexRoute
   AppChangesPlansIndexRoute: typeof AppChangesPlansIndexRoute
   AppInfrastructureClustersIndexRoute: typeof AppInfrastructureClustersIndexRoute
   AppInfrastructureNodesIndexRoute: typeof AppInfrastructureNodesIndexRoute
   AppInfrastructureServersIndexRoute: typeof AppInfrastructureServersIndexRoute
+  AppPProductProjectExecutionRolesRoute: typeof AppPProductProjectExecutionRolesRoute
   AppTProductProjectEnvironmentRoute: typeof AppTProductProjectEnvironmentRouteWithChildren
+  AppPProductProjectIndexRoute: typeof AppPProductProjectIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -1580,14 +1601,15 @@ const AppRouteChildren: AppRouteChildren = {
     AppInfrastructureClustersClusterIdRoute,
   AppInfrastructureNodesNodeIdRoute: AppInfrastructureNodesNodeIdRoute,
   AppInfrastructureServersServerIdRoute: AppInfrastructureServersServerIdRoute,
-  AppPProductProjectRoute: AppPProductProjectRoute,
   AppChangesOperationsIndexRoute: AppChangesOperationsIndexRoute,
   AppChangesPlansIndexRoute: AppChangesPlansIndexRoute,
   AppInfrastructureClustersIndexRoute: AppInfrastructureClustersIndexRoute,
   AppInfrastructureNodesIndexRoute: AppInfrastructureNodesIndexRoute,
   AppInfrastructureServersIndexRoute: AppInfrastructureServersIndexRoute,
+  AppPProductProjectExecutionRolesRoute: AppPProductProjectExecutionRolesRoute,
   AppTProductProjectEnvironmentRoute:
     AppTProductProjectEnvironmentRouteWithChildren,
+  AppPProductProjectIndexRoute: AppPProductProjectIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

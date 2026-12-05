@@ -65,7 +65,7 @@ natively (Studio's shell is not on the ADR-0030 allowlist):
 | Section | Route | Purpose |
 |---|---|---|
 | **Overview** | `/` | fleet health grid (targets × state), open critical findings, operations running and awaiting approval, backups at risk, Control Plane health |
-| **Projects** | `/projects`, `/p/<product>/<project>` | the portfolio of projects and each project's home ([ADR-0035](../01-architecture/adr/0035-studio-information-architecture.md)); administration of projects stays at `/settings/projects` |
+| **Projects** | `/projects`, `/p/<product>/<project>`, `/p/<product>/<project>/execution-roles` | the portfolio of projects and each project's home ([ADR-0035](../01-architecture/adr/0035-studio-information-architecture.md)); a project's execution roles ([ADR-0034](../01-architecture/adr/0034-execution-roles-for-adopted-schemas.md)); administration of projects stays at `/settings/projects` |
 | **Databases** | `/targets` | all targets, filterable by product, project, environment, tier, cluster, state; register target |
 | **Changes** | `/changes` | plans (awaiting approval, approved, expired), operations (running, failed, needs attention), migration streams per project with environment promotion view (staging ahead of production) |
 | **Infrastructure** | `/infrastructure/servers`, `/clusters`, `/nodes`, `/certificates` | servers, PostgreSQL clusters with placements, node agents (version, capabilities, heartbeat, clock skew), certificates (agent, PostgreSQL server, gateway) with expiry |
@@ -137,6 +137,7 @@ distinct states (§6); a failed read is never an empty list.
 | Route | Source | What the screen is |
 |---|---|---|
 | `/projects`, `/p/<product>/<project>` | `features/projects/` | Projects portfolio and a project's home (§2.5, ADR-0035, proposed) |
+| `/p/<product>/<project>/execution-roles[?show=all]` | `features/projects/execution-roles-page.tsx` | A project's execution roles (ADR-0034): the project map, each environment's bindings with "Change roles", the BYPASSRLS exceptions in force (`show=all` adds revoked ones) with "Declare an exception" and "Revoke"; each a plan that opens its review page |
 | `/` | `features/fleet/` | Fleet overview from one `GET /fleet`: counts across every target the person may see, each with its source, age and a "at least" mark when it is a floor; a part the server could not count says why and is never zero; what needs a person (approvals, findings) and the Control Plane's own health |
 | `/targets` | `features/targets/` | Databases: search, filters and sort kept in the URL (validated), table and grid, cursor followed to a bound with a note when more exist; health per row is the one the list carries |
 | `/targets/register` | `features/targets/register-page.tsx` | Register a target: product, project, environment, cluster and database; shows the cluster's declared tier; creates a registration plan (`POST /targets`) and opens it for review |
@@ -335,6 +336,15 @@ else on this page still holds.
   or divergent, unknown: an unmirrored cell is never "not applied"), and the
   clusters the environments are placed on (from at most twelve cached target
   reads). The environment menu of a target links its project's home.
+  **[DECIDED, maturation WEB-1]** The header of a project's home links its
+  **execution roles** (`/p/<product>/<project>/execution-roles`): the
+  project map (alias → role), per environment the role each alias takes and
+  whether it is bound there, and the BYPASSRLS exceptions (in force by
+  default, revoked ones with `?show=all`). "Change roles", "Declare an
+  exception" and "Revoke" are forms that create a plan
+  (`planExecutionRoleBindings`, `planExecutionRoleException`,
+  `planExecutionRoleExceptionRevocation`) and open its review page; they need
+  `registry.manage` (the server checks the environment's tier).
 - **Target overview** opens with the target's path, tier and lifecycle, the
   first facts (PostgreSQL version, migrations applied and the last one, open
   findings, backups not observed yet) and a card drawing the recorded
