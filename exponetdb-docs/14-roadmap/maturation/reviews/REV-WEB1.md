@@ -291,3 +291,86 @@ adopted repository before merge.
 | `bun run ui-safety` | holds (1102 files, 1 documented exception) |
 | `bun run third-party` | holds (171 copied files registered and reviewed) |
 | `bun run boundaries` | holds (44 components) |
+
+## Round 2: re-review of the fixes (WEB-1 head `4423d91`)
+
+| | |
+|---|---|
+| Reviewed | WEB-1's own first-parent commits from `38f42f2` to `4423d91` (resolution table in [`reports/WEB-1.md`](../reports/WEB-1.md) §7). The merges of `origin/main` (`082f71b`, `950422b`) and of MIG (`02edf60`) are excluded: MIG has its own reviewer. |
+| Lab | Walkthrough lab rebuilt with `up.sh --rebuild` from `4423d91` (image `exponetdb-walkthrough:4423d911fec8`). A first run silently reused the old `38f42f2` image of the existing lab: `up.sh` without `--rebuild` does not rebuild when lab state exists. Every result below comes from the rebuilt image. |
+| Date | 2026-12-05 |
+
+### Verdict (round 2)
+
+**Merge.** No P0 or P1 is left. Every round-1 P1 is fixed and reproduced
+fixed in the browser. One residual of P1-3 (the dialog opened from a
+dropdown menu item) is P2. Two new P2s and some P3s can follow the merge.
+The entry-chunk budget is a P2 integration risk the integrator must plan
+for, not a defect of the change.
+
+### Round-1 findings, re-checked
+
+| Finding | Status | Evidence |
+|---|---|---|
+| P1-1 rollback without `down.sql`; refusal in the cell | **Fixed** (CONFIRMED) | Owner, staging: the row menu reads the bundle when it opens. "Plan rollback" is disabled with "The applied revision has no down.sql. Undo it with a new, forward migration." ([`REV-WEB1/7-round2-rowmenu-no-down.png`](./REV-WEB1/7-round2-rowmenu-no-down.png)). A row refusal is drawn above the table (`ledger-section.tsx:502-506`). Revisions are matched by `bundleDigest === entry.checksum`; both are `ApplyChecksumSchema` (`rest/migrations.ts:143`), with a fallback to the newest revision. |
+| P1-2 execution roles for a person who cannot read them | **Fixed** (CONFIRMED) | Developer: no "Execution roles" link on `/p/demo/app`. A direct visit shows `NotPermittedState` ("Missing permission: migrations.read") with no retry (`execution-roles-page.tsx:209-222`). |
+| P1-3 dialogs lose focus on cancel | **Fixed for buttons; one residual, P2 (R2-1 below)** (CONFIRMED) | Cluster "Declare memory limit" → Escape: focus returns to the button. |
+| P2-1 per-row menu and permission sentence for viewers | **Fixed** (CONFIRMED) | Viewer, production ledger: 0 row menus and one note above the table ("Verifying again needs the permission migrations.apply; planning a rollback needs migrations.plan. You hold neither."). A disabled item shows its reason inside the item. |
+| P2-2 typed confirmation tests | **Fixed** | `test/plans/plan-page.test.tsx` (+69 lines) applies a `node.revoke` plan (exact node id; near miss, wrong case and trailing space refused, nothing sent) and a critical `postgres.roles.apply` plan (cluster id and effect typed). `confirmFactsOf` cases are in `plan-model.test.ts`. |
+| P2-3 scope-blind permission checks | **Fixed** | `lib/session/holds-at.ts`: global covers all; product, project, environment and target bindings cover subjects that name them; an empty subject (production authority) needs a global binding. Used by cluster administration (`{}`), execution roles (project and environment) and recovery (the target's ids). This is a client approximation. The server stays the authority. |
+| P2-4 memory limit preselected | **Fixed** (code) | Nothing preselected; the dialog names today's declared value from `Cluster.memoryLimit`. |
+| P2-5 import analysis without a scratch target | **Fixed** (CONFIRMED) | Disabled with "An analysis needs an empty nonprod target of this project to replay on, and there is none. Register one first." Non-UTF-8 files are refused before the request. |
+| P2-6 repository lifecycle not seen in a browser | **Still open** (NOT PROVEN) | The lab still seeds no repository. |
+| P3-1, P3-2 | Addressed or documented | As in the WEB-1 table. |
+
+### New findings (round 2)
+
+#### R2-1 (P2) "Verify again" from the row menu still drops the focus to `<body>` — CONFIRMED
+
+- **Where.** `migrations/recovery.tsx` (`LedgerRowActions`: `onSelect={() => setVerifying(true)}` on a `DropdownMenuItem`), `wave9/form-dialog.tsx` (the `b1a941b` fix).
+- **Scenario.** Owner, staging ledger, "Actions" → "Verify again" → Escape. `document.activeElement` is `BODY` (Playwright, 1280 px).
+- **Why.** The fix records `document.activeElement` when the dialog opens. Here that element is the menu item, which unmounts when the menu closes, so `isConnected` is false on close and nothing gets the focus. Radix would have returned the focus to the menu trigger, but `onCloseAutoFocus` does not fall back to it.
+- **Fix.** Let `FormDialog` take an explicit `returnFocusTo` (a ref to the "Actions" trigger), or fall back to the row's trigger when the recorded element is gone. Add the menu case to the focus test.
+
+#### R2-2 (P2) Backup prerequisites count any live repository as in place — CONFIRMED (code), not seen in the browser
+
+- **Where.** `wave9/backup-prerequisites.tsx`: `repositoryStep` is `met` for any non-retired repository.
+- **Scenario.** A cluster whose only repository is `adopted_observed`. The panel says "A backup repository adopted for this cluster: in place", and its header says a backup or restore is planned only when every step is in place. A backup run still needs `adopted_runs`: the Actions row of the same page says "No repository allows ExponetDB to start runs" (round-1 screenshot of `/t/demo/app/production/backups`). The panel contradicts the action gate below it.
+- **Fix.** Split the step: "for a restore: an observed repository" and "for a backup run: a repository with runs allowed (`adopted_runs`)". Link "Allow runs" when only `adopted_observed` exists.
+
+#### R2-3 (P2, integration risk) Entry chunk at 307.7 of 308.0 kB — CONFIRMED
+
+`bun run --cwd apps/web build`: "budget entry JavaScript: 307.7 kB of 308.0 kB". Any import added to the entry by WEB-2, APR or the integration merge fails the build. The 136-message `errorCode.*` catalog (`messages/error-codes.ts`, from `ec0a98d`) is loaded through `en.ts` and is the obvious candidate to lazy-load (it is needed only on failure). Raising the budget is an owner decision.
+
+#### R2-4 (P3) Polish — CONFIRMED unless noted
+
+- At 390 px the target bar clips both the environment name and the tier chip ("produ…", "Producti") ([`REV-WEB1/8-round2-backup-prerequisites-390.png`](./REV-WEB1/8-round2-backup-prerequisites-390.png)); `f9785e3` aimed at this.
+- The prerequisites panel adds another bordered box and four 9 px uppercase badges ("MISSING", "NOT KNOWN"), which goes against the owner's hairline and badge diet (web-ux §4.5). Its title text wraps beside the badge.
+- The "session ended" note says "return to the page you were on" whenever `returnTo` is present. When `returnTo` fails `safeReturnTo` the person lands on the account page instead (`sign-in-page.tsx:151`). The redirect itself stays allowlisted, so this is wording only.
+- An enrollment list with several failed enrollments renders one `role="alert"` `FailureReport` per row on load. A screen reader announces them all at once; a status style would fit a historical outcome better (`infrastructure/enrollment.tsx:259-272`). PLAUSIBLE: no failed enrollment in the lab.
+- The reveal window is counted from `operation.createdAt`. The server counts from the token insert (`nodes/src/tokens.ts:72`, later), so the page closes the reveal slightly early. That fails closed. Acceptable.
+
+### Checked and holds (round 2)
+
+- **Untrusted text.** The failed-migration page draws `condition` with `UntrustedName` and `serverMessage` with `UntrustedText` (`fc74f48`). Lineage keeps `legacy:` and `baseline:` ids as untrusted text. Aliases are now untrusted text. No `dangerouslySetInnerHTML` was added.
+- **Error-code messages.** `test/i18n/error-codes.test.ts` checks the keys against the contracts `ERRORS` catalog both ways and copies each message exactly; a code of a newer server falls back to `undefined`.
+- **Session expiry.** Clearing cookies in the lab and following a link went to `/login?returnTo=%2Ft%2Fdemo%2Fapp%2Fstaging%2Fmigrations&ended=1`, which showed "Your session ended. Sign in again to return to the page you were on." `returnTo` still goes through `safeReturnTo`; `ended=1` only selects a message.
+- **Enrollment reveal.** The list is the person's own consumed `node.enroll` plans (`actor: 'self'`, `keys.ts:223-231`). "Reveal token" is offered only for a succeeded operation inside 30 minutes. A failed one shows its code and catalog text through `FailureReport` with a link to the operation. A running or unreadable one offers no reveal.
+- **Backup prerequisites.** A failed read gives "not known", never "missing". The execution setting is never shown as in place. In the lab (cluster without a server) it read MISSING / NOT KNOWN / MISSING / NOT KNOWN, which matches the registry.
+
+### Commands run (round 2, at `4423d91`)
+
+| Command | Result |
+|---|---|
+| `bash tooling/dev/walkthrough/up.sh --rebuild` | lab rebuilt from `4423d91`, seeded |
+| Playwright re-checks (viewer, owner, developer; 1280 and 390 px) | as above |
+| `bun run --cwd apps/web typecheck` | pass |
+| `bun run --cwd apps/web build` | pass; entry 307.7 of 308.0 kB |
+| `vitest run`, full `apps/web` | 179 files, 2610 tests, pass |
+| `vitest run`, `packages/ui-patterns` | 92 files, 1150 tests, pass |
+| `vitest run`, `packages/ui-data` | 41 files, 777 tests, pass |
+| `bun run test:e2e` (with `/root/exdb-testenv.sh` and the disposable servers running) | 10 files, 52 tests, pass. Earlier attempts failed only for environmental reasons (test servers down after a container restart, a stale port binding), not because of the change. |
+| `bun run check` (Biome, 2545 files) | pass |
+| `bun run ui-safety` | holds (1123 files, 1 documented exception) |
+| `bun run third-party` | holds (171 files) |
+| `bun run boundaries` | holds (44 components) |
