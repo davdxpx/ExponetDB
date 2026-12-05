@@ -335,6 +335,37 @@ describe('the reply to COMMIT never arrives (E3)', () => {
     })
   })
 
+  // STB-13: reconcile reported `applied` for a plan of which only the first migration was in the
+  // ledger, overstating what ran; the per-migration progress was truthful.
+  it('reconciles a plan whose first migration committed and whose second never ran as partially applied', async () => {
+    const first = w.ulid()
+    const second = w.ulid()
+    const op = await w.apply(
+      await w.plan(t, {
+        bundles: [
+          w.bundle({
+            id: first,
+            name: 'partfirst',
+            up: 'CREATE TABLE public.partfirst (id int);\n',
+            dependsOn: [base],
+          }),
+          w.bundle({
+            id: second,
+            name: 'partsecond',
+            up: 'CREATE TABLE public.partsecond (id int);\n',
+            dependsOn: [first],
+          }),
+        ],
+      }),
+      { wrap: lostCommitReply('commit') },
+    )
+    expect(op.applyOutcome).toBe('partially_applied')
+    expect(op.state).not.toBe('succeeded')
+    const ids = (await ledger(t)).map((r) => r.migrationId)
+    expect(ids).toContain(first)
+    expect(ids).not.toContain(second)
+  })
+
   it('reconciles a COMMIT that never arrived as not applied, and nothing blocks the next plan', async () => {
     const id = w.ulid()
     const op = await w.apply(

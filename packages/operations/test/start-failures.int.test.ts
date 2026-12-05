@@ -298,3 +298,60 @@ describe('a start that cannot finish (STB-01, STB-02, STB-19)', () => {
     expect(verified.ok).toBe(true)
   })
 })
+
+describe('P3 findings of the stability report', () => {
+  // STB-11: accept compared the kind's version, dispatch did not, so an upgrade that raised a
+  // kind's version started an operation queued under the old one with the new code.
+  it('STB-11: a queued operation of an older kind version is stale at dispatch, nothing executed', async () => {
+    const v1 = syntheticKind('synthetic.versioned')
+    const id = await queue(v1)
+    const v2 = { ...syntheticKind('synthetic.versioned'), version: 2 }
+    const result = await processNextOperation(as('exdb_worker'), {
+      workerId: newId('prc', Date.now()),
+      kinds: new KindRegistry([v2]),
+      clock: systemClock,
+    })
+    expect(result).toMatchObject({
+      status: 'done',
+      operation: { operationId: id, state: 'failed', applyOutcome: 'not_started' },
+    })
+    expect(v2.calls.execute).toBe(0)
+  })
+
+  // STB-12: the step_finished event was a separate write before the outcome transition; a Control
+  // Store blip between them threw away a known outcome and the takeover reconciled.
+  it('STB-12: the step event is written with the outcome transition, never alone', async () => {
+    const kind = syntheticKind('synthetic.stepevent')
+    const id = await queue(kind)
+    const store = as('exdb_worker')
+    let refused = 0
+    // A store whose direct writes of step_finished fail (the blip): only the transaction's own
+    // write may record it.
+    const flaky = new Proxy(store, {
+      get(real, prop) {
+        const value = Reflect.get(real, prop, real)
+        if (prop !== 'query' || typeof value !== 'function') {
+          return typeof value === 'function' ? value.bind(real) : value
+        }
+        return (name: string, text: string, params?: unknown[]) => {
+          if (name === 'operations.event.step' && params?.[1] === 'step_finished') {
+            refused += 1
+            return Promise.reject(new Error('blip'))
+          }
+          return (value as typeof store.query).call(real, name, text, params as never)
+        }
+      },
+    })
+    const result = await processNextOperation(flaky, {
+      workerId: newId('prc', Date.now()),
+      kinds: new KindRegistry([kind]),
+      clock: systemClock,
+    })
+    expect(result).toMatchObject({
+      status: 'done',
+      operation: { operationId: id, state: 'succeeded', applyOutcome: 'applied' },
+    })
+    expect(refused).toBe(0)
+    expect(kind.calls).toEqual({ execute: 1, verify: 1, reconcile: 0 })
+  })
+})
