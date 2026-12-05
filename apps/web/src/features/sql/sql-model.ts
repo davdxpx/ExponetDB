@@ -559,6 +559,12 @@ export function verifySkeleton(result: SqlClassification | undefined): string {
   const statements = (result?.status === 'parsed' ? result.statements : []).filter(
     (statement) => !(statement.classes.length === 1 && statement.classes[0] === 'read_only'),
   )
+  lines.push(
+    '-- Example of a real check: the table exists and its index is valid.',
+    "--   SELECT to_regclass('public.invoices') IS NOT NULL AS ok;",
+    "--   SELECT indisvalid AS ok FROM pg_index WHERE indexrelid = 'public.invoices_customer_idx'::regclass;",
+    '',
+  )
   if (statements.length === 0) {
     lines.push('-- check: replace with a real check', 'SELECT false AS ok;', '')
   }
@@ -572,6 +578,44 @@ export function verifySkeleton(result: SqlClassification | undefined): string {
     )
   }
   return lines.join('\n')
+}
+
+/** An execution role alias of the project map (`ExecutionRoleAliasSchema`). */
+export const EXECUTION_ALIAS = /^[a-z][a-z0-9_]{0,62}$/
+
+/** The alias a draft runs as by default: `migrator` when the project maps it, else the first. */
+export function defaultAlias(aliases: readonly string[]): string | undefined {
+  return aliases.includes('migrator') ? 'migrator' : aliases[0]
+}
+
+const encoder = new TextEncoder()
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are refused on purpose
+const CONTROL = /[\u0000-\u001f\u007f]/u
+
+/**
+ * A search path typed as schema names separated by commas, or `undefined` when one name is empty,
+ * longer than 63 bytes or holds a control character, or there are more than 32 (`SchemaNameSchema`).
+ */
+export function parseSearchPath(text: string): string[] | undefined {
+  const names = text.split(',').map((name) => name.trim())
+  if (names.length === 0 || names.length > 32) return undefined
+  for (const name of names) {
+    if (name.length === 0 || encoder.encode(name).length > 63 || CONTROL.test(name))
+      return undefined
+  }
+  return names
+}
+
+/**
+ * The project defaults a draft is planned with, as the CLI sends the `defaults` block of
+ * `exponetdb.project.yaml`: the execution role alias and the search path (both part of the apply
+ * checksum). Lock and statement timeouts stay the engine's defaults.
+ */
+export function draftDefaults(
+  alias: string,
+  searchPath: readonly string[] | undefined,
+): { role: string; searchPath: string[] } {
+  return { role: alias, searchPath: [...(searchPath ?? ['public'])] }
 }
 
 export function bundleDirectory(id: string, name: string): string {
