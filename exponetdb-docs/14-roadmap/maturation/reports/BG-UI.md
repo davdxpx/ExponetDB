@@ -59,6 +59,7 @@ Exit codes (`apps/cli/src/cli/exit.ts`): every `BREAK_GLASS_*` refusal is
 | `bunx vitest run` in `apps/cli` | 13 files, 248 tests passed (`test/breakglass.test.ts` 14) |
 | `bun run --cwd apps/web typecheck`, `bun run --cwd apps/cli typecheck` | pass |
 | `bun run --cwd apps/web build` | pass; entry JavaScript 299.5 kB of 308.0 kB (route validators in `features/break-glass/search.ts`) |
+| `bun run test:e2e` (CI's "Browser end-to-end": built Web App in Chromium against `serve` and PostgreSQL 17) | 9 of 10 files passed (37 tests: web-browser-surface, web-tour, web-axe light and dark, visual-regression 1440 and 390, csp-ui-surface, web-hostile-content, mcp-approval, …); `web.e2e` did not start because the CLI build fails in `packages/contracts/src/rest/breakglass.ts:398,403` (`Cannot find name 'URL'`, from the backend's REV-BG fix `0fdde92`, not this branch's code). With a local, uncommitted `/// <reference lib="dom" />` in that file the CLI built and `web.e2e` passed 15 of 15; the change was reverted. |
 | `bun run check`, `bun run ui-safety`, `bun run third-party`, `bun run boundaries`, `bun run verify:generated` | pass |
 
 States covered per screen: available (external, degraded), unavailable with
@@ -112,6 +113,20 @@ the end, which the checklist shows truthfully), the webhook channel plans
 (the CLI was tested against the contract-checked fake API).
 
 ## 5. Open items (NOT DONE)
+
+- **The contracts build of the backend branch fails** (`URL` without the
+  DOM lib in `packages/contracts/src/rest/breakglass.ts`, REV-BG fix
+  `0fdde92`): `bun run test:e2e` and every `turbo build` of the CLI stop
+  there. A fix for the BG session (`globalThis.URL` through a typed import,
+  or `lib` in the package's build tsconfig); not changed here (backend code).
+- **Merging `main`** conflicts in backend files
+  (`packages/operations/src/driver.ts`, `apps/server/src/composition/access.ts`,
+  `packages/control-store/test/registry-schema.int.test.ts`) between the BG
+  backend and the stability work; left to the integration.
+- **No break-glass test in `apps/server/test/*.e2e.test.ts`** yet: the
+  activation flow is proven by the lab walk (`break-glass-e2e.ts`, §4) and
+  the component tests; a CI e2e test needs a production target with an
+  unreachable evidence target in the e2e harness.
 
 - **The target banner for people who are not owners or admins**: the
   active-grant summary on target reads (`BreakGlassTargetSummary`) is not
