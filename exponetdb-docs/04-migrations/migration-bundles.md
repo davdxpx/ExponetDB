@@ -511,6 +511,44 @@ code and the independent Go conformance implementation.
 | Same apply checksum, different verify digest than the staging verification | Production plan requires re-verification on staging (`migration.staging-verify-digest`) |
 | Legacy-imported migration file edited later | `MIGRATION_CHECKSUM_MISMATCH` against the import checksum, see [`legacy-import.md`](./legacy-import.md) |
 
+### Revising and discarding a pending bundle
+
+**[DECIDED]** (maturation F-03, F-10, F-13, 2026-12-05) A bundle that failed
+on staging, or was refused by a plan, has two supported ways forward. Neither
+ever deletes or rewrites applied history.
+
+- **Revise** (the usual fix). While the id is applied on **no** target of the
+  project (failed and refused plans apply nothing), submit corrected files
+  under the **same migration id**: the store keeps the earlier content and
+  records the next revision (`rewritten_unapplied` on ingest, lint info
+  `rewritten_unapplied_migration`), and the plan shows `revision: 2`. A plan
+  denied by `migration.lint-errors`, and a failed statement
+  (`nextSteps: revise` on the operation, [`failure-and-recovery.md` §1.1](./failure-and-recovery.md#11-a-failed-statement-explained-e1)),
+  name this way. Once the id is applied anywhere, its executable text is
+  fixed (`MIGRATION_CHECKSUM_MISMATCH`); the fix is then a later bundle that
+  depends on it. For `table_without_grant` such a bundle, planned together
+  with the table bundle, satisfies the rule ([`analysis.md` §6](./analysis.md#6-linter)).
+- **Discard** (the bundle will never be applied). `POST
+  /projects/{id}/bundles/{migrationId}/discard` (action
+  `migration.bundle.discard`, `migrations.plan` on the project or on one of
+  its targets, an optional `reason` of at most 500 characters) writes an
+  append-only record (`migrations.bundle_discards`) and the audit event
+  `migration.bundle.discarded` in one transaction. The record covers the
+  newest revision; the revisions stay stored. Refused with
+  `MIGRATION_BUNDLE_NOT_DISCARDABLE` (`details.reason`): `applied` (a
+  target's ledger mirror lists the id unreverted at its current
+  generation: roll it back there with an explicit rollback plan first, or
+  keep it and fix forward), `in_use` (an active plan or an unfinished
+  operation names it: withdraw or let it finish) or `dependents` (an
+  undiscarded bundle depends on it: discard those first). A second discard
+  of the same revision answers `unchanged`. A discarded bundle is not
+  `pending` in the target status (it is listed under `discarded`, REST only),
+  and a plan that would include its discarded revision is refused with
+  `VALIDATION_FAILED` (`bundle_discarded`). Submitting a **newer revision**
+  of the id makes it pending again. [OBSERVED] A plan made in the instant
+  before a discard commits can still be applied; the bundle is then simply
+  applied, and status shows it applied.
+
 ## 4. `up.sql`, `verify.sql`, `down.sql`
 
 ### `up.sql`

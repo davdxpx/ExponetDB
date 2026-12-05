@@ -902,6 +902,8 @@ describe('upgrade from the accepted G3B schema', () => {
         '01M6HQW7JQYHC8YR9KNTQ4PFFZ',
         // The offline key attestation (ADR-0036 §4, 2026-11-07).
         '01M6VGR6HJW1C82CC3N1ADVWVK',
+        // Maturation F-10 (2026-12-05): a pending bundle that will never be applied is discarded.
+        '01M94098XTDH9Y470FYR9P3A2T',
       ])
       expect(after.verifications.every((v) => v.status === 'passed')).toBe(true)
       expect(after.state.status).toBe('current')

@@ -1,6 +1,8 @@
 import { appendAuditEvent } from '@exponetdb/audit'
 import { AuthError } from '@exponetdb/auth'
 import type {
+  BundleDiscardRequest,
+  BundleDiscardResult,
   BundleFile,
   BundleIngestRequest,
   BundleIngestResult,
@@ -22,6 +24,7 @@ import {
   bundleView,
   compareSource,
   decideImportItem,
+  discardBundle,
   type ImportAnalysisInput,
   type ImportItemState,
   importReportView,
@@ -108,7 +111,13 @@ export class MigrationUseCases {
    * The stream stays filtered per target. Without either, the refusal is the project's own
    * (NOT_FOUND where the project is concealed), so existence is not revealed.
    */
-  async #projectRead(action: string, caller: CallerLike, projectId: string): Promise<void> {
+  async #projectRead(
+    action: string,
+    caller: CallerLike,
+    projectId: string,
+    /** The target-level action that stands in for the project (the same permission). */
+    targetAction = 'migration.status.get',
+  ): Promise<void> {
     await this.#h.admit(this.#h.store, action, caller)
     if ((await getProject(this.#h.store, projectId)) === undefined) {
       throw new RegistryError('NOT_FOUND')
@@ -117,7 +126,7 @@ export class MigrationUseCases {
     if (await this.#h.allowed(this.#h.store, action, caller, project)) return
     for (const targetId of await targetIdsOf(this.#h.store, projectId)) {
       if (
-        await this.#h.allowed(this.#h.store, 'migration.status.get', caller, {
+        await this.#h.allowed(this.#h.store, targetAction, caller, {
           kind: 'target',
           targetId,
         })
@@ -552,6 +561,49 @@ export class MigrationUseCases {
         ),
       { readOnly: true, isolation: 'repeatable read' },
     )
+  }
+
+  /**
+   * `migration.bundle.discard` (maturation F-10): a pending bundle that was applied nowhere and
+   * will never be applied leaves the pending list, by an append-only record written with its
+   * audit event. `migrations.plan` on the project, or on one of its targets (checked as
+   * `migration.plan`): the bundle reached no database, so no tier's authority is bypassed.
+   */
+  async discard(
+    caller: CallerLike,
+    projectId: string,
+    migrationId: string,
+    request: BundleDiscardRequest,
+  ): Promise<BundleDiscardResult> {
+    await this.#projectRead('migration.bundle.discard', caller, projectId, 'migration.plan')
+    return this.#h.store.transaction('application.migrations.discard', async (tx) => {
+      const result = await discardBundle(tx, {
+        projectId,
+        migrationId,
+        identityId: this.#h.identityOf(caller),
+        reason: request.reason ?? null,
+      })
+      if (result.status === 'discarded') {
+        await appendAuditEvent(
+          tx,
+          {
+            action: 'migration.bundle.discarded',
+            phase: 'completed',
+            ...this.#h.auditParties(caller),
+            refs: { migrationIds: [migrationId as never] },
+            // The reason is a person's text: its length is audited, not the text.
+            changes: {
+              projectId,
+              revision: result.revision,
+              reasonChars: request.reason?.length ?? 0,
+            },
+            result: { status: 'succeeded' },
+          },
+          { clock: this.#h.clock },
+        )
+      }
+      return result as unknown as BundleDiscardResult
+    })
   }
 
   async bundle(caller: CallerLike, projectId: string, migrationId: string): Promise<BundleView> {

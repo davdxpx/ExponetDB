@@ -1,7 +1,8 @@
 import type { PlanRecord } from '@exponetdb/operations'
 import { serverFor } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { migrationWorld, type Target, type World } from './world.ts'
+import { discardBundle, discardedIds } from '../src/index.ts'
+import { DEFAULTS, migrationWorld, type Target, type World } from './world.ts'
 
 /**
  * The developer's authoring flow of the maturation walkthrough UXT-1 (findings F-02, F-03 and
@@ -185,5 +186,146 @@ describe('a failed statement explained (F-09)', () => {
         message: 'relation "public.refunds" does not exist',
       },
     })
+  })
+})
+
+describe('discarding a pending bundle (F-10, F-13)', () => {
+  const discard = (migrationId: string, reason: string | null = 'never needed') =>
+    w.h.serve.transaction('test.authoring.discard', (tx) =>
+      discardBundle(tx, {
+        projectId: staging.record.projectId,
+        migrationId,
+        identityId: w.a.identityId,
+        reason,
+      }),
+    )
+  const refusal = (p: Promise<unknown>) =>
+    p.then(
+      () => undefined,
+      (e: unknown) => e as { code: string; details?: Record<string, unknown> },
+    )
+
+  it('discards a failed bundle once, refuses to plan it again, and revives it with a new revision', async () => {
+    const id = w.ulid()
+    const broken = w.bundle({
+      id,
+      name: 'bad-totals',
+      up: 'CREATE TABLE public.totals (id int PRIMARY KEY);\nGRANT SELECT ON public.totals TO PUBLIC;\nINSERT INTO public.no_such_table VALUES (1);\n',
+      verify: verifyTable('totals'),
+      declared: 'data_rewrite',
+    })
+    expect(await w.apply(await w.plan(staging, { bundles: [broken] }))).toMatchObject({
+      state: 'failed',
+    })
+    expect(await discard(id)).toMatchObject({ migrationId: id, revision: 1, status: 'discarded' })
+    expect(await discard(id)).toMatchObject({ status: 'unchanged', revision: 1 })
+    expect(await discardedIds(w.h.serve, staging.record.projectId)).toContain(id)
+    const refused = await refusal(w.plan(staging, { migrationIds: [id] }))
+    expect(refused?.code).toBe('VALIDATION_FAILED')
+    expect(JSON.stringify(refused?.details)).toContain('bundle_discarded')
+    // The fix of F-13: the same id with corrected files is revision 2, pending and plannable.
+    const fixed = w.bundle({
+      id,
+      name: 'bad-totals',
+      up: 'CREATE TABLE public.totals (id int PRIMARY KEY);\nGRANT SELECT ON public.totals TO PUBLIC;\n',
+      verify: verifyTable('totals'),
+    })
+    const p = await w.plan(staging, { bundles: [fixed] })
+    expect(
+      (p.body['content'] as { migrations: { revision: number }[] }).migrations[0]?.revision,
+    ).toBe(2)
+    expect(await discardedIds(w.h.serve, staging.record.projectId)).not.toContain(id)
+    expect(await w.apply(p)).toMatchObject({ state: 'succeeded' })
+  })
+
+  it('refuses a bundle applied on a target, one an active plan names, and one another bundle needs', async () => {
+    const appliedId = w.ulid()
+    expect(
+      await w.apply(
+        await w.plan(staging, {
+          bundles: [
+            w.bundle({
+              id: appliedId,
+              name: 'kept',
+              up: 'CREATE TABLE public.kept (id int PRIMARY KEY);\nGRANT SELECT ON public.kept TO PUBLIC;\n',
+              verify: verifyTable('kept'),
+            }),
+          ],
+        }),
+      ),
+    ).toMatchObject({ state: 'succeeded' })
+    expect(await refusal(discard(appliedId))).toMatchObject({
+      code: 'MIGRATION_BUNDLE_NOT_DISCARDABLE',
+      details: { reason: 'applied', targetIds: [staging.record.targetId] },
+    })
+
+    const plannedId = w.ulid()
+    const planned = await w.plan(staging, {
+      bundles: [
+        w.bundle({
+          id: plannedId,
+          name: 'planned',
+          up: 'CREATE TABLE public.planned (id int PRIMARY KEY);\nGRANT SELECT ON public.planned TO PUBLIC;\n',
+          verify: verifyTable('planned'),
+        }),
+      ],
+    })
+    expect(await refusal(discard(plannedId))).toMatchObject({
+      code: 'MIGRATION_BUNDLE_NOT_DISCARDABLE',
+      details: { reason: 'in_use', planIds: [planned.planId] },
+    })
+
+    const baseId = w.ulid()
+    const childId = w.ulid()
+    await w.h.serve.transaction('test.authoring.ingest', async (tx) => {
+      const { ingestBundles } = await import('../src/index.ts')
+      await ingestBundles(tx, {
+        projectId: staging.record.projectId,
+        bundles: [
+          w.bundle({
+            id: baseId,
+            name: 'base',
+            up: 'CREATE TABLE public.base_x (id int PRIMARY KEY);\nGRANT SELECT ON public.base_x TO PUBLIC;\n',
+            verify: verifyTable('base_x'),
+          }),
+          w.bundle({
+            id: childId,
+            name: 'child',
+            up: 'ALTER TABLE public.base_x ADD COLUMN note text;\n',
+            verify: verifyTable('base_x'),
+            dependsOn: [baseId],
+          }),
+        ],
+        defaults: DEFAULTS,
+        identityId: w.a.identityId,
+      })
+    })
+    expect(await refusal(discard(baseId))).toMatchObject({
+      code: 'MIGRATION_BUNDLE_NOT_DISCARDABLE',
+      details: { reason: 'dependents', migrationIds: [childId] },
+    })
+    // Discarding the dependent first, then the base, works; nothing was applied anywhere.
+    expect(await discard(childId, null)).toMatchObject({ status: 'discarded' })
+    expect(await discard(baseId)).toMatchObject({ status: 'discarded' })
+  })
+
+  it('keeps discards append-only for every login', async () => {
+    const { rows } = await w.h.serve.query(
+      'test.authoring.discards',
+      'SELECT count(*)::int AS n FROM migrations.bundle_discards',
+      [],
+    )
+    expect(rows[0]?.int('n')).toBeGreaterThan(0)
+    const update = await w.h.serve
+      .query(
+        'test.authoring.discards.update',
+        'UPDATE migrations.bundle_discards SET reason = NULL',
+        [],
+      )
+      .then(
+        () => 'updated',
+        () => 'refused',
+      )
+    expect(update).toBe('refused')
   })
 })
