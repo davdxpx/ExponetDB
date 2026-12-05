@@ -78,7 +78,7 @@ src/oauth.ts, src/store.ts  the Wave 3B sign-in and token store, unchanged in th
 | `-o`, `--output <table\|json\|ndjson>`, `--json` | output format (`--json` = `--output json`) |
 | `--color <auto\|always\|never>`, `--no-color` | color; `NO_COLOR`, `TERM=dumb` and a non-TTY turn it off in `auto` |
 | `--no-input` | never prompt and never open a browser; a missing input or proof ends with its exit code |
-| `--yes` | skip local, non-security confirmations only; never replaces a permission, approval, re-authentication or evidence |
+| `--yes` | skip local, non-security confirmations only; never replaces a permission, approval, re-authentication or evidence. **[DECIDED]** (maturation D-12) a production apply from the CLI always needs a step-up confirmed in the browser or a matching authorization window; the server refuses it otherwise (`REAUTH_REQUIRED`), whatever `--yes` says. `plan apply` prints what applying needs as the server computed it (`PlanRead.confirmation`) |
 | `-q`, `--quiet` | results only, no hints |
 | `-v`, `--verbose` | safe diagnostics on stderr (request ids, timings); never a secret |
 | `--timeout <duration>` | per-request deadline (default 30s) |

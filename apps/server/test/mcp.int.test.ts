@@ -47,6 +47,8 @@ function restAsMcp(value: unknown): unknown {
     const {
       retryable: _retryable,
       operationId: _operationId,
+      // Maturation P4: the REST plan read states what applying will require; MCP does not.
+      confirmation: _confirmation,
       ...rest
     } = view as Record<string, unknown>
     return rest
@@ -198,6 +200,8 @@ describe('read tools answer what their REST route answers', () => {
     // REST links the plan to the operation that applied it; the MCP tool does not carry the field.
     expect(plan.structuredContent).not.toHaveProperty('operationId')
     expect(restPlan).toHaveProperty('operationId', first.id)
+    expect(plan.structuredContent).not.toHaveProperty('confirmation')
+    expect(restPlan).toHaveProperty('confirmation.proof')
     expect(plan.structuredContent).toEqual(restAsMcp(restPlan))
   })
 

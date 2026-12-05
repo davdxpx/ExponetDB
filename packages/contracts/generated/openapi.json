@@ -5469,15 +5469,16 @@
                 "type": "boolean"
               },
               "sources": {
-                "description": "Why: the kind always asks for a fresh proof (`action`), or a policy rule requires one (`policy`).",
+                "description": "Why: the kind always asks for a fresh proof (`action`), a policy rule requires one (`policy`), or a production apply through a person's CLI needs a step-up or an authorization window (`cli_production`, maturation D-12).",
                 "items": {
                   "enum": [
                     "action",
-                    "policy"
+                    "policy",
+                    "cli_production"
                   ],
                   "type": "string"
                 },
-                "maxItems": 2,
+                "maxItems": 3,
                 "type": "array"
               },
               "withinSeconds": {
@@ -5527,6 +5528,7 @@
               "enum": [
                 "kind_requires_proof",
                 "policy_requires_proof",
+                "cli_production_requires_proof",
                 "policy_requires_approval",
                 "critical_self_approval_cooling",
                 "critical_human_only",

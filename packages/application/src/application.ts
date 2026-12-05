@@ -204,7 +204,7 @@ import { AuditChainReader } from './audit-chain.ts'
 import { type AuditExportQuery, auditExportNdjson, readAuditExport } from './audit-export.ts'
 import { BackupUseCases } from './backups.ts'
 import { BreakGlassUseCases } from './breakglass.ts'
-import { confirmationOf } from './confirmation.ts'
+import { confirmationOf, productionWrite } from './confirmation.ts'
 import { type InstallationHealthSources, readInstallationHealth } from './installation-health.ts'
 import { MigrationUseCases } from './migrations.ts'
 import { NodeUseCases } from './nodes.ts'
@@ -1795,6 +1795,8 @@ export class Application {
       ...(definition?.reauthentication === true ? [definition.reauthWithinSeconds ?? 300] : []),
       ...reauth,
     ]
+    // D-12: a production apply through a person's CLI needs a proof too.
+    if (caller.kind === 'bearer' && productionWrite(plan)) windows.push(300)
     if (windows.length === 0 || plan.actionClass === 'critical') {
       return { caller, window: undefined }
     }
@@ -2125,7 +2127,9 @@ export class Application {
         const definition = isActionId(plan.kind) ? actionDefinition(plan.kind) : undefined
         const needsProof =
           definition?.reauthentication === true ||
-          requirementsOf(plan).some((r) => r.kind === 'reauth')
+          requirementsOf(plan).some((r) => r.kind === 'reauth') ||
+          // Maturation D-12: every production apply through a person's CLI.
+          productionWrite(plan)
         if (!needsProof) throw new AuthError('CONFLICT')
         bound = { planId: plan.planId, planHash: plan.planHash, tokenId: null }
       } else {
@@ -2952,6 +2956,18 @@ export class Application {
         )
       } catch (error) {
         throw await this.#humanApply(tx, caller, plan, error)
+      }
+      // Maturation D-12: a person's CLI grant used without a proof of presence is unattended; a
+      // production apply through it needs a step-up receipt or a matching window, never `--yes`.
+      // A repeat of an accepted plan only answers its operation (it releases nothing for a bearer).
+      if (
+        caller.kind === 'bearer' &&
+        plan.state === 'active' &&
+        ownCliGrant(caller.principal) !== undefined &&
+        productionWrite(plan) &&
+        !freshProof(principalOf(caller), 300, 'plan.apply')
+      ) {
+        throw new AuthError('REAUTH_REQUIRED')
       }
       if (selfApprove !== undefined) {
         // The person must be allowed to approve this plan as for a separate approval.

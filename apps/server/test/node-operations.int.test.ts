@@ -435,7 +435,17 @@ describe('production approval of node operations (F2)', () => {
         ],
       },
     })
-    const applied = await application.apply(cli, plan.id)
+    // Maturation D-12: a production apply from the CLI without a proof of presence is refused.
+    await expect(application.apply(cli, plan.id)).rejects.toMatchObject({ code: 'REAUTH_REQUIRED' })
+    // With the proof a redeemed step-up receipt gives the request (ADR-0026), it is accepted.
+    const attended: Caller = {
+      ...cli,
+      principal: {
+        ...cli.principal,
+        stepUp: { reauthAt: new Date().toISOString(), reauthAgeSeconds: 0 },
+      },
+    } as Caller
+    const applied = await application.apply(attended, plan.id)
     expect(applied.state).toBe('awaiting_approval')
     const approved = await approve(applied.id, plan.planHash)
     expect(approved.status, JSON.stringify(approved.body)).toBe(200)

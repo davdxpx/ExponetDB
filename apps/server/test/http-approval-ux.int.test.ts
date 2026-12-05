@@ -1,8 +1,9 @@
 import { planSetDigest } from '@exponetdb/auth'
+import { newUlid } from '@exponetdb/kernel'
 import { databaseBootstrapStatements } from '@exponetdb/postgres'
 import { createDatabase, runAsSuperuser, serverFor } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { type McpWorld, mcpWorld } from './support/mcp-int-world.ts'
+import { bundle, DEFAULTS, type McpWorld, mcpWorld } from './support/mcp-int-world.ts'
 import type { Person } from './support/node-world.ts'
 
 /**
@@ -732,6 +733,91 @@ describe('D-8: one CLI step-up for a set of plans (step-up binding v2)', () => {
       const applied = await w.rest(token, 'POST', `/api/v1/plans/${plan.id}/apply`, {})
       expect([applied.status, applied.body?.code], applied.text).toEqual([202, undefined])
     }
+    await w.drive()
+  })
+})
+
+describe('D-12: a production apply through a person’s CLI needs a proof of presence', () => {
+  it('applies on staging as before, refuses production without a step-up, and applies it with one', async () => {
+    const token = await w.apiToken(
+      [
+        'targets.read',
+        'migrations.read',
+        'migrations.plan',
+        'migrations.apply:nonprod',
+        'migrations.apply:prod',
+      ],
+      ['nonprod', 'prod'],
+    )
+    const id = newUlid(Date.now())
+    const migration = bundle({
+      id,
+      name: 'add-cli-note',
+      up: 'ALTER TABLE public.accounts ADD COLUMN cli_note text;\n',
+      verify:
+        "-- check: cli_note exists\nSELECT count(*) = 1 AS ok FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'accounts' AND column_name = 'cli_note';\n",
+    })
+    const staging = await w.rest(
+      token,
+      'POST',
+      `/api/v1/targets/${w.ids.stagingTarget}/migrations/plans`,
+      {
+        bundles: [migration],
+        defaults: DEFAULTS,
+      },
+    )
+    expect([staging.status, staging.body?.code], staging.text).toEqual([201, undefined])
+    // Nonprod from the CLI: unchanged, no proof.
+    const stagingApply = await w.rest(token, 'POST', `/api/v1/plans/${staging.body.id}/apply`, {})
+    expect([stagingApply.status, stagingApply.body?.code], stagingApply.text).toEqual([
+      202,
+      undefined,
+    ])
+    await w.drive()
+    const prod = await w.rest(
+      token,
+      'POST',
+      `/api/v1/targets/${w.ids.productionTarget}/migrations/plans`,
+      { migrationIds: [id], defaults: DEFAULTS },
+    )
+    expect([prod.status, prod.body?.code], prod.text).toEqual([201, undefined])
+    expect(prod.body.decision).not.toBe('deny')
+    // The server says so before the apply.
+    const read = await w.rest(token, 'GET', `/api/v1/plans/${prod.body.id}`)
+    expect(read.body.confirmation.proof).toMatchObject({
+      required: true,
+      sources: expect.arrayContaining(['cli_production']),
+    })
+    // Unattended (no proof): refused, nothing applied.
+    const refused = await w.rest(token, 'POST', `/api/v1/plans/${prod.body.id}/apply`, {})
+    expect([refused.status, refused.body?.code]).toEqual([401, 'REAUTH_REQUIRED'])
+    expect((await w.rest(token, 'GET', `/api/v1/plans/${prod.body.id}`)).body.state).toBe('active')
+    // A step-up bound to this plan: the person confirms in the browser; then it applies.
+    const requested = await w.rest(token, 'POST', '/api/v1/step-ups', {
+      action: 'plan.apply',
+      planId: prod.body.id,
+    })
+    expect(requested.status, requested.text).toBe(201)
+    await w.owner.reauth()
+    const confirmed = await w.owner.browser.call(
+      'POST',
+      `/api/v1/step-ups/${requested.body.id}/confirm`,
+      { userCode: requested.body.userCode },
+    )
+    expect(confirmed.status, confirmed.text).toBe(200)
+    const applied = await w.app.request(
+      `https://db.example.test/api/v1/plans/${prod.body.id}/apply`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          'exponetdb-step-up': requested.body.id,
+        },
+        body: '{}',
+      },
+    )
+    expect(applied.status, await applied.clone().text()).toBe(202)
     await w.drive()
   })
 })
