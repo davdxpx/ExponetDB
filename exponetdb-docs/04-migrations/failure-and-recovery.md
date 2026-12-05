@@ -45,6 +45,7 @@ automatically, nothing in the ledger is edited
 | E28 | Plan approved after the target changed | bindings re-checked at execution start | `PLAN_STALE`, nothing executed | Re-plan, re-approve |
 | E29 | `ALTER TYPE … ADD VALUE` and use of the new value in one migration | lint `enum_value_used_in_same_tx` | n/a | Split into two migrations |
 | E30 | Data migration too large for one transaction | statement timeout / lock contention | E1 | Use batched data migrations: a non-transactional bundle whose statements each process a bounded batch, or an application-side backfill job; ExponetDB does not run unbounded backfills in a schema transaction |
+| E31 | The start of a queued operation cannot finish (the binding read of a slow or unreachable target outlasts its deadline, the read throws, the worker dies between its claim and its start) | start deadline (`bindings_timeout`), a thrown start, an expired lease | nothing executed; each failed start is an event, the lease is given back, the claim backs off (5 s, doubling); after five failed starts `failed` / `not_started` (`TARGET_UNAVAILABLE` or `INTERNAL`, detail `start_attempts_exhausted`); a person may cancel it meanwhile, also after a worker died (STB-01, STB-02) | Re-plan once the target answers; see [`../02-control-plane/operations-engine.md` §4.2](../02-control-plane/operations-engine.md#42-workers-and-leases) |
 
 ## 2. Non-transactional migrations
 

@@ -142,8 +142,10 @@ export async function transitionOperation(
   }
   const finished = isTerminal(t.to)
   // A finished operation holds no lease. Only leased (worker) operations
-  // have one to clear; serve's grants do not include the lease columns.
-  const clearLease = finished && before.leaseOwner !== null
+  // have one to clear; serve's grants do not include the lease columns. A
+  // person's cancel of a queued operation whose lease ran out (STB-02) leaves
+  // the clearing to the guard (bundle operation-expired-lease-cancel).
+  const clearLease = finished && before.leaseOwner !== null && t.actor.kind === 'system'
   const updated = await tx.query(
     clearLease ? 'operations.operation.transition_final' : 'operations.operation.transition',
     `UPDATE operations.operations
