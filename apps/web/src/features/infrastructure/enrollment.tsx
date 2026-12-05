@@ -264,12 +264,15 @@ function TokenOutcome(props: {
         <span className="text-xs text-foreground-light">
           {t('nodeEnrollment.outcome.failed', { state })}
         </span>
-        <FailureReport
-          failure={{
-            code: code ?? 'UNKNOWN',
-            message: key === undefined ? t('nodeEnrollment.outcome.unknownCode') : t(key),
-          }}
-        />
+        {/* A past outcome read on load, not a refusal just now: plain text, never an alert per
+            row, so a list of failed enrollments is not announced all at once (REV-WEB1 R2-4). */}
+        <span className="flex flex-col gap-0.5 text-sm" data-failure={code ?? 'UNKNOWN'}>
+          <span>{key === undefined ? t('nodeEnrollment.outcome.unknownCode') : t(key)}</span>
+          <span className="text-xs text-foreground-light">
+            {t('nodeEnrollment.outcome.code')}{' '}
+            <code className="font-mono">{code ?? 'UNKNOWN'}</code>
+          </span>
+        </span>
         {operationLink}
       </span>
     )
