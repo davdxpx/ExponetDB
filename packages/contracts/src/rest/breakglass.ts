@@ -385,6 +385,16 @@ export function webhookHostAllowed(hostname: string): boolean {
   return !WEBHOOK_REFUSED_HOST_SUFFIXES.some((s) => h.endsWith(s) || h === s.slice(1))
 }
 
+/**
+ * The host and port of an https endpoint, read with a pattern: the contracts stay
+ * platform-neutral and do not use the global URL (the worker parses and checks it again at
+ * delivery).
+ */
+function webhookAuthority(value: string): { host: string; port: string } | undefined {
+  const m = /^https:\/\/([^/?#@:[\]]+)(?::(\d{1,5}))?(?:[/?#]|$)/i.exec(value)
+  return m === null ? undefined : { host: (m[1] ?? '').toLowerCase(), port: m[2] ?? '' }
+}
+
 export const WebhookEndpointSchema = z
   .url({
     protocol: /^https$/,
@@ -395,12 +405,18 @@ export const WebhookEndpointSchema = z
   .refine((v) => !/^https:\/\/[^/]*@/.test(v) && !v.includes('#'), {
     message: 'No credentials or fragment in the endpoint.',
   })
-  .refine((v) => webhookHostAllowed(new URL(v).hostname), {
-    message: 'Internal, metadata and wildcard-DNS host names are refused.',
-  })
   .refine(
     (v) => {
-      const port = new URL(v).port
+      const a = webhookAuthority(v)
+      return a !== undefined && webhookHostAllowed(a.host)
+    },
+    {
+      message: 'Internal, metadata and wildcard-DNS host names are refused.',
+    },
+  )
+  .refine(
+    (v) => {
+      const port = webhookAuthority(v)?.port
       return port === '' || port === '443'
     },
     { message: 'Only port 443.' },
