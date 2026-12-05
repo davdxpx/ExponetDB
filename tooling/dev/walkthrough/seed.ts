@@ -484,10 +484,14 @@ async function ensureSampleMigration(s: Session, pk: StoredPasskey): Promise<voi
     const target = encodeURIComponent(stack.targets[env])
     const existing = await s.call('GET', `/api/v1/targets/${target}/migrations/${id}`)
     if (existing.status === 200 && existing.body.state === 'applied') continue
-    await planApply(s, pk, `/api/v1/targets/${target}/migrations/plans`, {
+    const op = await planApply(s, pk, `/api/v1/targets/${target}/migrations/plans`, {
       bundles: [bundle],
       defaults: DEFAULTS,
     })
+    // Applied is not verified: the operation reports both outcomes separately.
+    if (op.verificationOutcome !== 'passed') {
+      throw new Error(`${env}: the sample migration's verification is ${op.verificationOutcome}`)
+    }
     // Synthetic rows for the data views (DML, not a schema change).
     labSql(
       env,
