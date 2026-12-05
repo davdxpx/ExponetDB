@@ -136,7 +136,7 @@ judgement and an enrollment token's reveal window are taken from the database's 
 worker keeps its belief about its operation lease on the monotonic clock, so a stepped or
 skewed process clock neither stretches a plan's life nor flaps the nodes nor decides the lease.
 
-**[PROPOSED]** (maturation SEC-07, staged; built, owner check pending) Every role's readiness has the degrading check
+**[OPEN: D-SEC-3]** (maturation SEC-07, staged; built, a provisional [decision](../14-roadmap/maturation/decisions.md) the owner confirms) Every role's readiness has the degrading check
 `control_store_transport`: it warns `control_store_plaintext` (no TLS) or
 `control_store_unverified` (TLS that skips the certificate or name check, as the `pg` driver reads the URL) when the role reaches a Control
 Store on another host without verifying the server and without

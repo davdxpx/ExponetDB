@@ -2251,7 +2251,7 @@ History:
   refuses an MCP client `node.plan` and every `nodes.operate` kind, also through `plan.apply`,
   `plan.withdraw` and `operation.cancel` (**[DECIDED]** by
   [OD-29](#od-29-node-changes-by-machine-callers-through-mcp-g5-follow-up-f9) (c), now enforced
-  by the engine), and `node.inspect`, a read job (**[PROPOSED]**: OD-29 (c) names plans and
+  by the engine), and `node.inspect`, a read job (**[OPEN: D-SEC-2]**, a provisional [decision](../14-roadmap/maturation/decisions.md): OD-29 (c) names plans and
   applies; no MCP tool calls `node.inspect`, the owner confirms the tightening). Open is the
   consent side.
 - **Question.** `nodes.plan` (`delegable`) and `nodes.operate:nonprod`/`:prod` (`tiered`) are
@@ -2267,7 +2267,7 @@ History:
 
 ## OD-82. Refusing an unverified Control Store connection by default
 
-- **Status.** OPEN (2026-12-05, maturation SEC-07). **[PROPOSED]** for this release, built
+- **Status.** OPEN (2026-12-05, maturation SEC-07). **[OPEN: D-SEC-3]** for this release, built
   (staged, taken by the orchestrating session after its review; owner check pending): a Control Store URL to another host that does not
   verify the server starts with a startup warning and the readiness finding
   `control_store_plaintext` or `control_store_unverified`; `EXPONETDB_CONTROL_STORE_TLS=require`

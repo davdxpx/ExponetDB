@@ -100,7 +100,8 @@ is refused with `QUERY_NOT_READ_ONLY` and the hint to use a migration.
    - the settings views `pg_settings`, `pg_file_settings`,
      `pg_hba_file_rules` and `pg_ident_file_mappings` join the denied
      relations (an extension-registered custom setting is visible in
-     `pg_settings`); `pg_show_all_settings()`,
+     `pg_settings`; refusing `pg_settings` to data reads is **[OPEN:
+     D-SEC-5]**, a provisional [decision](../14-roadmap/maturation/decisions.md)); `pg_show_all_settings()`,
      `pg_show_all_file_settings()` and `set_config()` were never on the
      function allowlist;
    - the role catalogs' copies of `pg_db_role_setting`
@@ -115,8 +116,8 @@ is refused with `QUERY_NOT_READ_ONLY` and the hint to use a migration.
      `SELECT x FROM pg_catalog.pg_roles AS r(a,b,c,d,e,f,g,h,i,j,k,x)`
      returned every global `ALTER ROLE … SET` value (reproduced on 16, 17 and
      18).
-   **[PROPOSED]** (maturation review REV-SEC R-06, 2026-12-05; owner check
-   pending, [decisions](../14-roadmap/maturation/decisions.md)) These
+   **[OPEN: D-SEC-4]** (maturation review REV-SEC R-06, 2026-12-05; built, a
+   provisional [decision](../14-roadmap/maturation/decisions.md) the owner confirms) These
    settings rules apply to the `data.read` profile only; `verify.sql` keeps
    the rules it had before SEC-01. A verify text that reads a setting,
    `pg_settings` or `pg_roles.rolconfig` was valid and may already be applied
