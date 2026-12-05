@@ -281,3 +281,114 @@ Gaps in the suites: no test for F-1 (activation racing an access change), none f
 notification (F-2), none for an abandonment whose announcement fails (F-4), none for name-based
 internal webhook hosts (F-5), and no end-to-end test of rollback and resume plans under a grant
 (acknowledged in the BG report §2).
+
+## 6. Re-review of the fixes (`809da1a..0fdde92`, 2026-12-05)
+
+Scope: BG's commits `aabf5f6` (R-05, DB clock), `acb375b` (own reads from the CLI) and `0fdde92`
+(REV-BG fixes), on top of the merge of `origin/main` (`48c6aad`); resolution table in
+[`../reports/BG.md`](../reports/BG.md) §6. Same method: code reading, attacks through the real
+public app on the local PostgreSQL 17 Control Store (throwaway tests, not committed), the suites
+and checks run myself.
+
+### 6.1 Verdict
+
+**Merge after fixes. P1: N-1 only** (one-line class of fix). F-1 to F-5 and F-7 to F-10 are fixed
+as claimed for the cases they name. N-2 (P2) is the part of F-1 the fix did not cover; it is not a
+backdoor for a non-owner, and it can follow in its own change if the owner accepts that.
+
+### 6.2 New findings
+
+#### N-1 (P1, CONFIRMED) A webhook receiver can crash the worker on every delivery
+
+- **Where:** `packages/registry/src/webhook-fetch.ts` (response handler:
+  `res.on('end', () => resolve(new Response(null, { status: res.statusCode ?? 599 })))`), used by
+  `apps/server/src/composition/worker-tasks.ts:328`; `apps/server/src` installs no
+  `uncaughtException` handler.
+- **Scenario:** an enabled channel's endpoint (any public HTTPS host an owner or admin configured,
+  or whoever later controls it: a relay service, an expired domain) answers `HTTP/1.1 999` (or any
+  final status outside 200 to 599). `new Response` throws `RangeError` inside a socket event
+  callback, outside the promise, so the Node process exits. The delivery was claimed with
+  `next_attempt_at = now + 60 s` before the post, its outcome is never written, so the worker
+  restarts, claims it again a minute later and dies again. Every worker task stops with it:
+  operation dispatch (including the break-glass migration the delivery announces), expiry and
+  system-revocation audit, escalation. Expiry is still enforced at acceptance and dispatch, but
+  nothing is dispatched.
+- **Evidence:** `node -e 'new Response(null,{status:999})'` throws `RangeError` (also 100, 199,
+  600). A replica of the handler against a local TLS listener answering `999`: `RangeError: init["status"]
+  must be in the range of 200 to 599`, `process exit code 1`. (`webhookFetch` itself refuses
+  loopback, so the replica used the same `node:https` call and handler with
+  `rejectUnauthorized: false`; no external host was contacted.)
+- **Fix:** never construct a `Response` from an untrusted status: resolve `{ status }` as a plain
+  number (or map anything outside 200 to 599 to 599) inside `try`, and record it as `http_other`;
+  add a test with a listener answering 999.
+
+#### N-2 (P2, CONFIRMED) Sign-out everywhere (and recovery) committed before the activation's lock check leaves a usable grant
+
+- **Where:** `breakglass.lock_active_owner` (bundle `breakglass-lifecycle`, `up.sql` end) and
+  `HOLDER_ACTIVE` (`packages/registry/src/breakglass.ts`) check the identity state and the owner
+  binding only; `revokeOtherSessions` (`packages/auth/src/ceremonies/self-service.ts`) locks the
+  identity `FOR UPDATE` and revokes the grants it sees; `finishRecovery` updates the identity, then
+  `revokeIdentitySessions` fires the `sessions_revoked` trigger.
+- **Scenario:** the activation has authenticated and authorized and is before its
+  `lock_active_owner` (any point of the transaction before that call). Sign out everywhere (or a
+  recovery) commits: it finds no grant to revoke. The activation then locks: identity `active`,
+  owner binding `active`, so it writes the grant. The "a stolen session must not keep one" property
+  of D-13 fails in this order; the stolen session itself is revoked, so using the grant still needs
+  a live session or step-up and a fresh proof, which is why this is P2 and not P1.
+- **Evidence (R2):** activation held on its advisory lock; `POST /me/sessions/revoke-others` `200`;
+  lock released; activation `201`; after `runBreakGlassLifecycle`:
+  `{"revoked_at":null,"open":true,"state":"active","cause":null}`; `/me/break-glass-grants` →
+  `active`; availability `usableGrant {"usesLeft":1}`.
+- **Fix:** in the activation, under the identity lock, also require the caller's own credential to
+  be live (the web session row not revoked, or the CLI grant not revoked), locking it `FOR SHARE`;
+  for sign-out everywhere from the session that activates, decide whether revoke-others should end
+  that session's new grant too (then compare a revocation epoch on the identity, bumped by
+  revoke-others and recovery, read under the lock).
+
+#### N-3 (P3, CONFIRMED) Two address ranges pass the webhook check
+
+`webhookAddressRefused` allows `::ffff:0:a.b.c.d` (IPv4-translated, `::ffff:0:0/96`, e.g.
+`::ffff:0:127.0.0.1`) and `fec0::/10` (deprecated site-local, still routed internally on some
+networks). Everything else tried is refused (§6.4). Fix: refuse both.
+
+#### N-4 (P3) The confirmation page does not show everything the digest binds
+
+`activationSummary` omits `basedOnPlanId`, which `activationDigest` binds. Harmless (the person cannot
+be tricked into more than shown, only into a different plan reference), but the page should show it.
+
+### 6.3 Fixes verified
+
+| Finding | Verdict | How |
+|---|---|---|
+| F-1 | **Fixed** for disable, erase and owner removal; N-2 remains for session revocation | R1 (disable while the activation waits on its lock): activation `403 PERMISSION_DENIED`, no grant; R3 (owner binding removal applied while the activation waits): `403`, no grant, availability `usableGrant: null`. `lock_active_owner`: `SECURITY DEFINER`, `search_path = ''`, fully qualified names, `REVOKE ALL … FROM PUBLIC`, `EXECUTE` to `exdb_serve` only, returns one boolean. Lock order bindings, then identity: erase takes web sessions, then bindings, then identity (same relative order); disable, recovery and sign-out everywhere touch the identity row only, so no cycle with the activation. `HOLDER_ACTIVE` at planning, acceptance, the use count, dispatch and availability closes the use of any grant that survived a race for a non-owner. |
+| F-2 | Fixed | `admins: true` for activation and revocation recipients |
+| F-3 | Fixed | `activationDigest` (JCS, version tag) over the resolved, de-duplicated, sorted targets and rules, effective duration and uses, incident ref, based-on plan, degraded flag and reason digest, computed the same way at step-up and at activation and carried in `plan_hash`, which is part of the binding digest; the receipt is single-use and redeemed in the activation transaction. A receipt cannot be reused for other targets, rules, caps or reason (`http-stepup` "more uses than confirmed → REAUTH_REQUIRED"); a target path re-pointed between step-up and activation changes the resolved id and the digest. |
+| F-4 | Fixed | abandonment, in-product notification and audit in one transaction; abandoned only after an attempt |
+| F-5 | Fixed (N-3 residual) | contract refuses internal suffixes, metadata names, wildcard DNS and ports other than 443; `webhookFetch` resolves with `all: true`, refuses if **any** answer is special (so DNS rebinding and CNAMEs to internal names fail), connects to the checked address (the custom `lookup` is honored by Node, which runs the image, and by Bun: verified), follows no redirect; IP literals refused before resolution; error classes only (`http_4xx`, …). Verified refusals: `127.0.0.1`, `0.0.0.0`, `10/8`, `169.254.169.254`, `100.64/10`, `::`, `::1`, `::ffff:127.0.0.1`, `::ffff:7f00:1`, `64:ff9b::/96`, `fe80::1%eth0`, `fd00::1`, `2001:db8::1`, `2002:7f00:1::`, `::127.0.0.1`, `255.255.255.255`; decimal and octal forms (`2130706433`, `0177.0.0.1`) are not IP addresses for `isIP` and are refused; `https://localhost`, `https://127.0.0.1`, `https://[::1]` to a local listener: refused, 0 connections. |
+| F-6 | Decided, not changed | acceptable while no installation has an OD-21 e-mail channel |
+| F-7 | Fixed | `proofFreshNow`, `grantUsableNow` on `clock_timestamp()` |
+| F-8 | Fixed | `ON CONFLICT (grant_id) DO NOTHING` in both places |
+| F-9, F-10 | Fixed (code reading) | sweep of recently ended grants; guarded steps |
+
+**Frozen bundles and contracts:** `golden:history origin/main` and `golden:history 809da1a`: 453
+vectors unchanged, 21 frozen Control Store bundles byte-identical, 0 newly frozen, 41 MCP tool
+versions unchanged. The fixes change only the not-yet-frozen `breakglass-lifecycle` bundle (it adds
+`stepup.step_ups.activation_summary`, a CHECK and `lock_active_owner`; the frozen step-up
+`verify.sql` stays true and serve gets no UPDATE right on the new column) and the new break-glass
+contracts.
+
+### 6.4 Commands and results (on `0fdde92`)
+
+| Command | Result |
+|---|---|
+| `bun run typecheck`, `check`, `boundaries`, `golden:check`, `verify:generated`, `secrets` | all pass (secrets: 3502 files) |
+| `bun run golden:history origin/main`, `bun run golden:history 809da1a` | intact (above) |
+| `apps/server` integration: `http-breakglass`, `http-migrations`, `http-stepup`, `mcp-adversarial` + `mcp-plans` | 43, 29, 7, 39 passed |
+| `apps/server` `http-auth.test.ts` | 21 passed |
+| `packages/control-store` unit, integration | 27, 118 passed |
+| `packages/auth` unit, integration | 125, 145 passed |
+| `packages/policy`, `packages/application` | 133, 79 passed |
+| `packages/registry` unit (incl. `webhook-fetch.test.ts`), integration | 14 passed; 54 of 56 in the combined run, the 2 failures are `bootstrap.int.test.ts` on PG 16/18, which passes 9 of 9 alone (the interference BG reported) |
+| Throwaway re-review tests R1, R2, R3 (lock held as in §4) | R1, R3: refused, no grant (F-1 fixed); R2: N-2 |
+| Address classifier and `webhookFetch` against a local listener (Bun and Node) | as in F-5 row and N-3 |
+| Status replica against a local TLS listener answering 999 (Node) | `RangeError`, process exit 1 (N-1) |
