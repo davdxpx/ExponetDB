@@ -290,11 +290,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
           'pg_stat_activity',
           'pg_catalog.pg_stat_activity',
         ],
-        [
-          "SELECT name, setting FROM pg_settings WHERE name = 'max_connections'",
-          'pg_settings',
-          'pg_catalog.pg_settings',
-        ],
+        ['SELECT datname FROM pg_stat_database', 'pg_stat_database', 'pg_catalog.pg_stat_database'],
         ['SELECT count(*) AS n FROM accounts', 'accounts', 'public.accounts'],
         ['SELECT count(*) FROM pg_class', 'pg_class', 'pg_catalog.pg_class'],
       ] as const) {
@@ -313,7 +309,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
       // a system view in another schema is its own relation.
       for (const statement of [
         'SELECT count(*) FROM pg_catalog.pg_stat_activity',
-        "SELECT name, setting FROM pg_catalog.pg_settings WHERE name = 'max_connections'",
+        'SELECT datname FROM pg_catalog.pg_stat_database',
         'SELECT count(*) AS n FROM public.accounts',
       ]) {
         expect(await read(statement, { callerClass: 'human' }), statement).toMatchObject({
