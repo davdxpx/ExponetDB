@@ -1,12 +1,16 @@
-import { Badge, Button } from '@exponetdb/ui'
+import { Button } from '@exponetdb/ui'
 import {
   ConfirmDialog,
   type KeyValueItem,
   KeyValueList,
+  LifecycleAction,
+  LifecycleSection,
   TimestampInfo,
   TypedConfirmDialog,
   UntrustedName,
+  useLinkComponent,
 } from '@exponetdb/ui-patterns'
+import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useId, useState } from 'react'
 import { usePlanAction } from '../../lib/api/plan-action.ts'
 import { t } from '../../lib/i18n/i18n.ts'
@@ -15,6 +19,9 @@ import { useAccessAction } from './actions.ts'
 import { ApiKeySecret, type RevealedKey } from './api-key-secret.tsx'
 import { toApiKeyRequest, toGrantRequest } from './authority.ts'
 import { AuthorityForm } from './authority-form.tsx'
+import { BindingForm } from './binding-form.tsx'
+import { DetailSection } from './detail-frame.tsx'
+import { ErasureImpact } from './erasure-impact.tsx'
 import { accessKeys } from './keys.ts'
 import {
   type ApiKey,
@@ -24,30 +31,30 @@ import {
   type MachineGrant,
   restrictionsLine,
   type ServiceAccount,
-  serviceStateLabel,
   targetsText,
 } from './model.ts'
-import { peopleKeys } from './people-keys.ts'
+import { identityBindingsQuery, peopleKeys } from './people-keys.ts'
 import { type Identity, identityName, reasonBody } from './people-model.ts'
+import { Bindings } from './person-card.tsx'
 import { PublicKeysForm } from './public-keys-form.tsx'
 import { ReasonField } from './reason-field.tsx'
 import { actionFailed, type StatusLine } from './status.tsx'
 
 /**
- * One service account (`li[data-service]`, identity.md §5): its client and
- * public keys, its machine grant and its API keys, and the lifecycle of the
- * account itself. Every change needs `access.manage` and a fresh proof; a new
- * API key's secret is shown once in this card (`#api-key-secret`) and held by
- * the page, not here, so a refresh of the list cannot drop or repeat it.
+ * The body of one service account's page (`article[data-service]`, identity.md §5): its key
+ * facts, its client and public keys, its machine grant, its API keys, and the lifecycle block of
+ * the account itself last. Every change needs `access.manage` and a fresh proof; a new API key's
+ * secret is shown once here (`#api-key-secret`) and held by the page, not here, so a refresh of
+ * the read cannot drop or repeat it.
  *
- * Disabling is inline (a confirmation with an optional audit reason and a
- * fresh proof); enabling again and erasing are plans, and erasing asks for
- * the account's name to be typed. The responsible person is shown by name
- * when the people read gave one, else by ID.
+ * Disabling is inline (a confirmation with an optional audit reason and a fresh proof); enabling
+ * again and erasing are plans, and erasing asks for the account's name to be typed and states
+ * what the erasure removes. The responsible person is shown by name, with a link to their page,
+ * when their read gave one, else by ID.
  */
 export interface ServiceAccountCardProps {
   readonly account: ServiceAccount
-  /** The responsible person, when the identities read has them. */
+  /** The responsible person, when their read has them. */
   readonly responsible: Identity | undefined
   readonly line: StatusLine
   readonly canManage: boolean
@@ -58,7 +65,7 @@ export interface ServiceAccountCardProps {
   readonly onRevoked: (keyId: string) => void
 }
 
-export function ServiceAccountCard({
+export function ServiceAccountDetail({
   account,
   responsible,
   line,
@@ -69,10 +76,11 @@ export function ServiceAccountCard({
   onRevoked,
 }: ServiceAccountCardProps): ReactNode {
   const action = useAccessAction()
+  const Link = useLinkComponent()
+  const roles = useQuery(identityBindingsQuery(action.client, account.id))
   const params = { identityId: account.id }
   const active = account.state === 'active'
   const activeGrant = account.grants.some((grant) => grant.state === 'active')
-  const name = account.displayName ?? account.label
   const facts: KeyValueItem[] = [
     {
       id: 'label',
@@ -86,9 +94,23 @@ export function ServiceAccountCard({
         responsible === undefined ? (
           <code className="font-mono text-xs">{account.responsibleIdentityId}</code>
         ) : (
-          <UntrustedName name={identityName(responsible)} label={t('access.service.responsible')} />
+          <Link
+            href={`/access/people/${responsible.id}`}
+            className="text-foreground underline focus-ring"
+          >
+            <UntrustedName
+              name={identityName(responsible)}
+              label={t('access.service.responsible')}
+            />
+          </Link>
         ),
       copyText: account.responsibleIdentityId,
+    },
+    {
+      id: 'id',
+      label: t('access.service.id'),
+      value: <code className="font-mono text-xs">{account.id}</code>,
+      copyText: account.id,
     },
     {
       id: 'created',
@@ -120,32 +142,44 @@ export function ServiceAccountCard({
   ]
 
   return (
-    <li
-      className={`card state-${account.state} flex flex-col gap-5 rounded-lg border border-default bg-surface-100 p-5`}
-      data-service={account.id}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <h2 className="min-w-0 text-base font-medium text-foreground">
-          <UntrustedName name={name} label={t('access.service.name')} />
-        </h2>
-        <Badge
-          variant={account.state === 'active' ? 'success' : 'default'}
-          data-state={account.state}
-        >
-          {serviceStateLabel(account.state)}
-        </Badge>
-      </div>
-      <KeyValueList items={facts} />
+    <article className={`state-${account.state} flex flex-col gap-10`} data-service={account.id}>
+      <DetailSection id="service-facts" title={t('access.detail.facts')}>
+        <KeyValueList items={facts} />
+      </DetailSection>
 
-      <section className="flex flex-col gap-3">
-        <h3 className="text-sm font-medium text-foreground">{t('access.service.keys.title')}</h3>
-        <p className="text-sm text-foreground-light">{t('access.service.keys.description')}</p>
+      <DetailSection
+        id="service-roles"
+        title={t('people.bindings.title')}
+        description={t('access.service.roles.description')}
+      >
+        <Bindings
+          bindings={roles.data?.items}
+          line={line}
+          canManage={canManage && account.state !== 'erased'}
+          partial={roles.data?.nextCursor != null}
+          holder={account.displayName ?? account.label}
+          emptyText={
+            account.state === 'erased'
+              ? t('access.bindings.none.erased')
+              : t('access.service.roles.none')
+          }
+        />
+        {canManage && active ? <BindingForm identityId={account.id} line={line} /> : null}
+      </DetailSection>
+
+      <DetailSection
+        id="service-keys"
+        title={t('access.service.keys.title')}
+        description={t('access.service.keys.description')}
+      >
         {canManage && active ? <PublicKeysForm account={account} line={line} /> : null}
-      </section>
+      </DetailSection>
 
-      <section className="flex flex-col gap-3">
-        <h3 className="text-sm font-medium text-foreground">{t('access.service.grants.title')}</h3>
-        <p className="text-sm text-foreground-light">{t('access.service.grants.description')}</p>
+      <DetailSection
+        id="service-grants"
+        title={t('access.service.grants.title')}
+        description={t('access.service.grants.description')}
+      >
         {account.grants.length === 0 ? (
           <p className="text-sm text-foreground-lighter">{t('access.service.grants.none')}</p>
         ) : (
@@ -190,11 +224,13 @@ export function ServiceAccountCard({
             />
           )
         ) : null}
-      </section>
+      </DetailSection>
 
-      <section className="flex flex-col gap-3">
-        <h3 className="text-sm font-medium text-foreground">{t('access.service.apiKeys.title')}</h3>
-        <p className="text-sm text-foreground-light">{t('access.service.apiKeys.description')}</p>
+      <DetailSection
+        id="service-api-keys"
+        title={t('access.service.apiKeys.title')}
+        description={t('access.service.apiKeys.description')}
+      >
         {account.apiKeys.length === 0 ? (
           <p className="text-sm text-foreground-lighter">{t('access.service.apiKeys.none')}</p>
         ) : (
@@ -248,12 +284,10 @@ export function ServiceAccountCard({
         {revealed !== null && revealed.accountId === account.id ? (
           <ApiKeySecret revealed={revealed} onHide={onHideSecret} />
         ) : null}
-      </section>
+      </DetailSection>
 
-      {canManage && account.state !== 'erased' ? (
-        <AccountActions account={account} line={line} />
-      ) : null}
-    </li>
+      {canManage ? <AccountActions account={account} line={line} /> : null}
+    </article>
   )
 }
 
@@ -380,10 +414,10 @@ function GrantRow({
 }
 
 /**
- * The lifecycle of the account, as the People page has it for a person:
- * disable at once (confirmation, optional reason, fresh proof), plan enabling
- * again, plan erasing with the account's name typed. Plans open their review
- * page; nothing changes until a plan is approved and applied there.
+ * The lifecycle block of the account, as a person's page has it: disable at once (confirmation,
+ * optional reason, fresh proof), plan enabling again, plan erasing with the account's name typed
+ * and what the erasure removes stated. Plans open their review page; nothing changes until a plan
+ * is approved and applied there. An erased account has no action left.
  */
 function AccountActions({
   account,
@@ -400,6 +434,7 @@ function AccountActions({
   // An empty name cannot be typed: the audit label stands in for it.
   const typedName =
     account.displayName !== null && account.displayName !== '' ? account.displayName : account.label
+  const activeKeys = account.apiKeys.filter((key) => key.state === 'active').length
 
   const plan = async (create: () => Promise<{ readonly id: string }>): Promise<void> => {
     line.clear()
@@ -411,79 +446,102 @@ function AccountActions({
   }
 
   return (
-    <section className="flex flex-col gap-3">
-      <h3 className="text-sm font-medium text-foreground">{t('access.service.lifecycle.title')}</h3>
-      <p className="text-sm text-foreground-light">{t('access.service.lifecycle.description')}</p>
-      <div className="flex flex-wrap items-center gap-2">
-        {account.state === 'active' || account.state === 'invited' ? (
-          <ConfirmDialog
-            trigger={
-              <Button type="button" variant="danger" size="small">
-                {t('access.service.disable')}
-              </Button>
-            }
-            title={t('access.service.disable.title')}
-            description={t('access.service.disable.body')}
-            actionLabel={t('access.service.disable.action')}
-            destructive
-            onOpenChange={(open) => {
-              if (!open) setReason('')
-            }}
-            onConfirm={async () => {
-              line.clear()
-              try {
-                await action.run(
-                  () =>
-                    action.client.operation('disableIdentity', {
-                      params,
-                      body: reasonBody(reason),
-                    }),
-                  accessKeys.serviceAccounts,
-                )
-              } catch (error) {
-                throw actionFailed(error)
+    <LifecycleSection
+      id="service-lifecycle"
+      title={t('access.lifecycle.title')}
+      description={t('access.service.lifecycle.description')}
+      empty={t('access.lifecycle.erased')}
+    >
+      {account.state === 'active' || account.state === 'invited' ? (
+        <LifecycleAction
+          title={t('access.service.disable')}
+          description={t('access.service.disable.body')}
+          action={
+            <ConfirmDialog
+              trigger={
+                <Button type="button" variant="danger" size="small">
+                  {t('access.service.disable')}
+                </Button>
               }
-              setReason('')
-              void action.refresh(peopleKeys.identities)
-              line.say(t('access.service.disable.done'))
-            }}
-          >
-            <ReasonField id={reasonId} value={reason} onChange={setReason} maxLength={1000} />
-          </ConfirmDialog>
-        ) : null}
-        {account.state === 'disabled' ? (
-          <ConfirmDialog
-            trigger={
-              <Button type="button" variant="default" size="small">
-                {t('access.service.enable')}
-              </Button>
-            }
-            title={t('access.service.enable.title')}
-            description={t('access.service.enable.body')}
-            actionLabel={t('access.service.enable.action')}
-            onConfirm={() =>
-              plan(() => action.client.operation('planIdentityEnable', { params, body: {} }))
-            }
-          />
-        ) : null}
-        <TypedConfirmDialog
-          trigger={
-            <Button type="button" variant="text" size="small">
-              {t('access.service.erase')}
-            </Button>
-          }
-          title={t('access.service.erase.title')}
-          description={t('access.service.erase.body')}
-          actionLabel={t('access.service.erase.action')}
-          destructive
-          expectedText={typedName}
-          expectedTextName={nounPhrase('access.service.erase.typed')}
-          resetKey={account.id}
-          onConfirm={() =>
-            plan(() => action.client.operation('planIdentityErasure', { params, body: {} }))
+              title={t('access.service.disable.title')}
+              description={t('access.service.disable.body')}
+              actionLabel={t('access.service.disable.action')}
+              destructive
+              onOpenChange={(open) => {
+                if (!open) setReason('')
+              }}
+              onConfirm={async () => {
+                line.clear()
+                try {
+                  await action.run(
+                    () =>
+                      action.client.operation('disableIdentity', {
+                        params,
+                        body: reasonBody(reason),
+                      }),
+                    accessKeys.serviceAccounts,
+                  )
+                } catch (error) {
+                  throw actionFailed(error)
+                }
+                setReason('')
+                void action.refresh(peopleKeys.identities)
+                line.say(t('access.service.disable.done'))
+              }}
+            >
+              <ReasonField id={reasonId} value={reason} onChange={setReason} maxLength={1000} />
+            </ConfirmDialog>
           }
         />
-      </div>
-    </section>
+      ) : null}
+      {account.state === 'disabled' ? (
+        <LifecycleAction
+          title={t('access.service.enable')}
+          description={t('access.service.enable.body')}
+          action={
+            <ConfirmDialog
+              trigger={
+                <Button type="button" variant="default" size="small">
+                  {t('access.service.enable')}
+                </Button>
+              }
+              title={t('access.service.enable.title')}
+              description={t('access.service.enable.body')}
+              actionLabel={t('access.service.enable.action')}
+              onConfirm={() =>
+                plan(() => action.client.operation('planIdentityEnable', { params, body: {} }))
+              }
+            />
+          }
+        />
+      ) : null}
+      {account.state === 'erased' ? null : (
+        <LifecycleAction
+          title={t('access.service.erase')}
+          description={t('access.service.erase.body')}
+          action={
+            <TypedConfirmDialog
+              trigger={
+                <Button type="button" variant="danger" size="small">
+                  {t('access.service.erase')}
+                </Button>
+              }
+              title={t('access.service.erase.title')}
+              description={t('access.service.erase.body')}
+              actionLabel={t('access.service.erase.action')}
+              destructive
+              expectedText={typedName}
+              expectedTextName={nounPhrase('access.service.erase.typed')}
+              resetKey={account.id}
+              onConfirm={() =>
+                plan(() => action.client.operation('planIdentityErasure', { params, body: {} }))
+              }
+            >
+              <ErasureImpact identityId={account.id} kind="service" activeApiKeys={activeKeys} />
+            </TypedConfirmDialog>
+          }
+        />
+      )}
+    </LifecycleSection>
   )
 }
