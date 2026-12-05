@@ -96,6 +96,7 @@ describe('served routes (Wave 2 and 4 to 9)', () => {
     expect(served).toEqual([
       'acknowledgeMyNotification',
       'getBreakGlassGrant',
+      'getMyBreakGlassAvailability',
       'listMyBreakGlassGrants',
       'listMyNotifications',
       'listNotificationChannels',

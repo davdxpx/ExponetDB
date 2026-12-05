@@ -41,6 +41,7 @@ import {
   BaselinePlanRequestSchema,
   BreakGlassActivateRequestSchema,
   BreakGlassActivationRequestSchema,
+  BreakGlassAvailabilityQuerySchema,
   BreakGlassGrantIdSchema,
   BreakGlassGrantListQuerySchema,
   BreakGlassReviewRequestSchema,
@@ -1545,6 +1546,12 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     const query = MyBreakGlassGrantListQuerySchema.parse(call.query)
     return value(
       await app.breakGlass.listOwn(caller(call), { state: query.state, ...pageOf(call.query) }),
+    )
+  },
+  getMyBreakGlassAvailability: async (app, call) => {
+    const query = BreakGlassAvailabilityQuerySchema.parse(call.query)
+    return value(
+      await app.breakGlass.availability(caller(call), { target: query.target, plan: query.plan }),
     )
   },
   revokeMyBreakGlassGrant: async (app, call) =>

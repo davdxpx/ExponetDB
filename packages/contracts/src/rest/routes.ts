@@ -109,6 +109,8 @@ import {
 import {
   BreakGlassActivationRequestSchema,
   BreakGlassActivationSchema,
+  BreakGlassAvailabilityQuerySchema,
+  BreakGlassAvailabilitySchema,
   BreakGlassGrantDetailSchema,
   BreakGlassRevokeAllRequestSchema,
   BreakGlassRevokeAllResultSchema,
@@ -2658,6 +2660,18 @@ export const MIGRATION_ROUTES = [
     query: MyBreakGlassGrantListQuerySchema,
     response: { status: 200, schema: BreakGlassGrantListSchema },
     errors: ['SESSION_EXPIRED', 'VALIDATION_FAILED'],
+  },
+  {
+    operationId: 'getMyBreakGlassAvailability',
+    method: 'get',
+    path: '/me/break-glass-availability',
+    summary:
+      "Whether the caller could activate break-glass on a target (or for a denied plan) right now, and why not: permission, rules overridable and applicable, the notification channels, and the refusals the activation's policy rules would return with and without the degraded acknowledgement; for a denied migration plan also the re-plan request. Reads only.",
+    action: 'me.breakglass.availability',
+    pathParams: noParams,
+    query: BreakGlassAvailabilityQuerySchema,
+    response: { status: 200, schema: BreakGlassAvailabilitySchema },
+    errors: ['TARGET_NOT_FOUND', 'PLAN_NOT_FOUND', 'VALIDATION_FAILED'],
   },
   {
     operationId: 'revokeMyBreakGlassGrant',
