@@ -191,8 +191,11 @@ const FLAGS = 0x01 | 0x04 | 0x08 | 0x10
  * them apart without coordination; Chrome's virtual authenticator starts at
  * the same value and counts up from it (`login.ts`).
  */
+let lastCounter = 0
 export function timeCounter(): number {
-  return Math.floor((Date.now() - Date.UTC(2026, 0, 1)) / 100)
+  // Strictly growing within a process too: two assertions in the same 100 ms would tie.
+  lastCounter = Math.max(Math.floor((Date.now() - Date.UTC(2026, 0, 1)) / 100), lastCounter + 1)
+  return lastCounter
 }
 
 /** Registers a new passkey for `userId` (base64url, from the enrollment options). */
@@ -357,18 +360,31 @@ export class Session {
 
   /** Signs in with the stored passkey (no TOTP step is used up). */
   async signInWithPasskey(passkey: StoredPasskey): Promise<void> {
-    const options = await this.must('POST', '/auth/login/passkey/options', {})
-    await this.must('POST', '/auth/login/passkey', {
-      credential: assertPasskey(passkey, options.body.challenge, this.origin),
-    })
+    await this.#ceremony('/auth/login/passkey', passkey)
   }
 
   /** A fresh proof of presence for sensitive actions (re-authentication with the passkey). */
   async reauth(passkey: StoredPasskey): Promise<void> {
-    const options = await this.must('POST', '/auth/reauth/passkey/options', {})
-    await this.must('POST', '/auth/reauth/passkey', {
-      credential: assertPasskey(passkey, options.body.challenge, this.origin),
-    })
+    await this.#ceremony('/auth/reauth/passkey', passkey)
+  }
+
+  /**
+   * One passkey ceremony, tried once more after a refused assertion: another
+   * process signing in as the same person can have used the same counter in
+   * the same 100 ms (`timeCounter`), which the server refuses as not growing.
+   */
+  async #ceremony(path: string, passkey: StoredPasskey): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      const options = await this.must('POST', `${path}/options`, {})
+      const r = await this.call('POST', path, {
+        credential: assertPasskey(passkey, options.body.challenge, this.origin),
+      })
+      if (r.status === 200) return
+      if (attempt >= 2 || r.body?.code !== 'AUTH_CHALLENGE_INVALID') {
+        throw new Error(`POST ${path}: HTTP ${r.status} ${r.text.slice(0, 600)}`)
+      }
+      await sleep(250)
+    }
   }
 }
 
