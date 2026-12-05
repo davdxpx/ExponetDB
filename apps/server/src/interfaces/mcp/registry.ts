@@ -2,6 +2,7 @@ import { type Application, type Caller, idempotencyRequestHash } from '@exponetd
 import { AuthError, type oauth } from '@exponetdb/auth'
 import {
   actionDefinition,
+  buildToolError,
   type ErrorCode,
   isScope,
   MCP_CATALOG_TEXT_CAPS,
@@ -273,6 +274,7 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
       state: a.state,
       actor: a.actor,
       planId: a.planId,
+      client: a.client,
       ...page(a),
     }),
   operation_cancel: (app, caller, a) => app.cancelOperation(caller, a.operationId),
@@ -310,6 +312,12 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
       state: a.state,
       actor: a.actor,
       ...page(a),
+    }),
+  migration_validate: (app, caller, a) =>
+    app.migrations.validate(caller, a.target, {
+      ...(a.bundles === undefined ? {} : { bundles: a.bundles }),
+      ...(a.defaults === undefined ? {} : { defaults: a.defaults }),
+      ...(a.postgresMajor === undefined ? {} : { postgresMajor: a.postgresMajor }),
     }),
   bundle_ingest: (app, caller, a) =>
     app.migrations.ingestRef(caller, a.project, {
@@ -398,6 +406,52 @@ export function withVerificationResults(value: unknown): unknown {
     }
   })
   return { ...value, verificationResults: { runs: summary, truncated } }
+}
+
+/** The tools that create a plan (their denied plans answer as PLAN_DENIED). */
+const PLAN_CREATING_TOOLS: ReadonlySet<string> = new Set([
+  'migration_plan',
+  'migration_rollback_plan',
+  'migration_resume_plan',
+])
+
+/** The denying rule ids of a plan read (catalog values only). */
+function denyingRules(plan: Record<string, unknown>): string[] {
+  const rules = Array.isArray(plan['policyRules'])
+    ? (plan['policyRules'] as Record<string, unknown>[])
+    : []
+  return rules
+    .filter((r) => r['severity'] === 'deny' && typeof r['id'] === 'string')
+    .map((r) => String(r['id']))
+    .filter((r) => /^[a-z][a-z0-9_]*(\.[a-z0-9-]+)+$/.test(r))
+    .slice(0, 32)
+}
+
+/** A just-created denied plan as the refusal PLAN_DENIED, with its id and blockers on top. */
+function deniedPlan(
+  ctx: McpCallContext,
+  plan: Record<string, unknown>,
+  planId: string,
+): ToolOutcome | undefined {
+  const rules = denyingRules(plan)
+  const built = buildToolError('PLAN_DENIED', {
+    requestId: ctx.requestId,
+    planId: planId as never,
+    ...(rules.length === 0 ? {} : { details: { rules } }),
+  })
+  if (!built.ok) return undefined
+  const error = escapeValue(built.value) as ToolError
+  const [head, ...body] = renderError(error).split('\n')
+  ctx.outcome = error.code
+  return {
+    kind: 'error',
+    error,
+    text: [
+      head,
+      `Plan ${planId} is stored and denied. Blocked by: ${rules.length === 0 ? 'a rule that could not be evaluated, or a requirement nobody can meet' : rules.join(', ')}. plan_explain ${planId} gives each rule's remediation.`,
+      ...body,
+    ].join('\n'),
+  }
 }
 
 /** Operation states that never change again (a wait ends at once). */
@@ -864,6 +918,16 @@ export function createToolHost(
           logger.warn('mcp.elicitation_skipped', { ...describeError(error), tool: name })
           ctx.outcome = 'ok'
         }
+      }
+      // Maturation AGT (UXT-5 F2): a plan a tool just created and the policy denies is stored for
+      // explanation, but for the agent it is a refusal: an error with its id and blockers on top.
+      if (
+        PLAN_CREATING_TOOLS.has(name) &&
+        structured['decision'] === 'deny' &&
+        typeof structured['id'] === 'string'
+      ) {
+        const denied = deniedPlan(ctx, structured, structured['id'])
+        if (denied !== undefined) return denied
       }
       return {
         kind: 'result',

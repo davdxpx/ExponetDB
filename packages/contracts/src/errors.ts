@@ -210,6 +210,13 @@ export const ERRORS = {
     retryable: false,
     title: 'Plan denied',
     message: 'The policy decision for this plan is deny; the plan exists for explanation only.',
+    // Maturation AGT (UXT-5 F2): the denying rule ids (catalog values) of a plan an MCP tool just
+    // created and stored; its id is the error's planId.
+    details: z
+      .strictObject({
+        rules: z.array(z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9-]+)+$/)).max(32),
+      })
+      .optional(),
   },
   APPROVAL_REQUIRED: {
     group: 'plans_and_operations',

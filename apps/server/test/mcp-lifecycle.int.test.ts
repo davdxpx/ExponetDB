@@ -308,16 +308,22 @@ describe('lifecycle signals for agents', () => {
     expect(twice.structuredContent?.['state']).toBe('withdrawn')
   })
 
-  it('a denied plan names its blocking rules on top of the result (UXT-5 F2)', async () => {
+  it('a denied plan is a refusal with its id and blockers on top (UXT-5 F2)', async () => {
     const denied = await prodAgent.call('migration_plan', {
       target: w.ids.productionTarget,
       bundles: [columnBundle(newUlid(Date.now()), 'denied_col')],
       defaults: DEFAULTS,
     })
-    const text = denied.content[0]?.text ?? ''
-    expect(denied.structuredContent?.['decision']).toBe('deny')
-    expect(text.split('\n')[1]).toMatch(
-      /^Blocked by: .*migration\.staging-evidence.*Resolution fix_input: .*plan_explain pln_/,
+    expect(denied.isError).toBe(true)
+    const [head, blockers] = (denied.content[0]?.text ?? '').split('\n')
+    expect(head).toMatch(/^Refused: PLAN_DENIED\. Next step: .*plan_explain/)
+    expect(blockers).toMatch(
+      /^Plan pln_\w+ is stored and denied\. Blocked by: .*migration\.staging-evidence.*plan_explain pln_/,
     )
+    // The plan exists and is readable; its read says so too.
+    const planId = blockers?.match(/^Plan (pln_\w+)/)?.[1]
+    const read = await prodAgent.call('plan_get', { planId })
+    expect(read.structuredContent?.['state']).toBe('denied')
+    expect((read.content[0]?.text ?? '').split('\n')[1]).toMatch(/^Blocked by: /)
   })
 })

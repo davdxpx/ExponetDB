@@ -1098,6 +1098,10 @@ const MigrationStatusCoreSchema = z.object({
       migrationId: MigrationIdSchema,
       name: name(64, 'Migration name.'),
       checksum: ApplyChecksumSchema,
+      planned: z.boolean().optional().meta({
+        description:
+          'UXT-5 F9: true when an active plan or an unfinished operation for this target names it; false: only known in the project.',
+      }),
     }),
   ),
   mirror: z.object({ inSync: z.boolean(), checkedAt: TimestampSchema }),
@@ -1128,6 +1132,10 @@ export const MigrationStatusSchema = z
         migrationId: MigrationIdSchema,
         name: name(64, 'Migration name.'),
         checksum: ApplyChecksumSchema,
+        planned: z.boolean().optional().meta({
+          description:
+            'UXT-5 F9: true when an active plan or an unfinished operation for this target names it; false: only known in the project.',
+        }),
       }),
     ),
     mirror: z.object({ inSync: z.boolean(), checkedAt: TimestampSchema }),
@@ -1354,16 +1362,14 @@ export const ActorSchema = z
       identityId: IdentityIdSchema,
       kind: z.enum(['human', 'service']),
       via: z.enum(['web', 'rest', 'mcp', 'cli', 'ci']).meta({
-        description:
-          'The client the identity acted through; a service account acts through `ci` (an API key or a machine grant).',
+        description: 'The client the identity acted through (ci: a service account).',
       }),
     }),
     z.object({
       identityId: z.null(),
       kind: z.literal('system'),
       via: z.literal('system').meta({
-        description:
-          'ExponetDB itself (a worker reconciliation, such as suspending writes to a target whose identity marker no longer matches); never a person or a service account.',
+        description: 'ExponetDB itself (a worker), no identity.',
       }),
     }),
   ])
@@ -1404,11 +1410,10 @@ export const PlanViewSchema = z
     approvals: z.object({ required: z.int().min(0), given: z.int().min(0) }),
     change: z.object({ content: JsonValueSchema, analysis: JsonValueSchema }).optional().meta({
       description:
-        'Content and analysis of the plan: the exact change and its analysis (access, registry, target and node kinds; Wave 6: the migration kinds, whose content names bundles by digest and never carries SQL text).',
+        'The exact change and its analysis; migration content names bundles by digest, never SQL.',
     }),
     policyRules: z.array(PolicyRuleResultSchema).max(128).optional().meta({
-      description:
-        'Wave 6: the rules that did not pass (fail, unknown, warn) with their message, remediation and whether break-glass may override them; why a plan is denied or what it requires.',
+      description: 'The rules that did not pass (fail, unknown, warn), with remediation.',
     }),
   })
   .meta({ id: 'PlanView' })
@@ -1438,8 +1443,7 @@ export const OperationNextActionSchema = z
   .enum(['none', 'wait', 'approve', 'inspect', 'resume', 'forward_fix', 'replan'])
   .meta({
     id: 'OperationNextAction',
-    description:
-      'Wave 6, additive: what a person does next, derived from the state and the outcomes. `wait`: the server is still working (queued, running, verifying, reconciling); `approve`: an approval is pending; `inspect`: needs attention, a person decides; `resume`: a non-transactional migration stopped part-way (an explicit resume plan); `forward_fix`: applied but verification failed (never a rollback by default); `replan`: nothing was applied, fix the cause and plan again; `none`: finished.',
+    description: 'What a person does next (resources.md, Operations).',
   })
 
 /** Maturation AGT, additive: the approval round of an operation, when its plan required one. */
@@ -1506,15 +1510,14 @@ export const OperationSchema = z
         'Per-migration apply and verification outcomes of a migration operation (Wave 6), in plan order.',
     }),
     observedAt: TimestampSchema.optional().meta({
-      description: 'Wave 6, additive: when the server read this state (the Control Store clock).',
+      description: 'When the server read this state.',
     }),
     lastEventId: z
       .string()
       .regex(/^(0|[1-9][0-9]{0,18})$/)
       .optional()
       .meta({
-        description:
-          'Wave 6, additive: the newest event of the operation (monotonic); a watcher that sees it unchanged knows nothing happened since.',
+        description: 'The newest event id; unchanged means nothing happened.',
       }),
     nextAction: OperationNextActionSchema.optional(),
     verifications: z
@@ -1525,6 +1528,7 @@ export const OperationSchema = z
         description:
           "Part A follow-up 3, additive: the verification runs of a migration operation (the Control Store's mirror of the target's history), newest last, each with its failing expectations, so a failed verification says what failed.",
       }),
+    clientId: OAuthClientIdSchema.nullable().optional(),
     failure: OperationFailureSchema.optional(),
     approval: OperationApprovalSchema.optional(),
     blockedBy: OperationBlockedBySchema.optional(),
@@ -2706,8 +2710,7 @@ export type RawStatement = z.infer<typeof RawStatementSchema>
  */
 export const PlanReadSchema = PlanViewSchema.extend({
   operationId: OperationIdSchema.nullable().optional().meta({
-    description:
-      'Wave 8, additive: the operation that applied the plan (at most one per plan); null while the plan was not applied.',
+    description: 'The operation that applied the plan; null before.',
   }),
 }).meta({ id: 'PlanRead' })
 

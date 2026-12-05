@@ -75,6 +75,7 @@ read-only tools (this list equals the tools with `readOnlyHint`, checked by
   "mcp__exponetdb__locks_list",
   "mcp__exponetdb__migration_lint",
   "mcp__exponetdb__migration_status",
+  "mcp__exponetdb__migration_validate",
   "mcp__exponetdb__node_status",
   "mcp__exponetdb__nodes_list",
   "mcp__exponetdb__operation_get",

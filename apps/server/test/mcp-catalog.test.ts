@@ -72,26 +72,29 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // describe the recovery path, idempotency keys, resolution and the own pending approvals.
 // Re-pinned 2026-12-05 (maturation AGT, UXT-5 follow-up): plan_list for every plan reader; operations
 // carry failure; shorter descriptions of the wave M tools.
+// Re-pinned 2026-12-05 (REV-AGT, UXT-5 rest): migration_validate, operations carry clientId and filter
+// by client, migration_status marks planned ids, plan_explain approval facts; shorter shared
+// descriptions (timestamps, entity ids, observation source) to keep tool-list headroom (REV-AGT P3-3).
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:9cba995a861d1807a75218fbcdc90ac18010df6c268baea042ee6f8725c927cc',
+    digest: 'sha256:4f1f9e94d014fa5514c3d6508b13449f74c081c33074abc326048a6ea643139b',
   },
   'every read, nonprod': {
-    tools: 24,
-    digest: 'sha256:350409fc4019aac042f299e7f565d35521f765b5e7d4beaf4007b08149015314',
+    tools: 25,
+    digest: 'sha256:e319124ec6485be134dcb27e543f50049df5ecd8e96dfb2edefe028e4822c8c2',
   },
   'agent, nonprod': {
-    tools: 31,
-    digest: 'sha256:76c367d42d829d103b1eaa502494e7336fc8e6c194e57e0d2b32855d0683ad58',
+    tools: 32,
+    digest: 'sha256:63188a95faf0b9900ef9c5e1c4ddf51269cd32ab354690bc50b756e789960760',
   },
   'agent, both tiers': {
-    tools: 34,
-    digest: 'sha256:9dcd253ffc14c2fe2825e6c8dfd59cda5fa6eb12f3abbf181625098714cbf7f0',
+    tools: 35,
+    digest: 'sha256:c1118d23fa97d1528d9205a24da7501c8bd36d4becd0a1d5cb2d306dfbd4bd8f',
   },
   'data reader, nonprod': {
-    tools: 27,
-    digest: 'sha256:44032e110f3a01ea55b862caff3690551230a5007dbab8fdcaeedb246218fcf2',
+    tools: 28,
+    digest: 'sha256:c7dfe0b6fb53ede202345f97463e8b60a2fb5a934d806e3370f3210df029c8a2',
   },
 }
 

@@ -907,6 +907,11 @@ call the application use cases that REST calls.
   and, for `PLAN_STALE` found at dispatch, the names of the bindings that
   changed (UXT-5 F5).
 
+- `clientId` (UXT-5 F7): the registered client the operation was requested
+  through (`null` for the Web App); `GET /operations?client=` and
+  `operation_list {client}` filter by it, so two agents of one person tell
+  their operations apart (`actor: self` stays the identity).
+
 `nextAction` (what a person does) now answers `replan`, not `none`, for an
 operation canceled by a rejected or expired approval; a requester's own
 cancel stays `none`. The list of operations filters by `planId` (REST

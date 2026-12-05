@@ -576,6 +576,13 @@ export const ACTIONS = {
     'targets.read',
     { wave: 'M', basis: 'tool-catalog.md §13 (maturation AGT)' },
   ),
+  // Maturation AGT (UXT-5 F1): the bundle facts and lint for one target, decided on the target.
+  'migration.validate': read(
+    'Validate bundles for a target: its execution role aliases and the lint findings',
+    'target',
+    'migrations.read',
+    { wave: 'M', basis: 'tool-catalog.md §10a (maturation AGT, UXT-5 F1)' },
+  ),
   'installation.health.get': read('Get Control Plane health', 'installation', 'nodes.read', {
     wave: '2',
   }),

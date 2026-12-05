@@ -48,7 +48,7 @@ export const ERROR_GUIDANCE = {
   PLAN_DENIED: {
     resolution: 'fix_input',
     remediation:
-      'Read the plan (plan_get, or plan_explain) for the rules that deny it and their remediation; change the bundle or the order of work and plan again. A denied plan never becomes appliable.',
+      'The plan is stored but can never be applied. Read why with plan_explain (the planId of this refusal; details.rules names the denying rules), change the bundle or the order of work so they pass, and plan again.',
   },
   APPROVAL_REQUIRED: {
     resolution: HUMAN,

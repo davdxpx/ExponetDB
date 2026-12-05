@@ -10,9 +10,12 @@ import {
   TierSchema,
   TimestampSchema,
 } from '../common.ts'
+import { BundleSubmissionSchema } from '../manifest/bundle.ts'
 import { DependencyRefSchema, MigrationNameSchema } from '../manifest/migration.ts'
+import { ProjectDefaultsSchema } from '../manifest/project.ts'
 import { ResolutionSchema } from '../resolution.ts'
 import { ClientKindSchema, ScopeSchema } from '../scopes.ts'
+import { MigrationLintResultSchema } from './resources.ts'
 
 /*
  * Reads an agent needs to know where it stands (maturation AGT, 2026-12-05;
@@ -84,6 +87,11 @@ const ExplainedRequirementSchema = z.object({
       'person: approve, re-authenticate or break-glass; admin: e.g. a verified backup; agent: the caller can.',
   }),
   howToSatisfy: z.string().max(512),
+  // UXT-5 F10, on an approval: may the person behind the plan approve it themselves (null:
+  // unknown), apply before when, and how long the operation then waits.
+  selfApproval: z.boolean().nullable().optional(),
+  applyBefore: TimestampSchema.optional(),
+  approvalWindowSeconds: z.int().min(1).optional(),
 })
 
 /**
@@ -122,3 +130,30 @@ export const PlanExplanationSchema = z
     description: "Why a stored plan's decision is what it is, and the next step.",
   })
 export type PlanExplanation = z.infer<typeof PlanExplanationSchema>
+
+/**
+ * `POST /targets/{target}/migrations/validate` (maturation AGT, UXT-5 F1): what
+ * an agent needs to write a bundle for a target, decided on the target (so a
+ * grant restricted to targets or a tier can use it): the execution role
+ * aliases the target's environment resolves, and optionally the lint of
+ * bundles with every finding at once. Reads no target database, stores nothing.
+ */
+export const MigrationValidateRequestSchema = z
+  .strictObject({
+    bundles: z.array(BundleSubmissionSchema).max(50).optional(),
+    defaults: ProjectDefaultsSchema.optional(),
+    postgresMajor: z.union([z.literal(16), z.literal(17), z.literal(18)]).optional(),
+  })
+  .meta({ id: 'MigrationValidateRequest' })
+
+export const MigrationValidationSchema = z
+  .object({
+    targetId: TargetIdSchema,
+    executionRoleAliases: z.array(z.string().max(63)).max(64).meta({
+      description: 'Aliases this target resolves; name one as defaults.role or execution.role.',
+    }),
+    lint: MigrationLintResultSchema.nullable(),
+  })
+  .meta({ id: 'MigrationValidation' })
+export type MigrationValidation = z.infer<typeof MigrationValidationSchema>
+export type MigrationValidateRequest = z.infer<typeof MigrationValidateRequestSchema>

@@ -85,7 +85,12 @@ import {
   SessionRevokeResultSchema,
   SessionViewSchema,
 } from './access.ts'
-import { BundleSummarySchema, CallerCredentialSchema } from './agent.ts'
+import {
+  BundleSummarySchema,
+  CallerCredentialSchema,
+  MigrationValidateRequestSchema,
+  MigrationValidationSchema,
+} from './agent.ts'
 import {
   BackupOverviewSchema,
   BackupPolicyBodySchema,
@@ -799,6 +804,8 @@ export const ROUTES = [
       actor: z.enum(['self', 'any']).optional(),
       // Maturation AGT, additive: the operation of one plan (at most one).
       planId: PlanIdSchema.optional(),
+      // Maturation AGT (UXT-5 F7), additive: the operations requested through one client.
+      client: OAuthClientIdSchema.optional(),
       ...page(200, 50),
     }),
     response: { status: 200, schema: pageSchema(OperationReadSchema) },
@@ -3014,6 +3021,19 @@ export const AGENT_ROUTES = [
     pathParams: noParams,
     response: { status: 200, schema: CallerCredentialSchema },
     errors: [],
+  },
+  {
+    operationId: 'validateMigrations',
+    method: 'post',
+    path: '/targets/{target}/migrations/validate',
+    summary:
+      'The execution role aliases a target resolves and, for submitted bundles, every lint finding at once (read only; decided on the target, so a restricted grant may use it).',
+    action: 'migration.validate',
+    pathParams: targetParams,
+    body: MigrationValidateRequestSchema,
+    response: { status: 200, schema: MigrationValidationSchema },
+    errors: [...TARGET_ERRORS, 'MIGRATION_MANIFEST_INVALID', 'MIGRATION_BUNDLE_INVALID'],
+    maxBodyBytes: MIGRATION_BODY_LIMIT_BYTES,
   },
   {
     operationId: 'listBundles',
