@@ -902,6 +902,8 @@ export const ROUTES = [
       kind: z.string().max(64).optional(),
       state: PlanStateSchema.optional(),
       actor: z.enum(['self', 'any']).optional(),
+      // Maturation AGT (REV-AGT R-1), additive: the plans created through one client.
+      client: OAuthClientIdSchema.optional(),
       ...page(200, 50),
     }),
     response: { status: 200, schema: pageSchema(PlanReadSchema) },

@@ -218,7 +218,7 @@ export async function migrationStatus(deps: ReadDeps, target: TargetRecord) {
               CASE WHEN jsonb_typeof(replace(b.body, '\\u0000', '\\ufffd')::jsonb->'content'->'migrations') = 'array'
                    THEN replace(b.body, '\\u0000', '\\ufffd')::jsonb->'content'->'migrations' ELSE '[]'::jsonb END) m
       WHERE p.target_id = $1 AND p.kind IN ('migration.apply', 'migration.resume')
-        AND (p.state = 'active' OR EXISTS (
+        AND ((p.state = 'active' AND p.expires_at > clock_timestamp()) OR EXISTS (
               SELECT FROM operations.operations o WHERE o.plan_id = p.plan_id
                 AND o.state IN ('awaiting_approval', 'queued', 'running', 'verifying')))`,
     [target.targetId],

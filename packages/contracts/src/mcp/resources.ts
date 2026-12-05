@@ -160,12 +160,13 @@ same \`bundles\` and \`defaults\`):
 - \`defaults\` is the \`defaults\` block of the project's
   \`exponetdb.project.yaml\` and part of the apply checksum: send the same
   block for every target of the project. \`role\` names an **execution role
-  alias** the project defines (\`executionRoles\`, a NOLOGIN owner); no tool
-  lists the aliases, so ask your human for it. An unknown alias is
-  \`unresolved_execution_role\`.
-- \`migration_lint\` (a grant covering both tiers) reports every lint finding
-  of a set of bundles at once without planning; a denied plan lists its
-  blocking rules on top, and \`plan_explain\` explains them.
+  alias** the project defines (\`executionRoles\`, a NOLOGIN owner);
+  \`migration_validate\` lists the aliases a target resolves. An unknown alias
+  is \`unresolved_execution_role\`.
+- \`migration_validate\` (any grant that covers the target) and
+  \`migration_lint\` (a grant covering both tiers) report every lint finding
+  of a set of bundles at once without planning; a denied plan is refused
+  with its blocking rules, and \`plan_explain\` explains them.
 
 ## verify.sql
 

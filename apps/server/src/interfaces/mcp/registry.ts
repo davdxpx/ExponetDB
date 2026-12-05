@@ -311,6 +311,7 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
       kind: a.kind,
       state: a.state,
       actor: a.actor,
+      client: a.client,
       ...page(a),
     }),
   migration_validate: (app, caller, a) =>
@@ -648,7 +649,7 @@ function serverLines(
   }
   if (tool.output === MCP_TOOLS.find((t) => t.name === 'plan_get')?.output && id !== undefined) {
     const lines = [
-      `Plan ${id} (${str('kind')}): decision ${str('decision')}, state ${str('state')}, plan hash ${str('planHash')}.${str('decision') === 'deny' ? ' The policy denies it; it cannot be applied.' : ' Apply it with plan_apply.'}`,
+      `Plan ${id} (${str('kind')}): decision ${str('decision')}, state ${str('state')}, plan hash ${str('planHash')}.${str('decision') === 'deny' ? ' The policy denies it; it cannot be applied.' : str('state') === 'active' ? ' Apply it with plan_apply.' : ` It is ${str('state')} and can no longer be applied.`}`,
     ]
     // Maturation AGT (UXT-5 F2): a denied plan is a result, not a refusal; its blockers go on top.
     // Rule ids and requirement kinds are catalog values, never database or caller text.

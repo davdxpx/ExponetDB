@@ -1283,7 +1283,8 @@ export const LintFindingSchema = z
     rule: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
     level: z.enum(['error', 'warn', 'info']),
     blocking: z.boolean(),
-    message: z.string().max(1024),
+    // REV-AGT R-7: a lint message can quote statement text and object names of the bundle.
+    message: z.string().max(1024).meta({ untrusted: true }),
     file: z.enum(['migration.yaml', 'up.sql', 'verify.sql', 'down.sql']).nullable(),
     statementIndex: z.int().min(0).nullable(),
     code: LintCodeSchema.optional(),
@@ -1443,7 +1444,8 @@ export const OperationNextActionSchema = z
   .enum(['none', 'wait', 'approve', 'inspect', 'resume', 'forward_fix', 'replan'])
   .meta({
     id: 'OperationNextAction',
-    description: 'What a person does next (resources.md, Operations).',
+    description:
+      'What a person does next. wait: the server works; approve: a person approves; inspect: a person decides; resume: stopped part-way, plan a resume; forward_fix: applied, verification failed; replan: plan again (nothing applied, or the approval was rejected or expired); none: done.',
   })
 
 /** Maturation AGT, additive: the approval round of an operation, when its plan required one. */

@@ -301,8 +301,21 @@ describe('lifecycle signals for agents', () => {
     expect(mine).toMatchObject({ state: 'active', decision: 'allow' })
     // The list carries no change and no rule texts (plan_get has them).
     expect(mine).not.toHaveProperty('change')
+    // One client's plans only (REV-AGT R-1): this client's id names it, a foreign one nothing.
+    const me = ((await agent.call('whoami', {})).structuredContent?.['client'] ?? {}) as {
+      clientId: string
+    }
+    const own = await agent.call('plan_list', { state: 'active', client: me.clientId })
+    const ownItems = (own.structuredContent?.['items'] ?? []) as Record<string, unknown>[]
+    expect(ownItems.map((p) => p['id'])).toContain(id)
+    expect(ownItems.every((p) => p['clientId'] === me.clientId)).toBe(true)
+    const foreign = await agent.call('plan_list', { client: `cli_${newUlid(Date.now())}` })
+    expect(foreign.structuredContent?.['items']).toEqual([])
     const once = await agent.call('plan_withdraw', { planId: id })
     expect(once.structuredContent?.['state']).toBe('withdrawn')
+    // A withdrawn plan is never told to be applied (REV-AGT R-6).
+    expect(once.content[0]?.text).toMatch(/It is withdrawn and can no longer be applied\./)
+    expect(once.content[0]?.text).not.toContain('Apply it with plan_apply')
     const twice = await agent.call('plan_withdraw', { planId: id })
     expect(twice.isError, twice.content[0]?.text.slice(0, 300)).toBeUndefined()
     expect(twice.structuredContent?.['state']).toBe('withdrawn')

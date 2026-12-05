@@ -4164,7 +4164,7 @@ export interface Operations {
   }
   listPlans: {
     readonly params: Record<string, never>
-    readonly query: { readonly actor?: "self" | "any"; readonly cursor?: string; readonly kind?: string; readonly limit?: number; readonly state?: PlanState; readonly target?: string }
+    readonly query: { readonly actor?: "self" | "any"; readonly client?: string; readonly cursor?: string; readonly kind?: string; readonly limit?: number; readonly state?: PlanState; readonly target?: string }
     readonly body: never
     readonly response: {
       readonly items: readonly PlanRead[]

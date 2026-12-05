@@ -10004,7 +10004,8 @@
           },
           "message": {
             "maxLength": 1024,
-            "type": "string"
+            "type": "string",
+            "x-untrusted": true
           },
           "rule": {
             "pattern": "^[a-z][a-z0-9_]{0,63}$",
@@ -15395,7 +15396,7 @@
         "type": "object"
       },
       "OperationNextAction": {
-        "description": "What a person does next (resources.md, Operations).",
+        "description": "What a person does next. wait: the server works; approve: a person approves; inspect: a person decides; resume: stopped part-way, plan a resume; forward_fix: applied, verification failed; replan: plan again (nothing applied, or the approval was rejected or expired); none: done.",
         "enum": [
           "none",
           "wait",
@@ -34814,6 +34815,16 @@
                 "self",
                 "any"
               ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "client",
+            "required": false,
+            "schema": {
+              "description": "cli_ id (ULID).",
+              "pattern": "^cli_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
               "type": "string"
             }
           },
