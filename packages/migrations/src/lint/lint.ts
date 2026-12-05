@@ -566,6 +566,9 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
     // ----- statements of up.sql -----
     const created = new Set<string>(createdInRequest)
     for (const s of statements) {
+      // Only an unconditional CREATE TABLE proves a new table: IF NOT EXISTS may meet an existing
+      // (and large) one (review REV-MIG P1-1).
+      if (s.details.createdTable !== undefined && !createsNewTable(s)) continue
       if (s.details.createdTable !== undefined) {
         created.add(key(s.details.createdTable.schema, s.details.createdTable.name))
         created.add(s.details.createdTable.name)
@@ -1205,8 +1208,8 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
 }
 
 /**
- * Whether a lock of statement `index` is on a table a statement of the same bundle created at or
- * before it (maturation F-12). Only meaningful for a transactional bundle: there the new table is
+ * Whether a lock of statement `index` is on a table an unconditional CREATE TABLE of the same
+ * bundle created at or before it (maturation F-12; IF NOT EXISTS never counts, REV-MIG P1-1). Only meaningful for a transactional bundle: there the new table is
  * invisible to other sessions until COMMIT, so its locks wait for nobody.
  */
 export function onNewTable(
@@ -1222,8 +1225,18 @@ export function onNewTable(
     (s) =>
       s.index <= index &&
       s.details.createdTable !== undefined &&
+      createsNewTable(s) &&
       norm(s.details.createdTable.schema, s.details.createdTable.name) === target,
   )
+}
+
+/**
+ * Whether a CREATE TABLE statement certainly creates a new table: an unconditional one (it fails
+ * when the table exists). `IF NOT EXISTS` and a create inside a conditional construct do not
+ * prove it: the table may exist, be visible and be large (review REV-MIG P1-1).
+ */
+function createsNewTable(s: StatementFacts): boolean {
+  return s.details.createdTable !== undefined && !s.conditionalForm && !s.conditional
 }
 
 function coveredByObject(s: StatementFacts, covered: ReadonlySet<string>): boolean {

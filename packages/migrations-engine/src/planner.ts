@@ -51,7 +51,7 @@ import {
 import { type LintEntry, lintEntry, migrationAnalysis, resolutionFinding } from './analysis.ts'
 import { isCoveredRow } from './baseline-covers.ts'
 import type { PlanContent, PlanItem } from './content.ts'
-import { discardedRevisions } from './discard.ts'
+import { discardedRevisions, holdDiscardLockShared } from './discard.ts'
 import { divergenceDetails, ledgerDivergence } from './divergence.ts'
 import { MigrationError } from './errors.ts'
 import { collectEvidence, evidenceTargetOf } from './evidence.ts'
@@ -464,6 +464,8 @@ async function readLive(
     observed !== null,
   )
   // Maturation F-10: a discarded revision is never planned again; a newer revision revives it.
+  // The discard lock, shared, until this plan commits (REV-MIG P2-2).
+  await holdDiscardLockShared(tx, project.projectId)
   const discards = await discardedRevisions(tx, project.projectId)
   const refused = order.filter((r) => r.revision <= (discards.get(r.migrationId) ?? 0))
   if (refused.length > 0) {

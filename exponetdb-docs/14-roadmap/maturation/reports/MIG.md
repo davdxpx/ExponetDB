@@ -125,41 +125,38 @@ still passes: a grant on both tiers lints by project path with the same
 result as REST; a tier-restricted grant is not offered `migration_lint` and
 is refused.
 
-### F-09 Failure details (IMPLEMENTED, TESTED LOCALLY)
+### F-09 Failure details (IMPLEMENTED, TESTED LOCALLY; corrected after REV-MIG P1-2)
 
 **Change.** On the operation view (REST and the five MCP tools that return an
 operation) each failed migration's progress carries, besides `statementIndex`
-and `sqlstate`:
+and `sqlstate`, value-free facts only (decision D-MIG-4):
 
 - `condition`: PostgreSQL's condition name (`undefined_table` for `42P01`, or
   the class name), on every tier, also for older operations;
-- `serverMessage`: PostgreSQL's message plus `Hint: …`, never `DETAIL`,
-  redacted with the verification detail redactor (control characters, e-mail
-  addresses, 8+ digit runs, token-like runs), at most 200 characters, marked
-  untrusted, **nonprod targets only**. On production it is not kept (the
-  stored document records `messageWithheld: true`) because a message can
-  quote a row value (an invalid cast of existing data, a `RAISE` in a
-  trigger); the person reproduces on the evidence target. Rationale and the
-  contrast with data reads (which never return a server message) are in
-  [`failure-and-recovery.md` §1.1](../../../04-migrations/failure-and-recovery.md#11-a-failed-statement-explained-e1);
-- `nextSteps`: `revise`, `discard`, `retry` (first for lock timeout, deadlock,
-  serialization failure), or only `resume` for a partially applied
+- `nextSteps`: `revise`, `discard`, `retry` while the id is applied nowhere;
+  `fix_forward`, `retry` on production or once any target applied the id
+  (REV-MIG P3-2); `retry` first for a lock timeout, deadlock or
+  serialization failure; only `resume` for a partially applied
   non-transactional bundle.
 
-Stored in the progress row's existing `gate` jsonb under `failure`: no
-Control Store schema change. The fields are flat and short because the
-schema is repeated in five MCP tool definitions under the 150 000-character
-tool-page budget (now 149 398); `toolVersion` raised for `operation_get`,
+The first version also kept PostgreSQL's message (redacted, nonprod only).
+The review showed it carries row values (an invalid cast quotes the value, a
+`RAISE` can dump a query result) to anyone with `targets.read`, outside
+`data.read` and sensitive-column masking. The engine now never reads the
+message, hint or DETAIL; the field `serverMessage` is gone from the contract
+(it was never released). Stored in the progress row's `gate` jsonb under
+`failure`; no Control Store schema change. `toolVersion` of `operation_get`,
 `operation_list`, `operation_cancel`, `plan_apply` (3) and `migration_verify`
-(4), digests pinned, grant-shape catalog digests re-pinned.
+(4) stays raised once on this branch, their (unreleased) pins updated.
 
 **Tests.** `cd packages/migrations-engine && bunx vitest run
-test/statement-failure.test.ts` (5: nonprod keeps the redacted message,
-production never does, bounds, condition names);
-`cd packages/application && bunx vitest run test/statement-failure.test.ts`
-(7: view, next steps per case, guards untouched, bounds); integration "keeps
-the condition and the redacted server message on staging, nothing applied"
-(real `42P01`: `relation "public.refunds" does not exist`, statement 2).
+test/statement-failure.test.ts` (3); `cd packages/application && bunx vitest
+run test/statement-failure.test.ts` (6: condition, next steps per case
+including production/applied, no text field); integration "keeps only the
+condition of a failing cast and of a RAISE, never the canary row value"
+(a canary in a failing `USING v::int` cast and in a `RAISE … (SELECT
+string_agg(v …))`: the canary is in no stored record of either operation —
+progress rows, operation events, the operation row, audit events).
 
 ### F-10 / F-13 Revise and discard (IMPLEMENTED, TESTED LOCALLY)
 
@@ -259,7 +256,7 @@ is null for a target no operation touched": one applied migration reads
 | D-MIG-1 | blocking ⇒ `error`; `warn` never blocks; `blocksProduction` on every finding; staging plans warn, not deny; `table_without_grant` stays production-blocking, a dependent GRANT planned together counts | yes |
 | D-MIG-2 | project-level migration reads and `sql.classify` through any target with `migrations.read`; restricted delegations keep the project refusal | yes (extend to restricted grants?) |
 | D-MIG-3 | discard as an append-only audited record (not a planned operation), refused while applied, in use or depended on; a newer revision revives | yes |
-| (F-09) | the PostgreSQL message is kept for nonprod targets only, redacted and bounded, as untrusted text; never DETAIL; never on production | documented in failure-and-recovery.md §1.1 |
+| D-MIG-4 | a failed statement is explained by value-free facts only; no PostgreSQL message, hint or DETAIL on any tier (supersedes the first F-09 version) | yes |
 | OD-41 | not decided; evidence and recommendation (c) added | owner |
 
 ## What WEB-1 needs to render (no `apps/web` change was made here)
@@ -277,18 +274,21 @@ is null for a target no operation touched": one applied migration reads
    `error` there).
 3. **Plan page, stored files** (`GET /projects/{id}/bundles/{mid}/revisions/{n}/files/{file}`)
    answers 200 for anyone with `migrations.read` on a target of the project.
-4. **Failure page.** `operation.migrations[]`: `condition`, `serverMessage`
-   (untrusted: render as data, never as markup), `nextSteps`. Map
-   `revise` → "Revise this migration" (draft with the same migration id and
-   the stored files prefilled; the plan will show revision 2), `discard` →
-   the discard action, `retry` → "Plan the same revision again",
-   `resume` → the resume flow. On production without `serverMessage`, say
-   the message is withheld on production and to reproduce on staging.
+4. **Failure page.** `operation.migrations[]`: `condition`, `nextSteps`
+   (there is **no** server message field: D-MIG-4). Map `revise` → "Revise
+   this migration" (draft with the same migration id and the stored files
+   prefilled; the plan will show revision 2), `discard` → the discard
+   action, `retry` → "Plan the same revision again", `fix_forward` → "Write a
+   follow-up migration" (a new bundle depending on this one), `resume` → the
+   resume flow. Say where to read PostgreSQL's message: reproduce the
+   statement where the person may read the data (SQL editor draft on a
+   nonprod copy).
 5. **Pending list.** `GET /targets/{id}/migrations`: `pending` excludes
    discarded bundles; `discarded[]` (`migrationId`, `name`, `revision`,
    `discardedAt`). Add a "Discard" action (`POST
    /projects/{id}/bundles/{mid}/discard`, optional `reason`) with the three
-   refusal reasons rendered from `details.reason` (+ ids).
+   refusal reasons rendered from `details.reason` (`applied`,
+   `partially_applied`, `in_use`, `dependents`, with the ids).
 6. **Lock rows.** `statements[].lock.onNewTable: true`: "lock on a table
    this migration creates; waits for nobody".
 7. **Lineage.** `migration.fingerprint-lineage` message and
@@ -324,3 +324,51 @@ is null for a target no operation touched": one applied migration reads
 | `packages/migrations-engine` integration (all, PostgreSQL 17) | 23 files, 269 passed |
 | `apps/server` integration: `http-migrations`, `http-migration-authoring`, `mcp-plans`, `http-registry`, `mcp` | first run: 70 passed, 1 failed (`mcp.int.test.ts`, the restricted-grant rule; it led to the narrowing); after it, the two affected files re-run: 20 passed (the other three were not re-run) |
 | `apps/server` integration earlier: `http-wave8-sql`, `http-wave8-parity` | passed (97 with the three above, before the discard commit) |
+
+## Independent review REV-MIG: findings and resolution
+
+Review on branch `feat/maturation-review-mig`
+(`exponetdb-docs/14-roadmap/maturation/reviews/REV-MIG.md`), verdict MERGE
+AFTER FIXES. Fixed in the commit `fix(migrations): REV-MIG findings …` on
+this branch.
+
+| Finding | Resolution | Tests |
+|---|---|---|
+| P1-1 `CREATE TABLE IF NOT EXISTS` on an existing table drops later locks from the lock severity | Fixed: only an unconditional `CREATE TABLE` (no `IF NOT EXISTS`, not inside a conditional construct) proves a new table, both for the lock-severity exclusion and for "created in this request counts as small" (the same flaw in the size-gated rules). No parser change (`conditionalForm` already marks it). | lint unit tests on grammars 16, 17, 18 (IF NOT EXISTS + ALTER + CREATE INDEX stays `high`; plain CREATE TABLE does not; `create_index_without_concurrently` blocks after IF NOT EXISTS); integration `authoring-majors.int.test.ts` on PostgreSQL 16, 17 and 18: the production plan keeps `migration.lock-risk` failing (approval required). The unit tests fail on the old lint (4 failed). |
+| P1-2 `serverMessage` exposes row values to `targets.read` | Fixed (D-MIG-4): no message, hint or DETAIL is read or stored on any tier; the contract field is removed; value-free `condition` and `nextSteps` remain. | canary in a failing cast and in a `RAISE`: absent from every stored record; unit tests. |
+| P2-1 a partially applied non-transactional bundle can be discarded | Fixed: refused with `reason: partially_applied` (`targetIds`) while the newest attempt of the id on a target of the project is `partially_applied` or `unknown`. | integration: CONCURRENTLY timed out after statement 0 → discard refused. |
+| P2-2 discard not serialized with planning; apply does not re-check | Fixed: apply and resume planners hold the project's discard lock shared until the plan commits (discard holds it exclusive); the resume planner refuses a discarded id; `checkBindings` (accept and execution start) refuses a plan whose revision was discarded (`PLAN_STALE`, `content` → `discarded`). | integration: a discard waits while a planner holds the lock; a plan with a later discard row is refused at accept. |
+| P3-1 `blocksProduction` of size-gated rules uses the staging size | Decided, documented (analysis.md §6): an estimate on staging; production re-lints with its own sizes. Marking every index on a small staging table as production-blocking would make the warning noise. | n/a |
+| P3-2 `nextSteps` offers revise/discard where both would be refused | Fixed: on production, or when any target's mirror lists the id unreverted, `fix_forward` and `retry` instead. | application unit tests. |
+| P3-3 `sql.classify` fallback ignores the restricted-delegation narrowing | Fixed: a tier- or target-restricted delegation keeps the installation decision. The fallback stops at the first allowed target (at most 500 checked); accepted as is. | application unit suite; existing server suites. |
+| P3-4 a staging-only `migrations.plan` holder may discard a bundle pending for production; unrestricted agent keys may discard over REST | Decided, documented (migration-bundles.md): accepted, because the bundle reached no database, the discard is audited, and a new revision undoes it; the same holders may already ingest. Owner check stays in D-MIG-3. | n/a |
+| P3-5 resume plans carry no `blockingRules` | Fixed: resume facts name their rules (`resume_cleanup_required`, `resume_readback_ambiguous`, `statement_forbidden`). | typecheck; resume suites in the engine integration run. |
+| P3-6 the ledger-summary test does not prove "null before any operation" | Fixed: the test now asserts `null` exactly for a freshly registered target. | integration F-14 test. |
+
+**Verification after the review fixes (2026-12-05):** `bun run check`,
+`typecheck` (29/29), `boundaries`, `golden:check`, `golden:history origin/main`
+(intact; 5 MCP tool versions newly pinned on this branch), `secrets`,
+`verify:generated` green; unit: contracts 222, migrations 415,
+migrations-engine 91, application 85, policy 130, registry 12, control-store
+27, server 218, cli 234; integration on PostgreSQL: migrations-engine all
+24 files, 275 passed (including `authoring-majors.int.test.ts` on 16, 17,
+18); server `http-migrations`, `http-migration-authoring`, `mcp-plans`,
+`http-registry`, `mcp`: 71 passed.
+
+### REV-MIG round 2
+
+| Finding | Resolution | Tests |
+|---|---|---|
+| P1-1b an unqualified `CREATE TEMP TABLE big` counted as creating `public.big`, so later locks on the live table looked "new" and production lost the lock-risk approval | Fixed at the root (`packages/postgres/src/parser/migration.ts`): `CREATE TEMP`/`TEMPORARY`/`LOCAL TEMP TABLE`, `CREATE TEMP TABLE … AS` and a table in a `pg_temp` schema are recorded as an object in `pg_temp` with no `createdTable` and no expectation (the old expectation on `<search path>.<name>` was also wrong, and so was the `table_without_grant` finding); they create only session state, so no `verify.sql` coverage is needed. `UNLOGGED` stays persistent. Temporary tables stay allowed in bundles (backfills, legacy replays). Same-class check of `createsNewTable`: only an unconditional, persistent `CREATE TABLE` counts; `CREATE TABLE … PARTITION OF` and `LIKE` name other relations whose locks count in full. | lint on grammars 16, 17, 18 for every temporary form (locks count, the index build blocks production, no grant and no coverage finding; UNLOGGED still new); integration `authoring-majors.int.test.ts` on PostgreSQL 16, 17, 18: staging applies the bundle, the production plan keeps `migration.lock-risk` failing. |
+| Verify-check `detail` (row values) returned to every `targets.read` holder on production, also agents (pre-existing since Wave 6) | Fixed (D-MIG-5, recorded as [OD-86](../../../00-product/open-decisions.md#od-86-verify-check-details-are-target-data)): on a target that is not nonprod, `firstFailure.detail` is returned only to a caller who may read that target's rows as `sql_query` would (`query.run` authorization, an allowing `data.read` rule: `humans_only` for agents, no sensitive columns on the target); everyone else gets check name, counts, outcome and a marker. Applied in the operation view (REST, Web App, every MCP tool that returns an operation) and `migration.get`. Nonprod unchanged; audit events and logs never carried it. | over the real public app (PostgreSQL 17): production — owner and a developer bound there see the value, a viewer and an agent API key with `data.read:prod` get the marker; staging unchanged; the suite fails without the change. Unit tests for the masking; the structural coverage test pins that `rowsReadable` checks `query.run`, the `data.read` rule and sensitive columns. |
+
+Merged `origin/main` (with #83) after the fixes: the bundle `bundle-discards` now depends on main's `operation-expired-lease-cancel` (one chain), the discard lock uses `EXDB_HASHED_LOCK_NAMESPACE`, the action's wave is `M`, and the five MCP tools are raised once more over main's released pins (`migration_verify` 5, the others 4).
+
+**Verification after round 2 and the merge (2026-12-05):** `check`,
+`typecheck` (29/29), `boundaries`, `golden:check`, `golden:history origin/main`
+(intact; 80 tool versions unchanged, 5 newly pinned), `secrets`,
+`verify:generated` green; unit: contracts 231, postgres 1 449, migrations 430,
+migrations-engine 91, application 99, policy 130, registry 12, control-store
+28, server 227, cli 234; integration: control-store 119, migrations-engine
+24 files / 280, server (`http-migrations`, `http-migration-authoring`,
+`mcp-plans`, `http-registry`, `mcp`) 73.

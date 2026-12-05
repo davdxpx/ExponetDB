@@ -996,3 +996,67 @@ describe('lock severity of tables created in the same bundle (maturation F-12)',
     expect(['high', 'critical']).toContain(r.bundles[1]?.lockSeverity)
   })
 })
+
+describe('IF NOT EXISTS never proves a new table (review REV-MIG P1-1)', () => {
+  const EXISTING =
+    'CREATE TABLE IF NOT EXISTS public.big (id bigint PRIMARY KEY, c int);\nGRANT SELECT ON public.big TO app;\nALTER TABLE public.big ADD COLUMN d int;\nCREATE INDEX big_c ON public.big (c);\n'
+  const NEW =
+    'CREATE TABLE public.big (id bigint PRIMARY KEY, c int);\nGRANT SELECT ON public.big TO app;\nALTER TABLE public.big ADD COLUMN d int;\nCREATE INDEX big_c ON public.big (c);\n'
+
+  for (const major of [16, 17, 18] as const) {
+    it(`counts every lock after IF NOT EXISTS on PostgreSQL ${major}`, () => {
+      const r = lint([bundle({ up: EXISTING, declared: 'potentially_breaking' })], { major })
+      expect(['high', 'critical']).toContain(r.bundles[0]?.lockSeverity)
+    })
+
+    it(`does not count the locks after an unconditional CREATE TABLE on PostgreSQL ${major}`, () => {
+      const r = lint([bundle({ up: NEW, declared: 'potentially_breaking' })], { major })
+      expect(['high', 'critical']).not.toContain(r.bundles[0]?.lockSeverity)
+    })
+  }
+
+  it('treats an IF NOT EXISTS table as one of unknown size for the size-gated rules', () => {
+    const r = lint([bundle({ up: EXISTING, declared: 'potentially_breaking' })])
+    // CREATE INDEX without CONCURRENTLY on a table that may exist and be large blocks production.
+    expect(finding(r, 'create_index_without_concurrently')).toMatchObject({ blocking: true })
+    const fresh = lint([bundle({ up: NEW, declared: 'potentially_breaking' })])
+    expect(finding(fresh, 'create_index_without_concurrently')?.blocking ?? false).toBe(false)
+  })
+})
+
+describe('a temporary table is never a new table (review REV-MIG round 2, P1-1b)', () => {
+  for (const major of [16, 17, 18] as const) {
+    for (const create of [
+      'CREATE TEMP TABLE big (id bigint, c int);',
+      'CREATE TEMPORARY TABLE big (id bigint, c int);',
+      'CREATE LOCAL TEMP TABLE big (id bigint, c int);',
+      'CREATE TEMP TABLE big AS SELECT 1 AS c;',
+    ]) {
+      it(`counts the locks on the live table after "${create}" on PostgreSQL ${major}`, () => {
+        const up = `${create}\nALTER TABLE public.big ADD COLUMN d int;\nCREATE INDEX big_c ON public.big (c);\n`
+        const r = lint([bundle({ up, declared: 'potentially_breaking' })], { major })
+        expect(['high', 'critical']).toContain(r.bundles[0]?.lockSeverity)
+        // The live table may be large: the index build blocks production.
+        expect(finding(r, 'create_index_without_concurrently')).toMatchObject({ blocking: true })
+        // A temporary table needs no grant and is no expectation of the migration.
+        expect(finding(r, 'table_without_grant')).toBeUndefined()
+      })
+    }
+  }
+
+  it('needs no verify.sql coverage for a temporary table (nothing persistent to verify)', () => {
+    const r = lint([bundle({ up: 'CREATE TEMP TABLE scratch (id int);\n' })])
+    expect(finding(r, 'uncovered_statement')).toBeUndefined()
+    expect(r.bundles[0]?.statements[0]).toMatchObject({
+      kind: 'CREATE TEMP TABLE',
+      coverage: 'derived',
+    })
+  })
+
+  it('keeps UNLOGGED tables persistent and new', () => {
+    const up =
+      'CREATE UNLOGGED TABLE public.u (id int, c int);\nGRANT SELECT ON public.u TO app;\nCREATE INDEX u_c ON public.u (c);\n'
+    const r = lint([bundle({ up })])
+    expect(['high', 'critical']).not.toContain(r.bundles[0]?.lockSeverity)
+  })
+})

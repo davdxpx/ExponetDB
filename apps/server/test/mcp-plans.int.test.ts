@@ -40,6 +40,24 @@ function notesBundle(id: string, column = 'notes') {
   })
 }
 
+/** The problem body of a refused tool call (the JSON line of its text). */
+function refusalBody(result: { content: { text?: string }[] }): Record<string, unknown> {
+  const line = (result.content[0]?.text ?? '').split('\n').find((l) => l.startsWith('{'))
+  return JSON.parse(line ?? '{}') as Record<string, unknown>
+}
+
+/**
+ * A request state with one bit of its sealed payload flipped (the middle byte: ciphertext, so
+ * authentication must fail), re-encoded: always different bytes, never only different text.
+ */
+function tamperSealed(state: string): string {
+  const [prefix, version, payload] = state.split('.')
+  const bytes = Buffer.from(payload ?? '', 'base64url')
+  const at = Math.floor(bytes.length / 2)
+  bytes[at] = (bytes[at] ?? 0) ^ 0x01
+  return `${prefix}.${version}.${bytes.toString('base64url')}`
+}
+
 beforeAll(async () => {
   w = await mcpWorld('exdb_it_mcp_plans')
   clientId = await w.mcpClient('Agent Two')
@@ -350,7 +368,13 @@ describe('plan tools over the real program', () => {
       expect(r.body.result.content[0].text).toMatch(/^Refused: VALIDATION_FAILED\./)
       expect(r.body.result.content[0].text).toContain('/requestState')
     }
-    const tampered = `${round.requestState.slice(0, -2)}${round.requestState.endsWith('A') ? 'B' : 'A'}A`
+    // Tamper with the sealed bytes, not the text: the last base64url character carries unused low
+    // bits, so swapping trailing characters can decode to the very same bytes (the earlier version
+    // of this test did that about once in a few hundred runs, and the unaltered state opened).
+    const tampered = tamperSealed(round.requestState)
+    expect(Buffer.from(tampered.split('.')[2] ?? '', 'base64url')).not.toEqual(
+      Buffer.from(String(round.requestState).split('.')[2] ?? '', 'base64url'),
+    )
     await refusedState(eliciting, { planId }, tampered)
     await refusedState(eliciting, { planId: staged.structuredContent?.['id'] }, round.requestState)
     await refusedState(agent, { planId }, round.requestState)
@@ -379,10 +403,19 @@ describe('plan tools over the real program', () => {
       bundles: [notesBundle(unproven, 'remarks')],
       defaults: DEFAULTS,
     })
-    const plan = denied.structuredContent ?? {}
-    expect(plan['decision']).toBe('deny')
-    expect(denied.content[0]?.text).toContain('The policy denies it; it cannot be applied.')
-    const refused = await prodAgent.call('plan_apply', { planId: plan['id'] })
+    // A denied plan is stored, and the creating call answers PLAN_DENIED with its id (UXT-5 F2).
+    expect(denied.isError).toBe(true)
+    expect(denied.content[0]?.text).toMatch(/^Refused: PLAN_DENIED\./)
+    const plan = refusalBody(denied)
+    expect(plan).toMatchObject({
+      planId: expect.stringMatching(/^pln_/),
+      details: { rules: expect.arrayContaining(['migration.staging-evidence']) },
+      resolution: { kind: 'fix_input' },
+    })
+    const read = await prodAgent.call('plan_get', { planId: plan['planId'] })
+    expect(read.structuredContent?.['decision']).toBe('deny')
+    expect(read.content[0]?.text).toContain('The policy denies it; it cannot be applied.')
+    const refused = await prodAgent.call('plan_apply', { planId: plan['planId'] })
     expect(refused.isError).toBe(true)
     expect(refused.content[0]?.text).toMatch(/^Refused: PLAN_DENIED\./)
 
@@ -484,8 +517,9 @@ describe('plan tools over the real program', () => {
       migrationIds: [first],
       defaults: DEFAULTS,
     })
-    expect(planned.isError, planned.content[0]?.text.slice(0, 400)).toBeUndefined()
-    const plan = planned.structuredContent ?? {}
+    expect(planned.content[0]?.text).toMatch(/^Refused: PLAN_DENIED\./)
+    const planId = refusalBody(planned)['planId']
+    const plan = (await prodAgent.call('plan_get', { planId })).structuredContent ?? {}
     expect(plan['decision']).toBe('deny')
     expect(plan['policyRules']).toEqual(
       expect.arrayContaining([

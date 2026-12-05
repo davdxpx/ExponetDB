@@ -63,28 +63,42 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // target_memory_unlimited; only the data reader's list holds it.
 // Re-pinned 2026-11-03 (ADR-0039): target_get at toolVersion 2, its result names the target's mode
 // (managed or observed) and its description the refusal TARGET_OBSERVED_ONLY; every list holds it.
-// Re-pinned 2026-12-05 (maturation F-09): the tools that return an operation carry a failed
-// statement's condition, redacted server message (untrusted, nonprod) and next steps; toolVersion raised.
+// Re-pinned 2026-12-05 (maturation AGT): the plan and operation tools carry operationId, approval,
+// blockedBy, resolution, operation_get bounded verification results, operation_list a planId filter.
+// Re-pinned 2026-12-05 (maturation AGT, wave M): whoami, plan_explain, findings_list, drift_checks_list
+// for every reader; bundles_list, bundle_ingest and migration_resume_plan where migrations scopes are held
+// (the project tools only for a grant covering both tiers: a restricted grant never covers a project).
+// Re-pinned 2026-12-05 (maturation AGT): migration_plan, plan_apply, operation_get and operation_list
+// describe the recovery path, idempotency keys, resolution and the own pending approvals.
+// Re-pinned 2026-12-05 (maturation AGT, UXT-5 follow-up): plan_list for every plan reader; operations
+// carry failure; shorter descriptions of the wave M tools.
+// Re-pinned 2026-12-05 (REV-AGT, UXT-5 rest): migration_validate, operations carry clientId and filter
+// by client, migration_status marks planned ids, plan_explain approval facts; shorter shared
+// descriptions (timestamps, entity ids, observation source) to keep tool-list headroom (REV-AGT P3-3).
+// Re-pinned 2026-12-05 (REV-AGT addendum): plan_list client filter, untrusted lint messages
+// (migration_lint, migration_validate open-world), nextAction values described again.
+// Re-pinned 2026-12-05 (maturation MIG after REV-MIG): the tools that return an operation carry a
+// failed statement's condition and next steps (fix_forward added), no server message; toolVersion raised.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
-    tools: 15,
-    digest: 'sha256:df137648a4fcf2eefeb8149485a0b6d33c5e370685b8af4436fa9a50eb99f6e4',
+    tools: 20,
+    digest: 'sha256:423268454f4bbc40030035d92b4d8021b8730e18f58330782edc7ce4579ca267',
   },
   'every read, nonprod': {
-    tools: 19,
-    digest: 'sha256:dc94bc940e499dabbdc43a214022e9aab33bed737bf5308d1d00bbbc1230c6ec',
+    tools: 25,
+    digest: 'sha256:357ac6b234c5e50f22b1fc20193d52b0f09dd2222232afd55851a1e8dc232a50',
   },
   'agent, nonprod': {
-    tools: 25,
-    digest: 'sha256:fb3188b3b6398d9a6f0a127fa22acc809137eb05230b6527bc58f00fb0564677',
+    tools: 32,
+    digest: 'sha256:ffc72e80e2e72a301035feaf65b278d653f8331a6eb8402da3a51df1be90c633',
   },
   'agent, both tiers': {
-    tools: 26,
-    digest: 'sha256:2344e4435d05b89f950565364462ab9815261f1dedf8bf37cca14f6d37bf05e9',
+    tools: 35,
+    digest: 'sha256:4bd9c4ff1d0536c7466fa6d30c93bca4a369b343fa6c61169bccdcae1805a950',
   },
   'data reader, nonprod': {
-    tools: 22,
-    digest: 'sha256:20bbb5bfa134a01349de855dcfb8369ea42bb83d136825c86122bd7c433535bf',
+    tools: 28,
+    digest: 'sha256:22361d74a219b836455b46f081eefe5fc33a44ad8cccad91785d03c1f18b3f61',
   },
 }
 

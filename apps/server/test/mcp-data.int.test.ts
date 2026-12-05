@@ -151,6 +151,11 @@ describe('data reads through /mcp and REST', () => {
       const refused = await agent.call('sql_query', statement)
       refusedWith(refused, 'DATA_READ_NOT_PERMITTED')
       expect(refused.content[0]?.text).toContain('target_memory_unlimited')
+      // Not a policy refusal: an administrator declares the limit (maturation AGT, CI hand-over).
+      expect(refused.content[0]?.text).toMatch(
+        /^Refused: DATA_READ_NOT_PERMITTED\. Next step: Not a policy decision: .*declare-memory-limit/,
+      )
+      expect(refused.content[0]?.text).toContain('"resolution":{"kind":"ask_admin"}')
       const person = await w.rest(
         cliToken,
         'POST',

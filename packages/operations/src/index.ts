@@ -8,14 +8,17 @@ export {
 export { type OperationActor, sameCaller, WORKER_ACTOR } from './actors.ts'
 export {
   APPROVAL_WINDOW_SECONDS,
+  approvalWindowStart,
   expireAwaitingApprovals,
   PAST_APPROVAL_WINDOW,
 } from './approval-window.ts'
 export {
+  DISPATCH_DEADLINE_MS,
   type DispatchAdmission,
   type DriverOptions,
   type DriverResult,
   processNextOperation,
+  START_ATTEMPTS,
   type StepError,
 } from './driver.ts'
 export { type ChangedBinding, type InternalOperationCode, OperationError } from './errors.ts'
@@ -54,6 +57,7 @@ export {
   releaseQueuedLease,
   renewLease,
   requestVerificationRetry,
+  START_RETRY_MS,
 } from './leases.ts'
 export { acquireLocks, expandDomains, heldLocks, isDomainKey, type LockResult } from './locks.ts'
 export {

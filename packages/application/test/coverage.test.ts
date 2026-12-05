@@ -130,12 +130,20 @@ describe('QueryUseCases', () => {
   }))
 
   it('every data read authorizes on the resolved target, then applies the data.read rule', () => {
-    const cases = all.filter((m) => !m.name.startsWith('#') && m.name !== 'constructor')
+    // `rowsReadable` (D-MIG-5) returns no data: it decides, without side effects, whether a
+    // caller may see a value read from a target's rows (a failed verify-check's detail).
+    const cases = all.filter(
+      (m) => !m.name.startsWith('#') && m.name !== 'constructor' && m.name !== 'rowsReadable',
+    )
     // `history` (Wave 8) reads the audit after the same authorization on the resolved target.
     expect(cases.map((c) => c.name).sort()).toEqual(['cancel', 'explain', 'history', 'run'])
     for (const { name, body: method } of cases) {
       expect(/this\.#(?:target|read)\(/.test(method), name).toBe(true)
     }
+    const readable = all.find((m) => m.name === 'rowsReadable')?.body ?? ''
+    expect(readable).toContain("'query.run'")
+    expect(readable).toContain("r.id === 'data.read'")
+    expect(readable).toContain('sensitiveColumns')
     const target = all.find((m) => m.name === '#target')?.body ?? ''
     expect(target).toContain('this.#h.admit(')
     expect(target).toContain('this.#h.authorize(')

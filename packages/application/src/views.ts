@@ -1,12 +1,16 @@
 import {
   type ActionClassName,
   type Actor,
+  ERRORS,
   isActionId,
+  isErrorCode,
   type OperationRead,
   type OperationView,
+  type PlanExplanation,
   type PlanRead,
   type PlanView,
   type PolicyRuleResult,
+  remediationOf,
   type VerificationLayer,
 } from '@exponetdb/contracts'
 import type { Queryable } from '@exponetdb/control-store'
@@ -19,7 +23,11 @@ import {
   type MigrationId,
 } from '@exponetdb/kernel'
 import { conditionOf, type Layer, layerFrom } from '@exponetdb/migrations-engine'
-import type { PlanRecord } from '@exponetdb/operations'
+import {
+  APPROVAL_WINDOW_SECONDS,
+  approvalWindowStart,
+  type PlanRecord,
+} from '@exponetdb/operations'
 
 /**
  * Read projections of plans and operations for the REST contract
@@ -331,16 +339,37 @@ export async function operationView(
   const { rows } = await q.query(
     'application.operation.view',
     `SELECT o.operation_id, o.kind, o.plan_id, o.state, o.apply_outcome, o.verification_outcome,
-            o.actor_kind, o.actor_id, o.client_kind,
+            o.actor_kind, o.actor_id, o.client_kind, o.client_id,
             to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
             to_char(o.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,
             p.target_id, p.tier,
             (SELECT e.detail->>'errorCode' FROM operations.operation_events e
               WHERE e.operation_id = o.operation_id AND e.detail ? 'errorCode'
-              ORDER BY e.event_id DESC LIMIT 1) AS error_code
+              ORDER BY e.event_id DESC LIMIT 1) AS error_code,
+            (SELECT e.detail->'changedBindings' FROM operations.operation_events e
+              WHERE e.operation_id = o.operation_id AND e.detail ? 'errorCode'
+              ORDER BY e.event_id DESC LIMIT 1) AS changed_bindings,
+            -- Only a plan that required something can require approvals; its body is parsed then only.
+            CASE WHEN p.decision = 'require' THEN
+              (SELECT max((r->>'count')::int)
+                 FROM operations.plan_bodies b,
+                      jsonb_array_elements(CASE WHEN jsonb_typeof(replace(b.body, '\\u0000', '\\ufffd')::jsonb->'policy'->'requirements') = 'array'
+                                                THEN replace(b.body, '\\u0000', '\\ufffd')::jsonb->'policy'->'requirements' ELSE '[]'::jsonb END) r
+                WHERE b.plan_id = o.plan_id AND r->>'kind' = 'approval'
+                  AND jsonb_typeof(r->'count') = 'number')
+            END AS approvals_required,
+            (SELECT count(*)::int FROM approvals.plan_approvals a
+              WHERE a.operation_id = o.operation_id AND a.decision = 'approved') AS approvals_given,
+            (SELECT count(*)::int FROM approvals.plan_approvals a
+              WHERE a.operation_id = o.operation_id AND a.decision = 'rejected') AS approvals_rejected,
+            CASE WHEN o.state = 'awaiting_approval' THEN
+              to_char((${approvalWindowStart('o')}
+                       + make_interval(secs => $2::double precision)) AT TIME ZONE 'UTC',
+                      'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+            END AS approval_expires_at
        FROM operations.operations o LEFT JOIN operations.plans p ON p.plan_id = o.plan_id
       WHERE o.operation_id = $1`,
-    [operationId],
+    [operationId, APPROVAL_WINDOW_SECONDS],
   )
   const row = rows[0]
   if (row === undefined) {
@@ -394,9 +423,34 @@ export async function operationView(
   ) {
     throw new ViewError('operation')
   }
-  const migrations = kind.startsWith('migration.') ? await migrationProgress(q, id) : undefined
+  const migrations = kind.startsWith('migration.')
+    ? await migrationProgress(q, id, tier === 'prod')
+    : undefined
   const runs = kind.startsWith('migration.') ? await operationVerifications(q, id) : []
   const progress = await operationProgress(q, id)
+  const approval = approvalOf(
+    operationState,
+    errorCode,
+    row.intOrNull('approvals_required'),
+    row.int('approvals_given'),
+    row.int('approvals_rejected'),
+    row.textOrNull('approval_expires_at'),
+  )
+  const waitingFor =
+    operationState === 'queued' && progress.waitingFor !== null
+      ? { operationId: progress.waitingFor }
+      : null
+  const blockedBy = waitingFor === null ? undefined : await blockingOf(q, waitingFor.operationId)
+  const facts = {
+    state: operationState,
+    applyOutcome,
+    verificationOutcome,
+    errorCode,
+    kind,
+    approval,
+    blockedBy,
+    waitingFor,
+  }
   return {
     id,
     kind,
@@ -414,10 +468,7 @@ export async function operationView(
     actor,
     createdAt: row.text('created_at'),
     updatedAt: row.text('updated_at'),
-    waitingFor:
-      operationState === 'queued' && progress.waitingFor !== null
-        ? { operationId: progress.waitingFor }
-        : null,
+    waitingFor,
     approvalUrl:
       operationState === 'awaiting_approval' ? `${publicOrigin}/approvals#operation=${id}` : null,
     errorCode: errorCode !== null && /^[A-Z][A-Z0-9_]{1,63}$/.test(errorCode) ? errorCode : null,
@@ -426,7 +477,20 @@ export async function operationView(
     ...(runs.length === 0 ? {} : { verifications: runs }),
     observedAt: progress.observedAt,
     lastEventId: progress.lastEventId,
-    nextAction: nextActionOf(operationState, applyOutcome, verificationOutcome, errorCode),
+    nextAction: nextActionOf(
+      operationState,
+      applyOutcome,
+      verificationOutcome,
+      errorCode,
+      approval?.outcome,
+    ),
+    clientId: isId('cli', row.textOrNull('client_id'))
+      ? (row.textOrNull('client_id') as never)
+      : null,
+    ...failureOf(operationState, errorCode, row.json('changed_bindings')),
+    ...(approval === undefined ? {} : { approval }),
+    ...(blockedBy === undefined ? {} : { blockedBy }),
+    resolution: resolutionOfOperation(facts),
   }
 }
 
@@ -516,6 +580,7 @@ export function nextActionOf(
   apply: OperationView['applyOutcome'],
   verification: OperationView['verificationOutcome'],
   errorCode: string | null,
+  approvalOutcome?: NonNullable<OperationView['approval']>['outcome'],
 ): NonNullable<OperationView['nextAction']> {
   switch (state) {
     case 'awaiting_approval':
@@ -528,8 +593,15 @@ export function nextActionOf(
     case 'needs_attention':
       return 'inspect'
     case 'succeeded':
-    case 'canceled':
       return 'none'
+    case 'canceled':
+      // Maturation AGT (L1): a rejected or expired approval canceled it and consumed the plan;
+      // whoever still wants the change plans it again. A requester's own cancel ends it.
+      return approvalOutcome === 'rejected' ||
+        approvalOutcome === 'expired' ||
+        errorCode === 'APPROVAL_EXPIRED'
+        ? 'replan'
+        : 'none'
     case 'verification_failed':
       return errorCode === 'MIGRATION_INCOMPLETE' || apply === 'partially_applied'
         ? 'resume'
@@ -642,13 +714,25 @@ function l0Gate(value: unknown) {
 }
 
 /** The per-migration progress of a migration operation (Wave 6; the engine's own rows). */
-async function migrationProgress(q: Queryable, operationId: string) {
+async function migrationProgress(q: Queryable, operationId: string, production: boolean) {
   const { rows } = await q.query(
     'application.operation.migrations',
     `SELECT migration_id, name, apply_outcome, verification_outcome, statement_index, sqlstate, error_code, gate
        FROM migrations.operation_migrations WHERE operation_id = $1 ORDER BY position`,
     [operationId],
   )
+  // Ids of failed statements whose text can no longer change (REV-MIG P3-2).
+  const applied = new Set<string>()
+  for (const r of rows) {
+    const code = r.textOrNull('error_code')
+    if (
+      !production &&
+      (code === 'MIGRATION_EXECUTION_FAILED' || code === 'MIGRATION_LOCK_TIMEOUT') &&
+      (await appliedSomewhere(q, r.text('migration_id')))
+    ) {
+      applied.add(r.text('migration_id'))
+    }
+  }
   return rows.flatMap((r) => {
     const migrationId = r.text('migration_id')
     const apply = APPLY.find((a) => a === r.text('apply_outcome'))
@@ -659,7 +743,12 @@ async function migrationProgress(q: Queryable, operationId: string) {
       throw new ViewError('operation')
     }
     const gate = l0Gate(r.json('gate'))
-    const failure = statementFailure(r.json('gate'), apply, errorCode, sqlstate)
+    const failure = statementFailure(
+      apply,
+      errorCode,
+      sqlstate,
+      production || applied.has(migrationId),
+    )
     return [
       {
         migrationId: migrationId as never,
@@ -698,61 +787,440 @@ function actorOf(kind: string, identityId: string | null, via: string): Actor | 
   return { identityId, kind, via }
 }
 
+type OperationApproval = NonNullable<OperationView['approval']>
+type OperationBlockedBy = NonNullable<OperationView['blockedBy']>
+type OperationResolution = NonNullable<OperationView['resolution']>
+
+/**
+ * The approval round of an operation (maturation AGT): only when its plan
+ * required approvals. A rejection and an expiry both cancel with nothing run;
+ * they are told apart here (the rejection row, the expiry code), and both
+ * consume the plan.
+ */
+export function approvalOf(
+  state: OperationView['state'],
+  errorCode: string | null,
+  required: number | null,
+  given: number,
+  rejected: number,
+  expiresAt: string | null,
+): OperationApproval | undefined {
+  if (required === null || required <= 0) return undefined
+  const outcome: OperationApproval['outcome'] =
+    rejected > 0
+      ? 'rejected'
+      : errorCode === 'APPROVAL_EXPIRED'
+        ? 'expired'
+        : state === 'awaiting_approval'
+          ? 'pending'
+          : given >= required
+            ? 'approved'
+            : 'withdrawn'
+  return {
+    required,
+    given,
+    outcome,
+    expiresAt: outcome === 'pending' ? expiresAt : null,
+  }
+}
+
+/**
+ * Whether the operation a queued one waits for is stuck (maturation AGT,
+ * L3): `needs_attention` keeps its domains and is never claimed again, and
+ * `needs_reconciliation` waits for the reconciler; waiting alone does not
+ * end either. The blocking operation holds the same exclusivity domain (the
+ * same target), whose id `waitingFor` already names.
+ */
+async function blockingOf(
+  q: Queryable,
+  operationId: string,
+): Promise<OperationBlockedBy | undefined> {
+  const { rows } = await q.query(
+    'application.operation.blocking',
+    'SELECT state FROM operations.operations WHERE operation_id = $1',
+    [operationId],
+  )
+  const state = rows[0]?.text('state')
+  if (!isId('op', operationId)) return undefined
+  if (state === 'needs_attention') return { operationId, state, actor: 'person' }
+  if (state === 'needs_reconciliation') return { operationId, state, actor: 'operator' }
+  return undefined
+}
+
+/**
+ * The machine-oriented next step of an operation (maturation AGT): the same
+ * `Resolution` refusals carry. `nextAction` stays what a person does; this
+ * says who acts and when to look again. Reasons are fixed server text.
+ */
+export function resolutionOfOperation(o: {
+  readonly state: OperationView['state']
+  readonly applyOutcome: OperationView['applyOutcome']
+  readonly verificationOutcome: OperationView['verificationOutcome']
+  readonly errorCode: string | null
+  readonly kind: string
+  readonly approval: OperationApproval | undefined
+  readonly blockedBy: OperationBlockedBy | undefined
+  readonly waitingFor: { readonly operationId: string } | null
+}): OperationResolution {
+  switch (o.state) {
+    case 'awaiting_approval':
+      return {
+        kind: 'ask_human',
+        pollAfterSeconds: 30,
+        reason: `A person must approve it in the Web App (approvalUrl); you cannot approve it yourself.${o.approval?.expiresAt == null ? '' : ` Unless decided by ${o.approval.expiresAt}, it is canceled and the plan is consumed.`}`,
+      }
+    case 'queued':
+      if (o.blockedBy !== undefined) {
+        return {
+          kind: 'ask_human',
+          pollAfterSeconds: 120,
+          reason: `It waits behind operation ${o.blockedBy.operationId} in ${o.blockedBy.state}, which is never claimed again by itself; ${o.blockedBy.actor === 'person' ? 'a person with the apply permission must resolve it (a recovery plan, a verification retry or a force release)' : 'reconciliation, then a person, must resolve it'}. Tell your human; waiting alone does not help.`,
+        }
+      }
+      return {
+        kind: 'wait',
+        pollAfterSeconds: 10,
+        reason:
+          o.waitingFor === null
+            ? 'Queued for a worker.'
+            : `It waits for operation ${o.waitingFor.operationId}, which holds the same exclusivity domain.`,
+      }
+    case 'running':
+    case 'verifying':
+      return { kind: 'wait', pollAfterSeconds: 5, reason: 'The server is working on it.' }
+    case 'needs_reconciliation':
+      return {
+        kind: 'ask_human',
+        pollAfterSeconds: 120,
+        reason:
+          'The outcome is unknown and is being reconciled. Do not retry and do not poll in a tight loop; if it stays, report the operation id to your human.',
+      }
+    case 'needs_attention':
+      return verificationRetryable(o)
+        ? {
+            kind: 'ask_human',
+            reason:
+              'The change is applied but its verification did not finish. A person can retry the verification (Web App or CLI); you can run a new verification with migration_verify. Report the operation id to your human.',
+          }
+        : {
+            kind: 'ask_human',
+            reason:
+              'It needs attention and holds its exclusivity domain; only a person can decide the recovery. Report the operation id to your human.',
+          }
+    case 'succeeded':
+      return { kind: 'none', reason: 'Applied and verified.' }
+    case 'canceled':
+      if (o.approval?.outcome === 'rejected') {
+        return {
+          kind: 'replan',
+          reason:
+            'A person rejected the approval: nothing ran and the plan is consumed. Ask your human why before you plan the change again.',
+        }
+      }
+      if (o.approval?.outcome === 'expired' || o.errorCode === 'APPROVAL_EXPIRED') {
+        return {
+          kind: 'replan',
+          reason:
+            'Nobody decided within the approval window: nothing ran and the plan is consumed. Make a new plan and give the new approval link to your human.',
+        }
+      }
+      return { kind: 'none', reason: 'Canceled before it started; nothing ran.' }
+    case 'verification_failed':
+      return o.applyOutcome === 'partially_applied' || o.errorCode === 'MIGRATION_INCOMPLETE'
+        ? {
+            kind: 'replan',
+            reason:
+              'A non-transactional migration stopped part-way. Plan a resume (migration_resume_plan) or report it to your human; nothing is rolled back automatically.',
+          }
+        : {
+            kind: 'ask_human',
+            reason:
+              'Applied, but verification failed. Report the failing expectations; a forward fix is a new migration. Nothing is rolled back automatically.',
+          }
+    case 'failed':
+      if (o.applyOutcome === 'not_applied' || o.applyOutcome === 'not_started') {
+        return {
+          kind: 'replan',
+          reason:
+            'Nothing was applied and the plan is consumed. Fix the cause (errorCode) and plan again.',
+        }
+      }
+      if (o.applyOutcome === 'partially_applied') {
+        return {
+          kind: 'replan',
+          reason:
+            'It stopped part-way. Plan a resume (migration_resume_plan) or report it to your human.',
+        }
+      }
+      return {
+        kind: 'ask_human',
+        reason: 'It failed after a change may have been applied; a person must inspect it.',
+      }
+  }
+}
+
+type Requirement = PlanView['requirements'][number]
+type ExplainedRequirement = PlanExplanation['requirements'][number]
+
+/** Who can satisfy each requirement kind, and how (fixed server text). */
+const SATISFY: Record<
+  Requirement['kind'],
+  (agent: boolean) => Pick<ExplainedRequirement, 'satisfiedBy' | 'howToSatisfy'>
+> = {
+  approval: () => ({
+    satisfiedBy: 'person',
+    howToSatisfy:
+      'A person with plans.approve approves the operation in the Web App after plan_apply (the operation waits in awaiting_approval with an approval link, at most 4 hours).',
+  }),
+  reauth: (agent) => ({
+    satisfiedBy: 'person',
+    howToSatisfy: agent
+      ? 'A fresh proof of presence of the person behind the grant; an agent cannot give it. Ask your human to apply through the Web App or the CLI.'
+      : 'Re-authenticate (passkey or TOTP) shortly before applying.',
+  }),
+  backup: () => ({
+    satisfiedBy: 'admin',
+    howToSatisfy:
+      'A verified backup newer than the required age must exist (an administrator runs and verifies it), then plan again.',
+  }),
+  maintenance_window: () => ({
+    satisfiedBy: 'agent',
+    howToSatisfy: 'Apply inside the named maintenance window.',
+  }),
+  break_glass: () => ({
+    satisfiedBy: 'person',
+    howToSatisfy:
+      'Only a person with an active break-glass grant re-plans it under that grant; an agent never activates or uses break-glass.',
+  }),
+}
+
+/**
+ * The explanation of a stored plan's decision (maturation AGT,
+ * `plan_explain`): its requirements with the rules that impose them, the
+ * denying rules, the warnings, and the next step, from the plan's own
+ * stored policy evaluation only.
+ */
+export function explainPlan(
+  read: PlanRead,
+  body: Readonly<Record<string, JsonValue>>,
+  client: string,
+  approval: { readonly selfApproval: boolean | null } = { selfApproval: null },
+): PlanExplanation {
+  const agent = client !== 'web' && client !== 'cli'
+  const policy = body['policy']
+  const stored = isJsonObject(policy) && isJsonArray(policy['rules']) ? policy['rules'] : []
+  const imposed = new Map<string, Set<string>>()
+  const denials: PlanExplanation['denials'] = []
+  const warnings: PlanExplanation['warnings'] = []
+  for (const r of stored) {
+    if (!isJsonObject(r) || typeof r['id'] !== 'string') continue
+    const id = r['id'].slice(0, 128)
+    const result = r['result']
+    const message = String(r['message'] ?? '').slice(0, 1024)
+    if (result !== 'fail' && result !== 'unknown') continue
+    if (
+      r['severity'] === 'deny' ||
+      (r['severity'] === 'require' && !isJsonArray(r['requirements']))
+    ) {
+      denials.push({
+        rule: id,
+        result,
+        message,
+        ...(typeof r['remediation'] === 'string'
+          ? { remediation: r['remediation'].slice(0, 1024) }
+          : {}),
+        overridableByBreakGlass: r['overridableByBreakGlass'] === true,
+      })
+    } else if (r['severity'] === 'warn') {
+      warnings.push({ rule: id, message })
+    } else if (r['severity'] === 'require' && isJsonArray(r['requirements'])) {
+      for (const q of r['requirements']) {
+        if (isJsonObject(q) && typeof q['kind'] === 'string') {
+          const set = imposed.get(q['kind']) ?? new Set<string>()
+          set.add(id)
+          imposed.set(q['kind'], set)
+        }
+      }
+    }
+  }
+  const requirements = read.requirements.slice(0, 16).map((q) => ({
+    kind: q.kind,
+    imposedBy: [...(imposed.get(q.kind) ?? [])].slice(0, 32),
+    ...SATISFY[q.kind](agent),
+    ...(q.kind === 'approval'
+      ? {
+          selfApproval: approval.selfApproval,
+          applyBefore: read.expiresAt,
+          approvalWindowSeconds: APPROVAL_WINDOW_SECONDS,
+        }
+      : {}),
+  }))
+  const consumed = read.state !== 'active'
+  const resolution: PlanExplanation['resolution'] =
+    read.decision === 'deny'
+      ? denials.some((d) => d.result === 'unknown') && denials.every((d) => d.result === 'unknown')
+        ? {
+            kind: 'retry',
+            pollAfterSeconds: 60,
+            reason: 'A rule could not be evaluated (unknown); plan again later.',
+          }
+        : {
+            kind: 'fix_input',
+            reason:
+              'The policy denies the plan; it never becomes appliable. Change the change or the order of work so the denying rules pass, then plan again.',
+          }
+      : consumed
+        ? {
+            kind: 'none',
+            reason: `The plan is ${read.state}${read.operationId == null ? '' : `; its operation is ${read.operationId}`}.`,
+          }
+        : requirements.some((q) => q.satisfiedBy !== 'agent' && q.kind !== 'approval')
+          ? {
+              kind: requirements.some((q) => q.satisfiedBy === 'admin') ? 'ask_admin' : 'ask_human',
+              reason:
+                'A requirement only a person or an administrator can satisfy must be met before applying.',
+            }
+          : {
+              kind: 'none',
+              reason:
+                read.decision === 'require'
+                  ? 'Apply it with plan_apply; it then waits for the approval, and you give the approval link to your human.'
+                  : 'Apply it with plan_apply before it expires.',
+            }
+  return {
+    planId: read.id,
+    kind: read.kind,
+    state: read.state,
+    decision: read.decision,
+    tier: read.subject.tier,
+    expiresAt: read.expiresAt,
+    operationId: read.operationId ?? null,
+    requirements,
+    denials: denials.slice(0, 64),
+    warnings: warnings.slice(0, 64),
+    resolution,
+  }
+}
+
+/**
+ * Why an operation ended without success (maturation AGT, UXT-5 F5): the
+ * catalog's message and remediation of its `errorCode`, and for a stale
+ * plan the bindings that changed, so an agent learns what changed, not only
+ * that it must plan again. Only catalog text, never stored exception text.
+ */
+export function failureOf(
+  state: OperationView['state'],
+  errorCode: string | null,
+  changed: unknown,
+): { failure?: NonNullable<OperationView['failure']> } {
+  if (
+    errorCode === null ||
+    !isErrorCode(errorCode) ||
+    !['failed', 'canceled', 'verification_failed', 'needs_attention'].includes(state)
+  ) {
+    return {}
+  }
+  const def = ERRORS[errorCode]
+  const remediation = remediationOf(errorCode)
+  const bindings = Array.isArray(changed)
+    ? changed
+        .filter((b): b is string => typeof b === 'string' && /^[a-zA-Z][a-zA-Z0-9.]{0,63}$/.test(b))
+        .slice(0, 32)
+    : []
+  return {
+    failure: {
+      code: errorCode,
+      message: def.message,
+      ...(remediation === undefined ? {} : { remediation }),
+      ...(bindings.length === 0 ? {} : { changedBindings: bindings }),
+    },
+  }
+}
+
 /**
  * A failed statement explained (maturation F-09; failure-and-recovery.md §1.1): the condition
- * name of its SQLSTATE, the message and hint the engine kept (nonprod only, redacted; untrusted
- * text, as one `serverMessage` of at most 200 characters), and the ways forward. Only for a
- * statement failure (`MIGRATION_EXECUTION_FAILED` or `MIGRATION_LOCK_TIMEOUT`); guard and gate
- * failures keep their own shape.
+ * name of its SQLSTATE and the ways forward; never PostgreSQL's message text, which can quote
+ * row values (review REV-MIG P1-2). Only for a statement failure (`MIGRATION_EXECUTION_FAILED`
+ * or `MIGRATION_LOCK_TIMEOUT`); guard and gate failures keep their own shape. `fixedText`: the
+ * id is applied on some target, or this is production (its evidence target applied it), so its
+ * text can no longer change: a revision and a discard would both be refused (REV-MIG P3-2).
  */
 export function statementFailure(
-  gate: unknown,
   apply: string,
   errorCode: string | null,
   sqlstate: string | null,
+  fixedText: boolean,
 ):
   | {
       condition?: string
-      serverMessage?: string
-      nextSteps: ('revise' | 'discard' | 'retry' | 'resume')[]
+      nextSteps: ('revise' | 'discard' | 'retry' | 'resume' | 'fix_forward')[]
     }
   | undefined {
   if (errorCode !== 'MIGRATION_EXECUTION_FAILED' && errorCode !== 'MIGRATION_LOCK_TIMEOUT') {
     return undefined
   }
-  const stored =
-    typeof gate === 'object' && gate !== null && !Array.isArray(gate)
-      ? (gate as Record<string, unknown>)['failure']
-      : undefined
-  const f =
-    typeof stored === 'object' && stored !== null && !Array.isArray(stored)
-      ? (stored as Record<string, unknown>)
-      : {}
-  const text = (v: unknown) => (typeof v === 'string' && v.length > 0 ? v : undefined)
   const condition = conditionOf(sqlstate)
-  if (condition === null && Object.keys(f).length === 0) return undefined
-  const message = text(f['message'])
-  const hint = text(f['hint'])
-  const serverMessage =
-    message === undefined && hint === undefined
-      ? undefined
-      : [message, hint === undefined ? undefined : `Hint: ${hint}`]
-          .filter((x) => x !== undefined)
-          .join(' ')
-          .slice(0, FAILURE_TEXT_MAX)
   const transient =
     errorCode === 'MIGRATION_LOCK_TIMEOUT' ||
     (sqlstate !== null && (sqlstate.startsWith('40') || sqlstate === '55P03'))
   return {
     ...(condition === null ? {} : { condition }),
-    ...(serverMessage === undefined ? {} : { serverMessage }),
     nextSteps:
       apply === 'partially_applied'
         ? ['resume']
-        : transient
-          ? ['retry', 'revise', 'discard']
-          : ['revise', 'discard', 'retry'],
+        : fixedText
+          ? transient
+            ? ['retry', 'fix_forward']
+            : ['fix_forward', 'retry']
+          : transient
+            ? ['retry', 'revise', 'discard']
+            : ['revise', 'discard', 'retry'],
   }
 }
 
-const FAILURE_TEXT_MAX = 200
+/** Whether a target's ledger mirror lists the id unreverted at its current generation. */
+async function appliedSomewhere(q: Queryable, migrationId: string): Promise<boolean> {
+  const { rows } = await q.query(
+    'application.operation.migration_applied',
+    `SELECT EXISTS (SELECT FROM migrations.ledger_mirror m
+                      JOIN registry.targets t ON t.target_id = m.target_id
+                                              AND t.generation = m.generation
+                     WHERE m.migration_id = $1 AND m.reverted_at IS NULL) AS applied`,
+    [migrationId],
+  )
+  return rows[0]?.bool('applied') ?? false
+}
+
+/** What a verify-check detail reads to a caller who may not read the target's rows (D-MIG-5). */
+export const WITHHELD_DETAIL = '<withheld: row values need data.read on this production target>'
+
+interface DetailLayers {
+  readonly structural: VerificationLayer
+  readonly runtime: VerificationLayer
+  readonly engine: VerificationLayer
+}
+
+/** Whether any layer of the runs carries a check detail (a value read from the target). */
+export function hasCheckDetail(runs: readonly DetailLayers[] | undefined): boolean {
+  return (runs ?? []).some((r) =>
+    [r.structural, r.runtime, r.engine].some((l) => (l.firstFailure?.detail ?? null) !== null),
+  )
+}
+
+/**
+ * The runs with every check detail replaced by {@link WITHHELD_DETAIL} (D-MIG-5, review REV-MIG
+ * round 2): a failing verify.sql check's detail is a value read from the target's rows, so on
+ * production it follows the data-read policy. The check name, the counts and the outcomes stay.
+ */
+export function withholdCheckDetails<T extends DetailLayers>(runs: readonly T[]): T[] {
+  const layer = (l: VerificationLayer): VerificationLayer =>
+    l.firstFailure === null || l.firstFailure.detail === null
+      ? l
+      : { ...l, firstFailure: { ...l.firstFailure, detail: WITHHELD_DETAIL } }
+  return runs.map((r) => ({
+    ...r,
+    structural: layer(r.structural),
+    runtime: layer(r.runtime),
+    engine: layer(r.engine),
+  }))
+}

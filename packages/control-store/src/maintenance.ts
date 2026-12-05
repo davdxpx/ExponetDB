@@ -50,6 +50,44 @@ export async function claimDueTask(
   return rows[0]?.text('task')
 }
 
+/**
+ * Extends the lease of a task this owner is running (STB-08): a task that runs longer than its
+ * lease is not claimed and run a second time by another worker while its owner still lives.
+ * `false` means the lease was lost meanwhile.
+ */
+export async function renewTask(
+  q: Queryable,
+  task: string,
+  owner: ProcessInstanceId,
+  leaseSeconds: number,
+): Promise<boolean> {
+  const { rowCount } = await q.query(
+    'maintenance.renew',
+    `UPDATE control.maintenance_tasks
+        SET lease_expires_at = clock_timestamp() + make_interval(secs => $3)
+      WHERE task = $1 AND lease_owner = $2 AND lease_expires_at > clock_timestamp()`,
+    [checkTaskName(task), owner, leaseSeconds],
+  )
+  return rowCount === 1
+}
+
+/** Tasks a worker holds the lease of and started more than `budgetSeconds(task)` ago (STB-08). */
+export async function overdueTasks(
+  q: Queryable,
+  budgetSeconds: (task: string) => number,
+): Promise<string[]> {
+  const { rows } = await q.query(
+    'maintenance.running',
+    `SELECT task, extract(epoch FROM clock_timestamp() - last_started_at)::float8 AS running
+       FROM control.maintenance_tasks WHERE lease_owner IS NOT NULL AND last_started_at IS NOT NULL`,
+  )
+  return rows.flatMap((r) => {
+    const task = r.text('task')
+    const running = r.json('running')
+    return typeof running === 'number' && running > budgetSeconds(task) ? [task] : []
+  })
+}
+
 export type TaskOutcome = 'succeeded' | 'failed' | 'skipped'
 
 /** Ends a run this owner holds; false when the lease was lost meanwhile. */
