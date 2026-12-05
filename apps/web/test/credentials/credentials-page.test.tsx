@@ -168,7 +168,73 @@ describe('the credentials hand-off', () => {
           .map((q) => q.state.data),
       ),
     ).not.toContain(PASSWORD)
-    expect(document.getElementById('credential-state')).toHaveTextContent(/^Version 2 is pending/)
+    // A staged rotation: version 1 is active, so version 2 waits for the change on the cluster.
+    expect(document.getElementById('credential-state')).toHaveTextContent(
+      /^Version 2 waits for the change on the cluster; version 1 stays active until then/,
+    )
+  })
+
+  it('guides a rotation and shows the cluster statement with a browser-derived verifier only (UXT-2 F7)', async () => {
+    const user = userEvent.setup()
+    const w = world([credential()])
+    await open(w)
+    await waitFor(() =>
+      expect(document.querySelector('[data-credential-steps]')).toHaveAttribute(
+        'data-credential-steps',
+        'rotate',
+      ),
+    )
+    expect(
+      screen.getByRole('heading', { name: 'Rotate the password of this role without an outage' }),
+    ).toBeInTheDocument()
+    await user.type(field('credential-password'), PASSWORD)
+    await user.type(field('credential-confirm'), PASSWORD)
+    await user.click(screen.getByRole('button', { name: 'Save password' }))
+    const statement = await waitFor(() => {
+      const found = document.querySelector('[data-credential-statement] pre')
+      if (!(found instanceof HTMLElement)) throw new Error('no statement yet')
+      return found
+    })
+    expect(statement.textContent).toMatch(
+      /^ALTER ROLE exponetdb_reader PASSWORD 'SCRAM-SHA-256\$4096:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+';$/,
+    )
+    expect(document.body.innerHTML).not.toContain(PASSWORD)
+    await user.click(screen.getByRole('button', { name: 'Hide statement' }))
+    expect(document.querySelector('[data-credential-statement]')).toBeNull()
+  })
+
+  it('asks for the cluster first on a first password and shows no statement', async () => {
+    const user = userEvent.setup()
+    const w = world([])
+    await open(w)
+    expect(document.querySelector('[data-credential-steps]')).toHaveAttribute(
+      'data-credential-steps',
+      'first',
+    )
+    expect(screen.getByText(/Set the password on the cluster first/)).toBeInTheDocument()
+    await user.type(field('credential-password'), PASSWORD)
+    await user.type(field('credential-confirm'), PASSWORD)
+    await user.click(screen.getByRole('button', { name: 'Save password' }))
+    await screen.findByText(/^Submitted version 2 of the reader password/)
+    expect(document.querySelector('[data-credential-statement]')).toBeNull()
+  })
+
+  it('names the cluster, links its page and says observer goes first before the confirmation', async () => {
+    const w = world([])
+    w.clusters.set(CLUSTER, {
+      id: CLUSTER,
+      displayName: 'lab staging',
+      state: 'pending',
+    })
+    await open(w, `#cluster=${CLUSTER}&role=observer`)
+    expect(await screen.findByText('lab staging')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open the cluster page' })).toHaveAttribute(
+      'href',
+      `/infrastructure/clusters/${CLUSTER}`,
+    )
+    expect(document.querySelector('[data-credential-order]')).toHaveTextContent(
+      /hand over the observer password first/,
+    )
   })
 
   it('asks for a fresh proof and sends the same password once more, with the fields still empty', async () => {
@@ -238,6 +304,16 @@ describe('the credentials hand-off', () => {
     await open(world())
     window.dispatchEvent(new HashChangeEvent('hashchange'))
     expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('reloads the page when an in-app link changes only the fragment (no hashchange, UXT-2 F6)', async () => {
+    const reload = vi.spyOn(pageReload, 'reload').mockImplementation(() => {})
+    const { router } = await open(world())
+    expect(reload).not.toHaveBeenCalled()
+    await (router as unknown as { navigate: (o: { href: string }) => Promise<void> }).navigate({
+      href: `/credentials#cluster=${CLUSTER}&role=observer`,
+    })
+    await waitFor(() => expect(reload).toHaveBeenCalled())
   })
 
   it('has no accessibility violations', async () => {

@@ -29,6 +29,12 @@ import { type CredentialRecord, credentialFrom, ts } from './records.ts'
  * activates the credential and retires the one it replaces in the same
  * transaction; a definite failure fails it with a reason; an unreachable
  * cluster leaves it pending for the next round (at most a day).
+ *
+ * Staged rotation (maturation DBX): while another credential of the role is
+ * active, a refused password means the person has not changed it on the
+ * cluster yet; it stays pending (at most a day, then fails with
+ * `authentication_failed`) and is activated at the first round after the
+ * change, so ExponetDB's logins break for at most one round (30 s).
  */
 export interface SubmissionInput {
   readonly clusterId: string
@@ -384,10 +390,22 @@ async function verifyOne(
         (await recordActivation(deps.store, deps.clock, credential, owner.replaces)) === 'activated'
       return { credentialId: credential.credentialId, state: activated ? 'active' : 'pending' }
     }
-    const result = await verifyCredentialLogin(deps.connector, deps.store, credential)
+    const login = await verifyCredentialLogin(deps.connector, deps.store, credential)
     const age = deps.clock.nowMs() - Date.parse(credential.submittedAt)
+    const maxPending = deps.maxPendingMs ?? 86_400_000
+    // A staged rotation (maturation DBX, UXT-2 F7): a new password handed over while another one
+    // of the role is active waits for the person to change it on the cluster; the active one keeps
+    // working until then. A refused login is "not changed yet", not a failure, until the wait ends.
+    const result =
+      login.status === 'failed' &&
+      login.failureCode === 'authentication_failed' &&
+      (await hasOtherActive(deps.store, credential))
+        ? age > maxPending
+          ? login
+          : ({ status: 'pending', reason: 'awaiting_cluster_change' } as const)
+        : login
     const final =
-      result.status === 'pending' && age > (deps.maxPendingMs ?? 86_400_000)
+      result.status === 'pending' && age > maxPending
         ? ({ status: 'failed', failureCode: 'unreachable' } as const)
         : result
     if (final.status === 'pending') {
@@ -396,6 +414,17 @@ async function verifyOne(
     const changed = await recordVerification(deps.store, deps.clock, credential, final)
     return { credentialId: credential.credentialId, state: changed ? final.status : 'pending' }
   }
+}
+
+/** Whether another credential of the same cluster role is active (the pending one replaces it). */
+async function hasOtherActive(q: Queryable, credential: CredentialRecord): Promise<boolean> {
+  const { rows } = await q.query(
+    'registry.credentials.other_active',
+    `SELECT 1 FROM registry.credentials
+      WHERE cluster_id = $1 AND access_role = $2 AND state = 'active' AND credential_id <> $3`,
+    [credential.clusterId, credential.accessRole, credential.credentialId],
+  )
+  return rows.length > 0
 }
 
 /**

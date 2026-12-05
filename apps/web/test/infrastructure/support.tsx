@@ -314,6 +314,8 @@ export class World {
   jobsNextCursor: string | null = null
   certs: NodeCertificates = certificates()
   enrollPlans: PlanRead[] = []
+  /** `GET /clusters/{id}/credentials`: versions and states only. */
+  credentialItems: Record<string, unknown>[] = []
   /** Operations by id (`GET /operations/{id}`); the enrollment's succeeded one by default. */
   readonly operations = new Map<string, Record<string, unknown>>([[ENROLL_OP, enrollOperation()]])
   databases: DatabaseView[] = []
@@ -444,6 +446,9 @@ function read(world: World, p: string, url: URL): Response {
   }
   if (/^\/api\/v1\/nodes\/[^/]+\/observations$/.test(p)) {
     return json(200, { items: world.observations })
+  }
+  if (/^\/api\/v1\/clusters\/[^/]+\/credentials$/.test(p)) {
+    return json(200, { items: world.credentialItems, truncated: false })
   }
   m = /^\/api\/v1\/operations\/([^/]+)$/.exec(p)
   if (m !== null) {

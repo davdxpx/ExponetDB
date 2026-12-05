@@ -262,6 +262,54 @@ describe('external cluster: register, observer credential, confirmation', () => 
     )
   })
 
+  it('stages a rotation: the new password waits for the cluster change, the old one stays active (UXT-2 F7)', async () => {
+    const before = (await listCredentials(h.worker, ids.cluster)).find(
+      (c) => c.accessRole === 'reader' && c.state === 'active',
+    )
+    if (before === undefined) throw new Error('no active reader credential')
+    const setOnCluster = (pw: string) =>
+      withSuperuser(pg17, 'postgres', (c) =>
+        c.query(`ALTER ROLE exponetdb_reader PASSWORD ${c.escapeLiteral(pw)}`),
+      )
+    const next = 'rotated-reader-password-0123456789'
+    // Handed over first: the login is refused (the cluster still has the old password), so it
+    // waits, and the old credential stays the active one.
+    const staged = await submit(h, a, ids.cluster, 'reader', next)
+    expect(await verifyCredentials(h)).toContainEqual({
+      credentialId: staged.credentialId,
+      state: 'pending',
+    })
+    let list = await listCredentials(h.worker, ids.cluster)
+    expect(list.find((c) => c.credentialId === before.credentialId)?.state).toBe('active')
+    expect(list.find((c) => c.credentialId === staged.credentialId)?.state).toBe('pending')
+    // The person changes it on the cluster: the next round switches and retires the old one.
+    await setOnCluster(next)
+    try {
+      expect(await verifyCredentials(h)).toContainEqual({
+        credentialId: staged.credentialId,
+        state: 'active',
+      })
+      list = await listCredentials(h.worker, ids.cluster)
+      expect(list.find((c) => c.credentialId === before.credentialId)?.state).toBe('retired')
+    } finally {
+      // Back to the harness's password, the same staged way, for the tests after this one.
+      const back = await submit(h, a, ids.cluster, 'reader')
+      await setOnCluster(password('reader'))
+      expect(await verifyCredentials(h)).toContainEqual({
+        credentialId: back.credentialId,
+        state: 'active',
+      })
+    }
+  })
+
+  it('still fails a wrong first password at once, with nothing active to keep (UXT-2 F7)', async () => {
+    const wrong = await submit(h, a, ids.cluster, 'verifier', 'not-the-password-0123456789')
+    expect(await verifyCredentials(h)).toContainEqual({
+      credentialId: wrong.credentialId,
+      state: 'failed',
+    })
+  })
+
   it('fails a role that reaches more than its documented roles through its memberships', async () => {
     // What a login sees when someone granted pg_write_all_data to pg_monitor:
     // the observer's direct memberships are unchanged, its reach is not.

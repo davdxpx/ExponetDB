@@ -1,6 +1,7 @@
 import type { AccessRole, CredentialView } from '@exponetdb/sdk/operations'
 import {
   Button,
+  copyToClipboard,
   Input,
   Label,
   Select,
@@ -8,16 +9,21 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  toast,
 } from '@exponetdb/ui'
-import { formatUtc, KeyValueList } from '@exponetdb/ui-patterns'
+import { formatUtc, KeyValueList, useLinkComponent } from '@exponetdb/ui-patterns'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
 import { InterstitialLayout } from '../../layouts/interstitial-layout.tsx'
 import { useApi } from '../../lib/api/context.tsx'
+import { ApiError } from '../../lib/api/errors.ts'
 import { withReauth } from '../../lib/api/reauth.ts'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { credentialTarget } from '../../lib/navigation/links.ts'
 import { useFragmentBinding } from '../approvals/fragment-binding.ts'
+import { clusterQuery } from '../infrastructure/keys.ts'
+import { clusterPath } from '../infrastructure/model.ts'
+import { isScramSafePassword, scramSha256Verifier } from '../infrastructure/scram.ts'
 import {
   ACCESS_ROLES,
   credentialKeys,
@@ -66,9 +72,49 @@ interface Message {
   readonly text: string
 }
 
-function stateLine(credential: CredentialView | undefined, truncated: boolean): string {
+/**
+ * The role ExponetDB logs in as on the cluster (bootstrap.md §5; `ROLE_NAMES` of the PostgreSQL
+ * adapter, which the Web App does not import).
+ */
+export function clusterRoleName(role: AccessRole): string {
+  return `exponetdb_${role}`
+}
+
+/**
+ * The statement a person runs on the cluster to set the password they just typed, with the
+ * verifier the browser derived (maturation DBX, UXT-2 F6/F7): the password itself never goes into
+ * a SQL client's history or the server log. The verifier is not the password, and the page shows
+ * it only until it is hidden or left.
+ */
+export function alterRoleStatement(role: AccessRole, verifier: string): string {
+  return `ALTER ROLE ${clusterRoleName(role)} PASSWORD '${verifier}';`
+}
+
+/** The text of a refused submission: the registry's reason in words where it names one. */
+function refusalText(error: unknown): string {
+  if (error instanceof ApiError && error.code === 'REGISTRY_CONFLICT') {
+    const details = error.details as { readonly reason?: unknown } | undefined
+    if (details?.reason === 'cluster_not_confirmed') return t('credentials.refused.notConfirmed')
+    if (details?.reason === 'cluster_retired') return t('credentials.refused.retired')
+  }
+  return describeError(error)
+}
+
+function stateLine(
+  credential: CredentialView | undefined,
+  truncated: boolean,
+  active: CredentialView | undefined,
+): string {
   if (credential === undefined) {
     return truncated ? t('credentials.state.notListed') : t('credentials.state.none')
+  }
+  if (credential.state === 'pending' && active !== undefined && active !== credential) {
+    // A staged rotation: the new version waits for the change on the cluster (registry
+    // credentials.ts); the active one keeps working until then.
+    return t('credentials.state.waiting', {
+      version: credential.version,
+      active: active.version,
+    })
   }
   const at = credential.verifiedAt ?? credential.submittedAt
   const time = formatUtc(at) ?? at
@@ -107,12 +153,23 @@ function CredentialForm({
   const confirmRef = useRef<HTMLInputElement>(null)
   const hintId = useId()
 
+  const clusterRead = useQuery(clusterQuery(client, cluster))
+  const Link = useLinkComponent()
+  const [statement, setStatement] = useState<string | null>(null)
   const latest = latestOf([...(list.data?.items ?? []), ...mine], role)
+  const active = (list.data?.items ?? []).find(
+    (item) => item.accessRole === role && item.state === 'active',
+  )
+  const rotating = active !== undefined
+  // Before the confirmation only the observer can be handed over (the registry refuses the rest).
+  const confirmed = clusterRead.data?.state === 'active'
+  const unconfirmed = clusterRead.data !== undefined && !confirmed
   const state = list.isError
     ? t('credentials.state.readFailed', { reason: describeError(list.error) })
     : list.data === undefined && latest === undefined
       ? t('credentials.state.reading')
-      : stateLine(latest, list.data?.truncated === true)
+      : stateLine(latest, list.data?.truncated === true, active)
+  const clusterHref = clusterPath(cluster)
 
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault()
@@ -134,6 +191,16 @@ function CredentialForm({
     inFlight.current = true
     setBusy(true)
     setMessage(null)
+    setStatement(null)
+    // The verifier for the cluster statement is derived before the request, from the same value;
+    // nothing but the verifier is kept (printable ASCII only, scram.ts).
+    const derived =
+      rotating && isScramSafePassword(value)
+        ? scramSha256Verifier(value).then(
+            (verifier) => alterRoleStatement(forRole, verifier),
+            () => null,
+          )
+        : Promise.resolve(null)
     withReauth(client, confirmIdentity, () =>
       client.operation('submitClusterCredential', {
         params: { clusterId: cluster, role: forRole },
@@ -147,9 +214,10 @@ function CredentialForm({
             kind: 'status',
             text: t('credentials.done', { version: submitted.version, role: forRole }),
           })
+          void derived.then(setStatement)
           void queryClient.invalidateQueries({ queryKey: credentialKeys.list(cluster) })
         },
-        (error: unknown) => setMessage({ kind: 'alert', text: describeError(error) }),
+        (error: unknown) => setMessage({ kind: 'alert', text: refusalText(error) }),
       )
       .finally(() => {
         inFlight.current = false
@@ -175,13 +243,46 @@ function CredentialForm({
               id: 'cluster',
               label: t('credentials.cluster'),
               value: (
-                <code id="credential-cluster" className="font-mono text-xs">
-                  {cluster}
-                </code>
+                <span className="flex flex-col gap-0.5">
+                  {clusterRead.data === undefined ? null : (
+                    <span id="credential-cluster-name" className="text-sm">
+                      {clusterRead.data.displayName}
+                    </span>
+                  )}
+                  <code id="credential-cluster" className="font-mono text-xs">
+                    {cluster}
+                  </code>
+                  {clusterHref === undefined ? null : (
+                    <Link href={clusterHref} className="text-xs text-primary underline focus-ring">
+                      {t('credentials.cluster.open')}
+                    </Link>
+                  )}
+                </span>
               ),
             },
           ]}
         />
+        <section aria-labelledby="credential-steps-title" className="flex flex-col gap-1 text-sm">
+          <h2 id="credential-steps-title" className="font-medium">
+            {rotating ? t('credentials.rotate.title') : t('credentials.first.title')}
+          </h2>
+          <ol
+            className="list-decimal flex flex-col gap-1 pl-5"
+            data-credential-steps={rotating ? 'rotate' : 'first'}
+          >
+            {(rotating
+              ? (['credentials.rotate.1', 'credentials.rotate.2', 'credentials.rotate.3'] as const)
+              : (['credentials.first.1', 'credentials.first.2', 'credentials.first.3'] as const)
+            ).map((key) => (
+              <li key={key}>{t(key, { role: clusterRoleName(role), min: MIN_PASSWORD_LENGTH })}</li>
+            ))}
+          </ol>
+          {unconfirmed ? (
+            <p className="text-foreground-light" data-credential-order="">
+              {t('credentials.order')}
+            </p>
+          ) : null}
+        </section>
         <form className="flex flex-col gap-3" onSubmit={submit} noValidate>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="credential-role">{t('credentials.role')}</Label>
@@ -197,8 +298,10 @@ function CredentialForm({
               </SelectTrigger>
               <SelectContent>
                 {ACCESS_ROLES.map((r) => (
-                  <SelectItem key={r} value={r}>
-                    {r}
+                  <SelectItem key={r} value={r} disabled={unconfirmed && r !== 'observer'}>
+                    {unconfirmed && r !== 'observer'
+                      ? t('credentials.role.afterConfirm', { role: r })
+                      : r}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -239,6 +342,38 @@ function CredentialForm({
               disabled={busy}
             />
           </div>
+          {statement === null ? null : (
+            <section
+              aria-labelledby="credential-statement-title"
+              className="flex flex-col gap-2 rounded-md border border-default p-3"
+              data-credential-statement=""
+            >
+              <h2 id="credential-statement-title" className="text-sm font-medium">
+                {t('credentials.statement.title')}
+              </h2>
+              <p className="text-sm text-foreground-light">{t('credentials.statement.rotate')}</p>
+              <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded bg-surface-200 p-2 font-mono text-xs">
+                {statement}
+              </pre>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="default"
+                  size="tiny"
+                  onClick={() => {
+                    void copyToClipboard(statement).then((ok) =>
+                      ok ? toast.success(t('credentials.statement.copied')) : undefined,
+                    )
+                  }}
+                >
+                  {t('credentials.statement.copy')}
+                </Button>
+                <Button type="button" variant="text" size="tiny" onClick={() => setStatement(null)}>
+                  {t('credentials.statement.hide')}
+                </Button>
+              </div>
+            </section>
+          )}
           {/* Live regions stay in the page while empty, so a new message is announced. */}
           <div className="flex flex-col">
             <p className="status text-sm" role="status">

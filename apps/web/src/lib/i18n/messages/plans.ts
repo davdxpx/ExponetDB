@@ -350,5 +350,35 @@ export const plansMessages = {
   'credentials.mismatch': 'The two passwords differ. Nothing was sent.',
   'credentials.short': 'The password has fewer than 16 characters. Nothing was sent.',
   'credentials.done':
-    'Submitted version {version} of the {role} password: pending until the worker verifies it. Your terminal shows when it is active.',
+    'Submitted version {version} of the {role} password. The worker checks it every 30 seconds; the state above updates by itself.',
+  'credentials.state.waiting':
+    'Version {version} waits for the change on the cluster; version {active} stays active until then. Run the statement below on the cluster.',
+  'credentials.cluster.open': 'Open the cluster page',
+  'credentials.first.title': 'First password of this role',
+  'credentials.first.1':
+    'Set the password on the cluster first, at least {min} printable characters (psql: \\password {role}, as a superuser or a role with CREATEROLE).',
+  'credentials.first.2':
+    'Enter the same password here twice and save. ExponetDB stores it encrypted.',
+  'credentials.first.3':
+    'The worker signs in as {role} within 30 seconds and the state above turns active; a wrong password fails with its reason.',
+  'credentials.rotate.title': 'Rotate the password of this role without an outage',
+  'credentials.rotate.1':
+    'Enter the new password here first. The current one stays active, so nothing breaks while you continue.',
+  'credentials.rotate.2':
+    'Run the statement the page shows on the cluster. From then on PostgreSQL accepts only the new password for {role}.',
+  'credentials.rotate.3':
+    'Within 30 seconds the worker signs in with the new password, makes it active and retires the old one. Until then ExponetDB reads that need {role} can fail for at most that time.',
+  'credentials.order':
+    'This cluster is not confirmed yet: hand over the observer password first, then confirm the cluster on its page. The other roles can be handed over after the confirmation.',
+  'credentials.role.afterConfirm': '{role} (after the cluster is confirmed)',
+  'credentials.refused.notConfirmed':
+    'Only the observer password can be handed over before the cluster is confirmed. Confirm the cluster on its page, then hand over this role. Nothing was stored.',
+  'credentials.refused.retired':
+    'This cluster is retired; it takes no passwords. Nothing was stored.',
+  'credentials.statement.title': 'Run this on the cluster',
+  'credentials.statement.rotate':
+    'It switches the role to the new password (as a SCRAM verifier derived in this browser). The old password stops working at that moment; the worker switches within 30 seconds.',
+  'credentials.statement.copy': 'Copy statement',
+  'credentials.statement.copied': 'Statement copied',
+  'credentials.statement.hide': 'Hide statement',
 } as const satisfies Readonly<Record<string, string>>
