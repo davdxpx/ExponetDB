@@ -40,6 +40,7 @@ import {
   BackupRunRequestSchema,
   BaselinePlanRequestSchema,
   BreakGlassActivateRequestSchema,
+  BreakGlassActivationBindingSchema,
   BreakGlassActivationRequestSchema,
   BreakGlassAvailabilityQuerySchema,
   BreakGlassGrantIdSchema,
@@ -297,6 +298,12 @@ function field(source: unknown, key: string): unknown {
     : undefined
 }
 
+/** The break-glass activation a Web App re-authentication confirms, when it names one. */
+function activationBinding(body: unknown) {
+  const raw = field(body, 'breakGlassActivation')
+  return raw === undefined ? undefined : BreakGlassActivationBindingSchema.parse(raw)
+}
+
 function optionalText(source: unknown, key: string): string | undefined {
   const v = field(source, key)
   return typeof v === 'string' ? v : undefined
@@ -465,6 +472,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         call.meta,
         session(call),
         AuthenticationCredentialSchema.parse(field(call.body, 'credential')),
+        activationBinding(call.body),
       ),
     ),
   reauthTotp: async (app, call) =>
@@ -473,6 +481,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         call.meta,
         session(call),
         TotpCodeSchema.parse(field(call.body, 'code')),
+        activationBinding(call.body),
       ),
     ),
   passkeyOptions: async (app, call) => outcome(await app.passkeyOptions(session(call))),

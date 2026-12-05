@@ -641,6 +641,11 @@ export type BreakGlassActivation = {
   readonly riskTier: BreakGlassRiskTier
 }
 
+export type BreakGlassActivationBinding = {
+  readonly request: BreakGlassActivateRequest
+  readonly targets: readonly string[]
+}
+
 export type BreakGlassActivationRequest = {
   readonly acknowledgeDegradedNotification?: boolean
   readonly basedOnPlanId?: string
@@ -3457,10 +3462,7 @@ export type StepUpConfirmRequest = {
 
 export type StepUpRequest = {
   readonly action: string
-  readonly activation?: {
-    readonly request: BreakGlassActivateRequest
-    readonly targets: readonly string[]
-  }
+  readonly activation?: BreakGlassActivationBinding
   readonly planId?: string
   readonly tokenId?: string
 }

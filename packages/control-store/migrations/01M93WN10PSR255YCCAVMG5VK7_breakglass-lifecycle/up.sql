@@ -269,3 +269,52 @@ END
 $fn$;
 REVOKE ALL ON FUNCTION breakglass.lock_active_owner(text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION breakglass.lock_active_owner(text, text, text) TO exdb_serve;
+
+-- A Web App activation's proof (REV-BG follow-up of F-3): the re-authentication that confirms an
+-- activation names its content, and the proof is bound to the activation digest (the same
+-- digest the CLI's step-up binds). The activation consumes exactly one unused proof of its own
+-- session with that digest, made at most 300 seconds earlier on the database clock; a proof for
+-- other content, an older or a used one is refused. A proof is written once and used once.
+CREATE TABLE breakglass.activation_proofs (
+  reauth_event_id text        PRIMARY KEY REFERENCES auth.reauth_events (reauth_event_id) ON DELETE RESTRICT,
+  session_id      text        NOT NULL REFERENCES auth.web_sessions (session_id) ON DELETE RESTRICT,
+  identity_id     text        NOT NULL REFERENCES auth.identities (identity_id) ON DELETE RESTRICT,
+  digest          text        NOT NULL CHECK (digest ~ '^sha256:[0-9a-f]{64}$'),
+  created_at      timestamptz NOT NULL DEFAULT clock_timestamp(),
+  used_at         timestamptz,
+  activation_id   text        REFERENCES breakglass.activations (activation_id) ON DELETE RESTRICT,
+  CHECK ((used_at IS NULL) = (activation_id IS NULL))
+);
+CREATE INDEX activation_proofs_open ON breakglass.activation_proofs (session_id, digest)
+  WHERE used_at IS NULL;
+
+CREATE FUNCTION breakglass.activation_proof_guard() RETURNS trigger
+  LANGUAGE plpgsql SET search_path = '' AS $fn$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.used_at IS NOT NULL THEN
+      RAISE EXCEPTION 'an activation proof is written unused' USING ERRCODE = '23514';
+    END IF;
+    IF NOT EXISTS (SELECT FROM auth.reauth_events r
+                    WHERE r.reauth_event_id = NEW.reauth_event_id
+                      AND r.session_id = NEW.session_id AND r.identity_id = NEW.identity_id) THEN
+      RAISE EXCEPTION 'an activation proof names its own re-authentication' USING ERRCODE = '23514';
+    END IF;
+    NEW.created_at := clock_timestamp();
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'UPDATE' AND OLD.used_at IS NULL AND NEW.used_at IS NOT NULL
+     AND (to_jsonb(NEW) - ARRAY['used_at', 'activation_id'])
+         = (to_jsonb(OLD) - ARRAY['used_at', 'activation_id']) THEN
+    NEW.used_at := clock_timestamp();
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'an activation proof is used once and never changes otherwise'
+    USING ERRCODE = '55000';
+END
+$fn$;
+REVOKE ALL ON FUNCTION breakglass.activation_proof_guard() FROM PUBLIC;
+CREATE TRIGGER activation_proofs_guard BEFORE INSERT OR UPDATE OR DELETE ON breakglass.activation_proofs
+  FOR EACH ROW EXECUTE FUNCTION breakglass.activation_proof_guard();
+GRANT SELECT, INSERT ON breakglass.activation_proofs TO exdb_serve;
+GRANT UPDATE (used_at, activation_id) ON breakglass.activation_proofs TO exdb_serve;

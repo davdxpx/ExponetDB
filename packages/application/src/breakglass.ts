@@ -302,13 +302,14 @@ export class BreakGlassUseCases {
         'application.breakglass.activate',
         async (tx) => {
           // A CLI receipt is bound to exactly this activation's content (REV-BG F-3).
+          const digest = activationDigest(
+            targets.map((t) => t.targetId),
+            request,
+          )
           const stepUp = await this.#h.withStepUp(tx, caller, {
             action: 'breakglass.activate',
             planId: null,
-            planHash: activationDigest(
-              targets.map((t) => t.targetId),
-              request,
-            ),
+            planHash: digest,
             tokenId: null,
           })
           for (const target of targets) {
@@ -327,6 +328,15 @@ export class BreakGlassUseCases {
             if (started.status === 'replay') {
               return { replay: started.response }
             }
+          }
+          // A Web App activation needs a proof bound to exactly this content, made within the
+          // window and not used before (REV-BG F-3, Web): a session's general re-authentication
+          // window is not enough.
+          const webSession = this.#d.credential(caller).session
+          const proof =
+            webSession === null ? undefined : await claimWebProof(tx, webSession, digest)
+          if (webSession !== null && proof === undefined) {
+            throw new AuthError('REAUTH_REQUIRED')
           }
           // One activation of a person at a time, so the limits see every earlier one.
           await tx.query(
@@ -380,6 +390,14 @@ export class BreakGlassUseCases {
             reasonSha256,
             targetCount: targets.length,
           })
+          if (proof !== undefined) {
+            await tx.query(
+              'application.breakglass.proof_used',
+              `UPDATE breakglass.activation_proofs SET used_at = clock_timestamp(), activation_id = $2
+                WHERE reauth_event_id = $1 AND used_at IS NULL`,
+              [proof, activationId],
+            )
+          }
           // Every owner and admin is told in the product (D-1, REV-BG F-2).
           const owners = await ownersAndAdmins(tx, { admins: true })
           const recipients = [...new Set([identityId, ...owners])]
@@ -1696,6 +1714,29 @@ export function activationSummary(
  * either waits for this transaction and then sees (and revokes) its grants, or commits first and
  * this activation refuses. Any other principal is refused.
  */
+/** Seconds a Web App activation proof stays usable (the reauthentication window of the action). */
+const WEB_PROOF_SECONDS = 300
+
+/**
+ * Locks the newest unused proof of a session bound to an activation digest and made within the
+ * window, on the database clock; undefined when there is none.
+ */
+async function claimWebProof(
+  tx: Tx,
+  sessionId: string,
+  digest: string,
+): Promise<string | undefined> {
+  const { rows } = await tx.query(
+    'application.breakglass.claim_proof',
+    `SELECT p.reauth_event_id FROM breakglass.activation_proofs p
+      WHERE p.session_id = $1 AND p.digest = $2 AND p.used_at IS NULL
+        AND p.created_at > clock_timestamp() - make_interval(secs => $3)
+      ORDER BY p.created_at DESC LIMIT 1 FOR UPDATE`,
+    [sessionId, digest, WEB_PROOF_SECONDS],
+  )
+  return rows[0]?.text('reauth_event_id')
+}
+
 async function lockActiveOwner(
   tx: Tx,
   credential: { readonly session: string | null; readonly grant: string | null },
