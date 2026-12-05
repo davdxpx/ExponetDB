@@ -27,7 +27,7 @@ fix (the source change stashed) and failed, then passed with it.
 | SEC-09 targeted lockout | P3 | no behavior change; **OD-79** | `3d1ea4e` |
 | SEC-08 permissive defaults | P3 | documented (threat model §3a); key lifetime **OD-80** | `3d1ea4e` |
 
-New open decisions: **OD-78, OD-79, OD-80, OD-81, OD-82** (OD-74 to OD-77 are left to the break-glass
+New open decisions: **OD-78, OD-79, OD-80, OD-81, OD-82**; provisional decisions D-SEC-1 to D-SEC-5 (owner check) (OD-74 to OD-77 are left to the break-glass
 report's proposals, as instructed).
 
 ## SEC-01: settings readable only from an allowlist
@@ -229,6 +229,38 @@ Docs: `05-mcp/oauth.md` §4, `error-model.md`, threat model (mix-up and open red
 - `threat-model.md` §3a lists the permissive defaults (open registration, plain listener behind
   the proxy, Control Store transport, grant and key lifetimes, self-approval, lockout, node scopes
   at consent, nonprod agent data reads) with why and how to tighten.
+
+## Review REV-SEC: findings and resolution
+
+The independent review ([`../reviews/REV-SEC.md`](../reviews/REV-SEC.md) on
+`feat/maturation-review-sec`) gave **merge after fixes**. `origin/main` (PR #79) was merged into
+this branch first (`0f5ff8f`).
+
+| Finding | Sev | Resolution | Commit | Tests (each fails without its fix) |
+|---|---|---|---|---|
+| R-01 column alias list renames `rolconfig`/`useconfig` (SEC-01 bypass) | P2 | **Fixed structurally.** In a data read that touches `pg_roles` or `pg_user`, every column alias list (relation, join, subquery, function, CTE column list) is refused; the `*`/whole-row rule stays. Same class closed for masking: `sensitiveReference` refuses a column alias list whenever a masked column is in scope (`accounts AS a(id, e) WHERE e LIKE …` was an oracle before). Relation-level refusals (`pg_authid`, `pg_db_role_setting`, …) are name-independent already | `f6e4a7e` | `admission.test.ts` (8 alias forms x 3 majors), `sensitive.test.ts` (4), `settings-leak.int.test.ts` (5 alias forms x agent/human x query/EXPLAIN x PG 16/17/18: 60 leak the canary before), `data-read.int.test.ts` (2 masking oracles) |
+| R-02 vacuous role canary | P2 | **Fixed.** A global `ALTER ROLE exponetdb_reader SET` canary; the premise asserts `pg_roles.rolconfig` and `pg_user.useconfig` show it; reset in `afterAll`. Document sentence corrected | `f6e4a7e` | `settings-leak.int.test.ts`: 306 pass after; before the fix 60 fail on the canary assertion itself |
+| R-03 classifier disagrees with the `pg` driver | P3 | **Fixed.** Classification with `pg-connection-string` 2.14.1 (the driver's parser, files not read) on its resulting `host` and `ssl`; loopback only literal `localhost`, `127.0.0.0/8`, `::1` or a socket (also for the public URL's http exception). Driver semantics documented: `prefer`/`require`/`verify-ca`/`ssl=true` verify; `uselibpqcompat` and `no-verify` do not | `47fb674` | `config.test.ts`: repeated `sslmode`, `?host=` override, `127.evil.example`, `ssl=0`, `uselibpqcompat`, `no-verify`, `127.10.0.3` |
+| R-04 only roles warn | P3 | **Fixed.** Every one-shot program (migrate, status, audit, keyring, node-pki, auth operator) logs the same `startup.control_store_transport` warning | `47fb674` | `command-transport.test.ts` (warn by default, quiet with `disable`, exit 2 with `require`, no password in output) |
+| R-05 break-glass expiry on the app clock | P3 | **Not changed here** (break-glass session's file, as instructed) | — | — |
+| R-06 verify profile could break applied bundles | P3 | **Assessed: yes**, `analyzeVerifyFile` admits applied verify texts again in `reverify`, `resume` and the production baseline's coverage, so a text reading a setting, `pg_settings` or `rolconfig` would stop re-verifying. **Fixed** by scoping the SEC-01 settings rules to the data-read profile; `verify.sql` is as before SEC-01 ([PROPOSED], D-SEC-4). REOSA bundles were not read (rule) | `47fb674` | `admission.test.ts` pins both profiles on 16/17/18; migrations unit 397, migrations-engine `engine`, `legacy-baseline-verify` int 69 pass |
+| R-07 owner-less `[DECIDED]` labels | P3 | **Fixed.** HSTS lifetime and subdomains, `node.inspect` for MCP, SEC-07 staging, the verify scope and the `pg_settings` refusal are `[PROPOSED]`; rows D-SEC-1 to D-SEC-5 in [`../decisions.md`](../decisions.md) (owner check yes) | `e0942e6` | — |
+| R-08 node scopes still grantable at consent | P3 | Unchanged; OD-81 | — | — |
+
+Commands after the fixes (this container, Docker matrix restarted after the daemon stopped):
+
+```text
+$ packages/postgres unit                    # 12 files, 1619 passed
+$ packages/diagnostics unit / integration   # 168 / 7 files 526 passed (settings-leak 306)
+$ packages/migrations unit                  # 397 passed
+$ packages/migrations-engine engine + legacy-baseline-verify integration   # 69 passed
+$ apps/server unit                          # 18 files, 226 passed
+$ apps/server server, gateway, mcp-data, http-raw-statement integration   # 35 passed
+$ bun run typecheck / check / boundaries / licenses / secrets / golden:check / verify:generated
+                                            # all green
+$ bun run --cwd apps/server bundle && docker build (walkthrough runtime) && bash tooling/smoke/roles.sh
+                                            # smoke test passed: three roles
+```
 
 ## Final checks
 
