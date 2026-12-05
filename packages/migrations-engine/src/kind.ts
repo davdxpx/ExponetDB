@@ -933,7 +933,9 @@ export class MigrationApplyKind implements OperationKind {
 
   // ----- reconciliation -----
 
-  async reconcile(ctx: ExecutionContext): Promise<'applied' | 'not_applied' | 'unknown'> {
+  async reconcile(
+    ctx: ExecutionContext,
+  ): Promise<'applied' | 'partially_applied' | 'not_applied' | 'unknown'> {
     const content = this.#content(ctx.plan)
     const fence: Fence = {
       store: this.#deps.store,
@@ -964,6 +966,7 @@ export class MigrationApplyKind implements OperationKind {
       const rows = await session.readOnly((tx) => readLedgerRows(tx))
       const progress = await readProgress(this.#deps.store, ctx.operationId)
       let anyApplied = false
+      let appliedCount = 0
       let incomplete = false
       for (const [position, item] of content.migrations.entries()) {
         const row = rows.find((r) => r.migrationId === item.migrationId)
@@ -976,6 +979,7 @@ export class MigrationApplyKind implements OperationKind {
         }
         if (mine) {
           anyApplied = true
+          appliedCount += 1
           if (p?.applyOutcome !== 'applied') {
             await fenced(fence, 'migrations.kind.reconciled', (tx) =>
               writeProgress(tx, ctx.operationId, {
@@ -1024,7 +1028,10 @@ export class MigrationApplyKind implements OperationKind {
         }),
       )
       if (incomplete) return 'unknown'
-      return anyApplied ? 'applied' : 'not_applied'
+      // STB-13: a plan of several migrations of which only some are in the ledger was partially
+      // applied, as execute would have reported it; the per-migration progress says which.
+      if (!anyApplied) return 'not_applied'
+      return appliedCount === content.migrations.length ? 'applied' : 'partially_applied'
     } catch {
       return 'unknown'
     } finally {

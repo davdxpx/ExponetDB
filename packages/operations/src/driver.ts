@@ -159,7 +159,7 @@ export async function withLease<T>(
 }
 
 async function step(
-  store: ControlStore,
+  store: Pick<ControlStore, 'query'>,
   operationId: string,
   name: string,
   phase: 'step_started' | 'step_finished',
@@ -171,6 +171,25 @@ async function step(
      VALUES ($1, $2, jsonb_strip_nulls(jsonb_build_object('step', $3::text, 'outcome', $4::text)))`,
     [operationId, phase, name, outcome ?? null],
   )
+}
+
+/**
+ * STB-12: the `step_finished` event of a step is written in the transaction of the transition that
+ * records its outcome, so a Control Store blip between the two can no longer turn a known outcome
+ * into a reconciliation: both are written, or neither and the takeover reconciles.
+ */
+function finishStep<T>(
+  store: ControlStore,
+  label: string,
+  operationId: string,
+  name: string | undefined,
+  outcome: string,
+  fn: (tx: Tx) => Promise<T>,
+): Promise<T> {
+  return store.transaction(label, async (tx) => {
+    if (name !== undefined) await step(tx, operationId, name, 'step_finished', outcome)
+    return fn(tx)
+  })
 }
 
 export async function processNextOperation(
@@ -334,6 +353,11 @@ async function drive(
             // STB-03, STB-04: the close's audit event is appended last, after the domains are
             // taken and the target was read, so the chain lock is never held during target I/O
             // and never taken before a domain row (one lock order: domain rows, then the chain).
+            // STB-11: a plan accepted under another version of its kind (an upgrade meanwhile) is
+            // stale here as at acceptance; the new code never runs an old plan.
+            if (kind.version !== plan.kindVersion) {
+              throw new StartRefused([{ binding: 'kindVersion', actual: String(kind.version) }])
+            }
             const deferred: DeferredAudit = []
             await closeSuperseded(sp, id, kind, plan, { ...clock, deferAudit: deferred })
             const locks = await acquireLocks(sp, id, kind.exclusivity(plan))
@@ -428,55 +452,60 @@ async function drive(
       typeof reported === 'string' || !ERROR_CODE.test(reported.errorCode)
         ? undefined
         : { errorCode: reported.errorCode, detail: reported.detail }
-    await step(store, id, 'execute', 'step_finished', outcome)
-    operation = await store.transaction('operations.driver.executed', (tx) =>
-      outcome === 'applied' || outcome === 'partially_applied'
-        ? transitionOperation(
-            tx,
-            {
-              operationId: id,
-              from: 'running',
-              to: 'verifying',
-              applyOutcome: outcome,
-              verificationOutcome: 'pending',
-              lease,
-              actor: WORKER_ACTOR,
-            },
-            clock,
-          )
-        : outcome === 'not_applied'
+    operation = await finishStep(
+      store,
+      'operations.driver.executed',
+      id,
+      'execute',
+      outcome,
+      (tx) =>
+        outcome === 'applied' || outcome === 'partially_applied'
           ? transitionOperation(
               tx,
               {
                 operationId: id,
                 from: 'running',
-                to: 'failed',
-                applyOutcome: 'not_applied',
-                verificationOutcome: 'not_applicable',
+                to: 'verifying',
+                applyOutcome: outcome,
+                verificationOutcome: 'pending',
                 lease,
                 actor: WORKER_ACTOR,
-                ...(refusal === undefined
-                  ? {}
-                  : {
-                      errorCode: refusal.errorCode,
-                      ...(refusal.detail === undefined ? {} : { detail: refusal.detail }),
-                    }),
               },
               clock,
             )
-          : transitionOperation(
-              tx,
-              {
-                operationId: id,
-                from: 'running',
-                to: 'needs_reconciliation',
-                applyOutcome: 'unknown',
-                lease,
-                actor: WORKER_ACTOR,
-                errorCode: 'OUTCOME_UNKNOWN',
-              },
-              clock,
-            ),
+          : outcome === 'not_applied'
+            ? transitionOperation(
+                tx,
+                {
+                  operationId: id,
+                  from: 'running',
+                  to: 'failed',
+                  applyOutcome: 'not_applied',
+                  verificationOutcome: 'not_applicable',
+                  lease,
+                  actor: WORKER_ACTOR,
+                  ...(refusal === undefined
+                    ? {}
+                    : {
+                        errorCode: refusal.errorCode,
+                        ...(refusal.detail === undefined ? {} : { detail: refusal.detail }),
+                      }),
+                },
+                clock,
+              )
+            : transitionOperation(
+                tx,
+                {
+                  operationId: id,
+                  from: 'running',
+                  to: 'needs_reconciliation',
+                  applyOutcome: 'unknown',
+                  lease,
+                  actor: WORKER_ACTOR,
+                  errorCode: 'OUTCOME_UNKNOWN',
+                },
+                clock,
+              ),
     )
   }
 
@@ -489,8 +518,8 @@ async function drive(
         return 'unknown' as const
       }),
     )
-    await step(store, id, 'reconcile', 'step_finished', outcome)
     if (outcome === 'unknown') {
+      await step(store, id, 'reconcile', 'step_finished', outcome)
       await store.query(
         'operations.lease.drop_attention',
         `UPDATE operations.operations SET lease_owner = NULL, lease_expires_at = NULL
@@ -503,32 +532,38 @@ async function drive(
         takenOver: claim.takenOver,
       }
     }
-    operation = await store.transaction('operations.driver.reconciled_again', (tx) =>
-      transitionOperation(
-        tx,
-        outcome === 'applied'
-          ? {
-              operationId: id,
-              from: 'needs_attention',
-              to: 'verifying',
-              applyOutcome: 'applied',
-              verificationOutcome: 'pending',
-              lease,
-              actor: WORKER_ACTOR,
-              detail: { reason: 'reconciled_again' },
-            }
-          : {
-              operationId: id,
-              from: 'needs_attention',
-              to: 'failed',
-              applyOutcome: 'not_applied',
-              verificationOutcome: 'not_applicable',
-              lease,
-              actor: WORKER_ACTOR,
-              detail: { reason: 'reconciled_again' },
-            },
-        clock,
-      ),
+    operation = await finishStep(
+      store,
+      'operations.driver.reconciled_again',
+      id,
+      'reconcile',
+      outcome,
+      (tx) =>
+        transitionOperation(
+          tx,
+          outcome === 'applied' || outcome === 'partially_applied'
+            ? {
+                operationId: id,
+                from: 'needs_attention',
+                to: 'verifying',
+                applyOutcome: outcome,
+                verificationOutcome: 'pending',
+                lease,
+                actor: WORKER_ACTOR,
+                detail: { reason: 'reconciled_again' },
+              }
+            : {
+                operationId: id,
+                from: 'needs_attention',
+                to: 'failed',
+                applyOutcome: 'not_applied',
+                verificationOutcome: 'not_applicable',
+                lease,
+                actor: WORKER_ACTOR,
+                detail: { reason: 'reconciled_again' },
+              },
+          clock,
+        ),
     )
   }
 
@@ -540,49 +575,54 @@ async function drive(
         return 'unknown' as const
       }),
     )
-    await step(store, id, 'reconcile', 'step_finished', outcome)
-    operation = await store.transaction('operations.driver.reconciled', (tx) =>
-      outcome === 'applied'
-        ? transitionOperation(
-            tx,
-            {
-              operationId: id,
-              from: 'needs_reconciliation',
-              to: 'verifying',
-              applyOutcome: 'applied',
-              verificationOutcome: 'pending',
-              lease,
-              actor: WORKER_ACTOR,
-            },
-            clock,
-          )
-        : outcome === 'not_applied'
+    operation = await finishStep(
+      store,
+      'operations.driver.reconciled',
+      id,
+      'reconcile',
+      outcome,
+      (tx) =>
+        outcome === 'applied' || outcome === 'partially_applied'
           ? transitionOperation(
               tx,
               {
                 operationId: id,
                 from: 'needs_reconciliation',
-                to: 'failed',
-                applyOutcome: 'not_applied',
-                verificationOutcome: 'not_applicable',
+                to: 'verifying',
+                applyOutcome: outcome,
+                verificationOutcome: 'pending',
                 lease,
                 actor: WORKER_ACTOR,
               },
               clock,
             )
-          : transitionOperation(
-              tx,
-              {
-                operationId: id,
-                from: 'needs_reconciliation',
-                to: 'needs_attention',
-                verificationOutcome: 'pending',
-                lease,
-                actor: WORKER_ACTOR,
-                errorCode: 'OUTCOME_UNKNOWN',
-              },
-              clock,
-            ),
+          : outcome === 'not_applied'
+            ? transitionOperation(
+                tx,
+                {
+                  operationId: id,
+                  from: 'needs_reconciliation',
+                  to: 'failed',
+                  applyOutcome: 'not_applied',
+                  verificationOutcome: 'not_applicable',
+                  lease,
+                  actor: WORKER_ACTOR,
+                },
+                clock,
+              )
+            : transitionOperation(
+                tx,
+                {
+                  operationId: id,
+                  from: 'needs_reconciliation',
+                  to: 'needs_attention',
+                  verificationOutcome: 'pending',
+                  lease,
+                  actor: WORKER_ACTOR,
+                  errorCode: 'OUTCOME_UNKNOWN',
+                },
+                clock,
+              ),
     )
     if (operation.state === 'needs_attention') {
       await store.query(
@@ -610,49 +650,54 @@ async function drive(
             return 'error' as const
           }),
       )
-      await step(store, id, 'verify', 'step_finished', verification)
     }
-    operation = await store.transaction('operations.driver.verified', (tx) =>
-      verification === 'passed' || verification === 'not_applicable'
-        ? transitionOperation(
-            tx,
-            {
-              operationId: id,
-              from: 'verifying',
-              to: 'succeeded',
-              verificationOutcome: verification,
-              lease,
-              actor: WORKER_ACTOR,
-            },
-            clock,
-          )
-        : verification === 'error'
+    operation = await finishStep(
+      store,
+      'operations.driver.verified',
+      id,
+      kind.verifies ? 'verify' : undefined,
+      verification,
+      (tx) =>
+        verification === 'passed' || verification === 'not_applicable'
           ? transitionOperation(
               tx,
               {
                 operationId: id,
                 from: 'verifying',
-                to: 'needs_attention',
-                verificationOutcome: 'error',
-                lease,
-                actor: WORKER_ACTOR,
-                errorCode: 'VERIFICATION_ERROR',
-              },
-              clock,
-            )
-          : transitionOperation(
-              tx,
-              {
-                operationId: id,
-                from: 'verifying',
-                to: 'verification_failed',
+                to: 'succeeded',
                 verificationOutcome: verification,
                 lease,
                 actor: WORKER_ACTOR,
-                errorCode: 'VERIFICATION_FAILED',
               },
               clock,
-            ),
+            )
+          : verification === 'error'
+            ? transitionOperation(
+                tx,
+                {
+                  operationId: id,
+                  from: 'verifying',
+                  to: 'needs_attention',
+                  verificationOutcome: 'error',
+                  lease,
+                  actor: WORKER_ACTOR,
+                  errorCode: 'VERIFICATION_ERROR',
+                },
+                clock,
+              )
+            : transitionOperation(
+                tx,
+                {
+                  operationId: id,
+                  from: 'verifying',
+                  to: 'verification_failed',
+                  verificationOutcome: verification,
+                  lease,
+                  actor: WORKER_ACTOR,
+                  errorCode: 'VERIFICATION_FAILED',
+                },
+                clock,
+              ),
     )
     if (operation.state === 'needs_attention') {
       await store.query(

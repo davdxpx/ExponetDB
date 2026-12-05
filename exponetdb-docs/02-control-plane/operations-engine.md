@@ -478,6 +478,17 @@ transaction, after the locks, the binding check and the admission
 ([`audit.md` §3](./audit.md)): the installation-wide audit chain lock is
 never held while a target answers, and never taken before a domain row.
 
+**[DECIDED]** (maturation STB-11, STB-12, STB-13, 2026-12-05) The start
+compares the plan's kind version with the kind the worker runs, as accept
+does: an operation queued under another version (an upgrade meanwhile) ends
+`failed` / `not_started` with `PLAN_STALE` (`kindVersion`), so new code never
+runs an old plan. A step's `step_finished` event is written in the
+transaction of the transition that records its outcome, so a Control Store
+blip between them cannot turn a known outcome into a reconciliation. A
+kind's `reconcile` may answer `partially_applied` (a migration plan of which
+only some migrations are in the target's ledger), so a takeover never
+overstates what ran; the operation then verifies as `partially_applied`.
+
 **[DECIDED]** (maturation STB-02, 2026-12-05) **Cancel after a lost
 worker.** A person may cancel a `queued` operation whose lease has run out
 (a worker crashed between its claim and its start): the guard of the
