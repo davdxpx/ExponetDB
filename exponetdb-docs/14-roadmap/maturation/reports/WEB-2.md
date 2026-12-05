@@ -94,7 +94,18 @@ health). Commits `9053eb4`, `5c79e14`.
 
 ### 2.1 Full suites
 
-FULL_SUITE_RESULTS
+- `apps/web` full suite (`bunx vitest run`, run on the tree at `5c79e14` plus the CIMD sheet):
+  170 files, 2536 tests, **1 failure**: the catalog's sentence-case rule caught the erasure
+  impact messages starting lowercase; fixed in the next commit and the i18n, access and admin
+  suites rerun green (195 tests). The changes after that run (CIMD sheet, service-account roles)
+  were tested with their suites (access, admin: all pass); the full suite was rerun at the end,
+  see §2.2.
+- `packages/ui-patterns` full suite: 93 files, 1151 tests, all pass.
+- `packages/ui` full suite: UI_RESULT
+
+### 2.2 Final full web suite
+
+FINAL_RESULT
 
 Tests were migrated, never weakened: every list test that acted on a card now acts on the
 resource's page, and keeps its assertions (hostile text, read states, proofs, secrets once, no
@@ -105,6 +116,20 @@ impact and the lifecycle block. One test fixture was corrected to the contract: 
 client's id is `cli_…` (it was `ocl_…`).
 
 No browser walkthrough was run (NOT EXECUTED): the pages were not checked visually in Chromium.
+
+### 2.3 Walkthrough findings folded in (UXT-3, orchestrator note of 2026-12-05)
+
+- F-1 (P1) **done**: a service account gets a role on its own page (Roles section with the
+  binding form planning a binding for the account).
+- F-12 **done**: the service account page and list show the account's roles; a binding read
+  that failed or was cut says so, never "No role".
+- F-5 **partly done**: the removal dialog names the role, the scope and the holder; scopes
+  still show `env_`/`tgt_` ids where names exist (needs the registry reads in the binding list,
+  or names on the binding view from the backend).
+- F-9, F-14, F-15 **not done** here: F-9 (navigation and actions that only lead to refusals for
+  viewers and developers) is shell and SQL work, F-15 is the audit page, both outside this
+  workstream's files; F-14 (unlabeled API keys) needs a decision whether a label becomes
+  required (contract) or only suggested.
 
 ## 3. Files outside the listed ownership (small, additive)
 
