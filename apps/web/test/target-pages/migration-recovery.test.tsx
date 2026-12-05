@@ -175,6 +175,20 @@ describe('recovery from the migration history', () => {
     expect(w.callsTo('POST', /\/verifications$/)).toHaveLength(1)
   })
 
+  it("returns the focus to the row's Actions button when the dialog opened from its menu closes (REV-WEB1 R2-1)", async () => {
+    const user = userEvent.setup()
+    mountOps(page(), world())
+    const trigger = within(await row(2)).getByRole('button', { name: 'Actions for add_orders_2' })
+    await user.click(trigger)
+    await user.click(await screen.findByRole('menuitem', { name: 'Verify again' }))
+    await screen.findByRole('dialog', { name: 'Run the verification again' })
+    // The menu item that opened the dialog is gone by now.
+    expect(screen.queryByRole('menuitem', { name: 'Verify again' })).toBeNull()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+
   it('offers no rollback for a reverted or imported row', async () => {
     mountOps(
       page(),
