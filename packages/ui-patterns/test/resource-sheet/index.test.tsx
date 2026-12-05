@@ -70,7 +70,12 @@ function ProductSheet({
       }}
     >
       <label htmlFor="name">Display name</label>
-      <input id="name" value={name} onChange={(event) => setName(event.target.value)} />
+      <input
+        id="name"
+        value={name}
+        aria-invalid={problem === '' ? undefined : true}
+        onChange={(event) => setName(event.target.value)}
+      />
       <ResourceSheetAlert>{problem}</ResourceSheetAlert>
     </ResourceSheet>
   )
@@ -169,5 +174,16 @@ describe('ResourceSheetAlert', () => {
     expect(container).toBeEmptyDOMElement()
     rerender(<ResourceSheetAlert>The server refused it. (CONFLICT)</ResourceSheetAlert>)
     expect(screen.getByRole('alert')).toHaveTextContent('The server refused it. (CONFLICT)')
+  })
+
+  it('moves focus to the first invalid field after a refused submit', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    render(<Page onSubmit={onSubmit} />)
+    await user.click(screen.getByRole('button', { name: 'New product' }))
+    const sheet = await screen.findByRole('dialog', { name: 'New product' })
+    await user.click(within(sheet).getByRole('button', { name: 'Create plan to add product' }))
+    await waitFor(() => expect(within(sheet).getByLabelText('Display name')).toHaveFocus())
+    expect(onSubmit).not.toHaveBeenCalled()
   })
 })

@@ -47,6 +47,8 @@ export const resourceFormMessages = {
   'infra.clusters.loadMore': 'Load more clusters',
   'infra.nodes.loadMore': 'Load more nodes',
   'infra.clusters.declared': 'Declared: {tier}',
+  'infra.clusters.declared.none': 'Declared: none, treated as production',
+  'infra.clusters.tier.targets': 'Targets:',
   'infra.register.server': 'Server',
   'infra.register.server.hint':
     'The server the cluster runs on, if it is registered. The server then lists it, and the server cannot be removed while it is there.',

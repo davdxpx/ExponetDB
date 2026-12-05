@@ -58,6 +58,7 @@ export function PersonDetail({
   bindingsPartial = false,
   line,
   canManage,
+  isYou,
   onRevealed,
 }: PersonCardProps): ReactNode {
   const facts: KeyValueItem[] = [
@@ -116,16 +117,32 @@ export function PersonDetail({
         <Bindings
           bindings={bindings}
           line={line}
-          canManage={canManage && live}
+          canManage={canManage && live && !isYou}
           partial={bindingsPartial}
           holder={identity.displayName ?? identity.email ?? identity.label}
+          emptyText={
+            identity.state === 'erased'
+              ? t('access.bindings.none.erased')
+              : identity.state === 'disabled'
+                ? t('people.bindings.none.disabled')
+                : undefined
+          }
         />
         {canManage && (identity.state === 'active' || identity.state === 'invited') ? (
           <BindingForm identityId={identity.id} line={line} />
         ) : null}
       </DetailSection>
 
-      {canManage ? <PersonActions identity={identity} line={line} onRevealed={onRevealed} /> : null}
+      {canManage && isYou ? (
+        // Your own lifecycle is decided by another owner or administrator, never from here.
+        <LifecycleSection
+          id="person-lifecycle"
+          title={t('access.lifecycle.title')}
+          empty={t('people.lifecycle.self')}
+        />
+      ) : canManage ? (
+        <PersonActions identity={identity} line={line} onRevealed={onRevealed} />
+      ) : null}
     </article>
   )
 }
@@ -137,6 +154,7 @@ export function Bindings({
   canManage,
   partial,
   holder,
+  emptyText,
 }: {
   readonly bindings: readonly RoleBinding[] | undefined
   readonly line: StatusLine
@@ -145,6 +163,8 @@ export function Bindings({
   readonly partial: boolean
   /** Who holds the roles, named in the removal dialog. */
   readonly holder?: string
+  /** What "no role" means for this identity (its kind and state); the person default otherwise. */
+  readonly emptyText?: string
 }): ReactNode {
   if (bindings === undefined) {
     return <p className="text-sm text-foreground-lighter">{t('people.bindings.unknown')}</p>
@@ -153,7 +173,11 @@ export function Bindings({
     return <p className="text-sm text-foreground-lighter">{t('people.bindings.notAllRead')}</p>
   }
   if (bindings.length === 0) {
-    return <p className="text-sm text-foreground-lighter">{t('people.bindings.none')}</p>
+    return (
+      <p className="text-sm text-foreground-lighter" data-bindings="none">
+        {emptyText ?? t('people.bindings.none')}
+      </p>
+    )
   }
   return (
     <ul className="bindings flex flex-col gap-1">

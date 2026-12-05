@@ -100,12 +100,14 @@ the three paths are sign-in return targets
 (`apps/web/src/lib/navigation/links.ts`) and have a breadcrumb trail
 (Access, the list, the id). Erasing a person or a service account is a typed
 confirmation with the name, and the dialog states what the erasure plan
-removes (name, e-mail, profile, sessions, factors, unused links, the active
-role bindings with their count), what only stops working (active grants and
-API keys, counted: a token or key authenticates only an active identity,
-`packages/auth/src/oauth/bearer.ts`) and what stays (audit, plans and
-operations with the id and a pseudonymous label; the last owner can never be
-erased). A new service account is created from the header's "New service
+removes (name, e-mail, profile, sessions, factors and unused links of a
+person; the active role bindings with their count), what the Control Store
+revokes in the same transaction (active grants and API keys, counted, with
+the reason `identity_erased`, and a service account's OAuth client disabled:
+`oauth.identity_left_active()` in the oauth-delegation bundle) and what stays
+(audit, plans and operations with the id and a pseudonymous label; the last
+owner can never be erased). A person's own page offers neither removal of
+their own roles nor disabling or erasing themselves. A new service account is created from the header's "New service
 account" sheet and opens on its page; a person is invited from the header's
 "Invite person" sheet, the one-time link is shown once on the list page, and
 "Assign a role" leads to the new person's page. The people list keeps its

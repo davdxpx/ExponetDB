@@ -163,17 +163,21 @@ function ClusterName({ cluster }: { readonly cluster: Cluster }): ReactNode {
 function ClusterTier({ cluster }: { readonly cluster: Cluster }): ReactNode {
   const declared = cluster.declaredTier ?? null
   return (
+    // Two different facts, each labeled: what the placed targets make it, what was declared.
     <span className="flex flex-col items-start gap-1">
-      {cluster.derivedTier === null ? (
-        <span className="text-sm">{t('infra.tier.noneDerived')}</span>
-      ) : (
-        <span data-derived={cluster.derivedTier}>
-          <TierChip tier={cluster.derivedTier} />
-        </span>
-      )}
+      <span className="inline-flex flex-wrap items-center gap-1.5 text-sm">
+        <span className="text-xs text-foreground-light">{t('infra.clusters.tier.targets')}</span>
+        {cluster.derivedTier === null ? (
+          <span>{t('infra.tier.noneDerived')}</span>
+        ) : (
+          <span data-derived={cluster.derivedTier}>
+            <TierChip tier={cluster.derivedTier} />
+          </span>
+        )}
+      </span>
       <span data-declared={declared ?? 'undeclared'} className="text-xs text-foreground-light">
         {declared === null
-          ? t('infra.cluster.tier.undeclared')
+          ? t('infra.clusters.declared.none')
           : t('infra.clusters.declared', {
               tier: t(declared === 'prod' ? 'settings.tier.prod' : 'settings.tier.nonprod'),
             })}

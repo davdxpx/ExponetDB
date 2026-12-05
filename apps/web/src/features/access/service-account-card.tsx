@@ -158,6 +158,11 @@ export function ServiceAccountDetail({
           canManage={canManage && account.state !== 'erased'}
           partial={roles.data?.nextCursor != null}
           holder={account.displayName ?? account.label}
+          emptyText={
+            account.state === 'erased'
+              ? t('access.bindings.none.erased')
+              : t('access.service.roles.none')
+          }
         />
         {canManage && active ? <BindingForm identityId={account.id} line={line} /> : null}
       </DetailSection>

@@ -25,7 +25,8 @@ import { useDirtyGuard } from '../form/dirty-guard.tsx'
  * - While `dirty`, a close the person asks for goes through the in-app "Discard changes?"
  *   dialog first (never a native dialog); "Keep editing" leaves the sheet and its fields as
  *   they were.
- * - The form has `noValidate`: the caller validates and shows each problem next to its field.
+ * - The form has `noValidate`: the caller validates and shows each problem next to its field
+ *   (with `aria-invalid="true"`); after a submit the first such field takes focus.
  *
  * Mount it while it is open (`{open ? <ProductSheet … /> : null}`) to start every opening with
  * fresh fields; focus returns to the control that opened it when it closes.
@@ -118,7 +119,18 @@ export function ResourceSheet({
           onSubmit={(event) => {
             event.preventDefault()
             if (pending) return
-            void onSubmit(event)
+            const form = event.currentTarget
+            void Promise.resolve(onSubmit(event)).then(() => {
+              // After the caller rendered its field errors: the first invalid field takes focus,
+              // unless the person already moved it elsewhere or the sheet closed.
+              setTimeout(() => {
+                if (!form.isConnected) return
+                const active = document.activeElement
+                if (active !== null && active !== document.body && !form.contains(active)) return
+                const invalid = form.querySelector<HTMLElement>('[aria-invalid="true"]')
+                invalid?.focus()
+              }, 0)
+            })
           }}
         >
           <div
