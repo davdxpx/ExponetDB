@@ -56,7 +56,11 @@ export function runServe(
     publicListen: config.listen,
     extraChecks: (services, runtime) => {
       access = composeAccess(config, services, runtime)
-      return [liveWorkerCheck(services.store), access.roleCatalogCheck, access.scopeCatalogCheck]
+      return [
+        liveWorkerCheck(services.store, runtime.metrics),
+        access.roleCatalogCheck,
+        access.scopeCatalogCheck,
+      ]
     },
     publicSurface: async (services, runtime) => {
       const composed = access ?? composeAccess(config, services, runtime)

@@ -8,8 +8,10 @@ import {
   markStopped,
   pruneHeartbeats,
   registerProcess,
+  overdueTasks,
   registerTasks,
   releaseTasks,
+  renewTask,
   taskStates,
 } from '../src/index.ts'
 import { type MigratedTestDatabase, migratedTestDatabase } from '../src/testing/index.ts'
@@ -146,6 +148,25 @@ describe('maintenance task leases', () => {
       lastReason: 'export_failed',
       consecutiveFailures: 1,
     })
+  })
+
+  // STB-08: a task that ran past its 300 s lease was claimed and run a second time by another
+  // worker, and a hung task was invisible until it failed three times.
+  it('a renewed lease keeps a long task from running twice, and an overrun shows as overdue', async () => {
+    const worker = db.store('exdb_worker')
+    await registerTasks(worker, ['test.delta'])
+    const owner = prc()
+    expect(await claimDueTask(worker, owner, ['test.delta'], 1)).toBe('test.delta')
+    expect(await renewTask(worker, 'test.delta', owner, 30)).toBe(true)
+    expect(await renewTask(worker, 'test.delta', prc(), 30)).toBe(false)
+    await new Promise((r) => setTimeout(r, 1200))
+    expect(await claimDueTask(worker, prc(), ['test.delta'], 30)).toBeUndefined()
+    expect(await overdueTasks(worker, (t) => (t === 'test.delta' ? 1 : 3600))).toEqual([
+      'test.delta',
+    ])
+    expect(await overdueTasks(worker, () => 3600)).toEqual([])
+    expect(await finishTask(worker, 'test.delta', owner, 'succeeded', null, 60)).toBe(true)
+    expect(await overdueTasks(worker, () => 0)).toEqual([])
   })
 
   it('a graceful shutdown releases leases without recording a run', async () => {
