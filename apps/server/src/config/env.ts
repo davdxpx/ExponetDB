@@ -48,7 +48,7 @@ const VARIABLES: Readonly<Record<string, Spec>> = {
     ],
   },
   // SEC-07: `disable` acknowledges a plaintext Control Store connection to a non-loopback host
-  // (a private container network); unset, such a URL needs `sslmode=verify-full`.
+  // (a private container network); `require` refuses one; unset, it starts with a warning.
   EXPONETDB_CONTROL_STORE_TLS: {
     programs: [
       ...ROLES,
@@ -122,9 +122,25 @@ export interface CommonConfig {
   readonly otlpEndpoint: string | undefined
 }
 
+/**
+ * How a program reaches the Control Store (SEC-07): on this machine (`local`), with the
+ * server's certificate and name verified (`verified`), in plaintext acknowledged with
+ * `EXPONETDB_CONTROL_STORE_TLS=disable` (`acknowledged`), or, without acknowledgement, in
+ * plaintext (`plaintext`) or encrypted without verifying the server (`unverified`). The last two
+ * start with a warning and a readiness finding.
+ */
+export type ControlStoreTransport =
+  | 'local'
+  | 'verified'
+  | 'acknowledged'
+  | 'plaintext'
+  | 'unverified'
+
 export interface StoreConfig extends CommonConfig {
   /** Secret: never logged, never part of an error. */
   readonly controlStoreUrl: string
+  /** Absent in configurations built by hand (tests): judged as `local`. */
+  readonly controlStoreTransport?: ControlStoreTransport
 }
 
 export interface RoleConfig extends StoreConfig {
@@ -316,11 +332,15 @@ function common(r: Reader): CommonConfig {
   }
 }
 
-function storeUrl(r: Reader): string {
+function storeConnection(r: Reader): {
+  readonly controlStoreUrl: string
+  readonly controlStoreTransport: ControlStoreTransport
+} {
   const value = r.required('EXPONETDB_CONTROL_STORE_URL')
   if (value === undefined) {
-    return ''
+    return { controlStoreUrl: '', controlStoreTransport: 'local' }
   }
+  let transport: ControlStoreTransport = 'local'
   try {
     const url = new URL(value)
     if (
@@ -332,41 +352,66 @@ function storeUrl(r: Reader): string {
     ) {
       r.invalid('EXPONETDB_CONTROL_STORE_URL')
     } else {
-      storeTransport(r, url)
+      transport = storeTransport(r, url)
     }
   } catch {
     r.invalid('EXPONETDB_CONTROL_STORE_URL')
   }
-  return value
+  return { controlStoreUrl: value, controlStoreTransport: transport }
 }
 
 /**
  * SEC-07 ([deployment.md §2](../../../../exponetdb-docs/12-operations/deployment.md#2-configuration)):
  * the Control Store carries the SCRAM exchange, every grant, plan and audit
  * event. A connection to anything but this machine (a loopback host or a
- * Unix socket) must verify the server's certificate and name
- * (`sslmode=verify-full`), unless `EXPONETDB_CONTROL_STORE_TLS=disable`
- * acknowledges plaintext on a private network (a container network on one
- * host). The opt-out is never implied and has no other value.
+ * Unix socket) should verify the server's certificate and name
+ * (`sslmode=verify-full`). Staged rollout (orchestrator review of SEC-07):
+ *
+ * - unset: plaintext or an unverified TLS mode still starts, with a startup
+ *   warning and the readiness finding `control_store_plaintext` or
+ *   `control_store_unverified` (refusal is a planned default, OD-82);
+ * - `require`: such a URL is refused at startup;
+ * - `disable`: plaintext on a private network is acknowledged; no warning.
  */
-function storeTransport(r: Reader, url: URL): void {
-  const optOut = r.raw('EXPONETDB_CONTROL_STORE_TLS')
-  if (optOut !== undefined && optOut !== 'disable') {
+function storeTransport(r: Reader, url: URL): ControlStoreTransport {
+  const mode = r.raw('EXPONETDB_CONTROL_STORE_TLS')
+  if (mode !== undefined && mode !== 'disable' && mode !== 'require') {
     r.invalid('EXPONETDB_CONTROL_STORE_TLS')
-    return
+    return 'local'
   }
   const host = url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname
   const socket = url.searchParams.get('host')?.startsWith('/') === true
-  if (isLoopback(host) || socket || optOut === 'disable') {
-    return
+  if (isLoopback(host) || socket) {
+    return 'local'
   }
   const sslmode = url.searchParams.get('sslmode')
-  if (sslmode === null || sslmode === 'disable' || sslmode === 'prefer' || sslmode === 'allow') {
-    r.invalid('EXPONETDB_CONTROL_STORE_URL', 'tls_required')
-  } else if (sslmode !== 'verify-full') {
-    // `require` and `verify-ca` encrypt without proving the server's name.
-    r.invalid('EXPONETDB_CONTROL_STORE_URL', 'tls_verify_full_required')
+  if (sslmode === 'verify-full') {
+    return 'verified'
   }
+  if (mode === 'disable') {
+    return 'acknowledged'
+  }
+  const plaintext =
+    sslmode === null || sslmode === 'disable' || sslmode === 'prefer' || sslmode === 'allow'
+  if (mode === 'require') {
+    // `require` and `verify-ca` encrypt without proving the server's name.
+    r.invalid(
+      'EXPONETDB_CONTROL_STORE_URL',
+      plaintext ? 'tls_required' : 'tls_verify_full_required',
+    )
+  }
+  return plaintext ? 'plaintext' : 'unverified'
+}
+
+/** The readiness finding of a Control Store transport, or undefined when there is none (SEC-07). */
+export function controlStoreTransportFinding(
+  transport: ControlStoreTransport | undefined,
+): 'control_store_plaintext' | 'control_store_unverified' | undefined {
+  return transport === 'plaintext'
+    ? 'control_store_plaintext'
+    : transport === 'unverified'
+      ? 'control_store_unverified'
+      : undefined
 }
 
 type RoleBase = Omit<RoleConfig, 'installationId'> & {
@@ -406,7 +451,7 @@ function roleBase(r: Reader, role: RoleName): RoleBase {
   return {
     ...common(r),
     role,
-    controlStoreUrl: storeUrl(r),
+    ...storeConnection(r),
     installationId: isId('ins', installation) ? installation : undefined,
     keyringEnv: { EXPONETDB_KEYRING: inline, EXPONETDB_KEYRING_FILE: file },
     internalListen: endpoint(r, 'EXPONETDB_INTERNAL_LISTEN', '127.0.0.1:9464'),
@@ -543,9 +588,9 @@ function volumeBytes(r: Reader): { controlStoreVolumeBytes?: number } {
 export function authOperatorConfig(env: Env): AuthOperatorConfig {
   const r = new Reader(env, 'auth_operator')
   const base = common(r)
-  const controlStoreUrl = storeUrl(r)
+  const store = storeConnection(r)
   const origin = publicOrigin(r)
-  return r.done({ ...base, controlStoreUrl, publicUrl: origin, webauthnRpId: rpId(r, origin) })
+  return r.done({ ...base, ...store, publicUrl: origin, webauthnRpId: rpId(r, origin) })
 }
 
 function auditExport(r: Reader): AuditExportConfig {
@@ -634,7 +679,7 @@ export function nodePkiCommandConfig(env: Env): StoreConfig & { keyringEnv: Env 
   const base = common(r)
   return r.done({
     ...base,
-    controlStoreUrl: storeUrl(r),
+    ...storeConnection(r),
     keyringEnv: {
       EXPONETDB_KEYRING: r.raw('EXPONETDB_KEYRING'),
       EXPONETDB_KEYRING_FILE: r.raw('EXPONETDB_KEYRING_FILE'),
@@ -649,7 +694,7 @@ export function storeCommandConfig(
 ): StoreConfig {
   const r = new Reader(env, program)
   const base = common(r)
-  return r.done({ ...base, controlStoreUrl: storeUrl(r) })
+  return r.done({ ...base, ...storeConnection(r) })
 }
 
 /** `exponetdb keyring status`: the keyring and a Control Store login to compare it with. */
@@ -658,7 +703,7 @@ export function keyringCommandConfig(env: Env): StoreConfig & { keyringEnv: Env 
   const base = common(r)
   return r.done({
     ...base,
-    controlStoreUrl: storeUrl(r),
+    ...storeConnection(r),
     keyringEnv: {
       EXPONETDB_KEYRING: r.raw('EXPONETDB_KEYRING'),
       EXPONETDB_KEYRING_FILE: r.raw('EXPONETDB_KEYRING_FILE'),

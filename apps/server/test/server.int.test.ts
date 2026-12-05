@@ -157,6 +157,7 @@ describe('the three roles from one build', () => {
         expect.objectContaining({ name: 'keyring', status: 'pass' }),
         expect.objectContaining({ name: 'audit_partitions', status: 'pass' }),
         expect.objectContaining({ name: 'clock_skew', status: 'pass' }),
+        expect.objectContaining({ name: 'control_store_transport', status: 'pass' }),
         expect.objectContaining({ name: 'workers', status: 'warn', reason: 'no_live_worker' }),
       ]),
     )
@@ -194,6 +195,56 @@ describe('the three roles from one build', () => {
         `SELECT stopped_at IS NOT NULL AS stopped FROM control.process_heartbeats WHERE role = 'serve'`,
       )
     expect(rows.every((r) => r.bool('stopped'))).toBe(true)
+  })
+
+  it('serve: starts on an unverified Control Store connection, warns once and reports it (SEC-07)', async () => {
+    // What the configuration reads from a plaintext URL to another host without
+    // EXPONETDB_CONTROL_STORE_TLS (the URL here stays the test's loopback one).
+    const serve = await start((hooks) =>
+      runServe(serveConfig({ controlStoreTransport: 'plaintext', logLevel: 'info' }), hooks),
+    )
+    const ready = await eventually(
+      () => get(serve.ports.public, '/healthz/ready'),
+      (r) => r.status === 200,
+    )
+    expect(ready).toMatchObject({ status: 200, body: { status: 'degraded' } })
+    const detail = await get(serve.ports.internal, '/healthz/detail')
+    expect(detail.body['checks']).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'control_store_transport',
+          severity: 'degrading',
+          status: 'warn',
+          reason: 'control_store_plaintext',
+        }),
+      ]),
+    )
+    const warnings = serve.logs.filter((l) => l.includes('startup.control_store_transport'))
+    expect(warnings).toHaveLength(1)
+    expect(JSON.parse(warnings[0] ?? '{}')).toMatchObject({
+      level: 'warn',
+      reason: 'control_store_plaintext',
+    })
+    // Never the URL or its credentials.
+    expect(serve.logs.join('\n')).not.toContain(db.url('exdb_serve'))
+    expect(await serve.stop()).toBe(0)
+
+    // Acknowledged plaintext: no warning, no finding.
+    const quiet = await start((hooks) =>
+      runServe(serveConfig({ controlStoreTransport: 'acknowledged', logLevel: 'info' }), hooks),
+    )
+    await eventually(
+      () => get(quiet.ports.public, '/healthz/ready'),
+      (r) => r.status === 200,
+    )
+    const quietDetail = await get(quiet.ports.internal, '/healthz/detail')
+    expect(quietDetail.body['checks']).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'control_store_transport', status: 'pass' }),
+      ]),
+    )
+    expect(quiet.logs.some((l) => l.includes('startup.control_store_transport'))).toBe(false)
+    expect(await quiet.stop()).toBe(0)
   })
 
   it('worker: runs the maintenance tasks, exports checkpoints, and becomes ready', async () => {

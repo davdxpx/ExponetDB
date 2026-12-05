@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   authOperatorConfig,
   ConfigError,
+  controlStoreTransportFinding,
   gatewayConfig,
   serveConfig,
   storeCommandConfig,
@@ -37,22 +38,61 @@ function problems(fn: () => unknown): { variable: string; reason: string }[] {
   throw new Error('expected a configuration error')
 }
 
-describe('the transport to the Control Store (SEC-07)', () => {
+describe('the transport to the Control Store (SEC-07, staged)', () => {
   const at = (rest: string) =>
     ['postgres://exdb_serve:', 's3cr3t-password-value', `@${rest}`].join('')
+  const UNVERIFIED = [
+    ['control-store:5432/exponetdb_control', 'tls_required', 'plaintext'],
+    ['10.8.2.2:5432/exponetdb_control?sslmode=disable', 'tls_required', 'plaintext'],
+    ['db.internal:5432/exponetdb_control?sslmode=prefer', 'tls_required', 'plaintext'],
+    [
+      'db.internal:5432/exponetdb_control?sslmode=require',
+      'tls_verify_full_required',
+      'unverified',
+    ],
+    [
+      'db.internal:5432/exponetdb_control?sslmode=verify-ca',
+      'tls_verify_full_required',
+      'unverified',
+    ],
+  ] as const
 
-  it('refuses a plaintext URL to another host, and one that does not verify the name', () => {
-    for (const [rest, reason] of [
-      ['control-store:5432/exponetdb_control', 'tls_required'],
-      ['10.8.2.2:5432/exponetdb_control?sslmode=disable', 'tls_required'],
-      ['db.internal:5432/exponetdb_control?sslmode=prefer', 'tls_required'],
-      ['db.internal:5432/exponetdb_control?sslmode=require', 'tls_verify_full_required'],
-      ['db.internal:5432/exponetdb_control?sslmode=verify-ca', 'tls_verify_full_required'],
-    ] as const) {
+  it('starts a plaintext or unverified URL to another host by default, marked for a warning', () => {
+    for (const [rest, , transport] of UNVERIFIED) {
+      expect(
+        serveConfig({ ...serveBase, EXPONETDB_CONTROL_STORE_URL: at(rest) }),
+        rest,
+      ).toMatchObject({ controlStoreUrl: at(rest), controlStoreTransport: transport })
+      expect(
+        storeCommandConfig({ EXPONETDB_CONTROL_STORE_URL: at(rest) }, 'migrate')
+          .controlStoreTransport,
+        rest,
+      ).toBe(transport)
+    }
+    expect(controlStoreTransportFinding('plaintext')).toBe('control_store_plaintext')
+    expect(controlStoreTransportFinding('unverified')).toBe('control_store_unverified')
+  })
+
+  it('refuses them with EXPONETDB_CONTROL_STORE_TLS=require', () => {
+    for (const [rest, reason] of UNVERIFIED) {
       for (const config of [
-        () => serveConfig({ ...serveBase, EXPONETDB_CONTROL_STORE_URL: at(rest) }),
-        () => workerConfig({ ...base, EXPONETDB_CONTROL_STORE_URL: at(rest) }),
-        () => storeCommandConfig({ EXPONETDB_CONTROL_STORE_URL: at(rest) }, 'migrate'),
+        () =>
+          serveConfig({
+            ...serveBase,
+            EXPONETDB_CONTROL_STORE_URL: at(rest),
+            EXPONETDB_CONTROL_STORE_TLS: 'require',
+          }),
+        () =>
+          workerConfig({
+            ...base,
+            EXPONETDB_CONTROL_STORE_URL: at(rest),
+            EXPONETDB_CONTROL_STORE_TLS: 'require',
+          }),
+        () =>
+          storeCommandConfig(
+            { EXPONETDB_CONTROL_STORE_URL: at(rest), EXPONETDB_CONTROL_STORE_TLS: 'require' },
+            'migrate',
+          ),
       ]) {
         expect(problems(config), rest).toEqual([
           { variable: 'EXPONETDB_CONTROL_STORE_URL', reason },
@@ -61,26 +101,14 @@ describe('the transport to the Control Store (SEC-07)', () => {
     }
   })
 
-  it('accepts verify-full, this machine, a Unix socket, and the explicit opt-out', () => {
-    for (const rest of [
-      'db.internal:5432/exponetdb_control?sslmode=verify-full&sslrootcert=/run/ca.pem',
-      '127.0.0.1:5432/exponetdb_control',
-      'localhost:5432/exponetdb_control',
-      '[::1]:5432/exponetdb_control',
-      'ignored:5432/exponetdb_control?host=/var/run/postgresql',
-    ]) {
-      expect(
-        serveConfig({ ...serveBase, EXPONETDB_CONTROL_STORE_URL: at(rest) }).controlStoreUrl,
-        rest,
-      ).toBe(at(rest))
-    }
-    // A private container network on one host: plaintext only when acknowledged.
+  it('acknowledges plaintext with disable: no warning', () => {
     const optOut = {
       ...serveBase,
       EXPONETDB_CONTROL_STORE_URL: at('control-store:5432/exponetdb_control'),
       EXPONETDB_CONTROL_STORE_TLS: 'disable',
     }
-    expect(serveConfig(optOut).controlStoreUrl).toBe(at('control-store:5432/exponetdb_control'))
+    expect(serveConfig(optOut).controlStoreTransport).toBe('acknowledged')
+    expect(controlStoreTransportFinding('acknowledged')).toBeUndefined()
     expect(
       storeCommandConfig(
         {
@@ -88,12 +116,32 @@ describe('the transport to the Control Store (SEC-07)', () => {
           EXPONETDB_CONTROL_STORE_TLS: 'disable',
         },
         'migrate',
-      ).controlStoreUrl,
-    ).toBe(at('control-store:5432/exponetdb_control'))
-    // The opt-out has one value only.
+      ).controlStoreTransport,
+    ).toBe('acknowledged')
+    // The variable has two values only.
     expect(problems(() => serveConfig({ ...optOut, EXPONETDB_CONTROL_STORE_TLS: 'off' }))).toEqual([
       { variable: 'EXPONETDB_CONTROL_STORE_TLS', reason: 'invalid' },
     ])
+  })
+
+  it('leaves this machine and verify-full alone, whatever the setting', () => {
+    for (const mode of [undefined, 'require', 'disable'] as const) {
+      const tls = mode === undefined ? {} : { EXPONETDB_CONTROL_STORE_TLS: mode }
+      for (const [rest, transport] of [
+        [
+          'db.internal:5432/exponetdb_control?sslmode=verify-full&sslrootcert=/run/ca.pem',
+          'verified',
+        ],
+        ['127.0.0.1:5432/exponetdb_control', 'local'],
+        ['localhost:5432/exponetdb_control', 'local'],
+        ['[::1]:5432/exponetdb_control', 'local'],
+        ['ignored:5432/exponetdb_control?host=/var/run/postgresql', 'local'],
+      ] as const) {
+        const config = serveConfig({ ...serveBase, ...tls, EXPONETDB_CONTROL_STORE_URL: at(rest) })
+        expect(config.controlStoreTransport, `${rest} ${mode}`).toBe(transport)
+        expect(controlStoreTransportFinding(config.controlStoreTransport)).toBeUndefined()
+      }
+    }
   })
 })
 
