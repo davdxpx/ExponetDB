@@ -39,7 +39,7 @@ finishes itself; and the labels are synchronized on a schedule.
 | `exponetdb` | the Control Plane image (serve, worker, gateway) with the Web App | `apps/server/package.json`, `ARG EXPONETDB_VERSION` in `Dockerfile` | `apps/server/CHANGELOG.md` | automatic; the repository's "Latest" release |
 | `cli` | the `exponetdb` command-line client (packed tarball) | `apps/cli/package.json`, `CLI_VERSION` in `apps/cli/src/version.ts` | `apps/cli/CHANGELOG.md` | automatic |
 | `node-agent` | `exponetdb-node` and `exponetdb-node-helper` (Go), units, runbook | `agent/node/VERSION`, read by `agent/node/packaging/build.sh` (`-ldflags -X main.version`) | `agent/node/CHANGELOG.md` | automatic |
-| `sdk` | `@exponetdb/sdk` (pre-release, not published to a registry) | `packages/sdk/package.json` | `packages/sdk/CHANGELOG.md` | by hand only |
+| `sdk` | `@exponetdb/sdk` (pre-release, not published to a registry) | `packages/sdk/package.json`, `SDK_VERSION` in `packages/sdk/src/client.ts` | `packages/sdk/CHANGELOG.md` | by hand only |
 
 Internal packages (`packages/*`) and `apps/web` have no version of their own:
 they ship inside a component ([`../01-architecture/versioning.md` §4](../01-architecture/versioning.md#4-what-is-deliberately-not-versioned)).

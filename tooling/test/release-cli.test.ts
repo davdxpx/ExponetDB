@@ -61,6 +61,7 @@ beforeEach(() => {
     'apps/cli/package.json': pkg('@x/cli', '0.6.0', { '@x/sdk': 'workspace:*' }),
     'apps/cli/src/version.ts': "export const CLI_VERSION = '0.6.0'\n",
     'packages/sdk/package.json': pkg('@x/sdk', '1.0.0-alpha.1'),
+    'packages/sdk/src/client.ts': "export const SDK_VERSION = '1.0.0-alpha.1'\n",
     'agent/node/VERSION': '0.7.1\n',
     Dockerfile: 'FROM a\nARG EXPONETDB_VERSION=0.2.0\n',
   })
