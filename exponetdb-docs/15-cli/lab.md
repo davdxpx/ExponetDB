@@ -49,7 +49,11 @@ Without the PKI every node enrollment failed with `PRECONDITION_FAILED`; now
 `node.enroll` creates a token that can be revealed, and the Certificates
 page shows the authorities as initialized. A lab made before this step gets
 its PKI at the next `dev up` (its gateway container is recreated with the
-listener). `dev owner` runs `bootstrap owner` of the same image with the
+listener). A PKI that exists in the Control Store without the lab's key
+file (the init committed, writing the file failed) is detected with
+`node-pki job-key list` and recorded as `node-pki.initialized` instead of
+being initialized again, which `node-pki init` refuses (REV-DBX P3-7); the
+lab then has no root key, which only a re-issue of the PKI would need. `dev owner` runs `bootstrap owner` of the same image with the
 serve login; the setup link goes into a new 0600 file (or, with `--open`,
 straight to the browser) and is never printed.
 
