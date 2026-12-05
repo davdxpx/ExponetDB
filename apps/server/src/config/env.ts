@@ -47,6 +47,19 @@ const VARIABLES: Readonly<Record<string, Spec>> = {
       'node_pki',
     ],
   },
+  // SEC-07: `disable` acknowledges a plaintext Control Store connection to a non-loopback host
+  // (a private container network); unset, such a URL needs `sslmode=verify-full`.
+  EXPONETDB_CONTROL_STORE_TLS: {
+    programs: [
+      ...ROLES,
+      'migrate',
+      'audit_maint',
+      'keyring',
+      'readonly_store',
+      'auth_operator',
+      'node_pki',
+    ],
+  },
   EXPONETDB_INSTALLATION_ID: { programs: ROLES },
   EXPONETDB_KEYRING: { programs: [...ROLES, 'keyring', 'node_pki'] },
   EXPONETDB_KEYRING_FILE: { programs: [...ROLES, 'keyring', 'node_pki'] },
@@ -318,11 +331,42 @@ function storeUrl(r: Reader): string {
       url.pathname.length < 2
     ) {
       r.invalid('EXPONETDB_CONTROL_STORE_URL')
+    } else {
+      storeTransport(r, url)
     }
   } catch {
     r.invalid('EXPONETDB_CONTROL_STORE_URL')
   }
   return value
+}
+
+/**
+ * SEC-07 ([deployment.md §2](../../../../exponetdb-docs/12-operations/deployment.md#2-configuration)):
+ * the Control Store carries the SCRAM exchange, every grant, plan and audit
+ * event. A connection to anything but this machine (a loopback host or a
+ * Unix socket) must verify the server's certificate and name
+ * (`sslmode=verify-full`), unless `EXPONETDB_CONTROL_STORE_TLS=disable`
+ * acknowledges plaintext on a private network (a container network on one
+ * host). The opt-out is never implied and has no other value.
+ */
+function storeTransport(r: Reader, url: URL): void {
+  const optOut = r.raw('EXPONETDB_CONTROL_STORE_TLS')
+  if (optOut !== undefined && optOut !== 'disable') {
+    r.invalid('EXPONETDB_CONTROL_STORE_TLS')
+    return
+  }
+  const host = url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname
+  const socket = url.searchParams.get('host')?.startsWith('/') === true
+  if (isLoopback(host) || socket || optOut === 'disable') {
+    return
+  }
+  const sslmode = url.searchParams.get('sslmode')
+  if (sslmode === null || sslmode === 'disable' || sslmode === 'prefer' || sslmode === 'allow') {
+    r.invalid('EXPONETDB_CONTROL_STORE_URL', 'tls_required')
+  } else if (sslmode !== 'verify-full') {
+    // `require` and `verify-ca` encrypt without proving the server's name.
+    r.invalid('EXPONETDB_CONTROL_STORE_URL', 'tls_verify_full_required')
+  }
 }
 
 type RoleBase = Omit<RoleConfig, 'installationId'> & {

@@ -12,7 +12,7 @@ import {
 const SECRET_URL = [
   'postgres://exdb_serve:',
   's3cr3t-password-value',
-  '@control-store:5432/exponetdb_control',
+  '@control-store:5432/exponetdb_control?sslmode=verify-full',
 ].join('')
 const KEYRING = '{"format":"exponetdb.keyring/v1","keys":[]}'
 const base = {
@@ -36,6 +36,66 @@ function problems(fn: () => unknown): { variable: string; reason: string }[] {
   }
   throw new Error('expected a configuration error')
 }
+
+describe('the transport to the Control Store (SEC-07)', () => {
+  const at = (rest: string) =>
+    ['postgres://exdb_serve:', 's3cr3t-password-value', `@${rest}`].join('')
+
+  it('refuses a plaintext URL to another host, and one that does not verify the name', () => {
+    for (const [rest, reason] of [
+      ['control-store:5432/exponetdb_control', 'tls_required'],
+      ['10.8.2.2:5432/exponetdb_control?sslmode=disable', 'tls_required'],
+      ['db.internal:5432/exponetdb_control?sslmode=prefer', 'tls_required'],
+      ['db.internal:5432/exponetdb_control?sslmode=require', 'tls_verify_full_required'],
+      ['db.internal:5432/exponetdb_control?sslmode=verify-ca', 'tls_verify_full_required'],
+    ] as const) {
+      for (const config of [
+        () => serveConfig({ ...serveBase, EXPONETDB_CONTROL_STORE_URL: at(rest) }),
+        () => workerConfig({ ...base, EXPONETDB_CONTROL_STORE_URL: at(rest) }),
+        () => storeCommandConfig({ EXPONETDB_CONTROL_STORE_URL: at(rest) }, 'migrate'),
+      ]) {
+        expect(problems(config), rest).toEqual([
+          { variable: 'EXPONETDB_CONTROL_STORE_URL', reason },
+        ])
+      }
+    }
+  })
+
+  it('accepts verify-full, this machine, a Unix socket, and the explicit opt-out', () => {
+    for (const rest of [
+      'db.internal:5432/exponetdb_control?sslmode=verify-full&sslrootcert=/run/ca.pem',
+      '127.0.0.1:5432/exponetdb_control',
+      'localhost:5432/exponetdb_control',
+      '[::1]:5432/exponetdb_control',
+      'ignored:5432/exponetdb_control?host=/var/run/postgresql',
+    ]) {
+      expect(
+        serveConfig({ ...serveBase, EXPONETDB_CONTROL_STORE_URL: at(rest) }).controlStoreUrl,
+        rest,
+      ).toBe(at(rest))
+    }
+    // A private container network on one host: plaintext only when acknowledged.
+    const optOut = {
+      ...serveBase,
+      EXPONETDB_CONTROL_STORE_URL: at('control-store:5432/exponetdb_control'),
+      EXPONETDB_CONTROL_STORE_TLS: 'disable',
+    }
+    expect(serveConfig(optOut).controlStoreUrl).toBe(at('control-store:5432/exponetdb_control'))
+    expect(
+      storeCommandConfig(
+        {
+          EXPONETDB_CONTROL_STORE_URL: at('control-store:5432/exponetdb_control'),
+          EXPONETDB_CONTROL_STORE_TLS: 'disable',
+        },
+        'migrate',
+      ).controlStoreUrl,
+    ).toBe(at('control-store:5432/exponetdb_control'))
+    // The opt-out has one value only.
+    expect(problems(() => serveConfig({ ...optOut, EXPONETDB_CONTROL_STORE_TLS: 'off' }))).toEqual([
+      { variable: 'EXPONETDB_CONTROL_STORE_TLS', reason: 'invalid' },
+    ])
+  })
+})
 
 describe('Wave 3A authentication configuration', () => {
   it('serve needs the public origin; the RP id is its host or a parent, never another host', () => {
