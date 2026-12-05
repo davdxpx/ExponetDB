@@ -54,6 +54,7 @@ import {
 } from '../plans/plan-heading.tsx'
 import { confirmFactsOf, isOperationId, isPlanId, planPath } from '../plans/plan-model.ts'
 import { migrationCountOf, serverIdOf } from '../plans/plan-title.ts'
+import { sqlstateMeaning } from '../plans/sqlstate.ts'
 import { targetHrefOf } from '../targets/model.ts'
 import { operationDetailQuery } from './keys.ts'
 import {
@@ -483,7 +484,13 @@ function OperationView({
       ) : null}
       <PlanStepsBlock headingLevel={2} steps={stepsOf(operation)} />
       {operation.migrations === undefined || operation.migrations.length === 0 ? null : (
-        <MigrationProgressBlock migrations={operation.migrations} />
+        <>
+          <MigrationProgressBlock migrations={operation.migrations} />
+          <MigrationNextSteps
+            migrations={operation.migrations}
+            targetPath={operation.subject.targetPath}
+          />
+        </>
       )}
       <VerificationFailuresBlock runs={operation.verifications ?? []} />
       <OperationFacts operation={operation} plan={plan} clientName={clientName} />
@@ -711,6 +718,12 @@ function MigrationProgressBlock({
                         <UntrustedName name={migration.sqlstate} mono label="SQLSTATE" />
                       </span>
                     )}
+                    {migration.sqlstate === null ||
+                    sqlstateMeaning(migration.sqlstate) === undefined ? null : (
+                      <span className="text-xs" data-sqlstate-meaning="">
+                        {t(sqlstateMeaning(migration.sqlstate) as MessageKey)}
+                      </span>
+                    )}
                   </span>
                 )}
               </TableCell>
@@ -718,6 +731,54 @@ function MigrationProgressBlock({
           ))}
         </TableBody>
       </Table>
+    </PlanBlock>
+  )
+}
+
+/**
+ * What to do after a migration failed (UXT-1 F-09): a failure that changed nothing is fixed with a
+ * new revision of the same migration ("Revise" in the pending list); one that stopped part-way is
+ * resumed from the history's warning. Only links to the target's own pages, built from its path.
+ */
+function MigrationNextSteps({
+  migrations,
+  targetPath,
+}: {
+  readonly migrations: readonly MigrationProgress[]
+  readonly targetPath: string | null
+}): ReactNode {
+  const Link = useLinkComponent()
+  const failed = migrations.filter((m) => m.errorCode !== null)
+  if (failed.length === 0) return null
+  const partial = failed.some((m) => m.applyOutcome === 'partially_applied')
+  const notApplied = failed.some((m) => m.applyOutcome === 'not_applied')
+  if (!partial && !notApplied) return null
+  const pending =
+    targetPath === null ? undefined : targetHrefOf(targetPath, '/migrations?view=pending')
+  const history =
+    targetPath === null ? undefined : targetHrefOf(targetPath, '/migrations?view=history')
+  return (
+    <PlanBlock title={t('sqlstate.next.title')} headingLevel={2} data-operation-block="next">
+      {notApplied ? (
+        <p className="text-sm">
+          {t('sqlstate.next.notApplied')}{' '}
+          {pending === undefined ? null : (
+            <Link href={pending} className="text-primary underline focus-ring">
+              {t('sqlstate.next.revise')}
+            </Link>
+          )}
+        </p>
+      ) : null}
+      {partial ? (
+        <p className="text-sm">
+          {t('sqlstate.next.partial')}{' '}
+          {history === undefined ? null : (
+            <Link href={history} className="text-primary underline focus-ring">
+              {t('sqlstate.next.history')}
+            </Link>
+          )}
+        </p>
+      ) : null}
     </PlanBlock>
   )
 }

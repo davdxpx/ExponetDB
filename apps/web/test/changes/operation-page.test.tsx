@@ -489,6 +489,33 @@ describe('the operation page', () => {
     expect(document.querySelector('script')).toBeNull()
   })
 
+  it('says what the SQLSTATE of a failed statement means and what to do next (UXT-1 F-09)', async () => {
+    const world = worldWith({
+      state: 'failed',
+      applyOutcome: 'not_applied',
+      migrations: [
+        {
+          migrationId: '01M4S9000000000000000000AB',
+          name: 'bad_refunds',
+          applyOutcome: 'not_applied',
+          verificationOutcome: 'not_applicable',
+          errorCode: 'MIGRATION_EXECUTION_FAILED',
+          sqlstate: '42P01',
+          statementIndex: 0,
+        },
+      ],
+    })
+    const { frame } = await openOperation(world)
+    const row = frame.querySelector('[data-operation-block="migrations"] tr[data-migration]')
+    expect(row?.querySelector('[data-sqlstate-meaning]')?.textContent).toContain('undefined table')
+    const next = frame.querySelector('[data-operation-block="next"]') as HTMLElement
+    expect(next.textContent).toContain('did not change the target')
+    const link = within(next).getByRole('link', {
+      name: 'Open the pending migrations of this target',
+    })
+    expect(link.getAttribute('href')).toMatch(/\/migrations\?view=pending$/)
+  })
+
   it('renders a hostile client name as marked text with "name not verified", and a hostile path unlinked', async () => {
     const world = worldWith({
       state: 'awaiting_approval',
