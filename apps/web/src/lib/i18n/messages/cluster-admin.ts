@@ -21,6 +21,9 @@ export const clusterAdminMessages = {
   'clusterAdmin.memory.choose': 'Choose what is true on the host.',
   'clusterAdmin.memory.current':
     'This page cannot read the value declared today. Declaring the same value again is refused as no change.',
+  'clusterAdmin.memory.declared':
+    'Declared today: {value}. Declaring the same value again is refused as no change.',
+  'clusterAdmin.memory.never': 'No memory limit is declared for this cluster yet.',
   'clusterAdmin.memory.cgroup': 'A memory limit on the service',
   'clusterAdmin.memory.overcommit': 'Strict overcommit on the host',
   'clusterAdmin.memory.none': 'No memory limit',
