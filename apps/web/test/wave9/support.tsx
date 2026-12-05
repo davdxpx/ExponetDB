@@ -428,6 +428,8 @@ export class Wave9World extends World {
   overview: Overview | ((url: URL) => Overview) | undefined
   runbook: unknown
   nodes: unknown
+  /** The cluster read (`GET /clusters/{id}`); unset answers 404. */
+  cluster: unknown
   sessions: Session[] | undefined
   /** Failures of a request, by `METHOD <path substring>` (first match wins). */
   readonly refusals = new Map<string, FailureSpec>()
@@ -501,6 +503,7 @@ function respond(world: Wave9World, method: string, input: string, body: unknown
     /^\/api\/v1\/clusters\/[^/]+\/(backups|findings)$/.test(p) ||
     p === '/api/v1/backups/overview' ||
     p === '/api/v1/nodes' ||
+    /^\/api\/v1\/clusters\/[^/]+$/.test(p) ||
     (p === '/api/v1/findings' && world.advisorFindings !== undefined)
   if (!mine) return answer(world, input)
   for (const [part, failure] of world.failures) {
@@ -526,6 +529,7 @@ function respond(world: Wave9World, method: string, input: string, body: unknown
   if (p.endsWith('/restore-runbook')) return give(world.runbook, url)
   if (p === '/api/v1/backups/overview') return give(world.overview, url)
   if (p === '/api/v1/nodes') return give(world.nodes, url)
+  if (/^\/api\/v1\/clusters\/[^/]+$/.test(p)) return give(world.cluster, url)
   if (p.endsWith('/sessions')) {
     return world.sessions === undefined
       ? notFound()
