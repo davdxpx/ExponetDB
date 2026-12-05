@@ -110,7 +110,11 @@ account" sheet and opens on its page; a person is invited from the header's
 "Invite person" sheet, the one-time link is shown once on the list page, and
 "Assign a role" leads to the new person's page. The people list keeps its
 filters in the address (`/access/people?q=…&state=…`, validated: an unknown
-state or a text with control characters is dropped, never echoed).
+state or a text with control characters is dropped, never echoed). A CIMD
+client is added from the OAuth clients page's "Add client" sheet; the OAuth
+clients (`?state=`), the API key overview (`/access/service-accounts?keys=`)
+and the connected applications (`?state=`) keep their filters in the address
+too.
 
 **[OBSERVED]** (Wave 8, `apps/web/src/shell/`) The shell's icon rail lists the
 eight sections above (Overview, Databases, Changes, Infrastructure, Backups,

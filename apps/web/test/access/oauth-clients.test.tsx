@@ -258,11 +258,17 @@ describe('the OAuth clients page', { timeout: 20_000 }, () => {
     const user = userEvent.setup()
     const world = new World()
     mountApp('/access/oauth-clients', world)
+    // No form below the list: "Add client" in the header (and in the empty list) opens the sheet.
+    expect(await screen.findByText('No OAuth clients yet')).toBeInTheDocument()
+    expect(document.getElementById('cimd-add')).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Add client' })).toHaveLength(2)
+    await user.click(screen.getAllByRole('button', { name: 'Add client' })[0] as HTMLElement)
     const form = await waitFor(() => {
       const found = document.getElementById('cimd-add')
       if (found === null) throw new Error('no #cimd-add')
       return found
     })
+    expect(await axeViolations(document.body)).toEqual([])
     const field = within(form).getByLabelText('Client ID Metadata Document URL (exact)')
     expect(field).toHaveAttribute('type', 'url')
     expect(field).toHaveAttribute('autocomplete', 'off')
@@ -286,7 +292,9 @@ describe('the OAuth clients page', { timeout: 20_000 }, () => {
       { method: 'POST', path: '/api/v1/oauth-clients/cimd', body: { clientId: address } },
     ])
     expect(statusLine()?.textContent).not.toContain('agent.example.test')
-    expect(field).toHaveValue('')
+    // The sheet closed with the request done; the field is gone with it.
+    await waitFor(() => expect(document.getElementById('cimd-add')).toBeNull())
+    expect(field).not.toBeInTheDocument()
     // The new client is listed, waiting for review.
     await waitFor(() =>
       expect(document.querySelectorAll('#client-list tr.state-pending')).toHaveLength(1),
@@ -361,6 +369,7 @@ describe('the OAuth clients page', { timeout: 20_000 }, () => {
     mountApp('/access/oauth-clients', world)
     await waitFor(() => expect(row(pending.id)).toBeInTheDocument())
     expect(document.getElementById('cimd-add')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add client' })).toBeNull()
     cleanup()
     mountApp(page(pending.id), world)
     await waitFor(() => expect(card(pending.clientId)).toBeInTheDocument())
