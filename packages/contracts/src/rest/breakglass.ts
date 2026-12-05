@@ -225,6 +225,11 @@ const RefusalSchema = z.object({
   remediation: z.string().max(1024).optional(),
 })
 
+const BreakGlassTierCapsSchema = z.object({
+  maxMinutes: z.int().min(1),
+  maxUses: z.int().min(1),
+})
+
 export const BreakGlassAvailabilitySchema = z
   .object({
     target: z.object({ targetId: TargetIdSchema, path: TargetPathSchema, tier: TierSchema }),
@@ -269,7 +274,20 @@ export const BreakGlassAvailabilitySchema = z
         degradedMaxMinutes: z.int().min(1),
         degradedMaxUses: z.int().min(1),
       })
-      .nullable(),
+      .nullable()
+      .meta({ description: 'The caps of the highest risk tier among the overridable rules.' }),
+    capsByRiskTier: z
+      .object({
+        elevated: BreakGlassTierCapsSchema.nullable(),
+        high: BreakGlassTierCapsSchema.nullable(),
+        critical: BreakGlassTierCapsSchema.nullable(),
+        degraded: BreakGlassTierCapsSchema.nullable(),
+      })
+      .optional()
+      .meta({
+        description:
+          'The caps of every risk tier and of the degraded mode, from the policy parameters, so a client shows the caps of the rules the person chooses (the activation takes the highest tier of the chosen rules, and in degraded mode the lower of that tier and the degraded caps).',
+      }),
     usableGrant: z
       .object({
         grantId: BreakGlassGrantIdSchema,

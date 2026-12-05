@@ -665,6 +665,24 @@ export type BreakGlassAvailability = {
     readonly maxMinutes: number
     readonly maxUses: number
   }) | null
+  readonly capsByRiskTier?: {
+    readonly critical: ({
+      readonly maxMinutes: number
+      readonly maxUses: number
+    }) | null
+    readonly degraded: ({
+      readonly maxMinutes: number
+      readonly maxUses: number
+    }) | null
+    readonly elevated: ({
+      readonly maxMinutes: number
+      readonly maxUses: number
+    }) | null
+    readonly high: ({
+      readonly maxMinutes: number
+      readonly maxUses: number
+    }) | null
+  }
   readonly modes: {
     readonly degraded: {
       readonly possible: boolean

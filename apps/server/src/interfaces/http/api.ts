@@ -1545,6 +1545,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         caller(call),
         BreakGlassGrantIdSchema.parse(field(call.params, 'grant')),
         BreakGlassRevokeRequestSchema.parse(call.body ?? {}),
+        idempotency(call),
       ),
     ),
   revokeAllBreakGlassGrants: async (app, call) =>
@@ -1552,6 +1553,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       await app.breakGlass.revokeAll(
         caller(call),
         BreakGlassRevokeAllRequestSchema.parse(call.body),
+        idempotency(call),
       ),
     ),
   listMyBreakGlassGrants: async (app, call) => {
@@ -1572,6 +1574,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         caller(call),
         BreakGlassGrantIdSchema.parse(field(call.params, 'grant')),
         BreakGlassRevokeRequestSchema.parse(call.body ?? {}),
+        idempotency(call),
       ),
     ),
   listMyNotifications: async (app, call) => {
