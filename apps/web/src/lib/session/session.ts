@@ -26,6 +26,9 @@ export interface SessionDeps {
   readonly hadSession?: () => boolean
 }
 
+/** The query key of the signed-in session (`GET /me`), read by the guard and by `main.tsx`. */
+export const SESSION_QUERY_KEY = ['session', 'me'] as const
+
 /** The query flag that tells the sign-in page a session ended in an open page (UXT-4 e). */
 export const SESSION_ENDED_PARAM = 'ended'
 
