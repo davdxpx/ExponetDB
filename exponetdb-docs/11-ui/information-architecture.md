@@ -686,6 +686,16 @@ the server added on `feat/maturation-migration-authoring`
   (`MIGRATION_BUNDLE_NOT_DISCARDABLE`) names its reason (applied on a target,
   used by a plan or operation, depended on) and the ids. Below the pending
   list, "Discarded migrations" lists `discarded[]` with revision and time.
+- **A failed migration on the operation page.** Besides the error code,
+  statement and SQLSTATE, the row names PostgreSQL's `condition` and, on a
+  nonprod target, its `serverMessage` as untrusted text (marked, never
+  markup). On production, where the server keeps no message, it says the
+  message is withheld and to reproduce on staging. "What to do next" follows
+  the server's `nextSteps` per migration: `revise` opens the revise sheet,
+  `discard` the discard dialog (only with `migrations.plan` on the project or
+  target), `retry` links to the pending list to plan the same revision again,
+  `resume` links to the history whose warning plans the resume. An older
+  server without `nextSteps` keeps the earlier sentences.
 
 ## 6. States every page must render
 

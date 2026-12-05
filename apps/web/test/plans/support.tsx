@@ -60,6 +60,8 @@ export interface Sent {
 export class World {
   readonly plans = new Map<string, PlanRead>()
   queue: ApprovalQueueItem[] = []
+  /** Permissions of the signed-in person, each held globally. */
+  permissions: string[] = []
   readonly operations = new Map<string, OperationRead>()
   readonly stepUps = new Map<string, StepUp>()
   readonly credentials = new Map<string, CredentialView[]>()
@@ -138,7 +140,7 @@ function json(status: number, body: unknown): Response {
 
 const NOT_FOUND = (code = 'NOT_FOUND') => json(404, { code, message: 'Not found.' })
 
-function me() {
+function me(world: World) {
   return {
     identity: {
       id: IDENTITY,
@@ -150,7 +152,10 @@ function me() {
     },
     session: {},
     bindings: [],
-    effectivePermissions: [],
+    effectivePermissions: world.permissions.map((permission) => ({
+      permission,
+      scopes: [{ kind: 'global' }],
+    })),
   }
 }
 
@@ -166,7 +171,7 @@ export function answer(world: World, sent: Sent): Response {
   }
   const url = new URL(path, 'http://localhost')
   const p = url.pathname
-  if (p === '/api/v1/me') return json(200, me())
+  if (p === '/api/v1/me') return json(200, me(world))
   if (p === '/auth/reauth/totp' && method === 'POST') {
     const code = (sent.body as { code?: string } | undefined)?.code ?? ''
     return world.proof(code)

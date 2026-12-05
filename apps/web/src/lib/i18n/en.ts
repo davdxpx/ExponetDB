@@ -20,6 +20,7 @@ import { errorCodeMessages } from './messages/error-codes.ts'
 import { executionRolesMessages } from './messages/execution-roles.ts'
 import { fleetMessages } from './messages/fleet.ts'
 import { infrastructureMessages } from './messages/infrastructure.ts'
+import { migrationFailureMessages } from './messages/migration-failure.ts'
 import { migrationRecoveryMessages } from './messages/migration-recovery.ts'
 import { migrationReviseMessages } from './messages/migration-revise.ts'
 import { nodeEnrollmentMessages } from './messages/node-enrollment.ts'
@@ -155,6 +156,7 @@ export const CATALOG_PARTS = {
   backupPrerequisites: backupPrerequisitesMessages,
   sessionEnded: sessionEndedMessages,
   bundleDiscard: bundleDiscardMessages,
+  migrationFailure: migrationFailureMessages,
 } as const
 
 export const en = {
@@ -192,6 +194,7 @@ export const en = {
   ...backupPrerequisitesMessages,
   ...sessionEndedMessages,
   ...bundleDiscardMessages,
+  ...migrationFailureMessages,
 } as const
 
 export type MessageKey = keyof typeof en
