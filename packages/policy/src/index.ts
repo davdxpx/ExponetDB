@@ -5,7 +5,9 @@ export {
   accessNoSelfEscalation,
   accessOwnerOnly,
   accessPolicySafety,
+  approvalBatchLimits,
   approvalSelfApproval,
+  authorizationWindowLimits,
   lowersSafety,
 } from './catalog/access.ts'
 export {

@@ -23,7 +23,9 @@ import {
   ApiKeyCreateRequestSchema,
   ApiKeyIdSchema,
   ApplyPlanRequestSchema,
+  ApprovalBatchRequestSchema,
   ApprovalDecisionRequestSchema,
+  ApprovalImpactQuerySchema,
   AUTH_BASE_PATH,
   AUTH_ROUTES,
   AuditExportQuerySchema,
@@ -108,6 +110,7 @@ import {
   NodePlanRequestSchema,
   OAuthClientIdSchema,
   OfflineDrillRecordRequestSchema,
+  OperationIdListSchema,
   OperationIdSchema,
   OperationStateSchema,
   PasswordInputSchema,
@@ -661,6 +664,13 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
 
   // ----- /api/v1: approvals and plans -----
   listApprovals: async (app, call) => value(await app.approvals(caller(call))),
+  approvalImpact: async (app, call) => {
+    const query = ApprovalImpactQuerySchema.parse({ operations: field(call.query, 'operations') })
+    const ids = OperationIdListSchema.parse(query.operations.split(','))
+    return value(await app.approvalImpact(caller(call), ids))
+  },
+  approveOperationBatch: async (app, call) =>
+    value(await app.approveBatch(caller(call), ApprovalBatchRequestSchema.parse(call.body))),
   approveOperation: async (app, call) =>
     value(
       await app.approve(

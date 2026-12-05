@@ -41,6 +41,7 @@ import {
   type SubjectChain,
 } from './authorization/scope.ts'
 import { AuthError } from './errors.ts'
+import { alikeReasons, planSetDigest } from './plan-sets.ts'
 import type { SessionContext } from './sessions.ts'
 
 /**
@@ -809,4 +810,180 @@ export async function approvalQueue(
     })
   }
   return items
+}
+
+// ----- batch approval (maturation D-9) -----
+
+export interface BatchApprovalInput {
+  readonly items: readonly { readonly operationId: OperationId; readonly planHash: string }[]
+  readonly digest: string
+  readonly acknowledgeSelfApproval?: true | undefined
+  readonly acknowledgeActors?: true | undefined
+}
+
+export type BatchRefusalReason =
+  | 'digest_mismatch'
+  | 'critical_plan'
+  | 'kind_families_differ'
+  | 'classes_differ'
+  | 'tiers_differ'
+  | 'actors_unacknowledged'
+  | 'not_awaiting_approval'
+  | 'approval_expired'
+  | 'plan_stale'
+  | 'permission_denied'
+  | 'policy_denied'
+  | 'self_approval_unacknowledged'
+  | 'duplicate'
+  | 'not_found'
+
+function batchRefused(operationId: string | null, reason: BatchRefusalReason): AuthError {
+  return new AuthError('APPROVAL_BATCH_REFUSED', { details: { operationId, reason } })
+}
+
+/** A single approval's refusal as the batch's; a missing proof stays itself (the page asks for one). */
+function batchError(operationId: string, error: unknown): unknown {
+  if (!(error instanceof AuthError)) return error
+  const reasons: Partial<Record<string, BatchRefusalReason>> = {
+    OPERATION_NOT_FOUND: 'not_found',
+    APPROVAL_NOT_PENDING: 'not_awaiting_approval',
+    APPROVAL_EXPIRED: 'approval_expired',
+    PLAN_STALE: 'plan_stale',
+    PERMISSION_DENIED: 'permission_denied',
+    NOT_FOUND: 'not_found',
+    POLICY_DENIED: 'policy_denied',
+    SELF_APPROVAL_UNACKNOWLEDGED: 'self_approval_unacknowledged',
+    APPROVAL_DUPLICATE: 'duplicate',
+  }
+  const reason = reasons[error.code]
+  return reason === undefined ? error : batchRefused(operationId, reason)
+}
+
+/**
+ * Decides up to 25 operations awaiting approval in one action, all or
+ * nothing (maturation D-9): the person names each operation with the plan
+ * hash they reviewed and the digest of the combined impact they saw. The
+ * set must be alike (one kind family, class and tier; no critical plan);
+ * plans of more than one requesting actor or client need `acknowledgeActors`,
+ * own plans `acknowledgeSelfApproval`. Each operation is then authorized
+ * (`authorize`, the caller's `approval.approve_batch` at the plan's subject)
+ * and approved exactly as a single approval, so the approval guard checks
+ * every row. Operations are locked in id order, so two approvers deciding
+ * overlapping sets serialize instead of deadlocking; the second one finds
+ * the first one's decisions and is refused as a whole.
+ */
+export async function approveBatch(
+  tx: Tx,
+  context: AccessPolicyContext,
+  session: SessionContext,
+  input: BatchApprovalInput,
+  authorize: (plan: PlanRecord) => Promise<void>,
+): Promise<{
+  readonly digest: string
+  readonly items: readonly { operationId: OperationId; state: string; approval: ApprovalView }[]
+}> {
+  const ordered = [...input.items].sort((a, b) =>
+    a.operationId < b.operationId ? -1 : a.operationId > b.operationId ? 1 : 0,
+  )
+  const entries: { operation: OperationRecord; plan: PlanRecord; planHash: string }[] = []
+  for (const item of ordered) {
+    try {
+      const { operation, plan } = await pendingOperation(tx, item.operationId)
+      entries.push({ operation, plan, planHash: item.planHash })
+    } catch (error) {
+      throw batchError(item.operationId, error)
+    }
+  }
+  const digest = planSetDigest(
+    'exponetdb/approval-batch/v1',
+    entries.map((e) => ({ planId: e.plan.planId, planHash: e.planHash })),
+  )
+  if (digest !== input.digest) {
+    throw batchRefused(null, 'digest_mismatch')
+  }
+  for (const e of entries) {
+    if (e.planHash !== e.plan.planHash) {
+      throw batchRefused(e.operation.operationId, 'plan_stale')
+    }
+  }
+  const reasons = alikeReasons(
+    entries.map((e) => ({
+      plan: e.plan,
+      operationId: e.operation.operationId,
+      operationState: e.operation.state,
+    })),
+    true,
+  )
+  const first = reasons[0]
+  if (first !== undefined && first !== 'too_many') {
+    const named =
+      first === 'critical_plan'
+        ? entries.find((e) => e.plan.actionClass === 'critical')?.operation.operationId
+        : undefined
+    throw batchRefused(named ?? null, first)
+  }
+  const actorKeys = new Set(
+    entries.map(
+      (e) =>
+        `${e.plan.actor.kind}/${e.plan.actor.identityId ?? ''}/${e.plan.actor.client}/${e.plan.actor.clientId ?? ''}`,
+    ),
+  )
+  if (actorKeys.size > 1 && input.acknowledgeActors !== true) {
+    throw batchRefused(null, 'actors_unacknowledged')
+  }
+  const own = entries.find((e) => isSelfApproval(e.plan, session))
+  if (own !== undefined && input.acknowledgeSelfApproval !== true) {
+    throw batchRefused(own.operation.operationId, 'self_approval_unacknowledged')
+  }
+  const settings = await readPolicySettings(tx, {})
+  const limits = await new PolicyEngine({
+    registry: context.registry,
+    providers: [principalFacts],
+    codeVersion: context.codeVersion,
+    clock: context.clock,
+  }).evaluate({
+    request: {
+      kind: 'approval.approve_batch',
+      principal: { kind: 'human', identityId: session.identityId, client: 'web' },
+      subject: {},
+      content: { count: entries.length },
+    },
+    settings,
+  })
+  if (limits.decision !== 'allow') {
+    throw batchRefused(null, 'policy_denied')
+  }
+  const decided: { operationId: OperationId; state: string; approval: ApprovalView }[] = []
+  for (const e of entries) {
+    const operationId = e.operation.operationId
+    try {
+      await authorize(e.plan)
+      const outcome = await approve(tx, context, session, operationId, {
+        planHash: e.planHash,
+        ...(isSelfApproval(e.plan, session) ? { acknowledgeSelfApproval: true as const } : {}),
+      })
+      decided.push({ operationId, state: outcome.operation.state, approval: outcome.approval })
+    } catch (error) {
+      throw batchError(operationId, error)
+    }
+  }
+  await appendAuditEvent(
+    tx,
+    {
+      action: 'approval.approve_batch',
+      phase: 'completed',
+      actor: humanActor(session, session.reauthAt),
+      client: webClient(session.sessionId),
+      refs: { approvalIds: decided.map((d) => d.approval.id) },
+      changes: {
+        digest,
+        count: decided.length,
+        operations: decided.map((d) => d.operationId),
+        policyVersion: limits.policyVersion,
+      },
+      result: { status: 'succeeded' },
+    },
+    { clock: context.clock },
+  )
+  return { digest, items: decided }
 }

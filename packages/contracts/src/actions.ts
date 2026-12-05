@@ -896,6 +896,21 @@ export const ACTIONS = {
       basis: 'operations-engine.md §6, authorization.md §6',
     },
   ),
+  'approval.approve_batch': record(
+    'Approve several plans in one decision',
+    'plan',
+    perm('plans.approve'),
+    scopeOf('plans.approve'),
+    {
+      clientKinds: ['web'],
+      humanOnly: true,
+      reauthentication: true,
+      reauthWithinSeconds: 300,
+      wave: '3A',
+      basis:
+        'maturation D-9 (2026-12-05): all or nothing, never critical; each operation is authorized and checked by the approval guard as a single approval',
+    },
+  ),
   'breakglass.activate': record(
     'Activate break-glass',
     'access',
@@ -1480,6 +1495,41 @@ export const ACTIONS = {
     wave: '3A',
     basis: 'resources.md: the approval queue',
   }),
+  'approval.impact': read(
+    'Combined impact of operations awaiting approval',
+    'plan',
+    'plans.approve',
+    {
+      clientKinds: ['web'],
+      humanOnly: true,
+      wave: '3A',
+      basis: 'maturation D-9, P7: the union of what a set of stored plans affects',
+    },
+  ),
+  'authorization_window.create': selfService(
+    'Authorize the apply of a set of own plans for a short window',
+    'control_record',
+    {
+      reauthentication: true,
+      reauthWithinSeconds: 300,
+      wave: '6',
+      basis: 'maturation D-8 (2026-12-05): one fresh proof for an explicit set of own plans',
+    },
+  ),
+  'authorization_window.list': selfService('List own authorization windows', 'read', {
+    wave: '6',
+    basis: 'maturation D-8',
+  }),
+  'authorization_window.revoke': selfService(
+    'Revoke an own authorization window',
+    'control_record',
+    { wave: '6', basis: 'maturation D-8' },
+  ),
+  'authorization_window.preview': selfService(
+    'Combined impact of a set of own active plans',
+    'read',
+    { wave: '6', basis: 'maturation D-8, P7' },
+  ),
   'access.identity.invite': inlineAccess('Invite a person (identity without roles)'),
   'access.invitation.reissue': inlineAccess(
     'Issue a new invitation link (the old one stops working)',
