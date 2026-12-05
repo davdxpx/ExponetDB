@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto'
 import type { PlanSetImpact, PlanSetItem } from '@exponetdb/contracts'
 import { canonicalBytes, isId, isJsonObject, type JsonValue } from '@exponetdb/kernel'
 import type { PlanRecord } from '@exponetdb/operations'
-import { requiredApprovals } from './approvals.ts'
 import { AuthError } from './errors.ts'
+import { requiredApprovals } from './plan-requirements.ts'
 
 /**
  * Sets of stored plans (maturation P7, D-8, D-9): the combined impact a

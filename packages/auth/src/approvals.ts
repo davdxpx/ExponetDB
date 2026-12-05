@@ -6,14 +6,7 @@ import {
   isActionId,
 } from '@exponetdb/contracts'
 import { ControlStoreError, type Queryable, type Row, type Tx } from '@exponetdb/control-store'
-import {
-  type ApprovalId,
-  isId,
-  isJsonArray,
-  isJsonObject,
-  newId,
-  type OperationId,
-} from '@exponetdb/kernel'
+import { type ApprovalId, isId, isJsonObject, newId, type OperationId } from '@exponetdb/kernel'
 import {
   APPROVAL_WINDOW_SECONDS,
   type ChangedBinding,
@@ -41,6 +34,7 @@ import {
   type SubjectChain,
 } from './authorization/scope.ts'
 import { AuthError } from './errors.ts'
+import { requiredApprovals } from './plan-requirements.ts'
 import { alikeReasons, planSetDigest } from './plan-sets.ts'
 import type { SessionContext } from './sessions.ts'
 
@@ -120,21 +114,7 @@ export async function approvalsOf(q: Queryable, operationId: string): Promise<Ap
   return rows.map(approvalFromRow)
 }
 
-/** The approvals a plan requires (0 when none). */
-export function requiredApprovals(plan: PlanRecord): number {
-  const policy = plan.body['policy']
-  const list = isJsonObject(policy) ? policy['requirements'] : undefined
-  if (!isJsonArray(list)) {
-    return 0
-  }
-  let count = 0
-  for (const item of list) {
-    if (isJsonObject(item) && item['kind'] === 'approval' && typeof item['count'] === 'number') {
-      count = Math.max(count, item['count'])
-    }
-  }
-  return count
-}
+export { requiredApprovals } from './plan-requirements.ts'
 
 export function isSelfApproval(plan: PlanRecord, session: SessionContext): boolean {
   return (
