@@ -101,11 +101,13 @@ health). Commits `9053eb4`, `5c79e14`.
   were tested with their suites (access, admin: all pass); the full suite was rerun at the end,
   see §2.2.
 - `packages/ui-patterns` full suite: 93 files, 1151 tests, all pass.
-- `packages/ui` full suite: UI_RESULT
+- `packages/ui` full suite: 61 files, 522 tests, all pass.
 
 ### 2.2 Final full web suite
 
-FINAL_RESULT
+`apps/web` full suite on the tree at `118b40d`…`9248928`'s parent (after the service-account
+roles commit): 170 files, **2539 tests, all pass**. The last commit (`9248928`, a cluster
+registered on a server) was tested with the infrastructure suite afterwards: 140 tests, all pass.
 
 Tests were migrated, never weakened: every list test that acted on a card now acts on the
 resource's page, and keeps its assertions (hostile text, read states, proofs, secrets once, no
