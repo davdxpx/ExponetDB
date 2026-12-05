@@ -13,6 +13,7 @@ import { backupPrerequisitesMessages } from './messages/backup-prerequisites.ts'
 import { bundleDiscardMessages } from './messages/bundle-discard.ts'
 import { changesMessages } from './messages/changes.ts'
 import { clusterAdminMessages } from './messages/cluster-admin.ts'
+import { connectDeniedMessages } from './messages/connect-denied.ts'
 import { connectSheetMessages } from './messages/connect-sheet.ts'
 import { connectionsMessages } from './messages/connections.ts'
 import { draftExecutionMessages } from './messages/draft-execution.ts'
@@ -159,6 +160,7 @@ export const CATALOG_PARTS = {
   bundleDiscard: bundleDiscardMessages,
   migrationFailure: migrationFailureMessages,
   planLineage: planLineageMessages,
+  connectDenied: connectDeniedMessages,
 } as const
 
 export const en = {
@@ -198,6 +200,7 @@ export const en = {
   ...bundleDiscardMessages,
   ...migrationFailureMessages,
   ...planLineageMessages,
+  ...connectDeniedMessages,
 } as const
 
 export type MessageKey = keyof typeof en

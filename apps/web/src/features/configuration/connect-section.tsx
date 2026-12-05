@@ -72,6 +72,15 @@ export function ConnectNotPermitted(): ReactNode {
       headingLevel={3}
     >
       <p>{t('configuration.connect.notPermitted.body')}</p>
+      <p data-connect-roles="">{t('connectDenied.roles')}</p>
+      <div className="flex flex-col gap-1 text-left" data-connect-settings="">
+        <p className="m-0 font-medium">{t('connectDenied.settings.title')}</p>
+        <ul className="m-0 list-disc pl-5">
+          <li>{t('connectDenied.settings.tls')}</li>
+          <li>{t('connectDenied.settings.login')}</li>
+          <li>{t('connectDenied.settings.direct')}</li>
+        </ul>
+      </div>
     </StateMessage>
   )
 }
