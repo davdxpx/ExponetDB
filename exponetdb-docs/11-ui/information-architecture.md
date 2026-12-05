@@ -595,6 +595,17 @@ needs a fresh re-authentication and never shows a password. The CLI opens
 it (`exponetdb cluster credential submit <cluster> <role>`) and watches the
 credential until the worker verified it. It survives a sign-in (a safe
 return target with the cluster and role only).
+**[DECIDED]** (maturation DBX, UXT-2 F6/F7) It works without a terminal:
+the cluster's name and a link back to its page, the ordered steps for a
+first password or a staged rotation, the observer-first rule before the
+confirmation, a state line that updates by itself, and after a rotation's
+submission the `ALTER ROLE … PASSWORD '<verifier>'` statement derived in the
+browser. **[OPEN]** It still renders in the interstitial layout without the
+app frame (a route outside `_app`, kept because the CLI and the sign-in
+return target link it); moving it into the frame is a WEB-2 pattern change.
+A fragment changed by an in-app link (router `pushState`, no `hashchange`)
+reloads the page like a typed one, so a role switch by link is never applied
+to the previous role's form.
 
 ## 6. States every page must render
 

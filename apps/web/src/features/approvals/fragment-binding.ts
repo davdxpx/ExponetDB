@@ -26,5 +26,11 @@ export function useFragmentBinding(): string {
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
+  // An in-app link changes the fragment through the router (pushState), which fires no
+  // `hashchange`: the page then kept the previous subject (UXT-2 F6). The same reload applies.
+  const current = hash === '' ? '' : `#${hash.replace(/^#/, '')}`
+  useEffect(() => {
+    if (current !== initial) pageReload.reload()
+  }, [current, initial])
   return initial
 }

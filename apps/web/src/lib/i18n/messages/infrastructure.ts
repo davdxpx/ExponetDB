@@ -310,6 +310,10 @@ export const infrastructureMessages = {
   'infra.cluster.credentials.description':
     "Enter the password of one of ExponetDB's own roles on this cluster on the credentials page. It is write-only.",
   'infra.cluster.credentials.link': 'Set the {role} password',
+  'infra.cluster.credentials.rotateLink': 'Rotate the {role} password',
+  'infra.cluster.credentials.afterConfirm': 'after the cluster is confirmed',
+  'infra.cluster.credentials.order':
+    'First set the observer password, then confirm the cluster; the other roles follow after the confirmation.',
 
   // Registering a cluster, adding and retiring endpoints, registering a database, rotating a password.
   'infra.register.title': 'Register an external cluster',

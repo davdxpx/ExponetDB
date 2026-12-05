@@ -447,6 +447,30 @@ active or failed. The client kinds of `registry.credential.submit` stay
 `web` only. Generation by ExponetDB, scheduled rotation and
 `credential.rotate` are **[PLANNED]** with the node agent.
 
+**[DECIDED]** (maturation DBX, UXT-2 F6/F7; default of [OD-100](../00-product/open-decisions.md#od-100-rotation-of-exponetdbs-own-password-on-an-external-cluster) (a))
+The credentials page guides both cases without a terminal and updates
+itself (the list is read again every 10 s while a version is pending; the
+worker verifies every 30 s):
+
+- *First password* (no active version): set it on the cluster first
+  (`\password`, at least 16 printable characters), then hand the same
+  password over; a wrong one fails with its reason. Before the cluster is
+  confirmed only `observer` can be handed over: the page and the cluster
+  page say so and offer the other roles only after the confirmation, and a
+  refused submission (`REGISTRY_CONFLICT`, `cluster_not_confirmed`) is
+  explained in words.
+- *Staged rotation* (an active version exists): hand the new password over
+  **first**. While another version of the role is active, a refused login
+  keeps the new one `pending` ("waits for the change on the cluster") for at
+  most a day instead of failing it, and the old one stays active. After the
+  submission the page shows `ALTER ROLE exponetdb_<role> PASSWORD
+  '<SCRAM-SHA-256 verifier>'`, derived in the browser from the password just
+  typed (printable ASCII; the password itself never enters a SQL client's
+  history or the server log). The first verification round after the person
+  ran it activates the new version and retires the old one, so ExponetDB's
+  logins as the role fail for at most one round. The cluster page labels the
+  link "Rotate the … password" for a role with an active version.
+
 Rotation interval rationale: the roles are reachable only over a private network
 with TLS and `pg_hba` source restrictions; the main risk is secret disclosure from
 the Control Store, which rotation limits in time. 90 days balances that against
