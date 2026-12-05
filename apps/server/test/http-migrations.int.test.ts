@@ -89,7 +89,13 @@ const channel: NotificationChannel = {
 }
 
 async function compose(withChannel: boolean) {
-  const logger = createLogger({ role: 'serve', level: 'warn', write: () => undefined })
+  const logger = createLogger({
+    role: 'serve',
+    level: 'warn',
+    write: (l) => {
+      if (process.env['EXDB_TEST_LOG'] === '1') process.stderr.write(`${l}\n`)
+    },
+  })
   const config: ServeConfig = {
     role: 'serve',
     logLevel: 'warn',
@@ -1164,6 +1170,55 @@ describe('break-glass v2 end to end (UXT-4)', () => {
     // Nothing ran.
     await drive()
     expect((await operation(applied.body.id)).state).toBe('canceled')
+  })
+
+  // Two concurrent applies: the suite's serve pool (5 connections, up to 2 per apply) bounds N.
+  it('accepts exactly k of N concurrent plans under a grant with k uses', async () => {
+    await reauth()
+    const granted = await owner.browser.call(
+      'POST',
+      `/api/v1/targets/${ids.productionTarget}/break-glass-grants`,
+      {
+        rules: ['migration.staging-evidence', 'migration.dependencies-verified'],
+        reason: 'Parallel acceptance test of the use count under the grant.',
+        maxUses: 1,
+        acknowledgeDegradedNotification: true,
+      },
+      silent,
+    )
+    expect(granted.status, granted.text).toBe(201)
+    const plans = []
+    for (const n of [1, 2]) {
+      const p = await productionPlan(`uxt-parallel-${n}`, granted.body.grantId)
+      expect(p.status, p.text).toBe(201)
+      plans.push(p.body)
+    }
+    await reauth()
+    const results = await Promise.all(
+      plans.map((p) => owner.browser.call('POST', `/api/v1/plans/${p.id}/apply`, {}, silent)),
+    )
+    const accepted = results.filter((r) => r.status === 202)
+    expect(accepted).toHaveLength(1)
+    for (const r of results.filter((x) => x.status !== 202)) {
+      expect(r.body.code).toBe('BREAK_GLASS_REQUIRED')
+    }
+    const uses = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT (SELECT uses FROM breakglass.grants WHERE grant_id = $1) AS counted,
+                (SELECT count(*)::int FROM breakglass.uses WHERE grant_id = $1) AS recorded,
+                (SELECT count(*)::int FROM audit.audit_events WHERE action = 'breakglass.used'
+                   AND event::jsonb -> 'changes' ->> 'grantId' = $1) AS audited`,
+        [granted.body.grantId],
+      ),
+    )
+    expect(uses.rows[0]).toEqual({ counted: 1, recorded: 1, audited: 1 })
+    // Clean up: the waiting operations end with the grant.
+    await owner.browser.call(
+      'POST',
+      `/api/v1/me/break-glass-grants/${granted.body.grantId}/revoke`,
+      {},
+      silent,
+    )
   })
 
   it('refuses at dispatch an operation whose grant expired while it waited for its approval', async () => {
