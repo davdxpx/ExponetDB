@@ -154,6 +154,9 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/fleet/findings-triage.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
   'src/features/fleet/fleet-page.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
   'src/features/fleet/work-queue.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
+  'src/features/projects/execution-roles-page.tsx': {
+    tests: ['projects/execution-roles.test.tsx'],
+  },
   'src/features/projects/project-environments.tsx': { tests: ['projects/projects.test.tsx'] },
   'src/features/projects/project-infrastructure.tsx': { tests: ['projects/projects.test.tsx'] },
   'src/features/projects/project-page.tsx': { tests: ['projects/projects.test.tsx'] },
