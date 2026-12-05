@@ -1,4 +1,4 @@
-import { Check, ChevronsUpDown, FolderKanban } from '@exponetdb/icons'
+import { Check, ChevronsUpDown, FolderKanban, Server } from '@exponetdb/icons'
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -139,6 +139,20 @@ function TierMark({ tier }: { readonly tier: CurrentTier }): ReactNode {
   return <TierChip tier={tier} />
 }
 
+/** The production mark of the target bar on a phone: the icon in production colors, named for a reader. */
+function CompactProductionMark(): ReactNode {
+  return (
+    <span
+      role="img"
+      aria-label={t('target.tier.production')}
+      data-tier="production"
+      className="inline-flex shrink-0 items-center rounded-md border border-production bg-production px-1 py-0.5 text-production-foreground md:hidden"
+    >
+      <Server aria-hidden="true" className="size-3" />
+    </span>
+  )
+}
+
 function EnvironmentSwitcher(props: {
   readonly target: TargetRoute
   readonly tier: CurrentTier
@@ -160,7 +174,12 @@ function EnvironmentSwitcher(props: {
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="sr-only">{t('target.bar.environment')}</span>{' '}
             <span className="min-w-[6ch] truncate">{target.environment}</span>{' '}
-            <TierMark tier={tier} />
+            {/* On a phone the full chip was clipped ("Producti", REV-WEB1 R2-4): a production
+                target keeps a compact mark there; nonprod needs none, unknown keeps its words. */}
+            <span className={tier === 'prod' ? 'shrink-0 max-md:hidden' : 'shrink-0'}>
+              <TierMark tier={tier} />
+            </span>
+            {tier === 'prod' ? <CompactProductionMark /> : null}
           </span>
         </Button>
       </DropdownMenuTrigger>

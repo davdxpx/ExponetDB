@@ -12,6 +12,7 @@ export const nodeEnrollmentMessages = {
     'The enrollment is still at work ({state}). Its token can be revealed once it succeeded.',
   'nodeEnrollment.outcome.failed':
     'The enrollment ended {state} and created no token to reveal. Plan the enrollment again once the cause is fixed.',
+  'nodeEnrollment.outcome.code': 'Error code',
   'nodeEnrollment.outcome.unknownCode': 'The operation names no error code.',
   'nodeEnrollment.outcome.closed':
     'The 30 minutes to reveal this token have passed. Plan the enrollment again.',

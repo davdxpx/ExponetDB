@@ -314,6 +314,8 @@ describe('the outcome of an applied enrollment (UXT-2 F2)', () => {
     })
     expect(outcome).toHaveTextContent('created no token to reveal')
     expect(within(outcome).getByText('PRECONDITION_FAILED')).toBeInTheDocument()
+    // A past outcome, not an alert announced on load (REV-WEB1 R2-4).
+    expect(within(item).queryByRole('alert')).toBeNull()
     expect(within(outcome).getByRole('link', { name: ENROLL_OP })).toBeInTheDocument()
     expect(within(item).queryByRole('button', { name: 'Reveal token' })).toBeNull()
     expect(await axeViolations(container)).toEqual([])

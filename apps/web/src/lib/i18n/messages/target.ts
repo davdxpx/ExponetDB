@@ -8,6 +8,7 @@ export const targetMessages = {
   'target.bar.label': 'Target',
   'target.bar.environment': 'Environment',
   'target.tier.unknown': 'Tier unknown',
+  'target.tier.production': 'Production',
   'target.nav.label': 'Target sections',
   'target.commands.section': 'Switch environment',
   'target.command.switch': 'Switch to {environment}',
