@@ -24,6 +24,7 @@ import {
   serverFor,
   type TestServer,
   testRolePassword,
+  withStatementStatistics,
   withSuperuser,
 } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -222,7 +223,11 @@ describe.each([16, 17, 18] as const)('statement statistics on PostgreSQL %i', (m
     )
     expect(rows[0]?.int('n')).toBe(0)
 
-    await runAsSuperuser(server, db, ['SELECT pg_stat_statements_reset()'])
+    // A full reset clears the whole shared cluster: it waits for every other suite's sampling
+    // window (testkit withStatementStatistics).
+    await withStatementStatistics(server, 'reset', () =>
+      runAsSuperuser(server, db, ['SELECT pg_stat_statements_reset()']),
+    )
     await workload(server, target, 3)
     const third = await sampleStatements(workerDeps(), target)
     expect(third).toMatchObject({ outcome: 'ok', discontinuity: 'stats_reset', deltas: 0 })

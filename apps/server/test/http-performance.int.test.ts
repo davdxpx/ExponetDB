@@ -5,6 +5,7 @@ import {
   runAsSuperuser,
   serverFor,
   testRolePassword,
+  withStatementStatistics,
   withSuperuser,
 } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -59,11 +60,15 @@ describe('statement statistics, table statistics, advisors and findings', () => 
           await c.query('SELECT count(*) FROM public.accounts WHERE id = $1', [i])
         }
       })
-    // A statement gets a delta from the second sample that saw it on.
-    await work(1)
-    await w.observation.sampleStatements()
-    await work(12)
-    await w.observation.sampleStatements()
+    // A statement gets a delta from the second sample that saw it on. The shared cluster's
+    // statistics must not be reset by another suite between the two samples (testkit
+    // withStatementStatistics).
+    await withStatementStatistics(pg17, 'sampling', async () => {
+      await work(1)
+      await w.observation.sampleStatements()
+      await work(12)
+      await w.observation.sampleStatements()
+    })
     const r = await w.owner.browser.call(
       'GET',
       `/api/v1/targets/${t()}/query-stats?order=calls&limit=500`,
@@ -178,8 +183,11 @@ async function activeBackend(application: string) {
       const r = await c.query(
         `SELECT pid, to_char(backend_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS bs,
                 to_char(query_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS qs
-           FROM pg_stat_activity WHERE application_name = $1 AND state = 'active'`,
-        [application],
+           FROM pg_stat_activity
+          WHERE application_name = $1 AND state = 'active' AND datname = $2 AND usename = $3`,
+        // This run's database and role only: a pg_sleep backend of an earlier run outlives its
+        // client's end by up to 30 s and carries the same application name.
+        [application, w.ids.stagingDatabase, appRole],
       )
       return r.rows[0] as { pid: number; bs: string; qs: string } | undefined
     })
