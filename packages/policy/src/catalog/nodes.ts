@@ -7,8 +7,9 @@ import type { Rule } from '../rules.ts'
 
 /**
  * The operation kinds that change a host or a cluster through the node
- * agent: every apply of the Wave 5 catalog and, since Wave 8, setting a
- * role's verifier. The node lifecycle kinds
+ * agent: every apply of the Wave 5 catalog, since Wave 8 setting a role's
+ * verifier and, since the maturation initiative (SEC-10), a package update
+ * (`packages.apply_update`, a `nodes.operate` kind without a planner yet). The node lifecycle kinds
  * (`node.enroll`, `node.revoke`, `node.decommission`) change the registry's
  * trust in a node, not the host, and stay human-only with re-authentication
  * (policy-engine.md §4); `node.inspect` reads.
@@ -16,6 +17,7 @@ import type { Rule } from '../rules.ts'
 export const NODE_APPLY_KINDS = [
   'credential.rotate',
   'node.config.update',
+  'packages.apply_update',
   'postgres.config.apply',
   'postgres.extensions.apply',
   'postgres.hba.apply',
@@ -36,7 +38,8 @@ export const NODE_APPLY_KINDS = [
 export const nodeProdApplyApproval: Rule = {
   id: 'node.prod-apply-approval',
   // Version 2 (Wave 8, owner decision S3): also postgres.roles.verifier.set.
-  version: 2,
+  // Version 3 (maturation SEC-10, 2026-12-05): also packages.apply_update.
+  version: 3,
   description:
     'A change through the node agent on a production cluster or node needs a human approval.',
   appliesTo: NODE_APPLY_KINDS,
