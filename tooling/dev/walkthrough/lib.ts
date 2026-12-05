@@ -80,8 +80,7 @@ export function readIdentities(): IdentitiesFile {
 /** One identity by name (`owner`, `admin`, `developer`, `viewer`) or email. */
 export function identity(who: string): Identity & { readonly origin: string } {
   const file = readIdentities()
-  const found =
-    file.identities[who] ?? Object.values(file.identities).find((i) => i.email === who)
+  const found = file.identities[who] ?? Object.values(file.identities).find((i) => i.email === who)
   if (found === undefined) {
     throw new Error(
       `no identity ${who} in ${IDENTITIES_FILE} (known: ${Object.keys(file.identities).join(', ')})`,
@@ -172,7 +171,8 @@ function cborHead(major: number, n: number): Buffer {
 
 function cbor(v: Cbor): Buffer {
   if (typeof v === 'number') return v >= 0 ? cborHead(0, v) : cborHead(1, -1 - v)
-  if (typeof v === 'string') return Buffer.concat([cborHead(3, Buffer.byteLength(v)), Buffer.from(v)])
+  if (typeof v === 'string')
+    return Buffer.concat([cborHead(3, Buffer.byteLength(v)), Buffer.from(v)])
   if (v instanceof Uint8Array) return Buffer.concat([cborHead(2, v.length), Buffer.from(v)])
   const parts = [cborHead(5, v.size)]
   for (const [k, value] of v) parts.push(cbor(k), cbor(value))
@@ -228,7 +228,12 @@ export function createPasskey(
       ['authData', authData],
     ]),
   )
-  const clientData = JSON.stringify({ type: 'webauthn.create', challenge, origin, crossOrigin: false })
+  const clientData = JSON.stringify({
+    type: 'webauthn.create',
+    challenge,
+    origin,
+    crossOrigin: false,
+  })
   return {
     passkey: {
       credentialId: id.toString('base64'),
@@ -392,7 +397,10 @@ export interface PageLike {
   click(selector: string, options?: object): Promise<void>
   waitForSelector(selector: string, options?: object): Promise<unknown>
   waitForURL(url: string | RegExp | ((url: URL) => boolean), options?: object): Promise<void>
-  waitForLoadState(state?: 'load' | 'domcontentloaded' | 'networkidle', options?: object): Promise<void>
+  waitForLoadState(
+    state?: 'load' | 'domcontentloaded' | 'networkidle',
+    options?: object,
+  ): Promise<void>
   locator(selector: string): LocatorLike
   screenshot(options?: { path?: string; fullPage?: boolean }): Promise<Buffer>
   context(): ContextLike

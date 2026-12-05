@@ -27,17 +27,17 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { scramSha256Verifier } from '@exponetdb/kernel/hash'
 import {
+  createPasskey,
   IDENTITIES_FILE,
   type IdentitiesFile,
   type Identity,
   LAB,
   REPO,
   readJson,
+  Session,
   STACK_FILE,
   STATE_DIR,
-  Session,
   type StoredPasskey,
-  createPasskey,
   totpAt,
   writePrivateJson,
 } from './lib.ts'
@@ -50,7 +50,12 @@ const DATABASE = 'app'
 const ENVIRONMENTS = ['staging', 'production'] as const
 type Env = (typeof ENVIRONMENTS)[number]
 const DB_ROLES = ['observer', 'migrator', 'reader', 'verifier'] as const
-const DEFAULTS = { lockTimeout: '5s', statementTimeout: '15m', role: 'migrator', searchPath: ['public'] }
+const DEFAULTS = {
+  lockTimeout: '5s',
+  statementTimeout: '15m',
+  role: 'migrator',
+  searchPath: ['public'],
+}
 
 /** The people of the walkthrough; `owner` is the first owner, the others are invited by it. */
 const PEOPLE = [
@@ -275,10 +280,7 @@ async function ensureRegistry(s: Session, pk: StoredPasskey): Promise<void> {
   log(`registry: product ${PRODUCT}, environments staging and production, project ${PROJECT}`)
 
   for (const env of ENVIRONMENTS) {
-    const target = await s.call(
-      'GET',
-      `/api/v1/targets/${encodeURIComponent(stack.targets[env])}`,
-    )
+    const target = await s.call('GET', `/api/v1/targets/${encodeURIComponent(stack.targets[env])}`)
     if (target.status === 200) {
       stack.ids[`target.${env}`] = target.body.id
       continue
@@ -288,16 +290,29 @@ async function ensureRegistry(s: Session, pk: StoredPasskey): Promise<void> {
   save()
 }
 
+interface CredentialView {
+  accessRole: string
+  state: string
+  failureCode: string | null
+  submittedAt: string
+}
+
+/** The newest submission per database role (a resubmission retires the one before). */
+async function latestCredentials(s: Session, cluster: string) {
+  const items = (await s.must('GET', `/api/v1/clusters/${cluster}/credentials`)).body
+    .items as CredentialView[]
+  const latest = new Map<string, CredentialView>()
+  for (const c of items.sort((a, b) => a.submittedAt.localeCompare(b.submittedAt))) {
+    latest.set(c.accessRole, c)
+  }
+  return latest
+}
+
 async function credentialsActive(s: Session, cluster: string, roles: readonly string[]) {
   for (let i = 0; i < 120; i++) {
-    const items = (await s.must('GET', `/api/v1/clusters/${cluster}/credentials`)).body.items as {
-      accessRole: string
-      state: string
-      failureCode: string | null
-    }[]
-    const latest = (r: string) => items.filter((c) => c.accessRole === r).at(-1)
-    if (roles.every((r) => latest(r)?.state === 'active')) return
-    const failed = roles.map(latest).filter((c) => c?.failureCode != null)
+    const latest = await latestCredentials(s, cluster)
+    if (roles.every((r) => latest.get(r)?.state === 'active')) return
+    const failed = roles.map((r) => latest.get(r)).filter((c) => c?.failureCode != null)
     if (failed.length > 0) throw new Error(`credentials refused: ${JSON.stringify(failed)}`)
     await sleep(2000)
   }
@@ -330,12 +345,11 @@ async function registerTarget(s: Session, pk: StoredPasskey, env: Env): Promise<
     await planApply(s, pk, '/api/v1/clusters', {
       displayName,
       caBundle: readFileSync(join(LAB_DIR, 'tls', `${env}-ca.crt`), 'utf8'),
-      endpoints: [
-        { kind: 'private', host, port: 5432, tlsServerName: host, label: 'direct' },
-      ],
+      endpoints: [{ kind: 'private', host, port: 5432, tlsServerName: host, label: 'direct' }],
     })
-    cluster = ((await s.must('GET', '/api/v1/clusters')).body.items as Record<string, string>[])
-      .find((c) => c['displayName'] === displayName)?.['id']
+    cluster = (
+      (await s.must('GET', '/api/v1/clusters')).body.items as Record<string, string>[]
+    ).find((c) => c['displayName'] === displayName)?.['id']
   }
   if (cluster === undefined) throw new Error(`cluster ${displayName} was not registered`)
   stack.ids[`cluster.${env}`] = cluster
@@ -375,7 +389,10 @@ async function registerTarget(s: Session, pk: StoredPasskey, env: Env): Promise<
   if ((await view()).memoryLimit == null) {
     await planApply(s, pk, `/api/v1/clusters/${cluster}/memory-limit`, { memoryLimit: 'cgroup' })
   }
-  for (const role of ['migrator', 'reader', 'verifier']) await submit(role)
+  const latest = await latestCredentials(s, cluster)
+  for (const role of ['migrator', 'reader', 'verifier']) {
+    if (latest.get(role)?.state !== 'active') await submit(role)
+  }
   log(`${env}: waiting for the worker to verify the migrator, reader and verifier credentials`)
   await credentialsActive(s, cluster, ['observer', 'migrator', 'reader', 'verifier'])
 
@@ -417,8 +434,11 @@ function ulid(): string {
 }
 
 async function ensureSampleMigration(s: Session, pk: StoredPasskey): Promise<void> {
-  const id = (stack.sampleMigration ??= ulid())
-  save()
+  if (stack.sampleMigration === undefined) {
+    stack.sampleMigration = ulid()
+    save()
+  }
+  const id = stack.sampleMigration
   const name = 'customers-and-orders'
   const bundle = {
     directory: `${id}_${name}`,
