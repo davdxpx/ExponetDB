@@ -203,3 +203,32 @@ typecheck, Biome); nothing here was re-run in a real browser.
 - **LAB:** a browser run of the repository lifecycle (P2-6) and of the screens above.
 - **Backend (MIG or AGT):** the server cannot read `EXPONETDB_BACKUP_EXECUTION`. A read that says which tiers may run backups would let the prerequisites panel show "in place". The operation read carries only `errorCode` for a failed enrollment and no details (for example which precondition failed).
 - **WEB-2:** where the project-wide revision purge belongs.
+
+### 7.2 Rendering the MIG server shapes (after merging `feat/maturation-migration-authoring`)
+
+`origin/main` and `origin/feat/maturation-migration-authoring` were merged
+into this branch; both merges were clean, and no `packages/*` server code was
+changed. Each item below is **IMPLEMENTED** and **TESTED LOCALLY** against the
+new shapes. The numbers are those of "What WEB-1 needs to render" in
+[report MIG](./MIG.md).
+
+| MIG item | Resolution | Commit |
+|---|---|---|
+| 1 Lint finding shape on every plan | The finding shape is drawn on every plan, staging included. A finding shows "Will block production" when it does not block here but `blocksProduction` is true, "(raised from … for this tier)" for `escalatedFrom`, and its lint code, statement, line and column. Findings are ordered blocking first, then those that will block production; the summary counts both. | `a18a3fb` |
+| 2, 3 Check, classification and stored files for a staging developer | Nothing to change: the Web App does not gate these reads on its own, so the server's 200 shows up as is. | — |
+| 4 Failure page | The operation page shows `condition`, and `serverMessage` as untrusted text (marked, never markup). On production, which keeps no message, it says the message is withheld and to reproduce on staging. `nextSteps` per migration: `revise` opens the revise sheet; `discard` opens the discard dialog, only with `migrations.plan`; `retry` and `resume` are links. An older server keeps the earlier sentences. | `fc74f48` |
+| 5 Pending list and Discard | Each pending row offers "Discard" to a person who may plan migrations there. The dialog takes an optional reason (up to 500 characters) and shows a refusal with its reason (`applied`, `in_use`, `dependents`) and the ids. The pending list is followed by "Discarded migrations" from `discarded[]`. | `e6e3ecf` |
+| 6 Lock on a new table | A lock with `onNewTable: true` says "on a table this migration creates; waits for nobody". | `6bfd3f0` |
+| 7 Lineage | The plan page names `missingHere` (with a link to the promotion view) and `onlyHere` (each id linked to this target's history search). `legacy:` and `baseline:` ids stay untrusted text. | `6bfd3f0` |
+| 8 Overview ledger | Already prefers the target read's `ledger`; a new test pins that the overview uses it. | `67b1e50` |
+| 9 Connect sheet | Without `registry.manage`, the panel names the roles that can see addresses (owner, admin) and the settings that need no address. | `67b1e50` |
+| 10 Approved plans | **Open (APR):** labeling a satisfied `require` rule "met" needs APR's `requirementMet`, which is not on this branch. | — |
+
+Also in this round:
+
+- The merge brought `MIGRATION_BUNDLE_NOT_DISCARDABLE`. The error-code test failed as intended until the message file had it (`a18a3fb`).
+- The session-ended note (`59a35a3`) had put the entry chunk over its budget (310.6 of 308 kB) by importing the session guard. `4b4e253` moved the session query key into `session.ts`; the entry is 306.7 kB again.
+
+### 7.3 End-to-end suite
+
+`bun run test:e2e` runs locally after `bash tooling/dev/cloud-session.sh`, which maps the pinned Chromium. At `4b4e253` it passed: **10 files, 52 tests**. The first attempt had stopped at the bundle budget (see 7.2). No e2e test or visual baseline was changed.
