@@ -41,17 +41,28 @@ function problems(fn: () => unknown): { variable: string; reason: string }[] {
 describe('the transport to the Control Store (SEC-07, staged)', () => {
   const at = (rest: string) =>
     ['postgres://exdb_serve:', 's3cr3t-password-value', `@${rest}`].join('')
+  // Classified as the `pg` driver reads the URL (REV-SEC R-03).
   const UNVERIFIED = [
     ['control-store:5432/exponetdb_control', 'tls_required', 'plaintext'],
     ['10.8.2.2:5432/exponetdb_control?sslmode=disable', 'tls_required', 'plaintext'],
-    ['db.internal:5432/exponetdb_control?sslmode=prefer', 'tls_required', 'plaintext'],
+    ['db.internal:5432/exponetdb_control?ssl=0', 'tls_required', 'plaintext'],
+    // The driver takes the last of a repeated parameter.
     [
-      'db.internal:5432/exponetdb_control?sslmode=require',
+      'db.internal:5432/exponetdb_control?sslmode=verify-full&sslmode=disable',
+      'tls_required',
+      'plaintext',
+    ],
+    // A host query parameter overrides the loopback authority in the driver.
+    ['127.0.0.1:5432/exponetdb_control?host=db.example', 'tls_required', 'plaintext'],
+    // A name that starts with 127. is a name, not a loopback address.
+    ['127.evil.example:5432/exponetdb_control', 'tls_required', 'plaintext'],
+    [
+      'db.internal:5432/exponetdb_control?sslmode=require&uselibpqcompat=true',
       'tls_verify_full_required',
       'unverified',
     ],
     [
-      'db.internal:5432/exponetdb_control?sslmode=verify-ca',
+      'db.internal:5432/exponetdb_control?sslmode=no-verify',
       'tls_verify_full_required',
       'unverified',
     ],
@@ -132,6 +143,11 @@ describe('the transport to the Control Store (SEC-07, staged)', () => {
           'db.internal:5432/exponetdb_control?sslmode=verify-full&sslrootcert=/run/ca.pem',
           'verified',
         ],
+        // In this driver require, prefer and verify-ca verify like verify-full, and ssl=true too.
+        ['db.internal:5432/exponetdb_control?sslmode=require', 'verified'],
+        ['db.internal:5432/exponetdb_control?sslmode=verify-ca', 'verified'],
+        ['db.internal:5432/exponetdb_control?ssl=true', 'verified'],
+        ['127.10.0.3:5432/exponetdb_control', 'local'],
         ['127.0.0.1:5432/exponetdb_control', 'local'],
         ['localhost:5432/exponetdb_control', 'local'],
         ['[::1]:5432/exponetdb_control', 'local'],

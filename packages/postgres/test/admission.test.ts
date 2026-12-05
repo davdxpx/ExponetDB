@@ -575,17 +575,29 @@ describe('settings reads (SEC-01)', () => {
     }
   })
 
-  it('applies the same rule to verify checks', () => {
-    for (const text of [
-      "SELECT true AS ok, current_setting('app.settings.jwt_secret') AS detail",
-      'SELECT true AS ok, rolconfig::text AS detail FROM pg_catalog.pg_roles LIMIT 1',
-      'SELECT count(*) > 0 AS ok FROM pg_catalog.pg_settings',
-    ]) {
-      expect(admitVerifySync(17, text), text).toMatchObject({ ok: false })
+  it('leaves the verify.sql profile as it was, so applied verify texts stay re-verifiable (REV-SEC R-06)', () => {
+    // Verify texts that read settings were valid before SEC-01 and may be applied on a target;
+    // re-verification and the production baseline's coverage admit them again with this profile.
+    for (const major of SUPPORTED_MAJORS) {
+      for (const text of [
+        "SELECT current_setting('app.settings.flag') = 'on' AS ok",
+        "SELECT current_setting('port')::int > 0 AS ok",
+        "SELECT count(*) > 0 AS ok FROM pg_catalog.pg_settings WHERE name = 'shared_preload_libraries'",
+        "SELECT bool_and(rolconfig IS NULL) AS ok FROM pg_catalog.pg_roles WHERE rolname = 'app'",
+        "SELECT current_setting('search_path') <> '' AS ok",
+      ]) {
+        expect(admitVerifySync(major, text), `${major}: ${text}`).toMatchObject({ ok: true })
+        // The same reads through the data-read path are refused.
+        const asRead = text.replace(/ AS ok/, ' AS v')
+        expect(admitReadSync(major, asRead).ok, `${major}: ${asRead}`).toBe(
+          asRead.includes("'search_path'"),
+        )
+      }
+      // The secret catalogs stay refused to both profiles.
+      expect(
+        admitVerifySync(major, 'SELECT count(*) > 0 AS ok FROM pg_catalog.pg_db_role_setting'),
+      ).toMatchObject({ ok: false, reason: 'relation_secret' })
     }
-    expect(admitVerifySync(17, "SELECT current_setting('search_path') <> '' AS ok")).toMatchObject({
-      ok: true,
-    })
   })
 })
 
