@@ -1,13 +1,16 @@
 import {
   type ActionClassName,
   type Actor,
+  ERRORS,
   isActionId,
+  isErrorCode,
   type OperationRead,
   type OperationView,
   type PlanExplanation,
   type PlanRead,
   type PlanView,
   type PolicyRuleResult,
+  remediationOf,
   type VerificationLayer,
 } from '@exponetdb/contracts'
 import type { Queryable } from '@exponetdb/control-store'
@@ -339,6 +342,9 @@ export async function operationView(
             (SELECT e.detail->>'errorCode' FROM operations.operation_events e
               WHERE e.operation_id = o.operation_id AND e.detail ? 'errorCode'
               ORDER BY e.event_id DESC LIMIT 1) AS error_code,
+            (SELECT e.detail->'changedBindings' FROM operations.operation_events e
+              WHERE e.operation_id = o.operation_id AND e.detail ? 'errorCode'
+              ORDER BY e.event_id DESC LIMIT 1) AS changed_bindings,
             -- Only a plan that required something can require approvals; its body is parsed then only.
             CASE WHEN p.decision = 'require' THEN
               (SELECT max((r->>'count')::int)
@@ -473,6 +479,7 @@ export async function operationView(
       errorCode,
       approval?.outcome,
     ),
+    ...failureOf(operationState, errorCode, row.json('changed_bindings')),
     ...(approval === undefined ? {} : { approval }),
     ...(blockedBy === undefined ? {} : { blockedBy }),
     resolution: resolutionOfOperation(facts),
@@ -1057,5 +1064,40 @@ export function explainPlan(
     denials: denials.slice(0, 64),
     warnings: warnings.slice(0, 64),
     resolution,
+  }
+}
+
+/**
+ * Why an operation ended without success (maturation AGT, UXT-5 F5): the
+ * catalog's message and remediation of its `errorCode`, and for a stale
+ * plan the bindings that changed, so an agent learns what changed, not only
+ * that it must plan again. Only catalog text, never stored exception text.
+ */
+export function failureOf(
+  state: OperationView['state'],
+  errorCode: string | null,
+  changed: unknown,
+): { failure?: NonNullable<OperationView['failure']> } {
+  if (
+    errorCode === null ||
+    !isErrorCode(errorCode) ||
+    !['failed', 'canceled', 'verification_failed', 'needs_attention'].includes(state)
+  ) {
+    return {}
+  }
+  const def = ERRORS[errorCode]
+  const remediation = remediationOf(errorCode)
+  const bindings = Array.isArray(changed)
+    ? changed
+        .filter((b): b is string => typeof b === 'string' && /^[a-zA-Z][a-zA-Z0-9.]{0,63}$/.test(b))
+        .slice(0, 32)
+    : []
+  return {
+    failure: {
+      code: errorCode,
+      message: def.message,
+      ...(remediation === undefined ? {} : { remediation }),
+      ...(bindings.length === 0 ? {} : { changedBindings: bindings }),
+    },
   }
 }

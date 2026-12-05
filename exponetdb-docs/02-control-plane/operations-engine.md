@@ -901,6 +901,12 @@ call the application use cases that REST calls.
   nothing applied, and after a partial apply (`migration_resume_plan`);
   `none` when succeeded or withdrawn. Its `reason` is fixed server text.
 
+- `failure` `{code, message, remediation?, changedBindings?}` on a
+  failed, canceled, verification-failed or attention-needing operation with
+  a catalog `errorCode`: the catalog's text (never stored exception text)
+  and, for `PLAN_STALE` found at dispatch, the names of the bindings that
+  changed (UXT-5 F5).
+
 `nextAction` (what a person does) now answers `replan`, not `none`, for an
 operation canceled by a rejected or expired approval; a requester's own
 cancel stays `none`. The list of operations filters by `planId` (REST

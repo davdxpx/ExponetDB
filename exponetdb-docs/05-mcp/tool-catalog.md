@@ -256,12 +256,13 @@ would read production data through `verify.sql` without the approval
 **[DECIDED]** (maturation initiative, workstream AGT, 2026-12-05; provisional
 per [`decisions.md`](../14-roadmap/maturation/decisions.md)) Seven tools of
 wave `M` close the dead ends the [agent-experience discovery](../14-roadmap/maturation/discovery/agent-experience.md)
-found. Each calls the use case of its REST route (C-9):
+found, and the [UXT-5 walkthrough](../14-roadmap/maturation/walkthroughs/UXT-5.md) confirmed with a real agent. Each calls the use case of its REST route (C-9):
 
 | Tool | Scope | Ann. | Input | Output | REST | Wave |
 |---|---|---|---|---|---|---|
 | `whoami` | `targets.read` | RO | none | identity id and kind, client kind and id, grant id, resource, scopes, tier and target restriction, own operations awaiting approval; no secret | `GET /me/credential` | M, served |
 | `plan_explain` | as `plan_get` | RO | `planId` | why the stored decision is allow, require or deny: each requirement with the rules that impose it, who satisfies it (person, admin, agent) and how; denying rules with remediation; warnings; `resolution`. From the plan's stored evaluation; evaluates and stores nothing | `GET /plans/{id}` | M, served |
+| `plan_list` | as `plan_get` | RO | filters: `target`, `kind`, `state`, `actor` (`self` or `any`), `limit`, `cursor` | plans without change and rule texts, each with `operationId` once applied; finds a plan whose id was lost (UXT-5 F6) | `GET /plans` | M, served |
 | `bundle_ingest` | `migrations.plan` | I | `project` (path or `prj_`), `bundles[]`, optional `defaults`, `source` (claimed) | per bundle: migration id, name, apply checksum, revision, `stored`/`unchanged`/… (the same ingest as REST and the CLI: validation, hashing, the 64 MiB daily quota, the audit event `migration.bundle.ingested`) | `POST /projects/{id}/bundles` | M, served |
 | `bundles_list` | `migrations.read` | RO | `project` (path or `prj_`), `limit`, `cursor` | stored bundles, newest revision each, newest id first; no file text | `GET /projects/{id}/bundles` | M, served |
 | `migration_resume_plan` | `migrations.plan` | — | `target`, `migrationId`, optional `cleanup`, `idempotencyKey` | a resume plan for a non-transactional migration that stopped part-way; applied with `plan_apply` (production: a person approves) | `POST /targets/{id}/migrations/{mid}/resume-plans` | M, served |
@@ -278,6 +279,22 @@ quota and audit, and never plans or applies anything. Planning stays a
 separate call. The tool body limit is the 16 MiB of the bundle-carrying
 tools (§3 of [`architecture.md`](./architecture.md)); larger sets go in
 several calls.
+
+**[DECIDED]** (UXT-5 follow-up) The result text of a denied plan names its
+blocking rules on its second line (`Blocked by: <rule ids>. Resolution
+fix_input: …`), and of a plan that requires something the requirements and
+their rules: a denied plan stays a result (it is stored for explanation), so
+an agent that checks only `isError` still reads the blockers first. A failed
+operation carries `failure` `{code, message, remediation, changedBindings}`
+(for a plan that went stale in the queue: what changed). Withdrawing a plan
+its creator already withdrew returns the plan again instead of
+`PLAN_STALE`. `DATA_READ_NOT_PERMITTED` with `details.reason`
+`target_memory_unlimited` is `ask_admin` with the remediation to declare the
+cluster's memory limit (`exponetdb cluster declare-memory-limit`), not the
+`data.read` rule's text ([error-model.md §3.1](../02-control-plane/error-model.md)).
+The authoring guide resource has a complete minimal bundle (validated by
+`packages/migrations/test/guide-example.test.ts`) and explains the execution
+role alias.
 
 **[DECIDED]** Descriptions and server instructions name the recovery path
 (after a lost `plan_apply` answer: the same `planId` again, or

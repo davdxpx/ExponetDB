@@ -50,14 +50,12 @@ export const CallerCredentialSchema = z
       ]),
     }),
     awaitingApproval: z.int().min(0).meta({
-      description:
-        "This caller's operations through this client that wait for a person's approval (list them with operation_list {state: awaiting_approval, actor: self}); at most 20 may wait at once.",
+      description: 'Own operations through this client awaiting approval (at most 20).',
     }),
   })
   .meta({
     id: 'CallerCredential',
-    description:
-      'The calling credential: identity, client, grant, scopes and restrictions. What is allowed is still decided per call by the roles, the grant and the policy.',
+    description: 'The calling credential; what is allowed is still decided per call.',
   })
 export type CallerCredential = z.infer<typeof CallerCredentialSchema>
 
@@ -83,7 +81,7 @@ const ExplainedRequirementSchema = z.object({
   }),
   satisfiedBy: z.enum(['person', 'admin', 'agent']).meta({
     description:
-      'person: a person must act (approve, re-authenticate, use break-glass); admin: an administrator must provide something (a verified backup); agent: the caller can (apply inside the window).',
+      'person: approve, re-authenticate or break-glass; admin: e.g. a verified backup; agent: the caller can.',
   }),
   howToSatisfy: z.string().max(512),
 })
@@ -121,7 +119,6 @@ export const PlanExplanationSchema = z
   })
   .meta({
     id: 'PlanExplanation',
-    description:
-      "Why a stored plan's decision is allow, require or deny, which rules caused each requirement, who can satisfy it, and the next step. Read only; evaluates nothing again.",
+    description: "Why a stored plan's decision is what it is, and the next step.",
   })
 export type PlanExplanation = z.infer<typeof PlanExplanationSchema>

@@ -85,8 +85,11 @@ export function internalProblem(requestId: RequestId): Problem {
   }
 }
 
-function remediationField(code: ErrorCode): { remediation?: string } {
-  const text = remediationOf(code)
+function remediationField(
+  code: ErrorCode,
+  details?: Record<string, unknown> | undefined,
+): { remediation?: string } {
+  const text = remediationOf(code, details)
   return text === undefined ? {} : { remediation: text }
 }
 
@@ -137,7 +140,7 @@ function body(
     message: def.message,
     retryable: def.retryable,
     ...(details === undefined ? {} : { details }),
-    ...remediationField(code),
+    ...remediationField(code, details),
     resolution: resolutionOf(code, details),
     requestId: input.requestId,
     ...(input.operationId === undefined ? {} : { operationId: input.operationId }),
