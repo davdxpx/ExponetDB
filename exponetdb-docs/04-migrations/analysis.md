@@ -118,7 +118,16 @@ Only an **unconditional** `CREATE TABLE` proves a new table (it fails when
 the table exists); `CREATE TABLE IF NOT EXISTS` and a create inside a
 conditional construct never do, so every later lock on that name counts and
 the size-gated rules treat the table as one of unknown size (review REV-MIG
-P1-1, tested on PostgreSQL 16, 17 and 18). The
+P1-1, tested on PostgreSQL 16, 17 and 18).
+A **temporary** table (`CREATE TEMP`/`TEMPORARY`/`LOCAL TEMP TABLE`, `CREATE
+TEMP TABLE … AS`, or a table created in a `pg_temp` schema) is never a
+created persistent table: the analysis records it as an object in `pg_temp`
+with no expectation (it is gone after the session; before, it wrongly
+expected `<search path>.<name>` to exist), it needs no `GRANT` and no
+`verify.sql` coverage, and an unqualified name of it never makes locks on
+the persistent table of that name "new" (review REV-MIG round 2, P1-1b;
+tested on PostgreSQL 16, 17 and 18). Temporary tables stay allowed in
+bundles (data backfills, legacy replays use them). The
 statement keeps its lock in the analysis, marked `lock.onNewTable: true`. A
 table created by an **earlier** bundle of the same plan counts in full (that
 bundle committed; other sessions see it), and so does every lock of a
