@@ -167,10 +167,20 @@ describe('MCP tool definitions on the wire', () => {
     // Served: the Wave 7 tools and, since Wave 9 Part B, query_stats, table_stats, advisors_run and backups_list.
     const served9 = MCP_SERVED_TOOL_LIST.filter((t) => t.wave === '9').map((t) => t.name)
     expect(served9.sort()).toEqual(['advisors_run', 'backups_list', 'query_stats', 'table_stats'])
-    expect(MCP_SERVED_TOOL_LIST.length).toBeLessThanOrEqual(wave7.length + served9.length)
-    // Budget: 150 000 characters, about 37 500 tokens at four characters per token
-    // (measured 2026-10-12: 136 540 for the 25 Wave 7 tools before sql_cancel).
-    expect(JSON.stringify(wave7).length).toBeLessThan(150_000)
+    // The maturation initiative (2026-12, workstream AGT) adds agent tools of its own wave.
+    const servedM = MCP_SERVED_TOOL_LIST.filter((t) => (t.wave as string) === 'M').map(
+      (t) => t.name,
+    )
+    expect(MCP_SERVED_TOOL_LIST.length).toBeLessThanOrEqual(
+      wave7.length + served9.length + servedM.length,
+    )
+    // Budget: 175 000 characters, about 44 000 tokens at four characters per token
+    // (measured 2026-10-12: 136 540 for the 25 Wave 7 tools before sql_cancel; 150 000 until
+    // 2026-12-05, when the baseline stood at 148 023 and the operation and plan tools gained the
+    // next-step, approval, blocked and verification fields an agent needs: 157 866).
+    expect(JSON.stringify(wave7).length).toBeLessThan(175_000)
+    // The whole served list, which nothing bounded before: about 55 000 tokens.
+    expect(JSON.stringify(MCP_SERVED_TOOL_LIST.map(mcpToolDefinition)).length).toBeLessThan(220_000)
   })
 
   it('give a stable catalog digest', () => {

@@ -14052,6 +14052,9 @@
           "applyOutcome": {
             "$ref": "#/components/schemas/ApplyOutcome"
           },
+          "approval": {
+            "$ref": "#/components/schemas/OperationApproval"
+          },
           "approvalUrl": {
             "anyOf": [
               {
@@ -14062,6 +14065,9 @@
                 "type": "null"
               }
             ]
+          },
+          "blockedBy": {
+            "$ref": "#/components/schemas/OperationBlockedBy"
           },
           "createdAt": {
             "description": "RFC 3339 UTC timestamp ending in Z.",
@@ -14395,6 +14401,9 @@
                 "type": "null"
               }
             ]
+          },
+          "resolution": {
+            "$ref": "#/components/schemas/Resolution"
           },
           "state": {
             "$ref": "#/components/schemas/OperationState"
@@ -14890,6 +14899,81 @@
         ],
         "type": "object"
       },
+      "OperationApproval": {
+        "description": "Rejected and expired both cancel the operation and consume the plan; expiresAt is set while pending.",
+        "properties": {
+          "expiresAt": {
+            "anyOf": [
+              {
+                "description": "RFC 3339 UTC timestamp ending in Z.",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "given": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outcome": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected",
+              "expired",
+              "withdrawn"
+            ],
+            "type": "string"
+          },
+          "required": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "required",
+          "given",
+          "outcome",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "OperationBlockedBy": {
+        "description": "The operation this one waits for is stuck; waiting alone does not help.",
+        "properties": {
+          "actor": {
+            "enum": [
+              "person",
+              "operator"
+            ],
+            "type": "string"
+          },
+          "operationId": {
+            "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "needs_attention",
+              "needs_reconciliation"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "state",
+          "actor"
+        ],
+        "type": "object"
+      },
       "OperationNextAction": {
         "description": "Wave 6, additive: what a person does next, derived from the state and the outcomes. `wait`: the server is still working (queued, running, verifying, reconciling); `approve`: an approval is pending; `inspect`: needs attention, a person decides; `resume`: a non-transactional migration stopped part-way (an explicit resume plan); `forward_fix`: applied but verification failed (never a rollback by default); `replan`: nothing was applied, fix the cause and plan again; `none`: finished.",
         "enum": [
@@ -14911,6 +14995,9 @@
           "applyOutcome": {
             "$ref": "#/components/schemas/ApplyOutcome"
           },
+          "approval": {
+            "$ref": "#/components/schemas/OperationApproval"
+          },
           "approvalUrl": {
             "anyOf": [
               {
@@ -14921,6 +15008,9 @@
                 "type": "null"
               }
             ]
+          },
+          "blockedBy": {
+            "$ref": "#/components/schemas/OperationBlockedBy"
           },
           "createdAt": {
             "description": "RFC 3339 UTC timestamp ending in Z.",
@@ -15254,6 +15344,9 @@
                 "type": "null"
               }
             ]
+          },
+          "resolution": {
+            "$ref": "#/components/schemas/Resolution"
           },
           "retryable": {
             "description": "Wave 8, additive: true exactly when `POST /operations/{id}/retry-verification` would pass the rules about the operation itself (needs attention after an applied or partly applied migration whose verification errored or never finished); the plan kind's apply permission is checked by that call. Absent where the server did not evaluate it.",
@@ -17212,6 +17305,10 @@
             "pattern": "^req_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
           },
+          "resolution": {
+            "$ref": "#/components/schemas/Resolution",
+            "description": "Maturation AGT, additive: who acts next (retry, wait, replan, fix_input, ask_human, ask_admin, none) and when to look again; the catalog class of the code."
+          },
           "retryable": {
             "type": "boolean"
           },
@@ -18530,6 +18627,39 @@
           "adopted_observed",
           "adopted_runs",
           "owned"
+        ],
+        "type": "string"
+      },
+      "Resolution": {
+        "description": "Next step: retry, wait (observe again after pollAfterSeconds), replan, fix_input, ask_human or ask_admin (stop and report), none. Unknown kind: ask_human.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ResolutionKind"
+          },
+          "pollAfterSeconds": {
+            "maximum": 3600,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 512,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "ResolutionKind": {
+        "enum": [
+          "retry",
+          "wait",
+          "replan",
+          "fix_input",
+          "ask_human",
+          "ask_admin",
+          "none"
         ],
         "type": "string"
       },
@@ -33563,6 +33693,16 @@
                 "self",
                 "any"
               ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "planId",
+            "required": false,
+            "schema": {
+              "description": "Entity id `^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "pattern": "^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
               "type": "string"
             }
           },

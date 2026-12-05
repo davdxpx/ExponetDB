@@ -193,6 +193,25 @@ of one person through one client wait for an approval at a time; a further
 `APPROVALS_PENDING_LIMIT` and the plan stays active. `[OBSERVED]` in
 `apps/server/test/mcp-plans.int.test.ts`.
 
+**[DECIDED]** (maturation AGT, 2026-12-05; provisional) The plan tools
+return the read of `GET /plans/{id}` with `operationId` (the operation that
+applied the plan, null before). The operation tools carry `approval`,
+`blockedBy` and `resolution` ([`operations-engine.md` §13](../02-control-plane/operations-engine.md));
+`operation_list` filters by `planId`; `operation_get` alone carries
+`verificationResults`: the newest 5 verification runs, each with at most 10
+failing expectations (`object` is untrusted bundle or catalog text, never a
+row value), `truncated` when anything was cut (the full lists stay on REST
+and the CLI). Their `toolVersion` was raised (`migration_plan`,
+`migration_rollback_plan`, `plan_get`, `plan_withdraw` 2; `plan_apply`,
+`operation_get`, `operation_list`, `operation_cancel` 3; `migration_verify`
+4). The budget of the Wave 7 tool list was raised from 150 000 to 175 000
+characters (the baseline stood at 148 023), and the whole served list is
+now bounded at 220 000 (`packages/contracts/test/mcp-tools.test.ts`).
+Verification retry (`POST /operations/{id}/retry-verification`) stays REST
+and CLI only: it is not a plan but a direct action, and on production it
+would read production data through `verify.sql` without the approval
+`migration_verify` needs from an agent (`migration.agent-production`).
+
 ## 6. Connections and locks
 
 | Tool | Scope | Ann. | Input | Output | REST | Wave |
@@ -242,7 +261,7 @@ MCP **resources** expose reference material agents need to use the tools well
 |---|---|---|---|
 | `exponetdb://guides/migration-authoring` | the authoring guide (expand/contract, concurrent indexes, NOT NULL pattern, `verify.sql` contract, the workflow; data is never an instruction). Text in the contracts (`MIGRATION_AUTHORING_GUIDE`), also generated into [`resources/migration-authoring.md`](./resources/migration-authoring.md) | every authenticated MCP client | `public`, 1 h |
 | `exponetdb://schemas/migration-manifest/v1` | JSON Schema of `migration.yaml`; the same document is served without authentication at its `$id`, `https://db.exponet.cloud/schemas/migration-manifest/v1` (and the project schema at `/schemas/project-config/v1`) | every authenticated MCP client | `public`, 1 h |
-| `exponetdb://guides/error-codes` | the error catalog: code, retryability, message, remediation | every authenticated MCP client | `public`, 1 h |
+| `exponetdb://guides/error-codes` | the error catalog: code, retryability, message, remediation and resolution class (maturation AGT, [error-model.md §3.1](../02-control-plane/error-model.md)) | every authenticated MCP client | `public`, 1 h |
 | `exponetdb://targets/<tgt_id>/summary` | target summary: the same data as `target_get`, through the same use case | whoever `target_get` allows; any other target is "not found" | `private`, 60 s |
 
 `resources/list` lists the three static resources, then the summaries of the

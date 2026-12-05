@@ -50,6 +50,7 @@ import {
   BundleSubmissionSchema,
   ProjectDefaultsSchema,
 } from '../manifest/index.ts'
+import { ResolutionSchema } from '../resolution.ts'
 import {
   BackupEntrySchema,
   BackupProtectionSchema,
@@ -1441,6 +1442,32 @@ export const OperationNextActionSchema = z
       'Wave 6, additive: what a person does next, derived from the state and the outcomes. `wait`: the server is still working (queued, running, verifying, reconciling); `approve`: an approval is pending; `inspect`: needs attention, a person decides; `resume`: a non-transactional migration stopped part-way (an explicit resume plan); `forward_fix`: applied but verification failed (never a rollback by default); `replan`: nothing was applied, fix the cause and plan again; `none`: finished.',
   })
 
+/** Maturation AGT, additive: the approval round of an operation, when its plan required one. */
+export const OperationApprovalSchema = z
+  .object({
+    required: z.int().min(0),
+    given: z.int().min(0),
+    outcome: z.enum(['pending', 'approved', 'rejected', 'expired', 'withdrawn']),
+    expiresAt: TimestampSchema.nullable(),
+  })
+  .meta({
+    id: 'OperationApproval',
+    description:
+      'Rejected and expired both cancel the operation and consume the plan; expiresAt is set while pending.',
+  })
+
+/** Maturation AGT, additive: a queued operation waits behind one that only a person can move on. */
+export const OperationBlockedBySchema = z
+  .object({
+    operationId: OperationIdSchema,
+    state: z.enum(['needs_attention', 'needs_reconciliation']),
+    actor: z.enum(['person', 'operator']),
+  })
+  .meta({
+    id: 'OperationBlockedBy',
+    description: 'The operation this one waits for is stuck; waiting alone does not help.',
+  })
+
 export const OperationSchema = z
   .object({
     id: OperationIdSchema,
@@ -1492,6 +1519,9 @@ export const OperationSchema = z
         description:
           "Part A follow-up 3, additive: the verification runs of a migration operation (the Control Store's mirror of the target's history), newest last, each with its failing expectations, so a failed verification says what failed.",
       }),
+    approval: OperationApprovalSchema.optional(),
+    blockedBy: OperationBlockedBySchema.optional(),
+    resolution: ResolutionSchema.optional(),
   })
   .meta({
     id: 'Operation',

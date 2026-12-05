@@ -4001,7 +4001,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.plan",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -4463,6 +4463,18 @@
             "minimum": 1,
             "type": "integer"
           },
+          "operationId": {
+            "anyOf": [
+              {
+                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Wave 8, additive: the operation that applied the plan (at most one per plan); null while the plan was not applied."
+          },
           "overriddenRules": {
             "items": {
               "type": "string"
@@ -4748,7 +4760,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.rollback.plan",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -5087,6 +5099,18 @@
             "minimum": 1,
             "type": "integer"
           },
+          "operationId": {
+            "anyOf": [
+              {
+                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Wave 8, additive: the operation that applied the plan (at most one per plan); null while the plan was not applied."
+          },
           "overriddenRules": {
             "items": {
               "type": "string"
@@ -5369,7 +5393,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.verify",
-        "cloud.exponet.db/toolVersion": 3
+        "cloud.exponet.db/toolVersion": 4
       },
       "annotations": {
         "destructiveHint": false,
@@ -5494,6 +5518,51 @@
             ],
             "type": "string"
           },
+          "approval": {
+            "additionalProperties": false,
+            "description": "Rejected and expired both cancel the operation and consume the plan; expiresAt is set while pending.",
+            "properties": {
+              "expiresAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "given": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "outcome": {
+                "enum": [
+                  "pending",
+                  "approved",
+                  "rejected",
+                  "expired",
+                  "withdrawn"
+                ],
+                "type": "string"
+              },
+              "required": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "required",
+              "given",
+              "outcome",
+              "expiresAt"
+            ],
+            "type": "object"
+          },
           "approvalUrl": {
             "anyOf": [
               {
@@ -5504,6 +5573,36 @@
                 "type": "null"
               }
             ]
+          },
+          "blockedBy": {
+            "additionalProperties": false,
+            "description": "The operation this one waits for is stuck; waiting alone does not help.",
+            "properties": {
+              "actor": {
+                "enum": [
+                  "person",
+                  "operator"
+                ],
+                "type": "string"
+              },
+              "operationId": {
+                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "needs_attention",
+                  "needs_reconciliation"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "operationId",
+              "state",
+              "actor"
+            ],
+            "type": "object"
           },
           "createdAt": {
             "description": "RFC 3339 UTC timestamp ending in Z.",
@@ -5674,6 +5773,36 @@
                 "type": "null"
               }
             ]
+          },
+          "resolution": {
+            "additionalProperties": false,
+            "description": "Next step: retry, wait (observe again after pollAfterSeconds), replan, fix_input, ask_human or ask_admin (stop and report), none. Unknown kind: ask_human.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "retry",
+                  "wait",
+                  "replan",
+                  "fix_input",
+                  "ask_human",
+                  "ask_admin",
+                  "none"
+                ],
+                "type": "string"
+              },
+              "pollAfterSeconds": {
+                "maximum": 3600,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
           },
           "state": {
             "enum": [
@@ -5887,7 +6016,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "plan.get",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -6205,6 +6334,18 @@
             "minimum": 1,
             "type": "integer"
           },
+          "operationId": {
+            "anyOf": [
+              {
+                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Wave 8, additive: the operation that applied the plan (at most one per plan); null while the plan was not applied."
+          },
           "overriddenRules": {
             "items": {
               "type": "string"
@@ -6487,7 +6628,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "plan.apply",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": true,
@@ -6586,6 +6727,51 @@
             ],
             "type": "string"
           },
+          "approval": {
+            "additionalProperties": false,
+            "description": "Rejected and expired both cancel the operation and consume the plan; expiresAt is set while pending.",
+            "properties": {
+              "expiresAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "given": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "outcome": {
+                "enum": [
+                  "pending",
+                  "approved",
+                  "rejected",
+                  "expired",
+                  "withdrawn"
+                ],
+                "type": "string"
+              },
+              "required": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "required",
+              "given",
+              "outcome",
+              "expiresAt"
+            ],
+            "type": "object"
+          },
           "approvalUrl": {
             "anyOf": [
               {
@@ -6596,6 +6782,36 @@
                 "type": "null"
               }
             ]
+          },
+          "blockedBy": {
+            "additionalProperties": false,
+            "description": "The operation this one waits for is stuck; waiting alone does not help.",
+            "properties": {
+              "actor": {
+                "enum": [
+                  "person",
+                  "operator"
+                ],
+                "type": "string"
+              },
+              "operationId": {
+                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "needs_attention",
+                  "needs_reconciliation"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "operationId",
+              "state",
+              "actor"
+            ],
+            "type": "object"
           },
           "createdAt": {
             "description": "RFC 3339 UTC timestamp ending in Z.",
@@ -6766,6 +6982,36 @@
                 "type": "null"
               }
             ]
+          },
+          "resolution": {
+            "additionalProperties": false,
+            "description": "Next step: retry, wait (observe again after pollAfterSeconds), replan, fix_input, ask_human or ask_admin (stop and report), none. Unknown kind: ask_human.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "retry",
+                  "wait",
+                  "replan",
+                  "fix_input",
+                  "ask_human",
+                  "ask_admin",
+                  "none"
+                ],
+                "type": "string"
+              },
+              "pollAfterSeconds": {
+                "maximum": 3600,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
           },
           "state": {
             "enum": [
@@ -6979,7 +7225,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "plan.withdraw",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -7297,6 +7543,18 @@
             "minimum": 1,
             "type": "integer"
           },
+          "operationId": {
+            "anyOf": [
+              {
+                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Wave 8, additive: the operation that applied the plan (at most one per plan); null while the plan was not applied."
+          },
           "overriddenRules": {
             "items": {
               "type": "string"
@@ -7579,7 +7837,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "operation.get",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": false,
@@ -7684,6 +7942,51 @@
             ],
             "type": "string"
           },
+          "approval": {
+            "additionalProperties": false,
+            "description": "Rejected and expired both cancel the operation and consume the plan; expiresAt is set while pending.",
+            "properties": {
+              "expiresAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "given": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "outcome": {
+                "enum": [
+                  "pending",
+                  "approved",
+                  "rejected",
+                  "expired",
+                  "withdrawn"
+                ],
+                "type": "string"
+              },
+              "required": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "required",
+              "given",
+              "outcome",
+              "expiresAt"
+            ],
+            "type": "object"
+          },
           "approvalUrl": {
             "anyOf": [
               {
@@ -7694,6 +7997,36 @@
                 "type": "null"
               }
             ]
+          },
+          "blockedBy": {
+            "additionalProperties": false,
+            "description": "The operation this one waits for is stuck; waiting alone does not help.",
+            "properties": {
+              "actor": {
+                "enum": [
+                  "person",
+                  "operator"
+                ],
+                "type": "string"
+              },
+              "operationId": {
+                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "needs_attention",
+                  "needs_reconciliation"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "operationId",
+              "state",
+              "actor"
+            ],
+            "type": "object"
           },
           "createdAt": {
             "description": "RFC 3339 UTC timestamp ending in Z.",
@@ -7865,6 +8198,36 @@
               }
             ]
           },
+          "resolution": {
+            "additionalProperties": false,
+            "description": "Next step: retry, wait (observe again after pollAfterSeconds), replan, fix_input, ask_human or ask_admin (stop and report), none. Unknown kind: ask_human.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "retry",
+                  "wait",
+                  "replan",
+                  "fix_input",
+                  "ask_human",
+                  "ask_admin",
+                  "none"
+                ],
+                "type": "string"
+              },
+              "pollAfterSeconds": {
+                "maximum": 3600,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
           "state": {
             "enum": [
               "awaiting_approval",
@@ -8026,6 +8389,105 @@
             ],
             "type": "string"
           },
+          "verificationResults": {
+            "additionalProperties": false,
+            "description": "The newest 5 verification runs, at most 10 failing expectations each (object: untrusted text); all of them over REST.",
+            "properties": {
+              "runs": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "failedChecks": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "failures": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "excused": {
+                            "type": "boolean"
+                          },
+                          "failed": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "maxItems": 16,
+                            "type": "array"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "layer": {
+                            "enum": [
+                              "structural",
+                              "runtime",
+                              "engine"
+                            ],
+                            "type": "string"
+                          },
+                          "object": {
+                            "type": "string",
+                            "untrusted": true
+                          }
+                        },
+                        "required": [
+                          "layer",
+                          "kind",
+                          "object",
+                          "failed",
+                          "excused"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 10,
+                      "type": "array"
+                    },
+                    "finishedAt": {
+                      "description": "RFC 3339 UTC timestamp ending in Z.",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "migrationId": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "passed",
+                        "failed",
+                        "partial",
+                        "error"
+                      ],
+                      "type": "string"
+                    },
+                    "verificationId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "verificationId",
+                    "migrationId",
+                    "status",
+                    "finishedAt",
+                    "failedChecks",
+                    "failures"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 5,
+                "type": "array"
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "runs",
+              "truncated"
+            ],
+            "type": "object"
+          },
           "waitingFor": {
             "anyOf": [
               {
@@ -8077,7 +8539,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "operation.list",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": false,
@@ -8111,6 +8573,11 @@
             "maximum": 200,
             "minimum": 1,
             "type": "integer"
+          },
+          "planId": {
+            "description": "Only the operation that applied this plan (at most one): find it after a lost plan_apply answer.",
+            "pattern": "^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
           },
           "state": {
             "enum": [
@@ -8224,6 +8691,51 @@
                   ],
                   "type": "string"
                 },
+                "approval": {
+                  "additionalProperties": false,
+                  "description": "Rejected and expired both cancel the operation and consume the plan; expiresAt is set while pending.",
+                  "properties": {
+                    "expiresAt": {
+                      "anyOf": [
+                        {
+                          "description": "RFC 3339 UTC timestamp ending in Z.",
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "given": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "outcome": {
+                      "enum": [
+                        "pending",
+                        "approved",
+                        "rejected",
+                        "expired",
+                        "withdrawn"
+                      ],
+                      "type": "string"
+                    },
+                    "required": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "required",
+                    "given",
+                    "outcome",
+                    "expiresAt"
+                  ],
+                  "type": "object"
+                },
                 "approvalUrl": {
                   "anyOf": [
                     {
@@ -8234,6 +8746,36 @@
                       "type": "null"
                     }
                   ]
+                },
+                "blockedBy": {
+                  "additionalProperties": false,
+                  "description": "The operation this one waits for is stuck; waiting alone does not help.",
+                  "properties": {
+                    "actor": {
+                      "enum": [
+                        "person",
+                        "operator"
+                      ],
+                      "type": "string"
+                    },
+                    "operationId": {
+                      "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "needs_attention",
+                        "needs_reconciliation"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "operationId",
+                    "state",
+                    "actor"
+                  ],
+                  "type": "object"
                 },
                 "createdAt": {
                   "description": "RFC 3339 UTC timestamp ending in Z.",
@@ -8404,6 +8946,36 @@
                       "type": "null"
                     }
                   ]
+                },
+                "resolution": {
+                  "additionalProperties": false,
+                  "description": "Next step: retry, wait (observe again after pollAfterSeconds), replan, fix_input, ask_human or ask_admin (stop and report), none. Unknown kind: ask_human.",
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "retry",
+                        "wait",
+                        "replan",
+                        "fix_input",
+                        "ask_human",
+                        "ask_admin",
+                        "none"
+                      ],
+                      "type": "string"
+                    },
+                    "pollAfterSeconds": {
+                      "maximum": 3600,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "type": "object"
                 },
                 "state": {
                   "enum": [
@@ -8640,7 +9212,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "operation.cancel",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": false,
@@ -8739,6 +9311,51 @@
             ],
             "type": "string"
           },
+          "approval": {
+            "additionalProperties": false,
+            "description": "Rejected and expired both cancel the operation and consume the plan; expiresAt is set while pending.",
+            "properties": {
+              "expiresAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339 UTC timestamp ending in Z.",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "given": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "outcome": {
+                "enum": [
+                  "pending",
+                  "approved",
+                  "rejected",
+                  "expired",
+                  "withdrawn"
+                ],
+                "type": "string"
+              },
+              "required": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "required",
+              "given",
+              "outcome",
+              "expiresAt"
+            ],
+            "type": "object"
+          },
           "approvalUrl": {
             "anyOf": [
               {
@@ -8749,6 +9366,36 @@
                 "type": "null"
               }
             ]
+          },
+          "blockedBy": {
+            "additionalProperties": false,
+            "description": "The operation this one waits for is stuck; waiting alone does not help.",
+            "properties": {
+              "actor": {
+                "enum": [
+                  "person",
+                  "operator"
+                ],
+                "type": "string"
+              },
+              "operationId": {
+                "description": "Entity id `^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "needs_attention",
+                  "needs_reconciliation"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "operationId",
+              "state",
+              "actor"
+            ],
+            "type": "object"
           },
           "createdAt": {
             "description": "RFC 3339 UTC timestamp ending in Z.",
@@ -8919,6 +9566,36 @@
                 "type": "null"
               }
             ]
+          },
+          "resolution": {
+            "additionalProperties": false,
+            "description": "Next step: retry, wait (observe again after pollAfterSeconds), replan, fix_input, ask_human or ask_admin (stop and report), none. Unknown kind: ask_human.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "retry",
+                  "wait",
+                  "replan",
+                  "fix_input",
+                  "ask_human",
+                  "ask_admin",
+                  "none"
+                ],
+                "type": "string"
+              },
+              "pollAfterSeconds": {
+                "maximum": 3600,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
           },
           "state": {
             "enum": [

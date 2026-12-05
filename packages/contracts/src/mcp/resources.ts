@@ -1,4 +1,5 @@
 import { isId } from '@exponetdb/kernel'
+import { errorGuidance, remediationOf } from '../error-guidance.ts'
 import { ERROR_CODES, ERRORS, type ErrorDefinition } from '../errors.ts'
 import { contractJsonSchema } from '../json-schema.ts'
 import { MigrationManifestSchema, ProjectConfigSchema } from '../manifest/index.ts'
@@ -51,7 +52,7 @@ export function projectConfigJsonSchema(): Record<string, unknown> {
 export function errorCatalogDocument(): Record<string, unknown> {
   return {
     catalog: 'exponetdb.errors/v1',
-    note: 'A refused tool call returns isError with one of these codes. Follow the remediation; never retry a non-retryable code unchanged.',
+    note: 'A refused tool call returns isError with one of these codes. Follow the remediation and the resolution (retry, wait, replan, fix_input, ask_human, ask_admin, none); never retry a non-retryable code unchanged, and stop and tell your human on ask_human or ask_admin.',
     errors: ERROR_CODES.map((code) => {
       const def: ErrorDefinition = ERRORS[code]
       return {
@@ -59,7 +60,8 @@ export function errorCatalogDocument(): Record<string, unknown> {
         retryable: def.retryable,
         title: def.title,
         message: def.message,
-        ...(def.remediation === undefined ? {} : { remediation: def.remediation }),
+        ...(remediationOf(code) === undefined ? {} : { remediation: remediationOf(code) }),
+        resolution: errorGuidance(code).resolution,
       }
     }),
   }

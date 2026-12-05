@@ -10710,7 +10710,48 @@
     },
     {
       "code": "PERMISSION_DENIED",
-      "details": null,
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$defs": {
+          "PermissionDeniedDetails": {
+            "additionalProperties": false,
+            "description": "The action asked for, the class of refusal (human_only: people only; client_kind: not for this client kind; role: no role holds the permission at this scope; grant_restriction: the grant excludes it; tier_unknown: the tier is not known), the permission the action needs and the kind of subject it is checked at. Never the subject, a role binding or another identity.",
+            "properties": {
+              "action": {
+                "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)+$",
+                "type": "string"
+              },
+              "permission": {
+                "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)+$",
+                "type": "string"
+              },
+              "reason": {
+                "enum": [
+                  "human_only",
+                  "client_kind",
+                  "role",
+                  "grant_restriction",
+                  "tier_unknown",
+                  "other"
+                ],
+                "type": "string"
+              },
+              "subjectKind": {
+                "pattern": "^[a-z][a-z0-9_]{0,31}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "reason"
+            ],
+            "type": "object"
+          }
+        },
+        "$id": "https://db.exponet.cloud/schemas/errors/PERMISSION_DENIED",
+        "$ref": "#/$defs/PermissionDeniedDetails",
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
       "group": "authentication_and_authorization",
       "message": "The identity lacks the permission at this scope.",
       "remediation": "Ask an administrator for a role with this permission at this scope.",

@@ -2086,7 +2086,9 @@ export type OfflineDrillRecordRequest = {
 export type Operation = {
   readonly actor: Actor
   readonly applyOutcome: ApplyOutcome
+  readonly approval?: OperationApproval
   readonly approvalUrl: string | null
+  readonly blockedBy?: OperationBlockedBy
   readonly createdAt: string
   readonly errorCode: string | null
   readonly id: string
@@ -2096,6 +2098,7 @@ export type Operation = {
   readonly nextAction?: OperationNextAction
   readonly observedAt?: string
   readonly planId: string | null
+  readonly resolution?: Resolution
   readonly state: OperationState
   readonly steps: ReadonlyArray<{
     readonly finishedAt: string | null
@@ -2169,12 +2172,27 @@ export type Operation = {
   }) | null
 }
 
+export type OperationApproval = {
+  readonly expiresAt: string | null
+  readonly given: number
+  readonly outcome: "pending" | "approved" | "rejected" | "expired" | "withdrawn"
+  readonly required: number
+}
+
+export type OperationBlockedBy = {
+  readonly actor: "person" | "operator"
+  readonly operationId: string
+  readonly state: "needs_attention" | "needs_reconciliation"
+}
+
 export type OperationNextAction = "none" | "wait" | "approve" | "inspect" | "resume" | "forward_fix" | "replan"
 
 export type OperationRead = {
   readonly actor: Actor
   readonly applyOutcome: ApplyOutcome
+  readonly approval?: OperationApproval
   readonly approvalUrl: string | null
+  readonly blockedBy?: OperationBlockedBy
   readonly createdAt: string
   readonly errorCode: string | null
   readonly id: string
@@ -2184,6 +2202,7 @@ export type OperationRead = {
   readonly nextAction?: OperationNextAction
   readonly observedAt?: string
   readonly planId: string | null
+  readonly resolution?: Resolution
   readonly retryable?: boolean
   readonly state: OperationState
   readonly steps: ReadonlyArray<{
@@ -2395,6 +2414,7 @@ export type Problem = {
   readonly planId?: string
   readonly remediation?: string
   readonly requestId: string
+  readonly resolution?: Resolution
   readonly retryable: boolean
   readonly status: number
   readonly title: string
@@ -2631,6 +2651,14 @@ export type RawStatement = {
 }
 
 export type RepositoryOwnership = "external" | "adopted_observed" | "adopted_runs" | "owned"
+
+export type Resolution = {
+  readonly kind: ResolutionKind
+  readonly pollAfterSeconds?: number
+  readonly reason?: string
+}
+
+export type ResolutionKind = "retry" | "wait" | "replan" | "fix_input" | "ask_human" | "ask_admin" | "none"
 
 export type Restore = {
   readonly checks: readonly RestoreCheck[]
@@ -4046,7 +4074,7 @@ export interface Operations {
   }
   listOperations: {
     readonly params: Record<string, never>
-    readonly query: { readonly actor?: "self" | "any"; readonly cursor?: string; readonly kind?: string; readonly limit?: number; readonly state?: OperationState; readonly target?: string }
+    readonly query: { readonly actor?: "self" | "any"; readonly cursor?: string; readonly kind?: string; readonly limit?: number; readonly planId?: string; readonly state?: OperationState; readonly target?: string }
     readonly body: never
     readonly response: {
       readonly items: readonly OperationRead[]
