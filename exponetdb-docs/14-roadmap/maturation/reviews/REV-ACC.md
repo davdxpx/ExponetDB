@@ -154,3 +154,114 @@ A binding planned with `validForMinutes: 15` and applied or approved near the en
   - `/access-review` and `/policy-settings` need `access.read` / `policy_settings.get` from a person.
   - Errors stay errors: an unresolvable rule raises `CONTROL_PLANE_DEGRADED`, and stored oddities raise `INTERNAL`.
   - Untrusted labels are rendered through `UntrustedName`. No `dangerouslySetInnerHTML` was found.
+
+## Re-review after the fixes (2026-12-05, ACC head `669d0b1`)
+
+Scope: ACC's own commits since `8648e96`. These are `d80f44a` (R-1), `8fd1e48` (R-2, R-3, R-5, R-6, R-7) and `669d0b1` (report). Content from `origin/main` (merge `fa6fc0b`) and WEB-2 (`f32719f`) is excluded, except where it meets ACC's changes. The reviewer's probes were run and then removed, as before.
+
+### Verdict
+
+**Merge after fixes.** Two items block the merge:
+
+- **R-9 · P1 · CONFIRMED: `audit_search` toolVersion 3 now collides with `main`.** After ACC merged `main` at `fa6fc0b` (base `5a49f2b`), `origin/main` moved to `4e672e0`. That commit merged AGT (`57e17d4`, `ee7a25f`, `a4ca0ba`), and AGT pinned its own `audit_search` **v3** as `sha256:83ecb69d…`. ACC pins v3 as `sha256:d3ea6ee6…`.
+  - `bun run golden:history 5a49f2b` passes: 41 tool versions unchanged, 1 newly pinned.
+  - `bun run golden:history origin/main` fails with `audit_search version 3 names another digest; a changed definition is a higher toolVersion`. It also reports that the branch lacks main's newer pins, because the branch is behind.
+
+  The premise "v3 was never released and is not on main" no longer holds. Fix: merge current `main`, then put ACC's `access` member on top of AGT's v3 definition as **toolVersion 4**, with a new pin. Re-pin the catalog digests and the MCP replay. Then run `golden:history origin/main` again. ACC's report §4 anticipated exactly this.
+- **R-10 · P2 · CONFIRMED: `bun run boundaries` fails.** `apps/web/src/features/access/binding-terms.tsx` imports the runtime function `meaningfulText` from `@exponetdb/contracts`. That breaks the rule `web-contracts-types-only`. The failure reproduces on the clean tree at `669d0b1` plus this review file: `apps/web/src/features/access/binding-terms.tsx → packages/contracts/src/index.ts: web-contracts-types-only`. CI's boundaries step would be red. Fix: move `meaningfulText` to a package the Web App may import at runtime, or keep a web-side copy that a test pins to the contract's behavior.
+
+The earlier findings are resolved as follows.
+
+| Finding | Status | Evidence |
+|---|---|---|
+| R-1 | **Fixed** | See below. |
+| R-2 | **Fixed** | Keyset paging, `limit + 1`, real cursor, the handler honors `page(500, 200)`, the Web App loads more and shows partial. |
+| R-3 | **Fixed** | One statement per page; `now` is a CTE referenced twice, so it is materialized once; `observedAt` belongs to that page. |
+| R-4 | **Fixed in docs** | `audit.md` and the `audit_search` description now state the rule that the actor is the applier. The pin is superseded by R-9. |
+| R-5 | **Fixed**, residual R-12 | See below. |
+| R-6 | **Fixed** | The form resets the incident terms for `owner` (web tests). |
+| R-7 | **Fixed**, residual R-13 | Minimum 30 minutes, against a plan lifetime of 15 minutes. |
+| R-8 | open (P3) | Unchanged; can follow. |
+
+### R-1 (`d80f44a`): verified
+
+The production `workerDispatchAdmission` now passes the five access kinds as `authorityOnly`. For those kinds it runs `planAuthorityHolds` (live bindings through `loadGrants`) and `approvalsHold`, and skips `recheckAtDispatch`. A refusal gives `GRANT_REVOKED`/`not_started`. Probes appended temporarily to `apps/server/test/http-auth.int.test.ts` used the real public app, the production admission and PostgreSQL 17. 38 of 38 passed, including ACC's own three new tests.
+
+| Probe | Result |
+|---|---|
+| Normal path, `access.role_binding.delete` by an admin | `succeeded` |
+| Normal path, `access.identity.enable` by an admin | `succeeded` |
+| Normal path, `access.policy_settings.update` (tightening `data.read`) by an admin | `succeeded` |
+| Applier lapses between apply and dispatch | `GRANT_REVOKED`, nothing applied (ACC test) |
+| Approval arrives after the applier lapsed | `GRANT_REVOKED` (ACC test) |
+| **Approver's own binding lapses** after approving and before dispatch: an admin plans an erase, a time-bound admin approves (queued), the approver lapses, the worker runs | `failed`, `not_started`, `PLAN_STALE`. The approval no longer counts. |
+
+- **API key or service account:** all five kinds are `humanOnly` with `HUMAN` client kinds, so a service actor cannot apply them. `planAuthorityHolds` would also re-check the client grant.
+- **Resume or retry:** the admission runs at `start`. A worker that dies after `start` leaves the operation `running`, and it goes to reconciliation (`needs_reconciliation` → `reconcile`). It is never re-executed. No path reaches `execute` without the admission.
+- **Residual window:** `start` and `execute` are separate transactions, so a lapse in the milliseconds between them is not caught. This is acceptable and true of every covered kind.
+- **Skipping the registry policy re-check:** that check never evaluated access plans; the old exemption text says it "refused every one". So nothing is lost relative to before. The access engine's own policy (`reevaluateAccessPlan`) still runs only at apply. See R-11 for what that leaves open.
+
+### New findings
+
+- **R-11 · P3 · PLAUSIBLE: the dispatch re-check covers the base permission only.**
+  - `planAuthorityHolds` checks `access.manage` (or `policy.manage`) on the plan's subject. It does not repeat the access engine's apply-time rules: owner-only loosening (`access.policy-safety`) and the escalation check (`grantsNotHeld`).
+  - Example: a person who is both owner and admin applies a loosening of `approval.self-approval` that waits for an approval, and loses the owner binding before dispatch. The person still holds `policy.manage` through admin, so the change runs.
+  - This needs two bindings and an approval wait. Re-running `reevaluateAccessPlan` at dispatch for the access kinds would close it, and it is OD-85's remaining option. It can follow.
+- **R-12 · P3 · CONFIRMED: `meaningfulText` residuals.**
+  - Refused: zero-width space and joiners, bidi controls (U+202E, U+2066, U+200F), combining marks only, NBSP, ideographic space, Braille blank, tag characters, variation selectors, a lone `.`, emoji only.
+  - **Accepted although invisible:** the Hangul fillers U+3164, U+115F and U+FFA0 (category `Lo`).
+  - Mixed text such as `U+202E` + `abc` is accepted, with the control removed.
+  - Fix: also reject the Default_Ignorable code points, or treat letters in that set as empty.
+- **R-13 · P3 · CONFIRMED (code): the minimum end holds only without an approval wait.** A time-bound grant that waits for approval reaches dispatch at whatever time the approval arrives. With a 30-minute end and an approval at minute 29, the binding lives about a minute. It is safe, because a passed end is `PLAN_STALE` and the guard refuses it. The doc comment "at least 15 minutes" should say "when applied without an approval wait".
+
+**Reason fields not guarded by `meaningfulText` (follow-ups, not ACC's scope):**
+
+- Required, `trim()` only, so zero-width text passes:
+  - `POST /operations/{id}/force-release` `reason` (`application.ts` `planForceRelease`)
+  - `POST /projects/{id}/bundle-revisions/purge` `reason` (`planRevisionPurge`)
+  - out-of-band recovery `reason` (`auth/operator.ts`)
+- Required, length check only:
+  - break-glass activation `reason` (`z.string().min(20)`: twenty zero-width spaces pass)
+  - restore/recovery `reason` (`backups.ts`, `untrustedText(1000)`)
+  - execution-role exception `reason` (`registry.ts`)
+- Optional:
+  - identity disable `reason`
+  - OAuth grant and client revoke `reason` (`oauth/views.ts`)
+  - API key revoke `reason`
+  - backup repository detach `reason`
+
+### Paging (R-2/R-3), probed
+
+- **Ties are impossible:** binding ids are unique, and the order is `no_end DESC, binding_id ASC`. The cursor predicate (`no_end < c OR (no_end = c AND id > x)`) matches that order.
+- **Crossing the no-end/time-bound boundary:** a probe with 10 live bindings (6 without an end, 4 with one) paged at `limit: 1` gave 10 pages. Their concatenation equals the single 500-row read, in order (`zz-rr-paging`, passed).
+- **Bounds:**
+  - A malformed cursor is `VALIDATION_FAILED`.
+  - The cursor is not bound to `reach`; switching `reach` mid-way only filters. Harmless.
+  - The handler applies `max 500 / default 200`; values outside are refused by the contract first.
+  - ACC's own test pages 520 or more rows over 2 pages with no loss.
+- **Bindings changing between pages:**
+  - Each page is its own instant, as documented.
+  - New bindings get larger, time-ordered ids, so they appear on later pages.
+  - A binding that lapses between pages simply does not appear.
+  - The Web App labels the combined list with the first page's `observedAt`, the older instant, which is the conservative choice.
+
+### Bundle after the merge
+
+`01M9426BME9AS2JV2C8Y5PZYD2_role-binding-expiry` now depends on `01M93WHEXTQ6JKYEVVJ236EH20` (`operation-expired-lease-cancel`), the newest bundle on `origin/main` (`4e672e0` adds none). ACC changed only that line since `8648e96`. `up.sql` and `verify.sql` are unchanged. Frozen bundles are byte-identical against `5a49f2b`.
+
+### Checks run (re-review)
+
+| Check | Result |
+|---|---|
+| `typecheck`, `golden:check`, `secrets`, `verify:generated` | pass |
+| `check` | pass on the clean tree |
+| `boundaries` | **fail (R-10)** |
+| `golden:history 5a49f2b` | pass |
+| `golden:history origin/main` (`4e672e0`) | **fail (R-9)** |
+| `packages/auth` unit / integration | 125 / 157 passed (integration includes the 1 removed probe) |
+| `packages/control-store` integration | 119 passed |
+| `packages/contracts` | 222 passed |
+| `packages/application` | 79 passed |
+| `apps/server` unit | 223 passed |
+| `apps/server` integration: `http-auth`, `http-migrations`, `server`, `http-audit-export` | 84 passed (separately 38 of 38 for `http-auth` with the probes) |
+| `apps/web` | 2552 passed |
