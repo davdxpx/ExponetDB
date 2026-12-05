@@ -232,6 +232,8 @@ describe('a target read that does not succeed', () => {
     mountApp('/t/shop/platform/nowhere', world)
     expect(await pageNotFound()).toBeInTheDocument()
     expect(document.body.textContent).not.toContain('nowhere')
+    // The same hint for every hidden or missing path (UXT-3 F-7): it says what to do, not what exists.
+    expect(screen.getByText(/you may not have access to its environment/)).toBeInTheDocument()
   })
 
   it('keeps the activity of a suspended or decommissioned target readable, under a notice', async () => {

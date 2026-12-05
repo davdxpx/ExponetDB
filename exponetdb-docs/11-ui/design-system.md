@@ -218,7 +218,14 @@ component with a demo page and states.
   The Web App labels the fields (`features/plans/failure.ts`, keys
   `refusal.field.*`); a field without a label is shown with its name spelled
   out, never dropped. Every dialog of the confirmation ladder and every
-  `FormDialog` uses it.
+  `FormDialog` uses it. **[DECIDED, UXT-3 F-6, F-7]** A failed *read* is the
+  same refusal: `toReadable` carries the remediation and the labeled details
+  into `ReadFailure`, and `FailedReadState` (every `ReadableView`) shows them
+  under the catalog message ("Next step: …"), so a panel refusal names the
+  required scope, the rule or the blocker whenever the server sends it. A
+  target path the server does not show is "Page not found" with the same hint
+  for every such path ("you may not have access to its environment; ask an
+  owner or administrator"): it says what to do, never whether it exists.
 - **No Supabase vocabulary** where ExponetDB has its own terms: "target", not
   "project"; "plan" and "operation", not "run"; "environment" and "tier", not
   "branch".
