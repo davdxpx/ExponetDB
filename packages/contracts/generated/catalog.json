@@ -4498,8 +4498,7 @@
         "kind": "fixed"
       },
       "clientKinds": [
-        "web",
-        "cli"
+        "web"
       ],
       "effect": "read",
       "exclusivity": [],
@@ -4528,8 +4527,7 @@
         "kind": "fixed"
       },
       "clientKinds": [
-        "web",
-        "cli"
+        "web"
       ],
       "effect": "control_record",
       "exclusivity": [],
@@ -4558,8 +4556,7 @@
         "kind": "fixed"
       },
       "clientKinds": [
-        "web",
-        "cli"
+        "web"
       ],
       "effect": "read",
       "exclusivity": [],
