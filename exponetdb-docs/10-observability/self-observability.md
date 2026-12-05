@@ -179,7 +179,10 @@ cause of a 500 could not be found. The redaction corpus
   `exdb_http_requests_total` and `exdb_http_request_duration_seconds`
   (route template, never the raw path), `exdb_control_store_query_duration_seconds`,
   `exdb_audit_chain_verified`, `exdb_maintenance_task_runs_total` (task,
-  outcome) and `exdb_operations_loop_total` (outcome). The other metrics of
+  outcome) and `exdb_operations_loop_total` (outcome: `idle`, `waiting`,
+  `lease_lost`, `start_failed` (STB-01, 2026-12-05), `done`, `error`; a loop
+  failure is logged as `operations.loop_failed` with the error's class, its
+  stable code and its cause's code, never a message). The other metrics of
   §3 come with the waves that build their subjects.
 - **Tracing.** W3C trace context always; OTLP/HTTP export only when
   `EXPONETDB_OTLP_ENDPOINT` is set; span attributes allowlisted; SQL spans

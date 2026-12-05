@@ -82,6 +82,28 @@ describe('a refusal the catalog knows answers its code', () => {
     expect((await answer(invalid)).status).toBe(500)
   })
 
+  // STB-02: a cancel that lost the race with the worker hit the guard and answered 500.
+  it('maps a refusal by the operations state guard to CONFLICT, and keeps a refused grant INTERNAL', async () => {
+    for (const sqlstate of ['EXO01', 'EXO02']) {
+      const guard = Object.assign(new Error('A Control Store statement failed.'), {
+        name: 'ControlStoreError',
+        code: 'control_store_query_failed',
+        sqlstate,
+      })
+      expect(await answer(guard), sqlstate).toMatchObject({
+        status: 409,
+        body: { code: 'CONFLICT' },
+      })
+      expect(hasInternalCause(guard)).toBe(true)
+    }
+    const grant = Object.assign(new Error('refused'), {
+      name: 'ControlStoreError',
+      code: 'control_store_permission_denied',
+      sqlstate: '42501',
+    })
+    expect((await answer(grant)).status).toBe(500)
+  })
+
   it('leaves what is a bug as INTERNAL', async () => {
     const error = Object.assign(new Error('query failed'), {
       name: 'ControlStoreError',

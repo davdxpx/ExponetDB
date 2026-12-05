@@ -445,6 +445,41 @@ again five minutes after it last changed, and its kind's read-only
 migration the target's ledger decides, so a lost COMMIT reply followed by a
 target restart reconciles once the target answers.
 
+**[DECIDED]** (maturation STB-01, STB-02, STB-19, 2026-12-05) **A start that
+cannot finish.** The start of a `queued` operation (the close of what it
+supersedes, the locks, the kind's binding check and the dispatch admission,
+then `running`) renews the lease from the claim on, and the kind's binding
+check runs under a deadline with an abort signal (`DISPATCH_DEADLINE_MS`,
+20 s: below the lease and well below the Control Store's 60 s
+idle-in-transaction timeout, because the start's transaction is open
+meanwhile; accept has its own, VC-123). Every way a start can end without
+committing, a throw, the deadline (`bindings_timeout`), a lease lost
+before the transition, a kind or plan the worker cannot read, is a **failed
+start**: in its own transaction the worker records a `step_finished` event
+of the step `start` with the failure's stable code (never a message), and
+gives the lease back. A queued operation whose start failed is not claimed
+again before a backoff has passed (5 s, doubled per failed start, the shape
+of VC-058), so one operation that cannot start never takes every claim of a
+worker and never starves another operation. After five failed starts
+(`START_ATTEMPTS`) the worker ends it `failed` with `apply_outcome =
+not_started`, the error code `TARGET_UNAVAILABLE` when the last failure was
+the deadline and `INTERNAL` otherwise, and the detail
+`start_attempts_exhausted` with the count and the last code. Nothing ran,
+so nothing is re-executed or rolled back (C-12, C-16): the person plans
+again. A waiting start (a held domain) is not a failure and does not count.
+The worker loop counts `start_failed` in `exdb_operations_loop_total` and
+logs `operations.start_failed` with the code and the count.
+
+**[DECIDED]** (maturation STB-02, 2026-12-05) **Cancel after a lost
+worker.** A person may cancel a `queued` operation whose lease has run out
+(a worker crashed between its claim and its start): the guard of the
+bundle `operation-expired-lease-cancel` clears that expired lease with the
+cancel, so serve's column grant stays state and outcomes only. A live lease
+still refuses serve, because its worker may be starting the operation; the
+API answers that race `409 CONFLICT` (retry once the start ended), and a
+state guard refusal (`EXO01`, `EXO02`) is answered `409 CONFLICT` rather
+than `500` wherever a request meets one.
+
 If a worker dies, its lease expires. Another worker takes the operation over and
 **does not resume blindly**: it calls the kind's `reconcile` with the recorded
 steps. For a migration, reconciliation reads the target ledger (was the ledger
