@@ -15,7 +15,7 @@ export const migrationReviseMessages = {
     'The newest revision has no migration.yaml in the bundle store, so it cannot be revised here.',
   'migrationRevise.revision': 'Revision {current} is stored. The plan stores revision {next}.',
   'migrationRevise.unchanged': 'Change up.sql or verify.sql to make a new revision.',
-  'migrationRevise.upEmpty': 'up.sql cannot be empty.',
+  'migrationRevise.upEmpty': 'The up.sql file cannot be empty.',
   'migrationRevise.roleMissing': 'Choose or enter the execution role alias.',
   'migrationRevise.roleHint':
     'The execution role and search path the revision is planned with, as in the project file.',
