@@ -59,8 +59,8 @@ export async function createEnrollmentToken(tx: Tx, token: NewToken): Promise<vo
     [TOKEN_MAX_JOB_KEYS],
   )
   if (keys.rows.length === 0 || keys.rows[0]?.text('key_id') === undefined) {
-    // No PKI yet: node-pki init has not run.
-    throw new NodeError('PRECONDITION_FAILED')
+    // No PKI yet: node-pki init has not run (the reason and its remediation reach the operation).
+    throw new NodeError('PRECONDITION_FAILED', { reason: 'node_pki_not_initialized' })
   }
   const anchors = keys.rows.map((r) => ({
     keyId: r.text('key_id'),

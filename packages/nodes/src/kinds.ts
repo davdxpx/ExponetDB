@@ -92,7 +92,12 @@ abstract class NodeKind implements OperationKind {
         return 'not_applied'
       }
       if (error instanceof NodeError) {
-        return { outcome: 'not_applied', errorCode: error.code }
+        // The catalog details (e.g. the missing precondition) ride with the code (maturation DBX).
+        return {
+          outcome: 'not_applied',
+          errorCode: error.code,
+          ...(error.details === undefined ? {} : { detail: error.details }),
+        }
       }
       return 'unknown'
     }

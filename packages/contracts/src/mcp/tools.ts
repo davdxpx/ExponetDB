@@ -206,7 +206,13 @@ export const MCP_RESULT_BYTE_CAP = 5 * 1024 * 1024
  * failures through the REST API or the CLI; the tools' definitions, and so
  * their toolVersion, are unchanged.
  */
-const McpOperationSchema = OperationSchema.omit({ verifications: true }).meta({
+const McpOperationSchema = OperationSchema.omit({
+  verifications: true,
+  // Maturation DBX: the failure reason and remediation stay REST, Web App and CLI fields for now;
+  // adding them to MCP raises five toolVersions and the list's token budget (a hand-off to AGT).
+  errorReason: true,
+  errorRemediation: true,
+}).meta({
   description: 'Apply and verification outcomes are separate fields (C-13).',
 })
 

@@ -426,6 +426,40 @@ describe('the operation page', () => {
     expect(within(error).getByText(/does not know this code/)).toBeInTheDocument()
   })
 
+  it('names the missing precondition of a failed enrollment, its remediation and where to look (UXT-2 F2)', async () => {
+    const world = worldWith({
+      state: 'failed',
+      applyOutcome: 'not_applied',
+      errorCode: 'PRECONDITION_FAILED',
+      errorReason: 'node_pki_not_initialized',
+      errorRemediation: 'An operator runs `exponetdb node-pki init` once.',
+    })
+    const { frame } = await openOperation(world)
+    const error = frame.querySelector('[data-operation-block="error"]') as HTMLElement
+    expect(error.querySelector('[data-error-reason]')).toHaveTextContent(
+      /agent PKI of this installation is not initialized/,
+    )
+    expect(error.querySelector('[data-error-remediation]')).toHaveTextContent(/node-pki init/)
+    expect(within(error).getByRole('link', { name: /certificates page/ })).toHaveAttribute(
+      'href',
+      '/infrastructure/certificates',
+    )
+  })
+
+  it('shows an unknown reason as its code, never as text it is not', async () => {
+    const world = worldWith({
+      state: 'failed',
+      applyOutcome: 'not_applied',
+      errorCode: 'CONFLICT',
+      errorReason: 'brand_new_reason',
+    })
+    const { frame } = await openOperation(world)
+    const error = frame.querySelector('[data-operation-block="error"]') as HTMLElement
+    expect(error.querySelector('[data-error-reason]')).toHaveTextContent('brand_new_reason')
+    expect(error.querySelector('[data-error-remediation]')).toBeNull()
+    expect(within(error).queryByRole('link', { name: /certificates page/ })).toBeNull()
+  })
+
   it('shows a stale reading with a note and withholds Verify again until it is read again', async () => {
     const world = worldWith({
       state: 'needs_attention',

@@ -60,12 +60,8 @@ beforeAll(async () => {
   const serve = db.store('exdb_serve')
   const worker = db.store('exdb_worker')
   await registerActiveKey(worker, keyring)
-  await worker.transaction('test.pki', (tx) =>
-    initPki(tx, keyring, systemClock, {
-      gatewayUrl: 'https://10.8.2.2:7443',
-      serverName: 'gateway.exdb.test',
-    }),
-  )
+  // The agent PKI is initialized inside the first test, after an enrollment without it
+  // failed with its reason (maturation DBX, UXT-2 F2).
   const config: ServeConfig = {
     role: 'serve',
     logLevel: 'warn',
@@ -290,6 +286,35 @@ describe('node routes over REST', () => {
     const servers = await owner.browser.call('GET', '/api/v1/servers')
     const serverId: string = servers.body.items[0].id
     expect(servers.body.items[0].provider).toBe('on_premises')
+
+    // Without the agent PKI the enrollment fails and says which precondition is missing and
+    // how to fix it (UXT-2 F2), on the operation every interface reads.
+    const early = await plan(`/api/v1/servers/${serverId}/nodes/enroll`)
+    await reauth()
+    const failing = await apply(early.id)
+    expect(failing.status).toBe(202)
+    await drive()
+    const failed = await owner.browser.call('GET', `/api/v1/operations/${failing.body.id}`)
+    expect(failed.body).toMatchObject({
+      state: 'failed',
+      applyOutcome: 'not_applied',
+      errorCode: 'PRECONDITION_FAILED',
+      errorReason: 'node_pki_not_initialized',
+      errorRemediation: expect.stringContaining('node-pki init'),
+    })
+    // No token was created, so the server offers no reveal.
+    const noToken = await owner.browser.call(
+      'POST',
+      `/api/v1/enrollment-tokens/${early.change.content.tokenId}/reveal`,
+      {},
+    )
+    expect(noToken.status).toBe(404)
+    await workerStore().transaction('test.pki', (tx) =>
+      initPki(tx, keyring, systemClock, {
+        gatewayUrl: 'https://10.8.2.2:7443',
+        serverName: 'gateway.exdb.test',
+      }),
+    )
 
     // node.enroll: re-authentication at apply.
     const enroll = await plan(`/api/v1/servers/${serverId}/nodes/enroll`)

@@ -1459,6 +1459,18 @@ export const OperationSchema = z
       .string()
       .regex(/^[A-Z][A-Z0-9_]{1,63}$/)
       .nullable(),
+    errorReason: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]{0,63}$/)
+      .optional()
+      .meta({
+        description:
+          'Maturation DBX, additive: the reason code the operation kind reported with errorCode (e.g. node_pki_not_initialized with PRECONDITION_FAILED), from the catalog details of that code; absent when none was reported.',
+      }),
+    errorRemediation: z.string().max(1024).optional().meta({
+      description:
+        'Maturation DBX, additive: the fixed remediation of errorCode with errorReason (PRECONDITION_REMEDIATIONS, error-model.md §4.2); never request data.',
+    }),
     steps: z.array(
       z.object({
         index: z.int().min(0),
