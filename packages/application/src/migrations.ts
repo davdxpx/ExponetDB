@@ -109,7 +109,8 @@ export class MigrationUseCases {
    * (the same `migrations.read` permission, maturation F-07/F-08): a developer bound to staging
    * may check and read the project's bundles, which are project source, not production state.
    * The stream stays filtered per target. Without either, the refusal is the project's own
-   * (NOT_FOUND where the project is concealed), so existence is not revealed.
+   * (NOT_FOUND where the project is concealed), so existence is not revealed. A delegation
+   * restricted to tiers or targets gets no fallback (it never addresses a project).
    */
   async #projectRead(
     action: string,
@@ -124,7 +125,13 @@ export class MigrationUseCases {
     }
     const project = { kind: 'project', projectId } as const
     if (await this.#h.allowed(this.#h.store, action, caller, project)) return
-    for (const targetId of await targetIdsOf(this.#h.store, projectId)) {
+    // A delegation restricted to tiers or targets never addresses a project (resources.md); it
+    // keeps the project's refusal (the MCP catalog does not offer it the project tools either).
+    const restricted = this.#h.restrictions(caller)
+    const narrowed =
+      restricted !== undefined &&
+      (restricted.targetIds !== undefined || (restricted.tiers?.length ?? 0) < 2)
+    for (const targetId of narrowed ? [] : await targetIdsOf(this.#h.store, projectId)) {
       if (
         await this.#h.allowed(this.#h.store, targetAction, caller, {
           kind: 'target',
