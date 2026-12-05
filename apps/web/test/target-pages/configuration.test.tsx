@@ -147,6 +147,10 @@ describe('the configuration page', () => {
     mountOps(PAGE, world())
     const target = await section('Target')
     expect(within(target).getByText('shop/platform/staging')).toBeInTheDocument()
+    // The tier is the class, never the environment's name (UXT-2 F11).
+    const tier = within(target).getByText('Tier').closest('div') as HTMLElement
+    expect(tier).toHaveTextContent('Non-production')
+    expect(tier).not.toHaveTextContent('staging')
     expect(within(target).getByRole('link', { name: 'Open the cluster' })).toHaveAttribute(
       'href',
       `/infrastructure/clusters/${CLUSTER}`,

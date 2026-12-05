@@ -385,6 +385,7 @@ const configurationMessages = {
   'configuration.target.title': 'Target',
   'configuration.target.description': 'What the registry says about this database.',
   'configuration.target.path': 'Path',
+  'configuration.target.environment': 'Environment',
   'configuration.target.tier': 'Tier',
   'configuration.target.state': 'Lifecycle',
   'configuration.target.generation': 'Generation',
