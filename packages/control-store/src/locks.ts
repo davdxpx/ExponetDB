@@ -11,6 +11,15 @@ import { sha256 } from '@exponetdb/kernel/hash'
  */
 export const EXDB_LOCK_NAMESPACE = 1163412546
 
+/**
+ * The namespace of advisory keys hashed with PostgreSQL's `hashtext` (STB-16): `EXDH`
+ * (0x45584448). The hashed keys used to share `EXDB` with the fixed keys above (the audit chain,
+ * the owner invariant), so a 32-bit collision would have serialized the audit chain behind an
+ * ingest; in their own key1 they can only collide with each other. Serve and worker take some of
+ * the same hashed keys, so both run one build (they are deployed together).
+ */
+export const EXDB_HASHED_LOCK_NAMESPACE = 1163412552
+
 export function lockKey2(name: string): number {
   const digest = sha256(`exponetdb/lock/v1/${name}`)
   return new DataView(digest.buffer, digest.byteOffset, 4).getInt32(0, false)

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bootstrapOwner, type NotificationChannel, totpCodeAt } from '@exponetdb/auth'
 import { SoftAuthenticator } from '@exponetdb/auth/testing'
+import { BreakGlassActivateRequestSchema } from '@exponetdb/contracts'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { newId, newUlid, systemClock } from '@exponetdb/kernel'
 import { createLogger, MetricsRegistry } from '@exponetdb/observability'
@@ -260,6 +261,37 @@ async function reauth() {
 }
 
 /** Moves every re-authentication of this run into the past (test-only aging, as the auth suites do). */
+/**
+ * A Web App activation: a re-authentication bound to exactly this content (REV-BG F-3, Web),
+ * then the request.
+ */
+async function activateWeb(body: Record<string, unknown>, ...rest: unknown[]) {
+  const options = await owner.browser.call('POST', '/auth/reauth/passkey/options', {})
+  const credential = owner.authenticator.assert({
+    challenge: options.body.challenge,
+    origin: ORIGIN,
+    rpId: RP_ID,
+  })
+  const parsed = BreakGlassActivateRequestSchema.safeParse(body)
+  const proven = await owner.browser.call(
+    'POST',
+    '/auth/reauth/passkey',
+    parsed.success
+      ? {
+          credential,
+          breakGlassActivation: { targets: [ids.productionTarget], request: body },
+        }
+      : { credential },
+  )
+  expect(proven.status, proven.text).toBe(200)
+  return (owner.browser.call as (...a: unknown[]) => ReturnType<Browser['call']>)(
+    'POST',
+    `/api/v1/targets/${ids.productionTarget}/break-glass-grants`,
+    body,
+    ...rest,
+  )
+}
+
 async function ageReauth() {
   await db.asSuperuser(async (c) => {
     await c.query('BEGIN')
@@ -847,9 +879,7 @@ describe('break-glass over REST', () => {
   it('refuses an activation without a notification channel unless the degraded mode is acknowledged, and without a fresh re-authentication', async () => {
     await reauth()
     // Decision D-2: without an external channel only an acknowledged degraded activation is allowed.
-    const refused = await owner.browser.call(
-      'POST',
-      `/api/v1/targets/${ids.productionTarget}/break-glass-grants`,
+    const refused = await activateWeb(
       { rules: ['migration.staging-evidence'], reason: 'Hotfix for an outage, staging is down.' },
       silent,
     )
@@ -879,35 +909,26 @@ describe('break-glass over REST', () => {
 
   it('refuses rules break-glass cannot override and a reason that is too short', async () => {
     await reauth()
-    const locked = await owner.browser.call(
-      'POST',
-      `/api/v1/targets/${ids.productionTarget}/break-glass-grants`,
-      { rules: ['migration.lint-errors'], reason: 'Hotfix for an outage, staging is down.' },
-    )
+    const locked = await activateWeb({
+      rules: ['migration.lint-errors'],
+      reason: 'Hotfix for an outage, staging is down.',
+    })
     expect(locked.body).toMatchObject({
       code: 'BREAK_GLASS_UNAVAILABLE',
       details: { reason: 'rule_not_overridable' },
     })
-    const short = await owner.browser.call(
-      'POST',
-      `/api/v1/targets/${ids.productionTarget}/break-glass-grants`,
-      { rules: ['migration.staging-evidence'], reason: 'hotfix' },
-    )
+    const short = await activateWeb({ rules: ['migration.staging-evidence'], reason: 'hotfix' })
     expect(short.body.code).toBe('VALIDATION_FAILED')
   })
 
   it('activates a grant that notifies the owner, and a plan under it is accepted once', async () => {
     await reauth()
-    const granted = await owner.browser.call(
-      'POST',
-      `/api/v1/targets/${ids.productionTarget}/break-glass-grants`,
-      {
-        rules: ['migration.staging-evidence', 'migration.dependencies-verified'],
-        reason: 'Hotfix for an outage, staging is down.',
-        durationMinutes: 15,
-        maxUses: 1,
-      },
-    )
+    const granted = await activateWeb({
+      rules: ['migration.staging-evidence', 'migration.dependencies-verified'],
+      reason: 'Hotfix for an outage, staging is down.',
+      durationMinutes: 15,
+      maxUses: 1,
+    })
     expect(granted.status).toBe(201)
     expect(granted.body).toMatchObject({
       grantId: expect.stringMatching(/^bgl_/),
@@ -1054,9 +1075,7 @@ describe('break-glass v2 end to end (UXT-4)', () => {
     expect(before.body.replan.body.migrationIds).toHaveLength(1)
     // An operator may not activate: the read says so instead of advertising an override.
     await reauth()
-    const granted = await owner.browser.call(
-      'POST',
-      `/api/v1/targets/${ids.productionTarget}/break-glass-grants`,
+    const granted = await activateWeb(
       {
         rules,
         reason: 'Staging is unreachable at night; the production hotfix cannot wait.',
@@ -1129,9 +1148,7 @@ describe('break-glass v2 end to end (UXT-4)', () => {
 
   it('cancels the waiting operation and invalidates the plans of a revoked grant', async () => {
     await reauth()
-    const granted = await owner.browser.call(
-      'POST',
-      `/api/v1/targets/${ids.productionTarget}/break-glass-grants`,
+    const granted = await activateWeb(
       {
         rules: ['migration.staging-evidence', 'migration.dependencies-verified'],
         reason: 'Second hotfix while staging is still unreachable at night.',
@@ -1175,9 +1192,7 @@ describe('break-glass v2 end to end (UXT-4)', () => {
   // Two concurrent applies: the suite's serve pool (5 connections, up to 2 per apply) bounds N.
   it('accepts exactly k of N concurrent plans under a grant with k uses', async () => {
     await reauth()
-    const granted = await owner.browser.call(
-      'POST',
-      `/api/v1/targets/${ids.productionTarget}/break-glass-grants`,
+    const granted = await activateWeb(
       {
         rules: ['migration.staging-evidence', 'migration.dependencies-verified'],
         reason: 'Parallel acceptance test of the use count under the grant.',
@@ -1484,16 +1499,12 @@ describe('plan list and operation cancel over REST', () => {
 
   it('rejects an approval of a kind that verifies: the operation ends canceled, nothing ran', async () => {
     await reauth()
-    const granted = await owner.browser.call(
-      'POST',
-      `/api/v1/targets/${ids.productionTarget}/break-glass-grants`,
-      {
-        rules: ['migration.staging-evidence', 'migration.dependencies-verified'],
-        reason: 'Second hotfix for the outage, staging is still down.',
-        durationMinutes: 15,
-        maxUses: 1,
-      },
-    )
+    const granted = await activateWeb({
+      rules: ['migration.staging-evidence', 'migration.dependencies-verified'],
+      reason: 'Second hotfix for the outage, staging is still down.',
+      durationMinutes: 15,
+      maxUses: 1,
+    })
     expect(granted.status).toBe(201)
     const planned = await owner.browser.call(
       'POST',

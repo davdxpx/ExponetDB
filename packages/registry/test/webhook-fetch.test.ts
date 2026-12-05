@@ -55,6 +55,12 @@ describe('webhook endpoints', () => {
       'ff02::1',
       '2001:db8::1',
       '2002:7f00:1::1',
+      'fec0::1',
+      'feff::1',
+      '::ffff:7f00:1',
+      '::ffff:a9fe:a9fe',
+      '::ffff:0:7f00:1',
+      '::ffff:0:808:808',
       'not-an-address',
     ]) {
       expect(webhookAddressRefused(a), a).toBe(true)

@@ -17,7 +17,20 @@ import {
   IdentityLabelSchema,
   SessionRevokeResultSchema,
 } from '../rest/access.ts'
+import { BreakGlassActivationBindingSchema } from '../rest/migrations.ts'
 import type { RouteContract } from '../rest/routes.ts'
+
+/**
+ * A re-authentication of the Web App may confirm one break-glass activation: the proof is then
+ * bound to its digest and is the only proof that activation accepts (REV-BG F-3, Web).
+ */
+const BREAKGLASS_BINDING = z
+  .lazy(() => BreakGlassActivationBindingSchema)
+  .optional()
+  .meta({
+    description:
+      'The exact break-glass activation this re-authentication confirms. A Web App activation needs a proof bound to its own content (targets, rules, duration, uses, incident reference, mode, based-on plan, reason by digest), made at most 300 seconds earlier and used once; a proof for other content is refused with REAUTH_REQUIRED.',
+  })
 
 /*
  * Browser authentication ceremonies of the first-party Web App (Wave 3A,
@@ -183,7 +196,14 @@ export const EnrollmentCompleteSchema = z
   .meta({ id: 'EnrollmentComplete' })
 
 export const ReauthResultSchema = z
-  .object({ reauthAt: TimestampSchema, method: z.enum(['passkey', 'totp']) })
+  .object({
+    reauthAt: TimestampSchema,
+    method: z.enum(['passkey', 'totp']),
+    boundTo: z.enum(['breakglass.activate']).optional().meta({
+      description:
+        'Present when the proof was bound to a break-glass activation: it is usable once, for that content only, within 300 seconds.',
+    }),
+  })
   .meta({ id: 'ReauthResult' })
 
 const empty = z.strictObject({})
@@ -322,18 +342,21 @@ export const AUTH_ROUTES: readonly RouteContract[] = [
     '/reauth/passkey',
     'Finish a passkey re-authentication; the session secret is rotated.',
     'auth.reauth',
-    z.strictObject({ credential: AuthenticationCredentialSchema }),
+    z.strictObject({
+      credential: AuthenticationCredentialSchema,
+      breakGlassActivation: BREAKGLASS_BINDING,
+    }),
     ReauthResultSchema,
-    [...CEREMONY_ERRORS, 'RATE_LIMITED'],
+    [...CEREMONY_ERRORS, 'RATE_LIMITED', 'TARGET_NOT_FOUND'],
   ),
   post(
     'reauthTotp',
     '/reauth/totp',
     'Re-authenticate with a TOTP code; the session secret is rotated.',
     'auth.reauth',
-    z.strictObject({ code: TotpCodeSchema }),
+    z.strictObject({ code: TotpCodeSchema, breakGlassActivation: BREAKGLASS_BINDING }),
     ReauthResultSchema,
-    [...CEREMONY_ERRORS, 'AUTHENTICATION_FAILED', 'RATE_LIMITED'],
+    [...CEREMONY_ERRORS, 'AUTHENTICATION_FAILED', 'RATE_LIMITED', 'TARGET_NOT_FOUND'],
   ),
   post(
     'enrollmentRedeem',

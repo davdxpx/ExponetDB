@@ -18,7 +18,7 @@ description: |
   the frozen breakglass.grants table and its guard stay as they
   are, and every earlier verify.sql stays true.
 dependsOn:
-  - 01M6VGR6HJW1C82CC3N1ADVWVK
+  - 01M93WHEXTQ6JKYEVVJ236EH20
 execution:
   transactional: true
 compatibility:
