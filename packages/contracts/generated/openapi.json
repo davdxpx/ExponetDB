@@ -679,6 +679,7 @@
               "migration.plan",
               "migration.rollback.plan",
               "migration.bundle.ingest",
+              "migration.bundle.discard",
               "migration.import.analyze",
               "migration.baseline.plan",
               "drift.accept.plan",
@@ -10222,6 +10223,54 @@
         ],
         "type": "object"
       },
+      "MigrationBundleDiscardRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "Why the bundle will never be applied; stored with the discard (the audit records its length).",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string",
+            "x-untrusted": true
+          }
+        },
+        "type": "object"
+      },
+      "MigrationBundleDiscardResult": {
+        "properties": {
+          "discardedAt": {
+            "description": "RFC 3339 UTC timestamp ending in Z.",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "migrationId": {
+            "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "revision": {
+            "description": "The newest revision the discard covers; a newer revision is pending again.",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "discarded",
+              "unchanged"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "migrationId",
+          "revision",
+          "status",
+          "discardedAt"
+        ],
+        "type": "object"
+      },
       "MigrationBundleFile": {
         "properties": {
           "bytes": {
@@ -11090,6 +11139,11 @@
             ],
             "type": "string"
           },
+          "condition": {
+            "description": "SQLSTATE condition name.",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "type": "string"
+          },
           "errorCode": {
             "anyOf": [
               {
@@ -11115,6 +11169,25 @@
             "maxLength": 64,
             "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
             "type": "string"
+          },
+          "nextSteps": {
+            "items": {
+              "enum": [
+                "revise",
+                "discard",
+                "retry",
+                "resume"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "type": "array"
+          },
+          "serverMessage": {
+            "description": "Redacted; nonprod only.",
+            "maxLength": 200,
+            "type": "string",
+            "x-untrusted": true
           },
           "sqlstate": {
             "anyOf": [
@@ -11258,6 +11331,44 @@
                 "type": "null"
               }
             ]
+          },
+          "discarded": {
+            "description": "Maturation F-10, additive: bundles of the project discarded as never to be applied, newest revision covered; they are not pending (REST only).",
+            "items": {
+              "properties": {
+                "discardedAt": {
+                  "description": "RFC 3339 UTC timestamp ending in Z.",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
+                "migrationId": {
+                  "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Migration name.",
+                  "maxLength": 64,
+                  "type": "string",
+                  "x-untrusted": true
+                },
+                "revision": {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "migrationId",
+                "name",
+                "revision",
+                "discardedAt"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "type": "array"
           },
           "incompleteNontransactional": {
             "description": "Non-transactional migrations that started and were neither completed nor cleaned up (Wave 6): they block schema plans until resume or cleanup.",
@@ -14137,6 +14248,7 @@
               "migration.plan",
               "migration.rollback.plan",
               "migration.bundle.ingest",
+              "migration.bundle.discard",
               "migration.import.analyze",
               "migration.baseline.plan",
               "drift.accept.plan",
@@ -14996,6 +15108,7 @@
               "migration.plan",
               "migration.rollback.plan",
               "migration.bundle.ingest",
+              "migration.bundle.discard",
               "migration.import.analyze",
               "migration.baseline.plan",
               "drift.accept.plan",
@@ -15911,6 +16024,7 @@
               "migration.plan",
               "migration.rollback.plan",
               "migration.bundle.ingest",
+              "migration.bundle.discard",
               "migration.import.analyze",
               "migration.baseline.plan",
               "drift.accept.plan",
@@ -16361,6 +16475,7 @@
               "migration.plan",
               "migration.rollback.plan",
               "migration.bundle.ingest",
+              "migration.bundle.discard",
               "migration.import.analyze",
               "migration.baseline.plan",
               "drift.accept.plan",
@@ -17087,6 +17202,7 @@
               "MIGRATION_INCOMPLETE",
               "MIGRATION_REVERTED",
               "MIGRATION_ROLLBACK_BLOCKED",
+              "MIGRATION_BUNDLE_NOT_DISCARDABLE",
               "VERIFICATION_FAILED",
               "VERIFICATION_ERROR",
               "SCHEMA_FINGERPRINT_MISMATCH",
@@ -36030,6 +36146,121 @@
           "VALIDATION_FAILED"
         ],
         "x-exponetdb-wave": "6"
+      }
+    },
+    "/projects/{projectId}/bundles/{migrationId}/discard": {
+      "post": {
+        "operationId": "discardBundle",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "description": "Entity id `^prj_[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "pattern": "^prj_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "migrationId",
+            "required": true,
+            "schema": {
+              "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MigrationBundleDiscardRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationBundleDiscardResult"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: MIGRATION_BUNDLE_NOT_DISCARDABLE."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "migrations.plan"
+            ]
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Discard a pending bundle that will never be applied (maturation F-10): an audited record; its revisions stay, a newer revision is pending again. Refused while a target has it applied, a plan or operation uses it, or another bundle depends on it.",
+        "tags": [
+          "projects"
+        ],
+        "x-exponetdb-action": "migration.bundle.discard",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "MIGRATION_BUNDLE_NOT_DISCARDABLE",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "maturation"
       }
     },
     "/projects/{projectId}/bundles/{migrationId}/revisions/{revision}/files/{file}": {

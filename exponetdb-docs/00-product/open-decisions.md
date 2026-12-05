@@ -60,7 +60,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-38 | License basis of copied Supabase UI files (Apache-2.0 repository vs MIT package declarations) | open | comply with the superset: Apache-2.0 text, retained copyright line, prominent change notice in every header, and the MIT notice text ([ADR-0030](../01-architecture/adr/0030-supabase-ui-source-adoption.md) §4) | release of the Wave 8 Web App (not its development) | yes |
 | OD-39 | Hosting of the design-system app | open | (a) not deployed: built and checked locally and in CI only, until a reader outside the repository needs it | publishing `apps/design-system`; not G8 | yes |
 | OD-40 | The SQL editor component under the Web App's CSP | **resolved 2026-10-13** | option (a): CodeMirror 6 mounted in a shadow root behind the editor interface, built to work and look like Supabase's SQL editor (tabs, completion, formatting, results grid, shortcuts); the CSP stays strict; Monaco is not used | (was the SQL section and the diff viewers) | decided |
-| OD-41 | Connection details for people without `registry.manage` | open | (a) keep endpoint addresses to registry administrators; the Connect panel (secret-free) is built for them; revisit with option (c) (non-production only) when a consumer team asks | a Connect panel for other readers | yes |
+| OD-41 | Connection details for people without `registry.manage` | open | (a) keep endpoint addresses to registry administrators; the Connect panel (secret-free) is built for them; revisit with option (c) (non-production only) when a consumer team asks. Maturation UXT-1 F-04 (2026-12-05) is that ask; MIG recommends (c) now | a Connect panel for other readers | yes |
 | OD-42 | How the read-only table browser reads rows | open | (a) one data-read path: the Web App sends a `SELECT` built from catalog identifiers (always quoted) and bind parameters through the existing query endpoint, which admits, masks, caps and audits it | nothing (built on (a)) | yes |
 | OD-43 | A read of a cluster's PostgreSQL roles and its permission | open | (b) `nodes.read`, the permission that already shows the cluster's desired roles; attributes, connection limits and memberships, never verifiers | the Roles page of the schema browser | yes |
 | OD-44 | Server-side DDL generated for display | open | (a) not in V1: definitions are shown as the catalog stores them; no generated `CREATE` text and no migration drafted from a schema diff | table definitions, ERD "copy as SQL", "draft from this diff" | yes |
@@ -1360,6 +1360,29 @@ nothing is implemented. Line references are to commit `1966cf4`.
   `verify-full` needs ([OD-17](#od-17-ca-strategy-for-postgresql-server-certificates))
   to the operator's channel.
 - **Recommendation.** (a) until a consumer team asks, then (c).
+- **Evidence (maturation UXT-1 F-04, 2026-12-05).** In the walkthrough a
+  developer bound to staging could not find out how their application
+  connects to staging: the Connect sheet's "Direct connection" and
+  "Application" tabs were locked ("Only registry administrators can see
+  endpoint addresses"), with no definition of who that is (the roles
+  `owner` and `admin` hold `registry.manage`) and no way to ask. This is the
+  "consumer team asks" condition of the recommendation. The maturation
+  session MIG did not implement a change: this entry is still the owner's.
+- **Updated recommendation (MIG, 2026-12-05).** (c): a new read
+  `GET /targets/{id}/connection` (action `target.connection.get`,
+  `targets.read` at the target, **nonprod tier only**; production keeps
+  `registry.manage`) answering the non-secret facts of the target's live
+  placement: endpoint host and port per endpoint kind, database name, TLS
+  server name and the `sslmode` the product expects, pooler mode and login
+  suffix; never a credential, and never for an observed target's observer
+  login. The refusal on production (and for anyone without the read) names
+  the roles that can see it (`owner`, `admin`) and says to ask one of them;
+  the driver settings that need no address (TLS mode, pooler mode, the
+  `psql` and URI templates with placeholders) are shown to every reader
+  (Web App, WEB-1). Until the owner decides, the refusal text is the only
+  change, and it belongs to the Web App and to the structured refusal work
+  of the AGT session (`PERMISSION_DENIED` names no permission or role
+  today).
 - **Blocks.** A Connect panel for readers who are not registry administrators.
 - **Owner decision needed.** Yes.
 
