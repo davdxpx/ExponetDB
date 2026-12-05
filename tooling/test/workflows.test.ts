@@ -149,3 +149,38 @@ describe('pr-quality.yml', () => {
     expect(pr).toContain('name: PR checks')
   })
 })
+
+describe('the proposed ruleset (pull-requests.md §7)', () => {
+  const ruleset = JSON.parse(
+    readFileSync(`${ROOT}exponetdb-docs/12-operations/rulesets/main.json`, 'utf8'),
+  ) as {
+    bypass_actors: { actor_type: string }[]
+    rules: {
+      type: string
+      parameters?: {
+        required_status_checks?: { context: string; integration_id: number }[]
+        allowed_merge_methods?: string[]
+      }
+    }[]
+  }
+
+  it('requires the check names the workflows really report', () => {
+    const checks =
+      ruleset.rules.find((r) => r.type === 'required_status_checks')?.parameters
+        ?.required_status_checks ?? []
+    expect(checks.map((c) => c.context)).toEqual(['ci-ok', 'PR checks'])
+    expect(read('ci.yml')).toMatch(/\n {2}ci-ok:\n[\s\S]*?\n {4}name: ci-ok\n/)
+    expect(read('pr-quality.yml')).toContain('name: PR checks')
+    // GitHub Actions' app id: no other app can satisfy the check.
+    expect(new Set(checks.map((c) => c.integration_id))).toEqual(new Set([15368]))
+  })
+
+  it('blocks deletion and force pushes, allows merge commits only, and lets only the app bypass', () => {
+    const types = ruleset.rules.map((r) => r.type)
+    expect(types).toEqual(expect.arrayContaining(['deletion', 'non_fast_forward', 'pull_request']))
+    expect(
+      ruleset.rules.find((r) => r.type === 'pull_request')?.parameters?.allowed_merge_methods,
+    ).toEqual(['merge'])
+    expect(ruleset.bypass_actors.map((a) => a.actor_type)).toEqual(['Integration'])
+  })
+})
