@@ -291,12 +291,13 @@ async function ensureRegistry(s: Session, pk: StoredPasskey): Promise<void> {
 async function credentialsActive(s: Session, cluster: string, roles: readonly string[]) {
   for (let i = 0; i < 120; i++) {
     const items = (await s.must('GET', `/api/v1/clusters/${cluster}/credentials`)).body.items as {
-      role: string
+      accessRole: string
       state: string
+      failureCode: string | null
     }[]
-    const pending = roles.filter((r) => items.find((c) => c.role === r)?.state !== 'active')
-    if (pending.length === 0) return
-    const failed = items.filter((c) => roles.includes(c.role) && /fail|invalid/.test(c.state))
+    const latest = (r: string) => items.filter((c) => c.accessRole === r).at(-1)
+    if (roles.every((r) => latest(r)?.state === 'active')) return
+    const failed = roles.map(latest).filter((c) => c?.failureCode != null)
     if (failed.length > 0) throw new Error(`credentials refused: ${JSON.stringify(failed)}`)
     await sleep(2000)
   }
