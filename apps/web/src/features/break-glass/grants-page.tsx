@@ -76,7 +76,7 @@ export function BreakGlassGrantsPage({ search }: { readonly search: BreakGlassSe
   }
   const subject =
     search.plan !== undefined
-      ? { plan: search.plan }
+      ? { plan: search.plan, target: search.target }
       : chosenTarget !== undefined
         ? { target: chosenTarget }
         : undefined

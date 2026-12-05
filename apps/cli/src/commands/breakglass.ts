@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Operations } from '@exponetdb/sdk'
+import type { Operations, Result } from '@exponetdb/sdk'
 import { checkedBody } from '../cli/planning.ts'
 import { arg, flag, listCommand } from '../cli/reads.ts'
 import { must } from '../cli/remote.ts'
@@ -48,6 +48,18 @@ function grantRow(g: Grant): readonly string[] {
     g.reviewState ?? (g.review === null ? 'open' : 'done'),
     g.rules.join(','),
   ]
+}
+
+/**
+ * `revoke --admin|--all` call actions that need `policy.manage`, while the command declares the
+ * own revocation's scope: a scope refusal that names no scope is told which one it is, so the
+ * sign-in hint is right.
+ */
+export function needsManage<T>(r: Result<T>): Result<T> {
+  if (r.ok || r.error.code !== 'INSUFFICIENT_SCOPE') return r
+  const details = (r.error.details ?? {}) as Record<string, unknown>
+  if (typeof details['requiredScope'] === 'string') return r
+  return { ...r, error: { ...r.error, details: { ...details, requiredScope: 'policy.manage' } } }
 }
 
 const STATE_FLAG: FlagSpec = {
@@ -228,7 +240,7 @@ export const breakGlassCommands: readonly CommandSpec[] = [
     summary:
       'Activate break-glass on 1 to 5 targets: override named rules for you, for a short time; every owner is told; confirmed in the browser.',
     description:
-      'The reason is stored with the grant and read by every owner and the reviewer: no personal data or secrets. Without an enabled external notification channel the activation needs --acknowledge-degraded and is capped at 30 minutes and 3 uses. A plan under the grant is `migration plan|rollback|resume --break-glass <grant>`. Sign in with `exponetdb login --preset admin --scope breakglass.activate` (the scope is never in a preset).',
+      'The reason is stored with the grant and read by every owner and the reviewer: no personal data or secrets. Without an enabled external notification channel the activation needs --acknowledge-degraded and is capped at the degraded limits the server states (see `break-glass availability`). A plan under the grant is `migration plan|rollback|resume --break-glass <grant>`. Sign in with `exponetdb login --preset admin --scope breakglass.activate` (the scope is never in a preset).',
     group: 'breakglass',
     flags: [
       {
@@ -337,7 +349,7 @@ export const breakGlassCommands: readonly CommandSpec[] = [
         if (details?.degradedAllowed !== false) {
           throw new CliError(
             'BREAK_GLASS_NOTIFICATION_DEGRADED',
-            'No external notification channel is enabled. Run again with --acknowledge-degraded to activate in degraded mode (only the in-product notification tells the owners; at most 30 minutes and 3 uses).',
+            'No external notification channel is enabled. Run again with --acknowledge-degraded to activate in degraded mode (only the in-product notification tells the owners; the degraded limits are shown by `exponetdb break-glass availability`).',
           )
         }
       }
@@ -516,12 +528,14 @@ export const breakGlassCommands: readonly CommandSpec[] = [
         if (grant !== undefined) throw new UsageError('--all takes no grant id.')
         if (reason === undefined) throw new UsageError('--all needs --reason.')
         const r = must(
-          await remote.sdk.call('revokeAllBreakGlassGrants', {
-            body: checkedBody('revokeAllBreakGlassGrants', {
-              reason,
-              ...(flag(input, 'target') === undefined ? {} : { target: flag(input, 'target') }),
-            }) as never,
-          }),
+          needsManage(
+            await remote.sdk.call('revokeAllBreakGlassGrants', {
+              body: checkedBody('revokeAllBreakGlassGrants', {
+                reason,
+                ...(flag(input, 'target') === undefined ? {} : { target: flag(input, 'target') }),
+              }) as never,
+            }),
+          ),
         )
         return result({
           command: 'break-glass revoke',
@@ -546,7 +560,7 @@ export const breakGlassCommands: readonly CommandSpec[] = [
       ) as never
       const g = must(
         input.flags['admin'] === true
-          ? await remote.sdk.call('revokeBreakGlassGrant', { params: { grant }, body })
+          ? needsManage(await remote.sdk.call('revokeBreakGlassGrant', { params: { grant }, body }))
           : await remote.sdk.call('revokeMyBreakGlassGrant', { params: { grant }, body }),
       )
       return result({

@@ -294,9 +294,11 @@ describe('the activation dialog', () => {
     await confirmWithCode(user)
     const done = await screen.findByRole('dialog', { name: 'Break-glass is active' })
     expect(done.textContent).toContain('2 in the product, 0 external deliveries queued')
-    expect(world.changes.filter((r) => r.path === '/api/v1/break-glass-activations')).toHaveLength(
-      2,
-    )
+    const posts = world.changes.filter((r) => r.path === '/api/v1/break-glass-activations')
+    expect(posts).toHaveLength(2)
+    // One Idempotency-Key per submission, the same on the repeat after the proof.
+    expect(posts[0]?.headers['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/)
+    expect(posts[1]?.headers['idempotency-key']).toBe(posts[0]?.headers['idempotency-key'])
     expect(await axeViolations(document.body)).toEqual([])
     await user.click(within(done).getByRole('button', { name: 'Re-plan under this grant' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${NEW_PLAN}`))
@@ -326,7 +328,7 @@ describe('the activation dialog', () => {
     expect(within(dialog).getByLabelText('Reason')).toHaveValue(REASON)
   })
 
-  it('opens from the server activate link on the settings page and adds a second target', async () => {
+  it('opens from the server activate link, adds a second production target and asks to type each path', async () => {
     const user = userEvent.setup()
     const world = planWorld(availability())
     world.on('GET', '/api/v1/targets', {
@@ -357,8 +359,55 @@ describe('the activation dialog', () => {
     expect(within(dialog).getByText('shop/api/production')).toBeInTheDocument()
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: REASON } })
     await user.type(within(dialog).getByLabelText(`Type ${PATH} to confirm production`), PATH)
+    // Typing the first path does not confirm the second production target.
     await user.click(within(dialog).getByRole('button', { name: 'Activate break-glass' }))
-    expect(await screen.findByRole('dialog', { name: 'Break-glass is active' })).toBeInTheDocument()
+    expect(dialog.textContent).toContain('Type the target path exactly as shown.')
+    expect(world.changes).toEqual([])
+    await user.type(
+      within(dialog).getByLabelText('Type shop/api/production to confirm production'),
+      'shop/api/production',
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Activate break-glass' }))
+    const done = await screen.findByRole('dialog', { name: 'Break-glass is active' })
+    // The result names the targets by path, not by id.
+    expect(done.textContent).toContain(`Active on ${PATH} until`)
+    expect(done.textContent).not.toContain(`Active on ${TARGET}`)
+  })
+
+  it('falls back to the target when the linked plan is not the person’s, and ties nothing to it', async () => {
+    const user = userEvent.setup()
+    const world = planWorld({})
+    world.on('GET', AVAILABILITY, (request) =>
+      request.search.get('plan') !== null
+        ? problem(404, 'PLAN_NOT_FOUND', 'The plan does not exist.')
+        : { json: availability({ replan: null }) },
+    )
+    world.on('GET', '/api/v1/break-glass-grants', {
+      items: [],
+      nextCursor: null,
+      source: 'live',
+      observedAt: '2026-10-13T09:00:00Z',
+    })
+    world.on('POST', '/api/v1/break-glass-activations', (request) => {
+      expect(request.body).not.toHaveProperty('basedOnPlanId')
+      return { status: 201, json: activation() }
+    })
+    mountApp(`/settings/break-glass?target=${TARGET}&plan=${PLAN}`, world)
+    const dialog = await screen.findByRole('dialog', { name: 'Activate break-glass' })
+    expect(
+      await within(dialog).findByText(/The link names a plan that is not yours/),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText(/Could not check/)).toBeNull()
+    expect(world.reads(AVAILABILITY).some((r) => r.search.get('target') === TARGET)).toBe(true)
+    // Nothing is preselected from a plan that is not the person's.
+    const rule = within(dialog).getByRole('checkbox', { name: /migration\.staging-evidence/ })
+    expect(rule).not.toBeChecked()
+    await user.click(rule)
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: REASON } })
+    await user.type(within(dialog).getByLabelText(`Type ${PATH} to confirm production`), PATH)
+    await user.click(within(dialog).getByRole('button', { name: 'Activate break-glass' }))
+    const done = await screen.findByRole('dialog', { name: 'Break-glass is active' })
+    expect(within(done).queryByRole('button', { name: 'Re-plan under this grant' })).toBeNull()
   })
 
   it('says why it cannot activate instead of a form when the server would refuse', async () => {

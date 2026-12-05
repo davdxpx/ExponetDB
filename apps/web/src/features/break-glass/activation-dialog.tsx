@@ -17,6 +17,7 @@ import { formatUtc, isProductionTier, matchesExpectedText, TierChip } from '@exp
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
+import { ApiError } from '../../lib/api/errors.ts'
 import { withReauth } from '../../lib/api/reauth.ts'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { Field, NativeSelect } from '../access/fields.tsx'
@@ -60,8 +61,13 @@ import { RefusalList } from './refusals.tsx'
 export interface ActivationDialogProps {
   readonly open: boolean
   readonly onOpenChange: (open: boolean) => void
-  /** The availability read: a denied plan of the person, or a target (id or path). */
-  readonly subject: { readonly plan: string } | { readonly target: string }
+  /**
+   * The availability read: a denied plan of the person (with the plan's target to fall back to
+   * when the plan is not theirs), or a target (id or path).
+   */
+  readonly subject:
+    | { readonly plan: string; readonly target?: string | undefined }
+    | { readonly target: string }
   /** After the activation: re-plan the denied plan under the new grant. */
   readonly onReplan?: ((grantId: string) => Promise<void>) | undefined
   /** After the activation: open a grant's page. */
@@ -74,8 +80,24 @@ export function ActivationDialog(props: ActivationDialogProps): ReactNode {
     'plan' in props.subject
       ? (['plan', props.subject.plan] as const)
       : (['target', props.subject.target] as const)
-  const availability = useQuery({ ...availabilityQuery(client, by, id), enabled: props.open })
-  const [done, setDone] = useState<Activation | null>(null)
+  const byPlan = useQuery({ ...availabilityQuery(client, by, id), enabled: props.open })
+  // A plan that is not the person's (a colleague's link, an agent's plan) answers PLAN_NOT_FOUND:
+  // the same link names its target, so the dialog asks about the target instead and says why.
+  const fallback = 'plan' in props.subject ? props.subject.target : undefined
+  const notMine =
+    by === 'plan' &&
+    fallback !== undefined &&
+    byPlan.error instanceof ApiError &&
+    byPlan.error.code === 'PLAN_NOT_FOUND'
+  const byTarget = useQuery({
+    ...availabilityQuery(client, 'target', fallback ?? ''),
+    enabled: props.open && notMine,
+  })
+  const availability = notMine ? byTarget : byPlan
+  const [done, setDone] = useState<{
+    readonly activation: Activation
+    readonly paths: ReadonlyMap<string, string>
+  } | null>(null)
   const change = (open: boolean): void => {
     if (!open) setDone(null)
     props.onOpenChange(open)
@@ -85,8 +107,9 @@ export function ActivationDialog(props: ActivationDialogProps): ReactNode {
       <DialogContent size="large" data-break-glass-dialog="">
         {done !== null ? (
           <Activated
-            activation={done}
-            plan={by === 'plan'}
+            activation={done.activation}
+            paths={done.paths}
+            plan={by === 'plan' && !notMine}
             onReplan={props.onReplan}
             onOpenGrant={props.onOpenGrant}
             onClose={() => change(false)}
@@ -115,9 +138,10 @@ export function ActivationDialog(props: ActivationDialogProps): ReactNode {
         ) : (
           <ActivationForm
             availability={availability.data}
-            planId={by === 'plan' ? id : undefined}
+            planId={by === 'plan' && !notMine ? id : undefined}
+            notMine={notMine}
             onCancel={() => change(false)}
-            onActivated={setDone}
+            onActivated={(activation, paths) => setDone({ activation, paths })}
           />
         )}
       </DialogContent>
@@ -146,13 +170,16 @@ interface ExtraTarget {
 function ActivationForm({
   availability: av,
   planId,
+  notMine,
   onCancel,
   onActivated,
 }: {
   readonly availability: Availability
   readonly planId: string | undefined
+  /** The link named a plan that is not the person's: the target is asked about instead. */
+  readonly notMine: boolean
   readonly onCancel: () => void
-  readonly onActivated: (activation: Activation) => void
+  readonly onActivated: (activation: Activation, paths: ReadonlyMap<string, string>) => void
 }): ReactNode {
   const { client, confirmIdentity } = useApi()
   const queryClient = useQueryClient()
@@ -172,7 +199,8 @@ function ActivationForm({
   const [duration, setDuration] = useState(String(defaultDuration(caps.maxMinutes)))
   const [uses, setUses] = useState('1')
   const [acknowledged, setAcknowledged] = useState(false)
-  const [typed, setTyped] = useState('')
+  // One typed path per production target: each is confirmed by name, none by another's.
+  const [typed, setTyped] = useState<Readonly<Record<string, string>>>({})
   const [tried, setTried] = useState(false)
   const [pending, setPending] = useState(false)
   const [refusal, setRefusal] = useState<RefusalView | null>(null)
@@ -217,7 +245,7 @@ function ActivationForm({
     { id: av.target.targetId, path: av.target.path, tier: av.target.tier },
     ...extras,
   ]
-  const production = allTargets.find((target) => isProductionTier(target.tier))
+  const production = allTargets.filter((target) => isProductionTier(target.tier))
   const risk = highestRisk(rules.filter((r) => chosen.has(r.id)).map((r) => r.riskTier))
   const problems = {
     rules: chosen.size === 0 ? t('breakGlass.activate.rules.none') : undefined,
@@ -225,10 +253,9 @@ function ActivationForm({
     reason: reasonProblem(reason),
     uses: usesProblem(uses, caps.maxUses),
     ack: degraded && !acknowledged ? t('breakGlass.activate.channel.ackMissing') : undefined,
-    typed:
-      production !== undefined && !matchesExpectedText(typed, production.path)
-        ? t('breakGlass.activate.confirm.mismatch')
-        : undefined,
+    typed: production.some((target) => !matchesExpectedText(typed[target.id] ?? '', target.path))
+      ? t('breakGlass.activate.confirm.mismatch')
+      : undefined,
   }
   const first = Object.values(problems).find((p) => p !== undefined)
   const shown = (problem: string | undefined): string | undefined => (tried ? problem : undefined)
@@ -245,9 +272,13 @@ function ActivationForm({
     setPending(true)
     setRefusal(null)
     setFailure(undefined)
+    // One key per submission, kept across the re-authentication repeat: a lost answer is replayed,
+    // never a second activation (C-12).
+    const idempotencyKey = crypto.randomUUID()
     try {
       const activation = await withReauth(client, confirmIdentity, () =>
         client.operation('activateBreakGlassOnTargets', {
+          idempotencyKey,
           body: {
             targets: allTargets.map((target) => target.id),
             rules: rules.filter((r) => chosen.has(r.id)).map((r) => r.id),
@@ -261,7 +292,7 @@ function ActivationForm({
         }),
       )
       await queryClient.invalidateQueries({ queryKey: breakGlassKeys.all })
-      onActivated(activation)
+      onActivated(activation, new Map(allTargets.map((target) => [target.id, target.path])))
     } catch (error) {
       const known = refusalOfError(error)
       if (known === undefined) setFailure(describeError(error))
@@ -283,6 +314,11 @@ function ActivationForm({
         <DialogDescription>{t('breakGlass.activate.description')}</DialogDescription>
       </DialogHeader>
       <DialogSection className="flex max-h-[60vh] flex-col gap-5 overflow-y-auto">
+        {notMine ? (
+          <p className="m-0 text-sm" data-not-my-plan="">
+            {t('breakGlass.activate.notMyPlan', { target: av.target.path })}
+          </p>
+        ) : null}
         {/* Targets */}
         <fieldset className="flex min-w-0 flex-col gap-2">
           <legend className="text-sm font-medium text-foreground">
@@ -437,7 +473,11 @@ function ActivationForm({
           <Field
             id={`${formId}-duration`}
             label={t('breakGlass.activate.duration')}
-            description={t('breakGlass.activate.duration.hint', { max: caps.maxMinutes })}
+            description={
+              risk !== null && av.riskTier !== null && risk !== av.riskTier
+                ? t('breakGlass.activate.duration.hintStrictest', { max: caps.maxMinutes })
+                : t('breakGlass.activate.duration.hint', { max: caps.maxMinutes })
+            }
           >
             <NativeSelect
               id={`${formId}-duration`}
@@ -517,24 +557,33 @@ function ActivationForm({
           )}
         </section>
 
-        {production === undefined ? null : (
-          <Field
-            id={`${formId}-typed`}
-            label={t('breakGlass.activate.confirm', { path: production.path })}
-            description={t('breakGlass.activate.confirm.hint')}
-            error={shown(problems.typed)}
-          >
-            <Input
-              id={`${formId}-typed`}
-              value={typed}
-              autoComplete="off"
-              spellCheck={false}
-              aria-describedby={`${formId}-typed-description`}
-              aria-invalid={shown(problems.typed) !== undefined}
-              onChange={(event) => setTyped(event.target.value)}
-            />
-          </Field>
-        )}
+        {production.map((target, index) => {
+          const fieldId = `${formId}-typed-${index}`
+          const wrong =
+            tried && !matchesExpectedText(typed[target.id] ?? '', target.path)
+              ? t('breakGlass.activate.confirm.mismatch')
+              : undefined
+          return (
+            <Field
+              key={target.id}
+              id={fieldId}
+              label={t('breakGlass.activate.confirm', { path: target.path })}
+              description={t('breakGlass.activate.confirm.hint')}
+              error={wrong}
+            >
+              <Input
+                id={fieldId}
+                data-typed-target={target.id}
+                value={typed[target.id] ?? ''}
+                autoComplete="off"
+                spellCheck={false}
+                aria-describedby={`${fieldId}-description`}
+                aria-invalid={wrong !== undefined}
+                onChange={(event) => setTyped({ ...typed, [target.id]: event.target.value })}
+              />
+            </Field>
+          )
+        })}
 
         <p className="m-0 text-xs text-foreground-light" data-risk-tier={risk ?? undefined}>
           {riskLabel(risk) === undefined ? null : `${riskLabel(risk)}. `}
@@ -569,12 +618,15 @@ function ActivationForm({
 
 function Activated({
   activation,
+  paths,
   plan,
   onReplan,
   onOpenGrant,
   onClose,
 }: {
   readonly activation: Activation
+  /** The paths of the targets the form named (the answer carries ids only). */
+  readonly paths: ReadonlyMap<string, string>
   readonly plan: boolean
   readonly onReplan: ((grantId: string) => Promise<void>) | undefined
   readonly onOpenGrant: ((grantId: string) => void) | undefined
@@ -584,14 +636,16 @@ function Activated({
   const [failure, setFailure] = useState<string | undefined>()
   const first = activation.grants[0]
   const until = first === undefined ? '' : (formatUtc(first.expiresAt) ?? first.expiresAt)
-  const targetIds = activation.grants.map((grant) => grant.targetId).join(', ')
+  const targetPaths = activation.grants
+    .map((grant) => paths.get(grant.targetId) ?? grant.targetId)
+    .join(', ')
   return (
     <div data-activated={activation.activationId}>
       <DialogHeader>
         <DialogTitle>{t('breakGlass.activate.done.title')}</DialogTitle>
         <DialogDescription>
           {t('breakGlass.activate.done.body', {
-            targets: targetIds,
+            targets: targetPaths,
             until,
             uses:
               first?.maxUses === null || first === undefined
@@ -606,8 +660,9 @@ function Activated({
         <p className="m-0 text-sm">{t('breakGlass.activate.done.next')}</p>
         <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
           {activation.grants.map((grant) => (
-            <li key={grant.grantId}>
+            <li key={grant.grantId} className="flex flex-wrap gap-x-2">
               <code className="font-mono">{grant.grantId}</code>
+              <span className="font-mono">{paths.get(grant.targetId) ?? grant.targetId}</span>
             </li>
           ))}
         </ul>

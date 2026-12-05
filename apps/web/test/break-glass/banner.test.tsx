@@ -41,7 +41,7 @@ describe('the break-glass banner', () => {
   it('shows the activator their active grant on every page, with Revoke', async () => {
     const user = userEvent.setup()
     const w = quietWorld()
-    w.on('GET', MINE, grantList([grantRecord({ uses: 1 })]))
+    w.on('GET', MINE, grantList([grantRecord({ uses: 1, expiresAt: '2099-01-01T00:00:00Z' })]))
     w.on('POST', `${MINE}/${GRANT}/revoke`, { ...grantRecord({ state: 'revoked' }) })
     const { container } = mountApp('/settings/products', w)
     const banner = await strip('mine')
@@ -140,5 +140,18 @@ describe('the break-glass banner', () => {
     mountApp('/settings/products', w)
     const failed = await strip('failed')
     expect(failed.textContent).toContain('This does not mean no grant is active.')
+  })
+
+  it('announces a strip politely and drops the activator’s strip once its grant has ended', async () => {
+    const w = quietWorld()
+    w.on('GET', MINE, grantList([grantRecord({ expiresAt: '2020-01-01T00:00:00Z' })]))
+    w.on('GET', INBOX, notificationList([notification()]))
+    mountApp('/settings/products', w)
+    const banner = await strip('notification')
+    expect(banner.querySelector('[role="status"][aria-live="polite"]')?.textContent).toContain(
+      'Break-glass was activated',
+    )
+    // The last read still said active; the strip trusts the end time the server gave.
+    expect(document.querySelector('[data-banner="mine"]')).toBeNull()
   })
 })
