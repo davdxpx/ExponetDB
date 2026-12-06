@@ -363,7 +363,12 @@ production database is placed. A cluster therefore also carries a
   and the tier of an undeclared cluster is unknown). Every other cluster
   action uses the cluster's registry tier: `nonprod` only when declared
   `nonprod` and hosting no production target
-  ([authorization.md §5.1](../08-auth-and-security/authorization.md#51-the-registry-tier-of-registrymanage-od-22)).
+  ([authorization.md §5.1](../08-auth-and-security/authorization.md#51-the-registry-tier-of-registrymanage-od-22)) A plan of such an action records that registry
+  tier as its subject tier, so the plan shows a cluster declared `nonprod`
+  as non-production and only an undeclared cluster as "tier not known"
+  (maturation DBX, UXT-2 round 2 F-N4; authority is resolved from the
+  registry facts either way). Declaring a tier or a memory limit stays a
+  production decision whichever value is set, so those plans show `prod`.
 - It never changes a target's tier: a staging database on a cluster
   declared `prod` is still a `nonprod` target for migrations, policy and
   data reads (database-level actions use the target's tier, §5 of
