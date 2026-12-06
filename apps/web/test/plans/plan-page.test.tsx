@@ -806,6 +806,22 @@ describe('the plan review page', () => {
     ).toBeInTheDocument()
   })
 
+  it('shows the whole plan without a partial box when the queue is not permitted (UXT-1 round 2 F-08)', async () => {
+    const world = new World()
+    world.plans.set(PLAN, hostilePlan())
+    world.operations.set(OP, operationFor(OP))
+    world.failures.set('GET /api/v1/approvals', {
+      status: 403,
+      code: 'PERMISSION_DENIED',
+      message: 'The identity lacks the permission at this scope.',
+    })
+    await openReview(world)
+    await waitFor(() => expect(check('approvals')).toBeInTheDocument())
+    expect(screen.queryByText(/Could not read the approvals queue/)).toBeNull()
+    expect(document.querySelector('[data-state="partial"]')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
+  })
+
   it('offers no action on a stale read of the plan and says it may be out of date', async () => {
     const world = new World()
     world.plans.set(PLAN, hostilePlan({ state: 'active', operationId: null }))
