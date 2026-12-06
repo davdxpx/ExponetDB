@@ -1190,24 +1190,60 @@ function alterTable(d: Draft, body: JsonNode): void {
         d.compatibility.push('potentially_breaking')
         d.underivedParts = true
         break
-      case 'AT_AttachPartition':
+      case 'AT_AttachPartition': {
         lock = 'SHARE UPDATE EXCLUSIVE'
         severity = 'high'
         duration = 'scan'
+        // The attached table is locked ACCESS EXCLUSIVE and scanned to validate the partition
+        // bound unless a constraint proves it (PostgreSQL 16 to 18; review REV-MIG round 4,
+        // R4-1). A default partition, when one exists, is locked and scanned too: not visible here.
+        const part = rangeVar(obj(def?.body)['name'])
+        if (part !== null) {
+          d.locks.push({
+            mode: 'ACCESS EXCLUSIVE',
+            on: qualified(part),
+            duration: 'scan',
+            severity: 'high',
+          })
+          d.objects.push({ kind: 'table', ...part, action: 'alter' })
+        }
         d.compatibility.push('potentially_breaking')
         d.underivedParts = true
         break
-      case 'AT_DetachPartition':
+      }
+      case 'AT_DetachPartition': {
         // CONCURRENTLY cannot run in a transaction block and takes only a SHARE UPDATE
-        // EXCLUSIVE lock on the parent (VC-033).
-        if (bool(obj(def?.body)['concurrent'])) {
+        // EXCLUSIVE lock on the parent (VC-033) and on the partition; without it both are
+        // locked ACCESS EXCLUSIVE (REV-MIG round 4, R4-1).
+        const concurrent = bool(obj(def?.body)['concurrent'])
+        if (concurrent) {
           d.autocommitOnly = true
           lock = 'SHARE UPDATE EXCLUSIVE'
           severity = 'low'
         }
+        const part = rangeVar(obj(def?.body)['name'])
+        if (part !== null) {
+          d.locks.push(
+            concurrent
+              ? {
+                  mode: 'SHARE UPDATE EXCLUSIVE',
+                  on: qualified(part),
+                  duration: 'query',
+                  severity: 'low',
+                }
+              : {
+                  mode: 'ACCESS EXCLUSIVE',
+                  on: qualified(part),
+                  duration: 'brief',
+                  severity: 'high',
+                },
+          )
+          d.objects.push({ kind: 'table', ...part, action: 'alter' })
+        }
         d.compatibility.push('destructive')
         d.underivedParts = true
         break
+      }
       case 'AT_DetachPartitionFinalize':
         d.compatibility.push('destructive')
         d.underivedParts = true

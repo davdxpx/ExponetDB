@@ -105,6 +105,8 @@ Rule table excerpt (PostgreSQL 17):
 | `CREATE POLICY`, `ALTER TABLE … ENABLE ROW LEVEL SECURITY` | `ACCESS EXCLUSIVE` | brief | `high` |
 | `ALTER TYPE … ADD VALUE` | lock on the type | brief; new value unusable until commit | `low`; lint if the same migration uses the value |
 | `ATTACH PARTITION` | `SHARE UPDATE EXCLUSIVE` on parent, `ACCESS EXCLUSIVE` on partition and default partition | scan of partition unless a CHECK proves bounds | `high` |
+| `DETACH PARTITION` | `ACCESS EXCLUSIVE` on parent and partition | brief | `high` |
+| `DETACH PARTITION … CONCURRENTLY` | `SHARE UPDATE EXCLUSIVE` on parent and partition | waits for transactions | `low`; non-transactional |
 | `VACUUM FULL`, `CLUSTER` | `ACCESS EXCLUSIVE` | full rewrite | `critical` |
 | `REFRESH MATERIALIZED VIEW` | `ACCESS EXCLUSIVE` on the view | query duration | `high` |
 | `REFRESH MATERIALIZED VIEW CONCURRENTLY` | `EXCLUSIVE` | query duration | `medium` |
@@ -136,7 +138,13 @@ after any procedural statement (a `DO` block or function call can rename or
 move what the analysis cannot see). Renaming the new table carries its
 newness to the new name. The size-gated rules use the same walk.
 `ALTER TABLE … SET SCHEMA` is recorded with its `ACCESS EXCLUSIVE` lock
-(R3-2). A bundle whose `execution.searchPath` names `pg_temp` (or
+(R3-2). **[DECIDED]** (review REV-MIG round 4, R4-1) The partition of
+`ATTACH PARTITION` is recorded with its own `ACCESS EXCLUSIVE` lock and
+validation scan, and the partition of `DETACH PARTITION` with its lock
+(`SHARE UPDATE EXCLUSIVE` with `CONCURRENTLY`), so a parent created in the
+bundle cannot hide the lock on a live table it attaches; a default
+partition, which is locked and scanned too, is not visible to the analysis.
+A bundle whose `execution.searchPath` names `pg_temp` (or
 `pg_temp_N`) is refused by the fixed rule `search_path_temporary_schema`:
 unqualified creates would make session-private tables and resolution would
 depend on the session (a quoted `"PG_TEMP"` is an ordinary schema). The
