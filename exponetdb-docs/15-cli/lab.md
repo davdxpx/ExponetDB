@@ -152,7 +152,12 @@ its metadata) and there is no approval step in the lab. The command reports
 `state: active` and `clientsAt: <server>/access/oauth-clients` (the JSON field
 `approveAt` was renamed `clientsAt`), and says that the client is approved
 automatically and that you consent at sign-in. An administrator can still
-disable the client on **Admin → Clients** (every grant ends at once). See
+disable the client on **Admin → Clients** (every grant ends at once).
+Because nobody reviewed its redirect URIs, a malformed authorization request
+of this client (a wrong `response_type`, missing `state` or PKCE, a foreign
+`resource`, a scope it cannot hold) ends on the lab's own error page
+(`/oauth/error?reason=request_invalid`), never as an error redirect to the
+client's callback (maturation SEC-05; the quickstart lab test checks it). See
 [`../05-mcp/oauth.md`](../05-mcp/oauth.md#3-client-registration) and
 [`../05-mcp/owner-test-package.md`](../05-mcp/owner-test-package.md).
 The client guides are [`../05-mcp/clients/`](../05-mcp/clients/).

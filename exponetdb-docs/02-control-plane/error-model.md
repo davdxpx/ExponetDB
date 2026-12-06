@@ -110,7 +110,9 @@ class, so it reveals nothing the caller could not do otherwise).
 - `/oauth/authorize` redirects errors to the matched redirect URI with
   `error`, `state` and `iss`; until the client and its exact redirect URI
   are established it never redirects there and sends the browser to
-  `/oauth/error?reason=<fixed reason>` (no open redirector).
+  `/oauth/error?reason=<fixed reason>` (no open redirector). For a client
+  approved automatically under open registration it never redirects errors
+  at all (`reason=request_invalid`; maturation SEC-05, [oauth.md §4](../05-mcp/oauth.md)).
 - At `/api/v1` a bearer credential that is unknown, expired, revoked, of a
   disabled client or identity, or for the other resource is one answer:
   `UNAUTHENTICATED` (401) with `WWW-Authenticate: Bearer
