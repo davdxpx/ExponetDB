@@ -22,6 +22,7 @@ import {
   serverFor,
   type TestServer,
   testTargets,
+  withRolesHeld,
   withSuperuser,
 } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -1192,60 +1193,62 @@ describe('a repeated sighting of an open finding (VC-041)', () => {
 })
 
 describe('the cluster settings and roles of a target (maturation DBX, UXT-2 F9)', () => {
-  it('reads pg_settings live as the observer and never reads a value that can carry a secret', async () => {
-    const secret = `jwt-${Date.now().toString(36)}-do-not-show`
-    // The target's own database: other tests swap the module's databaseName for a while.
-    const db = (await fresh(target)).placement?.databaseName ?? databaseName
-    await runAsSuperuser(pg17, 'postgres', [
-      `ALTER DATABASE "${db}" SET app.settings_jwt_secret = '${secret}'`,
-      // The observer's own per-database setting is the read's, not the cluster's (REV-DBX P3-2).
-      `ALTER ROLE exponetdb_observer IN DATABASE "${db}" SET work_mem = '77MB'`,
-    ])
-    try {
-      const list = await listTargetSettings(snapshotDeps(), await fresh(target))
-      expect(list).toMatchObject({ targetId: target.targetId, source: 'live', truncated: false })
-      expect(Number.isNaN(Date.parse(list.observedAt))).toBe(false)
-      const max = list.settings.find((s) => s.name === 'max_connections')
-      expect(max).toMatchObject({ withheld: false, context: 'postmaster' })
-      expect(Number(max?.value)).toBeGreaterThan(0)
-      // pg_settings lists a custom placeholder only in some versions; listed, it is withheld.
-      const custom = list.settings.find((s) => s.name === 'app.settings_jwt_secret')
-      if (custom !== undefined) {
-        expect(custom).toMatchObject({ withheld: true, value: null, resetValue: null })
-      }
-      for (const s of list.settings.filter((x) => x.name.includes('.'))) {
-        expect(s).toMatchObject({ withheld: true, value: null })
-      }
-      for (const name of [
-        'archive_command',
-        'primary_conninfo',
-        'restore_command',
-        'krb_server_keyfile',
-      ]) {
-        expect(list.settings.find((s) => s.name === name)).toMatchObject({
-          withheld: true,
+  it('reads pg_settings live as the observer and never reads a value that can carry a secret', () =>
+    // Changes a shared login role on the shared server: hold the role lock (REV-DBX CI race).
+    withRolesHeld(pg17, async () => {
+      const secret = `jwt-${Date.now().toString(36)}-do-not-show`
+      // The target's own database: other tests swap the module's databaseName for a while.
+      const db = (await fresh(target)).placement?.databaseName ?? databaseName
+      await runAsSuperuser(pg17, 'postgres', [
+        `ALTER DATABASE "${db}" SET app.settings_jwt_secret = '${secret}'`,
+        // The observer's own per-database setting is the read's, not the cluster's (REV-DBX P3-2).
+        `ALTER ROLE exponetdb_observer IN DATABASE "${db}" SET work_mem = '77MB'`,
+      ])
+      try {
+        const list = await listTargetSettings(snapshotDeps(), await fresh(target))
+        expect(list).toMatchObject({ targetId: target.targetId, source: 'live', truncated: false })
+        expect(Number.isNaN(Date.parse(list.observedAt))).toBe(false)
+        const max = list.settings.find((s) => s.name === 'max_connections')
+        expect(max).toMatchObject({ withheld: false, context: 'postmaster' })
+        expect(Number(max?.value)).toBeGreaterThan(0)
+        // pg_settings lists a custom placeholder only in some versions; listed, it is withheld.
+        const custom = list.settings.find((s) => s.name === 'app.settings_jwt_secret')
+        if (custom !== undefined) {
+          expect(custom).toMatchObject({ withheld: true, value: null, resetValue: null })
+        }
+        for (const s of list.settings.filter((x) => x.name.includes('.'))) {
+          expect(s).toMatchObject({ withheld: true, value: null })
+        }
+        for (const name of [
+          'archive_command',
+          'primary_conninfo',
+          'restore_command',
+          'krb_server_keyfile',
+        ]) {
+          expect(list.settings.find((s) => s.name === name)).toMatchObject({
+            withheld: true,
+            value: null,
+          })
+        }
+        expect(JSON.stringify(list)).not.toContain(secret)
+        expect(list.settings.find((s) => s.name === 'work_mem')).toMatchObject({
+          source: 'read_session',
           value: null,
         })
+        expect(JSON.stringify(list)).not.toContain('78848')
+        // The read's own session settings are never shown as the cluster's (truthful reads).
+        expect(list.settings.find((s) => s.name === 'statement_timeout')).toMatchObject({
+          source: 'read_session',
+          value: null,
+          resetValue: null,
+        })
+      } finally {
+        await runAsSuperuser(pg17, 'postgres', [
+          `ALTER DATABASE "${db}" RESET app.settings_jwt_secret`,
+          `ALTER ROLE exponetdb_observer IN DATABASE "${db}" RESET work_mem`,
+        ])
       }
-      expect(JSON.stringify(list)).not.toContain(secret)
-      expect(list.settings.find((s) => s.name === 'work_mem')).toMatchObject({
-        source: 'read_session',
-        value: null,
-      })
-      expect(JSON.stringify(list)).not.toContain('78848')
-      // The read's own session settings are never shown as the cluster's (truthful reads).
-      expect(list.settings.find((s) => s.name === 'statement_timeout')).toMatchObject({
-        source: 'read_session',
-        value: null,
-        resetValue: null,
-      })
-    } finally {
-      await runAsSuperuser(pg17, 'postgres', [
-        `ALTER DATABASE "${db}" RESET app.settings_jwt_secret`,
-        `ALTER ROLE exponetdb_observer IN DATABASE "${db}" RESET work_mem`,
-      ])
-    }
-  })
+    }))
 
   it('reads pg_roles with attributes and memberships, never a password or a role setting', async () => {
     const role = `dbx_role_${Date.now().toString(36)}`
