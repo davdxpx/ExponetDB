@@ -631,8 +631,35 @@ restarted agent never executes a job twice (see protocol document).
     re-authenticate, apply;
   - a different plan hash is a different plan: no approval or cooling period
     carries over;
+  - **[DECIDED]** (maturation D-7, 2026-12-05) **apply and self-approve in
+    one step**: `POST /plans/{planId}/apply` with
+    `selfApprove: { planHash, acknowledgeSelfApproval: true }` accepts the
+    plan and records the self-approval in the same transaction with the same
+    proof, so the operation is queued at once; both `operation.accepted`
+    and `approval.approve` plus `approval.self_approval` are audited as for
+    two requests. Only for the plan's own person in a Web App session
+    (the approval guard needs one), a non-critical plan, and a plan that
+    needs exactly one approval; the reviewed hash must be the current one,
+    the person must be allowed `approval.approve` at the plan's subject and
+    `approval.self-approval` must allow it. Otherwise the request is refused
+    before anything is accepted (`SELF_APPROVAL_TWO_STEP` with the reason,
+    `PLAN_STALE`, `REAUTH_REQUIRED`, `POLICY_DENIED`); a refused approval
+    undoes the acceptance. A `critical` plan always keeps the two-step path
+    and its cooling period;
   - when several trusted approvers exist, a policy setting can require a
     distinct human; it is never switched by counting accounts.
+  - **[DECIDED]** (maturation D-9, 2026-12-05) **batch approval**: an
+    approver decides up to 25 operations awaiting approval in one action
+    (`POST /approvals/batch-approve`, Web App only, one proof) after reading
+    their combined impact (`GET /approvals/impact`, from the stored plans
+    only). The set must be alike (one kind family, class and tier), never
+    holds a `critical` plan, names each plan hash and the digest of the
+    impact shown (`exponetdb/approval-batch/v1`), acknowledges own plans and
+    plans of more than one requester; it is all or nothing, each operation
+    is authorized at its subject and inserted through the approval guard as
+    a single approval, operations are locked in id order (two approvers
+    with overlapping sets serialize; the later one is refused as a whole),
+    and `approval.approve_batch` is audited besides each `approval.approve`.
 - Re-authentication (`reauthWithinSeconds`) means the human proved presence with
   a passkey or TOTP within the window. It is checked at approval time and, for
   `critical` kinds, at apply time.

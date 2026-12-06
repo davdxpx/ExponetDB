@@ -1078,6 +1078,16 @@ export const StepUpRequestSchema = z
         description:
           'For `breakglass.activate` (required): the exact activation the person confirms. The receipt is bound to a digest of the targets, rules, duration, uses, incident reference, mode, based-on plan and the reason (by its digest); an activation with any other content is refused (REV-BG F-3).',
       }),
+    // Maturation D-8: the plan set of an authorization window (action authorization_window.create).
+    plans: z
+      .array(z.strictObject({ planId: PlanIdSchema, planHash: Sha256DigestSchema }))
+      .min(1)
+      .max(25)
+      // REV-APR R2-P3-2: like the window request, each plan once (a duplicate is a 400, not a 500).
+      .refine((plans) => new Set(plans.map((p) => p.planId)).size === plans.length, {
+        message: 'Each plan once.',
+      })
+      .optional(),
   })
   .meta({ id: 'StepUpRequest' })
 

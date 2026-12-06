@@ -30,13 +30,17 @@ export const NODE_APPLY_KINDS = [
  * Every change through the node agent on a production cluster or node needs
  * a human approval, whatever its class: `high`, `critical` and a
  * re-authentication are no substitute. The tier is the one the planner
- * derived from the affected cluster or server; an unknown tier is `unknown`
- * and therefore requires what production requires.
+ * derived from the affected cluster or server, with a cluster's declared
+ * tier counted (the stricter of derived and declared, D-10); an unknown tier
+ * is `unknown` and therefore requires what production requires.
  */
 export const nodeProdApplyApproval: Rule = {
   id: 'node.prod-apply-approval',
   // Version 2 (Wave 8, owner decision S3): also postgres.roles.verifier.set.
-  version: 2,
+  // Version 3 (maturation D-10, 2026-12-05): the subject's tier is the cluster's effective
+  // tier, the stricter of derived and declared; a declared nonprod cluster without a live
+  // target is nonprod (it was unknown, so production).
+  version: 3,
   description:
     'A change through the node agent on a production cluster or node needs a human approval.',
   appliesTo: NODE_APPLY_KINDS,
