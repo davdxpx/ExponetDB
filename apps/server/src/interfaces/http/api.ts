@@ -26,6 +26,7 @@ import {
   ApprovalBatchRequestSchema,
   ApprovalDecisionRequestSchema,
   ApprovalImpactQuerySchema,
+  ApprovalRejectRequestSchema,
   AUTH_BASE_PATH,
   AUTH_ROUTES,
   AuditExportQuerySchema,
@@ -745,7 +746,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       await app.reject(
         caller(call),
         OperationIdSchema.parse(field(call.params, 'operationId')),
-        ApprovalDecisionRequestSchema.parse(call.body),
+        ApprovalRejectRequestSchema.parse(call.body),
       ),
     ),
   applyPlan: async (app, call) =>

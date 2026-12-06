@@ -252,6 +252,7 @@ export function operationBlocks(o: Operation): Block[] {
     if (gates.length > 0) blocks.push({ kind: 'text', lines: gates, tone: 'warn' })
   }
   blocks.push(...verificationFailureBlocks(o.verifications ?? []))
+  blocks.push(...approvalBlocks(o))
   const notes = operationNotes(o)
   if (notes.length > 0)
     blocks.push({ kind: 'text', lines: notes, tone: o.state === 'succeeded' ? 'muted' : 'warn' })
@@ -347,6 +348,46 @@ export function verificationFailureBlocks(
         tone: 'muted',
       })
     }
+  }
+  return blocks
+}
+
+/**
+ * The approval round (maturation round 2, UXT-5 N2 and N10): how many approvals,
+ * who decided when, and a rejection's reason. The reason is text a person wrote;
+ * the renderer cleans it like every remote string and it is shown as a quote.
+ */
+export function approvalBlocks(o: Operation): Block[] {
+  const a = o.approval
+  if (a === undefined) return []
+  const blocks: Block[] = [
+    {
+      kind: 'fields',
+      rows: [
+        ['Approvals', `${a.given} of ${a.required} given, ${a.outcome}`],
+        ...(a.expiresAt === null ? [] : [['Decide by', a.expiresAt] as [string, string]]),
+        ...(a.decisions ?? []).map(
+          (d) =>
+            [
+              d.decision === 'approved' ? 'Approved by' : 'Rejected by',
+              `${d.approverName ?? d.approverIdentityId} at ${d.decidedAt}`,
+            ] as [string, string],
+        ),
+      ],
+    },
+  ]
+  if (a.outcome === 'rejected') {
+    blocks.push(
+      a.reason === undefined || a.reason === null
+        ? { kind: 'text', lines: ['The rejection gave no reason.'], tone: 'muted' }
+        : {
+            kind: 'text',
+            lines: [
+              'Reason given (written by the person who rejected):',
+              ...a.reason.split('\n').map((l) => `  > ${l}`),
+            ],
+          },
+    )
   }
   return blocks
 }

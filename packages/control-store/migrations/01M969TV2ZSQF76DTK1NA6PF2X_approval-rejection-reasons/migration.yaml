@@ -1,0 +1,19 @@
+schema: exponetdb.migration/v1
+id: 01M969TV2ZSQF76DTK1NA6PF2X
+name: approval-rejection-reasons
+description: |
+  Maturation round 2, walkthrough UXT-5 N2 (2026-12-06): a person who rejects
+  an approval could not say why, while the requester (often an agent) was told
+  to ask. A rejection now keeps an optional reason in words, written once with
+  the decision like the rest of the approval row; an approval never carries
+  one. Additive: one nullable column with a check; the earlier verify.sql
+  files stay true.
+dependsOn:
+  - 01M93WN1ZZDNKQ52TNYJ73X5JG
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql

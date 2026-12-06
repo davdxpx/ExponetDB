@@ -88,3 +88,56 @@ describe('the next step of an operation that needs attention', () => {
     }
   })
 })
+
+describe('operation show: the approval round (maturation round 2, UXT-5 N2 and N10)', () => {
+  const at = '2026-12-06T10:00:00.000Z'
+  const person = 'idn_01M969TV2ZSQF76DTK1NA6PF2X'
+  const canceled = (approval: Operation['approval']): Operation => ({
+    ...failedByGate(),
+    state: 'canceled',
+    applyOutcome: 'not_started',
+    errorCode: 'OPERATION_CANCELLED',
+    migrations: [],
+    ...(approval === undefined ? {} : { approval }),
+  })
+  const fieldsOf = (o: Operation) =>
+    operationBlocks(o).flatMap((b) => (b.kind === 'fields' ? b.rows : []))
+
+  it('says who rejected and quotes the reason line by line, as the person wrote it', () => {
+    const o = canceled({
+      required: 1,
+      given: 0,
+      outcome: 'rejected',
+      expiresAt: null,
+      reason: 'Wrong environment.\nUse staging first.',
+      decisions: [
+        { approverIdentityId: person, approverName: 'Ada', decision: 'rejected', decidedAt: at },
+      ],
+    })
+    expect(fieldsOf(o)).toContainEqual(['Approvals', '0 of 1 given, rejected'])
+    expect(fieldsOf(o)).toContainEqual(['Rejected by', `Ada at ${at}`])
+    expect(linesOf(o)).toEqual(
+      expect.arrayContaining([
+        'Reason given (written by the person who rejected):',
+        '  > Wrong environment.',
+        '  > Use staging first.',
+      ]),
+    )
+  })
+
+  it('says when a rejection gave no reason, names an erased approver by id, and shows nothing without a round', () => {
+    const o = canceled({
+      required: 1,
+      given: 0,
+      outcome: 'rejected',
+      expiresAt: null,
+      reason: null,
+      decisions: [
+        { approverIdentityId: person, approverName: null, decision: 'rejected', decidedAt: at },
+      ],
+    })
+    expect(linesOf(o)).toContain('The rejection gave no reason.')
+    expect(fieldsOf(o)).toContainEqual(['Rejected by', `${person} at ${at}`])
+    expect(fieldsOf(canceled(undefined)).some(([k]) => k === 'Approvals')).toBe(false)
+  })
+})

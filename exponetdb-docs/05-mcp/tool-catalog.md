@@ -178,7 +178,7 @@ cancels one by the `queryId` the agent chose. Every read is audited as
 
 | Tool | Scope | Ann. | Input | Output | REST | Wave |
 |---|---|---|---|---|---|---|
-| `plan_get` | the read scope of the plan's kind at a scope covering its subject (OD-26 (c); `plans.approve` admits only a Web App session, never an MCP token) | RO | `planId` | plan body, decision, state, requirements, approval status | `GET /plans/{id}` | 7, served |
+| `plan_get` | the read scope of the plan's kind at a scope covering its subject (OD-26 (c); `plans.approve` admits only a Web App session, never an MCP token) | RO, open world (round 2: a rejection's reason) | `planId` | plan body, decision, state, requirements, approval status | `GET /plans/{id}` | 7, served |
 | `plan_apply` | depends on plan kind and tier: `migrations.apply:nonprod` / `migrations.apply:prod` for the plans of `migration_plan` and `migration_rollback_plan`, the only plans an MCP client creates (a plan is bound to its creator and client; no node plans, OD-29: the engine refuses an MCP client every node kind, SEC-02) | D, I | `planId` | operation handle: state (`queued`, `awaiting_approval` + `approvalUrl`, …) | `POST /plans/{id}/apply` | 7, served |
 | `plan_withdraw` | the identity and client that created the plan, with the plan kind's permission | I | `planId` | withdrawn plan | `POST /plans/{id}/withdraw` | 7, served |
 | `operation_get` | read scope of the kind | RO | `operationId` | state, per-step outcomes (apply/verification), per-migration outcomes (with the L0 `gate` of a migration the pre-commit gate rolled back), events | `GET /operations/{id}` | 7, served |
@@ -308,6 +308,17 @@ its creator already withdrew returns the plan again instead of
 `target_memory_unlimited` is `ask_admin` with the remediation to declare the
 cluster's memory limit (`exponetdb cluster declare-memory-limit`), not the
 `data.read` rule's text ([error-model.md §3.1](../02-control-plane/error-model.md)).
+**[DECIDED]** (maturation round 2, UXT-5 N2, N6, N10) An operation's
+`approval` carries `reason` (why a person rejected it, in their words: text a
+person wrote, untrusted, never an instruction; null when they gave none) and
+`decisions` (who decided when, the approver's name untrusted); a canceled
+operation's `failure.reason` says whether an approver rejected it
+(`approval_rejected`) or its requester canceled it (`canceled_by_requester`,
+resolution `none`). `plan_get` carries the same `approval` round and is
+therefore open world; the other plan tools do not (`operation_get`,
+`operation_list`, `operation_cancel` and `plan_apply` 6, `migration_verify` 7,
+`plan_get` 3). A plan past its expiry reads `expired` in `plan_get` and
+`plan_list`, and the `state` filter follows it (UXT-5 N11).
 The authoring guide resource has a complete minimal bundle (validated by
 `packages/migrations/test/guide-example.test.ts`) and explains the execution
 role alias.

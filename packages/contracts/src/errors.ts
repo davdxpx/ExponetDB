@@ -594,6 +594,10 @@ export const ERRORS = {
     retryable: false,
     title: 'Operation cancelled',
     message: 'The operation was cancelled.',
+    // Maturation round 2 (UXT-5 N6): who ended it, where known (an operation's failure.reason).
+    details: z
+      .strictObject({ reason: z.enum(['approval_rejected', 'canceled_by_requester']) })
+      .optional(),
   },
   OUTCOME_UNKNOWN: {
     group: 'plans_and_operations',

@@ -186,3 +186,27 @@ Round 2 runs (this container, real PostgreSQL 17): root `typecheck`,
 `verify:generated`, `secrets` pass; `http-approval-ux`, `http-stepup` and
 `mcp.int` 45 of 45; CLI 237, Web App 2529, ui-data plan 122; `bun run
 test:e2e` 52 of 52.
+
+## 9. Round-2 walkthrough findings in approvals (2026-12-06)
+
+The walkthroughs on `main` at `694e65c9` (round-2 UXT-5 and UXT-4) found the
+items below. This change carries the server, contract, MCP and CLI parts.
+The Web App parts follow once WEB-1 has landed: the reject dialog's reason
+field, the cards, the plan page of a canceled operation (UXT-4 N5) and
+"Approved by" on the plan page.
+
+| Finding | Resolution (server, contracts, MCP, CLI) | Proof |
+|---|---|---|
+| **UXT-5 N2** (P2) a rejection has no reason | `POST /approvals/{id}/reject` takes an optional `reason` (1 to 1000 characters, not blank, no control characters except tabs and line breaks). It is stored once with the decision: additive bundle `01M969TV2ZSQF76DTK1NA6PF2X` adds a nullable column with a check, which an approval never fills. The audit event records it verbatim as `reason`. It is returned on `Approval`, on the operation (`approval.reason`) and on `GET /plans/{id}` and `plan_get` (`approval`), always as untrusted text. The agent's `resolution.reason` points at `approval.reason` and says when no reason was given. The CLI's `operation show` quotes it line by line. | `http-approval-ux` "round 2" (REST, MCP, audit, validation), `agent-views.test.ts`, CLI `operation-views.test.ts` |
+| **UXT-5 N3** (P2) identical queue cards | Each queue item carries `summary` (a migration plan names up to five migrations and counts the rest; the summary previously counted a field migration plans do not have), `targetPath`, `requester` (person, via, client id and the client's own name) and `expiresAt` (the end of the approval round, database clock) | `http-approval-ux` "N3", `plan-summary.test.ts` |
+| **UXT-5 N6** (P3) a self-cancel reads as a rejection | `OPERATION_CANCELLED` on an operation's `failure` carries `reason` `approval_rejected` or `canceled_by_requester`, each with its own remediation. A requester's own cancel resolves `none` with "Its requester canceled it" | `http-approval-ux` "N6", `agent-views.test.ts` |
+| **UXT-5 N10** (P3) the approver is not named | `approval.decisions` on the operation and the plan read: who decided and when, with the approver's name (untrusted) | `http-approval-ux` "N10"; Web display pending |
+| **UXT-5 N11** (P3) an expired plan reads `active` | The read layer was wrong: the stored state changes only when something touches the plan. `GET /plans`, `GET /plans/{id}`, `plan_get` and `plan_list` now show `expired` past `expires_at` (database clock), and the `state` filter matches what a read shows. Apply still answers `PLAN_EXPIRED` | `http-approval-ux` "N11" |
+| **UXT-4 N5** (P2) canceled operation's plan page shows live requirements | Web only: pending WEB-1 | — |
+
+MCP: `operation_get`, `operation_list`, `operation_cancel` and `plan_apply`
+are at version 6, `migration_verify` at 7 and `plan_get` at 3, all above
+main's pins (golden history: 91 versions unchanged, 6 newly pinned).
+`plan_get` is now open world. The other plan tools leave out the new
+`approval` round, so their versions stay, and the whole served tool list
+stays under its 220 000-character bound.

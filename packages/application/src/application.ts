@@ -145,6 +145,7 @@ import {
   type SqlClassificationRequest,
   type StepUpView,
   type StepUpWithPlans,
+  TargetPathSchema,
   type TargetRestriction,
   type Tier,
   type TokenResponse,
@@ -175,7 +176,9 @@ import {
   reviewFiles,
 } from '@exponetdb/migrations-engine'
 import {
+  APPROVAL_WINDOW_SECONDS,
   type AssertedOutcome,
+  approvalWindowStart,
   beginIdempotent,
   completeIdempotent,
   createPlan,
@@ -1653,10 +1656,60 @@ export class Application {
       // Re-authentication is checked last: a decision denied only for it is one the
       // person may take after re-authenticating, so the item belongs in the queue.
       if (decision.allowed || decision.reason === 'reauth') {
-        decidable.push({ ...item, review: await this.#review(plan) })
+        const review = await this.#review(plan)
+        decidable.push({
+          ...item,
+          review,
+          ...(await this.#queueCard(item.operationId, plan, review.clientName)),
+        })
       }
     }
     return { items: decidable }
+  }
+
+  /**
+   * What tells two waiting operations apart on the queue (maturation round 2,
+   * UXT-5 N3): the change in words (a migration plan names its migrations),
+   * the target, the person behind the request with the client acting for
+   * them, and when the approval round ends (database clock).
+   */
+  async #queueCard(
+    operationId: string,
+    plan: PlanRecord,
+    clientName: string | null,
+  ): Promise<Pick<ApprovalQueueItem, 'summary' | 'targetPath' | 'requester' | 'expiresAt'>> {
+    const store = this.#d.auth.store
+    const { rows } = await store.query(
+      'application.approval.card',
+      `SELECT coalesce(i.display_name, i.email) AS name,
+              to_char((${approvalWindowStart('o')} + make_interval(secs => $2::double precision))
+                        AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS expires_at
+         FROM operations.operations o
+         LEFT JOIN auth.identities i ON i.identity_id = $3
+        WHERE o.operation_id = $1`,
+      [operationId, APPROVAL_WINDOW_SECONDS, plan.actor.identityId],
+    )
+    const row = rows[0]
+    const subject = isJsonObject(plan.body['subject']) ? plan.body['subject'] : {}
+    const path = subject['targetPath']
+    const via = plan.actor.client
+    return {
+      summary: await planSummary(store, plan),
+      targetPath:
+        typeof path === 'string' && TargetPathSchema.safeParse(path).success
+          ? (path as ApprovalQueueItem['targetPath'] & string)
+          : null,
+      requester: {
+        identityId: isId('idn', plan.actor.identityId) ? plan.actor.identityId : null,
+        name: row?.textOrNull('name')?.slice(0, 128) ?? null,
+        via: (['web', 'rest', 'mcp', 'cli', 'ci', 'system'] as const).includes(via as never)
+          ? (via as NonNullable<ApprovalQueueItem['requester']>['via'])
+          : 'system',
+        clientId: isId('cli', plan.actor.clientId) ? plan.actor.clientId : null,
+        clientName: clientName === null ? null : clientName.slice(0, 100),
+      },
+      expiresAt: row?.textOrNull('expires_at') ?? null,
+    }
   }
 
   /**
@@ -1741,8 +1794,15 @@ export class Application {
       }
       // The operation that applied the plan, if any: readable under the same rule as the plan.
       const operations = await operationsOfPlans(tx, [plan.planId])
+      const operationId = operations.get(plan.planId)
+      // Round 2 (UXT-5 N2, N10): the approval round of that operation, with a rejection's reason.
+      const approval =
+        operationId === undefined
+          ? undefined
+          : (await operationView(tx, operationId, this.publicOrigin)).approval
       return {
-        ...planRead(await planView(tx, plan), operations.get(plan.planId)),
+        ...planRead(await planView(tx, plan), operationId),
+        ...(approval === undefined ? {} : { approval }),
         // maturation P4 (workstream APR): what applying it will require, computed by the server,
         // naming a live window of this caller that covers it (REV-APR P3-2).
         confirmation: {
@@ -2650,7 +2710,9 @@ export class Application {
         `SELECT plan_id FROM operations.plans
           WHERE ($1::text IS NULL OR target_id = $1)
             AND ($2::text IS NULL OR kind = $2)
-            AND ($3::text IS NULL OR state = $3)
+            -- UXT-5 N11: filter by the state a read shows (an active plan past its expiry is expired).
+            AND ($3::text IS NULL OR (CASE WHEN state = 'active' AND expires_at <= clock_timestamp()
+                                           THEN 'expired' ELSE state END) = $3)
             AND ($4::text IS NULL OR actor_id = $4)
             AND ($5::text IS NULL OR plan_id < $5)
             AND ($7::text IS NULL OR client_id = $7)
@@ -3574,7 +3636,7 @@ export class Application {
   reject(
     caller: Caller,
     operationId: OperationId,
-    body: { readonly planHash: string },
+    body: { readonly planHash: string; readonly reason?: string | undefined },
   ): Promise<ApprovalView> {
     return this.#decide(caller, operationId, 'approval.reject', (tx, session) =>
       reject(tx, this.#d.policy, session, operationId, body),
