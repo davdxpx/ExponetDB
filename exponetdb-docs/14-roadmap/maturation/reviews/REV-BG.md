@@ -702,3 +702,20 @@ would pin it.
 `INSERT` into a table that references `auth.identities` or `breakglass.grants`, written after an
 audit event, would not be caught. A repository check (like `boundaries`) that allows such inserts
 only in the listed modules would make the lock-order rule mechanical.
+
+## 15. Round 11 (`2ea1f14..dbf9910`, 2026-12-06)
+
+**Verdict: merge.** R10-1 is done. The three new holds keep the order; six of the seven allowlist
+reasons are accurate as written; the check is a useful guard with known heuristic limits (P3 notes).
+
+| Item | Result |
+|---|---|
+| New holds | `recordBreakGlassActivation` requires the activator's identity, which is held (key share of the recipients after `lock_active_owner` locked the activator for share, all before any audit event). `recordBreakGlassGrant` requires the holder's identity and adopts its own new grant row, which no other transaction can see before commit. `reviewBreakGlassGrant` holds the reviewer's identity before it updates the grant row (`reviewed_by` references the reviewer), then writes audit. Order identity → grant → audit in all three. |
+| Allowlist (7) | (1) `revokeOtherSessions`: true, the identity is locked `FOR UPDATE` first and the revocations are written before the audit event. (2) `#boundReauth` proofs: true, own transaction, no audit. **(3) `acknowledgeNotification`: the reason is wrong.** The transaction does write an audit event (`notification.acknowledged`, appended right after the insert in `BreakGlassUseCases.acknowledge`). It is safe only because the insert precedes that event; correct the reason. (4) `countBreakGlassUse`: true, the acceptance locks the grant `FOR UPDATE` first; the plan and operation rows are its own. (5) `revoke_for_identity`: true for every caller (`end_for_identity`, and the identity, session and binding triggers, whose transactions lock the person first and write audit after). (6) `bump_signout_epoch`: true (also called by the session trigger, inside the same identity-first transactions). (7) `lock_active_owner`: true, the identity is locked a statement earlier. |
+| Bypass beyond fragment-assembled SQL (probed with `guardedWrites`) | **Not detected:** quoted or spaced table names (`"notify"."notifications"`, `notify . notifications`). **Falsely held:** a `hold.require…` call for a different id passes; a module-level SQL constant placed after a function that calls `require` is attributed to that function. An arrow-function writer with no earlier `require` in the file is reported as `<top>` and fails (fail-closed). **Out of scope by design:** only `breakglass.*`, `notify.*` and tables referencing `breakglass.grants` are guarded; writes in other schemas that reference `auth.identities` after an audit event (e.g. approvals, role bindings) follow the same lock-order rule but are not checked. |
+| Checks on `dbf9910` | `bun run boundaries` (incl. the row-holds check), `typecheck`, `check` pass; `tooling/test/row-holds.test.ts` 8 passed; **whole `apps/server` integration 39 files, 539 passed**; registry integration 64 passed; `golden:history origin/main` intact (21 frozen bundles byte-identical) |
+
+P3 notes: fix allowlist reason (3); match quoted and spaced identifiers; resolve SQL constants to
+their use site (or forbid guarded writes outside a function); consider widening the guarded set to
+every table with a foreign key to `auth.identities`, or document the scope next to the lock-order
+table in `operations-engine.md` §8.
