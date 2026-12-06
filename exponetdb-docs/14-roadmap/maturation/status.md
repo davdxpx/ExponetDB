@@ -22,15 +22,15 @@ reviews: [`reviews/`](./reviews/) (on the review branches until merged).
 | SEC | Security findings SEC-01..10 | `feat/maturation-security` | done | REV-SEC: **merge** (after re-review) | #84: `main` (with #81, #82) merged in (`e92e72a8`), verified locally; CI running; merges after the STAB fix |
 | AGT | Agent/MCP experience (resolution, guidance, 8 new tools, UXT-5 follow-ups) | `feat/maturation-agent-experience` | done | REV-AGT: **merge**; R-1..R-7 done | **#82 merged** (`4e672e0f`) |
 | WEB-2 | Web resource patterns, detail pages, typed erasure | `feat/maturation-web-patterns` | done | REV-WEB2: merge after fixes (done) | **#81 merged** (`b7a33556`) |
-| WEB-1 | Web lifecycle completeness + UXT-1/3/4 Web items | `feat/maturation-web-lifecycle` | done, follow-ups running | REV-WEB1 round 2: **merge** | small items; lands after MIG (carries the MIG merge) |
-| BG | Break-glass v2 backend | `feat/maturation-break-glass` | done | REV-BG round 2: merge after fixes (N-1, N-2, contracts build, Web proof binding, caps by tier, revoke idempotency fixed in `ba359c9`) | merging `main`, then round 3 |
-| BG-UI | Break-glass Web App and CLI | `feat/maturation-break-glass-ui` (on BG) | done | REV-BGUI: merge after fixes, no P0/P1 (fixed in `bc4f70b`) | adapting to BG's proof binding |
-| MIG | Migration authoring, server side (UXT-1) | `feat/maturation-migration-authoring` | done | REV-MIG round 2: merge after fixes (P1-1b and D-MIG-5 fixed in `4f13249`) | final round running |
-| APR | Approval and confirmation UX | `feat/maturation-approvals` | done | REV-APR round 2: **merge** | small items, then PR link |
-| ACC | Time-bound role bindings, incident access, audit attribution, approvals visible (UXT-3) | `feat/maturation-access-lifecycle` (on WEB-2) | done | REV-ACC: merge after fixes (R-1, R-2 fixed in `669d0b1`) | round 2 running |
-| DBX | Database and node operations UX (UXT-2) | `feat/maturation-db-operations` | done | REV-DBX: merge after fixes, no P0/P1 | fixes in progress |
+| WEB-1 | Web lifecycle completeness + UXT-1/3/4 Web items | `feat/maturation-web-lifecycle` | done, follow-ups running | REV-WEB1 round 2: **merge**; small items done (`8ef2201`) | lands right after MIG (carries the MIG merge) |
+| BG | Break-glass v2 backend | `feat/maturation-break-glass` | done | REV-BG round 3: **merge** (no P0/P1/P2) | revoke-all replay fix (R3-1), then PR link |
+| BG-UI | Break-glass Web App and CLI | `feat/maturation-break-glass-ui` (on BG) | done | REV-BGUI: merge after fixes, no P0/P1; adapted to BG (`91e7feb`) | round 2 running; lands after BG |
+| MIG | Migration authoring, server side (UXT-1) | `feat/maturation-migration-authoring` | done | REV-MIG round 3: **merge**; its two P2s fixed in `f3c7ec2` | short round 4 on those fixes |
+| APR | Approval and confirmation UX | `feat/maturation-approvals` | done | REV-APR round 2: **merge**; small items done | **#86** (opened by the owner), CI running |
+| ACC | Time-bound role bindings, incident access, audit attribution, approvals visible (UXT-3) | `feat/maturation-access-lifecycle` (on WEB-2) | done | REV-ACC round 2: merge after fixes (R-9 tool version collision, R-10 boundaries; fixed in `614e3431`) | round 3 running |
+| DBX | Database and node operations UX (UXT-2) | `feat/maturation-db-operations` | done | REV-DBX: merge after fixes, no P0/P1; fixed in `f00a1fa6` | round 2 running |
 | WEB-BUNDLE | Entry bundle 293.5 → 216.8 kB (catalog loaded beside the page) | `feat/maturation-web-bundle` | done | orchestrator (budgets, web tests) | `main` with #81 merged in (`d9bede08`, budgets: entry 218.2 kB); link given to the owner |
-| FLAKY | Statistics test isolation; registry integration red on `main` since #83 | `feat/maturation-stability` | done: statistics lock (`ec66c3e`), bootstrap test never commits the extra observer membership (`0af9eae`) | orchestrator | link given to the owner; merges first |
+| FLAKY | Statistics test isolation; registry integration red on `main` since #83 | `feat/maturation-stability` | done: statistics lock (`ec66c3e`), bootstrap test never commits the extra observer membership (`0af9eae`) | orchestrator | **#85** (opened by the owner), CI running; merges first |
 | UXT-1..5 | Persona walkthroughs (Sonnet) | `feat/maturation-uxt-*` | done ([walkthroughs](./walkthroughs/)) | — | in the docs PR |
 Numbering registry (avoids collisions between parallel sessions): open
 decisions OD-74..77 break-glass, OD-78..82 security, OD-83..85 stability,
