@@ -489,6 +489,18 @@ else on this page still holds.
   bundle again on this target with the execution role and search path, so the
   server stores the next revision; the pending view says that a failed or
   refused bundle is fixed this way, not with a new migration.
+  **[DECIDED, UXT-1 round 2 N-04]** The SQL draft and "Revise" both offer an
+  optional rollback script ("Include a rollback script (down.sql)"): its
+  statements, its declared safety (`safe`, `lossy`, `unsafe`, worded as
+  [`failure-and-recovery.md` §3](../04-migrations/failure-and-recovery.md#3-downsql))
+  and notes for the approver. The texts say what the CLI and the documents
+  say: it never runs by itself, running it is its own rollback plan with
+  approval on production, and a follow-up migration is the preferred fix.
+  Switched on, a plan waits until the script and its safety are given. The
+  draft writes the manifest's `rollback:` block; Revise replaces only that
+  block of the stored manifest (adding, changing or removing the rollback is a
+  change of the bundle), and the bundle sends `down.sql` beside the other
+  files.
 - **Servers and clusters** end with "Remove from ExponetDB"
   ([`registry.md` §4.4](../02-control-plane/registry.md#44-retiring-a-server-or-a-cluster)):
   what removal does and never does, what blocks it now bottom-up with links,

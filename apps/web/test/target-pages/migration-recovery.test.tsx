@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, configure, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
@@ -431,6 +431,40 @@ describe('revising a pending migration (UXT-1 F-10, F-13)', () => {
       ],
       defaults: { role: 'migrator', searchPath: ['public'] },
     })
+  })
+
+  it('adds a down.sql in a revision and writes its rollback into the manifest (UXT-1 round 2 N-04)', async () => {
+    const user = userEvent.setup()
+    const w = reviseWorld()
+    mountOps(page('pending'), w)
+    await user.click(await screen.findByRole('button', { name: `Revise migration ${PENDING}` }))
+    const sheet = await screen.findByRole('dialog', { name: 'Revise this migration' })
+    const plan = within(sheet).getByRole('button', { name: 'Plan revision on staging' })
+    await within(sheet).findByLabelText('up.sql')
+    await user.click(within(sheet).getByLabelText('Include a rollback script (down.sql)'))
+    expect(plan).toBeDisabled()
+    expect(
+      within(sheet).getByText(
+        'The rollback needs its statements and what it does to data, or leave it out.',
+      ),
+    ).toBeVisible()
+    fireEvent.change(within(sheet).getByLabelText('Rollback script (down.sql)'), {
+      target: { value: 'DROP TABLE refunds_x;' },
+    })
+    await user.click(within(sheet).getByLabelText(/^Lossy: /))
+    // Adding a rollback alone is a change of the bundle.
+    await waitFor(() => expect(plan).toBeEnabled())
+    await user.click(plan)
+    await waitFor(() => expect(w.callsTo('POST', /\/migrations\/plans$/)).toHaveLength(1))
+    const body = w.callsTo('POST', /\/migrations\/plans$/)[0]?.body as {
+      bundles: { files: Record<string, string> }[]
+    }
+    const files = body.bundles[0]?.files ?? {}
+    expect(files['down.sql']).toBe('DROP TABLE refunds_x;')
+    expect(files['migration.yaml']).toBe(
+      `${MANIFEST.replace(/\n+$/, '')}\nrollback:\n  script: down.sql\n  safety: lossy\n`,
+    )
+    expect(files['up.sql']).toBe('CREATE TABLE refunds_x (id int);')
   })
 
   it('says when the bundle store holds no revision (none) instead of an empty form', async () => {
