@@ -3,6 +3,7 @@ import { actionFailureOf } from '@exponetdb/ui-patterns'
 import { ApiError, CLIENT_CODES } from '../../lib/api/errors.ts'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { refusalMessages } from '../../lib/i18n/messages/refusals.ts'
+import { grantPath } from '../break-glass/model.ts'
 import { operationPath } from '../target-ops/ids.ts'
 import { planPath } from './plan-model.ts'
 
@@ -135,6 +136,8 @@ const MONO_FIELDS: ReadonlySet<string> = new Set([
 const LINK_FIELDS: Readonly<Record<string, (id: unknown) => string | undefined>> = {
   planId: planPath,
   blockingOperationId: operationPath,
+  // The grant a refusal names (BREAK_GLASS_GRANT_ENDED, UXT-4 N3) opens its page.
+  grantId: (id) => (typeof id === 'string' ? grantPath(id) : undefined),
 }
 
 const MACHINE_WORD = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/

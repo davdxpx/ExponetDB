@@ -1,0 +1,117 @@
+import type { ApprovalQueueItem } from '@exponetdb/sdk/operations'
+import { formatRemaining, type PlanCheck, usePlanClock } from '@exponetdb/ui-data'
+import { formatUtc, useLinkComponent } from '@exponetdb/ui-patterns'
+import type { ReactNode } from 'react'
+import { t } from '../../lib/i18n/i18n.ts'
+import { useRenderAt } from './clock.ts'
+import { grantPath } from './model.ts'
+
+/** The break-glass grant a plan was made under, as the plan read and the approval queue send it. */
+export type PlanBreakGlass = NonNullable<ApprovalQueueItem['breakGlass']>
+
+/**
+ * Whether an approval of a plan made under a grant can still be given (UXT-4 N3): the server's
+ * `approvable` at the read, and no longer once the grant's end has passed on this clock, so
+ * Approve goes away at the end instead of after a typed path and a passkey that the server then
+ * refuses (`BREAK_GLASS_GRANT_ENDED`). The server decides again on every approval.
+ */
+export function grantApprovable(grant: PlanBreakGlass | undefined, now: number): boolean {
+  if (grant === undefined) return true
+  if (!grant.approvable) return false
+  const end = Date.parse(grant.expiresAt)
+  return !Number.isFinite(end) || end > now
+}
+
+/** `grantApprovable` that re-renders its caller at the grant's end. */
+export function useGrantApprovable(grant: PlanBreakGlass | undefined): boolean {
+  const now = useRenderAt(grant === undefined ? [] : [grant.expiresAt])
+  return grantApprovable(grant, now)
+}
+
+function until(grant: PlanBreakGlass): string {
+  return formatUtc(grant.expiresAt) ?? grant.expiresAt
+}
+
+function GrantLink({ grantId }: { readonly grantId: string }): ReactNode {
+  const Link = useLinkComponent()
+  const path = grantPath(grantId)
+  if (path === undefined) return null
+  return (
+    <Link href={path} className="text-sm underline underline-offset-2 focus-ring">
+      {t('breakGlass.plan.openGrant')}
+    </Link>
+  )
+}
+
+/**
+ * The plan's row for the grant it was made under (UXT-4 N3), in "Before it can run": when the
+ * grant ends and that an approval is accepted only until then; once it ended, that an approval
+ * is refused and what to do instead (the remediation of `BREAK_GLASS_GRANT_ENDED`). After the
+ * plan was applied (`progressed`) the grant's end no longer holds the plan up.
+ */
+export function breakGlassGrantCheck(
+  grant: PlanBreakGlass | undefined,
+  now: number,
+  progressed: boolean,
+): PlanCheck | undefined {
+  if (grant === undefined) return undefined
+  const base = {
+    id: 'break-glass',
+    title: t('breakGlass.plan.check'),
+    action: <GrantLink grantId={grant.grantId} />,
+    data: { 'data-grant': grant.grantId, 'data-grant-state': grant.state },
+  } as const
+  if (progressed) {
+    return {
+      ...base,
+      state: 'passed',
+      line: t('breakGlass.plan.applied', { grant: grant.grantId, until: until(grant) }),
+    }
+  }
+  const end = Date.parse(grant.expiresAt)
+  if (grantApprovable(grant, now)) {
+    return {
+      ...base,
+      state: 'waiting',
+      line: t(grant.state === 'used_up' ? 'breakGlass.plan.usedUp' : 'breakGlass.plan.active', {
+        grant: grant.grantId,
+        until: until(grant),
+        time: Number.isFinite(end) ? formatRemaining(end - now) : '?',
+      }),
+    }
+  }
+  return {
+    ...base,
+    state: 'blocked',
+    line: t(grant.state === 'revoked' ? 'breakGlass.plan.revoked' : 'breakGlass.plan.ended', {
+      grant: grant.grantId,
+      until: until(grant),
+    }),
+    children: <p className="m-0">{t('breakGlass.plan.endedFix')}</p>,
+  }
+}
+
+/** `breakGlassGrantCheck` on a clock that ticks until the grant's end (the time left). */
+export function useBreakGlassGrantCheck(
+  grant: PlanBreakGlass | undefined,
+  progressed: boolean,
+): PlanCheck | undefined {
+  const end = grant === undefined ? Number.NaN : Date.parse(grant.expiresAt)
+  const now = usePlanClock(undefined, Number.isFinite(end) ? end : null)
+  return breakGlassGrantCheck(grant, now, progressed)
+}
+
+/** The approvals row's line for a plan made under a grant (UXT-4 N3, F11). */
+export function ApprovalGrantLine({ grant }: { readonly grant: PlanBreakGlass }): ReactNode {
+  const open = useGrantApprovable(grant)
+  return (
+    <span
+      className={open ? 'text-warning-600' : 'text-destructive'}
+      data-approval-grant={open ? 'open' : 'ended'}
+    >
+      {open
+        ? t('breakGlass.approvals.until', { until: until(grant) })
+        : t('breakGlass.approvals.ended')}
+    </span>
+  )
+}

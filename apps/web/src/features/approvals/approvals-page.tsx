@@ -21,6 +21,7 @@ import { useApi } from '../../lib/api/context.tsx'
 import { describeError, type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { operationOf } from '../../lib/navigation/links.ts'
 import { toReadable } from '../../lib/query/readable.ts'
+import { ApprovalGrantLine } from '../break-glass/plan-grant.tsx'
 import { approvalQueueQuery, operationQuery } from '../plans/keys.ts'
 import { planPath } from '../plans/plan-model.ts'
 import { AuthorizationWindows } from './authorization-windows.tsx'
@@ -216,6 +217,15 @@ function QueueItem({
         </dd>
         <dt className="text-foreground-lighter">{t('approvals.item.approvals')}</dt>
         <dd className="m-0">{t('approvals.item.count', { given, required: item.required })}</dd>
+        {item.breakGlass === undefined ? null : (
+          // The grant the plan was made under: approvals are accepted only until it ends (UXT-4 N3).
+          <>
+            <dt className="text-foreground-lighter">{t('breakGlass.plan.check')}</dt>
+            <dd className="m-0">
+              <ApprovalGrantLine grant={item.breakGlass} />
+            </dd>
+          </>
+        )}
       </dl>
       {item.actorClient === 'mcp' ? (
         <p role="note" className="text-sm text-warning-600">
@@ -227,7 +237,7 @@ function QueueItem({
           {t('approvals.item.own')}
         </p>
       ) : null}
-      {item.class === 'critical' ? (
+      {item.breakGlass?.approvable === false ? null : item.class === 'critical' ? (
         <p className="text-sm text-foreground-light">{t('approvals.batch.criticalAlone')}</p>
       ) : (
         <div className="flex items-start gap-2 text-sm">
