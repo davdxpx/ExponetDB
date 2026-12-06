@@ -1364,7 +1364,7 @@ describe('revocation', () => {
     expect(r.rows[0]).toEqual({ kind: 'system', cause: 'role_removed' })
   })
 
-  it('honors an Idempotency-Key on every revocation route: same body same answer, other body refused', async () => {
+  it('honors an Idempotency-Key on every revocation route; a retried emergency stop always runs', async () => {
     const one = await activate(
       owner,
       { rules: ['connections.replication-protect'], reason: REASON },
@@ -1410,13 +1410,26 @@ describe('revocation', () => {
     )
     expect(all.status, all.text).toBe(200)
     expect(all.body.revoked).toContain(three.body.grantId)
+    // R3-1: a retried emergency stop always runs: a grant activated since is revoked by it.
+    const four = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(four.status, four.text).toBe(201)
     const retried = await postWithKey(
       owner,
       '/api/v1/break-glass-grants/revoke-all',
       stop,
       'stop-key-1',
     )
-    expect(retried.body).toEqual(all.body)
+    expect(retried.status, retried.text).toBe(200)
+    expect(retried.body).toMatchObject({ revoked: [four.body.grantId], replayed: true })
+    const fourNow = await owner.browser.call(
+      'GET',
+      `/api/v1/break-glass-grants/${four.body.grantId}`,
+    )
+    expect(fourNow.body.grant.state).toBe('revoked')
     const changed = await postWithKey(
       owner,
       '/api/v1/break-glass-grants/revoke-all',
@@ -2071,14 +2084,58 @@ describe('review fixes (REV-BG)', () => {
     expect(after.rows[0]?.n).toBe(0)
   })
 
+  it('R3-2: a sign-out everywhere from the activating session itself, committed meanwhile, refuses the activation', async () => {
+    const racer = await person('signout-racer@example.test', 'owner')
+    await racer.reauth(
+      binding({ rules: ['connections.replication-protect'], reason: REASON }, nonprodTarget),
+    )
+    await db.asSuperuser(async (c) => {
+      await c.query('SELECT pg_advisory_lock($1::int, $2::int)', [
+        EXDB_LOCK_NAMESPACE,
+        lockKey2(`breakglass/activate/${racer.identityId}`),
+      ])
+      const pending = activate(
+        racer,
+        { rules: ['connections.replication-protect'], reason: REASON },
+        { channel: true, target: nonprodTarget, reauth: false },
+      )
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      // The same browser session signs the others out (none are open): it stays live itself.
+      const out = await racer.browser.call('POST', '/api/v1/me/sessions/revoke-others', {})
+      expect(out.status, out.text).toBe(200)
+      await c.query('SELECT pg_advisory_unlock($1::int, $2::int)', [
+        EXDB_LOCK_NAMESPACE,
+        lockKey2(`breakglass/activate/${racer.identityId}`),
+      ])
+      const result = await pending
+      expect([result.status, result.body.code]).toEqual([403, 'PERMISSION_DENIED'])
+    })
+    const after = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT count(*)::int AS n FROM breakglass.grants
+          WHERE identity_id = $1 AND revoked_at IS NULL`,
+        [racer.identityId],
+      ),
+    )
+    expect(after.rows[0]?.n).toBe(0)
+    // A later activation from the same, still live session (a new request) is not affected.
+    const again = await activate(
+      racer,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(again.status, again.text).toBe(201)
+    await revokeAll()
+  })
+
   it('N-2: the lock answers false for an unknown or foreign session, for two credentials and for none', async () => {
     const ok = (identity: string, session: string | null, grant: string | null) =>
       db.asSuperuser(async (c) => {
-        const r = await c.query('SELECT breakglass.lock_active_owner($1, $2, $3) AS ok', [
-          identity,
-          session,
-          grant,
-        ])
+        const r = await c.query(
+          `SELECT breakglass.lock_active_owner($1, $2, $3,
+                    coalesce((SELECT epoch FROM breakglass.signout_epochs WHERE identity_id = $1), 0)) AS ok`,
+          [identity, session, grant],
+        )
         return r.rows[0]?.ok as boolean
       })
     const live = await db.asSuperuser((c) =>

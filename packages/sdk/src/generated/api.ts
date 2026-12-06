@@ -874,6 +874,7 @@ export type BreakGlassRevokeAllResult = {
   readonly observedAt: string
   readonly operationsStopped: number
   readonly plansInvalidated: number
+  readonly replayed?: boolean
   readonly revoked: readonly string[]
 }
 
