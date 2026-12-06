@@ -1,7 +1,7 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
 import type { ApiClient } from '../../lib/api/client.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
-import { ACCESS_PAGE_LIMIT, ACCESS_POLL_MS } from './keys.ts'
+import { ACCESS_PAGE_LIMIT, ACCESS_POLL_MS, isIdentityId } from './keys.ts'
 
 /**
  * Query keys and options of People, Roles and Connected applications. The
@@ -81,5 +81,45 @@ export function grantsQuery(client: ApiClient, state: GrantFilter) {
       }),
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     refetchInterval: (query) => pollUnless(query.state.error),
+  })
+}
+
+/**
+ * One identity (`GET /identities/{id}`) for a person's page. Under the identities' key: every
+ * change of a person reads it again.
+ */
+export function identityQuery(client: ApiClient, identityId: string) {
+  return queryOptions({
+    queryKey: [...peopleKeys.identities, 'one', identityId] as const,
+    queryFn: ({ signal }) => client.operation('getIdentity', { params: { identityId }, signal }),
+    enabled: isIdentityId(identityId),
+    refetchInterval: (query) => pollUnless(query.state.error),
+  })
+}
+
+/** The active role bindings of one identity (the API's `identity` filter), under the bindings' key. */
+export function identityBindingsQuery(client: ApiClient, identityId: string) {
+  return queryOptions({
+    queryKey: [...peopleKeys.bindings, 'of', identityId] as const,
+    queryFn: ({ signal }) =>
+      client.operation('listRoleBindings', {
+        query: { identity: identityId, state: 'active', limit: ACCESS_PAGE_LIMIT },
+        signal,
+      }),
+    enabled: isIdentityId(identityId),
+    refetchInterval: (query) => pollUnless(query.state.error),
+  })
+}
+
+/** The active grants of one identity (delegated consents and machine grants), under the grants' key. */
+export function identityGrantsQuery(client: ApiClient, identityId: string) {
+  return queryOptions({
+    queryKey: [...peopleKeys.grantsAll, 'of', identityId] as const,
+    queryFn: ({ signal }) =>
+      client.operation('listGrants', {
+        query: { identity: identityId, state: 'active', limit: ACCESS_PAGE_LIMIT },
+        signal,
+      }),
+    enabled: isIdentityId(identityId),
   })
 }
