@@ -155,7 +155,7 @@ async function doctorChecks(ctx: RunContext, includeParser: boolean): Promise<Ch
       add(
         'sign-in',
         'ok',
-        `authenticated; installation ${remote.installationId ?? 'unknown'}, server ${remote.installation.version}, REST v1`,
+        `authenticated; installation ${remote.installationId ?? 'unknown'}, server ${remote.installation.releaseVersion ?? remote.installation.version}, REST v1`,
       )
       const stored = await ctx.tokens.read(server)
       if (stored !== undefined) {

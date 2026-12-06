@@ -26,6 +26,11 @@ function pattern(file: VersionFile): RegExp {
       return dockerArg(file.name)
     case 'plain':
       return /^()(\S+)()\n?$/
+    case 'bun-lock-workspace':
+      return new RegExp(
+        `^( {4}"${file.workspace.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}": \\{\\n {6}"name": "[^"]*",\\n {6}"version": ")([^"]*)(")`,
+        'm',
+      )
   }
 }
 
