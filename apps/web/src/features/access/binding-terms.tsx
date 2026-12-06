@@ -23,12 +23,13 @@ export const NO_TERMS: BindingTerms = { validForMinutes: undefined, incident: fa
 
 const HOUR = 60
 const DAY = 24 * HOUR
-/** The ends offered; the incident preset offers those up to 24 hours. */
-const ENDS = [HOUR, 4 * HOUR, 8 * HOUR, DAY, 7 * DAY, 30 * DAY, 90 * DAY, 365 * DAY] as const
+/** The ends offered (30 minutes is the server's minimum); the incident preset offers those up to 24 hours. */
+const ENDS = [30, HOUR, 4 * HOUR, 8 * HOUR, DAY, 7 * DAY, 30 * DAY, 90 * DAY, 365 * DAY] as const
 const INCIDENT_MAX = DAY
 export const INCIDENT_ROLES: readonly RoleId[] = ['viewer', 'operator', 'developer']
 
 function endLabel(minutes: number): string {
+  if (minutes < HOUR) return t('access.terms.ends.minutes', { minutes: String(minutes) })
   if (minutes === HOUR) return t('access.terms.ends.hour')
   if (minutes < 2 * DAY) return t('access.terms.ends.hours', { hours: String(minutes / HOUR) })
   return t('access.terms.ends.days', { days: String(minutes / DAY) })

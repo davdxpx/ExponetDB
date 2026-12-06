@@ -1,9 +1,12 @@
 import { isProductionTier, readableValue } from '@exponetdb/ui-patterns'
-import { Outlet } from '@tanstack/react-router'
+import { useQueryClient } from '@tanstack/react-query'
+import { Link, Outlet } from '@tanstack/react-router'
 import { type ReactNode, useEffect, useMemo } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
-import { useMe } from '../../lib/session/guard.tsx'
+import { SESSION_QUERY_KEY, useMe } from '../../lib/session/guard.tsx'
 import { NotFoundPage } from '../../shell/not-found.tsx'
+import { TimeText } from '../sign-in/time-text.tsx'
+import { endedAccessFor } from './ended-access.ts'
 import { EnvironmentCommands } from './environment-commands.tsx'
 import { parseTargetParams, type TargetParams, type TargetRoute } from './params.ts'
 import { useTarget } from './queries.ts'
@@ -49,15 +52,26 @@ export function TargetLayout({ params }: { readonly params: TargetParams }): Rea
 
 function ValidTargetLayout({ target }: { readonly target: TargetRoute }): ReactNode {
   const read = useTarget(target.path)
-  const identityId = useMe().identity.id
+  const me = useMe()
+  const identityId = me.identity.id
+  const queryClient = useQueryClient()
   const value = readableValue(read.readable)
   const known = value !== undefined && !read.notFound
   // Only a target the server answered for is remembered, never a path someone typed.
   useEffect(() => {
     if (known) rememberTarget(identityId, target.path)
   }, [known, identityId, target.path])
-  // Said for every target path the server does not show, so it never tells existence apart (UXT-3 F-7).
-  if (read.notFound) return <NotFoundPage hint={t('target.notFound.hint')} />
+  // A "not found" may be access that just ended: read `/me` afresh once, so its recent ends are current.
+  useEffect(() => {
+    if (read.notFound) void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY })
+  }, [read.notFound, queryClient])
+  if (read.notFound) {
+    // Only an end of the person's own access is named (round 2, UXT-3 N-4); otherwise the
+    // same "not found" for every path the server does not show, so existence is never told apart (UXT-3 F-7).
+    const ended = endedAccessFor(me, target)
+    if (ended !== undefined) return <AccessEndedPage binding={ended} />
+    return <NotFoundPage hint={t('target.notFound.hint')} />
+  }
   const production = value !== undefined && isProductionTier(value.tier)
   // The id once the target is known; its path until then, so a switch always remounts.
   const outletKey = value?.id ?? `path:${target.path}`
@@ -82,5 +96,36 @@ function ValidTargetLayout({ target }: { readonly target: TargetRoute }): ReactN
         </div>
       </div>
     </TargetScopeProvider>
+  )
+}
+
+/** "Your access ended": the person's own role binding that covered this path ended recently. */
+function AccessEndedPage({
+  binding,
+}: {
+  readonly binding: NonNullable<ReturnType<typeof endedAccessFor>>
+}): ReactNode {
+  return (
+    <div className="mx-auto flex max-w-xl flex-col gap-3 p-6" data-slot="access-ended">
+      <h1 className="text-2xl font-semibold">{t('target.accessEnded.title')}</h1>
+      <p>
+        {t(
+          binding.endReason === 'expired'
+            ? 'target.accessEnded.expired'
+            : 'target.accessEnded.removed',
+          { role: binding.roleId },
+        )}{' '}
+        {binding.revokedAt === null ? null : <TimeText value={binding.revokedAt} />}
+      </p>
+      <p className="text-foreground-light">{t('target.accessEnded.hint')}</p>
+      <p className="flex flex-wrap gap-4">
+        <Link to="/account" className="text-primary underline">
+          {t('target.accessEnded.account')}
+        </Link>
+        <Link to="/" className="text-primary underline">
+          {t('page.notFound.back')}
+        </Link>
+      </p>
+    </div>
   )
 }

@@ -271,3 +271,22 @@ Not done, with the reason:
 | R-18: `/me` read the whole binding history | `recentlyEndedBindings`: the 7-day window on the database clock and `LIMIT 50` in SQL. | `binding-expiry.int.test.ts`: a binding ended 8 days ago is not listed. |
 | Pre-existing (Wave 3A): `GET /role-bindings` cut at `limit` with `nextCursor` always null | `pageRoleBindings`: state filter in SQL, `limit + 1`, keyset cursor `rb1_…`, foreign cursor `VALIDATION_FAILED`; the CLI `access bindings` follows it. | `access-review.int.test.ts` (more than 520 bindings over pages of 100), `http-auth.int.test.ts` (REST pages), `apps/cli/test/backups.test.ts` (`--all` reads both pages, `--limit 1` names `--cursor`). |
 
+
+## 10. Round-2 walkthroughs: the Web App part (after WEB-1, `main` 53eceba3)
+
+`origin/main` (`53eceba3`, WEB-1 #95 and #94) was merged; the messages live in the per-area
+chunks (`apps/web/src/lib/i18n/chunks.ts`): the binding form and the access review in `admin`
+(`accessLifecycle`), the account page in `auth` (`account`), the target page in `app` (`target`).
+
+| Finding | Web App resolution | Proof (`apps/web/test/`) |
+|---|---|---|
+| UXT-4 N1: three minimum ends | The binding form offers "After 30 minutes" (the server minimum) as the shortest end. | `access/access-lifecycle.test.tsx`: the options start `''`, `30`, `60`; `validForMinutes: 30` is sent. |
+| UXT-3 N-1: the role's reach unsaid before planning | "What this role allows (n permissions)": a disclosure under the role's description listing its permissions from `GET /roles`; the plan names them too. | `access/access-lifecycle.test.tsx`: the developer role lists `targets.read` and `migrations.plan`; axe clean. |
+| UXT-3 N-4, UXT-4 N2: a person never sees their access or its end | The account page's "Your access": each live binding with role, scope name (untrusted-name pattern; "Everything (global)"; a scope the registry no longer names is said so) and its end or "No end"; "Recently ended" lists `recentlyEnded` with when and whether the end passed or it was removed; a server without `recentlyEnded` shows no such part. | `account/account-page.test.tsx`: two live, two ended, markup in a scope name stays text, axe clean; the empty and absent cases. |
+| UXT-3 N-4, UXT-4 N2: "Page not found" after access ends | A target path the server does not show reads `/me` afresh once; when a recently ended own binding covers the path (target path, `product/environment`, `product/project`, product slug, or global) and no live own binding covers it, the page says "Your access ended" with the role, when and whether it reached its end or was removed, and links to the account page. Every other path keeps the one "Page not found" (UXT-3 F-7), so nothing is told to someone who never held access there. | `target/layout.test.tsx`: an expired target binding, removed environment, project and product bindings; a different path, a live covering binding and a server without `recentlyEnded` keep "Page not found". |
+| UXT-3 N-7: only a pseudonym for the granter | The review card shows the granter's display name (untrusted-name pattern) beside the audit label; the label alone without a name; "First-owner setup" for bootstrap. | `access/access-lifecycle.test.tsx`: hostile name inert, label shown, no name falls back to the label. |
+
+Checks on the merge plus this part: web 2771 tests (194 files, incl. `i18n/catalog-chunks` and
+module-scope keys), the build with budgets (catalog-admin 16.7 of 20 kB, catalog-auth 6.4 of 8 kB,
+catalog-app 34.6 of 40 kB), typecheck, check, boundaries, `golden:history origin/main` (no MCP pin
+change), `verify:generated`.
