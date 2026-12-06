@@ -106,6 +106,12 @@ export const COVERAGE: Record<string, Coverage> = {
         'GET /approvals answers { items } with no cursor or truncation flag (ApprovalQueueItem list), so the queue read cannot be partial.',
     },
   },
+  'src/features/approvals/batch-approve.tsx': {
+    tests: ['approvals/approval-ux-states.test.tsx'],
+  },
+  'src/features/approvals/authorization-windows.tsx': {
+    tests: ['approvals/approval-ux-states.test.tsx'],
+  },
   'src/features/audit/audit-page.tsx': { tests: ['audit/audit-page.test.tsx', SETTINGS_STATES] },
   'src/features/audit/chain-panel.tsx': {
     tests: ['audit/audit-page.test.tsx', 'truthful-states/audit-chain-states.test.tsx'],

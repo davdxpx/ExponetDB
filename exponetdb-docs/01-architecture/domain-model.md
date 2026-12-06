@@ -85,6 +85,7 @@ credentials, and the cluster to its server and node for host capabilities
 | `vfy_` | Migration verification run (Wave 6) | `qry_` | Data read: one read-only query or EXPLAIN on a target, held only while it runs, request and result sealed (Wave 7, ADR-0028) |
 | `sqy_` | Saved query: a named SQL text of one person, personal or shared in its project or target, never run by saving (Wave 8) | | |
 | `rvf_` | Role verifier: a SCRAM verifier submitted for one role of a cluster, sealed (`se1`) until its operation hands it to the node (Wave 8, owner decision S3) | | |
+| `awn_` | Authorization window: one fresh proof for the apply of a named set of own plans, at most 15 minutes and 25 plans (maturation D-8) | | |
 
 Migration ids are **not** prefixed: they are bare ULIDs because they live in
 consumer repositories and in target ledgers, outside ExponetDB's id space

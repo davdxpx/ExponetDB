@@ -586,6 +586,29 @@ export const ApprovalDecisionRequestSchema = z.strictObject({
   }),
 })
 
+/**
+ * The body of `POST /plans/{planId}/apply` (D-7 of the 2026-12 maturation
+ * initiative): an optional self-approval given with the apply, in the same
+ * transaction and with the same proof, for an own non-critical plan that
+ * needs exactly one approval. Without it the apply is unchanged.
+ */
+export const ApplyPlanRequestSchema = z.strictObject({
+  selfApprove: z
+    .strictObject({
+      planHash: Sha256DigestSchema.meta({
+        description: 'The plan hash the person reviewed; a different current hash refuses.',
+      }),
+      acknowledgeSelfApproval: z.literal(true).meta({
+        description: 'The person acknowledges approving their own plan (OD-9).',
+      }),
+    })
+    .optional()
+    .meta({
+      description:
+        'Apply and approve as myself in one step (Web App session only; never for critical plans or plans needing more than one approval).',
+    }),
+})
+
 export const SessionRevokeResultSchema = z
   .object({ revoked: z.int().min(0) })
   .meta({ id: 'SessionRevokeResult' })
@@ -606,3 +629,4 @@ export type ApprovalQueueItem = z.infer<typeof ApprovalQueueItemSchema>
 export type AccessChangeView = z.infer<typeof AccessChangeViewSchema>
 export type InvitationDelivery = z.infer<typeof InvitationDeliverySchema>
 export type InvitationResponse = z.infer<typeof InvitationResponseSchema>
+export type ApplyPlanRequest = z.infer<typeof ApplyPlanRequestSchema>

@@ -559,6 +559,13 @@ How it is implemented:
 - Approving needs the plan hash the person reviewed (another hash refuses
   with `PLAN_STALE`); a self-approval needs `acknowledgeSelfApproval: true`
   (`SELF_APPROVAL_UNACKNOWLEDGED`); `approval.self-approval` may forbid it.
+- **[DECIDED]** (maturation D-7) The plan's own person may give the
+  self-approval with the apply (`selfApprove` on `plan.apply`): one request,
+  one proof, one transaction; `approval.approve` is authorized for the same
+  caller and subject, and the approval guard checks the row as for a
+  separate approval. Web App session, non-critical plan, exactly one
+  approval required; otherwise `SELF_APPROVAL_TWO_STEP` and nothing applied
+  ([operations-engine.md §6](../02-control-plane/operations-engine.md#6-approvals-and-re-authentication)).
 - Enough live approvals queue the operation at once, unless one of them is
   a cooling `critical` self-approval: then the actor applies again after
   `not_before` (`APPROVAL_COOLING_PERIOD` before), in the Web App also for a
@@ -574,6 +581,63 @@ How it is implemented:
   covering the plan's subject count; an approver who lost the role no
   longer counts. Approvals never override `deny`.
 - A rejection cancels the operation; one decision per person and operation.
+- **[DECIDED]** (maturation D-9) Batch approval: up to 25 alike operations
+  (one kind family, class and tier, never `critical`) in one Web App
+  decision with one proof; each is authorized with `approval.approve_batch`
+  at its plan's subject and inserted through the approval guard as a single
+  approval; all or nothing ([operations-engine.md §6](../02-control-plane/operations-engine.md#6-approvals-and-re-authentication)).
+
+### 6.2 Authorization windows (maturation D-8, 2026-12-05)
+
+**[DECIDED]** With one fresh proof a person authorizes the apply of an
+explicit set of their own active plans (`POST /authorization-windows`):
+
+- **Bound to** the identity; the Web App session and its passkey or TOTP
+  re-authentication event (at most 300 s old, checked again by the Control
+  Store guard on the database clock), or the person's own first-party CLI
+  grant and a step-up confirmed for exactly this set (binding version 2,
+  `exponetdb/step-up/v2`, which adds the set's digest; version 1 is
+  unchanged); the list of `(planId, planHash)`; the strongest class of the
+  set (never `critical`); the set's tiers; the action `plan.apply`; at most
+  15 minutes and 25 plans (rule `authorization.window-limits`, raising a
+  cap lowers safety, owner-only); one use per listed plan.
+- **Consumed** by `plan.apply` only when the request carries no fresh proof
+  of its own and the plan's apply needs one: the window must list the plan
+  at its current hash, cover its class and tier, be unrevoked, unexpired and
+  not used up (database clock), and belong to the same identity and the
+  same session or CLI grant. It then stands for the proof in the central
+  engine (`freshProof`) and in the accept step's `requirementMet`; the use
+  is counted in the same transaction (`authorization_window.used`, besides
+  `operation.accepted`). Anything that does not match asks for a proof as
+  before. It never satisfies an approval, never a cooling period, never a
+  critical plan, and never another person's plan.
+- **Revocable** at once (`POST /authorization-windows/{id}/revoke`);
+  creation, use and revocation are audited. MCP and REST clients other than
+  the person's own CLI never create or use one.
+- The plan list is written only in the window's creating transaction; a
+  window never changes what it was created with, is never deleted, and its
+  plans are each marked used once (bundle `authorization-windows`).
+
+### 6.3 Unattended CLI grants (maturation D-12, 2026-12-05)
+
+**[DECIDED]** A person's first-party CLI grant used without a proof of
+presence is treated as **unattended** for production writes: the server
+refuses `plan.apply` of an active plan whose recorded tier is production,
+or which names a target, cluster, node or server of unknown tier, from the
+person's CLI grant unless the request redeems a step-up receipt (ADR-0026)
+or a matching authorization window (§6.2) stands for the proof
+(`REAUTH_REQUIRED`); `--yes` is a local prompt and never suffices. The step
+-up request accepts such plans (`plan.apply` binding v1). Nonprod CLI
+applies are unchanged. A repeat of an already accepted plan only answers its
+operation and needs nothing. `PlanRead.confirmation` names the source
+`cli_production` and, when a live window covers the plan, the window.
+**Scope** (review REV-APR P3-1): the rule covers applies of stored plans;
+an inline production action such as `connections.cancel` (class `low`, one
+running statement) is outside it, a known limit proposed to the owner in
+the APR report. A window step-up from the CLI shows the person the plans it
+authorizes in the browser (§6.2, ADR-0026 addendum), and a policy change
+is never covered by a window. This closes the gap where a coding agent driving a
+person's logged-in CLI counted as the person (approval-ux §5.1).
 
 ## 7. Tests
 
