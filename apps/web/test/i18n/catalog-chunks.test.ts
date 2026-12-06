@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   CHUNK_LOADERS,
@@ -8,7 +10,18 @@ import {
 } from '../../src/lib/i18n/chunks.ts'
 import { CATALOG_PARTS } from '../../src/lib/i18n/en.ts'
 import { coreMessages } from '../../src/lib/i18n/messages/core.ts'
-import { keysUsedBy, reachable, relativeToWeb, routeFiles } from './route-keys.ts'
+import { DYNAMIC_KEY_CALLS } from './dynamic-keys.ts'
+import {
+  classifiable,
+  keysUsedBy,
+  outsideRoutes,
+  reachable,
+  relativeToWeb,
+  routeFiles,
+  SRC,
+  translateArguments,
+  WEB,
+} from './route-keys.ts'
 
 /**
  * The catalog chunks (`src/lib/i18n/chunks.ts`) never leave a raw key on a screen: for every
@@ -104,5 +117,55 @@ describe('the catalog chunks', () => {
         }
       }
     }
+  })
+
+  it('keep what is mounted outside the routes (main.tsx, providers) to core keys (F-4)', () => {
+    const outside = outsideRoutes()
+    expect(outside.size).toBeGreaterThan(10)
+    const notCore: string[] = []
+    for (const module of outside) {
+      for (const key of keysUsedBy(module, allKeys, sortedKeys)) {
+        if (!Object.hasOwn(coreMessages, key)) notCore.push(`${relativeToWeb(module)}: ${key}`)
+      }
+    }
+    expect(notCore).toEqual([])
+  })
+
+  it('see every t() argument, or list why not (F-4)', () => {
+    const found: Record<string, number> = {}
+    for (const file of readdirSync(SRC, { recursive: true, encoding: 'utf8' })) {
+      if (!/\.tsx?$/.test(file) || file === 'lib/i18n/i18n.ts') continue
+      const path = resolve(SRC, file)
+      const unclassified = translateArguments(path).filter((argument) => !classifiable(argument))
+      if (unclassified.length > 0) found[relativeToWeb(path)] = unclassified.length
+    }
+    const listed = Object.fromEntries(
+      Object.entries(DYNAMIC_KEY_CALLS).map(([file, entry]) => [file, entry.calls]),
+    )
+    expect(found).toEqual(listed)
+    for (const [file, entry] of Object.entries(DYNAMIC_KEY_CALLS)) {
+      expect(entry.reason.length, file).toBeGreaterThan(20)
+    }
+  })
+
+  it('leave the packages without the app catalog, so they render no catalog key (F-4)', () => {
+    const packages = resolve(WEB, '../../packages')
+    const users: string[] = []
+    for (const name of readdirSync(packages)) {
+      const src = resolve(packages, name, 'src')
+      let files: string[]
+      try {
+        files = readdirSync(src, { recursive: true, encoding: 'utf8' })
+      } catch {
+        continue
+      }
+      for (const file of files) {
+        if (!/\.tsx?$/.test(file)) continue
+        if (/apps\/web|lib\/i18n/.test(readFileSync(resolve(src, file), 'utf8'))) {
+          users.push(`${name}/src/${file}`)
+        }
+      }
+    }
+    expect(users).toEqual([])
   })
 })

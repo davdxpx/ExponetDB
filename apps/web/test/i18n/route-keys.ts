@@ -117,3 +117,75 @@ export function routeFiles(): RouteFile[] {
 export function relativeToWeb(file: string): string {
   return relative(WEB, file)
 }
+
+/** The modules mounted outside the route tree (`main.tsx` and what it reaches, routes excluded). */
+export function outsideRoutes(): Set<string> {
+  const seen = new Set<string>()
+  const stack = [resolve(SRC, 'main.tsx')]
+  while (stack.length > 0) {
+    const file = stack.pop() as string
+    if (seen.has(file)) continue
+    seen.add(file)
+    for (const next of importsOf(file)) {
+      if (next.includes('/routes/') || next.endsWith('/routeTree.gen.ts')) continue
+      if (!seen.has(next)) stack.push(next)
+    }
+  }
+  return seen
+}
+
+/** The first argument of every `t(…)` call in a module, as source text. */
+export function translateArguments(file: string): string[] {
+  const text = textOf(file)
+  const args: string[] = []
+  for (const match of text.matchAll(/(?<![\w.$])t\(/g)) {
+    let depth = 0
+    let i = (match.index ?? 0) + 2
+    const start = i
+    let quote: string | undefined
+    for (; i < text.length; i++) {
+      const c = text[i] as string
+      if (quote !== undefined) {
+        if (c === '\\') i++
+        else if (c === quote) quote = undefined
+        continue
+      }
+      if (c === "'" || c === '"' || c === '`') quote = c
+      else if (c === '(' || c === '[' || c === '{') depth++
+      else if (c === ')' || c === ']' || c === '}') {
+        if (depth === 0) break
+        depth--
+      } else if (c === ',' && depth === 0) break
+    }
+    args.push(text.slice(start, i).trim())
+  }
+  return args
+}
+
+const KEY_LITERAL = /^'[a-zA-Z][a-zA-Z0-9]*(?:\.[a-zA-Z0-9_-]+)+'$/
+const KEY_TEMPLATE = /^`[a-zA-Z][a-zA-Z0-9]*\.(?:[a-zA-Z0-9_]+\.)*\$\{[^`]*\}[^`]*`$/
+/**
+ * A constant of literal keys: `DOWN_NOTE`, a map entry (`STATE_KEYS[state]`), a field of one
+ * (`SAMPLING_KEYS[problem].title`), with an optional key-literal fallback (`?? 'health.unknown'`)
+ * or cast.
+ */
+const KEY_MAP =
+  /^[A-Z][A-Z0-9_]*(?:\[[^\]]+\]|\.[A-Za-z0-9_]+)*(?:\s*\?\?\s*'[a-zA-Z][a-zA-Z0-9]*(?:\.[a-zA-Z0-9_-]+)+')?(?:\s+as\s+MessageKey)?$/
+/** A helper named for what it returns (`seriesLabelKey(x)`), defined beside its literal keys. */
+const KEY_FUNCTION = /^[a-z][A-Za-z0-9]*Key(?:Of)?\(.*\)(?:\s+as\s+MessageKey)?$/s
+
+/**
+ * Whether the analysis can see the keys a `t()` argument may take: a key literal, a key
+ * template (its prefix counts every key under it), a conditional between key literals, a
+ * constant map of key literals, or a `…Key()` helper. Anything else must be in the allowlist of
+ * `catalog-chunks.test.ts` with the reason its keys are still visible (REV-WEB-CATALOG-SPLIT F-4).
+ */
+export function classifiable(argument: string): boolean {
+  const arg = argument.replace(/\s+as\s+MessageKey$/, '').trim()
+  if (KEY_LITERAL.test(arg) || KEY_TEMPLATE.test(arg)) return true
+  if (KEY_MAP.test(argument.trim()) || KEY_FUNCTION.test(argument.trim())) return true
+  const conditional = /^[^?]+\?\s*('[^']+')\s*:\s*('[^']+')$/s.exec(arg)
+  if (conditional !== null)
+    return KEY_LITERAL.test(conditional[1] ?? '') && KEY_LITERAL.test(conditional[2] ?? '')
+  return false
+}
