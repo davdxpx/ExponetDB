@@ -331,4 +331,5 @@ and its reset stays exclusive between them. A repository-wide search
 statistics.
 
 **Runs.** The `packages/diagnostics` integration suite 10 times while `apps/server`
-`http-performance` ran 30 times at the same time: see below.
+`http-performance` ran 30 times at the same time: diagnostics 10 of 10 passed (220 tests each),
+`http-performance` 30 of 30 passed.
