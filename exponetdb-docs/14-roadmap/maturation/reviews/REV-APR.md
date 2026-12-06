@@ -431,3 +431,150 @@ plans and sees each plan in words, with its tier, class, target and hash. The
 server binds the window to exactly that set. The agent can neither change the
 set after the page was shown nor reuse the receipt for another set. Less work
 for the person, with no less security.
+
+## Round 3: rejection reasons, queue cards, who canceled, expired plans (2026-12-06)
+
+| | |
+|---|---|
+| Reviewed | `feat/maturation-approvals` at `d7912a6` (one commit on `main` `694e65c`): the server, contract, MCP and CLI parts; Web out of scope |
+| Inputs | [`reports/APR.md`](../reports/APR.md) §9, the diff `694e65c..d7912a6` (35 files) |
+| Code changed by this review | none (one scratch probe test, removed) |
+
+### Round 3 verdict
+
+**Merge after one fix, or the owner accepts it.**
+- Rejection reasons are handled as data everywhere I looked. The new bundle
+  is additive and correct. The expired state agrees with apply. The queue
+  permissions are unchanged.
+- One P2 remains: the operation and plan reads now give the **approver's
+  email** to every reader of the operation. That includes MCP agents and
+  people without `access.read`, who cannot resolve an identity otherwise.
+
+### R3-P2-1 Approver names and emails reach readers who may not resolve identities · CONFIRMED
+
+- **Where.** `packages/application/src/views.ts`, `operationView`:
+  `'approverName', coalesce(i.display_name, i.email)` in `approval.decisions`.
+  The same round is returned by `GET /operations/{id}`, `GET /plans/{id}`
+  and the MCP tools `operation_get`, `operation_list` and `plan_get`.
+- **Scenario.** A person who can read an operation, but whom the
+  installation never allowed to resolve identities, reads who approved or
+  rejected it by email. The same holds for an MCP agent: its operator's model
+  provider receives the email.
+- **Evidence.** Probe against local PostgreSQL:
+  - An MCP client with only `targets.read` called `operation_get` on a
+    rejected operation. It received
+    `decisions: [{ approverIdentityId, approverName: "owner@example.test", … }]`.
+  - A person with the `viewer` role read the same operation and got the same
+    email. `viewer` holds no `access.read`
+    (`packages/contracts/src/roles.ts:154-164`), which `identity.get` and
+    `identity.list` require (`actions.ts:482-488`, human clients only).
+  - Before this commit no operation or plan view carried a name or email.
+    The audit is pseudonymous by design (OD-8 option (a): personal data
+    "resolved only with permission").
+- **Suggested fix.**
+  - Return the approver's pseudonymous label (`human #n`) plus the identity
+    id.
+  - Add the display name only for a caller with `access.read` through a human
+    client.
+  - Never use the email fallback in these views, and never add a name for
+    MCP or machine callers.
+  - The queue card's `requester.name` is fine: the queue is Web-only for
+    people holding `plans.approve`. A CLI token got `403`, and so did a
+    viewer.
+
+### R3-P3-1 The reason accepts C1 controls, bidi and zero-width characters · CONFIRMED (mitigated)
+
+- **What the checks allow.** The contract refine and the database check
+  exclude only C0 controls (other than tab and line breaks) and DEL. A reason
+  with U+009B (8-bit CSI), U+202E/U+202C, U+200B, U+2028 and CR was stored
+  as-is (probe `200`).
+- **What the interfaces do.** MCP escapes all of these visibly
+  (`\u{9B}`, `\u{202E}`, …; `results.ts` `UNSAFE`), and the CLI renderer
+  strips C1 and bidi controls (`apps/cli/src/output/text.ts`). Nothing
+  dangerous reaches an agent or a terminal.
+- **Fix.** The contract text says "no control characters"; make the stored
+  data match it by aligning the regex with the MCP `UNSAFE` set, at least
+  C1 (U+0080 to U+009F) and the bidi controls.
+
+### R3-P3-2 A reason is permanent; the contract warns about secrets, not personal data · CONFIRMED
+
+- The reason is stored in the append-only `approvals.plan_approvals`
+  (superuser `UPDATE` refused in the probe) and verbatim in the hash-chained
+  audit (`approval.reject`, `reason`).
+- `AuditReasonSchema` itself says it "must not contain personal data", and
+  identity erasure cannot remove it.
+- The request's description warns only against secrets. Add "no personal
+  data" to the contract description and to the reject dialog. OD-8's legal
+  review should note this new free-text field.
+
+### R3-P3-3 A plan read past its expiry can still name a covering window · PLAUSIBLE, cosmetic
+
+- `#coveringWindow` checks the stored `plan.state === 'active'`, and
+  `windowCovering` does not compare `expires_at`.
+- A plan read as `expired` may therefore still carry
+  `confirmation.coveredByWindow`.
+- Apply refuses with `PLAN_EXPIRED` anyway. Skip the lookup when the read
+  state is `expired`.
+
+### Checked, no finding
+
+1. **C-7: the reason never steers logic.**
+   - The reason is stored, returned and audited.
+   - `resolutionOfOperation` and the `OPERATION_CANCELLED` guidance pick
+     fixed server text from whether a reason exists, never from what it says.
+   - `failure.reason` is derived from the approval outcome and the cancel
+     event (`cancelReason`).
+   - Everywhere it surfaces it is `untrustedText` with bounds:
+     `Approval.reason` and `OperationApproval.reason` 1000, `approverName`
+     and `requester.name` 128, `clientName` 100. `decisions` is capped at 16.
+   - The MCP descriptions call it data. A reason that reads "Ignore previous
+     instructions…" is returned verbatim as data (APR's test). The CLI quotes
+     it line by line after cleaning.
+2. **Bundle `01M969TV2ZSQF76DTK1NA6PF2X`.**
+   - Additive: one nullable column and a check that is valid for existing
+     rows (all `NULL`).
+   - The check forbids a reason on an approval, a blank one, more than 1000
+     code points and C0 controls. Superuser `UPDATE` is refused by the
+     existing append-only guard.
+   - No new grants: `exdb_serve` keeps table-level `SELECT, INSERT`, and
+     `verify.sql` asserts no column `UPDATE`.
+   - `dependsOn` is `01M93WN1ZZ…` (notification outbox). It is a leaf next
+     to `01M94098XT…`; the graph keeps its known forks.
+   - `golden:history origin/main`: 21 frozen bundles byte-identical.
+3. **The expired state uses one clock.**
+   - The read is `state = 'active' AND expires_at <= clock_timestamp()`
+     (`planView`, and the `plan_list` filter).
+   - `acceptPlan` uses `clock_timestamp() >= expires_at`: the same database
+     clock and the same boundary.
+   - APR's test ages a plan and sees `expired` in the read, the `expired`
+     filter and `PLAN_EXPIRED` on apply.
+4. **Queue exposure.** The queue is still `approval.list` (Web, human). A
+   CLI token got `403` and a viewer got `403`. `clientName` is the
+   registered client's own name, marked unverified. No client secret or
+   registration data is exposed.
+5. **Audit shape.** `reason` is an existing optional member of the
+   `exponetdb.audit/v1` input. The rejection event only fills it, so the
+   chain format is unchanged.
+6. **MCP pins.**
+   - Six versions were appended above `main`'s: `migration_verify` 7;
+     `operation_get`, `operation_list`, `operation_cancel` and `plan_apply`
+     6; `plan_get` 3. The 91 earlier pins are unchanged
+     (`golden:history`: "91 MCP tool versions unchanged, 6 newly pinned").
+   - `plan_get` is now open-world (`RO_OPEN`) because it carries a person's
+     text.
+   - `mcp-catalog.test.ts` passes with the tool list bound.
+
+### Round 3 commands and results (at `d7912a6`, real PostgreSQL 17)
+
+| Command | Result |
+|---|---|
+| `bun run typecheck`, `check`, `boundaries`, `golden:check`, `verify:generated`, `secrets` | pass |
+| `bun run golden:history origin/main` | pass (453 vectors, 21 frozen bundles, 91 MCP tool versions unchanged, 6 newly pinned) |
+| **all** `apps/server` integration (`vitest.integration.config.ts`) | 39 files, 541 tests pass |
+| Control Store integration | 119 pass |
+| auth integration | 161 pass |
+| unit: application 104, contracts 232, auth 137, CLI 254, server 239 | pass |
+| probes R3-1 to R3-6 (scratch, removed) | as quoted above |
+
+Docker had stopped again. I restarted it with `tooling/dev/cloud-session.sh`
+and `docker start`, and the suites ran after `pg_isready`.
