@@ -179,3 +179,10 @@ application 79, server 218, CLI 237, ui-data 775, web 2527.
 
 The windows bundle keeps its `dependsOn` (the fork with STB-02's bundle is
 ordered deterministically and asserted in `registry-schema.int.test.ts`).
+
+Round 2 runs (this container, real PostgreSQL 17): root `typecheck`,
+`check`, `boundaries`, `golden:check`, `golden:history origin/main`
+(453 vectors, 21 frozen bundles, 80 MCP tool versions unchanged),
+`verify:generated`, `secrets` pass; `http-approval-ux`, `http-stepup` and
+`mcp.int` 45 of 45; CLI 237, Web App 2529, ui-data plan 122; `bun run
+test:e2e` 52 of 52.
