@@ -36,7 +36,7 @@ reviews: [`reviews/`](./reviews/) (on the review branches until merged).
 | DBX-CI | Four DBX tests changed a shared role without the test-role lock (`tuple concurrently updated` on `main` after #92) | `feat/maturation-db-operations` | done (`7ce00e01`), race reproduced 3 of 3 before, 0 of 3 after | orchestrator | **#94 merged** (`4664c511`) |
 | UXT2 | Persona walkthroughs, round 2 on `main` `694e65c9` (Sonnet) | `feat/maturation-uxt2-3`, `-4`, `-5` | UXT-3, UXT-4, UXT-5 done; UXT-1 and UXT-2 after WEB-1 | — | all five done: UXT-3/4/5 on `694e65c9`; UXT-1 (10/20 round-1 fixed, 0 P0/P1, 5 P2) and UXT-2 (10/20 fixed, 1 P1: a failed target.register ends OUTCOME_UNKNOWN and leaves the target stuck; 4 P2) on `53eceba3`; findings routed to DBX, MIG, WEB-1 |
 | R2-FIX | Round-2 fix wave from the walkthroughs | `feat/maturation-access-lifecycle`, `-break-glass`, `-break-glass-ui`, `-approvals`, `-migration-authoring`, `-agent-experience`, `-web-lifecycle` | server parts done for ACC, BG, APR, MIG, AGT; Web parts running after #95 | REV-ACC r5 merge; REV-BG r7 merge; REV-MIG r5 merge; REV-APR r3 merge after a P2 fix (approver email shown to readers without access.read; fixed, confirmation running); REV-AGT r2 merge after a P2 fix (cancel text on lease loss; fixed, confirmation running) | AGT: reviewed and verified on `main` + AGT, **PR link with the owner** (lands first). Then BG (REV-BG r9 merge; R9-1 identity-row lock sweep running), APR (`25f91dd`, REV-APR r4 merge; OD-97), ACC (`c874edb3`, REV-ACC r6 running), MIG (`d2bdafd5`, REV-MIG r5 merge; OD-87, OD-98), BG-UI (`0d754822`); WEB-1 and DBX round-2 work running |
-| GO-AGENT | Rare node-agent Go test timeout (late claim of a stopped agent in the test gateway) | `feat/maturation-stability` | done (`d278e4c3`): 11 of 100 failed under load before, 0 after | orchestrator (Go 1.26.11: 60 of 60 under load, full race run green) | **PR link with the owner** |
+| GO-AGENT | Rare node-agent Go test timeout (late claim of a stopped agent in the test gateway) | `feat/maturation-stability` | done (`d278e4c3`): 11 of 100 failed under load before, 0 after | orchestrator (Go 1.26.11: 60 of 60 under load, full race run green) | **#96** open (owner) |
 | FINAL | Final engineering report | `feat/maturation-final-report` | running | — | — |
 | UXT-1..5 | Persona walkthroughs (Sonnet) | `feat/maturation-uxt-*` | done ([walkthroughs](./walkthroughs/)) | — | in the docs PR |
 Numbering registry (avoids collisions between parallel sessions): open
@@ -52,6 +52,8 @@ reason and lab PKI, credential rotation without a terminal (UXT-2 F2, F6,
 F7); PostgreSQL settings and roles on target pages (F9); readable plan change
 summary instead of raw JSON (F10); a second walkthrough round on the merged
 product.
+
+**Release (owner, 2026-12-06 ~22:00 UTC):** when all maturation work has landed, the last pull request is merged with the label `release: now` (set by the orchestrating session before the merge), so the green CI of that push to `main` cuts every automatic component with a pending version at once (versioning.md §3; the SDK is cut only by hand). Until then no manual cut.
 
 ## Owner actions (only the owner can do these)
 
