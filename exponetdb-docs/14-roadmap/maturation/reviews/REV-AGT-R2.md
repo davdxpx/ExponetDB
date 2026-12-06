@@ -197,3 +197,60 @@ paragraph does.
 
 Docker stopped again during setup; `cloud-session.sh` and `docker start` of
 the exited `exdb-*` containers restored it.
+
+## Addendum: confirmation round on `d3820e0` (2026-12-06)
+
+The fix is `0ee47e9` and the transcripts are `d3820e0`.
+
+### Verdict: **merge** (P2-1 resolved)
+
+- **P2-1 resolved.** `failureOf` now delegates `OPERATION_CANCELLED` to
+  `cancelRemediation`:
+  - The requester text appears only when the state is `canceled` and the
+    cancel event's `detail.canceledBy` equals the operation's `actor_id`.
+  - `failed`, `needs_attention` and `verification_failed` get a text by
+    `applyOutcome`: plan again for `not_started` or `not_applied`, resume or
+    reconcile (never replan from the start) for `partially_applied`, verify
+    or fix forward for `applied`, and a person inspects for `unknown`.
+  - A stray `canceledBy` cannot turn an executor abort into the requester
+    text; the unit test checks every state and outcome.
+- **`canceledBy` cannot be absent or spoofed in a harmful way:**
+  - It is written in one place only, the requester cancel path
+    (`application.ts:2772`, `detail: { canceledBy: actor.identityId }`),
+    which already allows only the identity and client that applied the plan.
+  - It is server data, never caller input.
+  - An approver's rejection (`packages/auth/src/approvals.ts:598`) writes no
+    `canceledBy` and gets the catalog text.
+  - A requester cancel recorded before this change has no `canceledBy` and
+    gets the catalog text, which is less specific but not false.
+  - A lease loss never reaches the `canceled` state.
+- **`nextAction` and `resolution` agree with the texts:**
+  - `failed` + `not_applied` gives `replan` both ways.
+  - `failed` + `partially_applied` gives `resume` and `replan` with "plan a
+    resume", matching the text.
+  - `needs_attention` gives `ask_human` with a text that names a person or a
+    resume.
+  - One residual (P3): `failed` + `applied` resolves `ask_human` while the
+    text also offers `migration_verify`. The two are compatible, not
+    contradictory.
+- **Both eras are tested.** The new `mcp-agent-tools.int` case loops over
+  `modern` and `legacy` for each state and asserts no "requester" or
+  "nothing ran".
+- **P3s:**
+  - `migration_verify` is no longer `idempotentHint`.
+  - v7 was re-pinned in place. That is legitimate: `origin/main` pins
+    `migration_verify` 1 to 6 only, so v7 is unreleased.
+    `golden:history origin/main` passes (91 released unchanged, 37 newly
+    pinned).
+  - The `destructiveHint` and `sql_cancel` rules are now written down in
+    `tool-catalog.md`, and the reasons hold.
+  - The `operation_list` table row is updated.
+
+| Command at `d3820e0` | Result |
+|---|---|
+| `apps/server` unit | 21 files, 239 pass |
+| `apps/server` integration, whole suite | 39 files, 543 pass |
+| `packages/application` unit | 100 pass |
+| `packages/contracts` unit | 233 pass |
+| `bun run golden:history origin/main` | pass |
+| `bun run verify:generated` | pass |
