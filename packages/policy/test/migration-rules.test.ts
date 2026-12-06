@@ -613,3 +613,70 @@ describe('migration.observed-target', () => {
     })
   })
 })
+
+describe('lint and lineage messages (maturation F-02, F-12)', () => {
+  const rule = async (tier: 'prod' | 'nonprod', facts: Partial<MigrationFacts>, id: string) =>
+    (await decide(tier, facts)).rules.find((r) => r.id === id)
+
+  it('names the blocking rules and how to fix them', async () => {
+    const r = await rule(
+      'prod',
+      { blockingFindings: 1, blockingRules: ['table_without_grant'] },
+      'migration.lint-errors',
+    )
+    expect(r).toMatchObject({ result: 'fail', facts: { rules: ['table_without_grant'] } })
+    expect(r?.message).toContain('table_without_grant')
+    expect(r?.remediation).toContain('same migration id')
+    expect(r?.remediation).toContain('perMigration[].lint')
+  })
+
+  it('tells a staging plan what production will refuse, without denying it', async () => {
+    const d = await decide('nonprod', {
+      evidence: 'not_required',
+      lineage: 'not_required',
+      productionBlockingFindings: 1,
+    })
+    expect(d.decision).toBe('allow')
+    const r = d.rules.find((x) => x.id === 'migration.lint-errors')
+    expect(r).toMatchObject({ result: 'pass', facts: { productionBlockingFindings: 1 } })
+    expect(r?.message).toContain('will block the production plan')
+  })
+
+  it('stays silent about production on a clean plan and on production itself', async () => {
+    expect((await rule('prod', {}, 'migration.lint-errors'))?.message).toBe('No blocking finding.')
+    expect(
+      (await rule('nonprod', { productionBlockingFindings: 0 }, 'migration.lint-errors'))?.message,
+    ).toBe('No blocking finding.')
+  })
+
+  it('names the migrations production lacks on a lineage mismatch', async () => {
+    const r = await rule(
+      'prod',
+      {
+        lineage: 'mismatch',
+        lineageDifference: { missingHere: ['01JB2Z6G8M4Q7R9T1V3W5X0001'], onlyHere: [] },
+      },
+      'migration.fingerprint-lineage',
+    )
+    expect(r?.result).toBe('fail')
+    expect(r?.message).toContain('not on production: 01JB2Z6G8M4Q7R9T1V3W5X0001')
+    expect(r?.facts).toMatchObject({ missingHere: ['01JB2Z6G8M4Q7R9T1V3W5X0001'] })
+  })
+
+  it('calls equal ledgers with different fingerprints drift', async () => {
+    const r = await rule(
+      'prod',
+      { lineage: 'mismatch', lineageDifference: { missingHere: [], onlyHere: [] } },
+      'migration.fingerprint-lineage',
+    )
+    expect(r?.message).toContain('drift')
+  })
+
+  it('treats a malformed lineage difference as unreadable facts', async () => {
+    const d = await decide('prod', {
+      lineage: 'mismatch',
+      lineageDifference: { missingHere: 'x' } as never,
+    })
+    expect(d.decision).toBe('deny')
+  })
+})

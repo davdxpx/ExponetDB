@@ -93,11 +93,69 @@ it is.
    `_pg_user_mappings` (`SECRET_CATALOG_RELATIONS` in
    `packages/postgres/src/parser/admission.ts`; for `data.read` and
    `verify.sql` alike).
+   **[DECIDED]** (maturation initiative SEC-01, 2026-12-05) **Settings are
+   read only from an allowlist.** A database- or role-level setting (`ALTER
+   DATABASE … SET`, `ALTER ROLE … [IN DATABASE …] SET`) reaches the reader's
+   session, and Supabase-origin databases commonly hold a signing secret
+   there (`app.settings.jwt_secret`); before this change `SHOW <name>` and
+   `current_setting('<name>')` returned it to any `data.read` caller, agents
+   included, unmasked (reproduced on PostgreSQL 17). Now, for `data.read` (the
+   `verify.sql` profile is unchanged, see below):
+   - `SHOW <name>` is admitted only for a readable built-in setting
+     (`READABLE_SETTINGS` in `packages/postgres/src/parser/allowlist.ts`:
+     version, encoding, locale, session, timeout, resource, planner and WAL
+     values that are never a credential; compared case-insensitively).
+     `SHOW ALL`, every custom (dotted) setting and built-ins that can carry a
+     password (`primary_conninfo`, `ssl_passphrase_command`) are refused;
+   - `current_setting(…)` is admitted only when its first argument is a
+     string constant (optionally cast to `text`) naming a readable built-in;
+     a computed name, a column, `VARIADIC` or a named argument is refused, and
+     so is the attribute form `t.current_setting`;
+   - the settings views `pg_settings`, `pg_file_settings`,
+     `pg_hba_file_rules` and `pg_ident_file_mappings` join the denied
+     relations (an extension-registered custom setting is visible in
+     `pg_settings`; refusing `pg_settings` to data reads is **[OPEN:
+     D-SEC-5]**, a provisional [decision](../14-roadmap/maturation/decisions.md)); `pg_show_all_settings()`,
+     `pg_show_all_file_settings()` and `set_config()` were never on the
+     function allowlist;
+   - the role catalogs' copies of `pg_db_role_setting`
+     (`pg_roles.rolconfig`, `pg_user.useconfig`) are refused by column name,
+     and a `*` or whole-row reference in a statement that reads `pg_roles` or
+     `pg_user` is refused (`row_to_json(r)`, `r.*`, `TABLE`); other columns of
+     the role views stay readable. **[DECIDED]** (maturation review REV-SEC
+     R-01, 2026-12-05) A refusal by column name cannot see a column renamed by
+     position, so in a statement that reads `pg_roles` or `pg_user` every
+     column alias list is refused as well (`pg_roles AS r(a, …, x)`, a join or
+     subquery alias with columns, a CTE column list): before this,
+     `SELECT x FROM pg_catalog.pg_roles AS r(a,b,c,d,e,f,g,h,i,j,k,x)`
+     returned every global `ALTER ROLE … SET` value (reproduced on 16, 17 and
+     18).
+   **[OPEN: D-SEC-4]** (maturation review REV-SEC R-06, 2026-12-05; built, a
+   provisional [decision](../14-roadmap/maturation/decisions.md) the owner confirms) These
+   settings rules apply to the `data.read` profile only; `verify.sql` keeps
+   the rules it had before SEC-01. A verify text that reads a setting,
+   `pg_settings` or `pg_roles.rolconfig` was valid and may already be applied
+   on a target (REOSA staging and production among them, not inspected by
+   rule); re-verification (`reverify`), resuming and the production
+   baseline's coverage admit applied verify texts again, so a tighter verify
+   profile could break verification of applied history. A verify check is
+   reviewed, digest-bound bundle content whose author can read any setting in
+   `up.sql` anyway, and its output is only `ok`/`detail` (threat model T15,
+   whose residual covers it). `packages/postgres/test/admission.test.ts`
+   pins both profiles.
+   The refusal is `QUERY_CONSTRUCT_UNSUPPORTED` with the audit reason
+   `setting` (`relation_secret` for the views). `pg_options_to_table()` stays
+   allowed: it only reshapes an option array the caller can already read.
+   [OBSERVED] Residual: a function-level setting (`ALTER FUNCTION … SET`)
+   stays readable through `pg_proc.proconfig` and `pg_get_functiondef()`,
+   which security reviews need (the `search_path` of a `SECURITY DEFINER`
+   function); a secret kept there is not protected by the parser.
    **[DECIDED]** (test campaign TC-014) A `data.read` relation must be written
    with its schema, because the session's `search_path` is empty by design (a
    fixed search path would make the meaning of a bare name depend on state the
    caller cannot see). System views are readable when qualified:
-   `pg_catalog.pg_stat_activity`, `pg_catalog.pg_settings`, `public.<table>`;
+   `pg_catalog.pg_stat_activity`, `pg_catalog.pg_stat_database`, `public.<table>`
+   (`pg_catalog.pg_settings` was readable here until SEC-01 denied it, below);
    a table in another schema that bears a system view's name is its own relation.
    A bare name is refused with `QUERY_CONSTRUCT_UNSUPPORTED` (audit reason
    `relation_unqualified`) whose `construct` now says what to write, for example
@@ -312,8 +370,10 @@ values.
   their order, their count or an error would answer for the value: a
   predicate, an ordering (also by output name or position), a grouping, a
   join (also `USING` and `NATURAL`), an expression, a window, a subquery, a
-  CTE, a set operation, `DISTINCT`, a whole-row reference, or `*` below the
-  top level (`sensitiveReference` in
+  CTE, a set operation, `DISTINCT`, a whole-row reference, `*` below the
+  top level, or (REV-SEC R-01, 2026-12-05) a column alias list anywhere in
+  the statement, which would rename a masked column by position past these
+  checks by name (`sensitiveReference` in
   `packages/postgres/src/parser/sensitive.ts`; the names of the masked
   columns come from the relations the statement reads).
   A comment-based marking (`[SENSITIVE]`) is not read.
@@ -344,7 +404,8 @@ values.
 **[DECIDED]** (Wave 8 order §9; owner decision 2026-10-13 that the SQL editor
 shows live what a statement is) `POST /api/v1/sql/classifications`
 (`classifySql`, action `sql.classify`, permission `migrations.read` at the
-installation; REST only, no MCP tool). **[OBSERVED]**
+installation, or on at least one target since maturation F-07 (2026-12-05);
+REST only, no MCP tool). **[OBSERVED]**
 (`packages/diagnostics/src/sql-classification.ts`,
 `packages/application/src/sql-classification.ts`) It is a **pure parse**:
 no target is touched, nothing is executed, stored, logged or audited (a
@@ -531,6 +592,15 @@ Control Store bundle `01M4V1SQ7K2D9QHRZ5XW0BN3EA_saved-queries`)
   DEFINER` function that writes, `COPY … TO PROGRAM`, `SELECT pg_sleep(1e6)`,
   `; DROP TABLE` (second statement), comment and dollar-quote tricks: all refused
   or contained.
+- Settings (SEC-01): a database-level, a per-database role-level and a
+  global role-level (`ALTER ROLE … SET`, the only kind `pg_roles.rolconfig`
+  and `pg_user.useconfig` show; REV-SEC R-02) custom setting holding a canary
+  are set on PostgreSQL 16, 17 and 18, and the test first proves the reader's
+  catalogs show the global one; no `SHOW`, `current_setting`, settings view,
+  settings function, role-catalog form or column-alias form (R-01) returns
+  any canary, for an agent or a person, as a query or `EXPLAIN`
+  (`packages/diagnostics/test/settings-leak.int.test.ts`; the grammar cases in
+  `packages/postgres/test/admission.test.ts`).
 - Hostile identifiers in catalog data never break engine SQL (round-trip property
   tests of every escaper against `quote_ident`/`quote_literal` on a live server).
 - Cancellation hits only the intended backend (pid + backend_start).

@@ -189,6 +189,26 @@ for a managed target.
 | `connections.prod-terminate-approval` | require | terminating a backend on prod tier from an agent client requires approval; human with re-auth may proceed |
 | `connections.replication-protect` | deny (break-glass) | never terminate walsender / replication or backup sessions |
 
+### Break-glass activation rules **[IMPLEMENTED]** (maturation BG, 2026-12; decisions D-2, D-5)
+
+They apply to `breakglass.activate` and read only the activation content the
+application computes under the activation's lock (break-glass.md §8.7). A
+change of their parameters needs an owner (`access.policy-safety`: the
+direction is unknown to `lowersSafety`). None is overridable by break-glass.
+
+| Rule | Default parameters | Refusal |
+|---|---|---|
+| `breakglass.one-active` | `maxActivePerTarget: 1` | `BREAK_GLASS_ALREADY_ACTIVE` |
+| `breakglass.rate` | `activationsPerDay: 4`, `grantMinutesPerTargetPerDay: 360` | `BREAK_GLASS_LIMIT_REACHED` |
+| `breakglass.review-backlog` | `overdueAfterDays: 7` | `BREAK_GLASS_REVIEW_OVERDUE` |
+| `breakglass.notification-minimum` | `degradedAllowed: true` | `BREAK_GLASS_NOTIFICATION_DEGRADED` |
+| `breakglass.scope` | `elevated` 120 min / 10 uses, `high` 60 / 5, `critical` 30 / 3, `degraded` 30 / 3 | `BREAK_GLASS_LIMIT_REACHED` |
+
+Every overridable rule declares `breakGlass: { risk, tiers }`
+(`packages/policy/src/rules.ts`): the grant's risk tier is the highest of its
+rules; a rule whose tiers exclude a named target is refused at activation.
+
+
 **[OBSERVED]** (Wave 9 Part B, `packages/policy/src/catalog/connections.ts`)
 The three rules apply to `connections.cancel` and `connections.terminate`
 (the approval rule to `connections.terminate` only). They read the session
@@ -236,11 +256,11 @@ before they are returned ([`../03-database-model/sql-execution-security.md`](../
 | `node.agent-version` | deny | capability requires a newer agent than enrolled |
 | `node.prod-apply-approval` | require approval | every node or cluster apply on a prod-tier node or cluster (configuration, roles, `pg_hba`, TLS, extensions, packages); reload-only configuration changes are class `standard` but still need this approval on prod tier |
 | `node.lifecycle-reauth` | require re-authentication | **[DECIDED]** (test campaign TC-019) `node.revoke` and `node.decommission`, on every tier: the plan lists the fresh re-authentication (`reauth`, default 300 s) that its apply asks for; before this the plan read `decision: allow`, `requirements: []` and the apply answered `REAUTH_REQUIRED`. Not overridable; parameter `reauthWithinSeconds` (1 to 900) |
-| `node.packages-soak` | require (break-glass) | a PostgreSQL minor version or extension package version must have run on the evidence environment's cluster for at least 3 days before a prod-tier update; security releases go through break-glass |
+| `node.packages-soak` **[PLANNED, not implemented]** (break-glass.md §5: the rule does not exist in the code, so nothing can override it) | require | a PostgreSQL minor version or extension package version must have run on the evidence environment's cluster for at least 3 days before a prod-tier update; security releases go through break-glass |
 
 **[DECIDED]** (Wave 5 correction F2, `packages/policy/src/catalog/nodes.ts`)
 `node.prod-apply-approval` as implemented: severity `require`, not
-overridable, parameter `approvals` (default 1, 1 to 10), version 3
+overridable, parameter `approvals` (default 1, 1 to 10), version 4
 (**[DECIDED]** Wave 8, owner decision S3: version 1 lacked
 `postgres.roles.verifier.set`; **[DECIDED]** maturation D-10, 2026-12-05:
 version 3 reads the cluster's **effective tier**, the stricter of its
@@ -249,14 +269,18 @@ or the declaration says so, nonprod when the targets or, without a live
 target, the declaration say nonprod, unknown otherwise; a server is
 production when any of its clusters is and nonprod only when every one is;
 a declared `nonprod` staging cluster without a target no longer meets the
-production approval, as backups already did). It
+production approval, as backups already did; **[DECIDED]** maturation
+SEC-10, 2026-12-05: version 4 adds `packages.apply_update`, a
+`nodes.operate` kind without a planner yet that would have run on
+production without an approval once one exists). It
 applies to every apply of the Wave 5 catalog on a node or cluster:
 `postgres.config.apply`, `postgres.reload`, `postgres.restart`,
 `postgres.hba.apply`, `postgres.roles.apply`, `postgres.extensions.apply`,
 `postgres.tls.rotate`, `credential.rotate` and `node.config.update`, and
-to `postgres.roles.verifier.set` (Wave 8)
-(`NODE_APPLY_KINDS`; a unit test checks it against the Wave 5 and Wave 8
-action catalog).
+to `postgres.roles.verifier.set` (Wave 8) and `packages.apply_update`
+(`NODE_APPLY_KINDS`; unit tests check it against the Wave 5, Wave 8 and
+later action catalog, and that every operation kind with permission
+`nodes.operate` is under the rule, whatever its wave).
 `prod` fails (an approval is required), `nonprod` is not applicable, an
 unknown tier is `unknown` and requires the same approval. A class of `high`
 or `critical` and a re-authentication are no substitute for it. The tier is

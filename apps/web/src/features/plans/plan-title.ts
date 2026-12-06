@@ -79,6 +79,8 @@ export const KIND_TITLES: Readonly<Record<string, KindTitle>> = {
   'access.policy_settings.update': none('plans.title.access.policy_settings.update'),
   'access.identity.enable': none('plans.title.access.identity.enable'),
   'access.identity.erase': none('plans.title.access.identity.erase'),
+  'notify.channel.create': none('plans.title.notify.channel.create'),
+  'notify.channel.change': none('plans.title.notify.channel.change'),
   'registry.product.create': none('plans.title.registry.product.create'),
   'registry.environment.create': none('plans.title.registry.environment.create'),
   'registry.environment.update': none('plans.title.registry.environment.update'),

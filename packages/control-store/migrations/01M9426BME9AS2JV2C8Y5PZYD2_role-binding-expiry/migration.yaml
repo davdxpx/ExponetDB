@@ -1,0 +1,27 @@
+schema: exponetdb.migration/v1
+id: 01M9426BME9AS2JV2C8Y5PZYD2
+name: role-binding-expiry
+description: |
+  Time-bound role bindings (maturation initiative, finding F-2 of the UXT-3
+  walkthrough): auth.role_bindings.expires_at, an optional end of a binding on
+  the database clock, set once at creation by the operation that creates the
+  binding and never changed afterwards. A binding past its end grants nothing
+  (packages/auth reads only bindings without an end or with an end in the
+  future); the worker later marks it revoked with the new revoke reason
+  `expired`, which a new guard admits only once the end has passed. The owner
+  role never expires (the last-owner invariant must not end on a clock), and
+  an end lies after the creation time and at most 366 days after the insert.
+  Additive: one column, the revoke-reason check replaced by a wider one, two
+  constraints, one partial index for the expiry sweep, one new guard function
+  with its trigger; the frozen access-control guard stays as it is and the
+  earlier verify.sql files stay true.
+dependsOn:
+  - 01M93WHEXTQ6JKYEVVJ236EH20
+  - 01M9448J7KT2DYMG3G1RGW5ASH
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql

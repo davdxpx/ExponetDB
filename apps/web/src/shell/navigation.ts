@@ -254,6 +254,13 @@ export const GLOBAL_NAV: readonly NavItem[] = [
     requires: ['permission:access.read'],
   },
   {
+    id: 'access-review',
+    label: 'Access review',
+    path: '/access/review',
+    section: 'access',
+    requires: ['permission:access.read'],
+  },
+  {
     id: 'service-accounts',
     label: 'Service accounts',
     path: '/access/service-accounts',

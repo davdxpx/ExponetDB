@@ -15,6 +15,7 @@ import {
 } from './execution-roles.ts'
 import { inspectDatabase } from './inspect.ts'
 import { RegistryKind, type RegistryKindDeps, refusalOf } from './kind-base.ts'
+import { NotificationChannelChangeKind, NotificationChannelCreateKind } from './notify-kinds.ts'
 import { type AdoptionNode, adoptionNode, observeClusterIdentity } from './plans.ts'
 import {
   activeEndpointAt,
@@ -1523,6 +1524,9 @@ export function registryKinds(deps: RegistryKindDeps): readonly OperationKind[] 
     new ClusterRegisterKind(deps),
     new ClusterConfirmKind(deps),
     new ClusterDeclareTierKind(deps),
+    // Break-glass v2 (maturation BG): the external channels of the notification outbox.
+    new NotificationChannelCreateKind(deps),
+    new NotificationChannelChangeKind(deps),
     new ClusterDeclareMemoryLimitKind(deps),
     new ClusterAdoptAgentKind(deps),
     new EndpointAddKind(deps),

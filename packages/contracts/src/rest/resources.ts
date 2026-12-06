@@ -1145,6 +1145,21 @@ export const MigrationStatusSchema = z
     }),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,
+    discarded: z
+      .array(
+        z.object({
+          migrationId: MigrationIdSchema,
+          name: name(64, 'Migration name.'),
+          revision: z.int().min(1),
+          discardedAt: TimestampSchema,
+        }),
+      )
+      .max(1000)
+      .optional()
+      .meta({
+        description:
+          'Maturation F-10, additive: bundles of the project discarded as never to be applied, newest revision covered; they are not pending (REST only).',
+      }),
   })
   .meta({ id: 'MigrationStatus' })
 
@@ -2286,6 +2301,54 @@ export const BackupCatalogSchema = z
 
 // ----- audit and installation -----
 
+const auditId = (pattern: RegExp) => z.string().regex(pattern).nullable().optional()
+
+/**
+ * Who got what in an access change (maturation F-3, additive): the identity,
+ * role and scope of a role binding, the service account, key and scopes of an
+ * API key, the rule of a policy setting, and the executing process. Ids,
+ * pseudonymous labels and the label a person gave a key (untrusted text);
+ * never a secret. Null for every event outside `access.*`, `api_key.*`,
+ * `service_account.*` and `oauth.grant_created`.
+ */
+export const AuditAccessDetailSchema = z
+  .object({
+    executor: z
+      .string()
+      .regex(/^system:(?:serve|worker|gateway|migrate|maintenance)$/)
+      .nullable()
+      .optional()
+      .meta({ description: 'The process that executed the change for the actor.' }),
+    bindingId: auditId(/^rlb_[0-7][0-9A-HJKMNP-TV-Z]{25}$/),
+    identityId: auditId(/^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$/),
+    identityLabel: auditId(/^(?:human|service) #[1-9][0-9]{0,9}$/),
+    roleId: z.string().max(32).nullable().optional(),
+    scopeKind: z
+      .enum(['global', 'product', 'project', 'environment', 'target', 'installation'])
+      .nullable()
+      .optional(),
+    scopeId: z.string().max(64).nullable().optional(),
+    expiresAt: z.string().max(40).nullable().optional(),
+    purpose: z.enum(['incident']).nullable().optional(),
+    serviceAccountId: auditId(/^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$/),
+    serviceAccountLabel: auditId(/^service #[1-9][0-9]{0,9}$/),
+    apiKeyId: auditId(/^key_[0-7][0-9A-HJKMNP-TV-Z]{25}$/),
+    label: untrustedText(128, 'The label or name a person gave the key or account.')
+      .nullable()
+      .optional(),
+    scopes: z.array(z.string().max(64)).max(64).nullable().optional(),
+    tiers: z
+      .array(z.enum(['prod', 'nonprod']))
+      .max(2)
+      .nullable()
+      .optional(),
+    targets: z.string().max(32).nullable().optional(),
+    lifetimeDays: z.int().min(0).nullable().optional(),
+    ruleId: z.string().max(128).nullable().optional(),
+    revision: z.int().min(0).nullable().optional(),
+  })
+  .meta({ id: 'AuditAccessDetail' })
+
 export const AuditEventSchema = z
   .object({
     id: AuditEventIdSchema,
@@ -2327,6 +2390,10 @@ export const AuditEventSchema = z
         description:
           'For `authz.denied` (a denied high-risk action): the denied action, the reason code and the MCP tool it came through; never an argument value. Null for every other event.',
       }),
+    access: AuditAccessDetailSchema.nullable().optional().meta({
+      description:
+        'Maturation F-3, additive: who got what in an access change (role binding, policy setting, identity, service account, API key, machine grant) and the executing process. Null for other events.',
+    }),
     result: z.object({
       status: z.enum(['succeeded', 'failed', 'denied']),
       errorCode: z

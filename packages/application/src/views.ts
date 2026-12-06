@@ -23,7 +23,7 @@ import {
   type JsonValue,
   type MigrationId,
 } from '@exponetdb/kernel'
-import { type Layer, layerFrom } from '@exponetdb/migrations-engine'
+import { conditionOf, type Layer, layerFrom } from '@exponetdb/migrations-engine'
 import {
   APPROVAL_WINDOW_SECONDS,
   approvalWindowStart,
@@ -343,7 +343,7 @@ export async function operationView(
             o.actor_kind, o.actor_id, o.client_kind, o.client_id,
             to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
             to_char(o.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,
-            p.target_id, p.tier,
+            p.target_id, p.tier, t.path AS target_path,
             (SELECT e.detail->>'errorCode' FROM operations.operation_events e
               WHERE e.operation_id = o.operation_id AND e.detail ? 'errorCode'
               ORDER BY e.event_id DESC LIMIT 1) AS error_code,
@@ -373,6 +373,7 @@ export async function operationView(
                       'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
             END AS approval_expires_at
        FROM operations.operations o LEFT JOIN operations.plans p ON p.plan_id = o.plan_id
+       LEFT JOIN registry.targets t ON t.target_id = p.target_id
       WHERE o.operation_id = $1`,
     [operationId, APPROVAL_WINDOW_SECONDS],
   )
@@ -391,6 +392,8 @@ export async function operationView(
   const via = row.text('client_kind')
   const targetId = row.textOrNull('target_id')
   const tier = row.textOrNull('tier')
+  // Maturation F-16: the target's registry path (paths never change), so lists can show it.
+  const targetPath = row.textOrNull('target_path')
   const errorCode = row.textOrNull('error_code')
   const actor = actorOf(actorKind, actorId, via)
   const states = [
@@ -428,7 +431,9 @@ export async function operationView(
   ) {
     throw new ViewError('operation')
   }
-  const migrations = kind.startsWith('migration.') ? await migrationProgress(q, id) : undefined
+  const migrations = kind.startsWith('migration.')
+    ? await migrationProgress(q, id, tier === 'prod')
+    : undefined
   const runs = kind.startsWith('migration.') ? await operationVerifications(q, id) : []
   const progress = await operationProgress(q, id)
   const approval = approvalOf(
@@ -463,7 +468,10 @@ export async function operationView(
     verificationOutcome,
     subject: {
       targetId: isId('tgt', targetId) ? targetId : null,
-      targetPath: null,
+      targetPath:
+        isId('tgt', targetId) && targetPath !== null && TARGET_PATH.test(targetPath)
+          ? (targetPath as PlanView['subject']['targetPath'])
+          : null,
       clusterId: null,
       nodeId: null,
       tier: tier === 'prod' || tier === 'nonprod' ? tier : null,
@@ -722,13 +730,25 @@ function l0Gate(value: unknown) {
 }
 
 /** The per-migration progress of a migration operation (Wave 6; the engine's own rows). */
-async function migrationProgress(q: Queryable, operationId: string) {
+async function migrationProgress(q: Queryable, operationId: string, production: boolean) {
   const { rows } = await q.query(
     'application.operation.migrations',
     `SELECT migration_id, name, apply_outcome, verification_outcome, statement_index, sqlstate, error_code, gate
        FROM migrations.operation_migrations WHERE operation_id = $1 ORDER BY position`,
     [operationId],
   )
+  // Ids of failed statements whose text can no longer change (REV-MIG P3-2).
+  const applied = new Set<string>()
+  for (const r of rows) {
+    const code = r.textOrNull('error_code')
+    if (
+      !production &&
+      (code === 'MIGRATION_EXECUTION_FAILED' || code === 'MIGRATION_LOCK_TIMEOUT') &&
+      (await appliedSomewhere(q, r.text('migration_id')))
+    ) {
+      applied.add(r.text('migration_id'))
+    }
+  }
   return rows.flatMap((r) => {
     const migrationId = r.text('migration_id')
     const apply = APPLY.find((a) => a === r.text('apply_outcome'))
@@ -739,6 +759,12 @@ async function migrationProgress(q: Queryable, operationId: string) {
       throw new ViewError('operation')
     }
     const gate = l0Gate(r.json('gate'))
+    const failure = statementFailure(
+      apply,
+      errorCode,
+      sqlstate,
+      production || applied.has(migrationId),
+    )
     return [
       {
         migrationId: migrationId as never,
@@ -750,6 +776,7 @@ async function migrationProgress(q: Queryable, operationId: string) {
         errorCode:
           errorCode !== null && /^[A-Z][A-Z0-9_]{1,63}$/.test(errorCode) ? errorCode : null,
         ...(gate === undefined ? {} : { gate }),
+        ...(failure ?? {}),
       },
     ]
   })
@@ -930,8 +957,9 @@ export function resolutionOfOperation(o: {
       if (o.applyOutcome === 'not_applied' || o.applyOutcome === 'not_started') {
         return {
           kind: 'replan',
-          reason:
-            'Nothing was applied and the plan is consumed. Fix the cause (errorCode) and plan again.',
+          reason: o.kind.startsWith('migration.')
+            ? 'Nothing was applied and the plan is consumed. migrations[].condition names the cause and migrations[].nextSteps the way forward (revise: the same migration id with corrected files; discard: the bundle will never be applied; retry; fix_forward: a later bundle). Then plan again.'
+            : 'Nothing was applied and the plan is consumed. Fix the cause (errorCode) and plan again.',
         }
       }
       if (o.applyOutcome === 'partially_applied') {
@@ -1131,4 +1159,92 @@ export function failureOf(
       ...(bindings.length === 0 ? {} : { changedBindings: bindings }),
     },
   }
+}
+
+/**
+ * A failed statement explained (maturation F-09; failure-and-recovery.md §1.1): the condition
+ * name of its SQLSTATE and the ways forward; never PostgreSQL's message text, which can quote
+ * row values (review REV-MIG P1-2). Only for a statement failure (`MIGRATION_EXECUTION_FAILED`
+ * or `MIGRATION_LOCK_TIMEOUT`); guard and gate failures keep their own shape. `fixedText`: the
+ * id is applied on some target, or this is production (its evidence target applied it), so its
+ * text can no longer change: a revision and a discard would both be refused (REV-MIG P3-2).
+ */
+export function statementFailure(
+  apply: string,
+  errorCode: string | null,
+  sqlstate: string | null,
+  fixedText: boolean,
+):
+  | {
+      condition?: string
+      nextSteps: ('revise' | 'discard' | 'retry' | 'resume' | 'fix_forward')[]
+    }
+  | undefined {
+  if (errorCode !== 'MIGRATION_EXECUTION_FAILED' && errorCode !== 'MIGRATION_LOCK_TIMEOUT') {
+    return undefined
+  }
+  const condition = conditionOf(sqlstate)
+  const transient =
+    errorCode === 'MIGRATION_LOCK_TIMEOUT' ||
+    (sqlstate !== null && (sqlstate.startsWith('40') || sqlstate === '55P03'))
+  return {
+    ...(condition === null ? {} : { condition }),
+    nextSteps:
+      apply === 'partially_applied'
+        ? ['resume']
+        : fixedText
+          ? transient
+            ? ['retry', 'fix_forward']
+            : ['fix_forward', 'retry']
+          : transient
+            ? ['retry', 'revise', 'discard']
+            : ['revise', 'discard', 'retry'],
+  }
+}
+
+/** Whether a target's ledger mirror lists the id unreverted at its current generation. */
+async function appliedSomewhere(q: Queryable, migrationId: string): Promise<boolean> {
+  const { rows } = await q.query(
+    'application.operation.migration_applied',
+    `SELECT EXISTS (SELECT FROM migrations.ledger_mirror m
+                      JOIN registry.targets t ON t.target_id = m.target_id
+                                              AND t.generation = m.generation
+                     WHERE m.migration_id = $1 AND m.reverted_at IS NULL) AS applied`,
+    [migrationId],
+  )
+  return rows[0]?.bool('applied') ?? false
+}
+
+/** What a verify-check detail reads to a caller who may not read the target's rows (D-MIG-5). */
+export const WITHHELD_DETAIL = '<withheld: row values need data.read on this production target>'
+
+interface DetailLayers {
+  readonly structural: VerificationLayer
+  readonly runtime: VerificationLayer
+  readonly engine: VerificationLayer
+}
+
+/** Whether any layer of the runs carries a check detail (a value read from the target). */
+export function hasCheckDetail(runs: readonly DetailLayers[] | undefined): boolean {
+  return (runs ?? []).some((r) =>
+    [r.structural, r.runtime, r.engine].some((l) => (l.firstFailure?.detail ?? null) !== null),
+  )
+}
+
+/**
+ * The runs with every check detail replaced by {@link WITHHELD_DETAIL} (D-MIG-5, review REV-MIG
+ * round 2): a failing verify.sql check's detail is a value read from the target's rows, so on
+ * production it follows the data-read policy. The check name, the counts and the outcomes stay.
+ */
+export function withholdCheckDetails<T extends DetailLayers>(runs: readonly T[]): T[] {
+  const layer = (l: VerificationLayer): VerificationLayer =>
+    l.firstFailure === null || l.firstFailure.detail === null
+      ? l
+      : { ...l, firstFailure: { ...l.firstFailure, detail: WITHHELD_DETAIL } }
+  return runs.map((r) => ({
+    ...r,
+    structural: layer(r.structural),
+    runtime: layer(r.runtime),
+    engine: layer(r.engine),
+  }))
 }

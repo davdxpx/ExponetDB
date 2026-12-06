@@ -7,6 +7,13 @@ export {
 } from './analysis.ts'
 export { type PlanContent, PlanContentInvalid, type PlanItem, planContent } from './content.ts'
 export { type ExpectedSchema, type MigrationKindDeps, projectRegistry } from './deps.ts'
+export {
+  type DiscardResult,
+  discardBundle,
+  discardedAt,
+  discardedIds,
+  discardedRevisions,
+} from './discard.ts'
 export { divergenceDetails, type LedgerDivergence } from './divergence.ts'
 export { MigrationError } from './errors.ts'
 export {
@@ -64,6 +71,7 @@ export {
   bundleFile,
   bundleView,
   layerFrom,
+  ledgerSummaryOf,
   lintProject,
   migrationDetail,
   migrationStatus,
@@ -89,6 +97,7 @@ export {
 export { MigrationVerifyKind, planMigrationVerify } from './reverify.ts'
 export { MigrationRollbackKind, planMigrationRollback } from './rollback.ts'
 export { type ScratchCheckDeps, scratchCheck } from './scratch-check.ts'
+export { conditionOf } from './sqlstate.ts'
 export {
   fileDigest,
   type IngestedItem,

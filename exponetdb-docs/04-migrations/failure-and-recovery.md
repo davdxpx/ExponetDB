@@ -47,6 +47,40 @@ automatically, nothing in the ledger is edited
 | E30 | Data migration too large for one transaction | statement timeout / lock contention | E1 | Use batched data migrations: a non-transactional bundle whose statements each process a bounded batch, or an application-side backfill job; ExponetDB does not run unbounded backfills in a schema transaction |
 | E31 | The start of a queued operation cannot finish (the binding read of a slow or unreachable target outlasts its deadline, the read throws, the worker dies between its claim and its start) | start deadline (`bindings_timeout`), a thrown start, an expired lease | nothing executed; each failed start is an event, the lease is given back, the claim backs off (5 s, doubling); after five failed starts `failed` / `not_started` (`TARGET_UNAVAILABLE` or `INTERNAL`, detail `start_attempts_exhausted`); a person may cancel it meanwhile, also after a worker died (STB-01, STB-02) | Re-plan once the target answers; see [`../02-control-plane/operations-engine.md` §4.2](../02-control-plane/operations-engine.md#42-workers-and-leases) |
 
+### 1.1 A failed statement, explained (E1)
+
+**[DECIDED]** (maturation F-09, 2026-12-05; corrected after review REV-MIG
+P1-2, [D-MIG-4](../14-roadmap/maturation/decisions.md)) The per-migration
+progress of the operation (`migrations[]` on the operation view, REST and
+MCP) explains a statement that failed with `MIGRATION_EXECUTION_FAILED` or
+`MIGRATION_LOCK_TIMEOUT` by **value-free facts only**, besides
+`statementIndex` (counted from 0) and `sqlstate`:
+
+- `condition`: PostgreSQL's condition name for the SQLSTATE (for example
+  `undefined_table` for `42P01`), or of its class; on every tier, also for
+  operations recorded before this change.
+- `nextSteps`: the supported ways forward, most likely first. While the id
+  is applied on no target (a nonprod failure of a new bundle): `revise` (the
+  same migration id with corrected files is the next revision), `discard`
+  ([`migration-bundles.md`](./migration-bundles.md#revising-and-discarding-a-pending-bundle)),
+  `retry`. On production, or once any target has the id applied, its text
+  can no longer change: `fix_forward` (a later bundle that depends on it) and
+  `retry`. `retry` comes first for a lock timeout, a deadlock or a
+  serialization failure. Only `resume` when a non-transactional bundle
+  stopped part-way (§2).
+
+**PostgreSQL's message, hint and DETAIL are never read into the record.**
+A message can quote row values (an invalid cast of existing data quotes the
+value; a `RAISE` can carry a query result), and the operation is readable
+with `targets.read`, which is neither `data.read` nor subject to the masking
+of sensitive columns; redaction cannot make free text safe. The engine
+stores the condition name in the progress row's `gate` document under
+`failure` (no Control Store schema change). A person reads the message by
+reproducing the statement where they may read the data (a nonprod copy, the
+SQL editor's draft). Tested with a canary value in a failing cast and in a
+`RAISE` (`authoring.int.test.ts`): the canary is in no record of the
+operation.
+
 ## 2. Non-transactional migrations
 
 `transactional: true` is not decoration: it selects the executor
