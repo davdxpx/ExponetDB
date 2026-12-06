@@ -288,7 +288,13 @@ describe('filter bar', () => {
     const user = userEvent.setup()
     renderDemo('ui-patterns/filter-bar/loaded-suggestions')
     await user.click(screen.getByRole('combobox', { name: 'Add filter' }))
-    await user.keyboard('Node{Enter}{Enter}')
+    await user.keyboard('Node{Enter}')
+    // The bar moves focus into the new condition after a tick; on a loaded machine a second key
+    // sent at once lands in the search field and adds a free-text condition instead.
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'Operator for Node' })).toHaveFocus(),
+    )
+    await user.keyboard('{Enter}')
     await waitFor(() => expect(document.body).toHaveTextContent('Could not load suggestions'), {
       timeout: 3000,
     })

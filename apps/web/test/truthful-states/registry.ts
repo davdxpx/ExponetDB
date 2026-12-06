@@ -64,6 +64,15 @@ const ONE_OBJECT: Partial<Record<State, string>> = {
 }
 
 export const COVERAGE: Record<string, Coverage> = {
+  'src/features/access/detail-frame.tsx': {
+    tests: ['access/detail-pages.test.tsx'],
+    exempt: {
+      partial:
+        'GET /identities/{id}, /service-accounts/{id} and /oauth-clients/{id} answer one object with no cursor or truncation flag, so a resource page read cannot be partial.',
+      empty:
+        'A resource page reads one object by id: a missing one is 404, rendered as "page not found", never an empty value.',
+    },
+  },
   'src/features/access/list-view.tsx': {
     tests: ['access/oauth-clients.test.tsx', 'access/service-accounts.test.tsx', ADMIN],
   },

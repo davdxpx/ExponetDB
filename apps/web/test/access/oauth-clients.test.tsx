@@ -9,15 +9,23 @@ afterEach(cleanup)
 
 const HOSTILE = 'ExponetDB CLI <img src=x onerror="document.title=1">'
 
+/** The body of the open client page, checked to be the client with this client_id. */
 function card(clientId: string): HTMLElement {
-  const list = document.getElementById('client-list')
-  if (list === null) throw new Error('no #client-list')
-  const found = [...list.querySelectorAll<HTMLElement>(':scope > li.card')].find((li) =>
-    li.textContent?.includes(clientId),
-  )
-  if (found === undefined) throw new Error(`no card for ${clientId}`)
+  const found = document.querySelector<HTMLElement>('article[data-client]')
+  if (found === null || !found.textContent?.includes(clientId)) {
+    throw new Error(`no page for ${clientId}`)
+  }
   return found
 }
+
+/** A client's row in the list. */
+function row(id: string): HTMLElement {
+  const found = document.querySelector<HTMLElement>(`#client-list tr[data-client="${id}"]`)
+  if (found === null) throw new Error(`no row ${id}`)
+  return found
+}
+
+const page = (id: string): string => `/access/oauth-clients/${id}`
 
 const statusLine = (): HTMLElement | null => document.querySelector('p.status')
 
@@ -33,7 +41,7 @@ async function confirmWithCode(user: ReturnType<typeof userEvent.setup>): Promis
 
 // Each case mounts the whole shell and runs axe; under a loaded machine that takes seconds.
 describe('the OAuth clients page', { timeout: 20_000 }, () => {
-  it('lists each client as li.card.state-<state> with its name as untrusted text, never markup or a logo', async () => {
+  it('lists each client as a row with its state and its name as untrusted text, never markup or a logo', async () => {
     const world = new World()
     const dcr = oauthClient({ name: HOSTILE, clientId: `exdb-dcr-${'h'.repeat(43)}` })
     const bidi = oauthClient({
@@ -61,46 +69,80 @@ describe('the OAuth clients page', { timeout: 20_000 }, () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: 'OAuth clients' }),
     ).toBeInTheDocument()
-    await waitFor(() => expect(card(dcr.clientId)).toBeInTheDocument())
+    await waitFor(() => expect(row(dcr.id)).toBeInTheDocument())
 
-    const hostile = card(dcr.clientId)
-    expect(hostile).toHaveClass('card', 'state-pending')
-    expect(hostile).toHaveAttribute('data-client', dcr.id)
-    expect(hostile.querySelectorAll('h2')).toHaveLength(1)
-    expect(hostile.querySelector('h2')?.textContent).toContain(HOSTILE)
+    const hostile = row(dcr.id)
+    expect(hostile).toHaveClass('state-pending')
+    // The name is the row's one link, to the client's page; nothing the client declared is one.
+    const links = within(hostile).getAllByRole('link')
+    expect(links).toHaveLength(1)
+    expect(links[0]).toHaveAttribute('href', page(dcr.id))
+    expect(links[0]?.textContent).toContain(HOSTILE)
+    // The client_id sits under the name as untrusted text, so look-alike names stay apart.
+    const shownId = hostile.querySelector('[data-slot="client-id"] [data-untrusted="name"]')
+    expect(shownId?.textContent).toContain(dcr.clientId)
+    expect(within(hostile).queryByRole('button')).toBeNull()
+    // A long CIMD address is cut in the row; the whole value is on the client's page.
+    const longId = row(long.id).querySelector('[data-slot="client-id"]')?.textContent ?? ''
+    expect(longId).not.toContain(long.clientId)
+    expect(longId).toContain('https://agent.example.test/')
     expect(hostile.textContent).toContain('name not verified')
     expect(container.querySelectorAll('img')).toHaveLength(0)
     expect(document.title).not.toBe('1')
-    expect(hostile.textContent).toContain('DCR, MCP client, Public client without a secret')
-    expect(hostile.textContent).toContain('agent.example.test')
-    expect(hostile.textContent).toContain(FINGERPRINT)
-    // Nothing the client declared becomes a link.
-    expect(hostile.querySelectorAll('a')).toHaveLength(0)
-
-    // Direction and invisible characters are shown by code point, the URL host as the parser reads it.
-    const shown = card(bidi.clientId)
-    expect(shown).toHaveClass('state-active')
-    expect(shown.querySelector('h2')?.textContent).toContain('⟨U+202E⟩')
-    expect(shown.querySelector('h2')?.textContent).toContain('⟨U+200B⟩')
-    expect(shown.textContent).toContain('127.0.0.1')
-    expect(shown.textContent).toContain(
-      'Automatically, under open registration. Every person still consents.',
-    )
-    expect(shown.querySelectorAll('a')).toHaveLength(0)
-
-    // A first-party client carries no marker and cannot be disabled from here.
-    const own = card('exponetdb-cli')
-    expect(own.textContent).not.toContain('name not verified')
-    expect(own.textContent).toContain('First party')
-    expect(within(own).queryByRole('button', { name: 'Disable' })).toBeNull()
-
-    // An approval binds the exact client_id: a long one is shown whole, never cut.
-    expect(card(long.clientId)).toHaveClass('state-pending')
+    expect(hostile.textContent).toContain('DCR, MCP client')
+    expect(row(bidi.id)).toHaveClass('state-active')
+    expect(row(bidi.id).textContent).toContain('⟨U+202E⟩')
+    expect(row(firstParty.id).textContent).not.toContain('name not verified')
+    // The list decides nothing: the review and lifecycle live on each client's page.
+    expect(screen.queryByRole('button', { name: /Approve|Reject|Disable/ })).toBeNull()
 
     // The OD-5 copy: open registration by default, a person still consents.
     expect(screen.getByText('Open registration is the default')).toBeInTheDocument()
     expect(screen.getByText(/Every person still signs in and consents/)).toBeInTheDocument()
     expect(await axeViolations(container)).toEqual([])
+    cleanup()
+
+    // A client's page: the facts, the untrusted text, and no link from anything it declared.
+    const one = mountApp(page(dcr.id), world)
+    await waitFor(() => expect(card(dcr.clientId)).toBeInTheDocument())
+    const detail = card(dcr.clientId)
+    expect(detail).toHaveClass('state-pending')
+    expect(detail).toHaveAttribute('data-client', dcr.id)
+    expect((await screen.findByRole('heading', { level: 1 })).textContent).toContain(HOSTILE)
+    expect(screen.getByText('name not verified')).toBeInTheDocument()
+    expect(detail.textContent).toContain('DCR, MCP client, Public client without a secret')
+    expect(detail.textContent).toContain('agent.example.test')
+    expect(detail.textContent).toContain(FINGERPRINT)
+    expect(detail.querySelectorAll('a')).toHaveLength(0)
+    expect(one.container.querySelectorAll('img')).toHaveLength(0)
+    expect(await axeViolations(one.container)).toEqual([])
+    cleanup()
+
+    // Direction and invisible characters are shown by code point, the URL host as the parser reads it.
+    mountApp(page(bidi.id), world)
+    await waitFor(() => expect(card(bidi.clientId)).toBeInTheDocument())
+    const heading = await screen.findByRole('heading', { level: 1, name: /Exponet/ })
+    expect(heading.textContent).toContain('⟨U+202E⟩')
+    expect(heading.textContent).toContain('⟨U+200B⟩')
+    expect(card(bidi.clientId).textContent).toContain('127.0.0.1')
+    expect(card(bidi.clientId).textContent).toContain(
+      'Automatically, under open registration. Every person still consents.',
+    )
+    expect(card(bidi.clientId).querySelectorAll('a')).toHaveLength(0)
+    cleanup()
+
+    // A first-party client carries no marker and cannot be disabled from here.
+    mountApp(page(firstParty.id), world)
+    await waitFor(() => expect(card('exponetdb-cli')).toBeInTheDocument())
+    expect(await screen.findByText('First party')).toBeInTheDocument()
+    expect(screen.queryByText('name not verified')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Disable' })).toBeNull()
+    expect(screen.getByText('Nothing to decide for this client.')).toBeInTheDocument()
+    cleanup()
+
+    // An approval binds the exact client_id: a long one is shown whole, never cut.
+    mountApp(page(long.id), world)
+    await waitFor(() => expect(card(long.clientId)).toHaveClass('state-pending'))
   })
 
   it('approves the exact client after a confirmation and a fresh proof, retrying the change once', async () => {
@@ -109,7 +151,7 @@ describe('the OAuth clients page', { timeout: 20_000 }, () => {
     world.needsProof = true
     const pending = oauthClient({ name: HOSTILE })
     world.clients = [pending]
-    mountApp('/access/oauth-clients', world)
+    mountApp(page(pending.id), world)
     await waitFor(() => expect(card(pending.clientId)).toBeInTheDocument())
 
     await user.click(
@@ -144,7 +186,7 @@ describe('the OAuth clients page', { timeout: 20_000 }, () => {
     world.needsProof = true
     const pending = oauthClient()
     world.clients = [pending]
-    mountApp('/access/oauth-clients', world)
+    mountApp(page(pending.id), world)
     await waitFor(() => expect(card(pending.clientId)).toBeInTheDocument())
 
     await user.click(
@@ -171,7 +213,7 @@ describe('the OAuth clients page', { timeout: 20_000 }, () => {
       code: 'PLAN_STALE',
       message: 'The metadata changed since the review.',
     })
-    mountApp('/access/oauth-clients', world)
+    mountApp(page(pending.id), world)
     await waitFor(() => expect(card(pending.clientId)).toBeInTheDocument())
 
     await user.click(
@@ -192,16 +234,24 @@ describe('the OAuth clients page', { timeout: 20_000 }, () => {
     const active = oauthClient({ state: 'active', clientId: `exdb-dcr-${'a'.repeat(43)}` })
     const pending = oauthClient({ state: 'pending', clientId: `exdb-dcr-${'p'.repeat(43)}` })
     world.clients = [active, pending]
-    mountApp('/access/oauth-clients', world)
+    mountApp(page(active.id), world)
     await waitFor(() => expect(card(active.clientId)).toBeInTheDocument())
 
+    // The lifecycle block says how many grants the disable ends, from the client's own count.
+    const lifecycle = screen.getByRole('region', { name: 'Review and lifecycle' })
+    expect(lifecycle.querySelector('[data-slot="disable-grants"]')?.textContent).toMatch(
+      /Active grants now: \d+\.|does not report/,
+    )
     await user.click(within(card(active.clientId)).getByRole('button', { name: 'Disable' }))
     const disable = await screen.findByRole('alertdialog', { name: 'Disable this client' })
     expect(disable.textContent).toContain('Every grant and token of this client ends at once')
     await user.click(within(disable).getByRole('button', { name: 'Disable client' }))
     await waitFor(() => expect(card(active.clientId)).toHaveClass('state-disabled'))
     await waitFor(() => expect(statusLine()).toHaveTextContent('Disabled; its grants ended.'))
+    cleanup()
 
+    mountApp(page(pending.id), world)
+    await waitFor(() => expect(card(pending.clientId)).toBeInTheDocument())
     await user.click(within(card(pending.clientId)).getByRole('button', { name: 'Reject' }))
     const reject = await screen.findByRole('alertdialog', { name: 'Reject this client' })
     await user.click(within(reject).getByRole('button', { name: 'Reject client' }))
@@ -216,11 +266,17 @@ describe('the OAuth clients page', { timeout: 20_000 }, () => {
     const user = userEvent.setup()
     const world = new World()
     mountApp('/access/oauth-clients', world)
+    // No form below the list: "Add client" in the header (and in the empty list) opens the sheet.
+    expect(await screen.findByText('No OAuth clients yet')).toBeInTheDocument()
+    expect(document.getElementById('cimd-add')).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Add client' })).toHaveLength(2)
+    await user.click(screen.getAllByRole('button', { name: 'Add client' })[0] as HTMLElement)
     const form = await waitFor(() => {
       const found = document.getElementById('cimd-add')
       if (found === null) throw new Error('no #cimd-add')
       return found
     })
+    expect(await axeViolations(document.body)).toEqual([])
     const field = within(form).getByLabelText('Client ID Metadata Document URL (exact)')
     expect(field).toHaveAttribute('type', 'url')
     expect(field).toHaveAttribute('autocomplete', 'off')
@@ -244,12 +300,22 @@ describe('the OAuth clients page', { timeout: 20_000 }, () => {
       { method: 'POST', path: '/api/v1/oauth-clients/cimd', body: { clientId: address } },
     ])
     expect(statusLine()?.textContent).not.toContain('agent.example.test')
-    expect(field).toHaveValue('')
-    // The new card shows the direction character by its code point, never applied.
+    // The sheet closed with the request done; the field is gone with it.
+    await waitFor(() => expect(document.getElementById('cimd-add')).toBeNull())
+    expect(field).not.toBeInTheDocument()
+    // The new client is listed, waiting for review.
+    await waitFor(() =>
+      expect(document.querySelectorAll('#client-list tr.state-pending')).toHaveLength(1),
+    )
+    const created = world.clients[0]
+    if (created === undefined) throw new Error('no client created')
+    cleanup()
+    // Its page shows the direction character by its code point, never applied.
+    mountApp(page(created.id), world)
     await waitFor(() => expect(card('agent.example.test/⟨U+202E⟩')).toHaveClass('state-pending'))
   })
 
-  it('fetches the metadata of a CIMD client again from its card', async () => {
+  it('fetches the metadata of a CIMD client again from its page', async () => {
     const user = userEvent.setup()
     const world = new World()
     const cimd = oauthClient({
@@ -258,7 +324,7 @@ describe('the OAuth clients page', { timeout: 20_000 }, () => {
       clientId: 'https://a.example.test/c.json',
     })
     world.clients = [cimd]
-    mountApp('/access/oauth-clients', world)
+    mountApp(page(cimd.id), world)
     await waitFor(() => expect(card(cimd.clientId)).toBeInTheDocument())
     await user.click(
       within(card(cimd.clientId)).getByRole('button', { name: 'Fetch metadata again' }),
@@ -309,8 +375,12 @@ describe('the OAuth clients page', { timeout: 20_000 }, () => {
     const pending = oauthClient()
     world.clients = [pending]
     mountApp('/access/oauth-clients', world)
-    await waitFor(() => expect(card(pending.clientId)).toBeInTheDocument())
+    await waitFor(() => expect(row(pending.id)).toBeInTheDocument())
     expect(document.getElementById('cimd-add')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add client' })).toBeNull()
+    cleanup()
+    mountApp(page(pending.id), world)
+    await waitFor(() => expect(card(pending.clientId)).toBeInTheDocument())
     expect(
       within(card(pending.clientId)).queryByRole('button', { name: 'Approve this exact client' }),
     ).toBeNull()

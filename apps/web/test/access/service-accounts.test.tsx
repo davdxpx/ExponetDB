@@ -6,6 +6,8 @@ import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import { accessKeys } from '../../src/features/access/keys.ts'
 import { secretExposure } from '../security/secret-scan.ts'
 import {
+  accountCard,
+  accountPage,
   apiKey,
   cacheText,
   mountApp,
@@ -33,11 +35,7 @@ const EC = {
 }
 
 function card(name: string): HTMLElement {
-  const found = [...document.querySelectorAll<HTMLElement>('li[data-service]')].find((li) =>
-    li.querySelector('h2')?.textContent?.includes(name),
-  )
-  if (found === undefined) throw new Error(`no card for ${name}`)
-  return found
+  return accountCard(name)
 }
 
 const statusLine = (): HTMLElement | null => document.querySelector('p.status')
@@ -54,42 +52,80 @@ async function confirmWithCode(user: ReturnType<typeof userEvent.setup>): Promis
 
 // Each case mounts the whole shell and runs axe; under a loaded machine that takes seconds.
 describe('the service accounts page', { timeout: 20_000 }, () => {
-  it('creates a service account with a fresh proof and says it has no role and no credential', async () => {
+  it('creates a service account from the header sheet with a fresh proof, then opens its page', async () => {
     const user = userEvent.setup()
     const world = new World()
     world.needsProof = true
-    const { container } = mountApp('/access/service-accounts', world)
+    const { container, router } = mountApp('/access/service-accounts', world)
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Service accounts' }),
     ).toBeInTheDocument()
     expect(screen.getByText('Scopes never add a permission')).toBeInTheDocument()
+    // No create form below the list: the header and the empty list open the sheet.
+    expect(document.getElementById('service-create')).toBeNull()
+    expect(await screen.findByText('No service accounts yet')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'New service account' })).toHaveLength(2)
+    expect(await axeViolations(container)).toEqual([])
 
+    await user.click(
+      screen.getAllByRole('button', { name: 'New service account' })[0] as HTMLElement,
+    )
     const form = await waitFor(() => {
       const found = document.getElementById('service-create')
       if (found === null) throw new Error('no #service-create')
       return found
     })
-    const name = form.querySelector('input[name="name"]')
-    if (!(name instanceof HTMLInputElement)) throw new Error('no name field')
-    // jsdom lays nothing out, so the shell's resize handle claims every pointer press: focus the field, then type.
-    name.focus()
-    await user.keyboard('Nightly checks')
-    const submit = form.querySelector('button[type="submit"]')
-    if (!(submit instanceof HTMLButtonElement)) throw new Error('no submit')
-    await user.click(submit)
+    // The name is checked before anything is sent.
+    await user.click(within(form).getByRole('button', { name: 'Create service account' }))
+    expect(await within(form).findByRole('alert')).toBeInTheDocument()
+    expect(world.changes).toEqual([])
+    fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Nightly checks' } })
+    await user.click(within(form).getByRole('button', { name: 'Create service account' }))
     await confirmWithCode(user)
 
-    await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
-    expect(card('Nightly checks')).toHaveClass('card', 'state-active')
+    const created = world.accounts[0]
+    if (created === undefined) throw new Error('no account created')
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/access/service-accounts/${created.id}`),
+    )
+    await waitFor(() => expect(card('Nightly checks')).toHaveClass('state-active'))
     expect(world.changes.filter((r) => r.path === '/api/v1/service-accounts')).toEqual([
       { method: 'POST', path: '/api/v1/service-accounts', body: { displayName: 'Nightly checks' } },
       { method: 'POST', path: '/api/v1/service-accounts', body: { displayName: 'Nightly checks' } },
     ])
-    expect(statusLine()).toHaveTextContent(
-      'Service account created. It has no role and no credential yet.',
-    )
-    expect(name).toHaveValue('')
+    expect(screen.queryByRole('dialog', { name: 'New service account' })).toBeNull()
     expect(await axeViolations(container)).toEqual([])
+  })
+
+  it('lists the accounts with one whole-row link each to the account page', async () => {
+    const world = new World()
+    world.accounts = [serviceAccount({ apiKeys: [apiKey()] })]
+    mountApp('/access/service-accounts', world)
+    const table = await waitFor(() => {
+      const found = document.getElementById('service-list')
+      if (found === null) throw new Error('no list')
+      return found
+    })
+    const row = table.querySelector('tr[data-service]') as HTMLElement
+    const links = within(row).getAllByRole('link')
+    expect(links).toHaveLength(1)
+    expect(links[0]).toHaveAccessibleName('Nightly checks')
+    expect(links[0]).toHaveAttribute('href', `/access/service-accounts/${world.accounts[0]?.id}`)
+    expect(row.textContent).toContain('Active API keys: 1. Active grants: 0.')
+    // The page lists; it holds no key form, grant form or lifecycle action.
+    expect(document.querySelector('textarea[name="jwks"]')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Disable|Plan erasure|Create API key/ })).toBeNull()
+  })
+
+  it('is "page not found" for an id outside the grammar or an account that does not exist', async () => {
+    const world = new World()
+    mountApp('/access/service-accounts/idn_nope', world)
+    expect(await screen.findByText(/page not found/i)).toBeInTheDocument()
+    expect(world.requests.some((r) => r.path.startsWith('/api/v1/service-accounts/'))).toBe(false)
+    cleanup()
+    const missing = new World()
+    mountApp('/access/service-accounts/idn_01JZ0000000000000000000099', missing)
+    expect(await screen.findByText(/page not found/i)).toBeInTheDocument()
   })
 
   it('registers the client with public keys and shows them as kid (kty)', async () => {
@@ -97,7 +133,7 @@ describe('the service accounts page', { timeout: 20_000 }, () => {
     const world = new World()
     const account = serviceAccount()
     world.accounts = [account]
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
 
     const jwks = card('Nightly checks').querySelector('textarea[name="jwks"]')
@@ -132,7 +168,7 @@ describe('the service accounts page', { timeout: 20_000 }, () => {
     const user = userEvent.setup()
     const world = new World()
     world.accounts = [serviceAccount()]
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
     const jwks = card('Nightly checks').querySelector('textarea[name="jwks"]')
     if (!(jwks instanceof HTMLTextAreaElement)) throw new Error('no jwks field')
@@ -177,7 +213,7 @@ describe('the service accounts page', { timeout: 20_000 }, () => {
     const world = new World()
     const account = serviceAccount()
     world.accounts = [account]
-    const { queryClient, router } = mountApp('/access/service-accounts', world)
+    const { queryClient, router } = mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
 
     // The defaults: targets.read, non-production, 90 days, summarized next to the button.
@@ -249,7 +285,7 @@ describe('the service accounts page', { timeout: 20_000 }, () => {
     const world = new World()
     const account = serviceAccount({ apiKeys: [apiKey({ label: 'deploy' })] })
     world.accounts = [account]
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
 
     await user.click(within(card('Nightly checks')).getByRole('button', { name: 'Create API key' }))
@@ -286,7 +322,7 @@ describe('the service accounts page', { timeout: 20_000 }, () => {
     const world = new World()
     const account = serviceAccount()
     world.accounts = [account]
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
     const scope = () => within(card('Nightly checks'))
     // The API key form is the last authority form of the card (the account has no client yet).
@@ -336,7 +372,7 @@ describe('the service accounts page', { timeout: 20_000 }, () => {
       client: oauthClient({ registration: 'pre_registered', kind: 'ci', state: 'active' }),
     })
     world.accounts = [account]
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
 
     // No grant yet: created at once.
@@ -371,16 +407,13 @@ describe('the service accounts page', { timeout: 20_000 }, () => {
     world.accounts = [
       serviceAccount({ displayName: 'CI <script>alert(1)</script>‮exe', apiKeys: [apiKey()] }),
     ]
-    const { container } = mountApp('/access/service-accounts', world)
-    const heading = await waitFor(() => {
-      const found = document.querySelector('li[data-service] h2')
-      if (found === null) throw new Error('no card')
-      return found
-    })
+    const { container } = mountApp(accountPage(world), world)
+    const heading = await screen.findByRole('heading', { level: 1, name: /CI/ })
     expect(heading.textContent).toContain('CI <script>alert(1)</script>')
     expect(heading.textContent).toContain('⟨U+202E⟩')
-    expect(container.querySelectorAll('li[data-service] script')).toHaveLength(0)
+    expect(container.querySelectorAll('script')).toHaveLength(0)
     expect(document.getElementById('service-create')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Lifecycle' })).toBeNull()
     expect(document.querySelector('textarea[name="jwks"]')).toBeNull()
     expect(screen.queryByRole('button', { name: /Create API key|Revoke/ })).toBeNull()
     expect(screen.getByText(/Changing it needs the permission access.manage/)).toBeInTheDocument()
@@ -396,7 +429,7 @@ describe('the service accounts page', { timeout: 20_000 }, () => {
       code: 'SCOPE_NOT_DELEGABLE',
       message: 'You cannot delegate a scope you do not hold.',
     })
-    mountApp('/access/service-accounts', world)
+    mountApp(accountPage(world), world)
     await waitFor(() => expect(card('Nightly checks')).toBeInTheDocument())
     await user.click(within(card('Nightly checks')).getByRole('button', { name: 'Create API key' }))
     await waitFor(() =>
