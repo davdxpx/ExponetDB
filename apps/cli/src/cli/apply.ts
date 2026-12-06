@@ -34,7 +34,51 @@ export function planResult(command: string, remote: Remote, p: PlanView): Comman
   })
 }
 
-/** Confirms a production apply on a terminal; `--yes` skips this local confirmation only. */
+/**
+ * What applying needs, as the server computed it (`PlanRead.confirmation`,
+ * maturation P4), in one line; the CLI never derives its own ladder. Only a
+ * plan read (`plan apply`) carries it; a planning command's own answer does
+ * not, and the server's refusal then says what is missing.
+ */
+export function requirementsLine(p: PlanView): string | undefined {
+  const c = (p as PlanView & { confirmation?: ConfirmationLike }).confirmation
+  if (c === undefined) return undefined
+  const parts: string[] = []
+  const window = c.coveredByWindow ?? null
+  if (c.proof.required && window !== null) {
+    parts.push(
+      `no step-up: authorization window ${window.windowId} covers it until ${window.expiresAt}`,
+    )
+  } else if (c.proof.required) {
+    parts.push(
+      c.proof.sources.includes('cli_production')
+        ? 'a step-up in your browser (a production apply from the CLI; --yes never replaces it)'
+        : 'a step-up in your browser',
+    )
+  }
+  if (c.approvals > 0)
+    parts.push(`${c.approvals} approval${c.approvals === 1 ? '' : 's'} in the Web App`)
+  if (c.coolingSeconds !== null && c.coolingSeconds > 0) {
+    parts.push(`a ${c.coolingSeconds} s cooling period after a self-approval`)
+  }
+  return parts.length === 0
+    ? 'Applying needs nothing more.'
+    : `Applying needs: ${parts.join('; ')}.`
+}
+
+interface ConfirmationLike {
+  readonly proof: { readonly required: boolean; readonly sources: readonly string[] }
+  readonly coveredByWindow?: { readonly windowId: string; readonly expiresAt: string } | null
+  readonly approvals: number
+  readonly coolingSeconds: number | null
+}
+
+/**
+ * Confirms a production apply on a terminal; `--yes` skips this local
+ * confirmation only. The server itself refuses a production apply from a
+ * person's CLI without a step-up or an authorization window (maturation
+ * D-12), whatever this prompt or `--yes` did.
+ */
 async function confirmProduction(ctx: RunContext, p: PlanView): Promise<void> {
   if (p.subject.tier !== 'prod' || ctx.global.yes) return
   const where =
@@ -67,6 +111,8 @@ export async function applyPlan(
 ): Promise<CommandResult> {
   const wait = waits(flags)
   await confirmProduction(ctx, plan)
+  const needs = requirementsLine(plan)
+  if (needs !== undefined) ctx.hint(needs)
   ctx.hint(
     `Applying ${plan.id} (${plan.kind}) on ${remote.server}${remote.profile === undefined ? '' : ` [${remote.profile.name}]`} to ${plan.subject.targetPath ?? plan.subject.targetId ?? plan.subject.clusterId ?? plan.subject.nodeId ?? 'installation'} (${plan.subject.tier ?? 'no tier'}).`,
   )
