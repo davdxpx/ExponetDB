@@ -976,7 +976,16 @@ Wave 6 notification rule above ("refused without a channel"):
   notification table (or any table referencing a grant; the tables and
   columns are read from the migrations). Each must follow a
   `hold.require…` call in its function or be allowed by name with the
-  reason it is safe by its order.
+  reason it is safe by its order. Quoted and spaced identifiers count, and
+  a SQL text kept in a module-level constant is judged at each function of
+  its file that uses it (one used in none needs its own allowance).
+  **Scope:** the check covers the `breakglass` and `notify` tables and any
+  table referencing a grant. Tables outside them that reference an identity
+  (`approvals.plan_approvals`, `auth.role_bindings` and the other `auth`
+  tables) follow the same lock order: their writes come after the identity
+  lock or before the audit chain, as the sweep of REV-BG R9-1 found. The
+  check does not cover them yet; extending it to them is a follow-up.
+  `[PLANNED]`
 - **Role-binding changes (REV-BG N-7, 2026-12-06).** The worker's role-binding
   create and delete (owner removal among them) lock the identity the binding
   concerns `FOR UPDATE` before they write the binding. The frozen revision

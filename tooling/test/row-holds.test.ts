@@ -138,4 +138,82 @@ $fn$;`,
     ])
     for (const a of ALLOWED) expect(a.reason.length).toBeGreaterThan(20)
   })
+
+  it('matches quoted and spaced identifiers, in a write and in a migration', () => {
+    const problems = rowHoldProblems(
+      planted({
+        source: `export async function quoted(tx: Tx) {
+  await tx.query('a', 'INSERT INTO "notify"."notifications" ("notification_id", "recipient_identity_id") VALUES ($1, $2)', [a, b])
+}
+export async function spaced(tx: Tx) {
+  await tx.query('b', \`UPDATE breakglass . grants SET "reviewed_by" = $2 WHERE grant_id = $1\`, [a, b])
+}`,
+        migration: `CREATE TABLE "breakglass"."marks" (
+  mark_id    text PRIMARY KEY,
+  "grant_id" text NOT NULL REFERENCES "breakglass"."grants" (grant_id) ON DELETE RESTRICT
+);`,
+      }),
+    )
+    expect(problems).toHaveLength(2)
+    expect(problems).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('planted.ts::quoted::notify.notifications'),
+        expect.stringContaining('planted.ts::spaced::breakglass.grants'),
+      ]),
+    )
+    const guarded = guardedColumns([
+      ...repo.migrations.map((m) => m.sql),
+      `CREATE TABLE "breakglass"."marks" (
+  mark_id    text PRIMARY KEY,
+  "grant_id" text NOT NULL REFERENCES "breakglass"."grants" (grant_id) ON DELETE RESTRICT
+);`,
+    ])
+    expect(guarded.get('breakglass.marks')).toEqual(new Set(['grant_id']))
+  })
+
+  it('resolves a module-level SQL constant to the functions that use it', () => {
+    // The constant follows a held writer: attributing it to the function before it (as a
+    // nearest-function search would) would wrongly count it as held.
+    const problems = rowHoldProblems(
+      planted({
+        source: `export async function heldWriter(tx: Tx, hold: RowHold, grantId: string) {
+  hold.requireGrant(grantId, 'event')
+  await tx.query('x', 'INSERT INTO breakglass.events (grant_id, kind) VALUES ($1, $2)', [grantId, k])
+}
+
+const TELL = \`INSERT INTO notify.notifications (notification_id, recipient_identity_id)
+  VALUES ($1, $2)\`
+
+export async function heldTeller(tx: Tx, hold: RowHold, who: string) {
+  hold.requireIdentity(who, 'notification')
+  await tx.query('t', TELL, [a, who])
+}
+
+export async function unheldTeller(tx: Tx, who: string) {
+  await appendAuditEvent(tx, event, options)
+  await tx.query('t', TELL, [a, who])
+}`,
+      }),
+    )
+    expect(problems).toEqual([
+      expect.stringContaining('planted.ts::unheldTeller::notify.notifications'),
+    ])
+  })
+
+  it('reports a SQL constant used in no function of its file under the constant, for an explicit allowance', () => {
+    const source = `export const RECORD_EVENT = 'INSERT INTO breakglass.events (grant_id, kind) VALUES ($1, $2)'
+`
+    expect(rowHoldProblems(planted({ source }))).toEqual([
+      expect.stringContaining('planted.ts::const RECORD_EVENT::breakglass.events'),
+    ])
+    expect(
+      rowHoldProblems(planted({ source }), [
+        ...ALLOWED,
+        {
+          key: 'packages/registry/src/planted.ts::const RECORD_EVENT::breakglass.events',
+          reason: 'planted: used only by a writer that holds the grant first',
+        },
+      ]),
+    ).toEqual([])
+  })
 })

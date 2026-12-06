@@ -248,7 +248,7 @@ R10-1 (P3): the `RowHold` check covered only the four TypeScript writers, so a l
 |---|---|
 | `revokeOtherSessions` → `breakglass.revocations` | the person is locked for update first; the grants are theirs; before the audit |
 | `#boundReauth` → `breakglass.activation_proofs` | its own transaction, no audit event |
-| `acknowledgeNotification` → `notify.acknowledgements` | the acknowledging person only, no audit event |
+| `acknowledgeNotification` → `notify.acknowledgements` | the acknowledgement row (the acknowledging person) is inserted before the transaction appends `notification.acknowledged`, so its key share comes before the audit chain (reason corrected in round 11) |
 | `countBreakGlassUse` → `breakglass.uses` | the acceptance locked the grant for update before the operation and the audit (R7-1) |
 | `revoke_for_identity` → `breakglass.revocations` (SQL) | runs after the person is locked for update (`end_for_identity`, sign-out, disable, binding change) and before their audit |
 | `bump_signout_epoch`, `lock_active_owner` → `breakglass.signout_epochs` (SQL) | after the person is locked for update, or for share a statement earlier |
@@ -262,4 +262,15 @@ R10-1 (P3): the `RowHold` check covered only the four TypeScript writers, so a l
 - a stale allowed entry fails.
 
 The heuristics have limits. A writer counts as held when any `hold.require…` call precedes the write in its function, not one per referenced column; the runtime `RowHold` check covers the columns. SQL built from fragments that never spell `INSERT INTO <table>` would not be seen. Neither form exists today.
+
+### 7.5 Review round 11 (REV-BG §15, `dbf99108`): verdict MERGE; P3s taken
+
+| Finding | Resolution | Evidence |
+|---|---|---|
+| The `acknowledgeNotification` allowance said its transaction writes no audit event; it does append `notification.acknowledged` | The reason now says what makes it safe: the insert comes before the audit append | §7.4 table, `ALLOWED` in `row-holds.ts` |
+| The check missed quoted and spaced identifiers | Writes and migrations match `"schema"."table"`, `schema . table` and quoted column names. A quoted `REFERENCES` target is found too: `\b` after a closing quote never matched, so it is a lookahead now | test "matches quoted and spaced identifiers, in a write and in a migration" |
+| A write in a module-level SQL constant was attributed to the nearest function before it, which could count it as held | Each write resolves to its enclosing top-level statement: a function, a class method, an arrow function bound to a constant, or a module-level constant. A constant resolves to every function of its file that uses it, and each use is judged on its own. A constant used in no function of its file is reported under `const <NAME>` and needs an explicit allowance | tests "resolves a module-level SQL constant to the functions that use it" (a constant after a held writer, used by one held and one unheld function: only the unheld use fails) and "reports a SQL constant used in no function of its file under the constant" |
+| The check's scope was not stated | operations-engine.md §8: the `breakglass` and `notify` tables, and any table referencing a grant, are checked. Identity-referencing tables elsewhere (`approvals.plan_approvals`, `auth.*`) follow the same order but are not checked; that stays a follow-up | — |
+
+The lock order is unchanged in this round. `tooling/test/row-holds.test.ts` has 11 tests.
 
