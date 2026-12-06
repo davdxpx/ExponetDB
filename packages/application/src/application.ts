@@ -3169,11 +3169,20 @@ export class Application {
       }
       const view = await planView(tx, await create(tx, actor))
       if (idempotency !== undefined) {
-        await completeIdempotent(tx, {
-          principal: idempotencyPrincipal(caller),
-          key: idempotency.key,
-          response: json(view),
-        })
+        // Round-2 UXT-5 N7: a denied plan is a refusal; it is stored, but the key is released
+        // like an inline refusal's, so the corrected request may use the same key.
+        if (view.decision === 'deny') {
+          await releaseIdempotent(tx, {
+            principal: idempotencyPrincipal(caller),
+            key: idempotency.key,
+          })
+        } else {
+          await completeIdempotent(tx, {
+            principal: idempotencyPrincipal(caller),
+            key: idempotency.key,
+            response: json(view),
+          })
+        }
       }
       return view
     })

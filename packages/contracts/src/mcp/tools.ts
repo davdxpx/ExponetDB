@@ -947,13 +947,12 @@ export const MCP_TOOLS = [
   },
   {
     name: 'plan_explain',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Explain a plan decision',
-    description:
-      'Why a stored plan is allowed, requires something or is denied: requirements with their rules, who satisfies each and how; denying rules with remediation; a resolution. Evaluates and stores nothing.',
+    description: `Why a stored plan is allowed, requires something or is denied: requirements with their rules, who satisfies each and how; denying rules with remediation, and for migration.lint-errors the blocking findings themselves (migration, rule, message, remediation); a resolution. Evaluates and stores nothing.${UNTRUSTED_NOTE}`,
     action: 'plan.get',
     restOperationId: 'getPlan',
-    annotations: RO,
+    annotations: RO_OPEN,
     input: z.strictObject({ planId: PlanIdSchema }),
     output: PlanExplanationSchema,
     limits: {},
