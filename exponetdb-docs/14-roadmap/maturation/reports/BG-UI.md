@@ -240,5 +240,28 @@ identical on both sides, one copy each.
 | `bun run test:e2e` | 10 of 10 files, 52 of 52 tests (after a container restart had stopped Docker; services started again) |
 | Lab `up.sh --rebuild` + walk | exit 0; bound proof; `op_01M94H7GCTVS9R0Y8H9J9J836H` succeeded, applied, verification passed |
 
+
+## 10. On `main` after the backend PR (#89, `b0ca5516`)
+
+Merge `c732f4d`. The one conflict was the message catalog: `main` moved
+the core messages into `messages/core.ts` and loads the catalog beside the
+page (#90). Resolved by taking `main`'s `en.ts`, adding the `breakGlass`
+part, and moving the one break-glass key that renders before a page's
+catalog (`reauth.description.breakGlass`, in the root re-authentication
+dialog) into `core.ts`. No break-glass module reads a key at module scope.
+REV-BGUI R2-1 is closed (`1aa5d53`, §9).
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` (root) | 29 of 29 |
+| `check`, `boundaries`, `verify:generated`, `ui-safety`, `third-party`, `secrets` | pass |
+| `golden:history origin/main` | intact against `b0ca5516` (453 vectors, 21 frozen bundles, 81 MCP tool versions) |
+| Web App build budgets | entry 219.9 of 260.0 kB; catalog chunk `en` 86.4 of 89.0 kB; all other budgets green |
+| Web App tests (incl. budgets and the module-scope test) | 180 files, 2621 tests |
+| CLI | 252 tests |
+| ui-patterns | 1152 tests |
+| `bun run test:e2e` | 10 of 10 files, 52 of 52 tests |
+| Lab `up.sh --rebuild` + walk | exit 0; `op_01M95TQRD5VAFK8QAV8VJHGC00` succeeded, applied, verification passed |
+
 Nothing was run against a real host; no ExponetDB, Coolify, Supabase or
 REOSA MCP or connector tool was used.
