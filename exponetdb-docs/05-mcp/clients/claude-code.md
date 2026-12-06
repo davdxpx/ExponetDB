@@ -66,7 +66,6 @@ read-only tools (this list equals the tools with `readOnlyHint`, checked by
 <!-- read-only-allow-list:start -->
 ```json
 { "permissions": { "allow": [
-  "mcp__exponetdb__advisors_run",
   "mcp__exponetdb__audit_search",
   "mcp__exponetdb__backups_list",
   "mcp__exponetdb__bundles_list",

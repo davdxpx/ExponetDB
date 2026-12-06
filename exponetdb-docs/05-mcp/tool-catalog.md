@@ -63,7 +63,7 @@ Its description says so (review F-4, 2026-10-27; its version-1 digest was
 replaced in place: the tool is new on this branch, not released). Its
 `message` and `remediation` are marked untrusted: server prose that quotes
 catalog names (review D-2).
-**[OPEN: OD-57]** (review F-4) The tool keeps `readOnlyHint` and `advisor.run` the
+**[OPEN: OD-57]** (review F-4; the annotation part superseded by UXT-5 F14 on 2026-12-06: `readOnlyHint` is false now, §10a) The tool keeps `readOnlyHint` and `advisor.run` the
 effect `read`, although the run writes Control Store records like
 `drift_check`: a `control_record` effect would make `diagnostics.read` a
 write scope, which the frozen `oauth.scopes` catalog (G3B) stores as a read
@@ -134,7 +134,7 @@ error catalog (`Next step:` in the text;
 |---|---|---|---|---|---|---|
 | `schema_inspect` | `schema.read` | RO | `target`, optional `kind` and `object` (`schema.name`, a function with the arguments `schema_search` returns), optional `include` (`definition`, `policy_expressions`) | overview (schemas, counts) or object detail (columns, types, constraints, indexes, policies, grants, RLS, triggers, sizes); untrusted-text fields marked; function bodies, view definitions and policy expressions withheld unless included, then capped; `omitted` and `truncated` name what was withheld or cut ([schema-fingerprints.md §9](../03-database-model/schema-fingerprints.md#9-hostile-metadata)) | `GET /targets/{id}/schema[...]` | 7, served |
 | `schema_search` | `schema.read` | RO | `target`, name pattern, kinds | matching objects. **[OBSERVED]** (Wave 8 completion) Listing objects without a search term is REST only (`GET /targets/{id}/schema/objects`); the tool still requires the pattern | `GET /targets/{id}/schema/search` | 7, served |
-| `schema_diff` | `schema.read` | RO | `left` target (or fingerprint), `right` target (or fingerprint) | structural diff grouped by object class | `POST /schema-diffs` | 7, served |
+| `schema_diff` | `schema.read` | RO | `left`, `right`: each a target (a bare `tgt_` id or path, or `{target}`) or `{fingerprint}`; a wrong shape names the three accepted ones (UXT-5 F13) | structural diff grouped by object class, read from left to right: `added` only on right, `removed` only on left, `changed` differs | `POST /schema-diffs` | 7, served |
 | `drift_check` | `schema.read` | — | `target` | drift findings by kind (A-E) with triage buckets. It changes **no database** but writes records in the Control Store (a drift check, a schema snapshot and the findings, in one transaction) and is not an audit event today ([OD-34](../00-product/open-decisions.md)). **[OBSERVED]** (Wave 8 completion) Reading the history of past checks is REST only (`GET /targets/{id}/drift-checks`) | `POST /targets/{id}/drift-checks` | 7, served |
 
 ## 3. SQL (read path)
@@ -239,7 +239,7 @@ would read production data through `verify.sql` without the approval
 |---|---|---|---|---|---|---|
 | `query_stats` | `diagnostics.read` | RO | `target`, window, order (total time, mean, calls, I/O), limit | normalized statements with metrics and deltas; `CAPABILITY_UNAVAILABLE` with `details.reason = extension_missing` and `details.extension = pg_stat_statements` if the extension is absent | `GET /targets/{id}/query-stats` | 9, served |
 | `table_stats` | `diagnostics.read` | RO | `target`, filters | table and index sizes, scans, dead tuples, last (auto)vacuum/analyze, bloat estimate, unused/duplicate/invalid indexes, xid age | `GET /targets/{id}/table-stats` | 9, served |
-| `advisors_run` | `diagnostics.read` | RO | `target`, categories | live findings (security, performance, operations, change safety; default security and performance) with remediation, evidence, the recorded finding id and the skipped rules with their reason | `POST /targets/{id}/advisor-runs` | 9, served |
+| `advisors_run` | `diagnostics.read` | — | `target`, categories | live findings (security, performance, operations, change safety; default security and performance) with remediation, evidence, the recorded finding id and the skipped rules with their reason | `POST /targets/{id}/advisor-runs` | 9, served |
 
 ## 8. Backups and restore
 
@@ -273,7 +273,7 @@ found, and the [UXT-5 walkthrough](../14-roadmap/maturation/walkthroughs/UXT-5.m
 | Tool | Scope | Ann. | Input | Output | REST | Wave |
 |---|---|---|---|---|---|---|
 | `whoami` | `targets.read` | RO | none | identity id and kind, client kind and id, grant id, resource, scopes, tier and target restriction, own operations awaiting approval; no secret | `GET /me/credential` | M, served |
-| `plan_explain` | as `plan_get` | RO | `planId` | why the stored decision is allow, require or deny: each requirement with the rules that impose it, who satisfies it (person, admin, agent) and how; denying rules with remediation; warnings; `resolution`. From the plan's stored evaluation; evaluates and stores nothing | `GET /plans/{id}` | M, served |
+| `plan_explain` | as `plan_get` | RO | `planId` | why the stored decision is allow, require or deny: each requirement with the rules that impose it, who satisfies it (person, admin, agent) and how; denying rules with remediation; warnings; the blocking lint findings of a denial (`findings`, at most 20, untrusted text, UXT-5 N9); `resolution`. From the plan's stored evaluation; evaluates and stores nothing | `GET /plans/{id}` | M, served |
 | `plan_list` | as `plan_get` | RO | filters: `target`, `kind`, `state`, `actor` (`self`: the person behind the grant, through every client and the Web App), `client` (`cli_`, one client), `limit`, `cursor` | plans without change and rule texts, each with `operationId` once applied; finds a plan whose id was lost (UXT-5 F6) | `GET /plans` | M, served |
 | `migration_validate` | `migrations.read` | RO | `target`, optional `bundles[]` (≤ 50), `defaults`, `postgresMajor` | the execution role aliases the target resolves and, with bundles, every lint finding at once; decided on the target, so a restricted grant can use it (UXT-5 F1; [decision AGT-7](../14-roadmap/maturation/decisions.md), owner check); lint messages are untrusted | `POST /targets/{id}/migrations/validate` | M, served |
 | `bundle_ingest` | `migrations.plan` | I | `project` (path or `prj_`), `bundles[]`, optional `defaults`, `source` (claimed) | per bundle: migration id, name, apply checksum, revision, `stored`/`unchanged`/… (the same ingest as REST and the CLI: validation, hashing, the 64 MiB daily quota, the audit event `migration.bundle.ingested`) | `POST /projects/{id}/bundles` | M, served |
@@ -331,6 +331,24 @@ descriptions of timestamps, entity ids and the observation source were
 shortened so the served list keeps headroom under its bound (208 484 of
 220 000 characters; the Wave 7 subset 147 825, under its old 150 000); the
 tools whose definitions changed were re-versioned.
+
+**[DECIDED]** (UXT-5 round 2, 2026-12-06) `advisors_run` is no longer
+announced as read-only: it records its run and findings, like
+`drift_check` (`readOnlyHint: false`, `idempotentHint: false`). Its action
+keeps the effect `read` and its scope stays a read scope until
+[OD-57](../00-product/open-decisions.md) is decided; the contract marks
+such a tool `recordsHistory` and the annotation test reads
+"read-only exactly for a pure read that records nothing" (F14).
+`TARGET_NOT_FOUND`'s remediation names `whoami` for the consent's tiers and
+targets, the same text for a hidden and an unknown target (F4). The actor of
+a plan and an operation carries `agent` (true unless a person acted through
+the Web App or the CLI: the policy's own fact, F8). `operation_list` items
+leave out `migrations` (the per-migration detail stays on
+`operation_get`, F16). `OPERATION_NOT_CANCELABLE` guides by the
+operation's state (an already canceled or finished one is not "started",
+N5); a failure `OPERATION_CANCELLED` that no approver decided says it was its
+requester's own cancel (N6); an active plan past its `expiresAt` reads
+`expired` in every read and in the `state` filter of `plan_list` (N11).
 
 **[DECIDED]** Descriptions and server instructions name the recovery path
 (after a lost `plan_apply` answer: the same `planId` again, or

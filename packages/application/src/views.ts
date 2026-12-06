@@ -157,6 +157,7 @@ export async function planView(q: Queryable, plan: PlanRecord): Promise<PlanView
     `SELECT content_checksum, client_id,
             to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
             to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS expires_at,
+            expires_at <= clock_timestamp() AS past_expiry,
             (SELECT count(*)::int FROM approvals.plan_approvals a
               WHERE a.plan_id = p.plan_id AND a.decision = 'approved') AS given
        FROM operations.plans p WHERE plan_id = $1`,
@@ -190,7 +191,8 @@ export async function planView(q: Queryable, plan: PlanRecord): Promise<PlanView
     kind,
     kindVersion: plan.kindVersion,
     class: cls(plan.actionClass),
-    state: plan.state,
+    // UXT-5 N11: an active plan past its expiry is expired, also before the worker marks it.
+    state: plan.state === 'active' && row.bool('past_expiry') ? 'expired' : plan.state,
     planHash: plan.planHash,
     createdAt: row.text('created_at'),
     expiresAt: row.text('expires_at'),
@@ -503,6 +505,7 @@ export async function operationView(
       errorCode,
       row.json('changed_bindings'),
       row.textOrNull('error_reason'),
+      approval?.outcome,
     ),
     ...(approval === undefined ? {} : { approval }),
     ...(blockedBy === undefined ? {} : { blockedBy }),
@@ -800,7 +803,9 @@ function actorOf(kind: string, identityId: string | null, via: string): Actor | 
   ) {
     return undefined
   }
-  return { identityId, kind, via }
+  // UXT-5 F8: the policy's own notion (the principal fact `agent`): a person through the
+  // Web App or the CLI is not an agent; every other caller is.
+  return { identityId, kind, via, agent: !(kind === 'human' && (via === 'web' || via === 'cli')) }
 }
 
 type OperationApproval = NonNullable<OperationView['approval']>
@@ -1104,6 +1109,7 @@ export function explainPlan(
                   ? 'Apply it with plan_apply; it then waits for the approval, and you give the approval link to your human.'
                   : 'Apply it with plan_apply before it expires.',
             }
+  const findings = blockingFindings(body)
   return {
     planId: read.id,
     kind: read.kind,
@@ -1115,8 +1121,34 @@ export function explainPlan(
     requirements,
     denials: denials.slice(0, 64),
     warnings: warnings.slice(0, 64),
+    ...(findings.length === 0 ? {} : { findings }),
     resolution,
   }
+}
+
+/** The blocking lint findings of a migration plan's analysis (UXT-5 N9), at most 20. */
+function blockingFindings(
+  body: Readonly<Record<string, JsonValue>>,
+): NonNullable<PlanExplanation['findings']> {
+  const analysis = body['analysis']
+  const per = isJsonObject(analysis) ? analysis['perMigration'] : undefined
+  if (!isJsonArray(per)) return []
+  const out: NonNullable<PlanExplanation['findings']> = []
+  for (const m of per) {
+    if (!isJsonObject(m) || typeof m['migrationId'] !== 'string' || !isJsonArray(m['lint']))
+      continue
+    for (const f of m['lint']) {
+      if (!isJsonObject(f) || f['blocking'] !== true || typeof f['rule'] !== 'string') continue
+      if (out.length === 20) return out
+      out.push({
+        migrationId: m['migrationId'].slice(0, 64),
+        rule: f['rule'].slice(0, 64),
+        message: String(f['message'] ?? '').slice(0, 1024),
+        remediation: typeof f['remediation'] === 'string' ? f['remediation'].slice(0, 512) : null,
+      })
+    }
+  }
+  return out
 }
 
 /**
@@ -1130,6 +1162,7 @@ export function failureOf(
   errorCode: string | null,
   changed: unknown,
   reported: string | null = null,
+  approvalOutcome?: NonNullable<OperationView['approval']>['outcome'],
 ): { failure?: NonNullable<OperationView['failure']> } {
   if (
     errorCode === null ||
@@ -1144,6 +1177,10 @@ export function failureOf(
   const reason = reported !== null && /^[a-z][a-z0-9_]{0,63}$/.test(reported) ? reported : undefined
   const remediation =
     (errorCode === 'PRECONDITION_FAILED' ? preconditionRemediation(reason) : undefined) ??
+    // UXT-5 N6: a cancel no approver decided was its requester's own; it is not a rejection.
+    (errorCode === 'OPERATION_CANCELLED' && approvalOutcome !== 'rejected'
+      ? 'Canceled by its requester before it started; nothing ran and the plan is consumed. Plan again if the change is still wanted.'
+      : undefined) ??
     remediationOf(errorCode)
   const bindings = Array.isArray(changed)
     ? changed

@@ -361,3 +361,174 @@ describe('agent orientation tools', () => {
     ])
   })
 })
+
+describe('UXT-5 round 2 (F13, F4, F8, F16, N5, N6, N9, N11)', () => {
+  it('schema_diff takes a bare target string in both eras and names the accepted shapes otherwise (F13)', async () => {
+    for (const era of ['modern', 'legacy'] as const) {
+      const caller = new McpCaller(w.app, prodAgent.token, era)
+      const bare = await caller.call('schema_diff', {
+        left: w.ids.stagingTarget,
+        right: `${w.ids.slug}/platform/production`,
+      })
+      expect(bare.isError, `${era}: ${bare.content[0]?.text.slice(0, 300)}`).toBeUndefined()
+      const objects = await caller.call('schema_diff', {
+        left: { target: w.ids.stagingTarget },
+        right: { target: w.ids.productionTarget },
+      })
+      expect(objects.structuredContent).toEqual(bare.structuredContent)
+      const wrong = await caller.call('schema_diff', { left: 7, right: { target: 'x' } })
+      expect(wrong.content[0]?.text).toMatch(/^Refused: VALIDATION_FAILED\./)
+      const body = refusalBody(wrong) as {
+        details: { errors: { path: string; message: string }[] }
+      }
+      const left = body.details.errors.find((e) => e.path === '/left')
+      expect(left?.message).toMatch(/tgt_ id or path .*\{"target": …\} or \{"fingerprint"/)
+    }
+  })
+
+  it('tools/list annotates what each tool does in both eras: advisors_run records, plan_explain carries untrusted text (F14)', async () => {
+    for (const era of ['modern', 'legacy'] as const) {
+      const caller = new McpCaller(w.app, prodAgent.token, era)
+      const listed = await caller.request('tools/list', {})
+      const tools = listed.body.result.tools as {
+        name: string
+        annotations: Record<string, boolean>
+      }[]
+      const of = (name: string) => tools.find((t) => t.name === name)?.annotations
+      expect(of('advisors_run'), era).toMatchObject({
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      })
+      expect(of('plan_explain'), era).toMatchObject({ readOnlyHint: true, openWorldHint: true })
+      expect(of('schema_diff'), era).toMatchObject({ readOnlyHint: true })
+    }
+  })
+
+  it('a hidden target names whoami in its remediation, the same text as an unknown one (F4)', async () => {
+    const hidden = await agent.call('target_get', { target: w.ids.productionTarget })
+    const unknown = await agent.call('target_get', { target: `${w.ids.slug}/platform/nowhere` })
+    expect(refusalBody(hidden)['remediation']).toMatch(/whoami/)
+    expect(refusalBody(hidden)['remediation']).toBe(refusalBody(unknown)['remediation'])
+  })
+
+  it('plans and operations say whether an agent acted (F8); lists carry no migration detail (F16)', async () => {
+    const planned = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(newUlid(Date.now()), 'agent_flag_col')],
+      defaults: DEFAULTS,
+    })
+    expect(planned.structuredContent?.['actor']).toMatchObject({
+      kind: 'human',
+      via: 'mcp',
+      agent: true,
+    })
+    const applied = await agent.call('plan_apply', { planId: planned.structuredContent?.['id'] })
+    await w.drive()
+    const one = await agent.call('operation_get', {
+      operationId: applied.structuredContent?.['id'],
+    })
+    expect(one.structuredContent?.['migrations']).toBeDefined()
+    const list = await agent.call('operation_list', { planId: planned.structuredContent?.['id'] })
+    const [item] = (list.structuredContent?.['items'] ?? []) as Record<string, unknown>[]
+    expect(item?.['id']).toBe(applied.structuredContent?.['id'])
+    expect(item).not.toHaveProperty('migrations')
+    expect(item?.['actor']).toMatchObject({ agent: true })
+    // A person through the CLI is not an agent: the same use case over REST.
+    const cli = await w.apiToken(
+      ['targets.read', 'migrations.read', 'migrations.plan'],
+      ['nonprod'],
+    )
+    const restPlan = await w.rest(
+      cli,
+      'POST',
+      `/api/v1/targets/${w.ids.stagingTarget}/migrations/plans`,
+      {
+        bundles: [columnBundle(newUlid(Date.now() + 1), 'person_flag_col')],
+        defaults: DEFAULTS,
+      },
+    )
+    expect(restPlan.status, restPlan.text).toBe(201)
+    expect(restPlan.body.actor).toMatchObject({ via: 'cli', agent: false })
+  })
+
+  it('cancel says what happened to a finished operation (N5) and a self-cancel is no rejection (N6)', async () => {
+    const id = newUlid(Date.now())
+    const staged = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(id, 'cancel_text_col')],
+      defaults: DEFAULTS,
+    })
+    await agent.call('plan_apply', { planId: staged.structuredContent?.['id'] })
+    await w.drive()
+    const prod = await prodAgent.call('migration_plan', {
+      target: w.ids.productionTarget,
+      migrationIds: [id],
+      defaults: DEFAULTS,
+    })
+    const waiting = await prodAgent.call('plan_apply', { planId: prod.structuredContent?.['id'] })
+    const canceled = await prodAgent.call('operation_cancel', {
+      operationId: waiting.structuredContent?.['id'],
+    })
+    expect(canceled.structuredContent).toMatchObject({
+      state: 'canceled',
+      failure: {
+        code: 'OPERATION_CANCELLED',
+        remediation: expect.stringMatching(/^Canceled by its requester/),
+      },
+    })
+    expect(JSON.stringify(canceled.structuredContent?.['failure'])).not.toMatch(/reject/)
+    const again = await prodAgent.call('operation_cancel', {
+      operationId: waiting.structuredContent?.['id'],
+    })
+    expect(again.content[0]?.text).toMatch(
+      /^Refused: OPERATION_NOT_CANCELABLE\. Next step: It was already canceled and never ran/,
+    )
+  })
+
+  it('plan_explain lists the blocking lint findings of a denied plan (N9)', async () => {
+    const denied = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(newUlid(Date.now()), 'unknown_role_col')],
+      defaults: { ...DEFAULTS, role: 'no_such_alias' },
+    })
+    expect(denied.content[0]?.text).toMatch(/^Refused: PLAN_DENIED\./)
+    const why = await agent.call('plan_explain', { planId: refusalBody(denied)['planId'] })
+    const findings = (why.structuredContent?.['findings'] ?? []) as {
+      rule: string
+      message: string
+    }[]
+    expect(findings.length).toBeGreaterThan(0)
+    expect(findings.map((f) => f.rule)).toContain('execution_role')
+  })
+
+  it('a plan past its expiry reads expired, in plan_get and in the plan_list filter (N11)', async () => {
+    const planned = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(newUlid(Date.now()), 'expired_plan_col')],
+      defaults: DEFAULTS,
+    })
+    const planId = planned.structuredContent?.['id'] as string
+    await w.db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query(
+        "UPDATE operations.plans SET created_at = created_at - interval '2 hours', expires_at = clock_timestamp() - interval '1 minute' WHERE plan_id = $1",
+        [planId],
+      )
+      await c.query('COMMIT')
+    })
+    const read = await agent.call('plan_get', { planId })
+    expect(read.structuredContent?.['state']).toBe('expired')
+    expect(read.content[0]?.text).toMatch(/It is expired and can no longer be applied\./)
+    const active = await agent.call('plan_list', { state: 'active', actor: 'self' })
+    expect(
+      ((active.structuredContent?.['items'] ?? []) as { id: string }[]).map((p) => p.id),
+    ).not.toContain(planId)
+    const expired = await agent.call('plan_list', { state: 'expired', actor: 'self' })
+    expect(
+      ((expired.structuredContent?.['items'] ?? []) as { id: string }[]).map((p) => p.id),
+    ).toContain(planId)
+  })
+})
