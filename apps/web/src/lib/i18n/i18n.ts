@@ -18,7 +18,10 @@ let catalog: Readonly<Partial<Record<MessageKey, string>>> = coreMessages
 /** The chunks merged into `catalog`, and the loads in flight. */
 const loaded = new Set<ChunkName>()
 const inFlight = new Map<ChunkName, Promise<void>>()
-/** The chunks the page being shown needs (the last `loadCatalog`); `undefined` means all. */
+/**
+ * The chunks the page being navigated to needs (the last `loadCatalog` that was not a preload);
+ * `undefined` means all. A preload of a hovered link never changes it (REV-WEB-CATALOG-SPLIT F-3).
+ */
 let needed: readonly ChunkName[] | undefined
 let installed = false
 
@@ -60,11 +63,15 @@ function loadChunk(name: ChunkName): Promise<void> {
 /**
  * Loads the chunks `pathname` needs (`chunksForPath`), or every chunk without a path. Each chunk
  * loads once; a failed one rejects, so the root route shows the crash page with the truthful
- * "words could not be loaded" text, and is tried again on the next navigation.
+ * "words could not be loaded" text, and is tried again on the next navigation. A preload
+ * (`preload: true`) loads the chunks but leaves `catalogLoaded()` answering for the page shown.
  */
-export function loadCatalog(pathname?: string): Promise<void> {
+export function loadCatalog(
+  pathname?: string,
+  options: { readonly preload?: boolean } = {},
+): Promise<void> {
   const names = pathname === undefined ? CHUNK_NAMES : chunksForPath(pathname)
-  needed = pathname === undefined ? undefined : names
+  if (options.preload !== true) needed = pathname === undefined ? undefined : names
   return Promise.all(names.map(loadChunk)).then(() => undefined)
 }
 

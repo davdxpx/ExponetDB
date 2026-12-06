@@ -99,7 +99,10 @@ const anyUnder = (path: string, prefixes: readonly string[]): boolean =>
  * `test/i18n/catalog-chunks.test.ts` measures for every route.
  */
 export function chunksForPath(pathname: string): readonly ChunkName[] {
-  const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
+  // The router matches paths without regard to case (`/Access/People` is the people page), so
+  // the rules do too (REV-WEB-CATALOG-SPLIT F-1).
+  const lower = pathname.toLowerCase()
+  const path = lower.length > 1 ? lower.replace(/\/+$/, '') : lower
   if (anyUnder(path, SESSIONLESS)) return ['auth']
   if (anyUnder(path, HANDOFF)) return ['auth', 'app']
   const chunks = new Set<ChunkName>(['auth', 'app', 'changes'])
@@ -114,4 +117,21 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
   }
   if (anyUnder(path, ['/settings/break-glass', '/approvals'])) chunks.add('break-glass')
   return [...chunks]
+}
+
+/**
+ * The path whose chunks a navigation needs, from the router's matched route ids rather than the
+ * typed address (REV-WEB-CATALOG-SPLIT F-1): the deepest match's id with its pathless segments
+ * (`_app`, `_session`) left out, such as `/_app/access/people/$identityId` → `/access/people/$identityId`.
+ * A page not found (the `$` splat or no match) falls back to the address, lowercased.
+ */
+export function catalogPathOf(routeIds: readonly string[], pathname: string): string {
+  const deepest = routeIds.at(-1)
+  if (deepest === undefined || deepest === '__root__' || deepest.endsWith('/$')) {
+    return pathname.toLowerCase()
+  }
+  const segments = deepest
+    .split('/')
+    .filter((segment) => segment !== '' && !segment.startsWith('_'))
+  return `/${segments.join('/')}`
 }
