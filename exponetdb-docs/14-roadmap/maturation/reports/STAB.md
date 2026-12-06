@@ -371,3 +371,11 @@ server that parallel suites change. The product behaves as documented in each ca
 | #91: `mcp-adversarial` goal 17, `migration_plan` answered `http:500` | Under CI's parallel load the serve role ran out of Control Store connections (the 53300 row above), and the MCP endpoint's top-level catch answered every escaped error with a generic 500, against the error model (`CONTROL_PLANE_DEGRADED`: 503, `Retry-After`). Reproduced: with serve's Control Store connections exhausted, an MCP call answered `500 -32603`, logged `control_store_unavailable`, cause `53300`. **Product bug.** | The MCP edge answers a degraded Control Store with 503, `-32603`, `data.code CONTROL_PLANE_DEGRADED`, `Retry-After: 5` (as REST and the readiness denial); other failures stay 500. Unit tests in `mcp-protocol.test.ts` (the 503 case fails before). `protocol-baseline.md` row added. |
 
 The test-isolation rules are listed in `12-operations/local-development.md` §5a.
+
+**Runs [OBSERVED].** On the branch head after merging `origin/main` (`df3215e`): typecheck, check,
+boundaries, `golden:history origin/main` (453 vectors, 21 frozen bundles, 86 tool versions
+unchanged) and `verify:generated` pass. A full CI-like parallel integration run
+(`bun run test:integration`, turbo concurrency 2, every PostgreSQL major) passed 12 of 12 tasks,
+2,371 tests, with peak Control Store connections serve 18, worker 26, gateway 12 (test limits 120,
+120, 60). Before the merge, two more full runs on the same commits were green and one failed only on
+the `probes` cap fixed above.
