@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { validateBundle } from '../../../../packages/migrations/src/format/bundle.ts'
 import { completionItems, sqlIdentifier } from '../../src/features/sql/completion.ts'
 import {
   addTab,
@@ -260,18 +261,51 @@ describe('the bundle draft', () => {
       compatibility: 'additive' as const,
       notes: '',
     }
-    const encode = (text: string) => new TextEncoder().encode(text)
-    const valid = (manifest: string, down?: string) =>
-      validateBundle({
-        directory: `${ID}_add-notes`,
-        projectDefaults: draftDefaults('migrator', ['public']),
-        files: new Map([
-          ['migration.yaml', encode(manifest)],
-          ['up.sql', encode('CREATE TABLE public.notes (id bigint);\n')],
-          ['verify.sql', encode("SELECT to_regclass('public.notes') IS NOT NULL AS ok;\n")],
-          ...(down === undefined ? [] : [['down.sql', encode(down)] as const]),
-        ]),
-      })
+    const UP = 'CREATE TABLE public.notes (id bigint);\n'
+    const VERIFY = "SELECT to_regclass('public.notes') IS NOT NULL AS ok;\n"
+    const DOWN = 'DROP TABLE public.notes;\n'
+    /**
+     * The bundles the draft and Revise send, as `fixtures/draft-bundles.json` holds them. The
+     * server's own validation runs over that file in `tooling/test/web-draft-bundles.test.ts`
+     * (REV-WEB1 R3-1: the Web may not import the migrations package); this test keeps the file
+     * equal to what the Web App writes.
+     */
+    const bundle = (name: string, manifest: string, down?: string) => ({
+      name,
+      directory: `${ID}_add-notes`,
+      projectDefaults: draftDefaults('migrator', ['public']),
+      files: {
+        'migration.yaml': manifest,
+        'up.sql': UP,
+        'verify.sql': VERIFY,
+        ...(down === undefined ? {} : { 'down.sql': DOWN }),
+      },
+    })
+
+    it('writes the bundles the server validates in the shared fixture', () => {
+      const stored = manifestText({ ...base, rollback: { safety: 'safe', notes: '' } })
+      const written = [
+        bundle('without a rollback', manifestText(base)),
+        bundle(
+          'with a lossy rollback and notes',
+          manifestText({
+            ...base,
+            rollback: { safety: 'lossy', notes: 'Rows written to notes are lost.' },
+          }),
+          DOWN,
+        ),
+        bundle(
+          'a revision that changes the rollback',
+          manifestWithRollback(stored, { safety: 'unsafe', notes: 'Cannot restore.' }),
+          DOWN,
+        ),
+        bundle('a revision that removes the rollback', manifestWithRollback(stored, undefined)),
+      ]
+      const fixture = JSON.parse(
+        readFileSync(resolve(import.meta.dirname, 'fixtures/draft-bundles.json'), 'utf8'),
+      ) as { bundles: unknown[] }
+      expect(fixture.bundles).toEqual(written)
+    })
 
     it('writes a rollback block the server accepts, and none without a down.sql', () => {
       const withDown = manifestText({
@@ -281,9 +315,7 @@ describe('the bundle draft', () => {
       expect(withDown).toContain(
         'rollback:\n  script: down.sql\n  safety: lossy\n  notes: |\n    Rows written to notes are lost.\n',
       )
-      expect(valid(withDown, 'DROP TABLE public.notes;\n').ok).toBe(true)
       expect(manifestText(base)).not.toContain('rollback:')
-      expect(valid(manifestText(base)).ok).toBe(true)
     })
 
     it('replaces only the rollback block of a stored manifest and reads it back', () => {
@@ -296,8 +328,6 @@ describe('the bundle draft', () => {
       const removed = manifestWithRollback(stored, undefined)
       expect(removed).not.toContain('rollback:')
       expect(rollbackOf(removed)).toBeUndefined()
-      expect(valid(removed).ok).toBe(true)
-      expect(valid(changed, 'DROP TABLE public.notes;\n').ok).toBe(true)
       // A key after the block survives.
       const middle = `${stored}source:\n  ticket: T-1\n`
       expect(manifestWithRollback(middle, undefined)).toContain('source:\n  ticket: T-1')
