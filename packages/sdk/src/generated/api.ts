@@ -147,6 +147,7 @@ export type ApprovalQueueItem = {
     readonly clientId: string | null
     readonly clientName: string | null
     readonly identityId: string | null
+    readonly label: string | null
     readonly name: string | null
     readonly via: "web" | "rest" | "mcp" | "cli" | "ci" | "system"
   }
@@ -2720,6 +2721,7 @@ export type Operation = {
 export type OperationApproval = {
   readonly decisions?: ReadonlyArray<{
     readonly approverIdentityId: string
+    readonly approverLabel: string
     readonly approverName: string | null
     readonly decidedAt: string
     readonly decision: "approved" | "rejected"

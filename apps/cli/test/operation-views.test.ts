@@ -111,7 +111,13 @@ describe('operation show: the approval round (maturation round 2, UXT-5 N2 and N
       expiresAt: null,
       reason: 'Wrong environment.\nUse staging first.',
       decisions: [
-        { approverIdentityId: person, approverName: 'Ada', decision: 'rejected', decidedAt: at },
+        {
+          approverIdentityId: person,
+          approverLabel: 'human #3',
+          approverName: 'Ada',
+          decision: 'rejected',
+          decidedAt: at,
+        },
       ],
     })
     expect(fieldsOf(o)).toContainEqual(['Approvals', '0 of 1 given, rejected'])
@@ -125,7 +131,7 @@ describe('operation show: the approval round (maturation round 2, UXT-5 N2 and N
     )
   })
 
-  it('says when a rejection gave no reason, names an erased approver by id, and shows nothing without a round', () => {
+  it('says when a rejection gave no reason, names an approver without a visible name by label, and shows nothing without a round', () => {
     const o = canceled({
       required: 1,
       given: 0,
@@ -133,11 +139,17 @@ describe('operation show: the approval round (maturation round 2, UXT-5 N2 and N
       expiresAt: null,
       reason: null,
       decisions: [
-        { approverIdentityId: person, approverName: null, decision: 'rejected', decidedAt: at },
+        {
+          approverIdentityId: person,
+          approverLabel: 'human #3',
+          approverName: null,
+          decision: 'rejected',
+          decidedAt: at,
+        },
       ],
     })
     expect(linesOf(o)).toContain('The rejection gave no reason.')
-    expect(fieldsOf(o)).toContainEqual(['Rejected by', `${person} at ${at}`])
+    expect(fieldsOf(o)).toContainEqual(['Rejected by', `human #3 at ${at}`])
     expect(fieldsOf(canceled(undefined)).some(([k]) => k === 'Approvals')).toBe(false)
   })
 })

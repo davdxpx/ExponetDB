@@ -377,7 +377,10 @@ export async function operationView(
               ORDER BY a.decided_at, a.approval_id LIMIT 1) AS rejection_reason,
             (SELECT jsonb_agg(jsonb_build_object(
                       'approverIdentityId', a.approver_identity_id,
-                      'approverName', coalesce(i.display_name, i.email),
+                      -- OD-8 (a), REV-APR R3: the pseudonymous label always; the display name is
+                      -- kept for the application to drop unless the caller may see people, never an email.
+                      'approverLabel', 'human #' || i.label_number,
+                      'approverName', i.display_name,
                       'decision', a.decision,
                       'decidedAt', to_char(a.decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
                     ORDER BY a.decided_at, a.approval_id)
@@ -880,16 +883,20 @@ export function decisionsOf(value: unknown): OperationApproval['decisions'] {
     const decision = r['decision']
     const at = r['decidedAt']
     const name = r['approverName']
+    const label = r['approverLabel']
     if (
       typeof id !== 'string' ||
       !isId('idn', id) ||
       (decision !== 'approved' && decision !== 'rejected') ||
-      typeof at !== 'string'
+      typeof at !== 'string' ||
+      typeof label !== 'string' ||
+      !/^human #[1-9][0-9]{0,9}$/.test(label)
     ) {
       continue
     }
     out.push({
       approverIdentityId: id,
+      approverLabel: label,
       approverName: typeof name === 'string' ? name.slice(0, 128) : null,
       decision,
       decidedAt: at,

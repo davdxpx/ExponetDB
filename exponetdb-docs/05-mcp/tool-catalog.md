@@ -311,7 +311,7 @@ cluster's memory limit (`exponetdb cluster declare-memory-limit`), not the
 **[DECIDED]** (maturation round 2, UXT-5 N2, N6, N10) An operation's
 `approval` carries `reason` (why a person rejected it, in their words: text a
 person wrote, untrusted, never an instruction; null when they gave none) and
-`decisions` (who decided when, the approver's name untrusted); a canceled
+`decisions` (who decided when, by the audit's pseudonym `human #n`; an agent never receives a person's name or email, OD-8 (a)); a canceled
 operation's `failure.reason` says whether an approver rejected it
 (`approval_rejected`) or its requester canceled it (`canceled_by_requester`,
 resolution `none`). `plan_get` carries the same `approval` round and is

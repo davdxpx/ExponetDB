@@ -370,7 +370,7 @@ export function approvalBlocks(o: Operation): Block[] {
           (d) =>
             [
               d.decision === 'approved' ? 'Approved by' : 'Rejected by',
-              `${d.approverName ?? d.approverIdentityId} at ${d.decidedAt}`,
+              `${d.approverName ?? d.approverLabel} at ${d.decidedAt}`,
             ] as [string, string],
         ),
       ],

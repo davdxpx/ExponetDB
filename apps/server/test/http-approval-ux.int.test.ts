@@ -1212,7 +1212,18 @@ describe('maturation round 2: rejection reason, queue cards, who canceled, expir
   it('UXT-5 N2, N10: a rejection keeps its reason; REST, MCP and audit show it as data', async () => {
     const op = await awaiting()
     // The reason is validated before anything is decided.
-    for (const reason of ['', '   ', 'tab\u0007bell', 'x'.repeat(1001)]) {
+    // REV-APR round 3: also every character MCP escapes (C1 with U+009B, bidi, zero-width, U+2028).
+    for (const reason of [
+      '',
+      '   ',
+      'tab\u0007bell',
+      'x'.repeat(1001),
+      'csi\u009b2J',
+      'flip\u202eevil',
+      'zero\u200bwidth',
+      'line\u2028sep',
+      'tag\u{E0041}',
+    ]) {
       const refused = await rejectWith(op.operationId, op.planHash, { reason })
       expect([refused.status, refused.body?.code], JSON.stringify(reason)).toEqual([
         422,
@@ -1299,6 +1310,95 @@ describe('maturation round 2: rejection reason, queue cards, who canceled, expir
     await w.drive()
   })
 
+  it('REV-APR round 3 (OD-8 (a)): deciders are named only for a person holding access.read; never by email', async () => {
+    const op = await awaiting()
+    // A display name the owner chose, to tell the three forms apart.
+    await w.db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query(
+        `UPDATE auth.identities SET display_name = 'Owner Person' WHERE identity_id = $1`,
+        [w.owner.identityId],
+      )
+      await c.query('COMMIT')
+    })
+    const rejected = await rejectWith(op.operationId, op.planHash, { reason: 'Not now.' })
+    expect(rejected.status, rejected.text).toBe(200)
+    const label = /^human #[1-9][0-9]*$/
+    // The owner holds access.read through the Web App: label and name.
+    const own = await w.owner.browser.call('GET', `/api/v1/operations/${op.operationId}`)
+    expect(own.body.approval.decisions[0]).toMatchObject({
+      approverIdentityId: w.owner.identityId,
+      approverName: 'Owner Person',
+    })
+    expect(own.body.approval.decisions[0].approverLabel).toMatch(label)
+    // A viewer (no access.read) reads the operation and the plan: the label only.
+    const viewer = await w.invitePerson(`viewer-${Date.now()}@example.test`, 'viewer', {
+      kind: 'global',
+    })
+    for (const path of [`/api/v1/operations/${op.operationId}`, `/api/v1/plans/${op.id}`]) {
+      const read = await viewer.browser.call('GET', path)
+      expect(read.status, read.text).toBe(200)
+      expect(read.body.approval.decisions[0]).toMatchObject({ approverName: null })
+      expect(read.body.approval.decisions[0].approverLabel).toMatch(label)
+      expect(read.text).not.toContain('Owner Person')
+      expect(read.text).not.toMatch(/@example\.test/)
+    }
+    // An agent with targets.read only: the label only, in every operation and plan tool.
+    const agent = new McpCaller(
+      w.app,
+      (
+        await w.mcpToken(
+          await w.mcpClient(`Names ${Date.now()}`),
+          ['targets.read'],
+          ['nonprod', 'prod'],
+        )
+      ).access_token,
+    )
+    for (const [tool, args] of [
+      ['operation_get', { operationId: op.operationId }],
+      ['operation_list', { planId: op.id }],
+      ['plan_get', { planId: op.id }],
+    ] as const) {
+      const result = await agent.call(tool, args)
+      const text = JSON.stringify(result)
+      expect(text, tool).toContain('human #')
+      expect(text, tool).not.toContain('Owner Person')
+      expect(text, tool).not.toMatch(/@example\.test/)
+    }
+    // Never an email, even for a person who may see names, when no display name is set.
+    await w.db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query(`UPDATE auth.identities SET display_name = NULL WHERE identity_id = $1`, [
+        w.owner.identityId,
+      ])
+      await c.query('COMMIT')
+    })
+    const unnamed = await w.owner.browser.call('GET', `/api/v1/operations/${op.operationId}`)
+    expect(unnamed.body.approval.decisions[0].approverName).toBeNull()
+    expect(JSON.stringify(unnamed.body.approval)).not.toMatch(/@example\.test/)
+    const queueOp = await awaiting()
+    const queue = await w.owner.browser.call('GET', '/api/v1/approvals')
+    const item = queue.body.items.find(
+      (i: { operationId: string }) => i.operationId === queueOp.operationId,
+    )
+    expect(item.requester.name).toBeNull()
+    expect(item.requester.label).toMatch(label)
+    expect(JSON.stringify(item.requester)).not.toMatch(/@example\.test/)
+    await w.owner.browser.call('POST', `/api/v1/operations/${queueOp.operationId}/cancel`, {})
+  })
+
+  it('REV-APR round 3: a plan that can no longer be applied names no covering window', async () => {
+    const plan = await productionTargetPlan()
+    await w.owner.reauth()
+    const withdrawn = await w.owner.browser.call('POST', `/api/v1/plans/${plan.id}/withdraw`, {})
+    expect(withdrawn.status, withdrawn.text).toBe(200)
+    const read = await w.owner.browser.call('GET', `/api/v1/plans/${plan.id}`)
+    expect(read.body.state).toBe('withdrawn')
+    expect(read.body.confirmation.coveredByWindow).toBeNull()
+  })
+
   it('UXT-5 N3: each queue card says what changes, where, who asked and until when', async () => {
     const op = await awaiting()
     const queue = await w.owner.browser.call('GET', '/api/v1/approvals')
@@ -1311,7 +1411,9 @@ describe('maturation round 2: rejection reason, queue cards, who canceled, expir
       via: 'web',
       clientId: null,
     })
-    expect(typeof item.requester.name).toBe('string')
+    // The label always; the display name only when one is set, never an email (REV-APR round 3).
+    expect(item.requester.label).toMatch(/^human #[1-9][0-9]*$/)
+    expect(item.requester.name === null || !item.requester.name.includes('@')).toBe(true)
     expect(Date.parse(item.expiresAt)).toBeGreaterThan(Date.now())
     const read = await w.owner.browser.call('GET', `/api/v1/operations/${op.operationId}`)
     expect(item.expiresAt).toBe(read.body.approval.expiresAt)

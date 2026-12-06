@@ -1266,10 +1266,22 @@
                   }
                 ]
               },
+              "label": {
+                "anyOf": [
+                  {
+                    "pattern": "^(human|service) #[1-9][0-9]{0,9}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The pseudonymous label (`human #n`), as the audit names people."
+              },
               "name": {
                 "anyOf": [
                   {
-                    "description": "The person behind the request (display name or email); null when unknown or erased.",
+                    "description": "The display name of the person behind the request (never an email); null when unset or erased.",
                     "maxLength": 128,
                     "type": "string",
                     "x-untrusted": true
@@ -1293,6 +1305,7 @@
             },
             "required": [
               "identityId",
+              "label",
               "name",
               "via",
               "clientId",
@@ -1372,7 +1385,7 @@
             "type": "string"
           },
           "reason": {
-            "description": "Why the plan is rejected, at most 1000 characters; shown to the requester as text a person wrote (never as markup or instructions). Never put a secret here: it is stored and shown like the rest of the approval.",
+            "description": "Why the plan is rejected, at most 1000 characters; shown to the requester as text a person wrote (never as markup or instructions). Permanent: it is kept with the approval and in the audit, which cannot be erased, so it must hold no personal data and no secret.",
             "maxLength": 1000,
             "minLength": 1,
             "type": "string"
@@ -18506,7 +18519,6 @@
         "description": "Rejected or expired: plan consumed.",
         "properties": {
           "decisions": {
-            "description": "Who decided and when, oldest first.",
             "items": {
               "properties": {
                 "approverIdentityId": {
@@ -18514,10 +18526,14 @@
                   "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                   "type": "string"
                 },
+                "approverLabel": {
+                  "pattern": "^human #[1-9][0-9]{0,9}$",
+                  "type": "string"
+                },
                 "approverName": {
                   "anyOf": [
                     {
-                      "description": "Display name or email; null if erased.",
+                      "description": "Only with access.read.",
                       "maxLength": 128,
                       "type": "string",
                       "x-untrusted": true
@@ -18543,6 +18559,7 @@
               },
               "required": [
                 "approverIdentityId",
+                "approverLabel",
                 "approverName",
                 "decision",
                 "decidedAt"
@@ -18583,7 +18600,7 @@
           "reason": {
             "anyOf": [
               {
-                "description": "A rejection: why, in the person's words (data); null if none.",
+                "description": "Why it was rejected (data).",
                 "maxLength": 1000,
                 "type": "string",
                 "x-untrusted": true

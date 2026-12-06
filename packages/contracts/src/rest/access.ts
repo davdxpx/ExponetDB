@@ -411,9 +411,15 @@ export const PolicySettingsViewSchema = z
 /** The longest reason a rejection keeps (characters; UXT-5 N2). */
 export const APPROVAL_REASON_MAX_CHARS = 1000
 
-/** Characters a rejection reason never holds: control characters other than tab and line breaks. */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the purpose
-const REASON_CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/
+/**
+ * Characters a rejection reason never holds (REV-APR round 3): the set MCP escapes in foreign
+ * text (C0 other than tab and line breaks, DEL and C1 including U+009B, soft hyphen, bidi
+ * marks and overrides, zero-width and invisible format characters, line and paragraph
+ * separators, BOM, interlinear annotations and tag characters).
+ */
+const REASON_CONTROL =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the purpose
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB]|[\u{E0000}-\u{E007F}]/u
 
 export const ApprovalViewSchema = z
   .object({
@@ -507,9 +513,14 @@ export const ApprovalQueueItemSchema = z
     requester: z
       .object({
         identityId: IdentityIdSchema.nullable(),
+        label: z
+          .string()
+          .regex(/^(human|service) #[1-9][0-9]{0,9}$/)
+          .nullable()
+          .meta({ description: 'The pseudonymous label (`human #n`), as the audit names people.' }),
         name: untrustedText(
           128,
-          'The person behind the request (display name or email); null when unknown or erased.',
+          'The display name of the person behind the request (never an email); null when unset or erased.',
         ).nullable(),
         via: z.enum(['web', 'rest', 'mcp', 'cli', 'ci', 'system']),
         clientId: OAuthClientIdSchema.nullable(),
@@ -644,12 +655,13 @@ export const ApprovalRejectRequestSchema = ApprovalDecisionRequestSchema.extend(
     .max(APPROVAL_REASON_MAX_CHARS)
     .refine((text) => text.trim().length > 0, { message: 'A reason is not blank.' })
     .refine((text) => !REASON_CONTROL.test(text), {
-      message: 'A reason holds no control characters other than tabs and line breaks.',
+      message:
+        'A reason holds no control, invisible or direction-changing characters (tabs and line breaks are fine).',
     })
     .optional()
     .meta({
       description:
-        'Why the plan is rejected, at most 1000 characters; shown to the requester as text a person wrote (never as markup or instructions). Never put a secret here: it is stored and shown like the rest of the approval.',
+        'Why the plan is rejected, at most 1000 characters; shown to the requester as text a person wrote (never as markup or instructions). Permanent: it is kept with the approval and in the audit, which cannot be erased, so it must hold no personal data and no secret.',
     }),
 }).meta({ id: 'ApprovalRejectRequest' })
 

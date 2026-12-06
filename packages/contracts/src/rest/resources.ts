@@ -1606,21 +1606,19 @@ export const OperationApprovalSchema = z
     outcome: z.enum(['pending', 'approved', 'rejected', 'expired', 'withdrawn']),
     expiresAt: TimestampSchema.nullable(),
     // Maturation round 2 (UXT-5 N2, N10), additive.
-    reason: untrustedText(1000, "A rejection: why, in the person's words (data); null if none.")
-      .nullable()
-      .optional(),
+    reason: untrustedText(1000, 'Why it was rejected (data).').nullable().optional(),
     decisions: z
       .array(
         z.object({
           approverIdentityId: IdentityIdSchema,
-          approverName: untrustedText(128, 'Display name or email; null if erased.').nullable(),
+          approverLabel: z.string().regex(/^human #[1-9][0-9]{0,9}$/),
+          approverName: untrustedText(128, 'Only with access.read.').nullable(),
           decision: z.enum(['approved', 'rejected']),
           decidedAt: TimestampSchema,
         }),
       )
       .max(16)
-      .optional()
-      .meta({ description: 'Who decided and when, oldest first.' }),
+      .optional(),
   })
   .meta({ id: 'OperationApproval', description: 'Rejected or expired: plan consumed.' })
 
