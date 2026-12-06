@@ -215,5 +215,30 @@ merged tree:
 | `bun run test:e2e` | 10 of 10 files, 52 of 52 tests |
 | Lab `up.sh --rebuild` + `break-glass-e2e.ts` | exit 0; activation with the bound proof; `op_01M94BRZ8HP2H2QX57HQ1875T6` succeeded, applied, verification passed |
 
+
+## 9. Final merge: backend head `dec3d4d3` (with `main` `ee6f27f8`)
+
+REV-BGUI round 2 verdict: merge; R2-1 (focus after a banner revoke) fixed
+in `1aa5d53` (an optional `onCloseAutoFocus` on the confirm dialogs; a
+test asserts `document.activeElement`). Merge `d18e17b`. The conflicts were
+unions with the approvals work in `main`: the step-up target, which now
+carries both `activation` and the authorization window's `plans`; the
+step-up page's action names and the bound activation summary next to the
+plan list; the confirm dialog's `onCloseAutoFocus` next to
+`productionCue`; the plan page's break-glass block next to the
+confirmation requirements list. The `notify.channel.*` plan titles are
+identical on both sides, one copy each.
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` (root) | 29 of 29 tasks |
+| `check`, `boundaries`, `verify:generated`, `ui-safety`, `third-party`, `secrets` | pass |
+| `golden:history origin/main` | intact against `ee6f27f8` (453 vectors, 21 frozen bundles, 80 MCP tool versions) |
+| Web App | 176 files, 2608 tests passed |
+| CLI | 252 tests passed |
+| ui-patterns | 1152 tests passed |
+| `bun run test:e2e` | 10 of 10 files, 52 of 52 tests (after a container restart had stopped Docker; services started again) |
+| Lab `up.sh --rebuild` + walk | exit 0; bound proof; `op_01M94H7GCTVS9R0Y8H9J9J836H` succeeded, applied, verification passed |
+
 Nothing was run against a real host; no ExponetDB, Coolify, Supabase or
 REOSA MCP or connector tool was used.
