@@ -233,6 +233,12 @@ describe('the credentials hand-off', () => {
       expect(document.querySelector('[data-credential-statement] pre')).not.toBeNull(),
     )
     expect(document.querySelector('[data-statement-deadline]')).toHaveTextContent('2026-10-14')
+    // A deadline ahead reads as a remainder with its version, never "dated in the future" (UXT-2 round 2 F-N2).
+    const deadline = document.querySelector('[data-statement-deadline]')
+    expect(deadline).toHaveTextContent(
+      /^Version 2 waits for this change until (in \d+ (min|h|d)|passed .+|now) \(2026-10-14 08:06 UTC\)$/,
+    )
+    expect(deadline).not.toHaveTextContent('dated in the future')
     // Superseded by another hand-over: the statement goes, with a warning.
     w.credentials.set(CLUSTER, [
       credential(),
