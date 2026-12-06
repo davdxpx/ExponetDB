@@ -451,6 +451,9 @@ export const plansMessages = {
     'Within about 30 seconds of the change the worker sees the old password refused, signs in with the new one, makes it active and retires the old one. Until then ExponetDB reads that need {role} can fail.',
   'credentials.order':
     'This cluster is not confirmed yet: hand over the observer password first, then confirm the cluster on its page. The other roles can be handed over after the confirmation.',
+  'credentials.order.next':
+    'The observer password is active. Next, confirm the cluster on its page; the other roles can be handed over after the confirmation.',
+  'credentials.rotate.titleOptional': 'Only to change it: rotate this password without an outage',
   'credentials.role.afterConfirm': '{role} (after the cluster is confirmed)',
   'credentials.refused.notConfirmed':
     'Only the observer password can be handed over before the cluster is confirmed. Confirm the cluster on its page, then hand over this role. Nothing was stored.',
@@ -459,7 +462,7 @@ export const plansMessages = {
   'credentials.statement.title': 'Run this on the cluster',
   'credentials.statement.rotate':
     'It switches the role to the password of version {version} (as a SCRAM verifier derived in this browser). The old password stops working at that moment; the worker switches within the check interval. Run it only while this statement is shown: it is hidden as soon as version {version} is no longer waiting.',
-  'credentials.statement.deadline': 'Version waits for this change until',
+  'credentials.statement.deadline': 'Version {version} waits for this change until',
   'credentials.statement.gone':
     'The statement of version {version} was hidden because that version is now {state}. Do not run a copy of it: the cluster would get a password ExponetDB no longer holds. Hand over a new password to rotate again.',
   'credentials.node.title': 'This cluster is managed by a node agent',

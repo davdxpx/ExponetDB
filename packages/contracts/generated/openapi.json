@@ -4888,7 +4888,7 @@
           "endpointHost": {
             "anyOf": [
               {
-                "description": "Endpoint host name (no scheme, port, path or user info).",
+                "description": "Endpoint host name (no scheme, port, path or user info). Reserved suffixes (.local, .localhost, .internal, .invalid, .test, .example) are refused.",
                 "maxLength": 253,
                 "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$",
                 "type": "string"
@@ -8203,6 +8203,16 @@
                   "targetId": {
                     "description": "tgt_ id (ULID).",
                     "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                    "type": "string"
+                  },
+                  "targetState": {
+                    "description": "The lifecycle state of the placed target: `registered` means its registration is not finished (planning the registration of this database again with the same path resumes it); the other states are a real target.",
+                    "enum": [
+                      "registered",
+                      "active",
+                      "suspended",
+                      "decommissioned"
+                    ],
                     "type": "string"
                   }
                 },
