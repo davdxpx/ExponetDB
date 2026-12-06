@@ -25,10 +25,12 @@ const ME = {
   session: {},
   bindings: [],
   // An administrator's reads, so the navigation offers every section (UXT-3 round 2 F-9).
-  effectivePermissions: ['access.read', 'audit.read', 'policy.manage'].map((permission) => ({
-    permission,
-    scopes: [{ kind: 'global' }],
-  })),
+  effectivePermissions: ['access.read', 'audit.read', 'policy.manage', 'nodes.read'].map(
+    (permission) => ({
+      permission,
+      scopes: [{ kind: 'global' }],
+    }),
+  ),
 }
 
 function mount(path: string, me: unknown = ME) {
@@ -114,6 +116,8 @@ describe('the icon rail and the section menu', () => {
     const rail = screen.getByRole('navigation', { name: 'Main navigation' })
     const links = within(rail).getAllByRole('link')
     expect(links.map((link) => link.textContent)).not.toContain('Audit')
+    // Infrastructure is a nodes.read section: not offered, rather than refused (REV-WEB1 round 3).
+    expect(links.map((link) => link.textContent)).not.toContain('Infrastructure')
     // Access keeps the pages that serve the person's own clients, and goes to the first of them.
     expect(within(rail).getByRole('link', { name: 'Access' })).toHaveAttribute(
       'href',

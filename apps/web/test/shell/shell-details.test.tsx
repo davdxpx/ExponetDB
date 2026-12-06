@@ -51,7 +51,7 @@ describe('the tooltips of the icon rail', () => {
     setSidebarMode('collapsed')
     const world = new World()
     // An auditor's permission: the rail offers Audit only to someone who can read it (F-9).
-    world.permissions = ['audit.read']
+    world.permissions = ['audit.read', 'nodes.read']
     mountApp('/audit', world)
     await screen.findByRole('heading', { level: 1, name: 'Audit' })
     const keys: Record<string, string> = {

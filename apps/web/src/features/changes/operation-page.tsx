@@ -512,6 +512,7 @@ function OperationView({
       <VerificationFailuresBlock
         runs={operation.verifications ?? []}
         targetPath={operation.subject.targetPath}
+        targetId={operation.subject.targetId}
         projectId={plan === undefined ? undefined : planBundlesOf(plan)?.projectId}
         names={new Map((operation.migrations ?? []).map((m) => [m.migrationId, m.name] as const))}
       />
@@ -925,36 +926,33 @@ function MigrationNextSteps({
 }
 
 /**
- * What kind of failure a retry follows, from the SQLSTATE class as the server's
- * failure-and-recovery.md §1.1 sorts it (UXT-1 round 2 N-02): a transient one clears by itself, an
- * environment one needs the database server fixed first, any other only the server's word that
- * the same revision can run again. Wording only: the server decides whether retry is offered.
+ * The failures the server calls transient (`statementFailure` in packages/application/src/views.ts
+ * on main): a lock timeout, SQLSTATE class 40 and 55P03 (UXT-1 round 2 N-02, REV-WEB1 R3-2). The
+ * same set, exactly, so a retry reads "clears by itself" only where the server offers retry first.
+ * `test/changes/retry-kind.test.ts` reads the server's rule and fails when the two differ. It goes
+ * once the server sends the failure kind itself (MIG's `MigrationProgress.failureKind`).
  */
-const RETRY_KIND_BY_CODE: Readonly<Record<string, 'transient' | 'environment'>> = {
-  '55P03': 'transient', // lock_not_available
-  '55006': 'transient', // object_in_use
-  '57P04': 'environment', // database_dropped
-  '53400': 'environment', // configuration_limit_exceeded
-}
+export const TRANSIENT_FAILURE = {
+  errorCodes: ['MIGRATION_LOCK_TIMEOUT'],
+  sqlstateClasses: ['40'],
+  sqlstates: ['55P03'],
+} as const
 
 export function retryKind(m: {
   readonly errorCode: string | null
   readonly sqlstate: string | null
-}): 'transient' | 'environment' | 'other' {
-  if (m.errorCode === 'MIGRATION_LOCK_TIMEOUT') return 'transient'
-  const sqlstate = m.sqlstate ?? ''
-  if (!/^[0-9A-Z]{5}$/.test(sqlstate)) return 'other'
-  const byCode = RETRY_KIND_BY_CODE[sqlstate]
-  if (byCode !== undefined) return byCode
-  const kind = sqlstate.slice(0, 2)
-  if (['08', '40', '57', '72'].includes(kind)) return 'transient'
-  if (['53', '58', 'F0'].includes(kind)) return 'environment'
-  return 'other'
+}): 'transient' | 'other' {
+  if (TRANSIENT_FAILURE.errorCodes.some((code) => code === m.errorCode)) return 'transient'
+  const sqlstate = m.sqlstate
+  if (sqlstate === null) return 'other'
+  if (TRANSIENT_FAILURE.sqlstates.some((code) => code === sqlstate)) return 'transient'
+  return TRANSIENT_FAILURE.sqlstateClasses.some((c) => sqlstate.startsWith(c))
+    ? 'transient'
+    : 'other'
 }
 
 const RETRY_TEXT: Readonly<Record<ReturnType<typeof retryKind>, () => string>> = {
   transient: () => t('migrationFailure.step.retryTransient'),
-  environment: () => t('migrationFailure.step.retryEnvironment'),
   other: () => t('migrationFailure.step.retry'),
 }
 
@@ -1106,18 +1104,25 @@ function layerLines(run: VerificationRun): readonly { layer: string; text: strin
 function VerificationFailuresBlock({
   runs,
   targetPath,
+  targetId,
   projectId,
   names,
 }: {
   readonly runs: readonly VerificationRun[]
   readonly targetPath: string | null
+  readonly targetId: string | null
   /** The plan's project, when the plan was read: "Correct verify.sql" stores there. */
   readonly projectId: string | undefined
   /** The names of the operation's migrations, by id. */
   readonly names: ReadonlyMap<string, string>
 }): ReactNode {
   const Link = useLinkComponent()
+  const me = useMe()
   const environment = targetPath === null ? undefined : targetPathParts(targetPath)?.environment
+  // Storing a verify revision is a migrations.plan record, as in the ledger (REV-WEB1 R3-3).
+  const mayPlan =
+    projectId !== undefined &&
+    holdsAt(me, 'migrations.plan', { projectId, ...(targetId === null ? {} : { targetId }) })
   const history =
     targetPath === null ? undefined : targetHrefOf(targetPath, '/migrations?view=history')
   const draft = targetPath === null ? undefined : targetHrefOf(targetPath, '/sql?mode=draft')
@@ -1252,10 +1257,15 @@ function VerificationFailuresBlock({
           )}
         </p>
       ) : null}
-      {projectId === undefined || targetPath === null || environment === undefined ? null : (
+      {!mayPlan ||
+      projectId === undefined ||
+      targetPath === null ||
+      environment === undefined ? null : (
         <div className="flex flex-wrap gap-2" data-verify-revision="">
           {shown
-            .filter((run) => run.status !== 'passed' && names.has(run.migrationId))
+            // Only a verification that ran and found its checks failing: not a pending run, not
+            // an error (a timeout is retried, not corrected) (REV-WEB1 R3-3).
+            .filter((run) => run.status === 'failed' && names.has(run.migrationId))
             .map((run) => (
               <ReviseButton
                 key={run.verificationId}

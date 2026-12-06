@@ -525,6 +525,25 @@ describe('revising a pending migration (UXT-1 F-10, F-13)', () => {
       defaults: { role: 'migrator', searchPath: ['public'] },
     })
     expect(await axeViolations()).toEqual([])
+    // The same files again: the store answers "unchanged", which never reads as stored.
+    w.on('POST', new RegExp(`/api/v1/projects/${PROJECT}/bundles$`), {
+      items: [
+        {
+          migrationId: PENDING,
+          name: 'add_invoices',
+          checksum: `sha256:c1:${'c'.repeat(64)}`,
+          revision: 2,
+          status: 'unchanged',
+        },
+      ],
+    })
+    await user.click(store)
+    await waitFor(() =>
+      expect(within(sheet).getByRole('status')).toHaveTextContent(
+        'already holds exactly these files (revision 2): nothing new was stored',
+      ),
+    )
+    expect(within(sheet).getByRole('status')).not.toHaveTextContent('Stored as revision')
   })
 
   it('says when the bundle store holds no revision (none) instead of an empty form', async () => {

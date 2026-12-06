@@ -43,6 +43,7 @@ export type Requirement =
   | 'permission:registry.manage'
   | 'permission:plans.approve'
   | 'permission:policy.manage'
+  | 'permission:nodes.read'
 
 export type SectionId =
   | 'overview'
@@ -213,28 +214,28 @@ export const GLOBAL_NAV: readonly NavItem[] = [
     label: 'Servers',
     path: '/infrastructure/servers',
     section: 'infrastructure',
-    requires: [],
+    requires: ['permission:nodes.read'],
   },
   {
     id: 'clusters',
     label: 'Clusters',
     path: '/infrastructure/clusters',
     section: 'infrastructure',
-    requires: [],
+    requires: ['permission:nodes.read'],
   },
   {
     id: 'nodes',
     label: 'Nodes',
     path: '/infrastructure/nodes',
     section: 'infrastructure',
-    requires: [],
+    requires: ['permission:nodes.read'],
   },
   {
     id: 'certificates',
     label: 'Certificates',
     path: '/infrastructure/certificates',
     section: 'infrastructure',
-    requires: [],
+    requires: ['permission:nodes.read'],
   },
   {
     id: 'backups',
