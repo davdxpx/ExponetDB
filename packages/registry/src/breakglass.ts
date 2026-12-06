@@ -105,6 +105,7 @@ export function grantUsable(
 
 export async function recordBreakGlassGrant(
   tx: Tx,
+  hold: RowHold,
   input: {
     readonly grantId: string
     readonly identityId: string
@@ -117,6 +118,7 @@ export async function recordBreakGlassGrant(
     readonly activationId?: string
   },
 ): Promise<BreakGlassGrant> {
+  hold.requireIdentity(input.identityId, 'grant')
   const { rows } = await tx.query(
     'registry.breakglass.insert',
     `INSERT INTO breakglass.grants
@@ -137,6 +139,8 @@ export async function recordBreakGlassGrant(
   )
   const row = rows[0]
   if (row === undefined) throw new Error('the grant was not recorded')
+  // The new grant row is this transaction's own: nobody else can lock it before it commits.
+  hold.adoptGrant(input.grantId)
   if (input.activationId !== undefined) {
     await tx.query(
       'registry.breakglass.link_activation',
@@ -460,8 +464,10 @@ export type BreakGlassReviewOutcome = 'reviewed' | 'not_found' | 'already_review
  */
 export async function reviewBreakGlassGrant(
   tx: Tx,
+  hold: RowHold,
   input: { readonly grantId: string; readonly reviewerId: string; readonly note: string },
 ): Promise<BreakGlassReviewOutcome> {
+  hold.requireIdentity(input.reviewerId, 'review')
   const { rows } = await tx.query(
     'registry.breakglass.review',
     `UPDATE breakglass.grants g
@@ -494,6 +500,7 @@ export function planBreakGlass(plan: Pick<PlanRecord, 'body'>): BreakGlass | und
 /** Records an activation (break-glass.md §8.3): insert-only, the time is the database's. */
 export async function recordBreakGlassActivation(
   tx: Tx,
+  hold: RowHold,
   input: {
     readonly activationId: string
     readonly identityId: string
@@ -507,6 +514,7 @@ export async function recordBreakGlassActivation(
     readonly targetCount: number
   },
 ): Promise<void> {
+  hold.requireIdentity(input.identityId, 'activation')
   await tx.query(
     'registry.breakglass.activation',
     `INSERT INTO breakglass.activations (activation_id, identity_id, incident_ref, risk_tier,
