@@ -162,10 +162,31 @@ visual pattern work), not changed here.
 
 ## 4. Hand-offs and open items
 
-- **AGT**: MCP `operation_get` does not carry `errorReason`/`errorRemediation`
-  (five toolVersions and the token budget); the two new reads have no MCP tools.
+- **AGT**: resolved by REV-DBX P2-3 (§5): the reason and its fix are in AGT's
+  `failure` object, MCP included; the two new reads still have no MCP tools.
 - **WEB-1**: remaining F11 items (§1).
 - **WEB-2**: the credentials page still uses the interstitial layout, not the
   app frame; the `ShadowScrollArea` scroll affordance (F13).
 - **Owner**: OD-100 (b) worker self-rotation.
 - F8 (attach a cluster to a server) was outside this scope.
+
+## 5. REV-DBX resolution (2026-12-06)
+
+Review: `reviews/REV-DBX.md` on `feat/maturation-review-dbx` (`751ec48`),
+verdict "merge after fixes", no P0/P1. Each finding with its commit:
+
+| Finding | Resolution | Commit |
+|---|---|---|
+| **P2-1** staged steps on agent-managed clusters | One server rule `handOverMode(management_mode)` (registry) used by the verification round and named on the credential list (`handOver.mode`: `staged` external, `node` agent-managed). The page shows the staged steps and statement only for `staged`; `node` shows the node rotation and no hand-over fields; no answer, no offer. The cluster page's hand-over "Rotate" link only for `staged`. Web tests for both modes and for "unknown" | `48b843c3` |
+| **P2-2** a statement outlives its version | Statement bound to its credential id, with `waitUntil` (server) as deadline; hidden with "do not run a copy" once the version is not pending (activated, superseded, expired). Expired waits fail as `cluster_change_not_seen`. Server recourse proven on PostgreSQL 17: after a stale copy breaks the active password, a new staged hand-over waits and its statement repairs the role (the frozen `registry` bundle forbids reviving a failed version, so no automatic re-activation); documented in credentials-and-roles §5 | `48b843c3` |
+| **P2-3** merge onto `main`; one remediation | `main` (AGT #82, then WEB-2 #81) merged, generated files regenerated. `errorReason`/`errorRemediation` (never released) removed; AGT's `failure` gains `reason` and, for a known setup step, carries that step's fix as `remediation`; one remediation source per code (the guidance table), no constant names in catalog text. MCP sees it: `operation_get`, `operation_list`, `operation_cancel`, `plan_apply` → 4, `migration_verify` → 5, digests appended, tool-list pins re-pinned with the reason. `golden:history origin/main` intact | `b6ec6fd6`, `a84272de`, `954d0940` |
+| P3-1 known-wrong login every 30 s | Staged version tried at every round for 10 min, then once per 5-min window (~300 tries/day); unit-tested schedule; the steps say so | `48b843c3` |
+| P3-2 `database user` source | Added to the read-session sources; tested with `ALTER ROLE … IN DATABASE … SET` | `d4c4fb0b` |
+| P3-3 "changed only" hides read-session rows | They stay, with their "not visible" note | `d4c4fb0b` |
+| P3-4 reveal offered where refused | `GET /enrollment-tokens` (own tokens, server `revealUntil`, state); Reveal only when the server lists it revealable, until then, "only you"; revealed elsewhere, used, expired, applied by another person told apart; REST and web tests | `66aed902` |
+| P3-5 message contradicts the reasons | `PRECONDITION_FAILED` message covers both meanings ("an object changed, or a setup step is missing") | `b6ec6fd6` |
+| P3-6 fragment traps | A removed fragment reloads (same page only); the skip link focuses `#content` without changing the address (no reload of `/approvals#operation=…`); tests for both | `b4d9adaf` |
+| P3-7 smaller items | Statement uses the server's `roleName` (fixture corrected to `exponetdb_reader`); lab retrofit detects a PKI in the store when the key file is missing (verified on the lab); `krb_server_keyfile` withheld (`_keyfile`); Reveal re-renders when the server's window ends | `48b843c3`, `6dbee03e`, `d4c4fb0b`, `66aed902` |
+
+Checks after the fixes (this container): see §6.
+

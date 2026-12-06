@@ -1194,10 +1194,12 @@ describe('a repeated sighting of an open finding (VC-041)', () => {
 describe('the cluster settings and roles of a target (maturation DBX, UXT-2 F9)', () => {
   it('reads pg_settings live as the observer and never reads a value that can carry a secret', async () => {
     const secret = `jwt-${Date.now().toString(36)}-do-not-show`
+    // The target's own database: other tests swap the module's databaseName for a while.
+    const db = (await fresh(target)).placement?.databaseName ?? databaseName
     await runAsSuperuser(pg17, 'postgres', [
-      `ALTER DATABASE "${databaseName}" SET app.settings_jwt_secret = '${secret}'`,
+      `ALTER DATABASE "${db}" SET app.settings_jwt_secret = '${secret}'`,
       // The observer's own per-database setting is the read's, not the cluster's (REV-DBX P3-2).
-      `ALTER ROLE exponetdb_observer IN DATABASE "${databaseName}" SET work_mem = '77MB'`,
+      `ALTER ROLE exponetdb_observer IN DATABASE "${db}" SET work_mem = '77MB'`,
     ])
     try {
       const list = await listTargetSettings(snapshotDeps(), await fresh(target))
@@ -1239,8 +1241,8 @@ describe('the cluster settings and roles of a target (maturation DBX, UXT-2 F9)'
       })
     } finally {
       await runAsSuperuser(pg17, 'postgres', [
-        `ALTER DATABASE "${databaseName}" RESET app.settings_jwt_secret`,
-        `ALTER ROLE exponetdb_observer IN DATABASE "${databaseName}" RESET work_mem`,
+        `ALTER DATABASE "${db}" RESET app.settings_jwt_secret`,
+        `ALTER ROLE exponetdb_observer IN DATABASE "${db}" RESET work_mem`,
       ])
     }
   })
