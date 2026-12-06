@@ -1,6 +1,7 @@
 import { actionDefinition, isActionId } from '@exponetdb/contracts'
 import { describe, expect, it } from 'vitest'
 import {
+  ACCESS_ENGINE_KINDS,
   DISPATCH_EXEMPT_KINDS,
   dispatchCoveredKinds,
   workerKinds,
@@ -32,18 +33,15 @@ describe('the dispatch admission covers every kind the worker runs (STB-05)', ()
     for (const name of Object.keys(DISPATCH_EXEMPT_KINDS)) expect(names).toContain(name)
   })
 
-  // REV-STAB F2, OD-85: the privilege-granting access kinds start without a dispatch re-check
-  // (pre-existing). This pins the exact list: it fails when the exemption changes, and the
-  // acceptance of OD-85 is an access-engine re-check that lets this list become empty.
-  it('exempts exactly the access kinds, whose own engine evaluates them (OD-85 open)', () => {
-    expect(Object.keys(DISPATCH_EXEMPT_KINDS).sort()).toEqual([
-      'access.identity.enable',
-      'access.identity.erase',
-      'access.policy_settings.update',
-      'access.role_binding.create',
-      'access.role_binding.delete',
-    ])
-    for (const reason of Object.values(DISPATCH_EXEMPT_KINDS)) expect(reason).toContain('OD-85')
+  // REV-STAB F2, OD-85: the access kinds used to start without a dispatch re-check. D-25 (OD-85
+  // option (a), provisionally; REV-ACC R-1) re-checks the applier's live authority and the
+  // approvals for them, so the exemption list is empty: the designed acceptance of this test.
+  it('exempts no kind: the access kinds are re-checked for authority and approvals (D-25)', () => {
+    expect(Object.keys(DISPATCH_EXEMPT_KINDS)).toEqual([])
+    for (const name of ACCESS_ENGINE_KINDS) {
+      expect(names).toContain(name)
+      expect(covered.has(name), name).toBe(true)
+    }
   })
 
   it('covers the kinds the stability report named', () => {

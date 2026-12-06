@@ -13,6 +13,192 @@
       }
     },
     "schemas": {
+      "AccessReview": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AccessReviewItem"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "More bindings exist when set: pass it as `cursor` for the next page."
+          },
+          "observedAt": {
+            "description": "The database instant this page was read at (one statement per page).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "observedAt",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "AccessReviewItem": {
+        "properties": {
+          "binding": {
+            "$ref": "#/components/schemas/RoleBinding"
+          },
+          "flags": {
+            "description": "Why a reviewer should look: no end, the global scope, the owner role, a machine identity.",
+            "items": {
+              "enum": [
+                "no_end",
+                "global_scope",
+                "owner_role",
+                "service_account"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "grantedBy": {
+            "properties": {
+              "identityId": {
+                "anyOf": [
+                  {
+                    "description": "idn_ id (ULID).",
+                    "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "label": {
+                "anyOf": [
+                  {
+                    "pattern": "^(?:human|service) #[1-9][0-9]{0,9}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "identityId",
+              "label"
+            ],
+            "type": "object"
+          },
+          "identity": {
+            "properties": {
+              "displayName": {
+                "anyOf": [
+                  {
+                    "description": "Display name; null when unset or erased.",
+                    "maxLength": 128,
+                    "type": "string",
+                    "x-untrusted": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "id": {
+                "description": "idn_ id (ULID).",
+                "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "human",
+                  "service"
+                ],
+                "type": "string"
+              },
+              "label": {
+                "pattern": "^(?:human|service) #[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "invited",
+                  "active"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "label",
+              "displayName",
+              "state"
+            ],
+            "type": "object"
+          },
+          "lastUseRecorded": {
+            "const": false,
+            "type": "boolean"
+          },
+          "lastUsedAt": {
+            "type": "null"
+          },
+          "productionTargets": {
+            "properties": {
+              "count": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "paths": {
+                "items": {
+                  "maxLength": 160,
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              }
+            },
+            "required": [
+              "count",
+              "paths"
+            ],
+            "type": "object"
+          },
+          "scopeName": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The registry name of the scope (a path or slugs); null for global."
+          }
+        },
+        "required": [
+          "binding",
+          "identity",
+          "scopeName",
+          "grantedBy",
+          "productionTargets",
+          "lastUsedAt",
+          "lastUseRecorded",
+          "flags"
+        ],
+        "type": "object"
+      },
       "AccessRole": {
         "description": "An ExponetDB login role on a managed cluster; its PostgreSQL role name is exponetdb_<role>.",
         "enum": [
@@ -309,6 +495,27 @@
                 "type": "null"
               }
             ]
+          },
+          "lastUse": {
+            "description": "Maturation F-14, additive: what the last-use record says and not.",
+            "properties": {
+              "clientRecorded": {
+                "const": false,
+                "description": "Which client used the key (address, agent) is not recorded.",
+                "type": "boolean"
+              },
+              "precisionSeconds": {
+                "description": "lastUsedAt is written at most once in this many seconds: the key may have been used since.",
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "precisionSeconds",
+              "clientRecorded"
+            ],
+            "type": "object"
           },
           "lastUsedAt": {
             "anyOf": [
@@ -806,6 +1013,7 @@
               "role.list",
               "role.get",
               "role_binding.list",
+              "access_review.list",
               "policy_settings.get",
               "approval.list",
               "approval.impact",
@@ -1048,6 +1256,401 @@
           "clientName",
           "sources"
         ],
+        "type": "object"
+      },
+      "ApprovalRules": {
+        "properties": {
+          "approvers": {
+            "properties": {
+              "humanOnly": {
+                "const": true,
+                "type": "boolean"
+              },
+              "permission": {
+                "const": "plans.approve",
+                "type": "string"
+              },
+              "roles": {
+                "items": {
+                  "$ref": "#/components/schemas/RoleId"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "permission",
+              "roles",
+              "humanOnly"
+            ],
+            "type": "object"
+          },
+          "changeBy": {
+            "properties": {
+              "callerIsOwner": {
+                "type": "boolean"
+              },
+              "loosen": {
+                "const": "owner",
+                "description": "Lowering safety, or a change whose effect is unknown, needs an owner (rule access.policy-safety).",
+                "type": "string"
+              },
+              "planKind": {
+                "const": "access.policy_settings.update",
+                "type": "string"
+              },
+              "tighten": {
+                "const": "policy.manage",
+                "description": "Any holder of policy.manage (owner, admin) may tighten.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "planKind",
+              "tighten",
+              "loosen",
+              "callerIsOwner"
+            ],
+            "type": "object"
+          },
+          "requirements": {
+            "items": {
+              "properties": {
+                "appliesTo": {
+                  "items": {
+                    "maxLength": 64,
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "approvals": {
+                  "description": "Approvals the rule requires at the installation (0: the rule asks none).",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "description": {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "ruleId": {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                "source": {
+                  "enum": [
+                    "default",
+                    "setting"
+                  ],
+                  "type": "string"
+                },
+                "targetOverrides": {
+                  "description": "Targets with their own setting of this rule (may require more or fewer).",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "ruleId",
+                "description",
+                "appliesTo",
+                "approvals",
+                "source",
+                "targetOverrides"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "selfApproval": {
+            "properties": {
+              "allowed": {
+                "type": "boolean"
+              },
+              "criticalCoolingSeconds": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "revision": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ruleId": {
+                "const": "approval.self-approval",
+                "type": "string"
+              },
+              "source": {
+                "enum": [
+                  "default",
+                  "setting"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "ruleId",
+              "allowed",
+              "criticalCoolingSeconds",
+              "source",
+              "revision"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "approvers",
+          "selfApproval",
+          "requirements",
+          "changeBy"
+        ],
+        "type": "object"
+      },
+      "AuditAccessDetail": {
+        "properties": {
+          "apiKeyId": {
+            "anyOf": [
+              {
+                "pattern": "^key_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bindingId": {
+            "anyOf": [
+              {
+                "pattern": "^rlb_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "executor": {
+            "anyOf": [
+              {
+                "pattern": "^system:(?:serve|worker|gateway|migrate|maintenance)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The process that executed the change for the actor."
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "identityId": {
+            "anyOf": [
+              {
+                "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "identityLabel": {
+            "anyOf": [
+              {
+                "pattern": "^(?:human|service) #[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "label": {
+            "anyOf": [
+              {
+                "description": "The label or name a person gave the key or account.",
+                "maxLength": 128,
+                "type": "string",
+                "x-untrusted": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lifetimeDays": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "enum": [
+                  "incident"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "roleId": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ruleId": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scopeId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scopeKind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "global",
+                  "product",
+                  "project",
+                  "environment",
+                  "target",
+                  "installation"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scopes": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "maxItems": 64,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "serviceAccountId": {
+            "anyOf": [
+              {
+                "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "serviceAccountLabel": {
+            "anyOf": [
+              {
+                "pattern": "^service #[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tiers": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "prod",
+                    "nonprod"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "type": "object"
       },
       "AuditChain": {
@@ -1528,6 +2131,17 @@
       },
       "AuditEvent": {
         "properties": {
+          "access": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuditAccessDetail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Maturation F-3, additive: who got what in an access change (role binding, policy setting, identity, service account, API key, machine grant) and the executing process. Null for other events."
+          },
           "action": {
             "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)+$",
             "type": "string"
@@ -15153,6 +15767,7 @@
               "role.list",
               "role.get",
               "role_binding.list",
+              "access_review.list",
               "policy_settings.get",
               "approval.list",
               "approval.impact",
@@ -16149,6 +16764,7 @@
               "role.list",
               "role.get",
               "role_binding.list",
+              "access_review.list",
               "policy_settings.get",
               "approval.list",
               "approval.impact",
@@ -17080,6 +17696,7 @@
               "role.list",
               "role.get",
               "role_binding.list",
+              "access_review.list",
               "policy_settings.get",
               "approval.list",
               "approval.impact",
@@ -17598,6 +18215,7 @@
                     "role.list",
                     "role.get",
                     "role_binding.list",
+                    "access_review.list",
                     "policy_settings.get",
                     "approval.list",
                     "approval.impact",
@@ -18063,6 +18681,7 @@
               "role.list",
               "role.get",
               "role_binding.list",
+              "access_review.list",
               "policy_settings.get",
               "approval.list",
               "approval.impact",
@@ -18623,6 +19242,7 @@
               "role.list",
               "role.get",
               "role_binding.list",
+              "access_review.list",
               "policy_settings.get",
               "approval.list",
               "approval.impact",
@@ -19091,6 +19711,10 @@
       },
       "PolicySettings": {
         "properties": {
+          "approvals": {
+            "$ref": "#/components/schemas/ApprovalRules",
+            "description": "Maturation F-10, additive: the approval rules in effect."
+          },
           "rules": {
             "items": {
               "$ref": "#/components/schemas/PolicyRule"
@@ -21679,6 +22303,36 @@
               }
             ]
           },
+          "endReason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "operation",
+                  "identity_erased",
+                  "expired"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a revoked binding ended (additive): removed by an operation, its identity erased, or its end passed. Null while active."
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The end of a time-bound binding (database clock; maturation F-2, additive). Null: no end. A binding past its end grants nothing and reads as `revoked` with `endReason` `expired`, also before the worker marks it."
+          },
           "id": {
             "description": "rlb_ id (ULID).",
             "pattern": "^rlb_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
@@ -21700,7 +22354,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "When the binding stopped granting: the revocation time, or for an expired binding its end (`expiresAt`)."
           },
           "roleId": {
             "$ref": "#/components/schemas/RoleId"
@@ -25963,6 +26618,109 @@
   "jsonSchemaDialect": "https://spec.openapis.org/oas/3.1/dialect/base",
   "openapi": "3.1.1",
   "paths": {
+    "/access-review": {
+      "get": {
+        "operationId": "listAccessReview",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "reach",
+            "required": false,
+            "schema": {
+              "enum": [
+                "production",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,512}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessReview"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "access.read"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Live role bindings that reach production: who, which role where, granted by whom, since and until when (maturation F-2).",
+        "tags": [
+          "access-review"
+        ],
+        "x-exponetdb-action": "access_review.list",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M"
+      }
+    },
     "/api-keys": {
       "get": {
         "operationId": "listApiKeys",
@@ -40238,11 +40996,30 @@
                     "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                     "type": "string"
                   },
+                  "purpose": {
+                    "description": "The incident preset (additive): one target, role viewer, operator or developer, `validForMinutes` at most 1440 and a `reason`; the server refuses anything else with VALIDATION_FAILED.",
+                    "enum": [
+                      "incident"
+                    ],
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "Why the access is needed (required with `purpose` incident): stored in the plan and its audit, never interpreted.",
+                    "maxLength": 500,
+                    "type": "string",
+                    "x-untrusted": true
+                  },
                   "roleId": {
                     "$ref": "#/components/schemas/RoleId"
                   },
                   "scope": {
                     "$ref": "#/components/schemas/BindingScope"
+                  },
+                  "validForMinutes": {
+                    "description": "Time-bound binding (additive): 30 minutes to 365 days; the binding ends this many minutes after planning, on the database clock; the plan names the exact end (`expiresAt` in its content). Absent: no end. Never for the owner role.",
+                    "maximum": 525600,
+                    "minimum": 30,
+                    "type": "integer"
                   }
                 },
                 "required": [

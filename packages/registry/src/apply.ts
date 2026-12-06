@@ -171,8 +171,16 @@ export function registryAcceptDependencies(
       if (requirement.kind !== 'reauth' || actor.reauthAt === null) {
         return false
       }
-      const age = context.policy.clock.nowMs() - Date.parse(actor.reauthAt)
-      return Number.isFinite(age) && age >= 0 && age <= requirement.withinSeconds * 1000
+      // On the database clock, as freshProof and the approvals measure their windows (SEC-04):
+      // a serve host whose clock lags the Control Store must not stretch the window.
+      const { rows } = await tx.query(
+        'registry.reauth.fresh',
+        `SELECT $1::timestamptz <= now AND now - $1::timestamptz <= pg_catalog.make_interval(secs => $2)
+                  AS fresh
+           FROM (SELECT pg_catalog.clock_timestamp() AS now) c`,
+        [actor.reauthAt, requirement.withinSeconds],
+      )
+      return rows[0]?.boolOrNull('fresh') === true
     },
   }
 }

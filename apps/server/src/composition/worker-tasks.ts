@@ -9,7 +9,7 @@ import {
   s3CheckpointExporter,
   verifyAuditChain,
 } from '@exponetdb/audit'
-import { oauth, pruneAuthState } from '@exponetdb/auth'
+import { expireRoleBindings, oauth, pruneAuthState } from '@exponetdb/auth'
 import { maintainDrillFindings } from '@exponetdb/backups'
 import {
   type ControlStore,
@@ -293,6 +293,16 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
       await ctx.store.transaction('operations.approvals.expire', (tx) =>
         expireAwaitingApprovals(tx, WORKER_ACTOR, { clock: ctx.runtime.clock, limit: 1000 }),
       )
+      return undefined
+    },
+  },
+  {
+    // Maturation F-2 (authorization.md §3.2): a lapsed binding already grants nothing;
+    // the sweep marks it revoked (reason expired) and audits it.
+    name: 'access.bindings_expire',
+    intervalSeconds: MINUTE,
+    run: async (ctx) => {
+      await expireRoleBindings(ctx.store, ctx.runtime.clock, { limit: 500 })
       return undefined
     },
   },
