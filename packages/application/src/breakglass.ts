@@ -246,6 +246,10 @@ export class BreakGlassUseCases {
     inProduct: number
     deliveriesQueued: number
   }> {
+    // The person's sign-out epoch when the request began (REV-BG R3-2): a sign-out everywhere or
+    // a recovery committed after it refuses this activation at its lock, even when it came from
+    // the very session that is activating (that session stays live).
+    const signoutEpoch = await readSignoutEpoch(this.#h.store, this.#h.identityOf(caller))
     await this.#h.admit(this.#h.store, 'breakglass.activate', caller)
     const targets: NonNullable<Awaited<ReturnType<typeof findTarget>>>[] = []
     for (const ref of refs) {
@@ -344,7 +348,7 @@ export class BreakGlassUseCases {
             'SELECT pg_advisory_xact_lock($1::int, $2::int)',
             [EXDB_LOCK_NAMESPACE, lockKey2(`breakglass/activate/${identityId}`)],
           )
-          if (!(await lockActiveOwner(tx, this.#d.credential(caller), identityId))) {
+          if (!(await lockActiveOwner(tx, this.#d.credential(caller), identityId, signoutEpoch))) {
             throw new AuthError('PERMISSION_DENIED')
           }
           const external =
@@ -913,8 +917,9 @@ export class BreakGlassUseCases {
     const actor = this.#h.planActor(caller)
     return this.#h.store.transaction('application.breakglass.revoke_all', async (tx) => {
       await this.#h.authorize(tx, 'breakglass.revoke', caller, INSTALLATION)
-      const replay = await this.#beginIdempotent(tx, caller, idempotency)
-      if (replay !== undefined) return BreakGlassRevokeAllResultSchema.parse(replay)
+      // An emergency stop always runs (REV-BG R3-1): a retry with the same key revokes what is
+      // open now, never answers the earlier result; another body is still refused.
+      const replayed = (await this.#beginIdempotent(tx, caller, idempotency)) !== undefined
       const isOwner = (await ownersAndAdmins(tx, { admins: false })).includes(identityId)
       const revoked: string[] = []
       let plansInvalidated = 0
@@ -942,8 +947,9 @@ export class BreakGlassUseCases {
         plansInvalidated,
         operationsStopped,
         observedAt: rows[0]?.text('now'),
+        ...(replayed ? { replayed: true } : {}),
       })
-      await this.#completeIdempotent(tx, caller, idempotency, result)
+      if (!replayed) await this.#completeIdempotent(tx, caller, idempotency, result)
       return result
     })
   }
@@ -1791,10 +1797,23 @@ async function claimWebProof(
   return rows[0]?.text('reauth_event_id')
 }
 
+/** The person's sign-out epoch as committed now (0 before the first sign-out), as text. */
+async function readSignoutEpoch(q: Queryable, identityId: string): Promise<string> {
+  const { rows } = await q.query(
+    'application.breakglass.signout_epoch',
+    `SELECT coalesce((SELECT epoch FROM breakglass.signout_epochs WHERE identity_id = $1), 0)::text AS epoch`,
+    [identityId],
+  )
+  const epoch = rows[0]?.text('epoch')
+  if (epoch === undefined) throw new RegistryError('INTERNAL')
+  return epoch
+}
+
 async function lockActiveOwner(
   tx: Tx,
   credential: { readonly session: string | null; readonly grant: string | null },
   identityId: string,
+  signoutEpoch: string,
 ): Promise<boolean> {
   const { session, grant } = credential
   if ((session === null) === (grant === null)) {
@@ -1803,8 +1822,8 @@ async function lockActiveOwner(
   // The bundle's function takes the locks: serve holds no lock right on access rows itself.
   const { rows } = await tx.query(
     'application.breakglass.lock_active_owner',
-    'SELECT breakglass.lock_active_owner($1, $2, $3) AS ok',
-    [identityId, session, grant],
+    'SELECT breakglass.lock_active_owner($1, $2, $3, $4::bigint) AS ok',
+    [identityId, session, grant, signoutEpoch],
   )
   return rows[0]?.bool('ok') === true
 }

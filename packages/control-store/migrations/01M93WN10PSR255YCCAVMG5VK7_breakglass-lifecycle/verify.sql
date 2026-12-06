@@ -39,3 +39,10 @@ SELECT has_table_privilege('exdb_serve', 'breakglass.activation_proofs', 'INSERT
        AND EXISTS (SELECT FROM pg_catalog.pg_trigger t
                     WHERE t.tgrelid = 'breakglass.activation_proofs'::regclass
                       AND t.tgname = 'activation_proofs_guard') AS ok;
+
+-- check: the sign-out epoch is read by serve and raised only through its function
+SELECT has_table_privilege('exdb_serve', 'breakglass.signout_epochs', 'SELECT')
+       AND NOT has_table_privilege('exdb_serve', 'breakglass.signout_epochs', 'UPDATE')
+       AND NOT has_table_privilege('exdb_serve', 'breakglass.signout_epochs', 'INSERT')
+       AND has_function_privilege('exdb_serve', 'breakglass.bump_signout_epoch(text)', 'EXECUTE')
+       AND has_function_privilege('exdb_serve', 'breakglass.lock_active_owner(text, text, text, bigint)', 'EXECUTE') AS ok;

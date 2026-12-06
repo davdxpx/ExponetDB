@@ -186,11 +186,31 @@ REVOKE ALL ON FUNCTION breakglass.on_binding_change() FROM PUBLIC;
 CREATE TRIGGER role_bindings_breakglass_revoke AFTER UPDATE OF state ON auth.role_bindings
   FOR EACH ROW EXECUTE FUNCTION breakglass.on_binding_change();
 
+-- The sign-out epoch of a person (REV-BG R3-2): raised by every sign-out everywhere and every
+-- recovery, also one that ends no other session. An activation reads it when its request begins
+-- and locks the row for share under its lock: a sign-out committed after the request began
+-- refuses the activation (even from the very session that signed the others out, which stays
+-- live), and one that comes later waits for the activation and then revokes its grants.
+CREATE TABLE breakglass.signout_epochs (
+  identity_id text   PRIMARY KEY REFERENCES auth.identities (identity_id) ON DELETE RESTRICT,
+  epoch       bigint NOT NULL CHECK (epoch >= 0)
+);
+GRANT SELECT ON breakglass.signout_epochs TO exdb_serve, exdb_worker;
+
+CREATE FUNCTION breakglass.bump_signout_epoch(p_identity text) RETURNS void
+  LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $fn$
+  INSERT INTO breakglass.signout_epochs (identity_id, epoch) VALUES (p_identity, 1)
+  ON CONFLICT (identity_id) DO UPDATE SET epoch = breakglass.signout_epochs.epoch + 1;
+$fn$;
+REVOKE ALL ON FUNCTION breakglass.bump_signout_epoch(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION breakglass.bump_signout_epoch(text) TO exdb_serve;
+
 -- Signing out everywhere, or a recovery, ends the person's grants (a stolen session must not keep one).
 CREATE FUNCTION breakglass.on_sessions_revoked() RETURNS trigger LANGUAGE plpgsql
   SECURITY DEFINER SET search_path = '' AS $fn$
 BEGIN
   IF OLD.revoke_reason IS NULL AND NEW.revoke_reason IN ('others_revoked', 'recovery', 'out_of_band_recovery') THEN
+    PERFORM breakglass.bump_signout_epoch(NEW.identity_id);
     PERFORM breakglass.revoke_for_identity(NEW.identity_id, 'sessions_revoked');
   END IF;
   RETURN NULL;
@@ -229,9 +249,12 @@ ALTER TABLE stepup.step_ups ADD CONSTRAINT step_ups_activation_summary
 -- recovery or a grant revocation either waits for the activation and then sees (and revokes) its
 -- grants, or commits first and the activation refuses. A session is live while it is not revoked,
 -- not expired and of the identity's current session epoch; a grant while it is active and not
--- expired. Exactly one of the two credentials is named. serve may lock no access row itself; this
--- function locks exactly these rows and answers one boolean.
-CREATE FUNCTION breakglass.lock_active_owner(p_identity text, p_session text, p_grant text)
+-- expired. Exactly one of the two credentials is named. The person's sign-out epoch is locked for
+-- share after the identity and before the credential (the order a recovery takes them) and must
+-- still be p_epoch, the epoch when the activation's request began (REV-BG R3-2). serve may lock
+-- no access row itself; this function locks exactly these rows and answers one boolean.
+CREATE FUNCTION breakglass.lock_active_owner(p_identity text, p_session text, p_grant text,
+                                             p_epoch bigint)
   RETURNS boolean
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $fn$
 DECLARE
@@ -239,6 +262,7 @@ DECLARE
   identity_state text;
   identity_epoch integer;
   credential_live boolean := false;
+  signout_epoch bigint;
   b record;
 BEGIN
   IF (p_session IS NULL) = (p_grant IS NULL) THEN
@@ -251,6 +275,13 @@ BEGIN
   END LOOP;
   SELECT i.state, i.session_epoch INTO identity_state, identity_epoch
     FROM auth.identities i WHERE i.identity_id = p_identity FOR SHARE;
+  INSERT INTO breakglass.signout_epochs (identity_id, epoch) VALUES (p_identity, 0)
+  ON CONFLICT (identity_id) DO NOTHING;
+  SELECT e.epoch INTO signout_epoch FROM breakglass.signout_epochs e
+   WHERE e.identity_id = p_identity FOR SHARE;
+  IF signout_epoch IS DISTINCT FROM p_epoch THEN
+    RETURN false;
+  END IF;
   IF p_session IS NOT NULL THEN
     SELECT s.revoked_at IS NULL AND s.absolute_expires_at > clock_timestamp()
            AND s.session_epoch = identity_epoch
@@ -267,8 +298,8 @@ BEGIN
   RETURN owner_active AND identity_state = 'active' AND coalesce(credential_live, false);
 END
 $fn$;
-REVOKE ALL ON FUNCTION breakglass.lock_active_owner(text, text, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION breakglass.lock_active_owner(text, text, text) TO exdb_serve;
+REVOKE ALL ON FUNCTION breakglass.lock_active_owner(text, text, text, bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION breakglass.lock_active_owner(text, text, text, bigint) TO exdb_serve;
 
 -- A Web App activation's proof (REV-BG follow-up of F-3): the re-authentication that confirms an
 -- activation names its content, and the proof is bound to the activation digest (the same

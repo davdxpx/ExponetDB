@@ -5972,6 +5972,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "replayed": {
+            "description": "True when the Idempotency-Key was used before with the same body. An emergency stop always runs: a retry revokes what is open now and answers that, never the earlier answer (REV-BG R3-1).",
+            "type": "boolean"
+          },
           "revoked": {
             "items": {
               "description": "bgl_ id (ULID).",

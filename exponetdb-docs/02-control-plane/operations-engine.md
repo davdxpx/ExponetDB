@@ -856,7 +856,18 @@ Wave 6 notification rule above ("refused without a channel"):
   of its session with that digest, at most 300 seconds old on the database
   clock; any other proof is `REAUTH_REQUIRED`. The availability read also
   answers the caps of every risk tier (`capsByRiskTier`), and the three
-  revocation routes honor `Idempotency-Key`.
+  revocation routes honor `Idempotency-Key`; the emergency stop always runs
+  (a retry with the same key revokes what is open now and answers
+  `replayed: true`, never the earlier result).
+- **Sign-out epoch (REV-BG R3-2, 2026-12-06).** Every sign-out everywhere and
+  every recovery raises the person's sign-out epoch
+  (`breakglass.signout_epochs`), also one that ends no other session. An
+  activation reads the epoch when its request begins and, under its lock,
+  locks the epoch row for share and refuses unless it is unchanged, so a
+  sign-out committed meanwhile refuses the activation even from the very
+  session that signed the others out (which stays live), and a later one
+  waits and then revokes the new grants. Sign-out everywhere locks the
+  identity before any session row, the same order as the activation.
 - **Reach.** Migration apply, rollback (a lossy rollback without a fresh
   backup) and resume plan requests take `breakGlassGrantId`, checked the same
   way (the caller's own usable grant on the target, never MCP or a service
