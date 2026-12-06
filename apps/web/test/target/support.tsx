@@ -127,7 +127,10 @@ function me(world: World) {
     },
     session: {},
     bindings: [],
-    effectivePermissions: world.permissions.map((permission) => ({ permission, scopes: [] })),
+    effectivePermissions: world.permissions.map((permission) => ({
+      permission,
+      scopes: [{ kind: 'global' }],
+    })),
   }
 }
 

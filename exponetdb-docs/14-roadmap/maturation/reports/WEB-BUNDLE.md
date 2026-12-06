@@ -101,3 +101,146 @@ the same moment.
 | Web unit tests (`apps/web` vitest) | **170 files, 2515 tests, all pass** |
 | `bun run --cwd apps/web build` with budgets | passes; entry 216.7 kB of 308 |
 | `bun run test:e2e` (after `tooling/dev/cloud-session.sh`) | **10 files, 52 tests, all pass**, including the visual regression and browser-surface suites; no baseline changed |
+
+## 6. The catalog split by feature (2026-12-06, WEB-1 branch)
+
+After #87 to #90 merged, the single `en` chunk was 88.6 of its 89 kB ceiling on the WEB-1
+branch, and BG-UI's copy would push it over. On the orchestrator's order the catalog outside
+the core is split into feature chunks, each with its own ceiling of 89 kB. The entry budget
+(260 kB) and the core are unchanged.
+
+- **`src/lib/i18n/chunks.ts`** lists the chunks, the `CATALOG_PARTS` each holds (a part lives
+  in exactly one), one `import()` per chunk (`chunks/catalog-<name>.ts`), and
+  `chunksForPath(pathname)`. The rules: `auth` always. The hand-off pages with a session but
+  no shell (OAuth consent and device, credentials, step-up) add `app`. Signed-in pages add
+  `app` and `changes`, plus their area: `data` for `/t`, `/p`, `/changes` and `/backups`; `ops`
+  for `/`, `/t`, `/p`, `/changes`, `/backups` and `/infrastructure`; `admin` for `/access`,
+  `/settings`, `/admin`, `/audit`, `/projects` and `/infrastructure`; `break-glass` for
+  `/settings/break-glass` and `/approvals`.
+- **`i18n.ts`** keeps #90's API (`catalogLoaded`, `installCatalog`, `loadCatalog`).
+  `loadCatalog(pathname)` loads that path's chunks; without a path it loads every chunk. Each
+  chunk loads once and merges into the catalog. A failed chunk rejects and is tried again on
+  the next navigation. `catalogLoaded()` answers for the chunks of the page being loaded, so
+  the crash page tells the truth per chunk.
+- **`__root.tsx`** now uses `beforeLoad: ({ location }) => loadCatalog(location.pathname)`.
+  It runs before every navigation and preload. A root `loader` could be served stale while a
+  new area's page renders without its words.
+- **Break-glass slot.** `catalog-break-glass` exists with no parts and has its own budget
+  line. BG-UI adds its messages part there, in `CHUNK_PARTS['break-glass']` and in `en.ts`.
+
+**Guard (`test/i18n/catalog-chunks.test.ts`, analysis in `test/i18n/route-keys.ts`).** For
+every one of the 73 route files, the test collects the modules reachable from the route and
+from its layouts (`__root`, `_app`, `_session`, the target layout). It follows every relative
+`import`, `export … from` and `import()`, and collects every message key those modules use:
+string literals plus template prefixes such as `refusal.reason.${…}`. It then requires each
+key to be in the core or in a chunk `chunksForPath` names for the route's sample path. A key
+used by a shared component must therefore be held by the chunks of every route that renders
+it. The test also checks that every part is in exactly one chunk, that each chunk holds
+exactly its parts, and that the core shares no key with a chunk.
+`test/i18n/catalog-failure.test.ts` checks the failure path with one chunk made to fail. The
+module-scope test is unchanged and passes.
+
+| Chunk | gzip | Ceiling |
+|---|---:|---:|
+| `catalog-app` | 30.0 kB | 89 kB |
+| `catalog-data` | 19.6 kB | 89 kB |
+| `catalog-admin` | 17.0 kB | 89 kB |
+| `catalog-ops` | 11.0 kB | 89 kB |
+| `catalog-changes` | 8.3 kB | 89 kB |
+| `catalog-auth` | 6.2 kB | 89 kB |
+| `catalog-break-glass` | 0.1 kB | 89 kB |
+| (before: `en`) | 88.6 kB | 89 kB |
+
+The error-code messages (5.3 kB) are their own shared chunk: the operation page's
+`errorTextKey` also imports them. The entry is 226.7 of 260 kB, unchanged by the split.
+
+**Checks at `0dee5ff`:**
+
+| Check | Result |
+|---|---|
+| Root `typecheck` | 29 of 29 |
+| `check` | clean |
+| `boundaries`, `ui-safety` | hold |
+| `verify:generated` | up to date |
+| `golden:history origin/main` | intact |
+| `apps/web` | **187 files, 2678 tests**, including the new guard, the failure test, `module-scope-keys` and the budget tests |
+| `ui-patterns` | 1161 tests |
+| Build with budgets | green |
+| `test:e2e` | **10 files, 52 tests**, the chunks loading per path in Chromium |
+
+## 7. Review REV-WEB-CATALOG-SPLIT (on `68f0784`): findings and fixes
+
+`reviews/REV-WEB-CATALOG-SPLIT.md` on `feat/maturation-review-web2` (`d2306a1`) gave the verdict "merge after fixes".
+
+| Finding | Fix | Commit |
+|---|---|---|
+| F-1 (P2) Mixed-case addresses (`/ACCESS/roles`, `/T/…/SQL`) loaded only the shell's chunks and showed raw keys | The root route's `beforeLoad` derives the path from the deepest matched route id (`catalogPathOf`), which is canonical. `chunksForPath` lowercases its input, the fallback for a page not found. Tests check every route under its lowercase, uppercase and mixed-case address and its route id. A second test matches five mixed-case addresses through the real route tree and resolves a key of each page. Both tests fail without the change. | `011aef8` |
+| F-2 (P3) A flat 89 kB ceiling per chunk | Each ceiling is the measured size plus 15 percent, rounded up, with its reason: auth 8, app 35, changes 10, data 23, ops 13, admin 20, and 1 kB for the empty break-glass slot. | `d7ad487` |
+| F-3 (P3) A preload overwrote the page `catalogLoaded()` answers for | Only a navigation (not a preload) sets it. A test checks that a failing preload leaves the shown page's answer true. | `011aef8` |
+| F-4 (P3) The analysis missed `main.tsx` and the providers, and accepted any `t()` argument | Modules mounted outside the route tree must use core keys only, and they do. Every `t()` argument is classified (literal, template, conditional, constant map, `…Key()` helper); the remaining 77 calls in 43 modules are listed in `test/i18n/dynamic-keys.ts` with their count and reason, so a new unclassifiable call fails the guard. No package imports the app's catalog. | `3e736cf` |
+| F-5 (P3) A slow chunk kept the previous page up with no sign | A thin progress bar at the top shows while the router loads the next page, after 150 ms, as `role="progressbar"` named "Loading the page" (a core key). It has a component test. | `f6f9fc7`, `a7ac895` |
+
+**Merge watch (for the merge after #92 DBX and #93 BG-UI):**
+
+- BG-UI's app-wide banner copy goes into a chunk every signed-in page loads (`app` or `changes`) or the core, not the break-glass slot. If the banner is mounted from the providers, the outside-the-routes check requires core keys.
+- DBX: the `/credentials` copy goes to `auth` or `app`; `/setup`, `/invite` and `/recover` to `auth`; the settings and roles pages to `admin`.
+- Each part stays in exactly one chunk. `catalog-chunks`, `module-scope-keys` and the build with budgets run again after the merge.
+
+**Checks at `a7ac895`:**
+
+| Check | Result |
+|---|---|
+| Root `typecheck` | 29 of 29 |
+| `check` | clean |
+| `boundaries` | hold |
+| `verify:generated` | up to date |
+| `golden:history origin/main` | intact |
+| `apps/web` | **189 files, 2690 tests**, including the guard (9 tests), the failure and mixed-case tests, `module-scope-keys`, the progress bar and the budget tests |
+| `ui-patterns` | 1161 tests |
+| Build with budgets | green; entry 227.0 of 260 kB, every catalog chunk under its new ceiling |
+| `test:e2e` | **10 files, 52 tests** |
+
+## 8. After merging #92 (DBX) and #93 (BG-UI)
+
+**Break-glass copy.** BG-UI's `breakGlass` part (286 keys) is split by what the shell reaches:
+
+- The 95 keys used by the app-wide banner, its revoke dialog and the break-glass model they import are now the part `breakGlassShell` (`messages/break-glass-shell.ts`) in `catalog-app`, loaded on every signed-in page. `breakGlass.incident` joined them because the step-up page (which loads `app`) uses it.
+- The 190 page-only keys (activation dialog, plan panel, grants, review, inbox, channels) stay in `breakGlass` in `catalog-break-glass`.
+- `chunksForPath` loads `catalog-break-glass` for `/settings/break-glass`, `/settings/notifications` (the inbox), `/approvals` and `/changes/plans` (the plan panel and activation dialog).
+
+The keys did not change; only the files that hold them did.
+
+**Shared dialog.** `FormDialog` (its Cancel label `wave9.dialog.cancel`) is now opened by break-glass and settings pages too. That key moved to a small part `dialogs` in `catalog-app`.
+
+**DBX.** DBX's copy lives in existing parts: the credentials hand-over in `plans` (`app`, which `/credentials` loads), setup, invite and recover in `account` (`auth`), and the infrastructure pages in `infrastructure` (`app`). The guard needed no rule change for them.
+
+**Guard.** No route has a gap, and no real gap is allowlisted. Three modules gained `t()` calls with a non-literal argument; each is listed with its reason:
+
+- `break-glass/model.ts`: a key map with a key-literal fallback;
+- `operation-page.tsx`: `errorReasonTextKey`;
+- `credentials-page.tsx`: an array of key literals.
+
+**Budgets.** These ceilings were re-measured plus 15 percent because new copy arrived: `catalog-app` 34.4 kB → 40 kB, and `catalog-break-glass` 4.2 kB → 5 kB. The others are unchanged: auth 6.2 of 8, changes 8.5 of 10, data 19.6 of 23, ops 10.9 of 13, admin 16.7 of 20. The entry is 227.9 of 260 kB.
+
+**Checks at `3cadb2be`:**
+
+| Check | Result |
+|---|---|
+| Root `typecheck` | 29 of 29 |
+| `check` | clean |
+| `boundaries` | hold |
+| `verify:generated` | up to date |
+| `golden:history origin/main` | intact against `694e65c` |
+| `apps/web` | **194 files, 2762 tests**, including `catalog-chunks`, `module-scope-keys`, `catalog-failure` and the budget tests |
+| `ui-patterns` | 1161 tests |
+| Build with budgets | green |
+| `test:e2e` | **10 files, 52 tests** |
+
+**Raw-key crawl.** A temporary e2e test, not committed, reused the tour's setup: a real Chromium, signed in as owner with a passkey. It opened 66 addresses:
+
+- every section of the shell;
+- the staging and production pages of a target;
+- a plan and a page not found;
+- 20 mixed-case variants, among them `/ACCESS/roles`, `/Settings/Projects`, `/Infrastructure/Clusters` and `/T/…/SQL`-style paths.
+
+It compared every word of the visible text and of `aria-label`, `title` and `placeholder` with the catalog keys. **No raw key was found.**

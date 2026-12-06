@@ -18,6 +18,7 @@ import { HealthBlock } from './health-block.tsx'
 import { TargetHero } from './hero.tsx'
 import { HistoryBlock } from './history-block.tsx'
 import { HostValue } from './host-row.tsx'
+import { useLedgerSummary } from './ledger-summary.ts'
 import { MigrationsBlock } from './migrations-block.tsx'
 
 /**
@@ -35,7 +36,7 @@ export function TargetOverviewBody(props: { readonly target: Target }): ReactNod
     <div className="flex flex-col gap-10" data-page="target-overview">
       <TargetHero target={props.target} route={scope.target} />
       <HealthBlock health={health} />
-      <FactsBlock target={props.target} health={health} />
+      <FactsBlock target={props.target} health={health} path={scope.target.path} />
       <HistoryBlock path={scope.target.path} />
       <MigrationsBlock target={scope.target} projectId={props.target.projectId} />
       <OperationsBlock path={scope.target.path} />
@@ -48,12 +49,15 @@ export function TargetOverviewBody(props: { readonly target: Target }): ReactNod
 function FactsBlock({
   target,
   health,
+  path,
 }: {
   readonly target: Target
   readonly health: TargetRead<TargetHealth>
+  readonly path: string
 }): ReactNode {
   const placement = target.placement
-  const known = target.ledger === null ? undefined : readSourceOf(target.ledger.source)
+  const ledger = useLedgerSummary(target, path)
+  const known = ledger.state === 'value' ? readSourceOf(ledger.source) : undefined
   const items: KeyValueItem[] =
     placement === null
       ? [
@@ -132,23 +136,25 @@ function FactsBlock({
       id: 'ledger',
       label: t('overview.health.fact.ledger'),
       value:
-        target.ledger === null ? (
-          t('overview.health.fact.ledgerNone')
+        ledger.state === 'loading' ? (
+          t('overview.ledger.reading')
+        ) : ledger.state === 'failed' ? (
+          t('overview.ledger.failed')
         ) : (
           <span className="inline-flex flex-wrap items-center gap-2">
-            {target.ledger.lastAppliedAt === null ? (
+            {ledger.lastAppliedAt === null ? (
               <>
-                {t('overview.health.fact.ledgerCount', { count: target.ledger.appliedCount })}{' '}
+                {t('overview.health.fact.ledgerCount', { count: ledger.appliedCount })}{' '}
                 {t('overview.health.fact.ledgerNever')}
               </>
             ) : (
               <>
-                {t('overview.health.fact.ledgerApplied', { count: target.ledger.appliedCount })}{' '}
-                <ObservedTime observedAt={target.ledger.lastAppliedAt} />
+                {t('overview.health.fact.ledgerApplied', { count: ledger.appliedCount })}{' '}
+                <ObservedTime observedAt={ledger.lastAppliedAt} />
               </>
             )}
             {known === undefined ? null : <SourceLabel source={known} />}
-            <ObservedTime observedAt={target.ledger.observedAt} />
+            <ObservedTime observedAt={ledger.observedAt} />
           </span>
         ),
     },

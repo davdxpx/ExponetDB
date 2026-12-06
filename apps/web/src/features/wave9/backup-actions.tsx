@@ -14,7 +14,6 @@ import { useGuardedPlan } from '../targets/plan-request.ts'
 import { FormDialog } from './form-dialog.tsx'
 import { wave9Keys } from './keys.ts'
 import {
-  allowsRuns,
   type BackupEntry,
   isBackupId,
   isNodeId,
@@ -23,6 +22,7 @@ import {
   PROVIDER_KEYS,
   type RepositorySummary,
   type Restore,
+  runnableRepositories,
 } from './model.ts'
 import { ActionButton, type Refusals, SelectField, useHolds, useInlineOperation } from './parts.tsx'
 
@@ -193,9 +193,7 @@ export function PlanBackupRun(props: ClusterActionProps): ReactNode {
   const { client } = useApi()
   const createPlan = useGuardedPlan()
   const reason = useReason(props.refusals)
-  const eligible = props.repositories.filter(
-    (r) => allowsRuns(r.ownership) && r.state !== 'retired',
-  )
+  const eligible = runnableRepositories(props.repositories)
   const [open, setOpen] = useState(false)
   const [repositoryId, setRepositoryId] = useState('')
   const [kind, setKind] = useState<RunKind | ''>('')

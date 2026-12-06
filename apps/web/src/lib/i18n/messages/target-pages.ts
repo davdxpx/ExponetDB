@@ -40,7 +40,7 @@ const migrationsMessages = {
   'migrations.verification.superseded': 'Superseded, not checked by the baseline',
   'migrations.pending.title': 'Pending bundles',
   'migrations.pending.description':
-    'Bundles of the project not yet applied to this target. Choose some to plan them here; the server orders them by their dependencies and decides.',
+    'Bundles of the project not yet applied to this target. Choose some to plan them here; the server orders them by their dependencies and decides. A bundle that failed or was refused is fixed with "Revise": a new revision of the same migration.',
   'migrations.views': 'Migration views',
   'migrations.import.filter': 'Filter the review items',
   'migrations.import.filter.all': 'All',
@@ -501,27 +501,14 @@ const configurationMessages = {
   'configuration.lifecycle.suspend.submit': 'Plan suspension',
   'configuration.lifecycle.suspend.registered':
     'Suspension applies to active targets. This target is registered but not active yet.',
-  'configuration.lifecycle.suspend.confirm.title': 'Create the suspension plan?',
-  'configuration.lifecycle.suspend.confirm.body':
-    'The plan suspends {path}: no migration or other write runs on it while it is suspended. Nothing changes until the plan is applied.',
-  'configuration.lifecycle.suspend.confirm.action': 'Create suspension plan',
   'configuration.lifecycle.resume.title': 'Resume writes',
   'configuration.lifecycle.resume.body':
     'Allows writes to this target again. ExponetDB checks the identity marker of the database first and refuses to resume a database that no longer carries it.',
   'configuration.lifecycle.resume.submit': 'Plan resumption',
-  'configuration.lifecycle.resume.confirm.title': 'Create the resumption plan?',
-  'configuration.lifecycle.resume.confirm.body':
-    'The plan resumes {path} and allows writes again. Nothing changes until the plan is applied.',
-  'configuration.lifecycle.resume.confirm.action': 'Create resumption plan',
   'configuration.lifecycle.decommission.title': 'Decommission',
   'configuration.lifecycle.decommission.body':
     'Retires this target for good. Its path is never reused. Decommissioning ends the placement and changes nothing in the database; the database keeps its identity marker, so it cannot be registered as another target by accident.',
   'configuration.lifecycle.decommission.submit': 'Plan decommission',
-  'configuration.lifecycle.decommission.confirm.title': 'Create the decommission plan?',
-  'configuration.lifecycle.decommission.confirm.body':
-    'The plan decommissions {path}. The path is never reused and the target cannot be brought back. Nothing changes until the plan is applied.',
-  'configuration.lifecycle.decommission.confirm.action': 'Create decommission plan',
-  'configuration.lifecycle.decommission.typedName': 'The target path',
   'configuration.lifecycle.decommissioned':
     'This target is decommissioned. Its path is never reused, and no lifecycle change is available.',
   // Connect: where applications connect, without any secret.

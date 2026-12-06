@@ -1,0 +1,334 @@
+import type { MigrationBundleRevision } from '@exponetdb/sdk/operations'
+import {
+  Button,
+  Input,
+  Label,
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+  Textarea,
+} from '@exponetdb/ui'
+import {
+  type ActionFailure,
+  FailureReport,
+  LoadingState,
+  MarkedCode,
+  ReadableView,
+  UntrustedName,
+  useNavigate,
+} from '@exponetdb/ui-patterns'
+import { useQueries, useQuery } from '@tanstack/react-query'
+import { type ReactNode, useId, useState } from 'react'
+import { useApi } from '../../lib/api/context.tsx'
+import { withReauth } from '../../lib/api/reauth.ts'
+import { t } from '../../lib/i18n/i18n.ts'
+import { toReadable } from '../../lib/query/readable.ts'
+import { failureOf } from '../plans/failure.ts'
+import { planPath } from '../plans/plan-model.ts'
+import { executionRolesQuery } from '../projects/execution-roles-page.tsx'
+import { defaultAlias, draftDefaults, EXECUTION_ALIAS, parseSearchPath } from '../sql/sql-model.ts'
+import { nounPhrase } from '../target/phrases.ts'
+import { isProjectId } from '../target-ops/ids.ts'
+import { bundleQuery } from './bundle-keys.ts'
+import { isMigrationId, pickRevision } from './bundle-model.ts'
+
+/**
+ * "Revise" (UXT-1 F-10, F-13): the way to fix a migration that failed or that
+ * a gate refused is a new revision of the same migration (same id, same name,
+ * same manifest), not a new migration. The sheet loads the newest stored
+ * revision, lets the person edit `up.sql` and `verify.sql`, and plans the
+ * bundle again on this target; the server stores the next revision and the
+ * plan's review page shows it. Nothing runs here. A revision of a migration
+ * already applied somewhere is the server's to refuse (checksum rules).
+ */
+export function ReviseButton(props: {
+  readonly projectId: string
+  readonly migrationId: string
+  readonly name: string
+  readonly targetPath: string
+  readonly environment: string
+}): ReactNode {
+  const [open, setOpen] = useState(false)
+  if (!isProjectId(props.projectId) || !isMigrationId(props.migrationId)) return null
+  return (
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetTrigger asChild>
+        <Button
+          type="button"
+          size="tiny"
+          variant="outline"
+          data-revise={props.migrationId}
+          aria-label={t('migrationRevise.button.label', { migration: props.migrationId })}
+        >
+          {t('migrationRevise.button')}
+        </Button>
+      </SheetTrigger>
+      <SheetContent side="right" size="w800" className="flex flex-col gap-0">
+        {open ? <ReviseBody {...props} /> : null}
+      </SheetContent>
+    </Sheet>
+  )
+}
+
+const FILES = ['migration.yaml', 'up.sql', 'verify.sql', 'down.sql'] as const
+type StoredFile = (typeof FILES)[number]
+
+function ReviseBody(props: {
+  readonly projectId: string
+  readonly migrationId: string
+  readonly name: string
+  readonly targetPath: string
+  readonly environment: string
+}): ReactNode {
+  const { client } = useApi()
+  const read = useQuery(bundleQuery(client, props.projectId, props.migrationId))
+  return (
+    <>
+      <SheetHeader>
+        <SheetTitle>{t('migrationRevise.title')}</SheetTitle>
+        <SheetDescription className="flex flex-wrap items-baseline gap-x-2">
+          <UntrustedName name={props.name} label={t('migrationRevise.name')} />
+          <span className="font-mono text-xs">{props.migrationId}</span>
+        </SheetDescription>
+      </SheetHeader>
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-auto px-5 py-4">
+        <p className="m-0 text-sm text-foreground-light">{t('migrationRevise.intro')}</p>
+        <ReadableView
+          readable={toReadable(read)}
+          what={nounPhrase('bundle.stored.what')}
+          onRetry={() => void read.refetch()}
+          onRefresh={() => void read.refetch()}
+          busy={read.isFetching}
+          headingLevel={3}
+          ready={(stored) => {
+            const revision = pickRevision(stored, undefined)
+            return revision === undefined ? (
+              <p className="m-0 text-sm text-foreground-light">{t('migrationRevise.noRevision')}</p>
+            ) : (
+              <ReviseFiles {...props} revision={revision} name={stored.name} />
+            )
+          }}
+        />
+      </div>
+    </>
+  )
+}
+
+/** Reads the files of the newest revision, then shows the form once every one is in. */
+function ReviseFiles(props: {
+  readonly projectId: string
+  readonly migrationId: string
+  readonly name: string
+  readonly targetPath: string
+  readonly environment: string
+  readonly revision: MigrationBundleRevision
+}): ReactNode {
+  const { client } = useApi()
+  const present = FILES.filter((file) => Object.hasOwn(props.revision.files, file))
+  const reads = useQueries({
+    queries: present.map((file) => ({
+      queryKey: [
+        'migrations',
+        'revise',
+        props.projectId,
+        props.migrationId,
+        props.revision.revision,
+        file,
+      ],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        client.operation('getBundleFile', {
+          params: {
+            projectId: props.projectId,
+            migrationId: props.migrationId,
+            revision: props.revision.revision,
+            file,
+          },
+          signal,
+        }),
+      staleTime: Number.POSITIVE_INFINITY,
+    })),
+  })
+  const failed = reads.find((r) => r.isError)
+  if (failed !== undefined) {
+    return (
+      <ReadableView
+        readable={toReadable(failed)}
+        what={t('migrationRevise.files')}
+        onRetry={() => void failed.refetch()}
+        headingLevel={3}
+        ready={() => null}
+      />
+    )
+  }
+  if (reads.some((r) => r.data === undefined)) {
+    return <LoadingState what={t('migrationRevise.files')} lines={6} />
+  }
+  const texts = Object.fromEntries(
+    present.map((file, index) => [file, reads[index]?.data?.text ?? '']),
+  ) as Partial<Record<StoredFile, string>>
+  return <ReviseForm {...props} stored={texts} />
+}
+
+function ReviseForm(props: {
+  readonly projectId: string
+  readonly migrationId: string
+  readonly name: string
+  readonly targetPath: string
+  readonly environment: string
+  readonly revision: MigrationBundleRevision
+  readonly stored: Partial<Record<StoredFile, string>>
+}): ReactNode {
+  const { client, confirmIdentity } = useApi()
+  const navigate = useNavigate()
+  const id = useId()
+  const [up, setUp] = useState(props.stored['up.sql'] ?? '')
+  const [verify, setVerify] = useState(props.stored['verify.sql'] ?? '')
+  const roles = useQuery(executionRolesQuery(client, props.projectId))
+  const aliases = Object.keys(roles.data?.defaults ?? {}).sort()
+  const [chosenAlias, setAlias] = useState<string | undefined>(undefined)
+  const alias = chosenAlias ?? defaultAlias(aliases) ?? ''
+  const [searchPath, setSearchPath] = useState('public')
+  const schemas = parseSearchPath(searchPath)
+  const [pending, setPending] = useState(false)
+  const [failure, setFailure] = useState<ActionFailure | undefined>(undefined)
+  const manifest = props.stored['migration.yaml']
+  const changed =
+    up !== (props.stored['up.sql'] ?? '') || verify !== (props.stored['verify.sql'] ?? '')
+  const problem =
+    manifest === undefined
+      ? t('migrationRevise.noManifest')
+      : !changed
+        ? t('migrationRevise.unchanged')
+        : up.trim().length === 0
+          ? t('migrationRevise.upEmpty')
+          : !EXECUTION_ALIAS.test(alias)
+            ? t('migrationRevise.roleMissing')
+            : schemas === undefined
+              ? t('sql.draft.searchPath.invalid')
+              : undefined
+
+  const submit = async (): Promise<void> => {
+    if (pending || problem !== undefined || manifest === undefined) return
+    setPending(true)
+    setFailure(undefined)
+    try {
+      const down = props.stored['down.sql']
+      const files = {
+        'migration.yaml': manifest,
+        'up.sql': up,
+        'verify.sql': verify,
+        ...(down === undefined ? {} : { 'down.sql': down }),
+      }
+      const plan = await withReauth(client, confirmIdentity, () =>
+        client.operation('planMigrations', {
+          params: { target: props.targetPath },
+          body: {
+            bundles: [{ directory: `${props.migrationId}_${props.name}`, files }],
+            defaults: draftDefaults(alias, schemas),
+          },
+        }),
+      )
+      const to = planPath(plan.id)
+      if (to !== undefined) navigate(to)
+    } catch (error) {
+      setFailure(failureOf(error))
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-4" data-revise-form="">
+      <p className="m-0 text-sm" data-next-revision={props.revision.revision + 1}>
+        {t('migrationRevise.revision', {
+          current: props.revision.revision,
+          next: props.revision.revision + 1,
+        })}
+      </p>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${id}-up`}>up.sql</Label>
+        <Textarea
+          id={`${id}-up`}
+          className="font-mono text-xs"
+          rows={10}
+          spellCheck={false}
+          value={up}
+          onChange={(event) => setUp(event.target.value)}
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${id}-verify`}>verify.sql</Label>
+        <Textarea
+          id={`${id}-verify`}
+          className="font-mono text-xs"
+          rows={6}
+          spellCheck={false}
+          value={verify}
+          onChange={(event) => setVerify(event.target.value)}
+        />
+      </div>
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={`${id}-role`}>{t('sql.draft.role')}</Label>
+          {aliases.length > 0 ? (
+            <select
+              id={`${id}-role`}
+              value={alias}
+              onChange={(event) => setAlias(event.target.value)}
+              className="h-[30px] rounded-md border border-control bg-control px-2 font-mono text-sm"
+            >
+              {aliases.map((candidate) => (
+                <option key={candidate} value={candidate}>
+                  {candidate} → {roles.data?.defaults[candidate]}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <Input
+              id={`${id}-role`}
+              className="font-mono"
+              autoComplete="off"
+              spellCheck={false}
+              value={alias}
+              onChange={(event) => setAlias(event.target.value)}
+            />
+          )}
+          <p className="m-0 text-xs text-foreground-lighter">{t('migrationRevise.roleHint')}</p>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={`${id}-search-path`}>{t('sql.draft.searchPath')}</Label>
+          <Input
+            id={`${id}-search-path`}
+            className="font-mono"
+            autoComplete="off"
+            spellCheck={false}
+            value={searchPath}
+            onChange={(event) => setSearchPath(event.target.value)}
+          />
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="primary"
+          size="tiny"
+          loading={pending}
+          disabled={problem !== undefined}
+          aria-describedby={`${id}-problem`}
+          onClick={() => void submit()}
+        >
+          {t('migrationRevise.plan', { environment: props.environment })}
+        </Button>
+        <span className="flex items-center gap-1 text-xs text-foreground-light">
+          {t('sql.draft.planOn')} <MarkedCode text={props.targetPath} />
+        </span>
+      </div>
+      <p id={`${id}-problem`} className="m-0 text-xs text-foreground-lighter">
+        {problem ?? t('migrationRevise.ready')}
+      </p>
+      {failure === undefined ? null : <FailureReport failure={failure} />}
+    </div>
+  )
+}

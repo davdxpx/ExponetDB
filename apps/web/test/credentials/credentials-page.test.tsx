@@ -149,9 +149,11 @@ describe('the credentials hand-off', () => {
     await user.type(field('credential-password'), PASSWORD)
     await user.type(field('credential-confirm'), PASSWORD)
     await user.click(screen.getByRole('button', { name: 'Save password' }))
-    expect(await screen.findByText(/^Submitted version 2 of the reader password/)).toHaveClass(
-      'status',
-    )
+    const done = await screen.findByText(/^Submitted version 2 of the reader password/)
+    expect(done).toHaveClass('status')
+    // The Web App names what it shows itself, not a terminal (UXT-2 F2).
+    expect(done.textContent).not.toMatch(/terminal/i)
+    expect(done).toHaveTextContent('the state above updates by itself')
     expect(atSend).toEqual(['', ''])
     expect(w.posts('/credentials/')).toEqual([
       expect.objectContaining({

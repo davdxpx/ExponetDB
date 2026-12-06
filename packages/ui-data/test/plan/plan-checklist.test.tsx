@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { applyVerifyChecks } from '../../src/plan/apply-verify-indicators.tsx'
@@ -78,6 +78,25 @@ describe('PlanChecklist', () => {
 })
 
 describe('applyVerifyChecks', () => {
+  it('says the checks did not run when nothing was applied, not that there are none (UXT-4 F4)', () => {
+    const [, notRun] = applyVerifyChecks({
+      applyOutcome: 'not_applied',
+      verificationOutcome: 'not_applicable',
+      operationState: 'failed',
+    })
+    expect(notRun.data).toMatchObject({ 'data-outcome': 'not_applicable' })
+    render(notRun.line)
+    expect(document.body.textContent).toContain('Nothing was applied, so the checks did not run.')
+    expect(document.body.textContent).not.toContain('This change has no verification')
+    cleanup()
+    const [, none] = applyVerifyChecks({
+      applyOutcome: 'applied',
+      verificationOutcome: 'not_applicable',
+    })
+    render(none.line)
+    expect(document.body.textContent).toContain('This change has no verification.')
+  })
+
   it('keeps apply and verification apart: applied has no verdict, only a passed check passes', () => {
     const [apply, verification] = applyVerifyChecks({
       applyOutcome: 'applied',

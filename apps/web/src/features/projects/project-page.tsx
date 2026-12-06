@@ -18,6 +18,9 @@ import type { ReactNode } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
+import { useMe } from '../../lib/session/guard.tsx'
+import { holdsAt } from '../../lib/session/holds-at.ts'
+import { projectHref } from '../../shell/navigation.ts'
 import { NotFoundPage } from '../../shell/not-found.tsx'
 import { TargetConnectButton } from '../connect/target-connect-sheet.tsx'
 import { isSlug } from '../target/params.ts'
@@ -46,13 +49,11 @@ export function ProjectPage({
   return <ProjectHome product={product} project={project} />
 }
 
-function ProjectHome({
-  product,
-  project,
-}: {
-  readonly product: string
-  readonly project: string
-}): ReactNode {
+/**
+ * The project of `/p/<product>/<project>` in the bounded projects read the portfolio makes:
+ * `missing` when the read holds no such project (not found, or beyond the read when it was cut).
+ */
+export function useProjectRow(product: string, project: string) {
   const { client } = useApi()
   // Read again on every visit: a project registered after a cached portfolio read is not "not found".
   const projects = useQuery({ ...projectsQuery(client), refetchOnMount: 'always' })
@@ -63,7 +64,18 @@ function ProjectHome({
       : projectRows(projects.data.items, products.data?.items, [])
   const row = rows === undefined ? undefined : findProject(rows, product, project)
   const missing = projects.data !== undefined && row === undefined
-  if (missing && !projects.isFetching && !projects.data.more) return <NotFoundPage />
+  return { projects, row, missing }
+}
+
+function ProjectHome({
+  product,
+  project,
+}: {
+  readonly product: string
+  readonly project: string
+}): ReactNode {
+  const { projects, row, missing } = useProjectRow(product, project)
+  if (missing && !projects.isFetching && projects.data?.more === false) return <NotFoundPage />
   return (
     <>
       <ProjectHeader product={product} project={project} row={row} />
@@ -101,6 +113,7 @@ function ProjectHeader({
   readonly row: ProjectRow | undefined
 }): ReactNode {
   const Link = useLinkComponent()
+  const me = useMe()
   return (
     <PageHeader size="large">
       <PageHeaderMeta>
@@ -136,6 +149,17 @@ function ProjectHeader({
               {t('targets.title')}
             </Link>
           </Button>
+          {row !== undefined &&
+          holdsAt(me, 'migrations.read', {
+            productId: row.project.productId,
+            projectId: row.project.id,
+          }) ? (
+            <Button asChild size="small" variant="default">
+              <Link href={`${projectHref(product, project)}/execution-roles`}>
+                {t('executionRoles.title')}
+              </Link>
+            </Button>
+          ) : null}
           <TargetConnectButton product={product} project={project} />
         </PageHeaderAside>
       </PageHeaderMeta>

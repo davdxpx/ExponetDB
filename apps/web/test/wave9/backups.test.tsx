@@ -112,6 +112,141 @@ function action(name: string): HTMLElement {
   return found as HTMLElement
 }
 
+const SERVER = 'srv_01M4S9000000000000000000SV'
+
+function clusterRead(over: Record<string, unknown> = {}) {
+  return {
+    id: CLUSTER,
+    displayName: 'main',
+    serverId: SERVER,
+    managementMode: 'agent',
+    state: 'active',
+    confirmedAt: null,
+    derivedTier: 'nonprod',
+    health: null,
+    postgresVersion: '17.2',
+    systemIdentifier: null,
+    ...over,
+  }
+}
+
+function servingNode(capabilities: readonly { name: string; major: number }[]) {
+  return {
+    items: [
+      {
+        id: NODE,
+        serverId: SERVER,
+        state: 'active',
+        agentVersion: '0.7.1',
+        capabilities,
+        clockSkewMs: 0,
+        lastHeartbeatAt: new Date().toISOString(),
+        protocolMajor: 1,
+      },
+    ],
+    nextCursor: null,
+  }
+}
+
+async function prerequisite(id: string, state: string): Promise<HTMLElement> {
+  return await waitFor(() => {
+    const found = document.querySelector(`[data-prerequisite="${id}"]`)
+    if (!(found instanceof HTMLElement)) throw new Error(`no step ${id}`)
+    expect(found).toHaveAttribute('data-state', state)
+    return found
+  })
+}
+
+describe('the prerequisites of backups (UXT-2 F3)', () => {
+  it('says what is missing, links the steps that exist and what is not possible yet', async () => {
+    const w = world()
+    w.cluster = clusterRead()
+    w.nodes = { items: [], nextCursor: null }
+    w.repositories = {
+      clusterId: CLUSTER,
+      repositories: [],
+      source: 'control_store',
+      observedAt: new Date().toISOString(),
+    }
+    mountWave9(PATH, w)
+    const node = await prerequisite('node', 'missing')
+    expect(node).toHaveTextContent('No active node agent is enrolled on this server.')
+    expect(within(node).getByRole('link', { name: SERVER })).toHaveAttribute(
+      'href',
+      `/infrastructure/servers/${SERVER}`,
+    )
+    expect(await prerequisite('capabilities', 'unknown')).toHaveTextContent(
+      'Known once a node serves this server.',
+    )
+    expect(await prerequisite('repository', 'missing')).toHaveTextContent(
+      'Adopt one under "Backup repositories" below, then allow runs on it.',
+    )
+    // A setting the Web App cannot read is never drawn as in place.
+    expect(await prerequisite('activation', 'unknown')).toHaveTextContent(
+      'EXPONETDB_BACKUP_EXECUTION',
+    )
+    const notYet = document.querySelector('[data-slot="backup-not-yet"]') as HTMLElement
+    expect(notYet).toHaveTextContent('Creating a repository')
+    expect(await axeViolations()).toEqual([])
+  })
+
+  it('names the capabilities a serving node lacks, and shows each step in place when it is', async () => {
+    const w = world()
+    w.cluster = clusterRead()
+    w.nodes = servingNode([{ name: 'backup.list', major: 1 }])
+    mountWave9(PATH, w)
+    const node = await prerequisite('node', 'met')
+    expect(within(node).getByRole('link', { name: NODE })).toBeInTheDocument()
+    expect(await prerequisite('capabilities', 'missing')).toHaveTextContent(
+      'does not offer backup.run@1, run.status@1.',
+    )
+    expect(await prerequisite('repository', 'met')).toHaveTextContent(
+      '1 repository allows ExponetDB to start runs.',
+    )
+    expect(await prerequisite('restore', 'met')).toHaveTextContent('1 repository is observed')
+    cleanup()
+
+    const ready = world()
+    ready.cluster = clusterRead()
+    ready.nodes = servingNode([
+      { name: 'backup.run', major: 1 },
+      { name: 'run.status', major: 1 },
+      { name: 'backup.list', major: 1 },
+    ])
+    mountWave9(PATH, ready)
+    await prerequisite('capabilities', 'met')
+  })
+
+  it('uses the same rule as "Plan a backup run": an observed-only repository is not enough (REV-WEB1 R2-2)', async () => {
+    const w = world()
+    w.cluster = clusterRead()
+    w.nodes = servingNode([])
+    w.repositories = {
+      clusterId: CLUSTER,
+      repositories: [repository({ ownership: 'adopted_observed' })],
+      source: 'control_store',
+      observedAt: new Date().toISOString(),
+    }
+    w.catalog = catalog({
+      repositories: [{ ...catalog().repositories[0], ownership: 'adopted_observed' }],
+    } as never)
+    mountWave9(PATH, w)
+    expect(await prerequisite('repository', 'missing')).toHaveTextContent('Use "Allow runs" on it')
+    expect(await prerequisite('restore', 'met')).toBeInTheDocument()
+    // The action below says the same.
+    await waitFor(() =>
+      expect(action('run')).toHaveTextContent('No repository allows ExponetDB to start runs.'),
+    )
+  })
+
+  it('says "not known", never "missing", when a read failed', async () => {
+    const w = world()
+    // No cluster read in this world: it answers 404.
+    mountWave9(PATH, w)
+    expect(await prerequisite('node', 'unknown')).toHaveTextContent('could not be read')
+  })
+})
+
 describe('backups of a target', () => {
   it('shows the protection with reasons, RPO basis and uncertainty, and RTO only from a passed drill', async () => {
     mountWave9(PATH, world())

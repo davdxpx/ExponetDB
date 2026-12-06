@@ -67,24 +67,20 @@ describe('gateFor: the order of the states', () => {
     expect(
       gate({
         target: target({ state: 'decommissioned' }),
-        requires: ['wave9', 'od21', 'permission:audit.read', 'target.reachable'],
+        requires: ['od21', 'permission:audit.read', 'target.reachable'],
         health: ready(sample({ state: 'unreachable' })),
       }).kind,
     ).toBe('decommissioned')
   })
 
-  it('puts suspended before Wave 9, OD-21, permissions and health', () => {
+  it('puts suspended before OD-21, permissions and health', () => {
     expect(
       gate({
         target: target({ state: 'suspended' }),
-        requires: ['wave9', 'od21', 'target.reachable'],
+        requires: ['od21', 'target.reachable'],
         health: ready(sample({ state: 'unreachable' })),
       }).kind,
     ).toBe('suspended')
-  })
-
-  it('puts Wave 9 before OD-21, permissions and health', () => {
-    expect(gate({ requires: ['od21', 'wave9', 'permission:audit.read'] }).kind).toBe('wave9')
   })
 
   it('puts OD-21 before permissions and health', () => {
@@ -123,7 +119,7 @@ describe('gateFor: the order of the states', () => {
   })
 
   it('lists the permissions a requirement list names', () => {
-    expect(permissionsRequired(['wave9', 'permission:access.read', 'node.online'])).toEqual([
+    expect(permissionsRequired(['od21', 'permission:access.read', 'node.online'])).toEqual([
       'access.read',
     ])
   })

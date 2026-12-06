@@ -428,6 +428,8 @@ export class Wave9World extends World {
   overview: Overview | ((url: URL) => Overview) | undefined
   runbook: unknown
   nodes: unknown
+  /** The cluster read (`GET /clusters/{id}`); unset answers 404. */
+  cluster: unknown
   sessions: Session[] | undefined
   /** Failures of a request, by `METHOD <path substring>` (first match wins). */
   readonly refusals = new Map<string, FailureSpec>()
@@ -451,6 +453,14 @@ const POSTS: readonly (readonly [RegExp, number, string, 'plan' | 'operation'])[
   [/\/restore-plans$/, 201, 'restore.execute', 'plan'],
   [/\/restores\/[^/]+\/discard$/, 201, 'restore.discard', 'plan'],
   [/\/backup-repositories$/, 201, 'backup.repository.adopt', 'plan'],
+  [/\/backup-repositories\/[^/]+\/ownership$/, 201, 'backup.repository.ownership', 'plan'],
+  [/\/backup-repositories\/[^/]+\/retire$/, 201, 'backup.repository.retire', 'plan'],
+  [
+    /\/backup-repositories\/[^/]+\/offline-key-attestation$/,
+    201,
+    'backup.repository.attest_offline_key',
+    'plan',
+  ],
   [/\/backup-policy$/, 201, 'backup.policy.set', 'plan'],
   [/\/sessions\/\d+\/terminate$/, 201, 'connections.terminate', 'plan'],
   [/\/backups\/refresh$/, 202, 'backup.catalog.refresh', 'operation'],
@@ -493,6 +503,7 @@ function respond(world: Wave9World, method: string, input: string, body: unknown
     /^\/api\/v1\/clusters\/[^/]+\/(backups|findings)$/.test(p) ||
     p === '/api/v1/backups/overview' ||
     p === '/api/v1/nodes' ||
+    /^\/api\/v1\/clusters\/[^/]+$/.test(p) ||
     (p === '/api/v1/findings' && world.advisorFindings !== undefined)
   if (!mine) return answer(world, input)
   for (const [part, failure] of world.failures) {
@@ -518,6 +529,7 @@ function respond(world: Wave9World, method: string, input: string, body: unknown
   if (p.endsWith('/restore-runbook')) return give(world.runbook, url)
   if (p === '/api/v1/backups/overview') return give(world.overview, url)
   if (p === '/api/v1/nodes') return give(world.nodes, url)
+  if (/^\/api\/v1\/clusters\/[^/]+$/.test(p)) return give(world.cluster, url)
   if (p.endsWith('/sessions')) {
     return world.sessions === undefined
       ? notFound()
