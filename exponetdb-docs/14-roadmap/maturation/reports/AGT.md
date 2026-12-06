@@ -181,3 +181,49 @@ server integration 37 files / 451, all pass.
 | R-5 planned ids from expired plans | the planned query counts an active plan only before its `expires_at` |
 | R-6 withdrawn plan text "Apply it with plan_apply" | the plan line says "It is <state> and can no longer be applied" for anything not active |
 | R-7 lint messages | `LintFinding.message` is untrusted; `migration_lint` and `migration_validate` are open-world and say so |
+
+## 9. Round 2 (2026-12-06)
+
+The branch was fast-forwarded to `origin/main` (`694e65c9`, after #82). Every tool
+whose definition changed is one `toolVersion` above main's pins; MIG and APR re-pin
+above main again at merge time.
+
+| Finding | Resolution |
+|---|---|
+| F13 `schema_diff` answered `invalid_union` | each side takes a bare target (`tgt_` id or path), `{target}` or `{fingerprint}`; a wrong shape is `VALIDATION_FAILED` naming the three shapes; the description says the diff reads left to right (added exists only on right) with an example |
+| F14 annotations | `readOnlyHint` is true exactly for a read that records nothing (`recordsHistory`): `advisors_run` stores a findings run and is no longer read-only; `openWorldHint` is true exactly when the output has untrusted fields (`plan_explain` now does); a contract test checks both rules for every tool; the Claude Code allow-list drops `advisors_run`. OD-57 is not decided by this |
+| F4 hidden target | the `TARGET_NOT_FOUND` remediation names `whoami` (the consent's tiers and targets) and stays the same text as for an unknown target, so nothing is revealed |
+| F8 who acted | `actor.agent` on plans and operations: `false` only for a person through the Web App or the CLI; the field is optional in `ActorSchema`, which APR's approval views share, so they can fill it too |
+| F16 list size | `operation_list` items carry no `migrations`/`verifications`; `operation_get` has them |
+| N5 cancel of a finished operation | `OPERATION_NOT_CANCELABLE` guides by `details.state` (already canceled, succeeded, failed: nothing to cancel, resolution `none`) |
+| N6 self-cancel text | a requester's own cancel says so; no approval-rejection text |
+| N9 lint denial | `plan_explain.findings`: the blocking lint findings (migration, rule, message, remediation; untrusted; at most 20) |
+| N11 expired plan read as active | the plan read and the `plan_list` state filter treat an active plan past `expiresAt` as `expired` |
+
+Tests: `apps/server/test/mcp-agent-tools.int.test.ts` "UXT-5 round 2" (both protocol eras for
+`schema_diff` and `tools/list`), `packages/contracts/test/interfaces.test.ts` (annotation rules),
+`packages/contracts/test/error-guidance.test.ts` (N5). Replay transcripts re-recorded.
+
+Shared contract changes (additive): `ActorSchema.agent` (also read by APR's approval views) and
+`PlanExplanation.findings`. The served tool list is 213 322 of 220 000 characters (about 3 %
+headroom); further growth of operation schemas needs trimming or an owner decision on the cap.
+
+## 10. Review REV-AGT round 2 (2026-12-06)
+
+| Finding | Resolution |
+|---|---|
+| P2-1 requester-cancel text on executor aborts | the "Canceled by its requester … nothing ran" text is given only when the state is `canceled` and the cancel event names the requester (`canceledBy` = the operation's actor). `OPERATION_CANCELLED` written by the executor after a lost lease gets a text by its apply outcome: nothing applied (plan again), partially applied (resume with `migration_resume_plan` or reconcile; nothing was rolled back), applied (check with `migration_verify` or fix forward), unknown (a person inspects and reconciles). APR's `failure.reason` variant is kept apart; at APR's merge one implementation stays, and this one is right in every state |
+| P3-2 `sql_cancel` read-only | kept, and documented as a rule in `tool-catalog.md`: it ends only the caller's own read and changes no data or record |
+| P3-3 hints | `migration_verify` is no longer `idempotentHint` (a call without a key is a new operation); `operation_cancel` and `plan_withdraw` stay non-destructive by the documented rule (destructive = changes a target database) |
+| P3-5 `operation_list` row | updated |
+
+Follow-ups (not done here):
+
+- **P3-1** `recordsHistory` is set by hand on the tool contract; a future read that
+  records history without the flag would pass the annotation test. Proposal: an
+  action-level marker (`recordsHistory` on the action catalog) that the use case's
+  write path asserts, so the flag cannot drift from the code.
+- **P3-4** the Web App approvals page warns on `actorClient === 'mcp'`
+  (`apps/web/src/features/approvals/approvals-page.tsx`); it should key on
+  `actor.agent`, so a REST API-key or service request gets the same note. Web
+  workstream, after WEB-1; AGT does not edit `apps/web`.

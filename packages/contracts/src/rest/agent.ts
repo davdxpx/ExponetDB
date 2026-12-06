@@ -123,6 +123,18 @@ export const PlanExplanationSchema = z
     warnings: z
       .array(z.object({ rule: z.string().max(128), message: z.string().max(1024) }))
       .max(64),
+    // UXT-5 N9: the blocking lint findings behind a denial, not only the rule's summary.
+    findings: z
+      .array(
+        z.object({
+          migrationId: z.string().max(64),
+          rule: z.string().max(64),
+          message: z.string().max(1024).meta({ untrusted: true }),
+          remediation: z.string().max(512).meta({ untrusted: true }).nullable(),
+        }),
+      )
+      .max(20)
+      .optional(),
     resolution: ResolutionSchema,
   })
   .meta({
