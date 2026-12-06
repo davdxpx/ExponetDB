@@ -133,12 +133,14 @@ export interface LedgerCounts {
   readonly baselines: number
   /** Bundles of the project not applied to this target. */
   readonly notApplied: number
+  /** Rolled back: kept in the ledger, counted apart from what is applied (UXT-1 round 2 N-08). */
+  readonly reverted: number
 }
 
 /** The counters of the migration centre, from the one ledger read. */
 export function ledgerCounts(status: MigrationStatus): LedgerCounts {
   const counts = {
-    applied: status.applied.length,
+    applied: 0,
     verified: 0,
     verificationPending: 0,
     failed: 0,
@@ -146,8 +148,15 @@ export function ledgerCounts(status: MigrationStatus): LedgerCounts {
     imported: 0,
     baselines: 0,
     notApplied: status.pending.length,
+    reverted: 0,
   }
   for (const entry of status.applied) {
+    // A rolled-back migration is no longer in effect: it is not "applied" and not "verified".
+    if (entry.reverted) {
+      counts.reverted += 1
+      continue
+    }
+    counts.applied += 1
     const group = verificationGroup(entry)
     if (group === 'passed') counts.verified += 1
     else if (group === 'pending') counts.verificationPending += 1

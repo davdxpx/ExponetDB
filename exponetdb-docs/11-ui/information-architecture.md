@@ -501,6 +501,10 @@ else on this page still holds.
   block of the stored manifest (adding, changing or removing the rollback is a
   change of the bundle), and the bundle sends `down.sql` beside the other
   files.
+  **[DECIDED, UXT-1 round 2 N-08]** The migration counters leave a rolled-back
+  (`reverted`) ledger row out of Applied, Verified and the failure counts and
+  name it under Applied ("1 rolled back, not counted"), as the target overview
+  does.
 - **Servers and clusters** end with "Remove from ExponetDB"
   ([`registry.md` §4.4](../02-control-plane/registry.md#44-retiring-a-server-or-a-cluster)):
   what removal does and never does, what blocks it now bottom-up with links,
