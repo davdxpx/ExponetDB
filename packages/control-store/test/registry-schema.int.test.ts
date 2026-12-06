@@ -915,6 +915,8 @@ describe('upgrade from the accepted G3B schema', () => {
         // Break-glass v2 (maturation BG, 2026-12): the lifecycle and the notification outbox.
         '01M93WN10PSR255YCCAVMG5VK7',
         '01M93WN1ZZDNKQ52TNYJ73X5JG',
+        // Maturation round 2, UXT-5 N2 (2026-12-06): a rejection keeps its reason.
+        '01M969TV2ZSQF76DTK1NA6PF2X',
       ])
       expect(after.verifications.every((v) => v.status === 'passed')).toBe(true)
       expect(after.state.status).toBe('current')

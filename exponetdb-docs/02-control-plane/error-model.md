@@ -170,7 +170,7 @@ later without changes).
 | `OPERATION_NOT_CANCELABLE` | 409 | no | Wave 6: only an operation that has not started (`awaiting_approval`, `queued`) can be canceled; `details.state` names the state it is in. A running operation is never interrupted. |
 | `OPERATION_NOT_RETRYABLE` | 409 | no | Wave 6: only an operation in `needs_attention` whose change was applied and whose verification errored or never finished (`error`, `pending`) can be verified again; `details.state` names the state it is in. |
 | `OPERATION_NOT_RELEASABLE` | 409 | no | [DECIDED] (VC-006, 2026-11-02): only an operation in `needs_attention` can be force-released (`operation.force_release`); `details.state` names the state it is in. |
-| `OPERATION_CANCELLED` | 409 | no | |
+| `OPERATION_CANCELLED` | 409 | no | **[DECIDED]** (maturation round 2, UXT-5 N6) on an operation's `failure`, `reason` says who ended it: `approval_rejected` (an approver rejected it; `approval.reason` holds their words when given) or `canceled_by_requester` (its requester canceled it; resolution `none`); each has its own remediation (§4.2). |
 | `OUTCOME_UNKNOWN` | 409 | no | Operation in `needs_reconciliation`; do not retry, wait for reconciliation. |
 | `PRECONDITION_FAILED` | 412 | no | Inline-plan precondition token no longer matches (object changed), or an installation precondition is missing; `details.reason` names it then (§4.2). |
 | `IDEMPOTENCY_KEY_REUSED` | 422 | no | Same key, different request. |

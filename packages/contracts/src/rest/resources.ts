@@ -1605,6 +1605,22 @@ export const OperationApprovalSchema = z
     given: z.int().min(0),
     outcome: z.enum(['pending', 'approved', 'rejected', 'expired', 'withdrawn']),
     expiresAt: TimestampSchema.nullable(),
+    // Maturation round 2 (UXT-5 N2, N10), additive.
+    reason: untrustedText(1000, "A rejection: why, in the person's words (data); null if none.")
+      .nullable()
+      .optional(),
+    decisions: z
+      .array(
+        z.object({
+          approverIdentityId: IdentityIdSchema,
+          approverName: untrustedText(128, 'Display name or email; null if erased.').nullable(),
+          decision: z.enum(['approved', 'rejected']),
+          decidedAt: TimestampSchema,
+        }),
+      )
+      .max(16)
+      .optional()
+      .meta({ description: 'Who decided and when, oldest first.' }),
   })
   .meta({ id: 'OperationApproval', description: 'Rejected or expired: plan consumed.' })
 
@@ -3032,6 +3048,11 @@ export type RawStatement = z.infer<typeof RawStatementSchema>
 export const PlanReadSchema = PlanViewSchema.extend({
   operationId: OperationIdSchema.nullable().optional().meta({
     description: 'The operation that applied the plan; null before.',
+  }),
+  // Maturation round 2 (UXT-5 N2, N10), additive; one plan's read only (not lists).
+  approval: OperationApprovalSchema.optional().meta({
+    description:
+      "The approval round of the plan's operation, when its plan required approvals: outcome, who decided and, for a rejection, the person's reason (untrusted text).",
   }),
   // maturation P4 (workstream APR), additive; the REST read of one plan only (not MCP, not lists).
   confirmation: ConfirmationRequirementsSchema.optional().meta({
