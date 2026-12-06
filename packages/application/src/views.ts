@@ -23,7 +23,7 @@ import {
   type JsonValue,
   type MigrationId,
 } from '@exponetdb/kernel'
-import { conditionOf, type Layer, layerFrom } from '@exponetdb/migrations-engine'
+import { conditionOf, failureKindOf, type Layer, layerFrom } from '@exponetdb/migrations-engine'
 import {
   APPROVAL_WINDOW_SECONDS,
   approvalWindowStart,
@@ -950,8 +950,9 @@ export function resolutionOfOperation(o: {
           }
         : {
             kind: 'ask_human',
+            // Round-2 UXT-1 N-01: an applied bundle is never revised, but its verify.sql may be.
             reason:
-              'Applied, but verification failed. Report the failing expectations; a forward fix is a new migration. Nothing is rolled back automatically.',
+              'Applied, but verification failed; nothing is rolled back automatically. If verify.sql is wrong, store a verify revision (the same migration id and up.sql with a corrected verify.sql) and verify again (migration_verify); if the change itself is wrong, a forward fix is a new migration that depends on it. Report the failing expectations to your human.',
           }
     case 'failed':
       if (o.applyOutcome === 'not_applied' || o.applyOutcome === 'not_started') {
@@ -1217,21 +1218,23 @@ export function statementFailure(
     return undefined
   }
   const condition = conditionOf(sqlstate)
-  const transient =
-    errorCode === 'MIGRATION_LOCK_TIMEOUT' ||
-    (sqlstate !== null && (sqlstate.startsWith('40') || sqlstate === '55P03'))
+  // Round-2 UXT-1 N-02: retry is a way forward only where running the same statement again can
+  // succeed (transient, or after the server's resource problem is fixed); for a definition or
+  // data error it fails the same way, so it is not offered. Unknown kinds keep it, last.
+  const kind = errorCode === 'MIGRATION_LOCK_TIMEOUT' ? 'transient' : failureKindOf(sqlstate)
+  const change: ('revise' | 'discard' | 'fix_forward')[] = fixedText
+    ? ['fix_forward']
+    : ['revise', 'discard']
   return {
     ...(condition === null ? {} : { condition }),
     nextSteps:
       apply === 'partially_applied'
         ? ['resume']
-        : fixedText
-          ? transient
-            ? ['retry', 'fix_forward']
-            : ['fix_forward', 'retry']
-          : transient
-            ? ['retry', 'revise', 'discard']
-            : ['revise', 'discard', 'retry'],
+        : kind === 'transient' || kind === 'environment'
+          ? ['retry', ...change]
+          : kind === 'unknown'
+            ? [...change, 'retry']
+            : change,
   }
 }
 

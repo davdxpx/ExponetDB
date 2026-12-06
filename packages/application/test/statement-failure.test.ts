@@ -1,3 +1,4 @@
+import { KIND_BY_CLASS } from '@exponetdb/migrations-engine'
 import { describe, expect, it } from 'vitest'
 import { statementFailure } from '../src/views.ts'
 
@@ -9,14 +10,15 @@ describe('statementFailure', () => {
   it('names the condition and offers revise first while the text may still change', () => {
     expect(statementFailure('not_applied', 'MIGRATION_EXECUTION_FAILED', '42P01', false)).toEqual({
       condition: 'undefined_table',
-      nextSteps: ['revise', 'discard', 'retry'],
+      // Round-2 UXT-1 N-02: a definition error fails the same way again: no retry.
+      nextSteps: ['revise', 'discard'],
     })
   })
 
   it('offers a fix forward, never revise or discard, on production or once applied anywhere', () => {
     expect(statementFailure('not_applied', 'MIGRATION_EXECUTION_FAILED', '22P02', true)).toEqual({
       condition: 'invalid_text_representation',
-      nextSteps: ['fix_forward', 'retry'],
+      nextSteps: ['fix_forward'],
     })
     expect(
       statementFailure('not_applied', 'MIGRATION_LOCK_TIMEOUT', '55P03', true)?.nextSteps,
@@ -47,5 +49,72 @@ describe('statementFailure', () => {
   it('has no field for message text at all', () => {
     const f = statementFailure('not_applied', 'MIGRATION_EXECUTION_FAILED', 'P0001', false)
     expect(Object.keys(f ?? {}).sort()).toEqual(['condition', 'nextSteps'])
+  })
+
+  it('offers retry exactly where running the statement again can succeed, per SQLSTATE class (round 2, UXT-1 N-02)', () => {
+    const steps = (sqlstate: string, fixed = false) =>
+      statementFailure('not_applied', 'MIGRATION_EXECUTION_FAILED', sqlstate, fixed)?.nextSteps
+    // One code of every class PostgreSQL 16 to 18 defines, with the kind it is.
+    const cases: [string, 'retry_first' | 'no_retry' | 'retry_last'][] = [
+      ['03000', 'no_retry'], // sql_statement_not_yet_complete
+      ['08006', 'retry_first'], // connection_failure
+      ['09000', 'no_retry'], // triggered_action_exception
+      ['0A000', 'no_retry'], // feature_not_supported
+      ['0B000', 'no_retry'], // invalid_transaction_initiation
+      ['0F000', 'no_retry'], // locator_exception
+      ['0L000', 'no_retry'], // invalid_grantor
+      ['0P000', 'no_retry'], // invalid_role_specification
+      ['0Z000', 'no_retry'], // diagnostics_exception
+      ['20000', 'no_retry'], // case_not_found
+      ['21000', 'no_retry'], // cardinality_violation
+      ['22P02', 'no_retry'], // invalid_text_representation
+      ['23505', 'no_retry'], // unique_violation
+      ['24000', 'no_retry'], // invalid_cursor_state
+      ['25001', 'no_retry'], // active_sql_transaction
+      ['26000', 'no_retry'], // invalid_sql_statement_name
+      ['27000', 'no_retry'], // triggered_data_change_violation
+      ['28000', 'no_retry'], // invalid_authorization_specification
+      ['2BP01', 'no_retry'], // dependent_objects_still_exist
+      ['2D000', 'no_retry'], // invalid_transaction_termination
+      ['2F005', 'no_retry'], // function_executed_no_return_statement
+      ['34000', 'no_retry'], // invalid_cursor_name
+      ['38000', 'no_retry'], // external_routine_exception
+      ['39000', 'no_retry'], // external_routine_invocation_exception
+      ['3B000', 'no_retry'], // savepoint_exception
+      ['3D000', 'no_retry'], // invalid_catalog_name
+      ['3F000', 'no_retry'], // invalid_schema_name
+      ['40001', 'retry_first'], // serialization_failure
+      ['40P01', 'retry_first'], // deadlock_detected
+      ['42P01', 'no_retry'], // undefined_table
+      ['42501', 'no_retry'], // insufficient_privilege
+      ['44000', 'no_retry'], // with_check_option_violation
+      ['53100', 'retry_first'], // disk_full (once space is freed)
+      ['53300', 'retry_first'], // too_many_connections
+      ['54000', 'no_retry'], // program_limit_exceeded
+      ['55000', 'no_retry'], // object_not_in_prerequisite_state
+      ['55006', 'retry_first'], // object_in_use
+      ['55P03', 'retry_first'], // lock_not_available
+      ['57014', 'retry_first'], // query_canceled
+      ['57P01', 'retry_first'], // admin_shutdown
+      ['58030', 'retry_first'], // io_error
+      ['72000', 'retry_first'], // snapshot_too_old
+      ['F0000', 'retry_first'], // config_file_error
+      ['HV000', 'no_retry'], // fdw_error
+      ['P0001', 'no_retry'], // raise_exception
+      ['XX000', 'retry_last'], // internal_error
+      ['ZZ999', 'retry_last'], // not a PostgreSQL class
+    ]
+    for (const [code, expected] of cases) {
+      const s = steps(code) ?? []
+      const actual =
+        s[0] === 'retry' ? 'retry_first' : s.includes('retry') ? 'retry_last' : 'no_retry'
+      expect(actual, code).toBe(expected)
+      // The change itself is offered in every case: revise and discard, or fix_forward once fixed.
+      expect(s.includes('revise') && s.includes('discard'), code).toBe(true)
+      expect(steps(code, true)?.includes('fix_forward'), code).toBe(true)
+    }
+    // Every class of the table is covered by a case above.
+    const covered = new Set(cases.map(([c]) => c.slice(0, 2)))
+    for (const cls of Object.keys(KIND_BY_CLASS)) expect(covered.has(cls), cls).toBe(true)
   })
 })

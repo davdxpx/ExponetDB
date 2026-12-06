@@ -256,7 +256,7 @@ export const ERROR_GUIDANCE = {
   VERIFICATION_FAILED: {
     resolution: HUMAN,
     remediation:
-      'The change is applied but its verification failed. Read the failing expectations (operation_get) and report them; a forward fix is a new migration. Nothing is rolled back automatically.',
+      'The change is applied but its verification failed; nothing is rolled back automatically. Read the failing expectations (operation_get). If verify.sql is wrong, store a verify revision (same migration id and up.sql, corrected verify.sql) and verify again (migration_verify); if the change is wrong, a forward fix is a new migration that depends on it.',
   },
   VERIFICATION_ERROR: {
     resolution: 'retry',
