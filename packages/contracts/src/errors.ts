@@ -348,6 +348,7 @@ export const ERRORS = {
         'self_approval_unacknowledged',
         'duplicate',
         'not_found',
+        'break_glass_grant_ended',
       ]),
     }),
   },

@@ -205,8 +205,10 @@ import {
 } from '@exponetdb/policy'
 import {
   applyRegistryPlan,
+  breakGlassGrantEnded,
   findTarget,
   getProject,
+  planBreakGlass,
   type RegistryAcceptContext,
   type RegistryActor,
   RegistryError,
@@ -237,6 +239,7 @@ import {
 import { SavedQueryUseCases } from './saved-queries.ts'
 import { classifySubmittedSql } from './sql-classification.ts'
 import {
+  breakGlassOfPlan,
   explainPlan,
   hasCheckDetail,
   type OperationRead,
@@ -614,6 +617,21 @@ function credentialOf(caller: Caller): { session: string | null; grant: string |
 export interface ActivationBinding {
   readonly targets: readonly string[]
   readonly request: Parameters<typeof activationDigest>[1]
+}
+
+/**
+ * Whether the break-glass grant a plan was made under has been revoked or has expired at the
+ * database clock (UXT-4 N3); undefined for a plan under no grant or under a grant that holds. A
+ * used-up grant still holds: the plan waiting for its approval counted its use at acceptance.
+ */
+async function grantEndedFor(
+  q: Queryable,
+  plan: PlanRecord,
+): Promise<{ grantId: string; state: 'revoked' | 'expired' } | undefined> {
+  const breakGlass = planBreakGlass(plan)
+  if (breakGlass === undefined) return undefined
+  const ended = await breakGlassGrantEnded(q, breakGlass.grantId)
+  return ended === undefined ? undefined : { grantId: breakGlass.grantId, state: ended.state }
 }
 
 function idempotencyPrincipal(caller: Caller): string {
@@ -1653,7 +1671,11 @@ export class Application {
       // Re-authentication is checked last: a decision denied only for it is one the
       // person may take after re-authenticating, so the item belongs in the queue.
       if (decision.allowed || decision.reason === 'reauth') {
-        decidable.push({ ...item, review: await this.#review(plan) })
+        decidable.push({
+          ...item,
+          review: await this.#review(plan),
+          ...(await breakGlassOfPlan(this.#d.auth.store, plan)),
+        })
       }
     }
     return { items: decidable }
@@ -3557,6 +3579,22 @@ export class Application {
         throw new AuthError('OPERATION_NOT_FOUND')
       }
       await this.#authorize(tx, action, caller, { kind: 'plan', subject: subjectOf(plan) })
+      if (action === 'approval.approve') {
+        const ended = await grantEndedFor(tx, plan)
+        if (ended !== undefined) {
+          // UXT-4 N3: approving a plan whose break-glass grant was revoked or expired would only
+          // queue an operation the dispatch admission then fails; it is refused here, audited.
+          const error = new AuthError('BREAK_GLASS_GRANT_ENDED', { details: ended })
+          this.#auditDenial(
+            action,
+            caller,
+            { kind: 'plan', subject: subjectOf(plan) },
+            'break_glass_grant_ended',
+            error,
+          )
+          throw error
+        }
+      }
       return (await run(tx, sessionOf(caller))).approval
     })
   }
@@ -3632,6 +3670,28 @@ export class Application {
             kind: 'plan',
             subject: subjectOf(plan),
           })
+          // UXT-4 N3: a plan whose break-glass grant ended refuses the batch as a whole.
+          if ((await grantEndedFor(tx, plan)) !== undefined) {
+            const { rows } = await tx.query(
+              'application.approval.batch_grant_operation',
+              'SELECT operation_id FROM operations.operations WHERE plan_id = $1',
+              [plan.planId],
+            )
+            const error = new AuthError('APPROVAL_BATCH_REFUSED', {
+              details: {
+                operationId: rows[0]?.textOrNull('operation_id') ?? null,
+                reason: 'break_glass_grant_ended',
+              },
+            })
+            this.#auditDenial(
+              'approval.approve_batch',
+              caller,
+              { kind: 'plan', subject: subjectOf(plan) },
+              'break_glass_grant_ended',
+              error,
+            )
+            throw error
+          }
         },
       )
       return {

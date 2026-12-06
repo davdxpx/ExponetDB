@@ -423,7 +423,14 @@ export class BreakGlassUseCases {
             inProduct += await recordInProduct(tx, this.#h.clock, {
               kind: 'breakglass.activated',
               recipients,
-              subject: subjectOf(grant, target, activationId, riskTier, notificationMode),
+              subject: subjectOf(
+                grant,
+                target,
+                activationId,
+                riskTier,
+                notificationMode,
+                actor.label,
+              ),
             })
             await appendAuditEvent(
               tx,
@@ -1228,7 +1235,7 @@ export class BreakGlassUseCases {
       uses,
       deliveries: notify.deliveries.map(({ createdAt: _c, ...d }) => d),
       acknowledgements: notify.acknowledgements.map(({ kind: _k, ...a }) => a),
-      timeline: timeline.slice(0, 1000),
+      timeline: await withLabels(q, timeline.slice(0, 1000)),
       observedAt: record.observedAt,
     })
   }
@@ -1537,12 +1544,18 @@ async function emailRecipients(
   }))
 }
 
+/** A label as the contract allows it (`human #n`, `service #n`), else null. */
+function personLabel(label: string | null | undefined): string | null {
+  return typeof label === 'string' && /^(human|service) #[0-9]+$/.test(label) ? label : null
+}
+
 function subjectOf(
   grant: BreakGlassGrant,
   target: { readonly targetId: string; readonly path: string; readonly tier: string },
   activationId: string,
   riskTier: string,
   notificationMode: string,
+  label: string | null | undefined,
 ): NotificationSubject {
   return {
     grantId: grant.grantId,
@@ -1552,7 +1565,8 @@ function subjectOf(
     tier: target.tier,
     rules: [...grant.rules],
     expiresAt: grant.expiresAt,
-    activatedBy: { identityId: grant.identityId },
+    // UXT-4 N6: the activator's display label (human #n), as the audit names them.
+    activatedBy: { identityId: grant.identityId, label: personLabel(label) },
     riskTier,
     notificationMode,
   }
@@ -1570,7 +1584,7 @@ function recordSubject(
     tier: r.target.tier,
     rules: [...r.rules],
     expiresAt: r.expiresAt,
-    activatedBy: { identityId: r.activatedBy.identityId },
+    activatedBy: { identityId: r.activatedBy.identityId, label: r.activatedBy.label ?? null },
     riskTier: r.activation?.riskTier ?? null,
     notificationMode: r.activation?.notificationMode ?? null,
   }
@@ -1613,6 +1627,30 @@ export function webhookPayload(
     ...(input.revocation === undefined ? {} : { revocation: { ...input.revocation } }),
     reviewUrl: `${origin}/settings/break-glass`,
   }
+}
+
+/**
+ * The timeline's people with their display labels (UXT-4 N6): `human #n`, the audit's rule, read
+ * once for every person the timeline names.
+ */
+async function withLabels(
+  q: Queryable,
+  timeline: readonly BreakGlassTimelineEntry[],
+): Promise<BreakGlassTimelineEntry[]> {
+  const ids = [...new Set(timeline.flatMap((e) => (e.actor === null ? [] : [e.actor.identityId])))]
+  if (ids.length === 0) return [...timeline]
+  const { rows } = await q.query(
+    'application.breakglass.labels',
+    `SELECT identity_id, kind || ' #' || label_number AS label FROM auth.identities
+      WHERE identity_id = ANY ($1::text[]) AND kind IN ('human', 'service')`,
+    [ids],
+  )
+  const labels = new Map(rows.map((r) => [r.text('identity_id'), r.text('label')]))
+  return timeline.map((e) =>
+    e.actor === null
+      ? e
+      : { ...e, actor: { ...e.actor, label: labels.get(e.actor.identityId) ?? null } },
+  )
 }
 
 function entry(
