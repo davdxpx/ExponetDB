@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { type ComponentId, LOCK_PATH } from './components.ts'
-import { compareVersions, parseVersion } from './semver.ts'
+import { type ComponentId, componentSpec, LOCK_PATH } from './components.ts'
+import { compareFor, tagVersion } from './scheme.ts'
 import type { Change } from './train.ts'
 
 /** Read-only access to the local clone (the workflow checks out main with full history and tags). */
@@ -76,13 +76,14 @@ export class Git {
       .filter((l) => l.length > 0)
       .map((l) => {
         const [tag = '', peeled = '', object = ''] = l.split('\t')
+        // The version the tag stands for (a legacy base maps to its value).
         return {
           tag,
-          version: tag.slice(component.length + 1),
+          version: tagVersion(component, tag.slice(component.length + 1)) ?? '',
           sha: peeled.length > 0 ? peeled : object,
         }
       })
-      .filter((t) => parseVersion(t.version) !== undefined)
+      .filter((t) => t.version !== '')
   }
 
   /**
@@ -137,10 +138,8 @@ export function findBaseTag(git: Git, component: ComponentId, head: string): Bas
         `. Create it deliberately with "bun run release bootstrap <commit>" (versioning.md §7); the train never guesses a base.`,
     }
   }
-  reachable.sort((a, b) => {
-    const [x, y] = [parseVersion(a.version), parseVersion(b.version)]
-    return x === undefined || y === undefined ? 0 : compareVersions(y, x)
-  })
+  const spec = componentSpec(component)
+  reachable.sort((a, b) => compareFor(spec, b.version, a.version))
   const best = reachable[0]
   if (best === undefined) return { ok: false, problem: `${component}: no base tag` }
   return { ok: true, base: best }

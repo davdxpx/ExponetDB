@@ -2413,7 +2413,13 @@ export const InstallationSchema = z
       description:
         "This installation's id (Wave 6, additive): a client that recorded it notices when another installation answers at the same origin.",
     }),
-    version: z.string().regex(/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/),
+    version: z
+      .string()
+      .regex(/^(?:\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?|(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){3})$/)
+      .meta({
+        description:
+          "The server's product version: four parts MAJOR.MAJORFEATURE.FEATURE.PATCH since the owner decision of 2026-12-06 (additive widening; earlier servers reported SemVer, a development build reports 0.0.0-dev). It counts on another scale than the CLI's SemVer and is never compared with it.",
+      }),
     minCliVersion: z
       .string()
       .regex(/^\d+\.\d+\.\d+$/)

@@ -39,10 +39,13 @@ schedule.
 
 | Component | What ships | Version source (all files change together) | Changelog | Cut |
 |---|---|---|---|---|
-| `exponetdb` | the Control Plane image (serve, worker, gateway) with the Web App | `apps/server/package.json`, `ARG EXPONETDB_VERSION` in `Dockerfile` | `apps/server/CHANGELOG.md` | automatic; the repository's "Latest" release |
-| `cli` | the `exponetdb` command-line client (packed tarball) | `apps/cli/package.json`, `CLI_VERSION` in `apps/cli/src/version.ts` | `apps/cli/CHANGELOG.md` | automatic |
+| `exponetdb` | the Control Plane image (serve, worker, gateway) with the Web App; **four parts** MAJOR.MAJORFEATURE.FEATURE.PATCH (§3a) | `apps/server/version.json`, `ARG EXPONETDB_VERSION` in `Dockerfile` (`apps/server/package.json` stays `0.0.0`: Bun reads it as SemVer) | `apps/server/CHANGELOG.md` | automatic; the repository's "Latest" release |
+| `cli` | the `exponetdb` command-line client (packed tarball) | `apps/cli/package.json`, `CLI_VERSION` in `apps/cli/src/version.ts`, its workspace entry in `bun.lock` | `apps/cli/CHANGELOG.md` | automatic |
 | `node-agent` | `exponetdb-node` and `exponetdb-node-helper` (Go), units, runbook | `agent/node/VERSION`, read by `agent/node/packaging/build.sh` (`-ldflags -X main.version`; an explicit other version is refused unless it is a pre-release such as `0.0.0-ci.42`) | `agent/node/CHANGELOG.md` | automatic |
-| `sdk` | `@exponetdb/sdk` (pre-release, not published to a registry) | `packages/sdk/package.json`, `SDK_VERSION` in `packages/sdk/src/client.ts` | `packages/sdk/CHANGELOG.md` | by hand only |
+| `sdk` | `@exponetdb/sdk` (pre-release, not published to a registry) | `packages/sdk/package.json`, `SDK_VERSION` in `packages/sdk/src/client.ts`, its workspace entry in `bun.lock` | `packages/sdk/CHANGELOG.md` | by hand only |
+
+`bun.lock` records each workspace's `version`; a cut changes it with the
+package.json, so a plain `bun install` after a release changes nothing.
 
 Internal packages (`packages/*`) and `apps/web` have no version of their own:
 they ship inside a component ([`../01-architecture/versioning.md` §4](../01-architecture/versioning.md#4-what-is-deliberately-not-versioned)).
@@ -78,7 +81,8 @@ is a patch, `chore(deps): …` is none. `tsconfig.base.json` and
 bundles are built by Bun and Vite from the sources, whose changes count.
 
 **Start versions [DECIDED]**: the versions in the tree when the train starts:
-`exponetdb` 0.2.0 (`apps/server/package.json`, the image label), `cli`
+`exponetdb` 0.2.0 (`apps/server/package.json`, the image label; since the
+owner decision of 2026-12-06 it stands for 0.9.5.1, §3a), `cli`
 0.6.0, `node-agent` 0.7.1 (the version built and installed on `reos-db-01`
 on 2026-11-05, [record](./deployments/2026-11-05-reos-01-cce2ee05-and-node-0.7.1.md);
 it moves from the build argument into `agent/node/VERSION`), `sdk`
@@ -127,6 +131,87 @@ know) does not count. It is never hidden: every plan, drafts and cut run
 writes a workflow warning, and the draft release lists it under a
 **Warning** line. Release commits of the train are skipped silently, as is
 every merge without a version effect (shown under "Not counted").
+
+## 3a. The four-part version of exponetdb **[DECIDED]** (owner, 2026-12-06)
+
+**The format.** The main application counts like REOSA:
+**MAJOR.MAJORFEATURE.FEATURE.PATCH**, four non-negative integers without
+leading zeros (e.g. `0.10.4.0`). `cli`, `node-agent` and `sdk` keep SemVer
+exactly as in §3. The four-part value lives in `apps/server/version.json`
+(`{"version": "…"}`) and in `ARG EXPONETDB_VERSION` of the `Dockerfile`; the
+bundler (`apps/server/scripts/bundle.ts`) refuses to build with a malformed
+value, and the train refuses a version file that is not four parts. The tag
+is `exponetdb@<four parts>`.
+
+**The counting rule.** Counted **per pull request, in first-parent merge
+order** (not the bundled maximum of §3): each merge applies its own step.
+A cut still publishes all pending merges as one release.
+
+| Title or label (read at the cut) | Step | Effect |
+|---|---|---|
+| `feat:` | feature | FEATURE+1, PATCH=0 |
+| `feat:` with label `major-feature` | major feature | MAJORFEATURE+1, FEATURE=0, PATCH=0 |
+| `fix:`, `perf:`, `revert:`, `security:` or label `security` | patch | PATCH+1 |
+| `!`, label `breaking` or `breaking: exponetdb` | major feature (MAJOR moves only by label) | as above |
+| label `version: minor` **[DECIDED, REL]** | at least a major feature | as above |
+| label `major: exponetdb` | major | MAJOR+1, the rest 0 (how the owner makes 1.0.0.0) |
+| `docs:`, `chore:`, `test:`, `ci:`, `build:`, `refactor:`, `style:`, label `changelog: skip` | none | — |
+
+A merge with several reasons takes the strongest step once (a `feat!` with
+`major-feature` is one major feature). `major-feature` counts only on a
+`feat:` title; the PR checks warn when it sits on another type. A merge that
+counts gets the changelog section of its reason; a major feature or major
+step that is not breaking or security is listed under **Major features**.
+
+**The label `major-feature`.** As in REOSA: the pull request opens its own
+functional area (a new product area or Web App surface), not just a bigger
+feature. The session that opens the pull request may set it; the owner
+removes it on disagreement. **Difference to REOSA:** the train reads labels
+at the cut, not at the merge, so `major-feature` can still be added or
+removed after the merge until the next cut.
+
+**The start value and the legacy mapping.** Counted with these rules over
+every merged pull request up to the base tag commit `05996307` (#80, tag
+`exponetdb@0.2.0`), the product stood at **0.9.5.1** (computed by the
+orchestrating session and reported to the owner). The nine major features so
+far:
+
+| MAJORFEATURE | Wave |
+|---|---|
+| 1 | Wave 2 (Control Plane skeleton) |
+| 2 | Wave 3A (identity and access) |
+| 3 | Wave 3B (OAuth and delegated clients) |
+| 4 | Wave 4 (target registry, PostgreSQL adapter) |
+| 5 | Wave 5 (node agent) |
+| 6 | Wave 6 (migration engine, CLI) |
+| 7 | Wave 7 (MCP) |
+| 8 | Wave 8 (Web App) |
+| 9 | Wave 9 Part B (backups and restore) |
+
+The base tag `exponetdb@0.2.0` is SemVer and stays where it is (tags are
+never moved). The train maps it once, by a documented table
+(`legacyBases` of `exponetdb` in `tooling/release/components.ts`):
+`exponetdb@0.2.0` stands for 0.9.5.1. From the first four-part tag on, the
+newest tag is four parts and the mapping is never read again; a three-part
+`exponetdb` tag that is not in the table is ignored. Counting the merges
+#81 to #95 from there, with `major-feature` on #89 (break-glass, a new
+functional area), gives **0.10.4.0** (a unit test pins this over the real
+titles). The draft release of the old SemVer prediction (`exponetdb@0.3.0`)
+is renamed to the four-part version by the next drafts run: drafts are found
+by tag name, and a draft whose tag exists is never touched (§4).
+
+**Consumers of the version.** The server reports it as `version` in
+`GET /api/v1/installation`, in heartbeats, logs, `exponetdb version` and
+the policy code version (`<version>+<commit>`); the Web App shows it on the
+installation page; the image label `org.opencontainers.image.version`
+carries it; `publish-image` accepts only `exponetdb@<four parts>` and checks
+it against `version.json`. The REST contract's `Installation.version`
+accepts four parts since this change (an additive widening). A CLI release
+from before it validates the old shape and refuses the answer of a
+four-part server with `RESPONSE_INVALID`: **update the CLI together with the
+server** (the next CLI release reads both shapes). The CLI never compares
+its SemVer with the server's four parts; for a four-part server it names
+both versions and asks for the CLI release published with that server.
 
 ## 4. Pending releases and cuts **[DECIDED]** (D-15)
 

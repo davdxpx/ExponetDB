@@ -64,7 +64,7 @@
     },
     "apps/server": {
       "name": "@exponetdb/server",
-      "version": "0.2.0",
+      "version": "0.0.0",
       "dependencies": {
         "@exponetdb/application": "workspace:*",
         "@exponetdb/audit": "workspace:*",
