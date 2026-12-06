@@ -381,6 +381,10 @@ export const plansMessages = {
   'stepUp.binding': 'Bound to',
   'stepUp.plans.window': 'The {count} plans this confirmation authorizes',
   'stepUp.plans.one': 'The plan this confirmation applies',
+  'stepUp.plans.inactiveOne':
+    'This plan is no longer active, so it cannot be applied. Cancel this command and plan again.',
+  'stepUp.plans.inactive':
+    '{count} of these plans are no longer active, so the window cannot be created. Cancel this command and request it again without them.',
   'stepUp.plans.missing':
     'The plans this confirmation is for cannot be shown, so it cannot be confirmed here. Cancel it and start again from the CLI.',
   'stepUp.planHash': 'Plan hash',

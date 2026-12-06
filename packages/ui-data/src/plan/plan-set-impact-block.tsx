@@ -39,6 +39,8 @@ export interface PlanSetImpactItemView {
       readonly data: boolean
     }[]
   }
+  /** The plan's state now, where the server gives it (REV-APR R2-P3-3); only `active` can be applied. */
+  readonly state?: string
 }
 
 export interface PlanSetImpactView {
@@ -114,12 +116,26 @@ export interface PlanSetImpactBlockProps {
   readonly headingLevel?: HeadingLevel
   /** Shown above the summary (the purpose of the set: a batch approval, a window). */
   readonly title?: string
+  /**
+   * Whether to show the set digest (default yes). A single plan confirmed on its own has no set
+   * (REV-APR R2-P3-5); its hash is listed with the plan.
+   */
+  readonly showDigest?: boolean
+}
+
+const STATES: Readonly<Record<string, string>> = {
+  consumed: 'This plan was already applied; it cannot be applied again.',
+  expired: 'This plan expired and can no longer be applied.',
+  invalidated: 'This plan was invalidated and can no longer be applied.',
+  denied: 'Policy denies this plan; it can never be applied.',
+  withdrawn: 'This plan was withdrawn and can no longer be applied.',
 }
 
 export function PlanSetImpactBlock({
   impact,
   headingLevel = 3,
   title = 'Combined impact',
+  showDigest = true,
 }: PlanSetImpactBlockProps): ReactNode {
   const Heading = `h${headingLevel}` as 'h3'
   return (
@@ -145,10 +161,14 @@ export function PlanSetImpactBlock({
         </div>
       )}
       <dl className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)]">
-        <dt className="text-foreground-lighter">Set digest</dt>
-        <dd className="m-0">
-          <FullCode text={impact.digest} />
-        </dd>
+        {showDigest ? (
+          <>
+            <dt className="text-foreground-lighter">Set digest</dt>
+            <dd className="m-0">
+              <FullCode text={impact.digest} />
+            </dd>
+          </>
+        ) : null}
         <dt className="text-foreground-lighter">Plans</dt>
         <dd className="m-0">{impact.count}</dd>
         <dt className="text-foreground-lighter">Tiers</dt>
@@ -247,6 +267,15 @@ export function PlanSetImpactBlock({
                 Class <UntrustedName name={item.class} mono label="class" />, tier{' '}
                 {item.tier ?? 'not known (treated as production)'}
               </p>
+              {item.state === undefined || item.state === 'active' ? null : (
+                // Never listed like an active plan: it can no longer be applied (REV-APR R2-P3-3).
+                <p className="m-0 inline-flex items-center gap-1 text-xs font-medium text-warning">
+                  <AlertTriangle aria-hidden="true" className="size-3.5" />
+                  {Object.hasOwn(STATES, item.state)
+                    ? STATES[item.state]
+                    : 'This plan is no longer active and can no longer be applied.'}
+                </p>
+              )}
             </li>
           ))}
         </ol>

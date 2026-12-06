@@ -146,6 +146,10 @@ function PendingStepUp({
   const plans = view.plans
   // A confirmation that authorizes plans is never given without seeing them.
   const missingPlans = PLAN_ACTIONS.has(view.action) && (plans === null || plans === undefined)
+  // Nor for a plan that can no longer be applied: withdrawn, expired or applied (REV-APR R2-P3-3).
+  const inactive = (plans?.items ?? []).filter(
+    (item) => item.state !== undefined && item.state !== 'active',
+  ).length
 
   const run = async (which: 'confirm' | 'cancel', step: () => Promise<Outcome>) => {
     if (inFlight.current) return
@@ -248,6 +252,7 @@ function PendingStepUp({
         <PlanSetImpactBlock
           impact={plans}
           headingLevel={2}
+          showDigest={view.action !== 'plan.apply'}
           title={
             view.action === 'authorization_window.create'
               ? t('stepUp.plans.window', { count: plans.count })
@@ -258,6 +263,13 @@ function PendingStepUp({
       {missingPlans ? (
         <p role="alert" className="text-sm text-destructive">
           {t('stepUp.plans.missing')}
+        </p>
+      ) : null}
+      {inactive > 0 ? (
+        <p role="alert" className="text-sm text-destructive">
+          {plans?.count === 1
+            ? t('stepUp.plans.inactiveOne')
+            : t('stepUp.plans.inactive', { count: inactive })}
         </p>
       ) : null}
       <p id={hintId} className="text-sm text-foreground-light">
@@ -293,7 +305,7 @@ function PendingStepUp({
             // The class the browser suites press the confirmation by (order Appendix C).
             className="primary"
             loading={busy === 'confirm'}
-            disabled={busy !== null || missingPlans}
+            disabled={busy !== null || missingPlans || inactive > 0}
           >
             {t('stepUp.confirm')}
           </Button>

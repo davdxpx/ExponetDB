@@ -2494,6 +2494,7 @@ export type PlanSetItem = {
   readonly planHash: string
   readonly planId: string
   readonly requiredApprovals: number
+  readonly state?: PlanState
   readonly summary?: PlanSummary
   readonly targetId: string | null
   readonly targetPath: string | null

@@ -18155,6 +18155,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "state": {
+            "$ref": "#/components/schemas/PlanState",
+            "description": "The plan's state now (REV-APR R2-P3-3), an active plan past its expiry by the database clock as `expired`: present where a person confirms the set, such as a step-up page; only `active` plans can be applied or listed in a window."
+          },
           "summary": {
             "$ref": "#/components/schemas/PlanSummary",
             "description": "The plan in one sentence with its facts (REV-APR P1-1): present where a person confirms the set, such as a step-up page."

@@ -181,6 +181,7 @@ import {
   type KindRegistry,
   OperationError,
   type PlanRecord,
+  type PlanState,
   type PlanSubject,
   readOperation,
   readPlan,
@@ -2350,12 +2351,25 @@ export class Application {
     }
     if (entries.length === 0) return { ...view, plans: null }
     const impact = planSetImpact('exponetdb/authorization-window/v1', entries)
+    // REV-APR R2-P3-3: each plan's state now, so a page never lists a plan that can no longer
+    // be applied as if it could (an active plan past its expiry by the database clock is expired).
+    const states = await q.query(
+      'application.step_up.plan_states',
+      `SELECT plan_id, CASE WHEN state = 'active' AND expires_at <= clock_timestamp()
+                            THEN 'expired' ELSE state END AS state
+         FROM operations.plans WHERE plan_id = ANY ($1::text[])`,
+      [entries.map((e) => e.plan.planId)],
+    )
+    const stateOf = new Map(states.rows.map((r) => [r.text('plan_id'), r.text('state')]))
     const items: PlanSetImpact['items'][number][] = []
     for (const [i, item] of impact.items.entries()) {
       const entry = entries[i]
-      items.push(
-        entry === undefined ? item : { ...item, summary: await planSummary(q, entry.plan) },
-      )
+      const state = stateOf.get(item.planId)
+      items.push({
+        ...item,
+        ...(entry === undefined ? {} : { summary: await planSummary(q, entry.plan) }),
+        ...(state === undefined ? {} : { state: state as PlanState }),
+      })
     }
     return { ...view, plans: { ...impact, items } }
   }

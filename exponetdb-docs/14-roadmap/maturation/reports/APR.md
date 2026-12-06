@@ -166,3 +166,16 @@ Tests after the fixes: `http-approval-ux.int.test.ts` 22, `http-stepup`,
 `cli-import`, `mcp.int`, `node-operations`, `http-registry`, `mcp-plans`
 (76), Control Store integration 118; unit: contracts 222, auth 132,
 application 79, server 218, CLI 237, ui-data 775, web 2527.
+
+### 8.1 Round 2 (REV-APR verdict: merge)
+
+| Finding | Resolution | Proof |
+|---|---|---|
+| **R2-P3-1** M8b survives (window session or grant binding) | Two tests: a window created in one Web App session does not serve the same person's second session, nor another person; a CLI window does not serve the same person's second grant, nor another person's grant; the creating session or grant still applies every listed plan | `http-approval-ux.int.test.ts` "REV-APR M8b" (both); M8b re-applied here: both fail, then restored |
+| **R2-P3-2** duplicate plan in a step-up request answers 500 | `StepUpRequest.plans` refines "each plan once" like the window request: `422 VALIDATION_FAILED` (the catalog's status for this code) | the CLI M8b test |
+| **R2-P3-3** step-up page lists an inactive plan as active | `PlanSetItem.state` (additive, optional): the plan's state now, an active plan past its expiry by the database clock read as `expired`; the step-up read fills it. The impact block marks each non-active plan in words; the page disables confirm with the reason | server test (states `active`, then `consumed` after apply); web "never lists a plan that can no longer be applied as active" |
+| **R2-P3-4** N1 (stored-digest check) survives | Not done in this round: defense in depth, the binding and the stored set come from one list in one transaction; open for a later test that tampers the stored set with triggers disabled | — |
+| **R2-P3-5** "Set digest" on a single `plan.apply` | `PlanSetImpactBlock` takes `showDigest`; the step-up page passes `false` for `plan.apply` (the plan's hash and the binding digest stay) | web "a single plan applied on its own shows its hash, not a set digest" |
+
+The windows bundle keeps its `dependsOn` (the fork with STB-02's bundle is
+ordered deterministically and asserted in `registry-schema.int.test.ts`).

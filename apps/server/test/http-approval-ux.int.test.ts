@@ -4,7 +4,7 @@ import { databaseBootstrapStatements } from '@exponetdb/postgres'
 import { createDatabase, runAsSuperuser, serverFor } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { bundle, DEFAULTS, type McpWorld, mcpWorld } from './support/mcp-int-world.ts'
-import type { Person } from './support/node-world.ts'
+import { Browser, type Person, SITE } from './support/node-world.ts'
 
 /**
  * The approval and confirmation UX of the 2026-12 maturation initiative
@@ -626,6 +626,45 @@ describe('D-8: authorization windows', () => {
     expect([theirApply.status, theirApply.body?.code]).toEqual([401, 'REAUTH_REQUIRED'])
   })
 
+  it('REV-APR M8b: a window serves only the session that created it, not the same person elsewhere', async () => {
+    const [a, b] = [await bindingPlan(), await bindingPlan()]
+    const created = await windowOver([a, b])
+    expect(created.status, created.text).toBe(201)
+    // The same person signed in a second time: another Web App session.
+    const second = new Browser((input, init) => w.app.request(input, init), SITE)
+    const options = await second.call('POST', '/auth/login/passkey/options', {})
+    const credential = w.owner.authenticator.assert({
+      challenge: options.body.challenge,
+      origin: SITE.origin,
+      rpId: SITE.rpId,
+    })
+    expect((await second.call('POST', '/auth/login/passkey', { credential })).status).toBe(200)
+    // Another person (an admin who may apply access changes) never borrows the window either.
+    const admin = await w.invitePerson(`m8b-${Date.now()}@example.test`, 'admin', {
+      kind: 'global',
+    })
+    await ageProofs()
+    const elsewhere = await second.call('POST', `/api/v1/plans/${a.id}/apply`, {})
+    expect([elsewhere.status, elsewhere.body?.code], elsewhere.text).toEqual([
+      401,
+      'REAUTH_REQUIRED',
+    ])
+    const other = await admin.browser.call('POST', `/api/v1/plans/${a.id}/apply`, {})
+    expect(other.status, other.text).not.toBe(202)
+    const uses = async () =>
+      (await w.owner.browser.call('GET', '/api/v1/authorization-windows')).body.items.find(
+        (x: { id: string }) => x.id === created.body.id,
+      ).uses
+    expect(await uses()).toBe(0)
+    // The creating session still has it.
+    for (const plan of [a, b]) {
+      const applied = await w.owner.browser.call('POST', `/api/v1/plans/${plan.id}/apply`, {})
+      expect([applied.status, applied.body?.code], applied.text).toEqual([202, undefined])
+    }
+    expect(await uses()).toBe(2)
+    await w.drive()
+  })
+
   it('the Control Store refuses a window without a fresh proof and keeps what it was created with', async () => {
     const plan = await bindingPlan()
     const created = await windowOver([plan])
@@ -717,6 +756,7 @@ describe('D-8: one CLI step-up for a set of plans (step-up binding v2)', () => {
     for (const item of shown.body.plans.items) {
       expect(item.summary.sentence.length).toBeGreaterThan(0)
       expect(item.planHash).toMatch(/^sha256:/)
+      expect(item.state).toBe('active')
     }
     // The stored set cannot be changed afterwards.
     await w.db.asSuperuser(async (c) => {
@@ -756,6 +796,88 @@ describe('D-8: one CLI step-up for a set of plans (step-up binding v2)', () => {
       const applied = await w.rest(token, 'POST', `/api/v1/plans/${plan.id}/apply`, {})
       expect([applied.status, applied.body?.code], applied.text).toEqual([202, undefined])
     }
+    await w.drive()
+  })
+})
+
+describe('REV-APR M8b: a CLI window serves only the grant that created it', () => {
+  it('another CLI grant of the same person, or another person, still needs a step-up', async () => {
+    const scopes = ['targets.read', 'nodes.read', 'nodes.plan', 'registry.manage'] as const
+    const token = await w.apiToken(scopes, ['nonprod', 'prod'])
+    const sibling = await w.apiToken(scopes, ['nonprod', 'prod'])
+    const admin = await w.invitePerson(`m8b-cli-${Date.now()}@example.test`, 'admin', {
+      kind: 'global',
+    })
+    const theirs = await w.apiToken(scopes, ['nonprod', 'prod'], admin)
+    const plans: { id: string; planHash: string }[] = []
+    for (const name of [`m8b host a ${Date.now()}`, `m8b host b ${Date.now()}`]) {
+      await w.owner.reauth()
+      await w.planAndApply('/api/v1/servers', { displayName: name, provider: 'other' })
+      const list = await w.owner.browser.call('GET', '/api/v1/servers')
+      const serverId = list.body.items.find(
+        (x: { displayName: string }) => x.displayName === name,
+      ).id
+      const planned = await w.rest(token, 'POST', `/api/v1/servers/${serverId}/nodes/enroll`, {})
+      expect([planned.status, planned.body?.code], planned.text).toEqual([201, undefined])
+      plans.push(planned.body)
+    }
+    const set = plans.map((p) => ({ planId: p.id, planHash: p.planHash }))
+    const preview = await w.rest(
+      token,
+      'GET',
+      `/api/v1/authorization-windows/preview?plans=${plans.map((p) => p.id).join(',')}`,
+    )
+    expect(preview.status, preview.text).toBe(200)
+    // REV-APR R2-P3-2: the same plan twice is a validation error (422), not a 500.
+    const twice = await w.rest(token, 'POST', '/api/v1/step-ups', {
+      action: 'authorization_window.create',
+      plans: [set[0], set[0]],
+    })
+    expect([twice.status, twice.body?.code], twice.text).toEqual([422, 'VALIDATION_FAILED'])
+    const requested = await w.rest(token, 'POST', '/api/v1/step-ups', {
+      action: 'authorization_window.create',
+      plans: set,
+    })
+    expect(requested.status, requested.text).toBe(201)
+    await w.owner.reauth()
+    const confirmed = await w.owner.browser.call(
+      'POST',
+      `/api/v1/step-ups/${requested.body.id}/confirm`,
+      { userCode: requested.body.userCode },
+    )
+    expect(confirmed.status, confirmed.text).toBe(200)
+    const response = await w.app.request('https://db.example.test/api/v1/authorization-windows', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'exponetdb-step-up': requested.body.id,
+      },
+      body: JSON.stringify({ plans: set, digest: preview.body.digest }),
+    })
+    expect(response.status, await response.clone().text()).toBe(201)
+    const [first, second] = plans
+    if (first === undefined || second === undefined) throw new Error('two plans')
+    // The same person's other grant: the window is not its own.
+    const elsewhere = await w.rest(sibling, 'POST', `/api/v1/plans/${first.id}/apply`, {})
+    expect([elsewhere.status, elsewhere.body?.code], elsewhere.text).toEqual([
+      401,
+      'REAUTH_REQUIRED',
+    ])
+    // Another person: never applied through the owner's window.
+    const other = await w.rest(theirs, 'POST', `/api/v1/plans/${first.id}/apply`, {})
+    expect(other.status, other.text).not.toBe(202)
+    // The creating grant applies both.
+    for (const plan of plans) {
+      const applied = await w.rest(token, 'POST', `/api/v1/plans/${plan.id}/apply`, {})
+      expect([applied.status, applied.body?.code], applied.text).toEqual([202, undefined])
+    }
+    // REV-APR R2-P3-3: the step-up now lists both plans as applied, never as active.
+    const after = await w.owner.browser.call('GET', `/api/v1/step-ups/${requested.body.id}`)
+    expect(after.body.plans.items.map((i: { state: string }) => i.state)).toEqual([
+      'consumed',
+      'consumed',
+    ])
     await w.drive()
   })
 })
