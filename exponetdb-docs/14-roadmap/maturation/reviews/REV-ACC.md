@@ -265,3 +265,56 @@ The production `workerDispatchAdmission` now passes the five access kinds as `au
 | `apps/server` unit | 223 passed |
 | `apps/server` integration: `http-auth`, `http-migrations`, `server`, `http-audit-export` | 84 passed (separately 38 of 38 for `http-auth` with the probes) |
 | `apps/web` | 2552 passed |
+
+## Round 3 (2026-12-06, ACC head `614e343`)
+
+Scope:
+- The merge `0a10dc8` (current `origin/main` `b7a3355` into ACC).
+- `614e343`.
+
+The ACC delta was isolated by comparing two diffs, line numbers ignored:
+- ACC's own diff against its old base, `git diff 5a49f2b 669d0b1`.
+- ACC's diff against `main` now, `git diff origin/main 614e343`.
+
+### Verdict
+
+**Merge.** R-9, R-10, R-12 and R-13 are fixed and verified. No new P0 to P2 finding. R-8 and R-11 remain open as P3 and can follow; R-11 is now recorded under OD-85.
+
+### What changed since `669d0b1`, beyond `main`
+
+Only these hand-written changes:
+
+- **R-9:** `packages/contracts/mcp-tool-versions.json` keeps AGT's `audit_search` v3 pin (`sha256:83ecb69d…`) unchanged and appends **v4** (`sha256:4b7cef6f…`). This is append-only, and ACC's earlier v3 pin `d3ea6ee6…` is gone.
+  - `tools.ts` sets `toolVersion: 4`, and the description says "since v4".
+  - The four catalog digests are re-pinned in `mcp-catalog.test.ts`, with a dated note.
+  - `resources.md` names toolVersion 4.
+  - The replay fixture `plan-staging.modern.jsonl` differs from `main` only in `subject.targetPath`: 2 exchanges, the staging path and null.
+- **R-10:**
+  - `apps/web/src/lib/text/meaningful.ts` is a Web App copy of `meaningfulText`, and `binding-terms.tsx` imports it.
+  - `apps/web/test/text/meaningful.test.ts` checks that both copies give the same answer on 16 inputs: empty, blank, format-only, bidi, soft hyphen, real reasons and Hangul fillers.
+  - The two regexes are textually identical.
+- **R-12:** both copies strip `\p{Cf}` and U+115F, U+1160, U+3164 and U+FFA0 before the letter-or-digit test. `binding-expiry.int.test.ts` refuses an incident reason made only of fillers.
+- **R-13:** `authorization.md` §3.2 and the Web App hint say the end counts from planning, also during an approval wait. A long wait shortens access, and an operation released after the end creates nothing.
+- **R-11:** recorded as the remainder of OD-85 in `open-decisions.md`: the base permission only at dispatch, and `reevaluateAccessPlan` for the recorded actor would close it. This is a documentation change; the behavior is unchanged.
+- `actions.ts`: the wave label of `access_review.list` changed from `'maturation'` to `'M'`. This follows `main`'s convention, which already uses `'M'` twice.
+- **Unchanged from `669d0b1`:**
+  - `api.ts`, `application.ts`, `views.ts`, `routes.ts`, `resources.ts` (contracts), `common.ts` (apart from R-12), `operations-engine.md` and `decisions.md` carry the same ACC delta as before.
+  - The bundle is unchanged.
+  - The generated artifacts are regenerated (`verify:generated` passes).
+
+**Process note (P3):** the R-9 and R-10 changes were made inside the merge commit `0a10dc8`, not in their own commit. The review isolated them as described above. In `git log` without `--cc`, a reader does not see them as ACC changes. If the PR template's provenance check reads only non-merge commits, they would be missed. A separate commit is preferable next time.
+
+### Checks (round 3, this container)
+
+| Check | Result |
+|---|---|
+| `typecheck`, `check`, `golden:check`, `secrets`, `verify:generated` | pass |
+| `boundaries` | **pass** (44 components) |
+| `golden:history origin/main` (`b7a3355`) | **pass**: 453 vectors unchanged, 21 frozen bundles byte-identical, 80 MCP tool versions unchanged, 1 newly pinned (`audit_search` 4) |
+| `packages/contracts` | 231 passed |
+| `apps/server` unit | 227 passed (including `mcp-catalog`) |
+| `apps/server` integration: `mcp-replay`, `http-auth` | 41 passed |
+| `packages/auth` integration: `binding-expiry`, `access-review`, `access` | 33 passed |
+| `apps/web` | 2553 passed (including the parity test) |
+
+The integration suites were re-run after the test containers had stopped; the first attempt failed only with `ECONNREFUSED`.
