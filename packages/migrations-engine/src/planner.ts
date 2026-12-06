@@ -10,7 +10,7 @@ import {
   type PendingFailure,
   selectionOrder,
 } from '@exponetdb/migrations/graph'
-import { type LintReport, lintBundles, prepareLint } from '@exponetdb/migrations/lint'
+import { type LintReport, lintBundles, onNewTable, prepareLint } from '@exponetdb/migrations/lint'
 import { createPlan, type PlanRecord } from '@exponetdb/operations'
 import type { MigrationFacts } from '@exponetdb/policy'
 import {
@@ -234,6 +234,8 @@ interface Live {
   readonly baselineId: string | null
   readonly observed: ObservedFacts | null
   readonly order: readonly StoredRevision[]
+  /** The evidence target's apply sequence the order follows (round-2 UXT-5 N4), or null. */
+  readonly evidenceOrder: ReadonlyMap<string, number> | null
   readonly verifications: readonly VerificationRecord[]
   /** Per execution role: its facts for the migrator, its problem under the exceptions, the exception it relies on. */
   readonly roleChecks: ReadonlyMap<
@@ -261,6 +263,86 @@ function checksOf(major: 16 | 17 | 18, revision: StoredRevision) {
   return file.ok
     ? { ok: true as const, checks: [...file.checks] }
     : { ok: false as const, checks: [] }
+}
+
+/**
+ * The apply sequence of the plan's bundles on the evidence target (round-2 UXT-5 N4), from the
+ * Control Store's mirror of its ledger at its current generation; null unless the target has an
+ * evidence target and **every** bundle of the plan is applied (unreverted) there with the same
+ * checksum and the plan has two or more. The checksum match keeps a rewritten bundle out; whether
+ * the evidence is verified and trusted is still decided by the evidence rule, live.
+ */
+async function evidenceSequence(
+  q: Queryable,
+  target: TargetRecord,
+  order: readonly StoredRevision[],
+): Promise<ReadonlyMap<string, number> | null> {
+  if (order.length < 2) return null
+  const evidence = await evidenceTargetOf(q, target)
+  if (evidence === undefined) return null
+  const { rows } = await q.query(
+    'migrations.plan.evidence_order',
+    `SELECT migration_id, checksum, applied_seq::text AS seq FROM migrations.ledger_mirror
+      WHERE target_id = $1 AND generation = $2 AND reverted_at IS NULL
+        AND migration_id = ANY($3::text[])`,
+    [evidence.targetId, evidence.generation, order.map((r) => r.migrationId)],
+  )
+  const checksums = new Map(order.map((r) => [r.migrationId, r.checksum]))
+  const sequence = new Map<string, number>()
+  for (const row of rows) {
+    const id = row.text('migration_id')
+    if (checksums.get(id) === row.text('checksum')) sequence.set(id, Number(row.text('seq')))
+  }
+  return sequence.size === order.length ? sequence : null
+}
+
+/**
+ * The plan's bundles in the evidence target's apply order. That order already met every
+ * dependsOn there; it is checked again here, and the graph order is kept if it does not.
+ */
+function followEvidence(
+  order: readonly StoredRevision[],
+  sequence: ReadonlyMap<string, number>,
+): StoredRevision[] {
+  const sorted = [...order].sort(
+    (a, b) => (sequence.get(a.migrationId) ?? 0) - (sequence.get(b.migrationId) ?? 0),
+  )
+  const planned = new Set(order.map((r) => r.migrationId))
+  const seen = new Set<string>()
+  for (const r of sorted) {
+    if (r.dependsOn.some((d) => planned.has(d) && !seen.has(d))) return [...order]
+    seen.add(r.migrationId)
+  }
+  return sorted
+}
+
+/**
+ * The first lock of the plan with the plan's lock severity (round-2 UXT-5 N8), counted like the
+ * severity: a lock on a table the same transaction created is left out. Null when none.
+ */
+function lockBehind(
+  order: readonly StoredRevision[],
+  report: LintReport,
+  severity: LockSeverity,
+): NonNullable<MigrationFacts['lockDetail']> | null {
+  for (const [i, r] of order.entries()) {
+    const statements = report.bundles[i]?.statements ?? []
+    const path = searchPathOf(r)
+    for (const s of statements) {
+      for (const l of s.locks) {
+        if (r.transactional && onNewTable(statements, path, s.index, l.on)) continue
+        if (l.severity !== severity) continue
+        return {
+          migrationId: r.migrationId,
+          statement: s.index + 1,
+          mode: l.mode,
+          on: l.on.slice(0, 130),
+          duration: l.duration,
+        }
+      }
+    }
+  }
+  return null
 }
 
 function executionAlias(revision: StoredRevision): string {
@@ -454,7 +536,7 @@ async function readLive(
   assertWritable(state, placement?.databaseOid ?? null)
   // Before the graph: a row the mirror never had is reported as such, with its id.
   if (observed === null) await assertLedgerAgrees(tx, target, state.ledger)
-  const order = await planOrder(
+  const graphOrder = await planOrder(
     tx,
     project,
     target.targetId,
@@ -463,6 +545,10 @@ async function readLive(
     chosen,
     observed !== null,
   )
+  // Round-2 UXT-5 N4: bundles the evidence target applied are run here in the order they were
+  // applied there, and that order counts as theirs (the lint asks for no dependsOn between them).
+  const evidenceOrder = await evidenceSequence(tx, target, graphOrder)
+  const order = evidenceOrder === null ? graphOrder : followEvidence(graphOrder, evidenceOrder)
   // Maturation F-10: a discarded revision is never planned again; a newer revision revives it.
   // The discard lock, shared, until this plan commits (REV-MIG P2-2).
   await holdDiscardLockShared(tx, project.projectId)
@@ -556,6 +642,7 @@ async function readLive(
     baselineId,
     observed,
     order,
+    evidenceOrder,
     verifications,
     roleChecks,
     verify,
@@ -865,6 +952,7 @@ export async function planMigrationApply(
     ].map(([id, dependsOn]) => ({ id, dependsOn })),
     baselines: live.baselineId === null ? [] : [live.baselineId],
     applied,
+    ...(live.evidenceOrder === null ? {} : { orderedBy: live.evidenceOrder }),
     catalog: {
       source: 'live',
       observedAt: state.observedAt,
@@ -951,6 +1039,7 @@ export async function planMigrationApply(
     allLint.filter((l) => l.blocksProduction ?? l.blocking).length + (report.graph.valid ? 0 : 1)
   const compatibility = worstCompatibility(perMigration.map((a) => a.compatibility.observed))
   const lockSeverity: LockSeverity = worstSeverity(perMigration.map((a) => a.lockSeverity))
+  const lockDetail = lockBehind(order, report, lockSeverity)
   const consumerCode = [...live.verify.values()].reduce(
     (n, v) => n + (v.resolution?.ok === true ? v.resolution.consumer.length : 0),
     0,
@@ -1032,6 +1121,7 @@ export async function planMigrationApply(
     blockingFindings,
     ...(blockingRules.length === 0 ? {} : { blockingRules: blockingRules.slice(0, 32) }),
     productionBlockingFindings,
+    ...(lockDetail === null ? {} : { lockDetail }),
     consumerCode,
     requirementsUnmet: [...requirementsUnmet].sort(),
     evidence: evidence.fact,

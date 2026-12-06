@@ -806,6 +806,36 @@ describe('the graph', () => {
     expect(overlaps[0]?.blocking).toBe(true)
     expect(r.graph.order[0]).toBe(base)
   })
+
+  it('does not ask for an order the evidence ledger already fixes (round 2, UXT-5 N4)', () => {
+    const base = ulid()
+    const a = ulid()
+    const b = ulid()
+    const c = ulid()
+    const bundles = [
+      bundle({ id: base, up: TABLE }),
+      bundle({ id: a, up: 'ALTER TABLE public.lead ADD COLUMN a int;', dependsOn: [base] }),
+      bundle({ id: b, up: 'ALTER TABLE public.lead ADD COLUMN b int;', dependsOn: [base] }),
+      bundle({ id: c, up: 'ALTER TABLE public.lead ADD COLUMN c int;', dependsOn: [base] }),
+    ]
+    const overlaps = (r: LintReport) =>
+      r.bundles.flatMap((x) => x.findings).filter((f) => f.rule === 'parallel_object_overlap')
+    // a and b were applied on the evidence target (in this order); c was not.
+    const ordered = lint(bundles, {
+      orderedBy: new Map([
+        [b, 1],
+        [a, 2],
+      ]),
+    })
+    expect(
+      overlaps(ordered)
+        .map((f) => f.migrationId)
+        .sort(),
+    ).toEqual([a, b, c, c].sort())
+    expect(overlaps(ordered).every((f) => f.message.includes(c) || f.migrationId === c)).toBe(true)
+    // Without it every pair overlaps.
+    expect(overlaps(lint(bundles))).toHaveLength(6)
+  })
 })
 
 describe('history and project settings', () => {

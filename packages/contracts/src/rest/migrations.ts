@@ -545,6 +545,19 @@ export const MigrationPlanContentSchema = z
             description:
               "On a lineage mismatch (maturation F-12): the migrations the evidence target had applied before this plan's first migration that production lacks (missingHere), and those only production has (onlyHere); both empty means objects changed outside migrations. Absent otherwise and on plans made before.",
           }),
+        lockDetail: z
+          .object({
+            migrationId: z.string().min(1).max(210),
+            statement: z.int().min(1),
+            mode: z.string().max(40),
+            on: z.string().max(130).meta({ untrusted: true }),
+            duration: z.enum(['brief', 'scan', 'rewrite', 'query']),
+          })
+          .optional()
+          .meta({
+            description:
+              "The lock behind lockSeverity (maturation round 2, UXT-5 N8): the migration, the statement (1-based), the lock mode, the relation as written in up.sql, and what the lock's duration depends on (brief: a catalog change; scan; rewrite; query). Absent when no statement takes a lock, and on plans made before.",
+          }),
         productionBlockingFindings: z.int().min(0).optional().meta({
           description:
             'How many findings would block a production plan of the same bundles (maturation F-02): on a staging plan the warning that production will refuse them, on a production plan equal to blockingFindings.',

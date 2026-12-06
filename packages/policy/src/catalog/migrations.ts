@@ -86,6 +86,58 @@ export interface MigrationFacts {
    * before W10-4, which were made for managed targets only.
    */
   readonly targetMode?: 'managed' | 'observed'
+  /**
+   * The lock behind `lockSeverity` (maturation round 2, UXT-5 N8): the migration, the statement
+   * (1-based), the lock mode, the relation as written, and what its duration depends on. Absent
+   * when no statement takes a lock, and on plans made before.
+   */
+  readonly lockDetail?: LockDetail
+}
+
+export type LockDetail = {
+  readonly migrationId: string
+  readonly statement: number
+  readonly mode: string
+  readonly on: string
+  readonly duration: 'brief' | 'scan' | 'rewrite' | 'query'
+}
+
+const DURATIONS = new Set(['brief', 'scan', 'rewrite', 'query'])
+
+function lockDetailOf(v: JsonValue | undefined): LockDetail | null {
+  if (!isJsonObject(v)) return null
+  const { migrationId, statement, mode, on, duration } = v
+  return typeof migrationId === 'string' &&
+    typeof statement === 'number' &&
+    typeof mode === 'string' &&
+    typeof on === 'string' &&
+    typeof duration === 'string' &&
+    DURATIONS.has(duration)
+    ? {
+        migrationId: migrationId.slice(0, 210),
+        statement,
+        mode: mode.slice(0, 40),
+        on: on.slice(0, 130),
+        duration: duration as LockDetail['duration'],
+      }
+    : null
+}
+
+/** Why the lock has its severity, in words (round-2 UXT-5 N8). */
+function lockWords(d: LockDetail): string {
+  const how =
+    d.duration === 'brief'
+      ? 'brief: a catalog change, no rewrite or scan'
+      : d.duration === 'scan'
+        ? 'held while the table is scanned'
+        : d.duration === 'rewrite'
+          ? 'held while the table is rewritten'
+          : 'held for the statement'
+  const queue =
+    d.mode === 'ACCESS EXCLUSIVE'
+      ? " Even a brief ACCESS EXCLUSIVE lock waits behind open transactions and blocks every read and write of the table while it waits, up to the bundle's lockTimeout."
+      : ''
+  return `statement ${d.statement} of ${d.migrationId} takes ${d.mode} on ${d.on} (${how}).${queue}`
 }
 
 const EVIDENCE = new Set([
@@ -143,6 +195,7 @@ export function migrationFacts(content: JsonValue | undefined): MigrationFacts |
     ...(typeof f['productionBlockingFindings'] === 'number'
       ? { productionBlockingFindings: f['productionBlockingFindings'] }
       : {}),
+    ...((d) => (d === null ? {} : { lockDetail: d }))(lockDetailOf(f['lockDetail'])),
     compatibility: f['compatibility'],
     lockSeverity: f['lockSeverity'],
     nontransactional: f['nontransactional'],
@@ -571,7 +624,11 @@ export const migrationLockRisk: Rule = {
         f.lockSeverity === 'unknown'
         ? {
             result: 'fail',
-            message: `Lock severity ${f.lockSeverity}.`,
+            // Round-2 UXT-5 N8: which statement, which lock, and why it needs an approval.
+            message:
+              f.lockDetail === undefined
+                ? `Lock severity ${f.lockSeverity}.`
+                : `Lock severity ${f.lockSeverity}: ${lockWords(f.lockDetail)}`,
             facts: { lock: f.lockSeverity },
           }
         : { result: 'pass', message: 'Lock severity below high.' }

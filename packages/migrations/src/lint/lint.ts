@@ -71,6 +71,12 @@ export interface LintContext {
   /** Checksums the bundle store saw per migration id (never applied anywhere). */
   readonly ingested?: ReadonlyMap<string, readonly string[]>
   readonly catalog?: CatalogFacts
+  /**
+   * Bundles whose order is already fixed outside `dependsOn` (round-2 UXT-5 N4): their apply
+   * sequence on the evidence target, which the plan follows. Two bundles both listed here are
+   * ordered, so touching the same object is no `parallel_object_overlap`.
+   */
+  readonly orderedBy?: ReadonlyMap<string, number>
   /** The parse tokens the bundles of this request share (default {@link MAX_REQUEST_PARSE_TOKENS}). */
   readonly parseTokenBudget?: number
 }
@@ -1152,6 +1158,7 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
         const ia = a.bundle.manifest.id
         const ib = b.bundle.manifest.id
         if (g.ancestors(ia).includes(ib) || g.ancestors(ib).includes(ia)) continue
+        if (ctx.orderedBy?.has(ia) === true && ctx.orderedBy.has(ib)) continue
         const shared = sharedObject(a.report.statements, b.report.statements, a.report, b.report)
         if (shared !== null) {
           rules
