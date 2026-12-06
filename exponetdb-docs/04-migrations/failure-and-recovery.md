@@ -65,9 +65,27 @@ MCP) explains a statement that failed with `MIGRATION_EXECUTION_FAILED` or
   ([`migration-bundles.md`](./migration-bundles.md#revising-and-discarding-a-pending-bundle)),
   `retry`. On production, or once any target has the id applied, its text
   can no longer change: `fix_forward` (a later bundle that depends on it) and
-  `retry`. `retry` comes first for a lock timeout, a deadlock or a
-  serialization failure. Only `resume` when a non-transactional bundle
-  stopped part-way (§2).
+  `retry`. Only `resume` when a non-transactional bundle stopped part-way
+  (§2).
+  **[DECIDED]** (maturation round 2, UXT-1 N-02, 2026-12-06) `retry` is
+  offered only where running the same statement again can succeed, by the
+  SQLSTATE's kind (`failureKindOf`, one kind per class of PostgreSQL's
+  appendix "PostgreSQL Error Codes", 16 to 18, each class tested):
+
+  | Kind | Classes | `retry` |
+  |---|---|---|
+  | transient | `08` connection, `40` transaction rollback (serialization, deadlock), `57` operator intervention (query canceled, shutdown; not `57P04`), `72` snapshot too old; and `55P03` lock not available, `55006` object in use, `MIGRATION_LOCK_TIMEOUT` | first |
+  | environment | `53` insufficient resources (disk, memory, connections), `58` system error (I/O), `F0` configuration file, `57P04` database dropped | first (once the cause is fixed; the bundle is not at fault) |
+  | definition | `03`, `09`, `0A`, `0B`, `0F`, `0L`, `0P`, `0Z`, `20`, `24`, `25`, `26`, `28`, `2B`, `2D`, `2F`, `34`, `38`, `39`, `3B`, `3D`, `3F`, `42` (for example `42P01` undefined_table), `54`, `55` (other than above), `HV` | not offered: it fails the same way; revise or discard, or fix forward |
+  | data | `21`, `22`, `23`, `27`, `44`, `P0` (a `RAISE` or `ASSERT` in the bundle) | not offered: it fails until the bundle handles the target's rows |
+  | unknown | `XX` internal error, any other code | last |
+
+  An applied bundle whose **verification** failed (state
+  `verification_failed`) is never revised; its resolution names both ways
+  out: if `verify.sql` is wrong, a **verify revision** (the same id and
+  `up.sql` with a corrected `verify.sql`, stored with the bundle ingest)
+  and `migration.verify`; if the change is wrong, a forward fix (round 2,
+  UXT-1 N-01; §E2).
 
 **PostgreSQL's message, hint and DETAIL are never read into the record.**
 A message can quote row values (an invalid cast of existing data quotes the

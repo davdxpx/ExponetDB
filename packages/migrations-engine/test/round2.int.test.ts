@@ -1,7 +1,7 @@
 import type { PlanRecord } from '@exponetdb/operations'
 import { serverFor, superuserClient } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { lintProject } from '../src/index.ts'
+import { failureKindOf, lintProject } from '../src/index.ts'
 import { DEFAULTS, migrationWorld, type Target, type World } from './world.ts'
 
 /**
@@ -181,5 +181,54 @@ describe('two bundles applied on staging that touch one table (UXT-5 N4, N8)', (
     })
     expect(lints(p).filter((l) => l.rule === 'parallel_object_overlap')).toHaveLength(2)
     expect(p.decision).toBe('deny')
+  })
+})
+
+describe('the failure kind of what PostgreSQL reports (UXT-1 N-02)', () => {
+  it('records a missing table as a definition error and a bad cast as a data error, never transient', async () => {
+    const t = await w.registerTarget('r2-kinds', 'nonprod')
+    const seedId = w.ulid()
+    expect(
+      await w.apply(
+        await w.plan(t, {
+          bundles: [
+            w.bundle({
+              id: seedId,
+              name: 'seed-kinds',
+              up: "CREATE TABLE public.kinds (v text);\nGRANT SELECT ON public.kinds TO PUBLIC;\nINSERT INTO public.kinds VALUES ('x');\n",
+              verify: null,
+            }),
+          ],
+        }),
+      ),
+    ).toMatchObject({ state: 'succeeded' })
+    const failed = async (name: string, up: string) => {
+      const op = await w.apply(
+        await w.plan(t, {
+          bundles: [
+            w.bundle({ name, up, verify: null, declared: 'data_rewrite', dependsOn: [seedId] }),
+          ],
+        }),
+      )
+      expect(op).toMatchObject({ state: 'failed', applyOutcome: 'not_applied' })
+      const { rows } = await w.h.worker.query(
+        'test.round2.sqlstate',
+        'SELECT sqlstate FROM migrations.operation_migrations WHERE operation_id = $1',
+        [op.operationId],
+      )
+      return rows[0]?.textOrNull('sqlstate') ?? null
+    }
+    const undefinedTable = await failed(
+      'add-refund-reason',
+      'ALTER TABLE public.refunds ADD COLUMN reason text;\n',
+    )
+    expect(undefinedTable).toBe('42P01')
+    expect(failureKindOf(undefinedTable)).toBe('definition')
+    const cast = await failed(
+      'cast-kinds',
+      'ALTER TABLE public.kinds ALTER COLUMN v TYPE int USING v::int;\n',
+    )
+    expect(cast).toBe('22P02')
+    expect(failureKindOf(cast)).toBe('data')
   })
 })
