@@ -164,6 +164,10 @@ export function registryAcceptDependencies(
             : null
         return (await context.backupMet?.(tx, clusterId, requirement.newerThan)) ?? false
       }
+      // Maturation D-8: a window matched to this apply stands for the proof given at its creation.
+      if (requirement.kind === 'reauth' && actor.windowId !== undefined) {
+        return true
+      }
       if (requirement.kind !== 'reauth' || actor.reauthAt === null) {
         return false
       }

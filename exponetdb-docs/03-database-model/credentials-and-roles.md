@@ -361,7 +361,7 @@ the operation kind `postgres.roles.verifier.set`:
   (`subject_max`), human only, re-authentication when the verifier is
   submitted and again when the plan is applied. On a production (or
   unknown-tier) cluster the operation waits for a human approval
-  (`node.prod-apply-approval`, version 2; version 3 since maturation SEC-10). The REST resources table first
+  (`node.prod-apply-approval`, version 2; version 3 since maturation D-10, version 4 since maturation SEC-10). The REST resources table first
   named `registry.manage` for this route (Wave 0 placeholder); the
   roles capability's permission governs.
 - **Storage.** `serve` seals the verifier at once with the existing `se1`
