@@ -341,6 +341,21 @@ describe('a production plan on an observed target (W10-4)', () => {
          ON CONFLICT DO NOTHING`,
         [w.a.identityId],
       )
+      // A grant is usable only while its holder is an active owner (REV-BG F-1), so the holder
+      // is made one; the test is about the rule that no grant overrides, not about the holder.
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query(`UPDATE auth.identities SET state = 'active' WHERE identity_id = $1`, [
+        w.a.identityId,
+      ])
+      await c.query(
+        `INSERT INTO auth.role_bindings (binding_id, identity_id, role_id, scope_kind, state, origin, created_at)
+         SELECT $1, $2, 'owner', 'global', 'active', 'bootstrap', now()
+          WHERE NOT EXISTS (SELECT FROM auth.role_bindings
+                             WHERE identity_id = $2 AND role_id = 'owner' AND state = 'active')`,
+        [`rlb_${w.ulid()}`, w.a.identityId],
+      )
+      await c.query('COMMIT')
       await c.query(
         `INSERT INTO breakglass.grants (grant_id, identity_id, target_id, rules, reason, expires_at)
          VALUES ($1, $2, $3, ARRAY['migration.observed-target', 'migration.staging-evidence'],

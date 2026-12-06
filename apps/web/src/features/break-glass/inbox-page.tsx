@@ -1,5 +1,11 @@
 import { Badge, Button, Input } from '@exponetdb/ui'
-import { formatUtc, TimestampInfo, useLinkComponent, useNavigate } from '@exponetdb/ui-patterns'
+import {
+  formatUtc,
+  TimestampInfo,
+  UntrustedName,
+  useLinkComponent,
+  useNavigate,
+} from '@exponetdb/ui-patterns'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
@@ -257,7 +263,11 @@ function ChannelRow({ channel }: { readonly channel: Channel }): ReactNode {
       className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-default bg-surface-100 px-4 py-3 text-sm"
       data-channel={channel.channelId}
     >
-      <span className="font-medium">{channel.name}</span>
+      <UntrustedName
+        name={channel.name}
+        label={t('breakGlass.channels.name')}
+        className="font-medium"
+      />
       <Badge variant={enabled ? 'success' : 'default'}>
         {enabled ? t('breakGlass.channels.enabled') : t('breakGlass.channels.disabled')}
       </Badge>

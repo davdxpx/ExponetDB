@@ -902,6 +902,8 @@ describe('upgrade from the accepted G3B schema', () => {
         '01M6HQW7JQYHC8YR9KNTQ4PFFZ',
         // The offline key attestation (ADR-0036 §4, 2026-11-07).
         '01M6VGR6HJW1C82CC3N1ADVWVK',
+        // STB-02 (maturation, 2026-12-05): serve cancels a queued operation whose lease ran out.
+        '01M93WHEXTQ6JKYEVVJ236EH20',
         // Break-glass v2 (maturation BG, 2026-12): the lifecycle and the notification outbox.
         '01M93WN10PSR255YCCAVMG5VK7',
         '01M93WN1ZZDNKQ52TNYJ73X5JG',

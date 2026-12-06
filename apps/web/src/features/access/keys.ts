@@ -79,3 +79,40 @@ export function apiKeysQuery(client: ApiClient) {
     refetchInterval: (query) => pollUnless(query.state.error),
   })
 }
+
+const ULID = '[0-7][0-9A-HJKMNP-TV-Z]{25}'
+const IDENTITY_ID = new RegExp(`^idn_${ULID}$`)
+const CLIENT_ID = new RegExp(`^cli_${ULID}$`)
+
+/** An identity id (`idn_<ULID>`): only such a value reaches a detail read. */
+export const isIdentityId = (value: unknown): value is string =>
+  typeof value === 'string' && IDENTITY_ID.test(value)
+
+/** An OAuth client id (`cli_<ULID>`). */
+export const isOAuthClientId = (value: unknown): value is string =>
+  typeof value === 'string' && CLIENT_ID.test(value)
+
+/**
+ * One service account (`GET /service-accounts/{id}`) for its page. Under the service accounts'
+ * key: every change of an account, a key or a grant reads it again.
+ */
+export function serviceAccountQuery(client: ApiClient, identityId: string) {
+  return queryOptions({
+    queryKey: [...accessKeys.serviceAccounts, 'one', identityId] as const,
+    queryFn: ({ signal }) =>
+      client.operation('getServiceAccount', { params: { identityId }, signal }),
+    enabled: isIdentityId(identityId),
+    refetchInterval: (query) => pollUnless(query.state.error),
+  })
+}
+
+/** One OAuth client (`GET /oauth-clients/{id}`) for its page, under the clients' key. */
+export function oauthClientQuery(client: ApiClient, oauthClientId: string) {
+  return queryOptions({
+    queryKey: [...accessKeys.oauthClients, 'one', oauthClientId] as const,
+    queryFn: ({ signal }) =>
+      client.operation('getOAuthClient', { params: { oauthClientId }, signal }),
+    enabled: isOAuthClientId(oauthClientId),
+    refetchInterval: (query) => pollUnless(query.state.error),
+  })
+}

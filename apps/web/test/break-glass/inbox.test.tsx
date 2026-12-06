@@ -118,7 +118,7 @@ describe('the external channels', () => {
         {
           channelId: CHANNEL,
           kind: 'webhook',
-          name: 'on-call',
+          name: `on-call${String.fromCodePoint(0x202e)}`,
           endpointHost: 'hooks.example.test',
           state: 'enabled',
           revision: 1,
@@ -139,6 +139,8 @@ describe('the external channels', () => {
       return found
     })
     expect(row.textContent).toContain('hooks.example.test')
+    // The name is untrusted text: a direction override is named, never applied.
+    expect(row.textContent).toContain('⟨U+202E⟩')
     expect(row.textContent).toContain('Enabled')
     await user.click(within(row).getByRole('button', { name: 'Plan to disable' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${NEW_PLAN}`))

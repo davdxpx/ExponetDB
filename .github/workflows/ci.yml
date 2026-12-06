@@ -10,6 +10,18 @@
 # for an annotated tag use the peeled `^{}` line), check that the object is a
 # commit, and replace SHA and comment together. `bun run boundaries` refuses
 # an action that is not pinned to a full SHA.
+#
+# Required check: `ci-ok` (pull-requests.md §5) is the single job a ruleset
+# requires. It always runs and is green only when every job succeeded, or
+# when a heavy job was skipped because `changes` found a documentation-only
+# pull request. A failed, cancelled or unexpectedly skipped job makes it red.
+# A push to main always runs every job.
+#
+# Caching: only Bun's download cache, keyed on bun.lock; `bun install
+# --frozen-lockfile` checks every package against the lockfile's integrity
+# hashes, and a pull request's cache is never visible to main (GitHub scopes
+# caches by branch). Go modules are not cached (the agent has no
+# dependencies); Docker images are pinned by digest and pulled.
 name: ci
 
 on:
@@ -22,8 +34,11 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  # A newer push to a branch or pull request replaces the older run; a run on main is never
-  # cancelled, so every commit on main keeps its own result (VC-018).
+  # A newer push to a branch or pull request replaces the older run; a running run on main is
+  # never cancelled (VC-018). GitHub still keeps only one *pending* run per group: when a third
+  # commit lands on main while one runs and one waits, the waiting run is cancelled (grey), and
+  # that commit has no result of its own. The release train does not depend on it: its CI gate
+  # reads the newest commit, and its cuts derive urgent merges from everything pending.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
@@ -31,6 +46,55 @@ env:
   DO_NOT_TRACK: '1'
 
 jobs:
+  changes:
+    name: Changes (documentation only?)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      heavy: ${{ steps.classify.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      # Pull requests compare with their base; a push to main runs everything.
+      - id: classify
+        name: Classify the changed files
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || '' }}
+        run: bun tooling/ci/changes.ts "$BASE" "$HEAD"
+
+  workflows:
+    name: Workflows and labels (actionlint)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: agent/node/go.mod
+          cache: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      # Pinned like govulncheck below; checks every workflow's syntax, expressions and shell.
+      - name: actionlint
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -color
+
+      - name: labels.yml
+        run: bun tooling/pr/labels.ts check
+
   typescript:
     name: TypeScript (lint, types, tests, contracts, boundaries)
     runs-on: ubuntu-24.04
@@ -51,6 +115,12 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24.22.1
+
+      # Download cache only; --frozen-lockfile verifies every package (see the header).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - name: Install (lockfile must be current)
         run: bun install --frozen-lockfile
@@ -129,6 +199,8 @@ jobs:
           fi
 
   postgres:
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
     name: PostgreSQL integration (Control Store on 17; managed targets on 16, 17, 18)
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -205,6 +277,12 @@ jobs:
           bash tooling/dev/targets.sh "$out"
           echo "EXDB_TEST_TARGETS=$out/targets.json" >> "$GITHUB_ENV"
 
+      # Download cache only; --frozen-lockfile verifies every package (see the header).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+
       - name: Install (lockfile must be current)
         run: bun install --frozen-lockfile
 
@@ -225,6 +303,8 @@ jobs:
           EXDB_CLI_BIN="$prefix/bin/exponetdb" bunx vitest run --config vitest.integration.config.ts test/http-migrations.int.test.ts
 
   browser:
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
     name: Browser end-to-end (Chromium, virtual WebAuthn authenticator, PostgreSQL 17)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -265,6 +345,12 @@ jobs:
           out="$RUNNER_TEMP/exdb-targets"
           bash tooling/dev/targets.sh "$out"
           echo "EXDB_TEST_TARGETS=$out/targets.json" >> "$GITHUB_ENV"
+
+      # Download cache only; --frozen-lockfile verifies every package (see the header).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - name: Install (lockfile must be current)
         run: bun install --frozen-lockfile
@@ -312,6 +398,8 @@ jobs:
           retention-days: 7
 
   image:
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
     name: Image (build, three roles from one image, the local test lab)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -342,6 +430,12 @@ jobs:
         with:
           node-version: 24.22.1
 
+      # Download cache only; --frozen-lockfile verifies every package (see the header).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+
       - name: Install (lockfile must be current)
         run: bun install --frozen-lockfile
 
@@ -364,6 +458,8 @@ jobs:
           EXDB_CLI_BIN="$prefix/bin/exponetdb" EXDB_LAB_IMAGE=exponetdb:ci bun run --cwd apps/server test:lab
 
   go:
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
     name: Go (conformance, protocol types, node agent)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -426,6 +522,8 @@ jobs:
           sudo bash packaging/verify-units.sh
 
   node-pg:
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
     # The node agent's capabilities against PostgreSQL 16, 17 and 18 in the
     # Debian packaging layout (Wave 5 Phase 5), on a runner with systemd as
     # PID 1: restarts go through systemctl and the postgresql@ units. The
@@ -494,6 +592,12 @@ jobs:
           done
           printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:55432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
 
+      # Download cache only; --frozen-lockfile verifies every package (see the header).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+
       - name: Install (lockfile must be current)
         working-directory: .
         run: bun install --frozen-lockfile
@@ -508,6 +612,8 @@ jobs:
             bun run test:host test/agent-capabilities.host.test.ts
 
   backup-lab:
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
     # The proofs of Wave 9 Part B that fake-exec tests cannot give (test campaign TC-026): the root
     # helper against the real engines, and the C-35 offline restore from the generated runbook.
     # pgBackRest and restic come from the distribution, PostgreSQL 17 from PGDG; both tests run as
@@ -547,6 +653,12 @@ jobs:
         working-directory: agent/node
         run: sudo -E env "PATH=$PATH" go test -tags pglab -count=1 -run TestPglab -v ./internal/helper
 
+      # Download cache only; --frozen-lockfile verifies every package (see the header).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+
       - name: Install (lockfile must be current)
         run: bun install --frozen-lockfile
 
@@ -554,6 +666,8 @@ jobs:
         run: sudo -E env "PATH=$PATH" bun run --cwd packages/backups test:lab
 
   node-host-scenarios:
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
     # The same host, one scenario per runner (G6 record, Part A §9): each
     # recreates its PostgreSQL 17 cluster and Control Store database, so one
     # scenario's failure never hides another's evidence. Every run writes its
@@ -620,6 +734,12 @@ jobs:
           done
           printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:55432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
 
+      # Download cache only; --frozen-lockfile verifies every package (see the header).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+
       - name: Install (lockfile must be current)
         run: bun install --frozen-lockfile
 
@@ -635,3 +755,35 @@ jobs:
       - name: Run record
         if: always()
         run: sudo cat "$RUNNER_TEMP"/lab-runs/*.json || echo "no run record written"
+
+  ci-ok:
+    # The single required check (see the header). `if: always()` so that a
+    # failed or skipped dependency still produces a result instead of a
+    # missing check.
+    name: ci-ok
+    if: always()
+    needs: [changes, workflows, typescript, postgres, browser, image, go, node-pg, backup-lab, node-host-scenarios]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed (heavy jobs may skip only for documentation-only changes)
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          heavy="$(jq -r '.changes.outputs.heavy // "true"' <<<"$RESULTS")"
+          fail=0
+          for job in $(jq -r 'keys[]' <<<"$RESULTS"); do
+            result="$(jq -r --arg j "$job" '.[$j].result' <<<"$RESULTS")"
+            may_skip=false
+            case "$job" in
+              changes|workflows|typescript) ;;
+              *) if [ "$heavy" = false ]; then may_skip=true; fi ;;
+            esac
+            if [ "$result" = success ] || { [ "$result" = skipped ] && [ "$may_skip" = true ]; }; then
+              echo "ok      $job: $result"
+            else
+              echo "::error::$job: $result"
+              fail=1
+            fi
+          done
+          exit "$fail"

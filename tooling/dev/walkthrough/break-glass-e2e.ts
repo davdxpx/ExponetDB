@@ -43,7 +43,6 @@ const origin = identity('owner').origin
 interface Page extends PageLike {
   $(selector: string): Promise<{ fill(v: string): Promise<void>; click(): Promise<void> } | null>
   evaluate<T, A = undefined>(fn: (arg: A) => T, arg?: A): Promise<T>
-  waitForFunction<A>(fn: (arg: A) => unknown, arg: A, options?: object): Promise<unknown>
   reload(): Promise<unknown>
   waitForTimeout(ms: number): Promise<void>
 }
@@ -138,7 +137,13 @@ async function shot(page: PageLike, what: string): Promise<void> {
 say('3. the owner opens the denied plan')
 await ownerPage.goto(`${origin}/changes/plans/${deniedPlan}`)
 await ownerPage.waitForSelector('[data-break-glass-panel] button', { timeout: 20_000 })
-await ownerPage.evaluate(() => document.querySelector('[data-break-glass-panel]')?.scrollIntoView())
+// The callback runs in the browser; the tooling tsconfig has no DOM lib, so its globals are typed here.
+type Doc = { querySelector(selector: string): { scrollIntoView(): void } | null }
+await ownerPage.evaluate(() =>
+  (globalThis as unknown as { document: Doc }).document
+    .querySelector('[data-break-glass-panel]')
+    ?.scrollIntoView(),
+)
 await shot(ownerPage, 'denied-plan-break-glass-available')
 
 say('4. activation in degraded mode')
@@ -151,7 +156,7 @@ await ownerPage.fill(
 await ownerPage.fill('[role="dialog"] input[maxlength="64"]', 'INC-2026-1205')
 await ownerPage.fill('[role="dialog"] input[type="number"]', '2')
 await ownerPage.click('[role="dialog"] button[role="checkbox"][id$="-ack"]')
-await ownerPage.fill(`[role="dialog"] input[aria-describedby$="-typed-description"]`, PROD)
+await ownerPage.fill(`[role="dialog"] input[data-typed-target]`, PROD)
 await shot(ownerPage, 'activation-dialog-degraded')
 await ownerPage.click('[role="dialog"] button[type="submit"]')
 await reauth(ownerPage, 'owner', 10_000)
@@ -160,10 +165,8 @@ await shot(ownerPage, 'activated')
 
 say('5. re-plan under the grant')
 await ownerPage.click('[data-activated] button:has-text("Re-plan under this grant")')
-await ownerPage.waitForFunction((old: string) => !location.pathname.endsWith(old), deniedPlan, {
-  timeout: 20_000,
-})
-const newPlan = (await ownerPage.evaluate(() => location.pathname)).split('/').pop() as string
+await ownerPage.waitForURL((url) => !url.pathname.endsWith(deniedPlan), { timeout: 20_000 })
+const newPlan = new URL(ownerPage.url()).pathname.split('/').pop() as string
 await ownerPage.waitForSelector('text=Overridden by break-glass', { timeout: 20_000 })
 await shot(ownerPage, 'plan-under-grant')
 

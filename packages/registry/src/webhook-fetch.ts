@@ -83,9 +83,12 @@ function v6Refused(address: string): boolean {
     if (g5 === 0xffff) return v4Refused(embedded)
     return true
   }
+  // IPv4-translated (::ffff:0:a.b.c.d, RFC 2765): refused whatever it embeds.
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) return true
   if (g0 === 0x64 && g1 === 0xff9b) return v4Refused(embedded) // NAT64
   if ((g0 & 0xfe00) === 0xfc00) return true // unique local
   if ((g0 & 0xffc0) === 0xfe80) return true // link-local
+  if ((g0 & 0xffc0) === 0xfec0) return true // site-local (deprecated, still routed internally)
   if ((g0 & 0xff00) === 0xff00) return true // multicast
   if (g0 === 0x2001 && g1 === 0x0db8) return true // documentation
   if (g0 === 0x2002) return true // 6to4 (may embed any IPv4)
@@ -101,65 +104,142 @@ export function webhookAddressRefused(address: string): boolean {
   return true
 }
 
+/** What the worker keeps of a webhook answer: the status number only. */
+export interface WebhookAnswer {
+  readonly status: number
+}
+
+/**
+ * The network of the webhook client. The default resolves with the system resolver and connects
+ * to the checked address; tests substitute the resolver and send the connection to a local
+ * listener (`dial`), the address policy and TLS verification stay real.
+ */
+export interface WebhookNetwork {
+  resolve(hostname: string): Promise<readonly { address: string; family: number }[]>
+  dial?(pinned: { address: string; family: number }): { address: string; family: number }
+  readonly ca?: string
+  readonly timeoutMs?: number
+}
+
+const systemNetwork: WebhookNetwork = {
+  resolve: (hostname) =>
+    new Promise((resolve, reject) => {
+      dnsLookup(hostname, { all: true, verbatim: true }, (error, addresses) => {
+        if (error !== null) reject(error)
+        else resolve(Array.isArray(addresses) ? addresses : [])
+      })
+    }),
+}
+
 /**
  * Posts once to a webhook endpoint, refusing special addresses, connecting to the checked
- * address, following no redirect; answers a `Response` with the status only.
+ * address, following no redirect; answers the status number only. REV-BG N-1: no `Response` is
+ * built from the remote status (its constructor throws outside 200 to 599), and every callback is
+ * guarded so that nothing an endpoint answers can throw outside the returned promise.
  */
-export function webhookFetch(url: string, init: RequestInit): Promise<Response> {
-  const target = new URL(url)
-  if (target.protocol !== 'https:' || isIP(target.hostname.replace(/^\[|\]$/g, '')) !== 0) {
-    return Promise.reject(new WebhookAddressRefused('only https to a host name'))
-  }
-  const timeoutMs = 10_000
-  return new Promise((resolve, reject) => {
-    const req = request(
-      {
-        protocol: 'https:',
-        hostname: target.hostname,
-        port: target.port === '' ? 443 : Number(target.port),
-        path: `${target.pathname}${target.search}`,
-        method: init.method ?? 'POST',
-        headers: Object.fromEntries(new Headers(init.headers).entries()),
-        servername: target.hostname,
-        lookup: (hostname, options, callback) => {
-          dnsLookup(hostname, { all: true, verbatim: true }, (error, addresses) => {
-            if (error !== null) {
-              callback(error, '', 4)
-              return
-            }
-            const list = Array.isArray(addresses) ? addresses : []
-            if (list.length === 0 || list.some((a) => webhookAddressRefused(a.address))) {
-              callback(new WebhookAddressRefused('the host resolves to a refused address'), '', 4)
-              return
-            }
-            const first = list[0]
-            if (first === undefined) {
-              callback(new WebhookAddressRefused('no address'), '', 4)
-              return
-            }
-            if ((options as { all?: boolean }).all === true) {
-              ;(callback as unknown as (e: null, a: { address: string; family: number }[]) => void)(
-                null,
-                [{ address: first.address, family: first.family }],
-              )
+export function createWebhookFetch(
+  network: WebhookNetwork = systemNetwork,
+): (url: string, init: RequestInit) => Promise<WebhookAnswer> {
+  return (url, init) => {
+    let target: URL
+    try {
+      target = new URL(url)
+    } catch (error) {
+      return Promise.reject(error)
+    }
+    if (target.protocol !== 'https:' || isIP(target.hostname.replace(/^\[|\]$/g, '')) !== 0) {
+      return Promise.reject(new WebhookAddressRefused('only https to a host name'))
+    }
+    const timeoutMs = network.timeoutMs ?? 10_000
+    return new Promise<WebhookAnswer>((resolve, reject) => {
+      let settled = false
+      const settle = (fn: () => void) => {
+        if (settled) return
+        settled = true
+        fn()
+      }
+      const fail = (error: unknown) =>
+        settle(() => reject(error instanceof Error ? error : new Error('webhook request failed')))
+      const lookup = (
+        hostname: string,
+        options: unknown,
+        callback: (error: Error | null, address: unknown, family?: number) => void,
+      ): void => {
+        const answer = (error: Error | null, address: string, family: number) => {
+          try {
+            if (error === null && (options as { all?: boolean } | null)?.all === true) {
+              callback(null, [{ address, family }])
             } else {
-              callback(null, first.address, first.family)
+              callback(error, address, family)
             }
-          })
-        },
-      },
-      (res) => {
-        res.resume()
-        res.on('end', () => resolve(new Response(null, { status: res.statusCode ?? 599 })))
-        res.on('error', reject)
-      },
-    )
-    req.setTimeout(timeoutMs, () =>
-      req.destroy(Object.assign(new Error('timeout'), { name: 'TimeoutError' })),
-    )
-    req.on('error', reject)
-    const body = init.body
-    if (typeof body === 'string') req.write(body)
-    req.end()
-  })
+          } catch (thrown) {
+            fail(thrown)
+          }
+        }
+        network.resolve(hostname).then(
+          (list) => {
+            if (list.length === 0 || list.some((a) => webhookAddressRefused(a.address))) {
+              answer(new WebhookAddressRefused('the host resolves to a refused address'), '', 4)
+              return
+            }
+            const first = list[0] as { address: string; family: number }
+            const dialed = network.dial?.(first)
+            answer(null, dialed?.address ?? first.address, dialed?.family ?? first.family)
+          },
+          (error: unknown) =>
+            answer(error instanceof Error ? error : new Error('lookup failed'), '', 4),
+        )
+      }
+      try {
+        const req = request(
+          {
+            protocol: 'https:',
+            hostname: target.hostname,
+            port: target.port === '' ? 443 : Number(target.port),
+            path: `${target.pathname}${target.search}`,
+            method: init.method ?? 'POST',
+            headers: Object.fromEntries(new Headers(init.headers).entries()),
+            servername: target.hostname,
+            ...(network.ca === undefined ? {} : { ca: network.ca }),
+            lookup: lookup as never,
+          },
+          (res) => {
+            try {
+              const status = res.statusCode
+              res.on('error', fail)
+              res.on('end', () => settle(() => resolve({ status: status ?? 0 })))
+              res.on('close', () => fail(new Error('the answer was cut off')))
+              res.resume()
+            } catch (thrown) {
+              fail(thrown)
+            }
+          },
+        )
+        req.setTimeout(timeoutMs, () =>
+          req.destroy(Object.assign(new Error('timeout'), { name: 'TimeoutError' })),
+        )
+        req.on('error', fail)
+        const body = init.body
+        if (typeof body === 'string') req.write(body)
+        req.end()
+      } catch (thrown) {
+        fail(thrown)
+      }
+    })
+  }
+}
+
+/** The production webhook client (the system resolver, the system trust store). */
+export const webhookFetch = createWebhookFetch()
+
+/**
+ * The stored class of a webhook answer (REV-BG F-5, N-1): null for 2xx, `http_<n>xx` for another
+ * valid status, `http_invalid` for anything outside 100 to 599.
+ */
+export function webhookStatusClass(status: unknown): string | null {
+  if (typeof status !== 'number' || !Number.isInteger(status) || status < 100 || status > 599) {
+    return 'http_invalid'
+  }
+  if (status >= 200 && status <= 299) return null
+  return `http_${Math.floor(status / 100)}xx`
 }

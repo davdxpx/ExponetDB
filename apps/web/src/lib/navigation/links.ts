@@ -79,6 +79,8 @@ const RETURN_PATHS: readonly RegExp[] = [
   new RegExp(`^/infrastructure/(?:servers/srv|clusters/cls|nodes/nod)_${ULID}$`),
   /^\/backups$/,
   /^\/access\/(?:people|roles|service-accounts|oauth-clients|connected-apps)$/,
+  new RegExp(`^/access/(?:people|service-accounts)/idn_${ULID}$`),
+  new RegExp(`^/access/oauth-clients/cli_${ULID}$`),
   /^\/audit$/,
   /^\/settings\/(?:products|projects|environments|policies|notifications|installation|break-glass)$/,
   /^\/connect$/,

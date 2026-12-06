@@ -1,5 +1,10 @@
 import type { BundleSubmission, SourceClaim } from '@exponetdb/contracts'
-import type { Queryable, Row, Tx } from '@exponetdb/control-store'
+import {
+  EXDB_HASHED_LOCK_NAMESPACE,
+  type Queryable,
+  type Row,
+  type Tx,
+} from '@exponetdb/control-store'
 import { encodeUtf8, isJsonObject, type JsonObject, type JsonValue } from '@exponetdb/kernel'
 import { sha256Hex } from '@exponetdb/kernel/hash'
 import {
@@ -202,7 +207,7 @@ export async function ingestBundles(tx: Tx, input: IngestInput): Promise<Ingeste
   // One identity's ingests one at a time, so two requests cannot both pass the quota.
   await tx.query(
     'migrations.store.quota_lock',
-    'SELECT pg_advisory_xact_lock(1163412546, hashtext($1))',
+    `SELECT pg_advisory_xact_lock(${EXDB_HASHED_LOCK_NAMESPACE}, hashtext($1))`,
     [`bundle-quota/${input.identityId}`],
   )
   if (input.volumeBytes !== undefined) {
@@ -238,7 +243,7 @@ export async function ingestBundles(tx: Tx, input: IngestInput): Promise<Ingeste
     // One ingestion of an id at a time (revision numbers are assigned here).
     await tx.query(
       'migrations.store.lock',
-      'SELECT pg_advisory_xact_lock(1163412546, hashtext($1))',
+      `SELECT pg_advisory_xact_lock(${EXDB_HASHED_LOCK_NAMESPACE}, hashtext($1))`,
       [`bundle/${input.projectId}/${id}`],
     )
     const { rows } = await tx.query(

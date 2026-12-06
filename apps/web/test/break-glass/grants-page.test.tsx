@@ -90,6 +90,7 @@ describe('the break-glass grants list', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Revoke grant' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(w.changes.map((r) => r.path)).toEqual([`/api/v1/break-glass-grants/${GRANT}/revoke`])
+    expect(w.changes[0]?.headers['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/)
   })
 
   it('revokes every active grant (emergency stop) only with a reason, and says what it stopped', async () => {

@@ -76,7 +76,7 @@ export function BreakGlassGrantsPage({ search }: { readonly search: BreakGlassSe
   }
   const subject =
     search.plan !== undefined
-      ? { plan: search.plan }
+      ? { plan: search.plan, target: search.target }
       : chosenTarget !== undefined
         ? { target: chosenTarget }
         : undefined
@@ -333,7 +333,10 @@ function RevokeAll(): ReactNode {
           }
           line.clear()
           try {
-            const result = await client.operation('revokeAllBreakGlassGrants', { body: { reason } })
+            const result = await client.operation('revokeAllBreakGlassGrants', {
+              body: { reason },
+              idempotencyKey: crypto.randomUUID(),
+            })
             line.say(
               t('breakGlass.list.revokeAll.done', {
                 n: result.revoked.length,
