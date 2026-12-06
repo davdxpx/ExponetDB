@@ -40,7 +40,7 @@ reviews: [`reviews/`](./reviews/) (on the review branches until merged).
 | UXT-1..5 | Persona walkthroughs (Sonnet) | `feat/maturation-uxt-*` | done ([walkthroughs](./walkthroughs/)) | — | in the docs PR |
 Numbering registry (avoids collisions between parallel sessions): open
 decisions OD-74..77 break-glass, OD-78..82 security, OD-83..85 stability,
-OD-86..89 migration authoring, OD-90..94 approvals, OD-95 access lifecycle;
+OD-86..89 migration authoring, OD-90..94 approvals, OD-95 and OD-96 access lifecycle, OD-97 approvals (round 2), OD-98 migration authoring (round 2), OD-99 database operations (round 2), OD-100 DBX;
 ADR-0041 stability, 0042 break-glass if needed, 0043+ approvals; decisions
 D-1..D-16 and D-25+ orchestrator, D-17..D-19 break-glass, D-20..D-24 approvals.
 
