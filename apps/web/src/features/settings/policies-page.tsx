@@ -23,6 +23,7 @@ import { Field, holds, NativeSelect } from '../access/fields.tsx'
 import { ListView } from '../access/list-view.tsx'
 import { type StatusLine, StatusLines, useStatusLine } from '../access/status.tsx'
 import { isTargetId } from '../target-ops/ids.ts'
+import { ApprovalRulesSection } from './approval-rules.tsx'
 import {
   type PolicyRule,
   policiesQuery,
@@ -94,6 +95,13 @@ export function PoliciesPage(): ReactNode {
                 </p>
               ) : (
                 <DataReadSection rule={dataRead} line={line} canManage={canManage} />
+              )}
+              {value.approvals === undefined ? null : (
+                <ApprovalRulesSection
+                  approvals={value.approvals}
+                  line={line}
+                  canManage={canManage}
+                />
               )}
               <section aria-labelledby="policy-rules-title" className="flex flex-col gap-3">
                 <h2 id="policy-rules-title" className="text-base font-medium text-foreground">
