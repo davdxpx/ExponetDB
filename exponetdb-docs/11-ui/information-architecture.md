@@ -539,6 +539,14 @@ else on this page still holds.
   only reads; it no longer prints the read path's refusal code, which belongs
   to Query mode. The account's session list shows when each session ends if
   unused (`idleExpiresAt`) beside when it ends at the latest.
+- **[DECIDED, UXT-1 round 2 F-16, F-14; UXT-2 F18]** Without
+  `registry.manage` the databases list offers no "Register target" and no
+  links to add servers, register clusters or enroll nodes (which are small
+  outline buttons for those who may). Without `nodes.read` the overview says
+  in one quiet line that the Control Plane's health is for people who may
+  read the infrastructure, and reads nothing; without `backups.read` the
+  target overview's Backups fact says it is not shown to the person, never
+  "Could not read (PERMISSION_DENIED)".
 
 **[OBSERVED]** (Wave 8, `apps/web/src/features/target/`) Target pages live
 under `/_app/t/$product/$project/$environment`. Each parameter must match the

@@ -571,6 +571,7 @@ export const wave9Messages = {
   'wave9.fact.noPlacement': 'No cluster recorded',
   'wave9.fact.reading': 'Reading',
   'wave9.fact.failed': 'Could not read ({code})',
+  'wave9.fact.notPermitted': 'Not shown to you (needs backups.read)',
   'wave9.fact.stale': '(out of date)',
 
   // ----- session actions (Connections) -----
