@@ -907,6 +907,13 @@ Wave 6 notification rule above ("refused without a channel"):
   the whole transaction back and is answered `CONTROL_PLANE_DEGRADED`
   (retryable) over HTTP; the operator command reports the store error with
   nothing changed.
+- **Role-binding changes (REV-BG N-7, 2026-12-06).** The worker's role-binding
+  create and delete (owner removal among them) lock the identity the binding
+  concerns `FOR UPDATE` before they write the binding. The frozen revision
+  trigger still updates the identity after the binding; the application-level
+  lock in the same transaction puts the identity first, the same order as an
+  activation, so an owner removal racing an activation waits for it and then
+  revokes the new grant instead of deadlocking.
 - **Reach.** Migration apply, rollback (a lossy rollback without a fresh
   backup) and resume plan requests take `breakGlassGrantId`, checked the same
   way (the caller's own usable grant on the target, never MCP or a service

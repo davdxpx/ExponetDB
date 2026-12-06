@@ -2206,6 +2206,73 @@ describe('review fixes (REV-BG)', () => {
     expect(r.rows[0]).toEqual({ revoked: true, cause: 'role_removed' })
   })
 
+  it('N-7: an owner removal racing an activation waits for it, with no lock cycle, and revokes its grant', async () => {
+    const holder = await person('n7-holder@example.test', 'owner')
+    const binding = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT binding_id FROM auth.role_bindings WHERE identity_id = $1 AND role_id = 'owner' AND state = 'active'`,
+        [holder.identityId],
+      ),
+    )
+    await owner.reauth()
+    const planned = await owner.browser.call(
+      'DELETE',
+      `/api/v1/role-bindings/${binding.rows[0]?.binding_id}`,
+    )
+    expect(planned.status, planned.text).toBe(201)
+    await owner.reauth()
+    expect(
+      (await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})).status,
+    ).toBe(202)
+    const sessionRow = await db.asSuperuser((c) =>
+      c.query(
+        'SELECT session_id FROM auth.web_sessions WHERE identity_id = $1 AND revoked_at IS NULL LIMIT 1',
+        [holder.identityId],
+      ),
+    )
+    const grantId = newId('bgl', Date.now())
+    const locked = await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      // The activation in flight holds the identity for share (its first lock) ...
+      await c.query('SELECT 1 FROM auth.identities WHERE identity_id = $1 FOR SHARE', [
+        holder.identityId,
+      ])
+      // ... the worker runs the owner removal meanwhile: it must wait at the identity before it
+      // touches the binding (it revoked the binding first and the frozen revision trigger then
+      // wanted the identity: 40P01) ...
+      const removal = drive()
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      // ... and the activation takes the owner bindings, the epoch and its session, and writes
+      // its grant; no deadlock is detected.
+      const ok = await c.query(
+        `SELECT breakglass.lock_active_owner($1, $2, NULL,
+                  coalesce((SELECT epoch FROM breakglass.signout_epochs WHERE identity_id = $1), 0)) AS ok`,
+        [holder.identityId, sessionRow.rows[0]?.session_id],
+      )
+      await c.query(
+        `INSERT INTO breakglass.grants (grant_id, identity_id, target_id, rules, reason, expires_at, max_uses)
+         VALUES ($1, $2, $3, ARRAY['connections.replication-protect'], $4, clock_timestamp() + interval '30 minutes', 1)`,
+        [grantId, holder.identityId, nonprodTarget, REASON],
+      )
+      await c.query('COMMIT')
+      await removal
+      return ok.rows[0]?.ok
+    })
+    expect(locked).toBe(true)
+    const op = await db.asSuperuser((c) =>
+      c.query('SELECT state FROM operations.operations WHERE plan_id = $1', [planned.body.id]),
+    )
+    expect(op.rows[0]?.state).toBe('succeeded')
+    const r = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT g.revoked_at IS NOT NULL AS revoked, r.cause FROM breakglass.grants g
+           LEFT JOIN breakglass.revocations r USING (grant_id) WHERE g.grant_id = $1`,
+        [grantId],
+      ),
+    )
+    expect(r.rows[0]).toEqual({ revoked: true, cause: 'role_removed' })
+  })
+
   it('F-1: a grant whose holder is no longer an active owner is never usable', async () => {
     const id = await grant({ identityId: operator.identityId, target: nonprodTarget })
     const serve = storeOf(db, 'exdb_serve')
