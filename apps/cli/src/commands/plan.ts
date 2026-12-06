@@ -4,6 +4,7 @@ import { applyPlan, planResult } from '../cli/apply.ts'
 import { EXIT } from '../cli/exit.ts'
 import { collect, LIST_FLAGS, listingFailure } from '../cli/lists.ts'
 import { must } from '../cli/remote.ts'
+import { stepUpHeader } from '../cli/stepup.ts'
 import type { CommandSpec } from '../cli/types.ts'
 import { UsageError } from '../cli/usage.ts'
 import {
@@ -203,7 +204,7 @@ export const planCommands: readonly CommandSpec[] = [
     path: ['plan', 'apply'],
     summary: 'Apply a stored plan and wait until it is applied and verified.',
     description:
-      'Applies exactly the stored plan (its target, tier, content and bindings); the server re-checks every binding and refuses a stale plan. Waits by default; exit 0 only when the change is applied and verified. A production plan asks for confirmation on a terminal (or --yes, which never replaces an approval or a re-authentication).',
+      'Applies exactly the stored plan (its target, tier, content and bindings); the server re-checks every binding and refuses a stale plan. Waits by default; exit 0 only when the change is applied and verified. A production plan asks for confirmation on a terminal (or --yes, which never replaces an approval or a re-authentication); the server then asks for a step-up in your browser, unless `plan authorize` covers the plan. It prints what applying needs as the server computed it.',
     group: 'plan',
     args: [{ name: 'plan', description: 'The plan id (pln_…).', required: true }],
     flags: [
@@ -247,6 +248,59 @@ export const planCommands: readonly CommandSpec[] = [
         })
       }
       return applyPlan(ctx, remote, 'plan apply', p, input.flags)
+    },
+  },
+  {
+    path: ['plan', 'authorize'],
+    summary:
+      'Authorize the apply of several of your own active plans with one browser confirmation (at most 25 plans, 15 minutes).',
+    description:
+      'Shows the combined impact of the plans as the server computed it, asks for one step-up bound to exactly these plans and hashes, and creates an authorization window. While it holds, `plan apply` of each listed plan needs no further confirmation; any other or changed plan asks as before. Never a critical plan; approvals are still needed.',
+    group: 'plan',
+    args: [
+      { name: 'plans', description: 'Your plan ids (pln_…).', required: true, variadic: true },
+    ],
+    locality: 'remote',
+    effect: 'mutation',
+    action: 'authorization_window.create',
+    output: 'AuthorizationWindow',
+    examples: ['exponetdb plan authorize pln_01… pln_01…'],
+    async run(ctx, input) {
+      const remote = await ctx.remote()
+      const raw = input.args['plans']
+      const ids = (Array.isArray(raw) ? raw : [String(raw)]).map(String)
+      const impact = must(
+        await remote.sdk.call('previewAuthorizationWindow', { query: { plans: ids.join(',') } }),
+      )
+      ctx.hint(
+        `${impact.count} plans: ${impact.tiers.prod} production, ${impact.tiers.nonprod} non-production${impact.tiers.unknown > 0 ? `, ${impact.tiers.unknown} unknown` : ''}; ${impact.destructive.yes} destroy data; targets: ${impact.targets.map((t) => t.path ?? t.id).join(', ') || 'none named'}.`,
+      )
+      if (!impact.alike.ok) {
+        throw new UsageError(
+          'A critical plan cannot be in an authorization window; apply it on its own.',
+        )
+      }
+      const plans = impact.items.map((i) => ({ planId: i.planId, planHash: i.planHash }))
+      const stepUp = await stepUpHeader(ctx, remote, {
+        action: 'authorization_window.create',
+        plans,
+      })
+      const window = must(
+        await remote.sdk.call('createAuthorizationWindow', {
+          body: { plans, digest: impact.digest },
+          stepUp,
+        }),
+      )
+      return result({
+        command: 'plan authorize',
+        status: 'ok',
+        exitCode: EXIT.ok,
+        data: window,
+        next: plans.map((p) => `exponetdb plan apply ${p.planId}`),
+        blocks: [
+          header(`Authorized ${window.maxUses} plans until ${window.expiresAt}`, remote.context),
+        ],
+      })
     },
   },
   {

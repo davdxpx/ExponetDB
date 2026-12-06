@@ -12,9 +12,11 @@ import type { Remote, RunContext } from './types.ts'
  * with exit 3 instead of opening a browser.
  */
 export interface StepUpTarget {
-  readonly action: 'plan.apply' | 'node.enrollment_token.reveal'
+  readonly action: 'plan.apply' | 'node.enrollment_token.reveal' | 'authorization_window.create'
   readonly planId?: string
   readonly tokenId?: string
+  /** Maturation D-8: the plan set of an authorization window (step-up binding v2). */
+  readonly plans?: readonly { readonly planId: string; readonly planHash: string }[]
 }
 
 const POLL_MS = 2000
@@ -37,6 +39,7 @@ export async function stepUpHeader(
         action: target.action,
         ...(target.planId === undefined ? {} : { planId: target.planId }),
         ...(target.tokenId === undefined ? {} : { tokenId: target.tokenId }),
+        ...(target.plans === undefined ? {} : { plans: [...target.plans] }),
       },
     }),
   )

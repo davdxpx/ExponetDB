@@ -103,6 +103,12 @@ export class World {
     notBefore: '2026-10-13T08:05:00.000Z',
   })
   submitVersion = 2
+  /** What `GET /approvals/impact` answers (maturation P7); a 404 when unset. */
+  impact: ((operationIds: readonly string[]) => unknown) | undefined = undefined
+  /** Authorization windows (maturation D-8) the fake answers with. */
+  windows: Record<string, unknown>[] = []
+  /** What `GET /authorization-windows/preview` answers; a 404 when unset. */
+  windowPreview: ((planIds: readonly string[]) => unknown) | undefined = undefined
 
   /** The requests that were not the session read. */
   get apiRequests(): Sent[] {
@@ -177,6 +183,58 @@ export function answer(world: World, sent: Sent): Response {
     return json(403, { code: 'REAUTH_REQUIRED', message: 'Confirm it is you.' })
   }
   if (p === '/api/v1/approvals' && method === 'GET') return json(200, { items: world.queue })
+  if (p === '/api/v1/authorization-windows' && method === 'GET') {
+    return json(200, { items: world.windows })
+  }
+  if (p === '/api/v1/authorization-windows/preview' && method === 'GET') {
+    const answer = world.windowPreview?.((url.searchParams.get('plans') ?? '').split(','))
+    return answer === undefined ? NOT_FOUND('PLAN_NOT_FOUND') : json(200, answer)
+  }
+  if (p === '/api/v1/authorization-windows' && method === 'POST') {
+    const body = sent.body as { plans: { planId: string; planHash: string }[]; digest: string }
+    const created = {
+      id: 'awn_01M4S9000000000000000000WW',
+      client: 'web',
+      maxClass: 'high',
+      tiers: ['prod'],
+      actions: ['plan.apply'],
+      digest: body.digest,
+      createdAt: '2026-10-13T08:05:00.000Z',
+      expiresAt: '2026-10-13T08:20:00.000Z',
+      revokedAt: null,
+      maxUses: body.plans.length,
+      uses: 0,
+      state: 'active',
+      plans: body.plans.map((p2) => ({ ...p2, usedAt: null })),
+    }
+    world.windows = [created, ...world.windows]
+    return json(201, created)
+  }
+  const revokeMatch = /^\/api\/v1\/authorization-windows\/([^/]+)\/revoke$/.exec(p)
+  if (revokeMatch !== null && method === 'POST') {
+    const id = revokeMatch[1]
+    world.windows = world.windows.map((w2) =>
+      w2['id'] === id ? { ...w2, state: 'revoked', revokedAt: '2026-10-13T08:06:00.000Z' } : w2,
+    )
+    const found = world.windows.find((w2) => w2['id'] === id)
+    return found === undefined ? NOT_FOUND() : json(200, found)
+  }
+  if (p === '/api/v1/approvals/impact' && method === 'GET') {
+    const ids = (url.searchParams.get('operations') ?? '').split(',')
+    const answer = world.impact?.(ids)
+    return answer === undefined ? NOT_FOUND() : json(200, answer)
+  }
+  if (p === '/api/v1/approvals/batch-approve' && method === 'POST') {
+    const body = sent.body as { items: { operationId: string; planHash: string }[]; digest: string }
+    return json(200, {
+      digest: body.digest,
+      items: body.items.map((item) => ({
+        operationId: item.operationId,
+        state: 'queued',
+        approval: world.approvalAnswer(item.operationId, item),
+      })),
+    })
+  }
   let m = /^\/api\/v1\/approvals\/([^/]+)\/(approve|reject)$/.exec(p)
   if (m !== null && method === 'POST') {
     const body = sent.body as { planHash: string }
