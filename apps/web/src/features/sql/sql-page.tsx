@@ -774,6 +774,7 @@ export function SqlBody(props: {
               view={classView}
               onGoTo={(line, column) => editorRef.current?.setSelection(line, column)}
               headingLevel={2}
+              mode="draft"
             />
             {draftOpen === tab.id ? (
               <DraftPanel

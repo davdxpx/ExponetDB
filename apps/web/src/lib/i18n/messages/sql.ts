@@ -136,6 +136,10 @@ export const sqlMessages = {
   'sql.class.readPathAdmitted':
     'The whole text is one statement the read path admits. This is the parser only: the server still checks your permission, the tier and the target.',
   'sql.class.readPathRefused': 'Not admitted on the read path: {code} ({reason}).',
+  'sql.class.draftChanges':
+    'This text changes the database: it becomes a migration plan and never runs from here.',
+  'sql.class.draftReadsOnly':
+    'This text only reads: Query mode runs it. As a draft it would become a migration that changes nothing.',
   'sql.class.readPathRefusedNoReason': 'Not admitted on the read path.',
   'sql.class.counts': '{count} statements.',
   'sql.class.listLabel': 'Statements',
