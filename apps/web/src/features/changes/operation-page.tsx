@@ -477,8 +477,12 @@ function OperationView({
       <ErrorCodeBlock
         code={operation.errorCode}
         reason={operation.failure?.reason}
-        remediation={
-          operation.failure?.reason === undefined ? undefined : operation.failure.remediation
+        remediation={operation.failure?.remediation}
+        message={operation.failure?.message}
+        nextAction={
+          attention || operation.nextAction === 'none'
+            ? undefined
+            : nextActionText(operation.nextAction)
         }
       />
       {attention ? (
@@ -636,18 +640,26 @@ function OperationFacts({
 }
 
 /**
- * The error code of the operation with the catalog's text; an unknown code says so. A reason the
- * kind reported (maturation DBX, UXT-2 F2) is named in words with the server's fixed remediation
- * and, for the agent PKI, a link to the page that shows its state.
+ * The error code of the operation with the catalog's text. A reason the kind reported (maturation
+ * DBX, UXT-2 F2) is named in words, and for the agent PKI a link goes to the page that shows its
+ * state. Whatever the code (UXT-4 round 2 N4): the server's remediation and its next step are
+ * shown when it sends them, and for a code this Web App has no words for, the server's own
+ * message instead of only "does not know this code".
  */
 export function ErrorCodeBlock({
   code,
   reason,
   remediation,
+  message,
+  nextAction,
 }: {
   readonly code: string | null
   readonly reason?: string | undefined
   readonly remediation?: string | undefined
+  /** The server's message for the code (`failure.message`), shown when the catalog has none. */
+  readonly message?: string | undefined
+  /** The server's next step in words (`nextAction`), or `null` when it names none. */
+  readonly nextAction?: string | null | undefined
 }): ReactNode {
   const Link = useLinkComponent()
   if (code === null) return null
@@ -659,7 +671,16 @@ export function ErrorCodeBlock({
         <UntrustedName name={code} mono label={t('plans.operation.errorCode')} />
       </p>
       <p className="text-sm text-foreground-light" data-error-text="">
-        {key === undefined ? t('changes.error.unknownCode') : t(key)}
+        {key !== undefined ? (
+          t(key)
+        ) : message !== undefined && message !== '' ? (
+          <>
+            {t('operationFailure.serverSays')}{' '}
+            <UntrustedName name={message} label={t('operationFailure.serverSays')} />
+          </>
+        ) : (
+          t('changes.error.unknownCode')
+        )}
       </p>
       {reason === undefined ? null : (
         <p className="text-sm" data-error-reason={reason}>
@@ -675,6 +696,11 @@ export function ErrorCodeBlock({
         <p className="text-sm" data-error-remediation="">
           <span className="font-medium">{t('changes.error.remediation')}</span>{' '}
           <UntrustedName name={remediation} label={t('changes.error.remediation')} />
+        </p>
+      )}
+      {nextAction === undefined || nextAction === null ? null : (
+        <p className="text-sm" data-error-next="">
+          <span className="font-medium">{t('operationFailure.next')}</span> {nextAction}
         </p>
       )}
       {reason === 'node_pki_not_initialized' || reason === 'job_key_not_active' ? (

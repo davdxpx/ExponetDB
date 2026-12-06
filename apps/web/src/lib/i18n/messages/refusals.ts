@@ -92,4 +92,13 @@ export const refusalMessages = {
   'refusal.reason.in_use': 'A plan or operation uses it',
   'refusal.reason.partially_applied': 'It is partially applied on a target',
   'refusal.reason.dependents': 'Other migrations depend on it',
+  // The next step of a refusal (`Problem.resolution`, UXT-4 round 2 N4).
+  'refusal.next.label': 'Next step',
+  'refusal.next.retry': 'Try the same request again later.',
+  'refusal.next.wait': 'Wait and look again; do not repeat the request.',
+  'refusal.next.replan': 'Create a new plan.',
+  'refusal.next.fixInput': 'Correct the request and send it again.',
+  'refusal.next.askHuman': 'Only a person can continue from here.',
+  'refusal.next.askAdmin': 'Ask an administrator to change the configuration or your roles.',
+  'refusal.next.after': '(after {seconds} s)',
 } as const satisfies Readonly<Record<string, string>>

@@ -675,6 +675,57 @@ describe('the operation page', () => {
     expect(second.querySelector('[data-step="revise"]')).toBeNull()
   })
 
+  it("shows the server's message, remediation and next step for a code it has no words for (UXT-4 round 2 N4)", async () => {
+    const world = worldWith({
+      state: 'canceled',
+      applyOutcome: 'not_started',
+      verificationOutcome: 'not_applicable',
+      errorCode: 'SOME_FUTURE_CODE',
+      failure: {
+        code: 'SOME_FUTURE_CODE',
+        message: 'The grant this plan was made under ended.',
+        remediation: 'Plan the change again without the grant.',
+      },
+      nextAction: 'replan',
+    } as never)
+    const { frame } = await openOperation(world)
+    const block = frame.querySelector('[data-operation-block="error"]') as HTMLElement
+    expect(block.querySelector('[data-error-text]')).toHaveTextContent(
+      'The server says: The grant this plan was made under ended.',
+    )
+    expect(block.querySelector('[data-error-remediation]')).toHaveTextContent(
+      'Plan the change again without the grant.',
+    )
+    expect(block.querySelector('[data-error-next]')).toHaveTextContent(
+      'Next step: Create a new plan for this change.',
+    )
+    expect(block).not.toHaveTextContent('does not know this code')
+    // A canceled operation that never applied says its checks did not run (round 2 F4).
+    expect(frame).toHaveTextContent('Nothing was applied, so the checks did not run.')
+  })
+
+  it('shows the remediation of a known code too, without a reason', async () => {
+    const world = worldWith({
+      state: 'failed',
+      applyOutcome: 'not_started',
+      verificationOutcome: 'not_applicable',
+      errorCode: 'BREAK_GLASS_GRANT_ENDED',
+      failure: {
+        code: 'BREAK_GLASS_GRANT_ENDED',
+        message: 'ignored for a known code',
+        remediation: 'Plan the change again without the grant.',
+      },
+      nextAction: 'replan',
+    } as never)
+    const { frame } = await openOperation(world)
+    const block = frame.querySelector('[data-operation-block="error"]') as HTMLElement
+    expect(block.querySelector('[data-error-text]')).not.toHaveTextContent('The server says')
+    expect(block.querySelector('[data-error-remediation]')).toHaveTextContent(
+      'Plan the change again without the grant.',
+    )
+    expect(block.querySelector('[data-error-next]')).not.toBeNull()
+  })
+
   it('renders a hostile client name as marked text with "name not verified", and a hostile path unlinked', async () => {
     const world = worldWith({
       state: 'awaiting_approval',
