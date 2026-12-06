@@ -54,4 +54,16 @@ describe('a catalog chunk that fails to load', () => {
     expect(loads.filter((name) => name === 'app').length).toBe(before)
     expect(loads.filter((name) => name === 'ops').length).toBe(2)
   })
+
+  it('answers for the page shown, not for a hovered link being preloaded (REV-WEB-CATALOG-SPLIT F-3)', async () => {
+    const { i18n } = await freshI18n('ops')
+    await i18n.loadCatalog('/access/roles')
+    expect(i18n.catalogLoaded()).toBe(true)
+    // A preload of a backups page fails on the ops chunk; the roles page still has its words.
+    await expect(i18n.loadCatalog('/t/a/b/c/backups', { preload: true })).rejects.toThrow()
+    expect(i18n.catalogLoaded()).toBe(true)
+    // Navigating there for real is what changes the answer.
+    await expect(i18n.loadCatalog('/t/a/b/c/backups')).rejects.toThrow()
+    expect(i18n.catalogLoaded()).toBe(false)
+  })
 })

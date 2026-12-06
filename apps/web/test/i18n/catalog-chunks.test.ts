@@ -3,6 +3,7 @@ import {
   CHUNK_LOADERS,
   CHUNK_NAMES,
   CHUNK_PARTS,
+  catalogPathOf,
   chunksForPath,
 } from '../../src/lib/i18n/chunks.ts'
 import { CATALOG_PARTS } from '../../src/lib/i18n/en.ts'
@@ -74,6 +75,25 @@ describe('the catalog chunks', () => {
     expect(chunksForPath('/oauth/consent')).toEqual(['auth', 'app'])
     expect(chunksForPath('/no/such/page')).toEqual(['auth', 'app', 'changes'])
     expect(chunksForPath('/settings/break-glass')).toContain('break-glass')
+  })
+
+  it('choose the same chunks whatever the case of the address (REV-WEB-CATALOG-SPLIT F-1)', () => {
+    const mixed = (path: string) =>
+      path.replace(/[a-z]/g, (c, i: number) => (i % 2 === 0 ? c.toUpperCase() : c))
+    for (const route of routeFiles()) {
+      const expected = chunksForPath(route.samplePath)
+      expect(chunksForPath(mixed(route.samplePath)), route.samplePath).toEqual(expected)
+      expect(chunksForPath(route.samplePath.toUpperCase()), route.samplePath).toEqual(expected)
+      // The root route derives the path from the matched route id, which is canonical.
+      const routeId = `/${route.id.replace(/\.tsx$/, '').replace(/(^|\/)index$/, '/')}`.replace(
+        /\/+$/,
+        '/',
+      )
+      expect(
+        chunksForPath(catalogPathOf(['__root__', routeId], mixed(route.samplePath))),
+        `${route.id} as ${routeId}`,
+      ).toEqual(expected)
+    }
   })
 
   it('keep the core free of keys a chunk also holds', () => {

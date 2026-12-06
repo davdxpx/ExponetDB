@@ -2,6 +2,7 @@ import { createRootRoute, Outlet, useRouterState } from '@tanstack/react-router'
 import { type ReactNode, useEffect } from 'react'
 import { RouteErrorPage } from '../app/error-page.tsx'
 import { titleOf } from '../app/title.ts'
+import { catalogPathOf } from '../lib/i18n/chunks.ts'
 import { loadCatalog } from '../lib/i18n/i18n.ts'
 import { NotFoundPage } from '../shell/not-found.tsx'
 
@@ -14,11 +15,31 @@ import { NotFoundPage } from '../shell/not-found.tsx'
  * (`RouteErrorPage`): the router's own fallback prints the exception's message, and the root
  * has one too, so a tree built without `createAppRouter` never shows it.
  */
+/**
+ * The catalog chunks a path needs load before its page renders, on every navigation and
+ * preload, beside the page's own code (`chunks.ts`, `i18n.ts`). `beforeLoad` runs before each
+ * match; a root `loader` could be served stale while a new page renders without its words. The
+ * chunks follow the matched routes, not the typed address: the router matches without regard
+ * to case (REV-WEB-CATALOG-SPLIT F-1). The options arrive untyped: typing the root's own
+ * matches from inside the root route is circular for the compiler; the router passes them.
+ */
+function loadRouteCatalog(options: unknown): Promise<void> {
+  const { location, matches, preload } = options as {
+    readonly location: { readonly pathname: string }
+    readonly matches: ReadonlyArray<{ readonly routeId: string }>
+    readonly preload: boolean
+  }
+  return loadCatalog(
+    catalogPathOf(
+      matches.map((match) => match.routeId),
+      location.pathname,
+    ),
+    { preload },
+  )
+}
+
 export const Route = createRootRoute({
-  // The catalog chunks a path needs load before its page renders, on every navigation and
-  // preload, beside the page's own code (`chunks.ts`, `i18n.ts`). `beforeLoad` runs before each
-  // match; a root `loader` could be served stale while a new page renders without its words.
-  beforeLoad: ({ location }) => loadCatalog(location.pathname),
+  beforeLoad: (options) => loadRouteCatalog(options),
   errorComponent: RouteErrorPage,
   component: () => (
     <>
