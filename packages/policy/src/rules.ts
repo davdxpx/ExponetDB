@@ -31,6 +31,15 @@ export interface Rule {
   readonly appliesTo: readonly string[]
   readonly severity: Severity
   readonly overridableByBreakGlass: boolean
+  /**
+   * For a rule break-glass can override (break-glass.md §8.6, decision D-5): the risk tier of
+   * overriding it, which caps a grant's duration and uses, and the subject tiers on which it can
+   * apply at all (an activation naming it for another tier grants nothing and is refused).
+   */
+  readonly breakGlass?: {
+    readonly risk: 'elevated' | 'high' | 'critical'
+    readonly tiers: readonly ('prod' | 'nonprod')[]
+  }
   /** Fact providers the rule reads; a missing or failed one makes the result `unknown`. */
   readonly facts: readonly FactName[]
   /** Parameters and their defaults; settings may override known members only. */

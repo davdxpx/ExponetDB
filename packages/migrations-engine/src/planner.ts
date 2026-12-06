@@ -39,7 +39,7 @@ import {
   type Connector,
   evaluateRegistryPolicy,
   findTarget,
-  grantUsable,
+  grantUsableNow,
   isObserved,
   operationActor,
   type RegistryActor,
@@ -1027,19 +1027,7 @@ export async function planMigrationApply(
     ...(live.observed === null ? {} : { targetMode: 'observed' as const }),
   }
   // A break-glass grant names the rules it may override; the engine decides which it does.
-  let breakGlass: { readonly grantId: string; readonly rules: readonly string[] } | undefined
-  if (request.breakGlassGrantId !== undefined) {
-    const grant = await readBreakGlassGrant(tx, request.breakGlassGrantId)
-    if (
-      (actor.kind ?? 'human') !== 'human' ||
-      actor.client === 'mcp' ||
-      grant === undefined ||
-      !grantUsable(grant, actor.identityId, target.targetId, ctx.policy.clock.nowMs())
-    ) {
-      throw new MigrationError('BREAK_GLASS_UNAVAILABLE', { reason: 'grant_not_usable' })
-    }
-    breakGlass = { grantId: grant.grantId, rules: [...grant.rules] }
-  }
+  const breakGlass = await planGrant(tx, ctx, actor, target.targetId, request.breakGlassGrantId)
   const content: PlanContent = {
     projectId: project.projectId,
     migrations: items,
@@ -1196,4 +1184,30 @@ async function roleParity(
     }
   }
   return 'match'
+}
+
+/**
+ * The break-glass grant a plan request names (migration apply, rollback and resume; break-glass.md
+ * §8.6): only a person's own usable grant on the target, never from an agent (MCP) or a service
+ * account; undefined when the request names none.
+ */
+export async function planGrant(
+  tx: Tx,
+  _ctx: Pick<MigrationPlanContext, 'policy'>,
+  actor: RegistryActor,
+  targetId: string,
+  grantId: string | undefined,
+): Promise<{ readonly grantId: string; readonly rules: readonly string[] } | undefined> {
+  if (grantId === undefined) return undefined
+  const grant = await readBreakGlassGrant(tx, grantId)
+  if (
+    (actor.kind ?? 'human') !== 'human' ||
+    actor.client === 'mcp' ||
+    grant === undefined ||
+    // The grant's end is judged at the database's clock (REV-SEC R-05).
+    !(await grantUsableNow(tx, grant.grantId, actor.identityId, targetId))
+  ) {
+    throw new MigrationError('BREAK_GLASS_UNAVAILABLE', { reason: 'grant_not_usable' })
+  }
+  return { grantId: grant.grantId, rules: [...grant.rules] }
 }
