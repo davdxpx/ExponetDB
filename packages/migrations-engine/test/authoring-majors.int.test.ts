@@ -99,6 +99,40 @@ for (const major of [16, 17, 18] as const) {
       expect(p.decision).not.toBe('allow')
     })
 
+    it('keeps the lock-risk approval when a new parent attaches a live table (REV-MIG round 4, R4-1)', async () => {
+      const stg = await w.registerTarget('at-stg', 'nonprod')
+      const prd = await w.registerTarget('at-prd', 'prod', 'at-stg')
+      const baseId = w.ulid()
+      const base = w.bundle({
+        id: baseId,
+        name: 'big-part',
+        up: 'CREATE TABLE public.big_part (id bigint, k int NOT NULL);\nGRANT SELECT ON public.big_part TO PUBLIC;\n',
+        verify: verify('big_part'),
+      })
+      expect(await w.apply(await w.plan(stg, { bundles: [base] }))).toMatchObject({
+        state: 'succeeded',
+      })
+      expect(await w.apply(await w.plan(prd, { migrationIds: [baseId] }))).toMatchObject({
+        state: 'succeeded',
+      })
+      const nextId = w.ulid()
+      const next = w.bundle({
+        id: nextId,
+        name: 'new-parent',
+        up: 'CREATE TABLE public.parted (id bigint, k int NOT NULL) PARTITION BY LIST (k);\nGRANT SELECT ON public.parted TO PUBLIC;\nALTER TABLE public.parted ATTACH PARTITION public.big_part FOR VALUES IN (1);\n',
+        verify: verify('parted'),
+        declared: 'potentially_breaking',
+        dependsOn: [baseId],
+      })
+      expect(await w.apply(await w.plan(stg, { bundles: [next] }))).toMatchObject({
+        state: 'succeeded',
+      })
+      const p = await w.plan(prd, { migrationIds: [nextId] })
+      expect(['high', 'critical']).toContain(severity(p))
+      expect(lockRisk(p)?.result).toBe('fail')
+      expect(p.decision).not.toBe('allow')
+    })
+
     for (const [label, form, searchPath] of [
       ['pg_temp_N', 'CREATE TABLE pg_temp_3.big (id bigint, c int);', undefined],
       [

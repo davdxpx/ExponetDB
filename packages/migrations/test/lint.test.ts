@@ -1153,3 +1153,55 @@ describe('pg_temp in the search path (review REV-MIG round 3)', () => {
     })
   })
 })
+
+describe('partition attach and detach lock the partition (review REV-MIG round 4, R4-1)', () => {
+  const parent =
+    'CREATE TABLE public.p (id bigint, k int) PARTITION BY LIST (k);\nGRANT SELECT ON public.p TO app;\n'
+  for (const major of [16, 17, 18] as const) {
+    it(`keeps a live table attached to a new parent high (PostgreSQL ${major})`, () => {
+      const up = `${parent}ALTER TABLE public.p ATTACH PARTITION public.big FOR VALUES IN (1);\n`
+      const r = lint([bundle({ up, declared: 'potentially_breaking' })], { major })
+      const locks = r.bundles[0]?.statements[2]?.locks ?? []
+      expect(locks).toContainEqual(
+        expect.objectContaining({ on: 'public.big', mode: 'ACCESS EXCLUSIVE', duration: 'scan' }),
+      )
+      expect(['high', 'critical']).toContain(r.bundles[0]?.lockSeverity)
+    })
+
+    it(`does not count attaching a table created in the same bundle (PostgreSQL ${major})`, () => {
+      const up = `${parent}CREATE TABLE public.p1 (id bigint, k int);\nGRANT SELECT ON public.p1 TO app;\nALTER TABLE public.p ATTACH PARTITION public.p1 FOR VALUES IN (1);\n`
+      const r = lint([bundle({ up, declared: 'potentially_breaking' })], { major })
+      expect(['high', 'critical']).not.toContain(r.bundles[0]?.lockSeverity)
+    })
+
+    it(`locks parent and partition on DETACH, both lightly with CONCURRENTLY (PostgreSQL ${major})`, () => {
+      const plain = lint(
+        [
+          bundle({
+            up: 'ALTER TABLE public.p DETACH PARTITION public.big;\n',
+            declared: 'destructive',
+          }),
+        ],
+        { major },
+      )
+      expect(plain.bundles[0]?.statements[0]?.locks).toEqual([
+        expect.objectContaining({ on: 'public.p', mode: 'ACCESS EXCLUSIVE' }),
+        expect.objectContaining({ on: 'public.big', mode: 'ACCESS EXCLUSIVE' }),
+      ])
+      const concurrent = lint(
+        [
+          bundle({
+            up: 'ALTER TABLE public.p DETACH PARTITION public.big CONCURRENTLY;\n',
+            declared: 'destructive',
+            transactional: false,
+          }),
+        ],
+        { major },
+      )
+      expect(concurrent.bundles[0]?.statements[0]?.locks).toEqual([
+        expect.objectContaining({ on: 'public.p', mode: 'SHARE UPDATE EXCLUSIVE' }),
+        expect.objectContaining({ on: 'public.big', mode: 'SHARE UPDATE EXCLUSIVE' }),
+      ])
+    })
+  }
+})
