@@ -347,6 +347,20 @@ A role binding may carry an **end** (`expiresAt`):
   option (a) provisionally): an applier whose time-bound binding lapsed while
   the operation waited (queued or awaiting an approval) gets `GRANT_REVOKED`
   and nothing runs ([`operations-engine.md`](../02-control-plane/operations-engine.md)).
+- **What the plan says** (maturation round 2, UXT-3 N-1 to N-3): a binding plan's summary
+  names the person, role and scope, **what the role allows there** (the role's permissions
+  from the catalog), the end ("no end (until removed)" without one), and for the incident
+  preset its purpose and reason. A removal plan names the binding's role, scope and end (read
+  from the binding). Whether a narrower incident role should exist is
+  [OD-96](../00-product/open-decisions.md#od-96-a-built-in-incident-role-that-reads-rows-and-nothing-more).
+- **What the person sees** (round 2, UXT-3 N-4, UXT-4 N2): `GET /me` lists the caller's own
+  live bindings with `scopeName` and `expiresAt`, and `recentlyEnded`, their own bindings that
+  ended in the last 7 days (expired, removed, ended by erasure), so a page can say "your access
+  to X ended at T". It reveals nothing about bindings the caller never held. Every binding view
+  (`GET /role-bindings`, `/me`) carries `scopeName`.
+- **One minimum end, 30 minutes** (round 2, UXT-4 N1): the contract
+  (`ROLE_BINDING_EXPIRY.minMinutes`), the server and the docs agree; the Web form offers 30
+  minutes as its shortest end.
 - **Without an end** a binding that reaches production stays possible (owner
   decision of the maturation order) and is flagged in the access review
   ([§3.3](#33-access-review)).

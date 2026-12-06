@@ -6,6 +6,7 @@ import {
   isAuthError,
   listRoleBindings,
   loadGrants,
+  me,
   planRoleBindingCreate,
   planRoleBindingDelete,
   type SessionContext,
@@ -150,6 +151,13 @@ describe('time-bound role bindings', () => {
     expect(all[0]?.revokedAt).toBe(all[0]?.expiresAt)
     expect(await row(binding.id)).toMatchObject({ state: 'active' })
 
+    // Round 2 (UXT-3 N-4, UXT-4 N2): the person reads that their access ended, and when.
+    const own = await me(h.deps.store, await signIn(h, dev))
+    expect(own.bindings).toEqual([])
+    expect(own.recentlyEnded).toEqual([
+      expect.objectContaining({ id: binding.id, state: 'revoked', endReason: 'expired' }),
+    ])
+    expect(own.recentlyEnded?.[0]?.revokedAt).toBe(own.recentlyEnded?.[0]?.expiresAt)
     expect(await expireRoleBindings(a.worker, h.clock)).toBe(1)
     expect(await row(binding.id)).toEqual({
       state: 'revoked',

@@ -11,6 +11,7 @@ export type AccessReviewItem = {
   readonly binding: RoleBinding
   readonly flags: ReadonlyArray<"no_end" | "global_scope" | "owner_role" | "service_account">
   readonly grantedBy: {
+    readonly displayName?: string | null
     readonly identityId: string | null
     readonly label: string | null
   }
@@ -1914,6 +1915,7 @@ export type Me = {
   readonly effectivePermissions: readonly EffectivePermission[]
   readonly identity: Identity
   readonly profileRevision?: number
+  readonly recentlyEnded?: readonly RoleBinding[]
   readonly session: WebSession
 }
 
@@ -3480,6 +3482,7 @@ export type RoleBinding = {
   readonly revokedAt: string | null
   readonly roleId: RoleId
   readonly scope: BindingScope
+  readonly scopeName?: string | null
   readonly state: "active" | "revoked"
 }
 
