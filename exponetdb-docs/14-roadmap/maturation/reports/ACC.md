@@ -221,3 +221,14 @@ and `verify:generated` pass; `packages/contracts` 231, `packages/auth` integrati
 re-run of `binding-expiry` 7 after R-12), `apps/server` unit 227 and integration 454, `apps/web`
 2553 (the parity test re-run after R-12), `bun run test:e2e` 52, web build entry 298.0 of 308.0 kB.
 
+## 7. Merge of `main` after #86 (approvals)
+
+`origin/main` at `0a453454` was merged (`98732470`). APR added the bundles
+`authorization-windows` and `step-up-plan-sets`; the role-binding-expiry bundle now depends on
+both heads (`operation-expired-lease-cancel` and `step-up-plan-sets`), so the Control Store's
+bundle order is fixed and single-headed again. Results on the final tree: typecheck, `check`,
+`boundaries`, `golden:history origin/main`, `verify:generated`, `secrets` pass;
+`packages/auth` integration 156, `packages/control-store` unit 28 and integration 119,
+`apps/server` unit 227 and integration 481, `apps/web` 2569, `packages/contracts` 231,
+`bun run test:e2e` 52, web build entry 299.7 of 308.0 kB.
+

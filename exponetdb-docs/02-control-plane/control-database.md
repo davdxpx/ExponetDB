@@ -801,7 +801,7 @@ worker that died, then the cancel).
 
 **[DECIDED]** (2026-12-05, maturation initiative; bundle
 `01M9426BME9AS2JV2C8Y5PZYD2_role-binding-expiry`, depending on
-`operation-expired-lease-cancel`, additive, transactional, not frozen) Time-bound
+`operation-expired-lease-cancel` and `step-up-plan-sets`, additive, transactional, not frozen) Time-bound
 role bindings ([`../08-auth-and-security/authorization.md` §3.2](../08-auth-and-security/authorization.md#32-time-bound-bindings-and-incident-access)):
 `auth.role_bindings.expires_at` (nullable), the revoke-reason check widened
 by `expired`, the constraints `role_bindings_owner_never_expires` and

@@ -17,6 +17,7 @@ description: |
   earlier verify.sql files stay true.
 dependsOn:
   - 01M93WHEXTQ6JKYEVVJ236EH20
+  - 01M9448J7KT2DYMG3G1RGW5ASH
 execution:
   transactional: true
 compatibility:
