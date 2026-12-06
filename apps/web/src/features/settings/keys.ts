@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query'
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
 import type { ApiClient, ResponseOf } from '../../lib/api/client.ts'
 
 /**
@@ -25,6 +25,7 @@ export type ReviewFilter = 'all' | 'open' | 'done'
 export const settingsKeys = {
   products: ['settings', 'products'] as const,
   projects: ['settings', 'projects'] as const,
+  project: (projectId: string) => ['settings', 'projects', 'one', projectId] as const,
   environments: (productId: string) => ['settings', 'environments', productId] as const,
   policies: ['settings', 'policies'] as const,
   targets: ['settings', 'targets'] as const,
@@ -39,6 +40,51 @@ export function productsQuery(client: ApiClient) {
     queryKey: settingsKeys.products,
     queryFn: ({ signal }) =>
       client.operation('listProducts', { query: { limit: SETTINGS_PAGE_LIMIT }, signal }),
+  })
+}
+
+/**
+ * The products page by page through the server's cursor ("Load more"), for the products list.
+ * Under the products key, so a change that reads products again reads these pages too.
+ */
+export function productPagesQuery(client: ApiClient) {
+  return infiniteQueryOptions({
+    queryKey: [...settingsKeys.products, 'pages'] as const,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ signal, pageParam }) =>
+      client.operation('listProducts', {
+        query: {
+          limit: SETTINGS_PAGE_LIMIT,
+          ...(pageParam === undefined ? {} : { cursor: pageParam }),
+        },
+        signal,
+      }),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  })
+}
+
+/** The projects page by page ("Load more"), for the projects list. */
+export function projectPagesQuery(client: ApiClient) {
+  return infiniteQueryOptions({
+    queryKey: [...settingsKeys.projects, 'pages'] as const,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ signal, pageParam }) =>
+      client.operation('listProjects', {
+        query: {
+          limit: SETTINGS_PAGE_LIMIT,
+          ...(pageParam === undefined ? {} : { cursor: pageParam }),
+        },
+        signal,
+      }),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  })
+}
+
+/** One project (`GET /projects/{id}`), for its edit sheet. */
+export function projectQuery(client: ApiClient, projectId: string) {
+  return queryOptions({
+    queryKey: settingsKeys.project(projectId),
+    queryFn: ({ signal }) => client.operation('getProject', { params: { projectId }, signal }),
   })
 }
 

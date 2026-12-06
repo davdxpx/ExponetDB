@@ -9,16 +9,19 @@ afterEach(cleanup)
 
 const BOOM = { status: 500, code: 'INTERNAL', message: 'The server failed.' }
 
+/** A client's row in the list, or the body of its page when it is open. */
 function card(id: string): HTMLElement {
-  const found = document.querySelector<HTMLElement>(`li[data-client="${id}"]`)
+  const found = document.querySelector<HTMLElement>(`[data-client="${id}"]`)
   if (found === null) throw new Error(`no card ${id}`)
   return found
 }
 
 const ids = (): string[] =>
-  [...document.querySelectorAll<HTMLElement>('li[data-client]')].map(
-    (li) => li.getAttribute('data-client') ?? '',
+  [...document.querySelectorAll<HTMLElement>('tr[data-client]')].map(
+    (row) => row.getAttribute('data-client') ?? '',
   )
+
+const page = (id: string): string => `/access/oauth-clients/${id}`
 
 describe('the state filter of the OAuth clients', () => {
   function clientsWorld() {
@@ -33,7 +36,7 @@ describe('the state filter of the OAuth clients', () => {
   it('lists every state by default and reads one state from the server when it is chosen', async () => {
     const user = userEvent.setup()
     const { world, waiting, waiting2, active } = clientsWorld()
-    const { container } = mountApp('/access/oauth-clients', world)
+    const { container, router } = mountApp('/access/oauth-clients', world)
     await waitFor(() => expect(ids()).toEqual([waiting.id, active.id, waiting2.id]))
     expect(screen.getByLabelText('State')).toHaveValue('all')
     expect(
@@ -48,7 +51,20 @@ describe('the state filter of the OAuth clients', () => {
     expect(
       world.requests.some((r) => r.path === '/api/v1/oauth-clients?state=active&limit=200'),
     ).toBe(true)
+    // The filter is in the address: a link to the filtered list opens it filtered.
+    expect(router.state.location.search).toEqual({ state: 'active' })
     expect(await axeViolations(container)).toEqual([])
+    cleanup()
+    mountApp('/access/oauth-clients?state=pending', world)
+    await waitFor(() => expect(ids()).toEqual([waiting.id, waiting2.id]))
+    expect(screen.getByLabelText('State')).toHaveValue('pending')
+    cleanup()
+    // A state of another shape is dropped, never sent.
+    const other = clientsWorld().world
+    mountApp('/access/oauth-clients?state=everything', other)
+    await waitFor(() => expect(ids()).toHaveLength(3))
+    expect(screen.getByLabelText('State')).toHaveValue('all')
+    expect(other.requests.some((r) => r.path.includes('state='))).toBe(false)
   })
 
   it('says how many clients wait for review when the read shows any', async () => {
@@ -110,21 +126,29 @@ describe('the state filter of the OAuth clients', () => {
     expect(screen.queryByRole('button', { name: 'Reset filters' })).toBeNull()
   })
 
-  it('keeps the decisions: approving a waiting client under the filter moves it out of the list', async () => {
+  it('keeps the decisions: approving a waiting client from its page moves it out of the filtered list', async () => {
     const user = userEvent.setup()
     const world = new World()
     const waiting = oauthClient({ name: 'Waiting agent', state: 'pending' })
     world.clients = [waiting]
-    mountApp('/access/oauth-clients', world)
+    const { router } = mountApp('/access/oauth-clients', world)
     await waitFor(() => expect(ids()).toEqual([waiting.id]))
     await user.selectOptions(screen.getByLabelText('State'), 'pending')
+    await waitFor(() => expect(router.state.location.search).toEqual({ state: 'pending' }))
     await waitFor(() => expect(card(waiting.id)).toBeInTheDocument())
+    await user.click(within(card(waiting.id)).getByRole('link'))
+    await waitFor(() => expect(router.state.location.pathname).toBe(page(waiting.id)))
+    await waitFor(() => expect(document.querySelector('article[data-client]')).not.toBeNull())
     await user.click(
       within(card(waiting.id)).getByRole('button', { name: 'Approve this exact client' }),
     )
     const dialog = await screen.findByRole('alertdialog', { name: 'Approve this exact client' })
     await user.click(within(dialog).getByRole('button', { name: 'Approve this exact client' }))
+    await waitFor(() => expect(card(waiting.id)).toHaveClass('state-active'))
+    // Back to the list: the filter comes back from the address, and the client has left it.
+    router.history.back()
     expect(await screen.findByText('No match')).toBeInTheDocument()
+    expect(screen.getByLabelText('State')).toHaveValue('pending')
     expect(world.changes.map((r) => r.path)).toEqual([
       `/api/v1/oauth-clients/${waiting.id}/approve`,
     ])
@@ -156,14 +180,18 @@ describe('the last use of an OAuth client, from the client itself', () => {
       activeGrantCount: 1,
     })
     world.clients = [agent, other]
-    const { container } = mountApp('/access/oauth-clients', world)
+    const { container } = mountApp(page(agent.id), world)
     await waitFor(() => expect(card(agent.id).querySelector('[data-use]')).not.toBeNull())
     const first = use(agent.id)
     expect(first).toHaveAttribute('data-use', 'reported')
     expect(within(first).getByRole('button').textContent).toMatch(/2026/)
     expect(first.querySelector('[data-slot="active-grants"]')).toHaveTextContent('2 active grants')
     expect(first.textContent).toContain('revoked and expired ones too')
+    expect(await axeViolations(container)).toEqual([])
+    cleanup()
     // Each client shows its own numbers.
+    mountApp(page(other.id), world)
+    await waitFor(() => expect(card(other.id).querySelector('[data-use]')).not.toBeNull())
     const second = use(other.id)
     expect(second.querySelector('[data-slot="active-grants"]')).toHaveTextContent('1 active grant')
     expect(second.querySelector('[data-slot="active-grants"]')).not.toHaveTextContent(
@@ -173,7 +201,6 @@ describe('the last use of an OAuth client, from the client itself', () => {
     // The interim aggregate is gone: the grants are not read for this page, and no label of it remains.
     expect(world.requests.some((r) => r.path.startsWith('/api/v1/grants'))).toBe(false)
     expect(document.body.textContent).not.toContain('From the grants this page could read')
-    expect(await axeViolations(container)).toEqual([])
   })
 
   it('says no use is recorded, never "never used", for a client whose use is null, and shows a zero count', async () => {
@@ -186,7 +213,7 @@ describe('the last use of an OAuth client, from the client itself', () => {
       activeGrantCount: 0,
     })
     world.clients = [agent]
-    mountApp('/access/oauth-clients', world)
+    mountApp(page(agent.id), world)
     await waitFor(() => expect(card(agent.id).querySelector('[data-use]')).not.toBeNull())
     const text = use(agent.id).textContent ?? ''
     expect(text).toContain('No use recorded.')
@@ -204,7 +231,7 @@ describe('the last use of an OAuth client, from the client itself', () => {
     const world = new World()
     const agent = oauthClient({ name: 'Agent', state: 'active', approvedBy: null })
     world.clients = [agent]
-    mountApp('/access/oauth-clients', world)
+    mountApp(page(agent.id), world)
     await waitFor(() => expect(card(agent.id).querySelector('[data-use]')).not.toBeNull())
     const summary = use(agent.id)
     expect(summary).toHaveAttribute('data-use', 'unreported')
@@ -231,10 +258,13 @@ describe('the last use of an OAuth client, from the client itself', () => {
       lastUsedAt: '2026-10-13T10:15:00Z',
     })
     world.clients = [onlyGrants, onlyUse]
-    mountApp('/access/oauth-clients', world)
-    await waitFor(() => expect(card(onlyUse.id).querySelector('[data-use]')).not.toBeNull())
+    mountApp(page(onlyGrants.id), world)
+    await waitFor(() => expect(card(onlyGrants.id).querySelector('[data-use]')).not.toBeNull())
     expect(use(onlyGrants.id).textContent).toContain('Not reported by this server.')
     expect(use(onlyGrants.id).textContent).toContain('3 active grants')
+    cleanup()
+    mountApp(page(onlyUse.id), world)
+    await waitFor(() => expect(card(onlyUse.id).querySelector('[data-use]')).not.toBeNull())
     expect(use(onlyUse.id).textContent).toContain('Active grants: not reported by this server.')
     expect(within(use(onlyUse.id)).getByRole('button').textContent).toMatch(/2026/)
   })

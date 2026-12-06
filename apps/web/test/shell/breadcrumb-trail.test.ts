@@ -46,6 +46,39 @@ describe('the breadcrumb trail of a detail page', () => {
     ])
   })
 
+  it('names the access pages of a person, a service account and an OAuth client', () => {
+    expect(
+      breadcrumbTrail('/_app/access/people/$identityId', { identityId: `idn_${ULID}` }),
+    ).toEqual([
+      { label: 'Access' },
+      { label: 'People', href: '/access/people' },
+      { label: `idn_${ULID}` },
+    ])
+    expect(
+      breadcrumbTrail('/_app/access/service-accounts/$identityId', { identityId: `idn_${ULID}` }),
+    ).toEqual([
+      { label: 'Access', href: '/access/people' },
+      { label: 'Service accounts', href: '/access/service-accounts' },
+      { label: `idn_${ULID}` },
+    ])
+    expect(
+      breadcrumbTrail('/_app/access/oauth-clients/$oauthClientId', {
+        oauthClientId: `cli_${ULID}`,
+      }),
+    ).toEqual([
+      { label: 'Access', href: '/access/people' },
+      { label: 'OAuth clients', href: '/access/oauth-clients' },
+      { label: `cli_${ULID}` },
+    ])
+    // An id of another kind, or outside the grammar, gives no trail.
+    expect(
+      breadcrumbTrail('/_app/access/people/$identityId', { identityId: `cli_${ULID}` }),
+    ).toBeUndefined()
+    expect(
+      breadcrumbTrail('/_app/access/oauth-clients/$oauthClientId', { oauthClientId: 'cli_x' }),
+    ).toBeUndefined()
+  })
+
   it('names the schema kind page below the database: Databases, the path, Schema, the kind', () => {
     expect(
       breadcrumbTrail('/_app/t/$product/$project/$environment/schema/$kind', {

@@ -21,6 +21,7 @@ import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
 import { LoadMore } from '../target-ops/paged.tsx'
 import { useAccessAction } from './actions.ts'
+import { type ConnectedAppsSearch, FILTERS, isFilter } from './connected-apps-search.ts'
 import { Field, holds, NativeSelect } from './fields.tsx'
 import { ACCESS_PAGE_LIMIT } from './keys.ts'
 import { ListView } from './list-view.tsx'
@@ -49,7 +50,6 @@ import { actionFailed, type StatusLine, StatusLines, useStatusLine } from './sta
  * the grant at once; it needs `access.manage`, a confirmation and a fresh
  * proof of identity. A person's own grants are on the account page.
  */
-const FILTERS: readonly GrantFilter[] = ['active', 'revoked', 'expired', 'all']
 
 function filterLabel(filter: GrantFilter): string {
   switch (filter) {
@@ -64,17 +64,20 @@ function filterLabel(filter: GrantFilter): string {
   }
 }
 
-function isFilter(value: string): value is GrantFilter {
-  return (FILTERS as readonly string[]).includes(value)
-}
-
-export function ConnectedAppsPage(): ReactNode {
+export function ConnectedAppsPage({
+  search = {},
+  onSearch = () => undefined,
+}: {
+  readonly search?: ConnectedAppsSearch
+  readonly onSearch?: (next: ConnectedAppsSearch) => void
+}): ReactNode {
   const { client } = useApi()
   const me = useMe()
   const canManage = holds(me, 'access.manage')
   const line = useStatusLine()
   const filterId = useId()
-  const [filter, setFilter] = useState<GrantFilter>('active')
+  const filter: GrantFilter = search.state ?? 'active'
+  const setFilter = (next: GrantFilter): void => onSearch(next === 'active' ? {} : { state: next })
   const grants = useInfiniteQuery(grantsQuery(client, filter))
   const identities = useQuery(identitiesQuery(client))
   const readable = toReadable(loadedPages(grants), {

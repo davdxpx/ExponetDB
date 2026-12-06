@@ -58,6 +58,24 @@ const ID_TRAILS: ReadonlyMap<string, IdTrail> = new Map<string, IdTrail>(
       section: { label: sectionLabel('infrastructure'), href: '/infrastructure/servers' },
       list: { label: pageLabel('clusters'), href: '/infrastructure/clusters' },
     },
+    '/_app/access/people/$identityId': {
+      param: 'identityId',
+      prefix: 'idn',
+      section: { label: sectionLabel('access'), href: '/access/people' },
+      list: { label: pageLabel('people'), href: '/access/people' },
+    },
+    '/_app/access/service-accounts/$identityId': {
+      param: 'identityId',
+      prefix: 'idn',
+      section: { label: sectionLabel('access'), href: '/access/people' },
+      list: { label: pageLabel('service-accounts'), href: '/access/service-accounts' },
+    },
+    '/_app/access/oauth-clients/$oauthClientId': {
+      param: 'oauthClientId',
+      prefix: 'cli',
+      section: { label: sectionLabel('access'), href: '/access/people' },
+      list: { label: pageLabel('oauth-clients'), href: '/access/oauth-clients' },
+    },
     '/_app/infrastructure/nodes/$nodeId': {
       param: 'nodeId',
       prefix: 'nod',
