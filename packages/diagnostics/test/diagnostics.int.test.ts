@@ -49,6 +49,8 @@ import {
   listFindings,
   listSchemaObjectsView,
   listSessions,
+  listTargetRoles,
+  listTargetSettings,
   loadDocument,
   lockGraph,
   MigrationBaselineStore,
@@ -1186,5 +1188,98 @@ describe('a repeated sighting of an open finding (VC-041)', () => {
     expect(refreshed.get('vc041:table:public.t5')).not.toBe(before.get('vc041:table:public.t5'))
     await record([input(5)])
     expect(await rowVersions()).toEqual(refreshed)
+  })
+})
+
+describe('the cluster settings and roles of a target (maturation DBX, UXT-2 F9)', () => {
+  it('reads pg_settings live as the observer and never reads a value that can carry a secret', async () => {
+    const secret = `jwt-${Date.now().toString(36)}-do-not-show`
+    // The target's own database: other tests swap the module's databaseName for a while.
+    const db = (await fresh(target)).placement?.databaseName ?? databaseName
+    await runAsSuperuser(pg17, 'postgres', [
+      `ALTER DATABASE "${db}" SET app.settings_jwt_secret = '${secret}'`,
+      // The observer's own per-database setting is the read's, not the cluster's (REV-DBX P3-2).
+      `ALTER ROLE exponetdb_observer IN DATABASE "${db}" SET work_mem = '77MB'`,
+    ])
+    try {
+      const list = await listTargetSettings(snapshotDeps(), await fresh(target))
+      expect(list).toMatchObject({ targetId: target.targetId, source: 'live', truncated: false })
+      expect(Number.isNaN(Date.parse(list.observedAt))).toBe(false)
+      const max = list.settings.find((s) => s.name === 'max_connections')
+      expect(max).toMatchObject({ withheld: false, context: 'postmaster' })
+      expect(Number(max?.value)).toBeGreaterThan(0)
+      // pg_settings lists a custom placeholder only in some versions; listed, it is withheld.
+      const custom = list.settings.find((s) => s.name === 'app.settings_jwt_secret')
+      if (custom !== undefined) {
+        expect(custom).toMatchObject({ withheld: true, value: null, resetValue: null })
+      }
+      for (const s of list.settings.filter((x) => x.name.includes('.'))) {
+        expect(s).toMatchObject({ withheld: true, value: null })
+      }
+      for (const name of [
+        'archive_command',
+        'primary_conninfo',
+        'restore_command',
+        'krb_server_keyfile',
+      ]) {
+        expect(list.settings.find((s) => s.name === name)).toMatchObject({
+          withheld: true,
+          value: null,
+        })
+      }
+      expect(JSON.stringify(list)).not.toContain(secret)
+      expect(list.settings.find((s) => s.name === 'work_mem')).toMatchObject({
+        source: 'read_session',
+        value: null,
+      })
+      expect(JSON.stringify(list)).not.toContain('78848')
+      // The read's own session settings are never shown as the cluster's (truthful reads).
+      expect(list.settings.find((s) => s.name === 'statement_timeout')).toMatchObject({
+        source: 'read_session',
+        value: null,
+        resetValue: null,
+      })
+    } finally {
+      await runAsSuperuser(pg17, 'postgres', [
+        `ALTER DATABASE "${db}" RESET app.settings_jwt_secret`,
+        `ALTER ROLE exponetdb_observer IN DATABASE "${db}" RESET work_mem`,
+      ])
+    }
+  })
+
+  it('reads pg_roles with attributes and memberships, never a password or a role setting', async () => {
+    const role = `dbx_role_${Date.now().toString(36)}`
+    const password = `pw-${Date.now().toString(36)}-do-not-show`
+    await runAsSuperuser(pg17, 'postgres', [
+      `CREATE ROLE ${role} LOGIN PASSWORD '${password}' CONNECTION LIMIT 7 VALID UNTIL '2099-01-01 00:00:00+00'`,
+      `GRANT pg_read_all_stats TO ${role} WITH ADMIN OPTION`,
+      `ALTER ROLE ${role} SET app.token = '${password}'`,
+    ])
+    try {
+      const list = await listTargetRoles(snapshotDeps(), await fresh(target))
+      expect(list).toMatchObject({ targetId: target.targetId, source: 'live' })
+      expect(list.roles.find((r) => r.name === role)).toEqual({
+        name: role,
+        login: true,
+        superuser: false,
+        inherit: true,
+        createRole: false,
+        createDb: false,
+        replication: false,
+        bypassRls: false,
+        connectionLimit: 7,
+        validUntil: '2099-01-01T00:00:00.000Z',
+        predefined: false,
+        memberOf: [{ role: 'pg_read_all_stats', admin: true }],
+      })
+      expect(list.roles.find((r) => r.name === 'pg_monitor')?.predefined).toBe(true)
+      expect(list.roles.find((r) => r.name === 'exponetdb_observer')?.memberOf).toEqual(
+        expect.arrayContaining([expect.objectContaining({ role: 'pg_monitor' })]),
+      )
+      expect(JSON.stringify(list)).not.toContain(password)
+      expect(JSON.stringify(list)).not.toContain('SCRAM-SHA-256')
+    } finally {
+      await runAsSuperuser(pg17, 'postgres', [`DROP ROLE ${role}`])
+    }
   })
 })

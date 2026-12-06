@@ -120,6 +120,13 @@ export const changesMessages = {
   'changes.error.title': 'Error code',
   'changes.error.unknownCode':
     'This version of the Web App does not know this code. Look it up in the error catalog.',
+  'changes.error.reason': 'Why:',
+  'changes.error.remediation': 'What to do:',
+  'changes.error.openCertificates': 'Open the certificates page (agent PKI state)',
+  'changes.reason.node_pki_not_initialized':
+    'The agent PKI of this installation is not initialized, so no enrollment token can be created.',
+  'changes.reason.job_key_not_active': 'No job-signing key of the agent PKI is active.',
+  'changes.reason.server_retired': 'The server was retired.',
   'changes.migrations.title': 'Migrations of this operation',
   'changes.migrations.migration': 'Migration',
   'changes.migrations.error': 'Error',

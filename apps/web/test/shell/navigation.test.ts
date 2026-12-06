@@ -68,7 +68,7 @@ describe('the navigation model', () => {
     }
   })
 
-  it('has no page waiting for Wave 9 any more, and marks the OD-21 page with its requirement', () => {
+  it('has no page waiting for Wave 9 or OD-21 any more', () => {
     expect(GLOBAL_NAV.filter((i) => i.wave === '9').map((i) => i.id)).toEqual([])
     expect(TARGET_NAV.filter((i) => i.wave === '9').map((i) => i.id)).toEqual([])
     // A `wave9` requirement no longer exists: the `Requirement` type has no such word.
@@ -76,7 +76,7 @@ describe('the navigation model', () => {
     expect(TARGET_NAV.find((i) => i.id === 'advisors')?.requires).toEqual(['target.reachable'])
     expect(TARGET_NAV.find((i) => i.id === 'performance')?.requires).toEqual([])
     expect(TARGET_NAV.find((i) => i.id === 'backups')?.requires).toEqual([])
-    expect(GLOBAL_NAV.find((i) => i.id === 'notifications')?.requires).toEqual(['od21'])
+    expect(GLOBAL_NAV.find((i) => i.id === 'notifications')?.requires).toEqual([])
   })
 
   it('gives every rail section an icon, a shortcut and a page of its own', () => {

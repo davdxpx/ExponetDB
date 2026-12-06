@@ -117,7 +117,7 @@ export interface EnrollmentToken {
   readonly tokenId: string
   readonly serverId: string
   readonly createdAt: string
-  /** The operation that applied the plan: its outcome says whether a token exists. */
+  /** The operation that applied the plan, when the read names one (its state says whether a token exists). */
   readonly operationId: string | null
 }
 
@@ -140,16 +140,74 @@ export function enrollmentTokensOf(plans: readonly PlanRead[]): EnrollmentToken[
     const tokenId = content?.['tokenId']
     const serverId = content?.['serverId']
     if (isTokenId(tokenId) && isServerId(serverId)) {
-      tokens.push({
-        planId: plan.id,
-        tokenId,
-        serverId,
-        createdAt: plan.createdAt,
-        operationId: plan.operationId ?? null,
-      })
+      const operationId = typeof plan.operationId === 'string' ? plan.operationId : null
+      tokens.push({ planId: plan.id, tokenId, serverId, createdAt: plan.createdAt, operationId })
     }
   }
   return tokens
+}
+
+/**
+ * What the server page may offer for one applied enrollment plan (maturation DBX, UXT-2 F2,
+ * REV-DBX P3-4). The server's own token read decides: a reveal only for a token the server lists
+ * as the caller's and revealable, until the server's `revealUntil`. Without a token of the caller,
+ * the plan's operation says why (running, failed, or applied by another person).
+ */
+export type TokenOffer =
+  | { readonly kind: 'reading' }
+  | { readonly kind: 'unreadable' }
+  | { readonly kind: 'running' }
+  | { readonly kind: 'failed'; readonly code: string | null; readonly reason: string | undefined }
+  | { readonly kind: 'revealable'; readonly until: string }
+  | { readonly kind: 'window_over' }
+  | { readonly kind: 'revealed' }
+  | { readonly kind: 'used' }
+  | { readonly kind: 'expired' }
+  | { readonly kind: 'not_yours' }
+
+export interface TokenStatus {
+  readonly state: 'revealable' | 'reveal_window_over' | 'revealed' | 'used' | 'expired'
+  readonly revealUntil: string
+}
+
+export function tokenOffer(
+  status: TokenStatus | undefined,
+  statusRead: 'ok' | 'reading' | 'failed',
+  operation:
+    | {
+        readonly state: string
+        readonly errorCode: string | null
+        readonly failure?: { readonly reason?: string | undefined } | undefined
+      }
+    | undefined,
+  operationReadFailed: boolean,
+  nowMs: number,
+): TokenOffer {
+  if (status !== undefined) {
+    switch (status.state) {
+      case 'revealable':
+        return Date.parse(status.revealUntil) > nowMs
+          ? { kind: 'revealable', until: status.revealUntil }
+          : { kind: 'window_over' }
+      case 'reveal_window_over':
+        return { kind: 'window_over' }
+      case 'revealed':
+        return { kind: 'revealed' }
+      case 'used':
+        return { kind: 'used' }
+      default:
+        return { kind: 'expired' }
+    }
+  }
+  if (statusRead === 'reading') return { kind: 'reading' }
+  if (statusRead === 'failed') return { kind: 'unreadable' }
+  if (operation === undefined)
+    return operationReadFailed ? { kind: 'unreadable' } : { kind: 'reading' }
+  if (['failed', 'canceled', 'verification_failed', 'needs_attention'].includes(operation.state)) {
+    return { kind: 'failed', code: operation.errorCode, reason: operation.failure?.reason }
+  }
+  // Succeeded, yet the server lists no token of the caller: another person applied the plan.
+  return operation.state === 'succeeded' ? { kind: 'not_yours' } : { kind: 'running' }
 }
 
 /** The host commands of node-runbook.md §3, with the token in a file of mode 0600 (never on a command line). */

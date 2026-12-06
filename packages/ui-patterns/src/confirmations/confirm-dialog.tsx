@@ -29,6 +29,7 @@ export function ConfirmDialog({
   defaultOpen,
   onOpenChange,
   trigger,
+  onCloseAutoFocus,
   ...props
 }: ConfirmDialogProps): ReactNode {
   return (
@@ -37,6 +38,7 @@ export function ConfirmDialog({
       defaultOpen={defaultOpen}
       onOpenChange={onOpenChange}
       trigger={trigger}
+      onCloseAutoFocus={onCloseAutoFocus}
       size="small"
     >
       <ConfirmBody {...props} />

@@ -120,6 +120,15 @@ export const COVERAGE: Record<string, Coverage> = {
         'GET /audit-events/chain answers one verification object with no cursor or truncation flag, so the chain read cannot be partial.',
     },
   },
+  'src/features/break-glass/grants-page.tsx': {
+    tests: ['break-glass/grants-page.test.tsx', SETTINGS_STATES],
+  },
+  'src/features/break-glass/grant-detail-page.tsx': {
+    tests: ['break-glass/grant-detail.test.tsx', SETTINGS_STATES],
+  },
+  'src/features/break-glass/inbox-page.tsx': {
+    tests: ['break-glass/inbox.test.tsx', SETTINGS_STATES],
+  },
   'src/features/changes/operation-page.tsx': { tests: ['changes/operation-page.test.tsx'] },
   'src/features/changes/operations-page.tsx': { tests: ['changes/operations-page.test.tsx'] },
   'src/features/changes/promotion-page.tsx': { tests: ['changes/promotion-page.test.tsx'] },
@@ -232,9 +241,6 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/schema/status-block.tsx': { tests: SCHEMA },
   'src/features/schema/tree-panel.tsx': { tests: SCHEMA },
   'src/features/schema/visualizer.tsx': { tests: SCHEMA },
-  'src/features/settings/break-glass-page.tsx': {
-    tests: ['settings/break-glass.test.tsx', SETTINGS_STATES],
-  },
   'src/features/settings/environments-page.tsx': {
     tests: ['settings/settings-pages.test.tsx', SETTINGS_STATES],
   },

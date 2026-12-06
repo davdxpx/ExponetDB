@@ -198,6 +198,26 @@ export const infrastructureMessages = {
   'infra.enroll.tokens.server': 'Server',
   'infra.enroll.tokens.planned': 'Planned',
   'infra.enroll.tokens.revealed': 'Revealed. It is not shown again.',
+  'infra.enroll.tokens.until': 'Revealable until',
+  'infra.enroll.tokens.onlyYou': 'Only you, who applied the plan, can reveal it, once.',
+  'infra.enroll.tokens.used': 'A node agent used this token to enroll.',
+  'infra.enroll.tokens.expired':
+    'This token expired without being used. Plan the enrollment again for a new one.',
+  'infra.enroll.tokens.notYours':
+    'The enrollment succeeded, but its token is not yours to reveal: only the person who applied the plan can.',
+  'infra.enroll.tokens.failed': 'The enrollment failed ({code}).',
+  'infra.enroll.tokens.noCode': 'No error code',
+  'infra.enroll.tokens.noToken': 'No token was created, so there is nothing to reveal.',
+  'infra.enroll.tokens.openOperation': 'Open the operation',
+  'infra.enroll.tokens.running':
+    'The enrollment is still running; its token can be revealed once it succeeds.',
+  'infra.enroll.tokens.windowOver':
+    'The 30 minutes to reveal this token have passed. Plan the enrollment again for a new token.',
+  'infra.enroll.tokens.unreadable':
+    'The state of this enrollment could not be read, so no reveal is offered.',
+  'infra.enroll.tokens.reading': 'Reading the state of this enrollment.',
+  'infra.enroll.tokens.gone':
+    'The server no longer reveals this token: it was revealed already, its 30 minutes passed, or another person applied the plan. Plan the enrollment again for a new token.',
   'infra.enroll.tokens.window':
     'A token can be revealed once, within 30 minutes after its plan was applied. After that, plan the enrollment again.',
   'infra.enroll.token.region': 'Enrollment token',
@@ -294,6 +314,10 @@ export const infrastructureMessages = {
   'infra.cluster.credentials.description':
     "Enter the password of one of ExponetDB's own roles on this cluster on the credentials page. It is write-only.",
   'infra.cluster.credentials.link': 'Set the {role} password',
+  'infra.cluster.credentials.rotateLink': 'Rotate the {role} password',
+  'infra.cluster.credentials.afterConfirm': 'After the cluster is confirmed',
+  'infra.cluster.credentials.order':
+    'First set the observer password, then confirm the cluster; the other roles follow after the confirmation.',
 
   // Registering a cluster, adding and retiring endpoints, registering a database, rotating a password.
   'infra.register.title': 'Register an external cluster',

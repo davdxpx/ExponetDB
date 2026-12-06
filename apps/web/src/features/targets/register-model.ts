@@ -33,6 +33,34 @@ export function freeDatabases(databases: readonly DatabaseView[]): DatabaseView[
   )
 }
 
+/** A section of a cluster's page (`#cluster-tier`, `#cluster-placements`), only for a cluster id. */
+export function clusterSectionPath(
+  clusterId: string,
+  section: 'tier' | 'placements',
+): string | undefined {
+  return isClusterId(clusterId)
+    ? `/infrastructure/clusters/${clusterId}#cluster-${section}`
+    : undefined
+}
+
+/**
+ * Why the registration's tier differs from the environment's (UXT-2 F12): a non-production
+ * environment on a cluster declared production, or not declared, is registered with production
+ * authority. `undefined` when the two agree or nothing is chosen yet.
+ */
+export function tierReason(
+  environment: Tier | undefined,
+  cluster: Pick<Cluster, 'declaredTier'> | undefined,
+): 'cluster_undeclared' | 'cluster_prod' | undefined {
+  if (environment !== 'nonprod' || cluster === undefined) return undefined
+  const declared = declaredTierOf(cluster)
+  return declared === 'undeclared'
+    ? 'cluster_undeclared'
+    : declared === 'prod'
+      ? 'cluster_prod'
+      : undefined
+}
+
 /** The credentials hand-off page for a cluster, only for a cluster id (the page reads it from the fragment). */
 export function credentialsPath(clusterId: string): string | undefined {
   return isClusterId(clusterId) ? `/credentials#cluster=${clusterId}` : undefined

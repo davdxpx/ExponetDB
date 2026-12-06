@@ -267,21 +267,33 @@ export const fleetMessages = {
   'register.environment.placeholder': 'Choose an environment',
   'register.environment.none': 'This product has no environment.',
   'register.environment.tier': 'The environment is {tier}.',
+  'register.environment.tierNonprod':
+    'The environment is non-production. The target is non-production only when its cluster is declared non-production too (below).',
   'register.cluster': 'Cluster',
   'register.cluster.placeholder': 'Choose a cluster',
   'register.cluster.none': 'No cluster is registered.',
   'register.cluster.declared': 'This cluster is declared {tier}.',
   'register.cluster.undeclared':
     'This cluster has no declared tier. It is treated as production until a person declares one.',
-  'register.cluster.declare': 'Declare a cluster tier',
+  'register.cluster.declare': "Declare this cluster's tier on its page",
+  'register.cluster.changeDeclaration': "Change this cluster's declared tier on its page",
   'register.database': 'Database',
   'register.database.placeholder': 'Choose a database',
   'register.database.none': 'This cluster has no database that is free to register.',
+  'register.database.noneRegistered':
+    'No database of this cluster is registered yet. Register one on the cluster page first (a plan); then it can be chosen here.',
+  'register.database.allPlaced':
+    'Every registered database of this cluster is already a target. Register another database on the cluster page first.',
+  'register.database.registerOnCluster': 'Register a database on the cluster page',
   'register.authority':
     'A database on a cluster declared production, or not declared, needs production authority to register, whatever the environment says. The server decides; the plan shows what it needs.',
   'register.summary.title': 'Summary',
   'register.summary.target': 'Target',
   'register.summary.incomplete': 'Choose every field to see the summary.',
+  'register.summary.tierClusterUndeclared':
+    'Production although the environment is non-production: the cluster has no declared tier, so it is treated as production. Declare the cluster non-production to register a non-production target.',
+  'register.summary.tierClusterProd':
+    'Production although the environment is non-production: the cluster is declared production.',
   'register.submit': 'Create registration plan',
   'register.confirm.title': 'Create the registration plan?',
   'register.confirm.body':
@@ -291,6 +303,4 @@ export const fleetMessages = {
   'register.choose': 'Choose one.',
   'register.choices.more':
     'More {what} exist than the server listed. Only the listed ones can be chosen here.',
-  'register.hint.credentials': 'The cluster needs credentials before targets can be verified.',
-  'register.hint.credentialsLink': 'Open the credentials page',
 } as const satisfies Readonly<Record<string, string>>

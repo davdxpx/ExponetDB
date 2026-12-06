@@ -389,6 +389,75 @@ describe('the cluster page', () => {
     expect(link).toHaveAttribute('href', `/credentials#cluster=${CLUSTER}&role=reader`)
   })
 
+  it('offers "Rotate" for a role with an active password and "Set" for the others (UXT-2 F7)', async () => {
+    const world = new World()
+    world.clusters = [cluster({ managementMode: 'external', serverId: null })]
+    world.credentialItems = [
+      {
+        id: 'crd_01M4S9000000000000000000AK',
+        clusterId: CLUSTER,
+        accessRole: 'observer',
+        roleName: 'exponetdb_observer',
+        version: 1,
+        state: 'active',
+        failureCode: null,
+        submittedAt: '2026-10-12T08:00:00.000Z',
+        submittedBy: null,
+        stateChangedAt: '2026-10-12T08:01:00.000Z',
+        verifiedAt: '2026-10-12T08:01:00.000Z',
+      },
+    ]
+    mountApp(DETAIL, world)
+    expect(
+      await screen.findByRole('link', { name: 'Rotate the observer password' }),
+    ).toHaveAttribute('href', `/credentials#cluster=${CLUSTER}&role=observer`)
+    expect(screen.getByRole('link', { name: 'Set the reader password' })).toBeInTheDocument()
+  })
+
+  it('offers no hand-over link for an active role of an agent-managed cluster, only the node rotation (REV-DBX P2-1)', async () => {
+    const world = new World()
+    world.credentialItems = [
+      {
+        id: 'crd_01M4S9000000000000000000AK',
+        clusterId: CLUSTER,
+        accessRole: 'observer',
+        roleName: 'exponetdb_observer',
+        version: 1,
+        state: 'active',
+        failureCode: null,
+        submittedAt: '2026-10-12T08:00:00.000Z',
+        submittedBy: null,
+        stateChangedAt: '2026-10-12T08:01:00.000Z',
+        verifiedAt: '2026-10-12T08:01:00.000Z',
+      },
+    ]
+    mountApp(DETAIL, world)
+    const item = await waitFor(() => {
+      const found = document.querySelector('[data-credential-role="observer"]')
+      if (!(found instanceof HTMLElement)) throw new Error('no role row')
+      return found
+    })
+    await waitFor(() =>
+      expect(
+        within(item).getByRole('button', { name: 'Rotate the observer password' }),
+      ).toBeInTheDocument(),
+    )
+    expect(within(item).queryByRole('link', { name: /Rotate the observer password/ })).toBeNull()
+  })
+
+  it('offers only the observer before an external cluster is confirmed, and says the order', async () => {
+    const world = new World()
+    world.clusters = [cluster({ managementMode: 'external', serverId: null, state: 'pending' })]
+    mountApp(DETAIL, world)
+    expect(
+      await screen.findByRole('link', { name: 'Set the observer password' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Set the reader password' })).toBeNull()
+    expect(document.querySelector('[data-credential-order]')).toHaveTextContent(
+      /First set the observer password, then confirm the cluster/,
+    )
+  })
+
   it('says the roles of an external cluster are not managed', async () => {
     const world = new World()
     world.clusters = [cluster({ managementMode: 'external', serverId: null })]

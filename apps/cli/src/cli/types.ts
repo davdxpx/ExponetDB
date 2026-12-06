@@ -51,6 +51,7 @@ export type Group =
   | 'plan'
   | 'operation'
   | 'approval'
+  | 'breakglass'
   | 'diagnose'
   | 'backup'
   | 'access'

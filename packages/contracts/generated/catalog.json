@@ -988,6 +988,72 @@
       "wave": "4"
     },
     {
+      "basis": "sql-execution-security.md §1 (engine-authored introspection; maturation DBX)",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli",
+        "mcp",
+        "ci"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "pg_setting.list",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "diagnostics.read"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "diagnostics.read"
+      },
+      "subject": "target",
+      "tierSemantics": "none",
+      "title": "List the PostgreSQL settings of a target",
+      "verification": "none",
+      "wave": "M"
+    },
+    {
+      "basis": "sql-execution-security.md §1 (engine-authored introspection; maturation DBX)",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli",
+        "mcp",
+        "ci"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "pg_role.list",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "diagnostics.read"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "diagnostics.read"
+      },
+      "subject": "target",
+      "tierSemantics": "none",
+      "title": "List the roles of a target cluster",
+      "verification": "none",
+      "wave": "M"
+    },
+    {
       "basis": "resources.md, tool-catalog.md",
       "class": {
         "class": "read",
@@ -3639,6 +3705,37 @@
       "title": "Inspect a node or one of its clusters",
       "verification": "required",
       "wave": "5"
+    },
+    {
+      "basis": "control-plane.md §4 (maturation DBX): only tokens whose reveal belongs to the caller",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "node.enrollment_token.list",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "registry.manage"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "registry.manage"
+      },
+      "subject": "installation",
+      "tierSemantics": "production",
+      "title": "List the caller's own enrollment tokens and their reveal window",
+      "verification": "none",
+      "wave": "M"
     },
     {
       "basis": "control-plane.md §4: the identity that applied node.enroll reveals the token once, with a fresh re-authentication, within 30 minutes; the secret exists only in that response. Applied: issued at once (redeem hash for the gateway, bind key for the worker); verified: the worker binds the node that redeemed it",
@@ -10613,9 +10710,33 @@
     },
     {
       "code": "PRECONDITION_FAILED",
-      "details": null,
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$defs": {
+          "PreconditionFailedDetails": {
+            "additionalProperties": false,
+            "description": "The installation setup step that is missing; an operation that fails with it names the fix in failure.remediation.",
+            "properties": {
+              "reason": {
+                "enum": [
+                  "node_pki_not_initialized",
+                  "job_key_not_active"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          }
+        },
+        "$id": "https://db.exponet.cloud/schemas/errors/PRECONDITION_FAILED",
+        "$ref": "#/$defs/PreconditionFailedDetails",
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
       "group": "plans_and_operations",
-      "message": "The object changed since it was observed; the inline precondition no longer matches.",
+      "message": "A precondition of this action is not met: the object changed since it was observed, or a setup step of the installation is missing.",
       "retryable": false,
       "status": 412,
       "title": "Precondition failed",

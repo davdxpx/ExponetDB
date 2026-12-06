@@ -1,7 +1,14 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { NotificationsPage } from '../../../features/settings/notifications-page.tsx'
+import { InboxPage } from '../../../features/break-glass/inbox-page.tsx'
+import { inboxSearch } from '../../../features/break-glass/search.ts'
 
-/** Notification channels: a named state until OD-21 is decided. */
+/** The in-product notification inbox and, for owners and admins, the external channels. */
 export const Route = createFileRoute('/_app/settings/notifications')({
-  component: NotificationsPage,
+  validateSearch: inboxSearch,
+  component: NotificationsRoute,
 })
+
+function NotificationsRoute() {
+  const search = Route.useSearch()
+  return <InboxPage search={search} />
+}

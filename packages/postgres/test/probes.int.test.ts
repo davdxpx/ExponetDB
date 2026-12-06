@@ -225,7 +225,11 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         observer = await open(server, db, 'observer')
         const a = await readActivity(observer)
         expect(a.counts.idleInTransactionLong).toBeGreaterThanOrEqual(60)
-        expect(a.idleInTransactionLong.length).toBeLessThanOrEqual(50)
+        // The read covers the whole server, and the cap is per flag combination: another suite's
+        // long idle transaction in another combination (also stalled, say) is listed besides these
+        // (51 seen on a full parallel run, 2026-12-06). The cap is asserted on this test's 60.
+        const ours = a.idleInTransactionLong.filter((n) => n.applicationName === 'idle-tx')
+        expect(ours.length).toBeLessThanOrEqual(50)
         expect(a.truncated).toBe(true)
         expect(a.oldestIdleInTransactionSeconds).toBeGreaterThanOrEqual(10)
       } finally {

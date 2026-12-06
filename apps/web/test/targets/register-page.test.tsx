@@ -94,17 +94,53 @@ describe('the register target page', () => {
     ).toBeInTheDocument()
   })
 
-  it('links the credentials page and the infrastructure page from the cluster choice', async () => {
+  it("links the cluster's own tier section, not the cluster list or the credentials page (UXT-2 F12)", async () => {
     mountApp('/targets/register', new World())
     await choose('Cluster', CLUSTER)
-    expect(await screen.findByRole('link', { name: 'Open the credentials page' })).toHaveAttribute(
-      'href',
-      `/credentials#cluster=${CLUSTER}`,
-    )
-    expect(screen.getByRole('link', { name: 'Declare a cluster tier' })).toHaveAttribute(
-      'href',
-      '/infrastructure/clusters',
-    )
+    expect(
+      await screen.findByRole('link', { name: "Change this cluster's declared tier on its page" }),
+    ).toHaveAttribute('href', `/infrastructure/clusters/${CLUSTER}#cluster-tier`)
+    expect(screen.queryByRole('link', { name: 'Open the credentials page' })).toBeNull()
+  })
+
+  it('leads from a cluster without a free database to the cluster page to register one (UXT-2 F12)', async () => {
+    const world = new World()
+    world.databases = world.databases.filter((d) => d.placement !== null)
+    mountApp('/targets/register', world)
+    await choose('Cluster', CLUSTER)
+    const hint = await waitFor(() => {
+      const found = document.querySelector('[data-free-database-hint]')
+      if (!(found instanceof HTMLElement)) throw new Error('no hint yet')
+      return found
+    })
+    expect(hint).toHaveTextContent('Every registered database of this cluster is already a target')
+    expect(
+      within(hint).getByRole('link', { name: 'Register a database on the cluster page' }),
+    ).toHaveAttribute('href', `/infrastructure/clusters/${CLUSTER}#cluster-placements`)
+    cleanup()
+    const empty = new World()
+    empty.databases = []
+    mountApp('/targets/register', empty)
+    await choose('Cluster', CLUSTER)
+    expect(
+      await screen.findByText(/No database of this cluster is registered yet/),
+    ).toBeInTheDocument()
+  })
+
+  it('says next to the summary why a non-production environment registers as production (UXT-2 F12)', async () => {
+    const world = new World()
+    world.clusters = [{ ...world.firstCluster(), declaredTier: null }]
+    mountApp('/targets/register', world)
+    await fillAll()
+    const reason = await waitFor(() => {
+      const found = document.querySelector('[data-tier-reason]')
+      if (!(found instanceof HTMLElement)) throw new Error('no reason yet')
+      return found
+    })
+    expect(reason).toHaveTextContent(/the cluster has no declared tier/)
+    expect(
+      screen.getByText(/only when its cluster is declared non-production too/),
+    ).toBeInTheDocument()
   })
 
   it('offers to create a project when the product has none, only to a person who may plan one', async () => {

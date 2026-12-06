@@ -333,3 +333,62 @@ statistics.
 **Runs.** The `packages/diagnostics` integration suite 10 times while `apps/server`
 `http-performance` ran 30 times at the same time: diagnostics 10 of 10 passed (220 tests each),
 `http-performance` 30 of 30 passed.
+
+## Product race: a data read past its deadline answered `QUERY_CANCELED` (2026-12-06)
+
+**Symptom.** CI of PR #88 (run 47648320446, job 146078421113): `packages/diagnostics/test/data-read-lane.int.test.ts`
+"reports a read past its deadline as QUERY_TIMEOUT and stops it on the worker" got `QUERY_CANCELED`.
+
+**Root cause [OBSERVED], a product bug.** Not two PostgreSQL cancellations (the case uses a synthetic
+executor; no `statement_timeout` is involved). The lane worker stops a running read when
+`deadline_at <= clock_timestamp()` (database clock) and records it `canceled`, the same state as a
+requested cancel, with no reason. `serve`'s `awaitDataRead` checks the row's state before its own
+deadline (`Date.now()`) and answered every `canceled` row `QUERY_CANCELED`. When the worker's finish
+landed before `serve`'s deadline poll, a timed-out read was reported as canceled. Reproduced
+deterministically: let the worker stop the read at its deadline first, then await it.
+
+**Fix.** `awaitDataRead` reads `cancel_requested` and `deadline_at <= clock_timestamp()` with the
+state: a `canceled` read whose deadline passed and for which no cancel was requested is
+`QUERY_TIMEOUT`; a requested cancel stays `QUERY_CANCELED`. ADR-0028 §6 records the rule. New
+regression case "reports QUERY_TIMEOUT also when the worker stopped the read at its deadline
+before serve looked" (fails before, passes after); the existing assertions are unchanged.
+
+**Runs.** `data-read-lane.int.test.ts` 30 of 30; `packages/diagnostics` integration 7 files, 527
+passed; `apps/server` integration 38 files, 480 passed.
+
+## CI isolation on the shared test servers (2026-12-06)
+
+Four failures of the same family, each a test depending on cluster-wide state of a shared test
+server that parallel suites change. The product behaves as documented in each case.
+
+| Failure | Root cause [OBSERVED] | Fix |
+|---|---|---|
+| main after #87: `node-operations` setup, `53300 too many connections for role "exdb_serve"` | The product's role limits (serve 50) hold per installation; the test Control Store hosts every parallel test installation. Measured (4 samples/s): serve peaks 22 to 24 locally; files that run real role processes hold 10 serve connections each, so a slower runner reaches 50. Per-call pools (`node-world`, `host-world`) opened a serve pool per token reveal. | `TEST_CONNECTION_LIMITS` (serve 120, worker 120, gateway 60) set by `ensureTestRoles` in the transaction of the product role SQL, like the targets' `SHARED_CONNECTION_LIMIT`; test server `max_connections` 400 (dev script, CI jobs); helpers reuse one pool. Product limits and bundles unchanged. |
+| #89: `fingerprint` "same cluster fingerprint from databases of different collations", two cfp1 values | The cluster fingerprint covers every role, membership and role setting of the server; parallel suites create and drop roles there between the two reads. Probe with role churn: unfrozen pairs differed, frozen never. | `withClusterGlobalsFrozen`: `SHARE` locks on `pg_authid`, `pg_auth_members`, `pg_db_role_setting` for the comparison; every role change of the cluster waits. Both comparisons of the file use it; no product code compares cluster fingerprints. |
+| #88 and earlier: diagnostics "samples twice…", `expected undefined to match object { textRedacted: true }`; locally `entries_deallocated` instead of `none` | Not a reset: the only reset is the case's own, under the exclusive lock (repository-wide search, product code and tooling included). `pg_stat_statements` evicts at `pg_stat_statements.max` (default 5000) for the whole server, and its entries are per database: a run's hundreds of test databases filled it (4911 entries, 47 evictions observed). An eviction anywhere marks the next sample `entries_deallocated`, and the once-called password statement is a first eviction victim. | Target test servers run with `pg_stat_statements.max=50000` (`tooling/dev/targets.sh`, used by CI). |
+| full parallel run: `probes` "counts every matching session exactly…", `expected 51 to be less than or equal to 50` | The activity read covers the whole server and caps its lists at 50 per flag combination (documented); another suite's long idle transaction in another combination was listed besides the test's 60. | The cap is asserted on the test's own sessions (`application_name = 'idle-tx'`). |
+
+| #91: `mcp-adversarial` goal 17, `migration_plan` answered `http:500` | Under CI's parallel load the serve role ran out of Control Store connections (the 53300 row above), and the MCP endpoint's top-level catch answered every escaped error with a generic 500, against the error model (`CONTROL_PLANE_DEGRADED`: 503, `Retry-After`). Reproduced: with serve's Control Store connections exhausted, an MCP call answered `500 -32603`, logged `control_store_unavailable`, cause `53300`. **Product bug.** | The MCP edge answers a degraded Control Store with 503, `-32603`, `data.code CONTROL_PLANE_DEGRADED`, `Retry-After: 5` (as REST and the readiness denial); other failures stay 500. Unit tests in `mcp-protocol.test.ts` (the 503 case fails before). `protocol-baseline.md` row added. |
+
+The test-isolation rules are listed in `12-operations/local-development.md` §5a.
+
+**Runs [OBSERVED].** On the branch head after merging `origin/main` (`df3215e`): typecheck, check,
+boundaries, `golden:history origin/main` (453 vectors, 21 frozen bundles, 86 tool versions
+unchanged) and `verify:generated` pass. A full CI-like parallel integration run
+(`bun run test:integration`, turbo concurrency 2, every PostgreSQL major) passed 12 of 12 tasks,
+2,371 tests, with peak Control Store connections serve 18, worker 26, gateway 12 (test limits 120,
+120, 60). Before the merge, two more full runs on the same commits were green and one failed only on
+the `probes` cap fixed above.
+
+**Review of the MCP 503 fix (REV-AGT, `reviews/REV-STAB-MCP503.md`: MERGE).** P2-1 fixed in the same
+pull request: `error-model.md` and `protocol-baseline.md` §5 now separate the 503 (failures outside a
+tool's use case: authentication, `tools/list`, the endpoint's own reads) from a degraded Control Store
+inside a tool's use case, which the tool host answers as a tool error (HTTP 200, `isError: true`,
+`CONTROL_PLANE_DEGRADED`, no `Retry-After`). Follow-ups [OPEN], not fixed here:
+
+| Id | Finding |
+|---|---|
+| P3-1 | The edge's `Retry-After: 5` and the tool error guidance's `pollAfterSeconds` 30 differ for the same code. |
+| P3-2 | The 503 carries no JSON-RPC `id` and ignores an SSE-only `Accept` (as the earlier 500 did). |
+| P3-3 | A batch during an outage gets 503 before the batch check, 400 once the store is back. |
+| P3-4 | [ASSUMPTION] The `toolCalls` metric outcome falls back to `INTERNAL` for an edge-level degraded failure. |

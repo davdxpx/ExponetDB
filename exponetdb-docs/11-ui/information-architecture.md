@@ -72,7 +72,7 @@ natively (Studio's shell is not on the ADR-0030 allowlist):
 | **Backups** | `/backups` | per cluster: protection state, RPO measured vs objective, last verified backup, PITR window, drills and their evidence |
 | **Access** | `/access/people`, `/roles`, `/service-accounts`, `/oauth-clients`, `/connected-apps`, `/connect` | identities, role bindings, service accounts with their API keys, OAuth/MCP clients, grants per person ("connected applications"), how to connect an MCP client (`/connect`) |
 | **Audit** | `/audit` | audit search, chain verification status, export |
-| **Settings** | `/settings/products`, `/environments`, `/policies`, `/notifications`, `/installation` | registry structure, environment tiers and evidence chain, policy settings, notification channels, installation info |
+| **Settings** | `/settings/products`, `/environments`, `/policies`, `/notifications`, `/installation`, `/break-glass` | registry structure, environment tiers and evidence chain, policy settings, notification inbox and channels, installation info, break-glass grants and review |
 
 **[OBSERVED]** (2026-10-13, Wave 8 Phase 8, `apps/web/src/shell/navigation.ts`,
 `apps/web/src/routes/_app/admin/`) OAuth and MCP clients are administered on
@@ -174,11 +174,31 @@ procedure of `audit.md` §5.1 as text). **Settings:** products, environments
 are plans), policies (the `data.read` mode per tier first; changes through
 `POST /policy-settings/plans` for the installation or one target),
 installation and its health (unobserved components listed as not observed),
-notifications as the OD-21 named state, and `/settings/break-glass` for
-`policy.manage` (grants with reason and review as untrusted text; the
-permanent review note after a confirmation and re-authentication; 409 shown
-in the dialog). Every settings page shows a banner while grants wait for
-their review. Break-glass activation is offered nowhere (OD-21).
+the notification inbox (`/settings/notifications`) and, for
+`policy.manage`, the webhook channels (changes only through planned
+operations), and `/settings/break-glass` (grants with reason and review as
+untrusted text; filters by state and review state; revoke and the emergency
+stop; a grant page `/settings/break-glass/<bgl_…>` with the timeline and
+the post-incident review: a checklist built from the record, the
+independence indicator, the permanent note after a confirmation and
+re-authentication; 409 shown in the dialog). Every settings page shows a
+banner while grants wait for their review.
+
+**[IMPLEMENTED, maturation BG-UI]** Break-glass v2
+([report](../14-roadmap/maturation/reports/BG-UI.md)): a denied plan whose
+rule break-glass can override shows a break-glass block that reads
+`GET /me/break-glass-availability?plan=` and either offers the activation
+dialog, re-plans under a grant the person holds, or names each refusal
+with its code and what to do. The activation dialog (also from a target's
+overview for an owner, and from `/settings/break-glass?target=&plan=`, the
+server's `activateUrl`) asks for 1 to 5 targets, the rules with their
+risk tier, an incident reference, the reason (never prefilled), duration
+and uses within the caps, the degraded-notification acknowledgement when
+no external channel is enabled, and the typed path for production, then
+the re-authentication. An app-wide banner under the header shows the
+activator's active grants with Revoke, the unacknowledged notifications of
+owners and admins with Acknowledge, and the active grants of a target on
+its pages for owners and admins; never a reason.
 
 **[OBSERVED]** (Wave 8 Phases 9 to 13, `apps/web/src/routes/_app/**` and
 `apps/web/src/features/`) The remaining screens, one note each. Every list,
@@ -211,7 +231,7 @@ distinct states (§6); a failed read is never an empty list.
 | `/findings` | `features/global-findings/` | Findings across every target the person may see (`GET /findings`), keyset paging, validated filters; under Overview (§2.4) |
 | `…/performance`, `…/advisors`, `…/backups` | `features/wave9/` | **[OBSERVED]** (Wave 9 Part B) performance: sampled statement statistics (window, order, limit; regressions with a time coincidence, never a cause; resets and gaps) and live table and index statistics; advisors: a run per chosen category, skipped rules listed as not a pass, open advisor findings; backups: protection (RPO with basis and uncertainty, RTO only from a passed drill, PITR window, WAL coverage), repositories (lock green only when proven), policy, paged backups, drills (offline ones labeled attestations), restores, runs and cluster findings, and the actions refresh and verify (inline), run, drill, recovery, discard and policy (plans), the runbook download checked against its sha256 and the offline drill record; a refused activation stays disabled with the server's reason. **[DECIDED, maturation WEB-1]** Each live repository row has "Allow runs" (adopted_observed only, with the acknowledgement that the host configuration stays), "Attest offline key" (not for an unencrypted one; a key-like statement is refused before the request) and "Retire" (two acknowledgements, optional reason), each a plan that opens its review page; retired records are hidden by default and listed with `?repositories=all`, without actions **[OBSERVED]** (UXT-2 F3) Above the actions, "Before a backup can run" lists each prerequisite as in place, missing or not known (a word before the line, no badge or box), read now: a node agent serving the cluster's server (link to the server for enrollment, or to the node), its capabilities `backup.run@1`, `run.status@1`, `backup.list@1`, a repository that allows runs (the same `runnableRepositories` rule as "Plan a backup run"; an observed-only one points to "Allow runs", REV-WEB1 R2-2), a repository to restore from (observed), and the server's `EXPONETDB_BACKUP_EXECUTION`, which the Web App cannot read and so never shows as in place; it ends with what the Web App cannot do yet (create a repository, install the agent or engine). A failed read is "not known", never "missing". |
 | `…/connections`, `…/locks` | `features/connections/` | Sessions grouped by role and application, blockers, endpoints with probe results; the lock graph as tree and table; cancel query (inline, bound to backend and query start) and terminate session (a plan with a condition) for a chosen pid, disabled for sessions of an ExponetDB operation and without `connections.operate` (Wave 9 Part B); the raw statement view is human only and re-authenticated |
-| `…/configuration` | `features/configuration/` | Registry facts with copy actions, the data-read policy that applies, PostgreSQL settings as a named state, the cluster's roles; for registry administrators a Connect panel without secrets and the target's lifecycle (suspend, resume, decommission) as plans (§2.4) |
+| `…/configuration` | `features/configuration/` | Registry facts with copy actions, the data-read policy that applies, the PostgreSQL settings and the cluster's roles read live as the observer (source and time shown, secrets withheld, filterable; maturation DBX), ExponetDB's own credentials on the cluster; for registry administrators a Connect panel without secrets and the target's lifecycle (suspend, resume, decommission) as plans (§2.4) |
 | `…/activity` | `features/activity/` | Operations and audit events of the target (`audit.read`) |
 | `/settings/*`, `/access/*`, `/audit`, `/account/*` | see the paragraphs above | Settings, access, audit and the account tabs |
 
@@ -727,6 +747,20 @@ needs a fresh re-authentication and never shows a password. The CLI opens
 it (`exponetdb cluster credential submit <cluster> <role>`) and watches the
 credential until the worker verified it. It survives a sign-in (a safe
 return target with the cluster and role only).
+**[DECIDED]** (maturation DBX, UXT-2 F6/F7) It works without a terminal:
+the cluster's name and a link back to its page, the ordered steps for a
+first password or a staged rotation, the observer-first rule before the
+confirmation, a state line that updates by itself, and after a rotation's
+submission the `ALTER ROLE … PASSWORD '<verifier>'` statement derived in the
+browser. **[OPEN]** It still renders in the interstitial layout without the
+app frame (a route outside `_app`, kept because the CLI and the sign-in
+return target link it); moving it into the frame is a WEB-2 pattern change.
+A fragment changed by an in-app link (router `pushState`, no `hashchange`)
+reloads the page like a typed one, so a role switch by link is never applied
+to the previous role's form; a removed fragment reloads too, and a
+navigation to another page does not (REV-DBX P3-6). The shell's skip link
+focuses `#content` without changing the address, so it never reloads a page
+bound to its fragment.
 
 ### 5.1 Migration authoring shapes (maturation MIG, rendered by WEB-1)
 
