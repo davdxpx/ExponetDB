@@ -442,3 +442,75 @@ lifecycle in a browser), which stay open.
 | `bun run ui-safety` | holds (1183 files, 1 exception) |
 | `bun run third-party` | holds (171 files) |
 | `bun run boundaries` | **fails** (R3-1) |
+
+## Round 4: re-review at `f18ba850`
+
+| | |
+|---|---|
+| Reviewed | `815694e` and `f18ba85` on top of `506bde3a` (14 files, +374/−77) |
+| Date | 2026-12-06 |
+| Browser | Not re-run this round: the two commits change a test layout, a wording table, one gate on the operation page and the `requires` of four navigation items, all checked in code and tests. The round-3 crawl stands for everything else. |
+
+### Verdict (round 4)
+
+**Merge.** No P0, P1 or P2 is open. Every round-3 finding is fixed, and the
+one the orchestrator asked about (verify mode's role alias and search path)
+is a follow-up, not a merge condition.
+
+### Correction of round 3
+
+Round 3 listed R2-2 (backup prerequisites) as still open. **That was wrong.**
+`1ea913c` ("judge backup prerequisites by the rule of the backup-run gate")
+is an ancestor of `506bde3a`. The repository step uses `runnableRepositories`,
+the predicate of "Plan a backup run" (`wave9/model.ts:305-313`, `allowsRuns`).
+An observed-only repository reads "missing", with its own text
+(`backupPrereq.repository.observedOnly`). Restores have their own step, which
+counts observed repositories. My round-3 check searched for the literal
+`adopted_runs` in the file and missed the shared predicate. R2-2 has been
+fixed since round 3.
+
+### Round-3 findings, re-checked
+
+| Finding | Status | Evidence |
+|---|---|---|
+| R3-1 boundary check red | **Fixed** | `bun run boundaries` → "boundaries hold (44 components …)", with no allowlist entry. The web test now compares what the draft and Revise write with `apps/web/test/sql/fixtures/draft-bundles.json` (`sql-model.test.ts:266-306`, `toEqual` on the file). `tooling/test/web-draft-bundles.test.ts` runs the server's `validateBundle` over the same file, plus one refusal to show the check has teeth: 6 tests, pass. Either side changing alone fails a test. |
+| R3-2 transient set drifts from the server | **Fixed** | `TRANSIENT_FAILURE` = `MIGRATION_LOCK_TIMEOUT`, class `40`, `55P03`, the same as `statementFailure` in `views.ts:1187-1189`. The "environment" wording is gone. `57014`, `55006`, `08006` and `53100` read as neutral. `test/changes/retry-kind.test.ts` reads the server rule as text (no import, so no boundary edge), extracts every clause, checks that no clause is left over, and compares the three lists. A change on either side fails it. It is brittle against a reformatting of that expression, but it fails loudly, which is the right direction. |
+| R3-3 "Correct verify.sql" ungated | **Fixed** | `operation-page.tsx`: `mayPlan = holdsAt(me, 'migrations.plan', { projectId, targetId })`, and only runs with `status === 'failed'`. `partial` is now left out too; that is acceptable, since the ledger still offers the action for a failed verification group. |
+| R3-4 ingest status | **Fixed** | The sheet names `verify_revision`, `unchanged` ("same content") and any other status by its name. |
+| R3-4 Infrastructure nav | **Changed; nothing usable hidden** | Servers, Clusters, Nodes and Certificates now require `nodes.read`, which `server.list`, `cluster.list` and `node.list` require (`actions.ts:711-733`). All six built-in roles hold `nodes.read` (`contracts/src/roles.ts`), so no role loses a page. The developer still sees Infrastructure through a staging-scoped binding; that is correct under the "held at any scope" rule. |
+| R2-2 | **Fixed (since round 3)** | See the correction above. |
+
+### Verify mode still asks for the role alias and search path: follow-up, not before merge (P3)
+
+What happens: Web-made drafts do not write the execution role or the search
+path into `migration.yaml`. They send them as `defaults` (`draftDefaults`,
+`sql/sql-model.ts:708-712`). The server materializes the defaults into the
+manifest projections that feed the apply checksum
+(`migrations/src/format/digests.ts:99-107`). Verify mode starts the form at
+the first alias and `public`, not at the values the stored revision was
+planned with. When those differ, the verify revision's apply checksum differs
+from the applied one.
+
+Why it is not a merge condition: the server then refuses the ingest for an
+id applied anywhere (a new apply checksum is `rewritten_unapplied` only for
+an id never applied). up.sql stays read-only, and nothing the checksum
+covers can change unnoticed. It fails closed, with the refusal shown through
+`FailureReport`, so C-1 and `MIGRATION_CHECKSUM_MISMATCH` hold. The cost is
+usability: for a migration planned with a non-default role or search path,
+the person gets a refusal and has no field that explains it.
+
+Follow-up: in verify mode, take the role and the search path from the stored
+revision (its recorded materialized manifest or defaults), show them
+read-only, and drop the two fields. Add a page test in which the stored
+revision used a non-default alias.
+
+### Commands run (round 4, at `f18ba850`)
+
+| Command | Result |
+|---|---|
+| `bun run --cwd apps/web typecheck` | pass |
+| `bun run check` (Biome, 2677 files) | pass |
+| `bun run boundaries` | **holds** (44 components) |
+| `vitest run test/web-draft-bundles.test.ts` in `tooling` | 6 tests, pass |
+| `vitest run`, full `apps/web` | 195 files, 2788 tests, pass |
+| `bun run test:e2e` (web build with budgets, e2e) | 10 files, 53 tests, pass; entry 228.3 of 260 kB |
