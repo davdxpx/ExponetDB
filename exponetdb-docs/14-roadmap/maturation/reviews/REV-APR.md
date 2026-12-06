@@ -578,3 +578,80 @@ for the person, with no less security.
 
 Docker had stopped again. I restarted it with `tooling/dev/cloud-session.sh`
 and `docker start`, and the suites ran after `pg_isready`.
+
+## Round 4: confirmation of the round 3 fixes (2026-12-06)
+
+| | |
+|---|---|
+| Reviewed | `feat/maturation-approvals` at `11e1ea5` (one commit on `d7912a6`; [`reports/APR.md`](../reports/APR.md) §9.1) |
+| Code changed by this review | none (two scratch probe tests, removed) |
+
+**Verdict: merge.** R3-P2-1, R3-P3-1, R3-P3-2 and R3-P3-3 are fixed. I
+found no remaining finding above P3.
+
+### R3-P2-1 Names gated in one place · CONFIRMED fixed
+
+**How the gate works.**
+- Every decision carries `approverLabel` (`human #n`).
+- `approverName` is the display name only, never an email. It is dropped
+  unless the caller is a person in a human session whom the engine allows
+  `identity.list` (`#peopleVisible`).
+- The only remaining `operationView` callers are `#operationFor` and the plan
+  read, and both apply the gate. `#operationFor` serves operation get, list,
+  cancel, apply, the inline plans and the re-verify path.
+
+**Probe against local PostgreSQL.** The approver was given a display name
+first, so a missing name means gating, not an empty field.
+
+| Caller | operation get | operation list | plan read |
+|---|---|---|---|
+| owner, Web (`access.read`) | `human #1`, "Owner Person" | same | same |
+| auditor, Web (`access.read`) | `human #1`, "Owner Person" | — | — |
+| viewer, Web (no `access.read`) | `human #1`, `null` | `human #1`, `null` | `human #1`, `null` |
+| MCP client, `targets.read` | `human #1`, `null` | `human #1`, `null` | `human #1`, `null` |
+| owner, CLI grant | `human #1`, `null` | — | — |
+
+- No email appears anywhere: the queue `requester` is
+  `{label: "human #1", name: "Owner Person"}` with no email, and the
+  `approval.reject` audit events contain neither the name nor the email.
+- MCP `plan_apply` on a plan that is already consumed returns an error, not
+  a view.
+
+**Two P3 notes.**
+- **R4-P3-1 · CONFIRMED.** A person's own CLI grant is a delegated principal,
+  so it never sees names. That is stricter than the contract text ("for a
+  human via Web/CLI with `access.read`"). Change the text, or accept it as
+  intended.
+- **R4-P3-2.** The approval queue still shows the requester's display name
+  to approvers who lack `access.read`. The queue is Web-only for holders of
+  `plans.approve`, so this looks deliberate. Have the owner confirm it under
+  OD-8.
+
+### R3-P3-1 and R3-P3-2: reason characters and wording · CONFIRMED fixed
+
+- **Contract.** `REASON_CONTROL` is MCP's `UNSAFE` set. REST rejects with
+  `422` were checked for U+009B, U+202E, U+200B, U+2028, U+E0041 and U+00AD.
+  A reason with a tab and a line break is still accepted.
+- **Database check.** The stored check (`pg_get_constraintdef`) carries the
+  same set. A direct superuser write of U+009B, U+E0041 or U+202E is refused
+  by the check, and the check's regular expression matches each of the six
+  characters.
+- **Bundle edit.** The bundle `01M969TV…` is not on `main` (`d7912a6` is not
+  an ancestor of `origin/main`), so changing it before merge is allowed. It
+  stays additive: one nullable column and a check, no grants.
+- **Wording.** The contract now says the reason is permanent and must hold
+  no personal data and no secret.
+
+### R3-P3-3 Expired plans name no window · CONFIRMED fixed
+
+`coveredByWindow` is `null` unless the plan reads as `active`.
+
+### Round 4 commands and results (at `11e1ea5`)
+
+| Command | Result |
+|---|---|
+| `typecheck`, `check`, `boundaries`, `golden:check`, `verify:generated`, `secrets` | pass |
+| `golden:history origin/main` | pass (91 MCP tool versions unchanged, 6 newly pinned; the six unmerged pins were re-pinned before merge) |
+| `http-approval-ux`, `mcp.int`, `http-stepup` integration | 55 pass |
+| Control Store integration | 119 pass |
+| unit: application 104, CLI 254, server 239, contracts 232 | pass |
