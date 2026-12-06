@@ -14,7 +14,12 @@ import {
 } from '../common.ts'
 import { ApprovalViewSchema } from './access.ts'
 import { LockSeveritySchema, StepUpSchema } from './migrations.ts'
-import { ActorSchema, OperationStateSchema, PlanSummarySchema } from './resources.ts'
+import {
+  ActorSchema,
+  OperationStateSchema,
+  PlanStateSchema,
+  PlanSummarySchema,
+} from './resources.ts'
 
 /*
  * Approval and confirmation UX of the 2026-12 maturation initiative
@@ -63,6 +68,10 @@ export const PlanSetItemSchema = z
     summary: PlanSummarySchema.optional().meta({
       description:
         'The plan in one sentence with its facts (REV-APR P1-1): present where a person confirms the set, such as a step-up page.',
+    }),
+    state: PlanStateSchema.optional().meta({
+      description:
+        "The plan's state now (REV-APR R2-P3-3), an active plan past its expiry by the database clock as `expired`: present where a person confirms the set, such as a step-up page; only `active` plans can be applied or listed in a window.",
     }),
   })
   .meta({ id: 'PlanSetItem' })

@@ -1069,6 +1069,10 @@ export const StepUpRequestSchema = z
       .array(z.strictObject({ planId: PlanIdSchema, planHash: Sha256DigestSchema }))
       .min(1)
       .max(25)
+      // REV-APR R2-P3-2: like the window request, each plan once (a duplicate is a 400, not a 500).
+      .refine((plans) => new Set(plans.map((p) => p.planId)).size === plans.length, {
+        message: 'Each plan once.',
+      })
       .optional(),
   })
   .meta({ id: 'StepUpRequest' })

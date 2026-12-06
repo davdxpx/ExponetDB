@@ -305,4 +305,49 @@ describe('the step-up page', () => {
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Confirm command' })).toBeDisabled()
   })
+
+  it('never lists a plan that can no longer be applied as active; confirm says why it is off (REV-APR R2-P3-3)', async () => {
+    const set = planSet(2)
+    const plans = {
+      ...set,
+      items: set.items.map((item, i) => ({ ...item, state: i === 0 ? 'active' : 'withdrawn' })),
+    } as NonNullable<StepUp['plans']>
+    const w = world({ action: 'authorization_window.create', planHash: null, plans })
+    await open(w)
+    const region = await screen.findByRole('region', {
+      name: 'The 2 plans this confirmation authorizes',
+    })
+    const withdrawn = region.querySelector(`[data-plan="${PLAN_B}"]`)
+    expect(withdrawn?.textContent).toContain(
+      'This plan was withdrawn and can no longer be applied.',
+    )
+    expect(region.querySelector(`[data-plan="${PLAN_A}"]`)?.textContent).not.toContain(
+      'can no longer be applied',
+    )
+    expect(
+      screen.getByText(/1 of these plans are no longer active, so the window cannot be created/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Confirm command' })).toBeDisabled()
+    expect(await axeViolations(document.body)).toEqual([])
+  })
+
+  it('a single plan applied on its own shows its hash, not a set digest (REV-APR R2-P3-5)', async () => {
+    const one = planSet(1)
+    const w = world({
+      plans: {
+        ...one,
+        items: one.items.map((item) => ({ ...item, state: 'consumed' })),
+      } as NonNullable<StepUp['plans']>,
+    })
+    await open(w)
+    const region = await screen.findByRole('region', { name: 'The plan this confirmation applies' })
+    expect(within(region).queryByText('Set digest')).toBeNull()
+    expect(region.textContent).toContain(
+      'This plan was already applied; it cannot be applied again.',
+    )
+    expect(
+      screen.getByText(/This plan is no longer active, so it cannot be applied/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Confirm command' })).toBeDisabled()
+  })
 })
