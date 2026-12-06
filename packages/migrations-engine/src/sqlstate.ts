@@ -117,6 +117,13 @@ const KIND_BY_CODE: Readonly<Record<string, FailureKind>> = {
   '55006': 'transient', // object_in_use
   '57P04': 'environment', // database_dropped
   '53400': 'environment', // configuration_limit_exceeded
+  // Review REV-MIG round 6 (R6-1): a migration statement that reports 57014 ran out of its
+  // statementTimeout (a lock timeout reaches the engine as MIGRATION_LOCK_TIMEOUT instead). Run
+  // again unchanged it meets the same budget while holding its locks: not transient.
+  '57014': 'environment', // query_canceled (statement_timeout)
+  '25006': 'environment', // read_only_sql_transaction: the target is read-only (a standby)
+  '40002': 'data', // transaction_integrity_constraint_violation: a deferred constraint at commit
+  '40003': 'unknown', // statement_completion_unknown
 }
 
 /** The kind of every SQLSTATE class (the first two characters). */

@@ -465,3 +465,12 @@ The Web App's labels for `prepare`, `strongestLock` and `failureKind`, and the d
 - `releaseIdempotent` keeps MIG's expiry (the serving role holds no DELETE); AGT's inline-refusal path uses it.
 - **REV-MIG round 5 P3-1:** the D-MIG-6 order now comes from the evidence target's live ledger, read once in the planner and handed to the evidence rule (no second read, no mirror). Test: the live ledger is hand-edited to the opposite order of the mirror; the plan follows the live order (and is denied, because a hand-edited ledger is no evidence).
 - Tool versions re-pinned above main's: `operation_get`, `operation_list`, `operation_cancel`, `plan_apply` 7, `migration_verify` 8, `plan_explain` 3; catalog digests and replay transcripts recorded again.
+
+### REV-MIG round 6 (on `f499a2c`, 2026-12-07)
+
+| Finding | Resolution | Tests |
+|---|---|---|
+| R6-1 (P2) a statement timeout was classified transient | A lock wait reaches the engine as `MIGRATION_LOCK_TIMEOUT` (from `55P03`, or from a lock-timeout `57014`): transient, retry first. A `57014` reported as `MIGRATION_EXECUTION_FAILED` is the statement's own `statementTimeout`: kind `environment`, and `retry` comes **last** (a revision with a larger budget or a smaller step first). The guidance texts follow `failureKind`/`nextSteps`. | application unit test (statement timeout not transient, lock timeout transient for `55P03` and `57014`); engine `round2.int.test.ts` (PG 17): a `CREATE TABLE … AS` over `generate_series` with a 1 s `statementTimeout` is reported as `MIGRATION_EXECUTION_FAILED` with `57014`, classified `environment`. |
+| P3 `25006` read_only_sql_transaction was a definition error | `environment` (the target is read-only, a standby): retry once it is writable. | unit test case. |
+| P3 `40002` transient | `40002` (transaction_integrity_constraint_violation) is a deferred constraint failing at commit: `data`, no retry; `40003` (statement_completion_unknown) is `unknown`, retry last. | unit test case. |
+| P3 the rollback analysis's `rewriteRisk` was constant and its `agreement` trivial | `rewriteRisk` is estimated from the target's relation sizes (the rollback plan now reads them); `agreement` is not sent for a rollback (nothing to compare: it declares a safety, not a compatibility class), so no disagreement badge is shown. | engine `round2.int.test.ts` (rollback analysis). |

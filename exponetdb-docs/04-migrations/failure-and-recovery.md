@@ -74,11 +74,12 @@ MCP) explains a statement that failed with `MIGRATION_EXECUTION_FAILED` or
 
   | Kind | Classes | `retry` |
   |---|---|---|
-  | transient | `08` connection, `40` transaction rollback (serialization, deadlock), `57` operator intervention (query canceled, shutdown; not `57P04`), `72` snapshot too old; and `55P03` lock not available, `55006` object in use, `MIGRATION_LOCK_TIMEOUT` | first |
-  | environment | `53` insufficient resources (disk, memory, connections), `58` system error (I/O), `F0` configuration file, `57P04` database dropped | first (once the cause is fixed; the bundle is not at fault) |
+  | transient | `08` connection, `40` transaction rollback (serialization, deadlock; not `40002`, `40003`), `57` operator intervention (shutdown; not `57014`, `57P04`), `72` snapshot too old; and `55P03` lock not available, `55006` object in use, `MIGRATION_LOCK_TIMEOUT` (a lock wait, whether PostgreSQL reports it as `55P03` or as a lock-timeout `57014`) | first |
+  | environment | `53` insufficient resources (disk, memory, connections), `58` system error (I/O), `F0` configuration file, `57P04` database dropped, `25006` read-only transaction (a standby) | first (once the cause is fixed; the bundle is not at fault) |
+  | environment, statement timeout | `57014` reported as `MIGRATION_EXECUTION_FAILED`: the statement ran out of its `statementTimeout` (review REV-MIG round 6, R6-1) | last: run unchanged it meets the same budget while it holds its locks; first a revision with a larger `statementTimeout` or a smaller step |
   | definition | `03`, `09`, `0A`, `0B`, `0F`, `0L`, `0P`, `0Z`, `20`, `24`, `25`, `26`, `28`, `2B`, `2D`, `2F`, `34`, `38`, `39`, `3B`, `3D`, `3F`, `42` (for example `42P01` undefined_table), `54`, `55` (other than above), `HV` | not offered: it fails the same way; revise or discard, or fix forward |
-  | data | `21`, `22`, `23`, `27`, `44`, `P0` (a `RAISE` or `ASSERT` in the bundle) | not offered: it fails until the bundle handles the target's rows |
-  | unknown | `XX` internal error, any other code | last |
+  | data | `21`, `22`, `23`, `27`, `44`, `P0` (a `RAISE` or `ASSERT` in the bundle), `40002` (a deferred constraint failing at commit) | not offered: it fails until the bundle handles the target's rows |
+  | unknown | `XX` internal error, `40003` statement completion unknown, any other code | last |
 
   The operation's `migrations[].failureKind` carries the kind (one of
   `transient`, `environment`, `definition`, `data`, `unknown`; the contract's
@@ -203,7 +204,11 @@ For `transactional: false`:
   `table public.scratch` for a `DROP TABLE`, `compatibility`, `lockSeverity`)
   and `summary` (`destructive`, `lockSeverity`, `strongestLock`, …), beside its
   earlier fields (`safety`, a statement count, `dependents`). A rollback
-  declared `lossy` or `unsafe` is `destructive` whatever its statements.
+  declared `lossy` or `unsafe` is `destructive` whatever its statements. Its
+  `rewriteRisk` is estimated from the target's relation sizes like an apply
+  plan's; its `compatibility` carries no `agreement` (a rollback declares a
+  safety, not a compatibility class, so there is nothing to compare; review
+  REV-MIG round 6).
 - A rollback is refused while any applied, non-reverted migration depends on the
   target migration (roll back dependants first, in reverse topological order,
   each as its own plan or one plan listing them). **[DECIDED]** (round 2,

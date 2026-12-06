@@ -268,22 +268,27 @@ describe('the failure kind of what PostgreSQL reports (UXT-1 N-02)', () => {
         }),
       ),
     ).toMatchObject({ state: 'succeeded' })
-    const failed = async (name: string, up: string) => {
+    const failedWith = async (name: string, up: string, statementTimeout = '15m') => {
       const op = await w.apply(
         await w.plan(t, {
           bundles: [
             w.bundle({ name, up, verify: null, declared: 'data_rewrite', dependsOn: [seedId] }),
           ],
+          defaults: { ...DEFAULTS, statementTimeout },
         }),
       )
       expect(op).toMatchObject({ state: 'failed', applyOutcome: 'not_applied' })
       const { rows } = await w.h.worker.query(
         'test.round2.sqlstate',
-        'SELECT sqlstate FROM migrations.operation_migrations WHERE operation_id = $1',
+        'SELECT sqlstate, error_code FROM migrations.operation_migrations WHERE operation_id = $1',
         [op.operationId],
       )
-      return rows[0]?.textOrNull('sqlstate') ?? null
+      return {
+        sqlstate: rows[0]?.textOrNull('sqlstate') ?? null,
+        errorCode: rows[0]?.textOrNull('error_code') ?? null,
+      }
     }
+    const failed = async (name: string, up: string) => (await failedWith(name, up)).sqlstate
     const undefinedTable = await failed(
       'add-refund-reason',
       'ALTER TABLE public.refunds ADD COLUMN reason text;\n',
@@ -296,6 +301,15 @@ describe('the failure kind of what PostgreSQL reports (UXT-1 N-02)', () => {
     )
     expect(cast).toBe('22P02')
     expect(failureKindOf(cast)).toBe('data')
+    // REV-MIG round 6 (R6-1): a statement that runs out of its statementTimeout is reported as
+    // MIGRATION_EXECUTION_FAILED with 57014, which is not transient.
+    const slow = await failedWith(
+      'slow-kinds',
+      'CREATE TABLE public.slow_kinds AS SELECT g FROM generate_series(1, 500000000) AS g;\n',
+      '1s',
+    )
+    expect(slow).toEqual({ sqlstate: '57014', errorCode: 'MIGRATION_EXECUTION_FAILED' })
+    expect(failureKindOf(slow.sqlstate)).toBe('environment')
   })
 })
 

@@ -97,7 +97,9 @@ describe('statementFailure', () => {
       ['55000', 'no_retry'], // object_not_in_prerequisite_state
       ['55006', 'retry_first'], // object_in_use
       ['55P03', 'retry_first'], // lock_not_available
-      ['57014', 'retry_first'], // query_canceled
+      ['57014', 'retry_last'], // query_canceled: a statement timeout (REV-MIG round 6)
+      ['25006', 'retry_first'], // read_only_sql_transaction: a read-only target
+      ['40002', 'no_retry'], // transaction_integrity_constraint_violation (deferred constraint)
       ['57P01', 'retry_first'], // admin_shutdown
       ['58030', 'retry_first'], // io_error
       ['72000', 'retry_first'], // snapshot_too_old
@@ -124,7 +126,8 @@ describe('statementFailure', () => {
   it('keeps the failure kinds in one place: the contract enum, the engine classification and the view (round 2)', () => {
     // Every kind the engine can produce is a contract kind, and every contract kind is produced.
     const produced = new Set([...Object.values(KIND_BY_CLASS), failureKindOf('ZZ999')])
-    for (const code of ['55P03', '55006', '57P04', '53400']) produced.add(failureKindOf(code))
+    for (const code of ['55P03', '55006', '57P04', '53400', '57014', '25006', '40002', '40003'])
+      produced.add(failureKindOf(code))
     expect([...produced].sort()).toEqual([...FAILURE_KINDS].sort())
     // The view sends the engine's kind, and it passes the contract.
     for (const code of ['42P01', '40P01', '53100', '23505', 'XX000']) {
@@ -147,5 +150,26 @@ describe('statementFailure', () => {
     expect(
       statementFailure('not_applied', 'MIGRATION_LOCK_TIMEOUT', null, false)?.failureKind,
     ).toBe('transient')
+  })
+
+  it('does not call a statement timeout transient; a lock timeout is (review REV-MIG round 6, R6-1)', () => {
+    // A statement that ran out of its statementTimeout: 57014 as MIGRATION_EXECUTION_FAILED.
+    const timeout = statementFailure('not_applied', 'MIGRATION_EXECUTION_FAILED', '57014', false)
+    expect(timeout).toEqual({
+      condition: 'query_canceled',
+      failureKind: 'environment',
+      nextSteps: ['revise', 'discard', 'retry'],
+    })
+    expect(
+      statementFailure('not_applied', 'MIGRATION_EXECUTION_FAILED', '57014', true)?.nextSteps,
+    ).toEqual(['fix_forward', 'retry'])
+    // A lock timeout reaches the engine as MIGRATION_LOCK_TIMEOUT (55P03, or 57014 from a lock
+    // wait): transient, retry first.
+    for (const code of ['55P03', '57014']) {
+      expect(statementFailure('not_applied', 'MIGRATION_LOCK_TIMEOUT', code, false)).toMatchObject({
+        failureKind: 'transient',
+        nextSteps: ['retry', 'revise', 'discard'],
+      })
+    }
   })
 })
