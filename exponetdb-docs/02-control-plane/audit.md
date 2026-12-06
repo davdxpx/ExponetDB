@@ -162,7 +162,7 @@ existing members) **Who did what to whom in access changes.**
   the completion events of these access kinds named `system:worker` as actor;
   from the ACC change on they name the applier. Consumers that count human
   actions see these events under the person from then on; the `audit_search`
-  description (toolVersion 3) says so. Since D-25 an applier who lost their
+  description (toolVersion 4) says so. Since D-25 an applier who lost their
   authority before dispatch gets no completion event (`GRANT_REVOKED`).
 - **Personal data** (REV-ACC R-8): a key's `label` and a service account's
   `name` are free text a person typed and stay in the append-only chain; an

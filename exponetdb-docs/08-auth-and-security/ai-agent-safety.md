@@ -188,3 +188,34 @@ read from that one variable only. The harness drives a model through the
 Messages API rather than the Agent SDK, so no new dependency enters the
 repository; the tool calls it grades are the same `tool_use` blocks.
 
+
+## 7. Agent legibility (maturation AGT, 2026-12-05)
+
+**[DECIDED]** (maturation initiative, workstream AGT; provisional per
+[`../14-roadmap/maturation/decisions.md`](../14-roadmap/maturation/decisions.md))
+An agent must be able to tell what is allowed, which preconditions hold,
+which approvals are missing and what to do next, without any new power:
+
+- **One next-step field.** Every refusal and every operation carries a
+  `resolution` (`retry`, `wait`, `replan`, `fix_input`, `ask_human`,
+  `ask_admin`, `none`; [`../02-control-plane/error-model.md` §3.1](../02-control-plane/error-model.md),
+  [`../02-control-plane/operations-engine.md` §13](../02-control-plane/operations-engine.md)).
+  `ask_human` and `ask_admin` mean stop and report; nothing in a resolution
+  is an instruction to bypass a control, and its text is server-written.
+- **Orientation reads** (`whoami`, `plan_explain`, `findings_list`,
+  `drift_checks_list`, `bundles_list`; [`../05-mcp/tool-catalog.md` §10a](../05-mcp/tool-catalog.md))
+  are reads of facts the caller could already reach; `whoami` names only
+  the caller's own grant, `plan_explain` only a plan `plan_get` would show.
+  `PERMISSION_DENIED` details follow the concealment rule of
+  [`error-model.md` §4.1](../02-control-plane/error-model.md).
+- **Agent ingest is planning, not applying.** `bundle_ingest` stores
+  untrusted bundle content exactly as an inline `migration_plan` already
+  did (same validation, hashing, quota and audit); planning and applying
+  stay separate calls with the same policy. `migration_resume_plan` creates
+  a plan only.
+- **Unchanged exclusions.** No tool writes SQL, approves, activates or uses
+  break-glass, reads credentials, plans node changes (OD-29), retries a
+  verification (a direct action that would read production through
+  `verify.sql` without the agent-production approval), accepts drift, or
+  lowers a policy; production data reads stay `humans_only` by default.
+  The adversarial suite (§6.1) runs unchanged against the larger catalog.

@@ -1,0 +1,363 @@
+import type { Scope } from '@exponetdb/contracts'
+import { newUlid } from '@exponetdb/kernel'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { bundle, DEFAULTS, McpCaller, type McpWorld, mcpWorld } from './support/mcp-int-world.ts'
+
+/**
+ * The tools of the maturation initiative (AGT) over the real program:
+ * whoami, plan_explain, bundle_ingest and bundles_list, findings_list,
+ * drift_checks_list and migration_resume_plan. Each calls the use case of
+ * its REST route; none plans, applies or approves anything by itself.
+ * Real PostgreSQL 17.
+ */
+const READ: Scope[] = ['targets.read', 'schema.read', 'diagnostics.read', 'migrations.read']
+
+let w: McpWorld
+let clientId: string
+/** Nonprod only. */
+let agent: McpCaller
+/** Both tiers. */
+let prodAgent: McpCaller
+
+function columnBundle(id: string, column: string) {
+  return bundle({
+    id,
+    name: `add-${column.replaceAll('_', '-')}`,
+    up: `ALTER TABLE public.accounts ADD COLUMN ${column} text;\n`,
+    verify: `-- check: ${column} exists\nSELECT count(*) = 1 AS ok FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'accounts' AND column_name = '${column}';\n`,
+  })
+}
+
+/** The problem body of a refused tool call (the JSON line of its text). */
+function refusalBody(result: { content: { text?: string }[] }): Record<string, unknown> {
+  const line = (result.content[0]?.text ?? '').split('\n').find((l) => l.startsWith('{'))
+  return JSON.parse(line ?? '{}') as Record<string, unknown>
+}
+
+beforeAll(async () => {
+  w = await mcpWorld('exdb_it_mcp_agent_tools')
+  clientId = await w.mcpClient('Orientation Agent')
+  agent = new McpCaller(
+    w.app,
+    (
+      await w.mcpToken(
+        clientId,
+        [...READ, 'migrations.plan', 'migrations.apply:nonprod'],
+        ['nonprod'],
+      )
+    ).access_token,
+  )
+  prodAgent = new McpCaller(
+    w.app,
+    (
+      await w.mcpToken(
+        clientId,
+        [...READ, 'migrations.plan', 'migrations.apply:nonprod', 'migrations.apply:prod'],
+        ['nonprod', 'prod'],
+      )
+    ).access_token,
+  )
+}, 300_000)
+
+afterAll(async () => {
+  await w?.stop()
+})
+
+describe('agent orientation tools', () => {
+  it('whoami names the grant: scopes, tiers, client, no secret', async () => {
+    const me = await agent.call('whoami', {})
+    expect(me.isError, me.content[0]?.text.slice(0, 300)).toBeUndefined()
+    expect(me.structuredContent).toMatchObject({
+      identity: { kind: 'human', identityId: expect.stringMatching(/^idn_/) },
+      client: { kind: 'mcp', clientId: expect.stringMatching(/^cli_/) },
+      credential: { type: 'access_token', grantId: expect.stringMatching(/^grt_/) },
+      resource: 'mcp',
+      restrictions: { tiers: ['nonprod'], targets: { kind: 'all' } },
+      awaitingApproval: 0,
+    })
+    expect(me.structuredContent?.['scopes']).toEqual(
+      [...READ, 'migrations.plan', 'migrations.apply:nonprod'].sort(),
+    )
+    // No token, no secret.
+    expect(JSON.stringify(me.structuredContent)).not.toContain(agent.token)
+    expect(JSON.stringify(me.structuredContent)).not.toMatch(/secret|password/i)
+  })
+
+  it('ingests bundles, lists them, and plans them by migrationIds', async () => {
+    const project = `${w.ids.slug}/platform`
+    const id = newUlid(Date.now())
+    const ingested = await prodAgent.call('bundle_ingest', {
+      project,
+      bundles: [columnBundle(id, 'ingested_col')],
+      defaults: DEFAULTS,
+    })
+    expect(ingested.isError, ingested.content[0]?.text.slice(0, 400)).toBeUndefined()
+    expect(ingested.structuredContent?.['items']).toEqual([
+      expect.objectContaining({ migrationId: id, status: 'stored', revision: 1 }),
+    ])
+    // The same bytes again: unchanged, nothing new stored.
+    const again = await prodAgent.call('bundle_ingest', {
+      project,
+      bundles: [columnBundle(id, 'ingested_col')],
+      defaults: DEFAULTS,
+    })
+    expect(again.structuredContent?.['items']).toEqual([
+      expect.objectContaining({ migrationId: id, status: 'unchanged' }),
+    ])
+    const listed = await prodAgent.call('bundles_list', { project })
+    expect(listed.isError, listed.content[0]?.text.slice(0, 300)).toBeUndefined()
+    const items = (listed.structuredContent?.['items'] ?? []) as { migrationId: string }[]
+    expect(items.map((i) => i.migrationId)).toContain(id)
+    // An unknown project answers like a hidden one.
+    const unknown = await prodAgent.call('bundles_list', { project: `${w.ids.slug}/nowhere` })
+    expect(unknown.content[0]?.text).toMatch(/^Refused: NOT_FOUND\./)
+
+    const planned = await prodAgent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      migrationIds: [id],
+      defaults: DEFAULTS,
+    })
+    expect(planned.isError, planned.content[0]?.text.slice(0, 400)).toBeUndefined()
+    expect(planned.structuredContent?.['decision']).toBe('allow')
+    const applied = await prodAgent.call('plan_apply', {
+      planId: planned.structuredContent?.['id'],
+    })
+    await w.drive()
+    const done = await prodAgent.call('operation_get', {
+      operationId: applied.structuredContent?.['id'],
+    })
+    expect(done.structuredContent).toMatchObject({
+      state: 'succeeded',
+      resolution: { kind: 'none' },
+      verificationResults: {
+        runs: [expect.objectContaining({ migrationId: id, status: 'passed', failures: [] })],
+        truncated: false,
+      },
+    })
+  })
+
+  it('a nonprod-only grant is not offered the project tools; inline bundles stay its path', async () => {
+    const listed = await agent.request('tools/list', {})
+    const names = (listed.body.result.tools as { name: string }[]).map((t) => t.name)
+    expect(names).toEqual(
+      expect.arrayContaining(['whoami', 'plan_explain', 'findings_list', 'drift_checks_list']),
+    )
+    expect(names).not.toContain('bundle_ingest')
+    expect(names).not.toContain('bundles_list')
+  })
+
+  it('plan_explain says why production needs a person, and why a plan without evidence is denied', async () => {
+    const id = newUlid(Date.now())
+    const staged = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(id, 'explained_col')],
+      defaults: DEFAULTS,
+      idempotencyKey: 'explain-staging',
+    })
+    await agent.call('plan_apply', { planId: staged.structuredContent?.['id'] })
+    await w.drive()
+    const prod = await prodAgent.call('migration_plan', {
+      target: w.ids.productionTarget,
+      migrationIds: [id],
+      defaults: DEFAULTS,
+    })
+    const explained = await prodAgent.call('plan_explain', {
+      planId: prod.structuredContent?.['id'],
+    })
+    expect(explained.isError, explained.content[0]?.text.slice(0, 400)).toBeUndefined()
+    expect(explained.structuredContent).toMatchObject({
+      decision: 'require',
+      tier: 'prod',
+      operationId: null,
+      denials: [],
+      requirements: [
+        {
+          kind: 'approval',
+          satisfiedBy: 'person',
+          imposedBy: expect.arrayContaining(['migration.agent-production']),
+        },
+      ],
+      resolution: { kind: 'none', reason: expect.stringContaining('approval link') },
+    })
+
+    const unproven = newUlid(Date.now() + 1)
+    const denied = await prodAgent.call('migration_plan', {
+      target: w.ids.productionTarget,
+      bundles: [columnBundle(unproven, 'unproven_col')],
+      defaults: DEFAULTS,
+    })
+    expect(denied.content[0]?.text).toMatch(/^Refused: PLAN_DENIED\./)
+    const why = await prodAgent.call('plan_explain', { planId: refusalBody(denied)['planId'] })
+    expect(why.structuredContent).toMatchObject({
+      decision: 'deny',
+      resolution: { kind: 'fix_input' },
+    })
+    const rules = (why.structuredContent?.['denials'] ?? []) as { rule: string }[]
+    expect(rules.map((r) => r.rule)).toContain('migration.staging-evidence')
+    // A real production plan is not readable through a nonprod grant (REV-AGT P2-2): it answers
+    // exactly like an unknown id, and its operation cannot be found by plan id either.
+    const foreign = await agent.call('plan_explain', { planId: prod.structuredContent?.['id'] })
+    const unknown = await agent.call('plan_explain', { planId: `pln_${newUlid(Date.now())}` })
+    expect(foreign.content[0]?.text).toMatch(/^Refused: PLAN_NOT_FOUND\./)
+    expect(unknown.content[0]?.text).toMatch(/^Refused: PLAN_NOT_FOUND\./)
+    const byPlan = await agent.call('operation_list', { planId: prod.structuredContent?.['id'] })
+    expect(byPlan.structuredContent?.['items']).toEqual([])
+  })
+
+  it('reads findings and the drift check history', async () => {
+    const checked = await agent.call('drift_check', { target: w.ids.stagingTarget })
+    expect(checked.isError, checked.content[0]?.text.slice(0, 300)).toBeUndefined()
+    const history = await agent.call('drift_checks_list', { target: w.ids.stagingTarget })
+    expect(history.isError, history.content[0]?.text.slice(0, 300)).toBeUndefined()
+    expect(
+      ((history.structuredContent?.['items'] ?? []) as { id: string }[]).map((i) => i.id),
+    ).toContain(checked.structuredContent?.['id'])
+    const findings = await agent.call('findings_list', {
+      target: w.ids.stagingTarget,
+      includeResolved: true,
+    })
+    expect(findings.isError, findings.content[0]?.text.slice(0, 300)).toBeUndefined()
+    expect(Array.isArray(findings.structuredContent?.['items'])).toBe(true)
+    // Production is outside the nonprod grant: it answers like an unknown target.
+    const hidden = await agent.call('findings_list', { target: w.ids.productionTarget })
+    expect(hidden.content[0]?.text).toMatch(/^Refused: TARGET_NOT_FOUND\./)
+  })
+
+  it('a resume plan for a migration that did not stop part-way is refused with a next step', async () => {
+    const id = newUlid(Date.now())
+    const refused = await agent.call('migration_resume_plan', {
+      target: w.ids.stagingTarget,
+      migrationId: id,
+    })
+    expect(refused.isError).toBe(true)
+    const body = JSON.parse(
+      (refused.content[0]?.text ?? '').split('\n').find((l) => l.startsWith('{')) ?? '{}',
+    )
+    // Nothing of this id stopped part-way on the target: nothing to continue (REV-AGT P2-2).
+    expect(body).toMatchObject({ code: 'NOT_FOUND', resolution: { kind: 'fix_input' } })
+    expect(body.remediation).toEqual(expect.any(String))
+  })
+
+  it('whoami counts the own operations waiting for a person', async () => {
+    const before = (await prodAgent.call('whoami', {})).structuredContent?.['awaitingApproval']
+    const id = newUlid(Date.now())
+    const staged = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(id, 'waiting_col')],
+      defaults: DEFAULTS,
+    })
+    await agent.call('plan_apply', { planId: staged.structuredContent?.['id'] })
+    await w.drive()
+    const prod = await prodAgent.call('migration_plan', {
+      target: w.ids.productionTarget,
+      migrationIds: [id],
+      defaults: DEFAULTS,
+    })
+    const waiting = await prodAgent.call('plan_apply', { planId: prod.structuredContent?.['id'] })
+    expect(waiting.structuredContent?.['state']).toBe('awaiting_approval')
+    const after = await prodAgent.call('whoami', {})
+    expect(after.structuredContent?.['awaitingApproval']).toBe(Number(before) + 1)
+    // The CLI's view of the same use case.
+    const token = await w.apiToken(['targets.read'], ['nonprod'])
+    const rest = await w.rest(token, 'GET', '/api/v1/me/credential')
+    expect(rest.status, rest.text).toBe(200)
+    expect(rest.body).toMatchObject({
+      client: { kind: 'cli' },
+      credential: { type: 'access_token' },
+      resource: 'api',
+      scopes: ['targets.read'],
+    })
+  })
+
+  it('whoami works for a person bound at one project, over MCP and REST (REV-AGT P1-1)', async () => {
+    const person = await w.invitePerson(`scoped-${Date.now()}@example.test`, 'developer', {
+      kind: 'project',
+      projectId: w.ids.project,
+    })
+    const token = (
+      await w.mcpToken(clientId, ['targets.read', 'migrations.read'], ['nonprod'], { person })
+    ).access_token
+    const scoped = new McpCaller(w.app, token)
+    const me = await scoped.call('whoami', {})
+    expect(me.isError, me.content[0]?.text.slice(0, 300)).toBeUndefined()
+    expect(me.structuredContent).toMatchObject({
+      client: { kind: 'mcp' },
+      scopes: ['migrations.read', 'targets.read'],
+    })
+    const cli = await w.apiToken(['targets.read'], ['nonprod'], person)
+    const rest = await w.rest(cli, 'GET', '/api/v1/me/credential')
+    expect(rest.status, rest.text).toBe(200)
+  })
+
+  it('validates bundles for a target a nonprod grant covers: aliases and every lint finding (UXT-5 F1)', async () => {
+    const bare = await agent.call('migration_validate', { target: w.ids.stagingTarget })
+    expect(bare.isError, bare.content[0]?.text.slice(0, 300)).toBeUndefined()
+    expect(bare.structuredContent).toMatchObject({ lint: null })
+    expect(bare.structuredContent?.['executionRoleAliases']).toContain(DEFAULTS.role)
+    const linted = await agent.call('migration_validate', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(newUlid(Date.now()), 'validated_col')],
+      defaults: DEFAULTS,
+    })
+    expect(linted.isError, linted.content[0]?.text.slice(0, 300)).toBeUndefined()
+    const lint = linted.structuredContent?.['lint'] as { bundles: unknown[] } | null
+    expect(lint?.bundles).toHaveLength(1)
+    // Production is outside this grant: answered like an unknown target.
+    const hidden = await agent.call('migration_validate', { target: w.ids.productionTarget })
+    expect(hidden.content[0]?.text).toMatch(/^Refused: TARGET_NOT_FOUND\./)
+  })
+
+  it('operations name their client and filter by it; pending ids say whether they are planned (UXT-5 F7, F9)', async () => {
+    const me = (await agent.call('whoami', {})).structuredContent ?? {}
+    const myClient = (me['client'] as { clientId: string }).clientId
+    const id = newUlid(Date.now())
+    const planned = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(id, 'client_col')],
+      defaults: DEFAULTS,
+    })
+    const status = await agent.call('migration_status', { target: w.ids.stagingTarget })
+    const pending = (status.structuredContent?.['pending'] ?? []) as {
+      migrationId: string
+      planned: boolean
+    }[]
+    expect(pending.find((p) => p.migrationId === id)?.planned).toBe(true)
+    expect(pending.every((p) => typeof p.planned === 'boolean')).toBe(true)
+    const applied = await agent.call('plan_apply', { planId: planned.structuredContent?.['id'] })
+    expect(applied.structuredContent?.['clientId']).toBe(myClient)
+    await w.drive()
+    const mine = await agent.call('operation_list', { client: myClient })
+    const ids = (mine.structuredContent?.['items'] ?? []) as { id: string; clientId: string }[]
+    expect(ids.map((o) => o.id)).toContain(applied.structuredContent?.['id'])
+    expect(ids.every((o) => o.clientId === myClient)).toBe(true)
+    const other = await agent.call('operation_list', { client: `cli_${newUlid(Date.now())}` })
+    expect(other.structuredContent?.['items']).toEqual([])
+  })
+
+  it('plan_explain names self-approval, the apply deadline and the approval window (UXT-5 F10)', async () => {
+    const id = newUlid(Date.now())
+    const staged = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(id, 'deadline_col')],
+      defaults: DEFAULTS,
+    })
+    await agent.call('plan_apply', { planId: staged.structuredContent?.['id'] })
+    await w.drive()
+    const prod = await prodAgent.call('migration_plan', {
+      target: w.ids.productionTarget,
+      migrationIds: [id],
+      defaults: DEFAULTS,
+    })
+    const explained = await prodAgent.call('plan_explain', {
+      planId: prod.structuredContent?.['id'],
+    })
+    expect(explained.structuredContent?.['requirements']).toEqual([
+      expect.objectContaining({
+        kind: 'approval',
+        selfApproval: true,
+        applyBefore: prod.structuredContent?.['expiresAt'],
+        approvalWindowSeconds: 14_400,
+      }),
+    ])
+  })
+})
