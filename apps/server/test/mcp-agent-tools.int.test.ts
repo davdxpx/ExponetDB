@@ -487,6 +487,78 @@ describe('UXT-5 round 2 (F13, F4, F8, F16, N5, N6, N9, N11)', () => {
     )
   })
 
+  // REV-AGT R2 P2-1: the executor writes OPERATION_CANCELLED too when its worker loses the lease
+  // while it runs. Such an operation is read as the executor leaves it (the state, the apply
+  // outcome and the transition event with the code), never as its requester's cancel.
+  it('an executor abort after a lost lease never reads as the requester cancel; a partial apply says resume', async () => {
+    const cases = [
+      {
+        state: 'failed',
+        apply: 'partially_applied',
+        verification: 'not_applicable',
+        text: /Part of the change was applied .*migration_resume_plan/,
+      },
+      {
+        state: 'failed',
+        apply: 'not_applied',
+        verification: 'not_applicable',
+        text: /Nothing was applied .*Plan again/,
+      },
+      {
+        state: 'needs_attention',
+        apply: 'unknown',
+        verification: 'pending',
+        text: /unknown\. Do not plan it again/,
+      },
+      {
+        state: 'verification_failed',
+        apply: 'applied',
+        verification: 'error',
+        text: /migration_verify/,
+      },
+    ] as const
+    for (const [n, c] of cases.entries()) {
+      const planned = await agent.call('migration_plan', {
+        target: w.ids.stagingTarget,
+        bundles: [columnBundle(newUlid(Date.now() + n), `lease_lost_${n}_col`)],
+        defaults: DEFAULTS,
+      })
+      const applied = await agent.call('plan_apply', { planId: planned.structuredContent?.['id'] })
+      const operationId = applied.structuredContent?.['id'] as string
+      await w.drive()
+      await w.db.asSuperuser(async (q) => {
+        await q.query('BEGIN')
+        await q.query('SET LOCAL session_replication_role = replica')
+        await q.query(
+          `UPDATE operations.operations SET state = $2, apply_outcome = $3, verification_outcome = $4
+            WHERE operation_id = $1`,
+          [operationId, c.state, c.apply, c.verification],
+        )
+        // As the executor's lost lease records it (executor.ts, the statement loop); even a
+        // canceledBy naming the requester does not make it the requester's cancel.
+        await q.query(
+          `INSERT INTO operations.operation_events (operation_id, kind, from_state, to_state, detail)
+           VALUES ($1, 'transition', 'running', $2, $3::jsonb)`,
+          [
+            operationId,
+            c.state,
+            JSON.stringify({ errorCode: 'OPERATION_CANCELLED', statementIndex: 1 }),
+          ],
+        )
+        await q.query('COMMIT')
+      })
+      for (const era of ['modern', 'legacy'] as const) {
+        const read = await new McpCaller(w.app, agent.token, era).call('operation_get', {
+          operationId,
+        })
+        const failure = read.structuredContent?.['failure'] as { code: string; remediation: string }
+        expect(failure.code, `${c.state}/${era}`).toBe('OPERATION_CANCELLED')
+        expect(failure.remediation, `${c.state}/${era}`).toMatch(c.text)
+        expect(failure.remediation, `${c.state}/${era}`).not.toMatch(/requester|nothing ran/)
+      }
+    }
+  })
+
   it('plan_explain lists the blocking lint findings of a denied plan (N9)', async () => {
     const denied = await agent.call('migration_plan', {
       target: w.ids.stagingTarget,

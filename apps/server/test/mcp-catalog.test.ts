@@ -90,6 +90,8 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // annotations follow what a tool does (advisors_run records, plan_explain carries untrusted text),
 // plans and operations say whether an agent acted, and shared descriptions are shorter; every tool
 // whose definition changed is one toolVersion above main's pins.
+// Re-pinned 2026-12-06 (REV-AGT round 2 P3-3): migration_verify is no longer idempotentHint (a call
+// without an idempotencyKey is a new operation); its unreleased toolVersion 7 carries it.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
@@ -101,11 +103,11 @@ const PINNED: Record<string, { tools: number; digest: string }> = {
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:07f99bfea4af2e057e678d305024ec7b22592880662567a4d2f82998ab8d3af5',
+    digest: 'sha256:f2c4ae2cc80a41b8dcf8e50d14c3ff8a468a106b9ec42c9a20646a33f7b047f7',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:d4bdf65dcf67331264f59e5866b26f1f1e4018db1a4d0e9b3631791466180a9b',
+    digest: 'sha256:d0f388e8457695ab71bbc253d845457d95bfeb8618961f4eada0cdef1147876e',
   },
   'data reader, nonprod': {
     tools: 28,
