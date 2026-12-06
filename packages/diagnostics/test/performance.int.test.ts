@@ -190,15 +190,20 @@ describe.each([16, 17, 18] as const)('statement statistics on PostgreSQL %i', (m
 
   it('samples twice with a reset in between: deltas only across no reset, never negative', async () => {
     const db = databaseOf(target)
-    await runAsSuperuser(server, db, [`ALTER ROLE ${role} PASSWORD 'secret-${slug}'`])
-    await workload(server, target, 5)
-    const first = await sampleStatements(workerDeps(), target)
-    expect(first).toMatchObject({ outcome: 'ok', discontinuity: 'first', deltas: 0 })
-    expect(first.statements).toBeGreaterThan(0)
+    // Each sampling window holds the shared statistics lock, so no other suite's full reset on
+    // this shared server lands inside it (testkit withStatementStatistics); this case's own reset
+    // below takes it exclusively, between its two windows.
+    const second = await withStatementStatistics(server, 'sampling', async () => {
+      await runAsSuperuser(server, db, [`ALTER ROLE ${role} PASSWORD 'secret-${slug}'`])
+      await workload(server, target, 5)
+      const first = await sampleStatements(workerDeps(), target)
+      expect(first).toMatchObject({ outcome: 'ok', discontinuity: 'first', deltas: 0 })
+      expect(first.statements).toBeGreaterThan(0)
 
-    await workload(server, target, 20)
-    await runAsSuperuser(server, db, [`ALTER ROLE ${role} PASSWORD 'secret-${slug}'`])
-    const second = await sampleStatements(workerDeps(), target)
+      await workload(server, target, 20)
+      await runAsSuperuser(server, db, [`ALTER ROLE ${role} PASSWORD 'secret-${slug}'`])
+      return sampleStatements(workerDeps(), target)
+    })
     expect(second).toMatchObject({ outcome: 'ok', discontinuity: 'none' })
     expect(second.deltas).toBeGreaterThan(0)
 
@@ -212,9 +217,17 @@ describe.each([16, 17, 18] as const)('statement statistics on PostgreSQL %i', (m
     expect(select?.normalizedText).toContain('owner_id = $1')
     expect(select?.digest).toMatch(/^sha256:[0-9a-f]{64}$/)
     expect(select?.regression?.state).toBe('insufficient_data')
-    // The password statement is stored as a fixed summary, its secret nowhere.
-    const secret = stats.statements.find((s) => s.textRedacted === true)
-    expect(secret?.normalizedText).toBe('ALTER ROLE <name> PASSWORD <redacted>')
+    // The password statement is stored as a fixed summary, its secret nowhere. It is picked by
+    // that summary, not as "the first redacted statement": ExponetDB's own live reads in this
+    // database (set_config of their limits, live.ts) are redacted statements too, and whether
+    // one of them got a delta between the two samples depends on timing (the CI flake of #84).
+    const secret = stats.statements.find(
+      (s) => s.normalizedText === 'ALTER ROLE <name> PASSWORD <redacted>',
+    )
+    expect(secret).toMatchObject({ textRedacted: true })
+    for (const s of stats.statements.filter((x) => x.textRedacted)) {
+      expect(s.normalizedText).not.toContain('secret-')
+    }
     const { rows } = await h.worker.query(
       'test.perf.secret',
       `SELECT count(*)::int AS n FROM observation.statement_deltas
@@ -228,12 +241,14 @@ describe.each([16, 17, 18] as const)('statement statistics on PostgreSQL %i', (m
     await withStatementStatistics(server, 'reset', () =>
       runAsSuperuser(server, db, ['SELECT pg_stat_statements_reset()']),
     )
-    await workload(server, target, 3)
-    const third = await sampleStatements(workerDeps(), target)
-    expect(third).toMatchObject({ outcome: 'ok', discontinuity: 'stats_reset', deltas: 0 })
+    const fourth = await withStatementStatistics(server, 'sampling', async () => {
+      await workload(server, target, 3)
+      const third = await sampleStatements(workerDeps(), target)
+      expect(third).toMatchObject({ outcome: 'ok', discontinuity: 'stats_reset', deltas: 0 })
 
-    await workload(server, target, 7)
-    const fourth = await sampleStatements(workerDeps(), target)
+      await workload(server, target, 7)
+      return sampleStatements(workerDeps(), target)
+    })
     expect(fourth).toMatchObject({ outcome: 'ok', discontinuity: 'none' })
     expect(fourth.deltas).toBeGreaterThan(0)
 
