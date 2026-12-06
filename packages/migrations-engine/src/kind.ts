@@ -30,6 +30,7 @@ import {
   type ResumeBinding,
 } from './content.ts'
 import { type MigrationKindDeps, projectRegistry } from './deps.ts'
+import { discardedBindings } from './discard.ts'
 import { MigrationError } from './errors.ts'
 import { evidenceTrust, readEvidenceTarget } from './evidence.ts'
 import { boundExceptionsHold, executionRolesFor } from './execution-roles.ts'
@@ -53,6 +54,7 @@ import {
   writeVerificationMirror,
 } from './records.ts'
 import { readBack, resumeLog } from './resume.ts'
+import { conditionOf } from './sqlstate.ts'
 import { appliedElsewhere, readRevision, type StoredRevision } from './store.ts'
 import { ledgerHashOf, readTargetState } from './target.ts'
 import { type VerificationRun, verifyMigration } from './verification.ts'
@@ -297,6 +299,9 @@ export class MigrationApplyKind implements OperationKind {
     }
     const registry = await this.#registryBindings(content)
     if (registry.changed.length > 0 || registry.target === undefined) return registry.changed
+    // Review REV-MIG P2-2: a revision discarded after planning is never applied.
+    const discarded = await discardedBindings(this.#deps.store, content)
+    if (discarded.length > 0) return discarded
     const live = await this.#liveBindings(content, registry.target, options.signal)
     if (live.length > 0) return live
     return this.#evidenceBindings(content)
@@ -440,6 +445,14 @@ export class MigrationApplyKind implements OperationKind {
       if (changed.some((b) => b.binding === 'authorization')) {
         return { outcome: 'not_applied', errorCode: 'GRANT_REVOKED' }
       }
+      const grantEnded = changed.find((b) => b.binding === 'break_glass')
+      if (grantEnded !== undefined) {
+        return {
+          outcome: 'not_applied',
+          errorCode: 'BREAK_GLASS_GRANT_ENDED',
+          detail: { grantId: String(grantEnded.expected), state: String(grantEnded.actual) },
+        }
+      }
       if (changed.length > 0) {
         return {
           outcome: 'not_applied',
@@ -457,13 +470,28 @@ export class MigrationApplyKind implements OperationKind {
     }
   }
 
-  /** The authority of the applying identity, asked again before a further migration starts (E27). */
-  async #authorityRevoked(ctx: ExecutionContext): Promise<boolean> {
-    if (ctx.readmit === undefined) return false
+  /**
+   * The authority of the applying identity, asked again before a further migration starts (E27),
+   * and the plan's break-glass grant (revoked or expired: break-glass.md §8.5); undefined while
+   * both hold.
+   */
+  async #authorityRevoked(
+    ctx: ExecutionContext,
+  ): Promise<{ code: string; detail: Record<string, string> } | undefined> {
+    if (ctx.readmit === undefined) return undefined
     const changed = await this.#deps.store.transaction('migrations.kind.authority', (tx) =>
       ctx.readmit === undefined ? Promise.resolve([]) : ctx.readmit(tx),
     )
-    return changed.some((b) => b.binding === 'authorization')
+    if (changed.some((b) => b.binding === 'authorization')) {
+      return { code: 'GRANT_REVOKED', detail: {} }
+    }
+    const grant = changed.find((b) => b.binding === 'break_glass')
+    return grant === undefined
+      ? undefined
+      : {
+          code: 'BREAK_GLASS_GRANT_ENDED',
+          detail: { grantId: String(grant.expected), state: String(grant.actual) },
+        }
   }
 
   /** The event log and the readback again, on the migrator session under the lock. */
@@ -526,15 +554,17 @@ export class MigrationApplyKind implements OperationKind {
       ) {
         break
       }
-      if (position > 0 && (await this.#authorityRevoked(ctx))) {
-        // E27: what ran stays applied; nothing further starts.
+      const stop = position > 0 ? await this.#authorityRevoked(ctx) : undefined
+      if (stop !== undefined) {
+        // E27 (and a break-glass grant revoked or expired, break-glass.md §8.5): what ran stays
+        // applied; nothing further starts.
         await fenced(fence, 'migrations.kind.progress', (tx) =>
           writeProgress(tx, ctx.operationId, {
             ...initial(position, item),
-            errorCode: 'GRANT_REVOKED',
+            errorCode: stop.code,
           }),
         )
-        firstError = { code: 'GRANT_REVOKED', detail: { migrationId: item.migrationId } }
+        firstError = { code: stop.code, detail: { migrationId: item.migrationId, ...stop.detail } }
         break
       }
       if (position > 0) {
@@ -623,7 +653,7 @@ export class MigrationApplyKind implements OperationKind {
             statementIndex: step.statementIndex,
             sqlstate: step.sqlstate,
             errorCode: step.errorCode,
-            gate: step.gate,
+            gate: withStatementFailure(step.gate, step),
           })
           await this.#audit(tx, ctx, content, 'migration.failed', [item], {
             status: 'failed',
@@ -1161,4 +1191,20 @@ export function aggregate(
   if (applied.some((p) => p.verificationOutcome === 'failed')) return 'failed'
   if (applied.length < planned) return 'partial'
   return 'passed'
+}
+
+/**
+ * The failed statement's explanation kept with the progress row (maturation F-09), in the row's
+ * `gate` document under `failure` (no schema change): the SQLSTATE's condition name only.
+ * PostgreSQL's message and hint are never read or kept: they can quote row values (an invalid
+ * cast of existing data, a RAISE of a query result), and the operation is readable with
+ * `targets.read`, which is not `data.read` (review REV-MIG P1-2).
+ */
+export function withStatementFailure(
+  gate: JsonObject | null,
+  step: { readonly sqlstate: string | null },
+): JsonObject | null {
+  const condition = conditionOf(step.sqlstate)
+  if (condition === null) return gate
+  return { ...(gate ?? {}), failure: { condition } }
 }

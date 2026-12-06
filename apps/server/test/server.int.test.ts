@@ -286,6 +286,7 @@ describe('the three roles from one build', () => {
       'audit.checkpoint': 'succeeded',
       'audit.verify_full': expect.stringMatching(/succeeded/),
       'plans.expire': 'succeeded',
+      'access.bindings_expire': 'succeeded',
       'secrets.rewrap': 'succeeded',
     })
     const files = await readdir(join(exportDir, db.installationId, 'audit-checkpoints'))

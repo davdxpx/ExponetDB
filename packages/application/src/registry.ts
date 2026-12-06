@@ -104,6 +104,7 @@ import {
   targetHealthView,
 } from '@exponetdb/diagnostics'
 import type { IdentityId } from '@exponetdb/kernel'
+import { ledgerSummaryOf } from '@exponetdb/migrations-engine'
 import type { PlanRecord } from '@exponetdb/operations'
 import {
   type BackupBindingsPort,
@@ -128,6 +129,7 @@ import {
   getProduct,
   getProject,
   getServer,
+  isObserved,
   listClusters,
   listCredentials,
   listDatabases,
@@ -250,7 +252,7 @@ export interface RegistryHost {
     tx: Tx,
     caller: CallerLike,
     bound: {
-      readonly action: 'plan.apply' | 'node.enrollment_token.reveal'
+      readonly action: 'plan.apply' | 'node.enrollment_token.reveal' | 'breakglass.activate'
       readonly planId: string | null
       readonly planHash: string | null
       readonly tokenId: string | null
@@ -484,6 +486,14 @@ export class RegistryUseCases {
       target,
       healthSummary(statuses.get(target.targetId)),
       await openFindingCount(this.#h.store, target.targetId),
+      // Maturation F-14: the mirror's ledger summary (an observed target has none).
+      isObserved(target)
+        ? null
+        : ((await ledgerSummaryOf(
+            this.#h.store,
+            target.targetId,
+            target.generation,
+          )) as Target['ledger']),
     )
   }
 

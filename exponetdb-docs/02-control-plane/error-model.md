@@ -158,6 +158,13 @@ later without changes).
 | `APPROVAL_DUPLICATE` | 409 | no | The same person decides twice on one operation (Wave 3A). |
 | `BREAK_GLASS_REQUIRED` | 403 | no | Only a break-glass grant can override `details.rules`. |
 | `BREAK_GLASS_UNAVAILABLE` | 409 | no | `details.reason`: `notification_channel_not_configured` (an activation needs a channel that tells the owners; OD-21), `grant_not_usable` (the plan names a grant that is not the caller's, not on this target, expired, revoked or used up), `rule_not_overridable` (an activation names a rule break-glass cannot override). |
+| `BREAK_GLASS_GRANT_ENDED` | 409 | no | The grant a plan was made under was revoked or expired: an operation awaiting approval or queued is canceled or fails before it starts, the next migration of a running multi-migration operation does not start; `details.grantId`, `details.state` (maturation BG, 2026-12). |
+| `BREAK_GLASS_ALREADY_ACTIVE` | 409 | no | Rule `breakglass.one-active`: the person holds an active grant on a named target; `details.grantIds`. |
+| `BREAK_GLASS_LIMIT_REACHED` | 409 | no | Rules `breakglass.rate` and `breakglass.scope`: `details.limit` (`activations_per_day`, `grant_minutes_per_target`, `tier_duration`, `tier_uses`, `degraded_duration`, `degraded_uses`), `details.max`, `details.riskTier`. |
+| `BREAK_GLASS_REVIEW_OVERDUE` | 409 | no | Rule `breakglass.review-backlog`: reviews of the person's earlier grants are overdue; `details.grantIds`. |
+| `BREAK_GLASS_NOTIFICATION_DEGRADED` | 409 | no | Rule `breakglass.notification-minimum`: no external channel is enabled and the request did not acknowledge the degraded mode, or the policy requires a channel; `details.enabledChannels`, `details.degradedAllowed` (decision D-2). |
+| `BREAK_GLASS_REVIEW_NOT_INDEPENDENT` | 409 | no | A grant activated in degraded mode, or any grant while another owner or admin exists, is reviewed by someone other than its activator. |
+| `BREAK_GLASS_RULE_NOT_APPLICABLE` | 409 | no | An activation names a rule that cannot apply to the target (a production-only rule on a nonprod target); `details.rules`. |
 | `OPERATION_NOT_FOUND` | 404 | no | |
 | `OPERATION_CONFLICT` | 409 | yes | Exclusivity domain held by `details.blockingOperationId` and the request asked not to wait (`wait: false`, used by inline-plan actions); by default an accepted operation waits in `queued` with `waitingFor` instead. |
 | `OPERATION_NOT_CANCELABLE` | 409 | no | Wave 6: only an operation that has not started (`awaiting_approval`, `queued`) can be canceled; `details.state` names the state it is in. A running operation is never interrupted. |
@@ -181,6 +188,7 @@ later without changes).
 | `MIGRATION_BUNDLE_INVALID` | 422 | no | Missing files, bad encoding, name/id mismatch; `details.reason`, `details.file` (reason codes in `packages/contracts`). |
 | `MIGRATION_LINT_BLOCKED` | 422 | no | Blocking lint findings in `details.findings[]`. |
 | `MIGRATION_ALREADY_APPLIED` | 409 | no | Same id and checksum already applied on this target. |
+| `MIGRATION_BUNDLE_NOT_DISCARDABLE` | 409 | no | A bundle discard is refused (maturation F-10): `details.reason` `applied` or `partially_applied` (`details.targetIds`), `in_use` (`details.planIds`) or `dependents` (`details.migrationIds`). |
 | `VERIFY_CONSTRUCT_UNSUPPORTED` | 422 | no | `verify.sql` uses a function, operator, cast, relation or output column the admission cannot classify (or is too large or does not parse); `details.construct`, `details.check`. Rewrite with allowlisted built-ins or declare a consumer check. A statement form is `MIGRATION_STATEMENT_FORBIDDEN` instead. |
 | `MIGRATION_STATEMENT_FORBIDDEN` | 422 | no | Statement class not allowed in this context (e.g. `COMMIT` in `up.sql`, `CREATE INDEX CONCURRENTLY` with `transactional: true`, and in `verify.sql` anything but a `SELECT` check: DML, `DO`, `CALL`, DDL, `SELECT … INTO`, a locking clause, a data-modifying CTE). For a verify plan `details.construct` and `details.check` name it ([`../04-migrations/verification.md` §4.2](../04-migrations/verification.md#42-admission-plan-time)). |
 | `MIGRATION_LOCK_TIMEOUT` | 409 | no | Advisory lock or `lock_timeout` hit; nothing applied; the plan is consumed, so retrying means re-planning. |

@@ -1,4 +1,4 @@
-import { expectOk, type IdentityId, parseId } from '@exponetdb/kernel'
+import { expectOk, type IdentityId, newId, parseId } from '@exponetdb/kernel'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   auditRequest,
@@ -21,6 +21,11 @@ import {
   startPasskeyLogin,
   totpLogin,
 } from '../src/index.ts'
+/**
+ * Invitations, disabling, the last-owner invariant and out-of-band
+ * recovery against PostgreSQL 17 (G3A items 4, 6, 21).
+ */
+import { breakGlassAfter, openBreakGlassGrant } from './support/breakglass.ts'
 import {
   ceremonyHandle,
   type Enrolled,
@@ -40,10 +45,6 @@ import {
   value,
 } from './support/flows.ts'
 
-/**
- * Invitations, disabling, the last-owner invariant and out-of-band
- * recovery against PostgreSQL 17 (G3A items 4, 6, 21).
- */
 let h: Harness
 let owner: Enrolled
 let ownerSession: SessionContext
@@ -351,10 +352,16 @@ describe('out-of-band recovery of the last owner', () => {
         lifetimeDays: 30,
       }),
     )
+    // REV-BG N-6: the operator's recovery ends the break-glass grants, whatever it ends otherwise.
+    const before = await breakGlassAfter(h, 'bgl_none', owner.identityId)
+    const held = await openBreakGlassGrant(h, owner.identityId)
     const result = await recoverOwner(operator(), {
       email: owner.email,
       reason: 'Lost every passkey and the authenticator device.',
     })
+    const afterOperator = await breakGlassAfter(h, held, owner.identityId)
+    expect(afterOperator).toMatchObject({ revoked: true, cause: 'sessions_revoked' })
+    expect(afterOperator.epoch).toBeGreaterThan(before.epoch)
     expect(result.sessionsEnded).toBeGreaterThanOrEqual(1)
     expect(new URL(result.link).pathname).toBe('/recover')
     expect(await loadSession(h.deps.store, owner.session.token, { userAgent: UA })).toBeUndefined()
@@ -378,8 +385,13 @@ describe('out-of-band recovery of the last owner', () => {
     expect(JSON.stringify(audit[0])).not.toContain('@example.test')
     expect(channel.sent.some((n) => n.kind === 'auth.out_of_band_recovery')).toBe(true)
 
-    // The old passkey no longer signs in once the recovery link is redeemed.
+    // The old passkey no longer signs in once the recovery link is redeemed; the redemption ends a
+    // grant made meanwhile although no web session is left to end (an attacker's CLI token).
+    const meanwhile = await openBreakGlassGrant(h, owner.identityId)
     const recovered = await enrollThroughLink(h, result.link, owner.email)
+    const afterLink = await breakGlassAfter(h, meanwhile, owner.identityId)
+    expect(afterLink).toMatchObject({ revoked: true, cause: 'sessions_revoked' })
+    expect(afterLink.epoch).toBeGreaterThan(afterOperator.epoch)
     expect(recovered.identityId).toBe(owner.identityId)
     expect(errorCode(await enrollment.redeem(h.deps, meta(), tokenOf(result.link)))).toBe(
       'LINK_INVALID',
@@ -413,5 +425,56 @@ describe('out-of-band recovery of the last owner', () => {
         ).rows,
     )
     expect(roles).toEqual([{ role_id: 'owner' }])
+  })
+})
+
+describe('break-glass on the recovery path (REV-BG N-5)', () => {
+  it('a recovery that meets an activation in flight waits for it, with no lock cycle, then ends its grant', async () => {
+    const sessionRow = await h.db.asSuperuser((c) =>
+      c.query(
+        'SELECT session_id FROM auth.web_sessions WHERE identity_id = $1 ORDER BY created_at DESC LIMIT 1',
+        [owner.identityId],
+      ),
+    )
+    const sessionId = sessionRow.rows[0]?.session_id as string
+    const grantId = newId('bgl', Date.now())
+    let recovery: Promise<unknown> | undefined
+    const locked = await h.db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      // The activation in flight holds the identity for share (the first lock it takes) ...
+      await c.query('SELECT 1 FROM auth.identities WHERE identity_id = $1 FOR SHARE', [
+        owner.identityId,
+      ])
+      // ... the operator's recovery starts meanwhile: it must wait at the identity, before it
+      // touches any session row (it ended sessions first, then wanted the identity: 40P01) ...
+      recovery = recoverOwner(operator(), {
+        email: owner.email,
+        reason: 'Lock order regression: the activation must finish first.',
+      })
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      // ... and the activation takes the rest of its locks, its own session among them, and writes
+      // its grant; no deadlock is detected.
+      const ok = await c.query(
+        `SELECT breakglass.lock_active_owner($1, $2, NULL,
+                  coalesce((SELECT epoch FROM breakglass.signout_epochs WHERE identity_id = $1), 0)) AS ok`,
+        [owner.identityId, sessionId],
+      )
+      await c.query(
+        `INSERT INTO breakglass.grants (grant_id, identity_id, target_id, rules, reason, expires_at, max_uses)
+         VALUES ($1, $2, $3, ARRAY['migration.staging-evidence'],
+                 'Fixture: the grant of the activation in flight.', clock_timestamp() + interval '30 minutes', 1)`,
+        [grantId, owner.identityId, newId('tgt', Date.now())],
+      )
+      await c.query('COMMIT')
+      return ok.rows[0]?.ok
+    })
+    expect(typeof locked).toBe('boolean')
+    // The recovery then runs to the end and finds the committed grant.
+    await expect(recovery).resolves.toMatchObject({ sessionsEnded: expect.any(Number) })
+    expect(await breakGlassAfter(h, grantId, owner.identityId)).toMatchObject({
+      revoked: true,
+      cause: 'sessions_revoked',
+    })
   })
 })

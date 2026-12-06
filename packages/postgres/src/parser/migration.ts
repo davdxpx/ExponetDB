@@ -348,6 +348,11 @@ export interface StatementDetails {
   readonly typeChange?: boolean
   readonly dropColumn?: boolean
   readonly rename?: boolean
+  /**
+   * The name a renamed or moved relation has afterwards (`ALTER … RENAME TO`, `ALTER … SET
+   * SCHEMA`): the object that existed before now answers to it (review REV-MIG round 3, R3-1).
+   */
+  readonly renamedTo?: { readonly schema: string | null; readonly name: string }
   readonly policyAlwaysTrue?: boolean
   readonly extensionCreated?: string
   /** Schema-qualified function or type names this statement references (for extension ownership). */
@@ -703,6 +708,8 @@ interface Draft {
   expectations: Expectation[]
   /** null: derived when expectations exist; false: partly derived. */
   underivedParts: boolean
+  /** Creates only session-private state (a temporary table): nothing persistent to verify. */
+  sessionOnly: boolean
   details: {
     -readonly [K in keyof Omit<
       StatementDetails,
@@ -726,6 +733,7 @@ function draft(kind: string): Draft {
     conditionalForm: false,
     expectations: [],
     underivedParts: false,
+    sessionOnly: false,
     details: {},
   }
 }
@@ -1182,24 +1190,60 @@ function alterTable(d: Draft, body: JsonNode): void {
         d.compatibility.push('potentially_breaking')
         d.underivedParts = true
         break
-      case 'AT_AttachPartition':
+      case 'AT_AttachPartition': {
         lock = 'SHARE UPDATE EXCLUSIVE'
         severity = 'high'
         duration = 'scan'
+        // The attached table is locked ACCESS EXCLUSIVE and scanned to validate the partition
+        // bound unless a constraint proves it (PostgreSQL 16 to 18; review REV-MIG round 4,
+        // R4-1). A default partition, when one exists, is locked and scanned too: not visible here.
+        const part = rangeVar(obj(def?.body)['name'])
+        if (part !== null) {
+          d.locks.push({
+            mode: 'ACCESS EXCLUSIVE',
+            on: qualified(part),
+            duration: 'scan',
+            severity: 'high',
+          })
+          d.objects.push({ kind: 'table', ...part, action: 'alter' })
+        }
         d.compatibility.push('potentially_breaking')
         d.underivedParts = true
         break
-      case 'AT_DetachPartition':
+      }
+      case 'AT_DetachPartition': {
         // CONCURRENTLY cannot run in a transaction block and takes only a SHARE UPDATE
-        // EXCLUSIVE lock on the parent (VC-033).
-        if (bool(obj(def?.body)['concurrent'])) {
+        // EXCLUSIVE lock on the parent (VC-033) and on the partition; without it both are
+        // locked ACCESS EXCLUSIVE (REV-MIG round 4, R4-1).
+        const concurrent = bool(obj(def?.body)['concurrent'])
+        if (concurrent) {
           d.autocommitOnly = true
           lock = 'SHARE UPDATE EXCLUSIVE'
           severity = 'low'
         }
+        const part = rangeVar(obj(def?.body)['name'])
+        if (part !== null) {
+          d.locks.push(
+            concurrent
+              ? {
+                  mode: 'SHARE UPDATE EXCLUSIVE',
+                  on: qualified(part),
+                  duration: 'query',
+                  severity: 'low',
+                }
+              : {
+                  mode: 'ACCESS EXCLUSIVE',
+                  on: qualified(part),
+                  duration: 'brief',
+                  severity: 'high',
+                },
+          )
+          d.objects.push({ kind: 'table', ...part, action: 'alter' })
+        }
         d.compatibility.push('destructive')
         d.underivedParts = true
         break
+      }
       case 'AT_DetachPartitionFinalize':
         d.compatibility.push('destructive')
         d.underivedParts = true
@@ -1492,6 +1536,34 @@ function createFunction(d: Draft, body: JsonNode): void {
   d.compatibility.push(bool(body['replace']) ? 'potentially_breaking' : 'additive')
 }
 
+/**
+ * Whether a created relation is temporary: `TEMP`, `TEMPORARY` or `LOCAL TEMP` (relpersistence
+ * `t`), or created in a `pg_temp` schema. A temporary table is session-private and gone at the end
+ * of the session: it is never a created persistent table, never an expectation of the migration,
+ * and an unqualified name of it does not resolve through the migration's search path (review
+ * REV-MIG round 2, P1-1b).
+ */
+function isTemporary(value: unknown, rel: { schema: string | null; name: string }): boolean {
+  const n = nodeType(value)
+  const body = n?.type === 'RangeVar' ? n.body : obj(value)
+  return (
+    str(body['relpersistence']) === 't' ||
+    (rel.schema !== null && /^pg_temp(_\d+)?$/.test(rel.schema))
+  )
+}
+
+/** A temporary table: an object in `pg_temp`, no `createdTable`, no expectation. */
+function temporaryTable(
+  d: Draft,
+  rel: { schema: string | null; name: string },
+  kind: string,
+): void {
+  d.kind = kind
+  d.objects.push({ kind: 'table', schema: 'pg_temp', name: rel.name, action: 'create' })
+  d.compatibility.push('additive')
+  d.sessionOnly = true
+}
+
 function createTable(d: Draft, body: JsonNode, rel: { schema: string | null; name: string }): void {
   const ifNotExists = bool(body['if_not_exists'])
   d.kind = `CREATE TABLE${ifNotExists ? ' IF NOT EXISTS' : ''}`
@@ -1755,6 +1827,10 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
         d.underivedParts = true
         return d
       }
+      if (isTemporary(body['relation'], rel)) {
+        temporaryTable(d, rel, 'CREATE TEMP TABLE')
+        return d
+      }
       createTable(d, body, rel)
       return d
     }
@@ -1834,6 +1910,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
           )
         } else if (renameType === 'OBJECT_TABLE') {
           d.objects.push({ kind: 'table', ...rel, action: 'rename' })
+          d.details.renamedTo = { schema: rel.schema, name: newname }
           d.expectations.push(
             { kind: 'relation', ...rel, relkinds: ['r', 'p'], present: false },
             {
@@ -1846,6 +1923,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
           )
         } else {
           d.objects.push({ kind: 'relation', ...rel, action: 'rename' })
+          d.details.renamedTo = { schema: rel.schema, name: newname }
           d.underivedParts = true
         }
       } else {
@@ -1969,6 +2047,11 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       const matview = body['objtype'] === 'OBJECT_MATVIEW'
       d.kind = matview ? 'CREATE MATERIALIZED VIEW' : 'CREATE TABLE AS'
       if (bool(body['if_not_exists'])) d.conditionalForm = true
+      if (rel !== null && !matview && isTemporary(into['rel'], rel)) {
+        temporaryTable(d, rel, 'CREATE TEMP TABLE AS')
+        d.underivedParts = true
+        return d
+      }
       if (rel !== null) {
         d.objects.push({ kind: matview ? 'materialized_view' : 'table', ...rel, action: 'create' })
         d.expectations.push({
@@ -2278,8 +2361,40 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       d.compatibility.push('additive')
       d.underivedParts = true
       return d
+    case 'AlterObjectSchemaStmt': {
+      // ALTER TABLE … SET SCHEMA moves the relation under a new name and takes ACCESS EXCLUSIVE
+      // like every ALTER TABLE (review REV-MIG round 3, R3-2); other object kinds as before.
+      const objtype = str(body['objectType'])
+      const rel = rangeVar(body['relation'])
+      const newschema = str(body['newschema'])
+      if (objtype === 'OBJECT_TABLE' && rel !== null && newschema !== null) {
+        d.kind = 'ALTER TABLE SET SCHEMA'
+        d.locks.push({
+          mode: 'ACCESS EXCLUSIVE',
+          on: qualified(rel),
+          duration: 'brief',
+          severity: 'high',
+        })
+        d.objects.push({ kind: 'table', ...rel, action: 'rename' })
+        d.details.renamedTo = { schema: newschema, name: rel.name }
+        d.expectations.push(
+          { kind: 'relation', ...rel, relkinds: ['r', 'p'], present: false },
+          {
+            kind: 'relation',
+            schema: newschema,
+            name: rel.name,
+            relkinds: ['r', 'p'],
+            present: true,
+          },
+        )
+        d.compatibility.push('potentially_breaking')
+        return d
+      }
+      d.compatibility.push('unknown')
+      d.underivedParts = true
+      return d
+    }
     case 'AlterOwnerStmt':
-    case 'AlterObjectSchemaStmt':
     case 'AlterFunctionStmt':
     case 'AlterDomainStmt':
     case 'AlterTypeStmt':
@@ -2408,11 +2523,15 @@ export function analyzeMigrationSql(
     if (d.compatibility.length === 0) d.compatibility.push('unknown')
     const at = positions[index] ?? { line: 1, column: 1, byteOffset: 0 }
     const coverage: Coverage =
-      d.expectations.length === 0
-        ? 'underived'
-        : d.underivedParts || d.procedural
+      d.expectations.length === 0 && d.sessionOnly
+        ? d.underivedParts || d.procedural
           ? 'partly_derived'
           : 'derived'
+        : d.expectations.length === 0
+          ? 'underived'
+          : d.underivedParts || d.procedural
+            ? 'partly_derived'
+            : 'derived'
     statements.push({
       index,
       type: statement.type,

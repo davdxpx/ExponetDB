@@ -60,7 +60,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-38 | License basis of copied Supabase UI files (Apache-2.0 repository vs MIT package declarations) | open | comply with the superset: Apache-2.0 text, retained copyright line, prominent change notice in every header, and the MIT notice text ([ADR-0030](../01-architecture/adr/0030-supabase-ui-source-adoption.md) §4) | release of the Wave 8 Web App (not its development) | yes |
 | OD-39 | Hosting of the design-system app | open | (a) not deployed: built and checked locally and in CI only, until a reader outside the repository needs it | publishing `apps/design-system`; not G8 | yes |
 | OD-40 | The SQL editor component under the Web App's CSP | **resolved 2026-10-13** | option (a): CodeMirror 6 mounted in a shadow root behind the editor interface, built to work and look like Supabase's SQL editor (tabs, completion, formatting, results grid, shortcuts); the CSP stays strict; Monaco is not used | (was the SQL section and the diff viewers) | decided |
-| OD-41 | Connection details for people without `registry.manage` | open | (a) keep endpoint addresses to registry administrators; the Connect panel (secret-free) is built for them; revisit with option (c) (non-production only) when a consumer team asks | a Connect panel for other readers | yes |
+| OD-41 | Connection details for people without `registry.manage` | open | (a) keep endpoint addresses to registry administrators; the Connect panel (secret-free) is built for them; revisit with option (c) (non-production only) when a consumer team asks. Maturation UXT-1 F-04 (2026-12-05) is that ask; MIG recommends (c) now | a Connect panel for other readers | yes |
 | OD-42 | How the read-only table browser reads rows | open | (a) one data-read path: the Web App sends a `SELECT` built from catalog identifiers (always quoted) and bind parameters through the existing query endpoint, which admits, masks, caps and audits it | nothing (built on (a)) | yes |
 | OD-43 | A read of a cluster's PostgreSQL roles and its permission | open | (b) `nodes.read`, the permission that already shows the cluster's desired roles; attributes, connection limits and memberships, never verifiers | the Roles page of the schema browser | yes |
 | OD-44 | Server-side DDL generated for display | open | (a) not in V1: definitions are shown as the catalog stores them; no generated `CREATE` text and no migration drafted from a schema diff | table definitions, ERD "copy as SQL", "draft from this diff" | yes |
@@ -92,6 +92,11 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-71 | Wave 11: from an observed target to a managed one | **open** (reviews of ADR-0039, 2026-11-04); nothing is built | (a) a one-way adoption `observed → managed` of the same target onto a new placement: the marker is stamped and the generation raised, so the path and the target id stay (C-4); (b) reuse of the path only when every earlier target at it is observed and decommissioned | Wave 11 (entry condition) | yes, (a) recommended |
 | OD-72 | A production baseline that covers bundles applied outside ExponetDB | **resolved 2026-11-04** (owner, REOSA production session) | build it: the baseline of a target can name stored bundles whose effect the imported history already holds; they become ledger rows of their own, checked by the baseline's verification | REOSA production as a managed target (P2 below) | decided |
 | OD-73 | The worker's own catalog refresh | **resolved 2026-11-09** (owner) | the worker plans and accepts `backup.catalog.refresh` as the system every 5 minutes per cluster with an observed repository, one open refresh at a time | the protection state of REOSA production (no longer `unknown` for want of a refresh); `BACKUP_REQUIRED` at production approvals | decided |
+| OD-74 | Break-glass without an external notification channel (maturation BG) | **open**; provisional decision D-2 built | (a) allow an acknowledged degraded mode: only in-product notification, capped at 30 minutes and 3 uses whatever the tier, independent review; an owner may require an external channel by policy parameter; (b) require an enabled external channel (webhook, later e-mail, OD-21) for every activation | nothing blocked; default (a) is built | yes, (a) recommended |
+| OD-75 | Co-sign or veto window for `critical` break-glass grants with two or more owners (maturation BG) | **open**; provisional decision D-3 (none) built | (a) none: activation proceeds, independent review after; (b) a veto window: the other owners are told, any may approve at once or veto, without a veto the activation proceeds after 10 minutes; (c) a required second owner's approval | nothing blocked; default (a) is built | yes, (b) recommended for `critical` |
+| OD-76 | The set of rules break-glass may override (maturation BG) | **open**; provisional decision D-4 built | (a) the code's set (five tagged rules), never an approval requirement, never the critical cooling period, the documents corrected to the code; within it D-19: no grant for connection plans, the terminate statement never ends replication or backup sessions; (b) a wider set | nothing blocked; default (a) is built | yes, (a) recommended |
+| OD-77 | Numeric defaults of break-glass (maturation BG) | **open**; provisional decision D-5 built as policy parameters | (a) as built: risk tiers elevated 120 min / 10 uses, high 60 / 5, critical 30 / 3, degraded 30 / 3; default 1 use (D-17); one active grant per person and target; 4 activations and 360 grant-minutes per day; review due at the end, overdue after 7 days; escalation after 15 minutes; (b) other values (owner-only parameter changes) | nothing blocked; default (a) is built | yes |
+| OD-86 | Verify-check details are target data | **open** (provisional default taken 2026-12-05, D-MIG-5) | on production a failing check's `detail` only for a person who may read production rows (`data.read`, `humans_only` for agents, no sensitive columns on the target); a marker for everyone else; nonprod unchanged | nothing (the default is built) | yes |
 | OD-70 | Control Store disk and bundle ingest | **decided** 2026-11-02, see the section (verification campaign VC-001, S6-D2, C1-D2) | built for confirmation: every ingest audited, 64 MiB per identity per 24 h; open: the quota value, disk thresholds and a disk component in installation health, restart policy and a WAL volume, an audited purge of never-planned revisions despite the append-only rule, a general REST rate limit, P0 or P1 | confirm the built part; warn at 80 % and refuse ingest at 90 % from a configured volume size; purge only revisions no plan references, human-only with re-authentication; P1 |
 | OD-78 | Four eyes through one's own agent (maturation SEC-03) | open (2026-12-05); nothing is built | (a) with `approval.self-approval` set to `allowed: false`, the plan's person counts as self whatever client proposed the plan (a new `same_person` column in an additive bundle, rule version 2); the default `allowed: true` and OD-9 stay as they are | nothing (only an owner who sets `allowed: false` is affected) | yes |
 | OD-79 | Targeted lockout of a known account (maturation SEC-09) | open (2026-12-05); nothing is built | (b) a lockout bars only the password factor: an enrolled passkey still signs in during the 15 minutes; recheck with OD-21 | nothing | yes |
@@ -794,6 +799,15 @@ History:
   logins on `db.exponet.cloud` are opened to more than the owner). Not
   Wave 4.
 - **Owner decision needed.** Yes (provider and sender domain).
+- **Maturation pointer (2026-12-05, not a resolution).** Break-glass no
+  longer depends on this decision: decisions
+  [D-1 and D-2](../14-roadmap/maturation/decisions.md) of the maturation
+  initiative made "never silent" an in-product notification written with the
+  grant plus a durable outbox (webhook channel first), and allow an
+  acknowledged degraded activation without any external channel. E-mail stays
+  behind this decision as a second channel of the same outbox
+  (`notify.channels.kind = 'email'`); the other notifications of this entry
+  are unchanged.
 
 ## OD-22. Authority needed to register a database whose intended tier is unknown
 
@@ -1373,6 +1387,29 @@ nothing is implemented. Line references are to commit `1966cf4`.
   `verify-full` needs ([OD-17](#od-17-ca-strategy-for-postgresql-server-certificates))
   to the operator's channel.
 - **Recommendation.** (a) until a consumer team asks, then (c).
+- **Evidence (maturation UXT-1 F-04, 2026-12-05).** In the walkthrough a
+  developer bound to staging could not find out how their application
+  connects to staging: the Connect sheet's "Direct connection" and
+  "Application" tabs were locked ("Only registry administrators can see
+  endpoint addresses"), with no definition of who that is (the roles
+  `owner` and `admin` hold `registry.manage`) and no way to ask. This is the
+  "consumer team asks" condition of the recommendation. The maturation
+  session MIG did not implement a change: this entry is still the owner's.
+- **Updated recommendation (MIG, 2026-12-05).** (c): a new read
+  `GET /targets/{id}/connection` (action `target.connection.get`,
+  `targets.read` at the target, **nonprod tier only**; production keeps
+  `registry.manage`) answering the non-secret facts of the target's live
+  placement: endpoint host and port per endpoint kind, database name, TLS
+  server name and the `sslmode` the product expects, pooler mode and login
+  suffix; never a credential, and never for an observed target's observer
+  login. The refusal on production (and for anyone without the read) names
+  the roles that can see it (`owner`, `admin`) and says to ask one of them;
+  the driver settings that need no address (TLS mode, pooler mode, the
+  `psql` and URI templates with placeholders) are shown to every reader
+  (Web App, WEB-1). Until the owner decides, the refusal text is the only
+  change, and it belongs to the Web App and to the structured refusal work
+  of the AGT session (`PERMISSION_DENIED` names no permission or role
+  today).
 - **Blocks.** A Connect panel for readers who are not registry administrators.
 - **Owner decision needed.** Yes.
 
@@ -2189,6 +2226,71 @@ History:
   `unknown` for want of a refresh; its ceiling stays `at_risk` until a lock probe and the
   sub-key check exist ([`protection.ts`](../../packages/backups/src/protection.ts)).
 
+## OD-74. Break-glass without an external notification channel
+
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream BG; discovery report
+  [`break-glass.md` §8.2 (e)](../14-roadmap/maturation/discovery/break-glass.md)). The
+  provisional decision [D-2](../14-roadmap/maturation/decisions.md) is built; OD-21 (the e-mail
+  provider) is independent of break-glass once this is decided.
+- **Question.** May a person activate break-glass when no external channel (webhook, e-mail) is
+  enabled, so that only the in-product notification, the banner and the audit chain record it?
+- **Options.** (a) Yes, in an acknowledged degraded mode: the person acknowledges that only the
+  in-product notification exists, the grant is capped at 30 minutes and 3 uses whatever its
+  tier, and its review must be done by another owner or admin when one exists; an owner can
+  require an external channel with the parameter `degradedAllowed` of rule
+  `breakglass.notification-minimum`. (b) No: every activation needs an enabled external channel.
+- **Default if undecided.** (a), as built (D-2): refusing break-glass because a webhook is not
+  configured would recreate the circular dependency it exists to break.
+- **Owner check.** Confirm (a) or switch to (b) by the policy parameter (owner-only).
+
+## OD-75. Co-sign or veto window for critical break-glass grants
+
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream BG; discovery report
+  [`break-glass.md` §8.4](../14-roadmap/maturation/discovery/break-glass.md)). The provisional
+  decision [D-3](../14-roadmap/maturation/decisions.md) (none) is built.
+- **Question.** Where two or more owners exist, should a `critical` grant need a second owner
+  before it takes effect?
+- **Options.** (a) None: the activation proceeds; the review afterwards must be independent.
+  (b) A veto window: the other owners are told, any of them may approve at once or veto; without
+  a veto the activation proceeds after 10 minutes. (c) A required approval of a second owner.
+- **Default if undecided.** (a), as built (D-3): break-glass is the path for when others are
+  unreachable. (b) is the recommended later option for `critical` grants; it is not built.
+- **Owner check.** Choose (a), (b) or (c); (b) and (c) need new work.
+
+## OD-76. The set of rules break-glass may override
+
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream BG; discovery report
+  [`break-glass.md` §5](../14-roadmap/maturation/discovery/break-glass.md)). The provisional
+  decision [D-4](../14-roadmap/maturation/decisions.md) is built and the documents were corrected
+  to the code; [D-19](../14-roadmap/maturation/decisions.md) is an owner question within it.
+- **Question.** Which policy rules may a break-glass grant override?
+- **Options.** (a) The code's set: the five rules tagged with a risk tier
+  (`migration.staging-evidence`, `migration.staging-verify-digest`,
+  `migration.dependencies-verified`, `migration.destructive-backup`,
+  `connections.replication-protect`); never an approval requirement, never the critical cooling
+  period. Within it (D-19): connection plans take no grant, because the terminate statement never
+  ends replication or backup sessions, so overriding `connections.replication-protect` could not
+  take effect; whether a person may ever end such a session under break-glass is part of this
+  question. (b) A wider set.
+- **Default if undecided.** (a), as built (D-4, D-19).
+- **Owner check.** Confirm (a), and decide the connection-plan part of D-19.
+
+## OD-77. Numeric defaults of break-glass
+
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream BG; discovery report
+  [`break-glass.md` §8.6 and §8.7](../14-roadmap/maturation/discovery/break-glass.md)). The
+  provisional decisions [D-5](../14-roadmap/maturation/decisions.md) and
+  [D-17](../14-roadmap/maturation/decisions.md) are built as policy parameters.
+- **Question.** Are the built numeric defaults right?
+- **Options.** (a) As built: risk tiers elevated 120 minutes / 10 uses, high 60 / 5, critical
+  30 / 3, the degraded mode 30 / 3 whatever the tier; a grant's default is 1 use; one active
+  grant per person and target; at most 4 activations and 360 grant-minutes per person and target
+  a day; review due when the grant ends and overdue after 7 days, which refuses new activations
+  of that person; escalation to every owner and admin after 15 minutes without an
+  acknowledgement. (b) Other values, set by the owner as policy parameters.
+- **Default if undecided.** (a), as built (D-5, D-17).
+- **Owner check.** Confirm (a) or name other values; a change that lowers safety is owner-only.
+
 ## OD-78. Four eyes through one's own agent
 
 - **Status.** OPEN (2026-12-05, maturation initiative, security workstream SEC, finding SEC-03).
@@ -2322,6 +2424,18 @@ History:
 
 - **Status.** OPEN (raised 2026-12-05 by the maturation workstream STAB, finding STB-05, kept
   open by the review REV-STAB F2). Pre-existing: these kinds never had a dispatch re-check.
+- **Provisional decision.** Option (a) is adopted provisionally by the orchestrating session's
+  [D-25](../14-roadmap/maturation/decisions.md) (2026-12-05, review REV-ACC R-1), because
+  time-bound and incident access make a lapsed applier routine: the access kinds re-check the
+  applier's live authority (`planAuthorityHolds`) and the approvals at dispatch, without the
+  registry policy re-check, and fail `GRANT_REVOKED` before anything runs. The exemption list is
+  empty. Stays open for the owner's confirmation. **Remainder** (REV-ACC R-11): the dispatch
+  re-check holds the kind's base permission (`access.manage`, `policy.manage`) only; the
+  access engine's owner-only and anti-escalation rules (`access.owner-only`,
+  `access.no-self-escalation`, `access.policy-safety`) run at plan and apply, not again at
+  dispatch, so an applier demoted from owner to admin between apply and dispatch still has an
+  owner-only change run. Closing it needs `reevaluateAccessPlan` for the recorded actor in the
+  dispatch transaction.
 - **Question.** The worker's dispatch admission re-checks authority, policy and approvals for
   every kind it runs except the five `access.*` kinds (`access.role_binding.create`,
   `access.role_binding.delete`, `access.identity.enable`, `access.identity.erase`,
@@ -2340,6 +2454,29 @@ History:
   acceptance criterion of (a) is an empty exemption list with an integration case that revokes
   `access.manage` between accept and dispatch.
 
+
+## OD-86. Verify-check details are target data
+
+- **Added.** 2026-12-05 (maturation initiative, review REV-MIG round 2 of the
+  MIG workstream; pre-existing since Wave 6).
+- **Question.** Who may read the `detail` of a failing `verify.sql` check?
+  It is a value read from the target's rows (the first failing row), and it
+  was returned to everyone with `targets.read` (the operation view, REST,
+  Web App, MCP `operation_get` and the other tools that return an
+  operation, `migration.get`) on every tier, production included: a viewer
+  or an agent could read production values that `sql_query` would refuse
+  them (OD-13 (a)) or mask.
+- **Options.** (a) on production, only to a caller who may read the
+  target's rows as `sql_query` would, and only when the target has no
+  sensitive columns; a marker for everyone else; nonprod unchanged;
+  (b) (a) on every tier; (c) never store a `detail` (only the check name and
+  outcome), on every tier.
+- **Provisional default (D-MIG-5, built).** (a), see
+  [`verification.md` §4.4](../04-migrations/verification.md#44-result-contract).
+- **Recommendation.** (a); revisit (b) if nonprod targets hold copies of
+  real data.
+- **Blocks.** Nothing.
+- **Owner decision needed.** Yes.
 ## Decisions of the verification campaign fixes (2026-11-02, under the owner's delegation)
 
 On 2026-11-02 the owner told the fix session of the verification campaign of 2026-10-28
@@ -2514,3 +2651,27 @@ the session. **[DECIDED]** 2026-10-13, source: the owner
 | # | Date | Topic | Decision |
 |---|---|---|---|
 | S11 | 2026-10-21 | Server providers with logos | "Real icons give an application a lot of quality; they are no dependency once copied into the project." The `provider` of a server becomes a long list of well-known providers, each shown with its logo to the left of its name. The selection of the providers and the source of the logos are the implementing session's choice: the list in [`../01-architecture/domain-model.md` §3.2](../01-architecture/domain-model.md#32-physical-layer) (additive; the four Wave 4 values keep their meaning; [OD-49](#od-49-the-server-provider-enum-and-apiv1-ga) for GA) |
+
+## OD-95. Time-bound access defaults
+
+**[OPEN]** (raised 2026-12-05 by the maturation workstream ACC, finding F-2 of
+the UXT-3 walkthrough.) Role bindings may now end
+([`../08-auth-and-security/authorization.md` §3.2](../08-auth-and-security/authorization.md#32-time-bound-bindings-and-incident-access)).
+The workstream took these defaults; each is reversible in code:
+
+1. A binding without an end that reaches production stays allowed (the
+   maturation order said so) and is flagged in the access review. Option: an
+   owner-only policy parameter that requires an end for production-reaching
+   bindings of non-owners.
+2. The incident preset grants `viewer`, `operator` or `developer` on one
+   target for at most 24 hours with a reason. A built-in **data reader** role
+   (`targets.read`, `schema.read`, `data.read`, nothing else) would make the
+   narrowest incident grant possible; it needs a new role, a new Control Store
+   bundle seeding it and a contract change of `RoleId`. Not built.
+3. Longest end of any binding: 365 days (the Control Store allows 366).
+4. The access review shows no last use of a binding: recording it would
+   write on every authorized request. Option: a throttled per-binding
+   last-use record like the API keys' (5 minutes).
+5. Incident access needs no second person; an approval rule for production
+   access grants (UXT-3 F-S4) is a separate question for the approvals work.
+

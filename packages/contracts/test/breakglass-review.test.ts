@@ -119,3 +119,23 @@ describe('the review note', () => {
     expect(BreakGlassReviewRequestSchema.safeParse({ note: 'x', extra: 1 }).success).toBe(false)
   })
 })
+
+describe('break-glass v2 actions (maturation BG)', () => {
+  it('admit the Web App and the first-party CLI only, never MCP or CI (decision D-6)', () => {
+    for (const id of [
+      'breakglass.activate',
+      'breakglass.revoke_own',
+      'breakglass.revoke',
+      'breakglass.read',
+      'me.breakglass.list',
+      'me.breakglass.availability',
+      'me.notifications.list',
+      'me.notifications.acknowledge',
+    ] as const) {
+      const a = ACTIONS[id]
+      expect(a.humanOnly, id).toBe(true)
+      expect(a.clientKinds.includes('mcp'), id).toBe(false)
+      expect(a.clientKinds.includes('ci'), id).toBe(false)
+    }
+  })
+})

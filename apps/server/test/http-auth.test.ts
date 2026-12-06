@@ -58,7 +58,10 @@ describe('served routes (Wave 2 and 4 to 9)', () => {
         .map(({ route }) => actionDefinition(route.action).wave),
     )
     for (const wave of servedWaves) {
-      expect(['2', '3A', '3B', '4', '5', '6', '7', '8', '9', 'M'], `wave ${wave}`).toContain(wave)
+      expect(
+        ['2', '3A', '3B', '4', '5', '6', '7', '8', '9', 'M', 'M-BG'],
+        `wave ${wave}`,
+      ).toContain(wave)
     }
   })
 
@@ -84,6 +87,28 @@ describe('served routes (Wave 2 and 4 to 9)', () => {
     ])
   })
 
+  it('serves every break-glass v2 route of the maturation (M-BG), each with a handler', () => {
+    const served = servedRoutes()
+      .filter(
+        ({ route }) => isActionId(route.action) && actionDefinition(route.action).wave === 'M-BG',
+      )
+      .map(({ route }) => route.operationId)
+      .sort()
+    expect(served).toEqual([
+      'acknowledgeMyNotification',
+      'getBreakGlassGrant',
+      'getMyBreakGlassAvailability',
+      'listMyBreakGlassGrants',
+      'listMyNotifications',
+      'listNotificationChannels',
+      'planNotificationChannel',
+      'planNotificationChannelChange',
+      'revokeAllBreakGlassGrants',
+      'revokeBreakGlassGrant',
+      'revokeMyBreakGlassGrant',
+    ])
+  })
+
   it('serves the Wave 6 routes built so far, each with a handler', () => {
     const served = servedRoutes()
       .filter(
@@ -93,6 +118,7 @@ describe('served routes (Wave 2 and 4 to 9)', () => {
       .sort()
     expect(served).toEqual([
       'activateBreakGlass',
+      'activateBreakGlassOnTargets',
       'cancelOperation',
       'cancelStepUp',
       'confirmStepUp',

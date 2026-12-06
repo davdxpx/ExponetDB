@@ -1,0 +1,20 @@
+schema: exponetdb.migration/v1
+id: 01M93WN1ZZDNKQ52TNYJ73X5JG
+name: notification-outbox
+description: |
+  A durable notification outbox (maturation BG, 2026-12; break-glass.md §8.2,
+  decision D-1): in-product notifications per recipient written in the same
+  transaction as the event they announce, their acknowledgements, the
+  external channels (webhook now, e-mail behind OD-21) changed only by their
+  own operations, and the external deliveries the worker attempts and retries
+  with backoff until sent or abandoned. Additive: a new schema; no existing
+  object changes.
+dependsOn:
+  - 01M93WN10PSR255YCCAVMG5VK7
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql
