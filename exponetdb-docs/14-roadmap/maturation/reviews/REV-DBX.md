@@ -351,3 +351,141 @@ round-1 P2 findings are resolved. No new P0, P1 or P2.
 | Lab walk | NOT EXECUTED (image build); the PKI retrofit was read in code |
 
 Note: the test containers had exited midway through. `cloud-session.sh` started dockerd but not the stopped containers, so I started them with `docker start`. The first integration attempt failed with `ECONNREFUSED`, which was the environment, not the code; the re-run above passed.
+
+---
+
+## Round 3 (2026-12-06): DBX head `98e9cacf` (on main `53eceba3`)
+
+Scope: the fixes from the UXT-2 round-2 walkthrough, chiefly `b91da630` (F-N1:
+a failed `target.register` is failed with its cause and can be resumed) and
+`95796947` (cluster plans record the declared registry tier, OD-22). I also
+read the P3 UI commits.
+
+### Verdict, round 3
+
+**Merge.** No P0, P1 or P2. Two P3 notes follow.
+
+### Focus points
+
+**(1) Outcome classification: a committed stamp is never reported `not_applied`. CONFIRMED by tracing the code; the integration tests also pass.**
+
+`stampTarget` sets `statementsDone = true` as the last action inside the
+transaction callback. `TargetSession.transaction` (`session.ts:707`) runs
+`BEGIN`, then the callback, then `COMMIT`, and on any error a `ROLLBACK`
+(only if the session is still usable).
+
+- **Error before `COMMIT`.** The flag is false, so the stamp fails with
+  `StampRefused('stamp_failed')` and the operation is `failed/not_applied`.
+  PostgreSQL never commits a transaction it did not receive `COMMIT` for. A
+  client-side timeout or a dropped socket during a statement ends the
+  backend's transaction by `ROLLBACK` or by disconnect, never by a commit.
+- **Error during `COMMIT`.** This covers `statement_timeout` during
+  `COMMIT`, a network drop after `COMMIT` was sent, and a deferred-trigger
+  error. The flag is true, the error is rethrown, `writing` is true, and the
+  outcome is `unknown`, which goes to reconciliation. A deferred-trigger
+  failure of `COMMIT` is in fact rolled back, so `unknown` is conservative
+  there, which is allowed.
+- **Error after `COMMIT`.** The read-back `readMarker` fails with
+  `marker_missing`, or the advisory-lock `release()` throws in the inner
+  `finally`. The error is not a `StampRefused`, so the outcome is `unknown`.
+  A `release()` that throws after a `stamp_failed` also replaces that error
+  with `unknown`: conservative, see R3-2.
+- **`StampRefused` from the second preflight inside `stampTarget`.** This
+  fires before the transaction, under the same lock, so nothing was written
+  and `not_applied` is correct.
+
+**(2) Resume path. Sound.** The resume reuses the target id at generation 1.
+`preflightStamp` runs under the schema lock before `#record` and again
+inside `stampTarget`. It reads the marker first:
+
+- another installation's marker is refused (`foreign_installation`);
+- another target's marker is refused (`other_target`);
+- another generation is refused (`generation_mismatch`);
+- the same marker means a retry (`already_stamped`), which writes nothing.
+
+Planning (`inspectForRegistration`) applies the same refusals with an
+observer session.
+
+A race with another installation is safe. That installation takes a
+different advisory key. If both find the database fresh, whichever commits
+second fails inside its transaction (the `exponetdb` schema or the marker
+already exists). That failure is `stamp_failed` and is rolled back, so
+nothing is adopted. A different database under the same path collides with
+the `registered` target's placement in `#record` (`REGISTRY_CONFLICT
+target_state`).
+
+**(3) The grant check is a read-only probe. Sound.**
+
+- `ledgerOwnerCanCreate` runs a constant `SELECT has_database_privilege(<literal role>, current_database(), 'CREATE')`.
+- At planning it runs on the observer session; at apply, inside `preflightStamp`, on the migrator session.
+- No superuser login and no write.
+- The ledger owner's CREATE from `PUBLIC` or from a role membership counts as the stamp's own `SET LOCAL ROLE` would see it.
+
+**(4) Tier recording does not change authority. CONFIRMED by tracing every combination.**
+
+For a cluster subject, the authorization engine (`engine.ts` `#plan`) takes
+`prod` if either the live chain or the recorded tier is `prod`; otherwise
+the recorded tier, else the chain. The live chain's tier (`subjects.ts`) is
+`prod` if derived or declared is `prod`, else `derived ?? declared`. The new
+recorded tier (`clusterRegistryTier`) is `prod` if derived or declared is
+`prod`, `nonprod` if declared `nonprod`, else undefined.
+
+| derived | declared | old recorded tier | new recorded tier | authorized tier |
+|---|---|---|---|---|
+| – | – | – | – | – (unknown, production authority), same as before |
+| nonprod | – | nonprod | – | nonprod via the chain, same as before |
+| – | nonprod | – | nonprod | nonprod, same as before |
+| nonprod | nonprod | nonprod | nonprod | nonprod, same |
+| nonprod | prod | nonprod | prod | prod (the chain already said prod), same |
+| prod | any | prod | prod | prod, same |
+
+No policy rule applies to `registry.endpoint.*`, `registry.database.*`,
+`registry.cluster.confirm` or `registry.cluster.retire`. For
+`registry.cluster.adopt_agent` the function was only renamed. The recorded
+tier is therefore display only for these plans, as the commit says.
+
+### Findings, round 3
+
+**R3-1 (P3): `failed/not_applied` leaves Control Store records.**
+
+- **What.** A `stamp_failed` comes after step 2 (`#record`), so the target
+  stays `registered` with its placement while the operation says
+  `applyOutcome: not_applied`.
+- **Why it is not wrong.** This is by design (the resume) and documented in
+  registry.md, and nothing was written to the database.
+- **What is missing.** Neither the operation's failure text nor the plan
+  page says that the Control Store keeps a `registered` target and that
+  re-planning the same database and path finishes it. Only the register page
+  shows it ("registration not finished").
+- **Fix.** Name it in the `stamp_failed` remediation (for example "the
+  target stays registered; plan the same database with path X again"), or
+  attach the target link to the failure.
+
+**R3-2 (P3): a dropped connection during the stamp is still `unknown`.**
+
+- **What.** If the socket breaks before `COMMIT`, the session is unusable,
+  so `release()` (the advisory unlock) throws in the inner `finally` and
+  replaces the `StampRefused('stamp_failed')`. The operation goes to
+  reconciliation although the rollback is certain.
+- **Why it is acceptable.** It is conservative (fail closed), and
+  reconciliation reads the marker.
+- **The remaining gap.** This is the one way the original F-N1 symptom (a
+  target waiting on an unknown outcome) can still occur.
+- **Fix.** In `register.ts`, prefer the `StampRefused` when `release()`
+  fails after it, for example by catching the release error in the inner
+  `finally` once `stampTarget` has thrown `StampRefused`. The advisory lock
+  is a session lock and ends with the session anyway.
+
+### Checks, round 3 (this container, `98e9cacf`)
+
+| Check | Result |
+|---|---|
+| `typecheck`, `check`, `boundaries`, `golden:check`, `secrets`, `verify:generated` | pass |
+| `golden:history origin/main` | intact (453 vectors, 21 frozen bundles, 91 tool versions unchanged, 0 newly pinned) |
+| `git merge-tree origin/main HEAD` | clean |
+| `packages/registry` integration | pass, 7 files, 66 tests |
+| `packages/postgres` integration | pass, 13 files, 498 tests |
+| `apps/server` integration (whole suite) | pass, 39 files, 535 tests |
+
+The test containers had exited again (Docker); they were restarted with
+`docker start` before the runs.
