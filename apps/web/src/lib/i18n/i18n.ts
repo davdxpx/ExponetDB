@@ -1,15 +1,54 @@
 import { ApiError, CLIENT_CODES } from '../api/errors.ts'
-import { type Catalog, en, type MessageKey } from './en.ts'
+import type { Catalog, MessageKey } from './en.ts'
+import { coreMessages } from './messages/core.ts'
 
 export type { MessageKey } from './en.ts'
 
 export type MessageParams = Readonly<Record<string, string | number>>
 
-let catalog: Catalog = en
+/**
+ * The active catalog. The entry chunk holds only the core messages (the crash and not-found
+ * pages, errors); the whole catalog is its own chunk, which the root route loads before any page
+ * renders (`loadCatalog`), in parallel with the page's own chunk. Keeping it out of the entry is
+ * what keeps the entry within its bundle budget (`scripts/budgets.ts`).
+ */
+let catalog: Readonly<Partial<Record<MessageKey, string>>> = coreMessages
+let loading: Promise<void> | undefined
+let complete = false
+
+/**
+ * Whether the whole catalog is installed. Before it is (or when its chunk failed to load) only
+ * the core messages exist; the crash page then says that the page's words could not be loaded
+ * instead of claiming the page failed to draw (review REV-WEB-BUNDLE).
+ */
+export function catalogLoaded(): boolean {
+  return complete
+}
 
 /** Replaces the active catalog (a later German catalog; tests). */
-export function useCatalog(next: Catalog): void {
+export function installCatalog(next: Catalog): void {
   catalog = next
+  complete = true
+  loading = Promise.resolve()
+}
+
+/** The earlier name of `installCatalog`, kept for callers on other branches. */
+export const useCatalog = installCatalog
+
+/** Loads the whole English catalog once; every later call answers the same promise. */
+export function loadCatalog(): Promise<void> {
+  loading ??= import('./en.ts').then(
+    (module) => {
+      catalog = module.en
+      complete = true
+    },
+    (error: unknown) => {
+      // A failed chunk read may succeed on the next navigation.
+      loading = undefined
+      throw error
+    },
+  )
+  return loading
 }
 
 const PLURAL_RULES = new Intl.PluralRules('en')
@@ -25,7 +64,9 @@ const PLURAL = /\{([A-Za-z]+), plural, one \{([^{}]*)\} other \{([^{}]*)\}\}/g
  * that shows, never a silent blank). The result is plain text; React renders it as text.
  */
 export function t(key: MessageKey, params: MessageParams = {}): string {
-  return catalog[key]
+  // Before the catalog loaded only the core keys exist; any other key shows as itself, a bug
+  // that is visible rather than a crash.
+  return (catalog[key] ?? key)
     .replace(PLURAL, (whole, name: string, one: string, other: string) => {
       const value = params[name]
       if (typeof value !== 'number') return whole

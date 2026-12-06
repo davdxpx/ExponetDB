@@ -621,6 +621,8 @@ describe('migrations over REST', () => {
       verificationOutcome: 'passed',
       nextAction: 'none',
       waitingFor: null,
+      // Maturation F-16: the operation names its target by path, like its plan.
+      subject: { targetId: ids.stagingTarget, targetPath: `${slug}/platform/staging` },
       // The driver's steps, from the operation's events (what a CLI watch shows).
       steps: [
         expect.objectContaining({ index: 0, name: 'execute', state: 'succeeded' }),
@@ -1187,6 +1189,62 @@ describe('break-glass v2 end to end (UXT-4)', () => {
     // Nothing ran.
     await drive()
     expect((await operation(applied.body.id)).state).toBe('canceled')
+  })
+
+  it('invalidates a plan under an ended grant whose stored body holds an escaped NUL (VC-056)', async () => {
+    const granted = await activateWeb(
+      {
+        rules: ['migration.staging-evidence', 'migration.dependencies-verified'],
+        reason: 'A hotfix whose plan body carries an escaped NUL character.',
+        maxUses: 1,
+        acknowledgeDegradedNotification: true,
+      },
+      silent,
+    )
+    expect(granted.status, granted.text).toBe(201)
+    const planned = await productionPlan('uxt-nul-body', granted.body.grantId)
+    expect(planned.status, planned.text).toBe(201)
+    // A stored body may hold the six characters of an escaped NUL, which bare jsonb refuses. The
+    // fixture edits the stored text (its hash no longer matches, so the plan is not read through
+    // the API here) and restores it afterwards.
+    const original = await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      const before = await c.query('SELECT body FROM operations.plan_bodies WHERE plan_id = $1', [
+        planned.body.id,
+      ])
+      const changed = await c.query(
+        `UPDATE operations.plan_bodies SET body = '{"untrusted":"a\\u0000b",' || substr(body, 2)
+          WHERE plan_id = $1`,
+        [planned.body.id],
+      )
+      expect(changed.rowCount).toBe(1)
+      await c.query('COMMIT')
+      return before.rows[0]?.body as string
+    })
+    try {
+      const revoked = await owner.browser.call(
+        'POST',
+        `/api/v1/me/break-glass-grants/${granted.body.grantId}/revoke`,
+        {},
+        silent,
+      )
+      expect(revoked.status, revoked.text).toBe(200)
+      const state = await db.asSuperuser((c) =>
+        c.query('SELECT state FROM operations.plans WHERE plan_id = $1', [planned.body.id]),
+      )
+      expect(state.rows[0]?.state).toBe('invalidated')
+    } finally {
+      await db.asSuperuser(async (c) => {
+        await c.query('BEGIN')
+        await c.query('SET LOCAL session_replication_role = replica')
+        await c.query('UPDATE operations.plan_bodies SET body = $2 WHERE plan_id = $1', [
+          planned.body.id,
+          original,
+        ])
+        await c.query('COMMIT')
+      })
+    }
   })
 
   // Two concurrent applies: the suite's serve pool (5 connections, up to 2 per apply) bounds N.

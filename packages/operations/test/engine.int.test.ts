@@ -369,6 +369,17 @@ describe('plans and acceptance', () => {
       status: 'refused',
       error: { code: 'BACKUP_REQUIRED', details: { newerThan: 'P1D' } },
     })
+    // An unmet break-glass requirement names its rules (a concurrent acceptance that found the
+    // grant used up meanwhile answered 500 because BREAK_GLASS_REQUIRED needs `rules`).
+    const glass = await newPlan(as('exdb_serve'), {
+      decision: await decision('require', [
+        { kind: 'break_glass', rules: ['migration.staging-evidence'] },
+      ]),
+    })
+    expect(await accept(glass.planId)).toMatchObject({
+      status: 'refused',
+      error: { code: 'BREAK_GLASS_REQUIRED', details: { rules: ['migration.staging-evidence'] } },
+    })
   })
 
   it('at most 20 operations of one actor and client wait for an approval; the plan stays active', async () => {

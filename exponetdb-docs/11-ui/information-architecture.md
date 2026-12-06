@@ -136,8 +136,24 @@ the shell renders "page not found" inside the shell.
 **Access:** People (`/access/people`, identities of kind `human` with their
 active role bindings; invite with the one-time link shown once and never
 cached; a new invitation link; disable inline with an optional audit reason;
-binding, unbinding, enabling and erasure are plans whose review page opens),
-Roles (`/access/roles`, the catalog and who holds each role where) and
+binding, unbinding, enabling and erasure are plans whose review page opens;
+**[DECIDED]** (maturation F-2) the binding form offers "Access ends" (no end,
+1 hour to 365 days; the end is computed on the server clock and named in the
+plan) and an "Incident access" preset (one target, viewer, operator or
+developer, at most 24 hours, a required reason), and a time-bound binding
+shows its end),
+Roles (`/access/roles`, the catalog and who holds each role where),
+**[DECIDED]** (maturation F-2, 2026-12-05) Access review (`/access/review`,
+`GET /access-review`: the live bindings that reach production, who, role,
+where, granted by, since, until, covered production targets, flags with
+"No end" first, last use shown as "Not recorded"; a switch lists every live
+binding; the audit event details show an "Access change" row with who got
+which role where, until when, which key, label and scopes, and that the
+worker executed it for the actor (F-3); the policies page shows an
+"Approvals" section with who may approve, self-approval, the changes that
+need an approval and who may change them, and plans tightening
+self-approval, loosening only for an owner (F-10); an API key row says the
+using client is not recorded (F-14)) and
 Connected applications (`/access/connected-apps`, `GET /grants` with client,
 person, resource, scopes, tiers, expiry and `lastUsedAt`/`lastUseClass`,
 revoke after a confirmation and re-authentication). The OAuth clients page

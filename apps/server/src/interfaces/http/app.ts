@@ -79,7 +79,19 @@ export interface HttpDeps {
   readonly metrics: HttpMetrics
   readonly clock: Clock
   readonly tracing?: Tracing
+  /**
+   * The installation's public origin (`EXPONETDB_PUBLIC_URL`): when it is
+   * `https`, every public response carries `Strict-Transport-Security`
+   * (SEC-06). A plain-HTTP lab or development origin gets none.
+   */
+  readonly publicUrl?: string
 }
+
+/**
+ * Two years, subdomains included, no `preload` (a preload list entry is a
+ * decision of the domain's owner, not of one installation).
+ */
+export const HSTS_VALUE = 'max-age=63072000; includeSubDomains'
 
 type Env = HttpEnv
 
@@ -100,6 +112,7 @@ function base(
   exposure: 'public' | 'internal',
 ): Hono<Env> {
   const build = exposure === 'internal' ? { version: deps.version } : {}
+  const hsts = exposure === 'public' && deps.publicUrl?.startsWith('https://') === true
   const app = new Hono<Env>()
   app.use('*', async (c, next) => {
     const requestId = newRequestId(deps.clock)
@@ -130,6 +143,9 @@ function base(
     }
     c.header('x-content-type-options', 'nosniff')
     c.header('referrer-policy', 'no-referrer')
+    if (hsts) {
+      c.header('strict-transport-security', HSTS_VALUE)
+    }
     // The Web App pages set their own (still strict) policy; everything else gets none at all.
     if (!c.res.headers.has('content-security-policy')) {
       c.header('content-security-policy', "default-src 'none'; frame-ancestors 'none'")

@@ -217,6 +217,17 @@ CIMD ids are portable by design.
   fetched at the authorization endpoint; under `open` it is discovered
   (§3) before the client is checked, and a pending client is approved
   automatically.
+  **[DECIDED]** (maturation SEC-05, 2026-12-05; RFC 9700 §4.11.2) Errors
+  after that point go to the redirect URI **only when it is verified**:
+  the client is first-party or pre-registered, or an administrator
+  approved it (an approval is cleared when the security metadata changes).
+  A client approved automatically under `open` registration has a
+  redirect URI nobody reviewed; its request errors are the local error
+  page with the reason `request_invalid`, so that no anonymous DCR or CIMD
+  registrant can use `/oauth/authorize` to bounce a browser from the
+  installation's domain to a site of its choice before anyone signs in. A
+  valid request of such a client still goes to consent, where the person
+  sees the redirect host.
 - The validated request is stored on the server for 10 minutes under the
   hash of an opaque handle (`exar_…`) and bound to the hash of an HttpOnly
   `__Host-exdb_oauth` browser-binding cookie (`SameSite=Strict`, 10
