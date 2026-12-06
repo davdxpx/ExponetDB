@@ -238,6 +238,8 @@ describe('planView of the postgres.* node plans', () => {
             c === 'content_checksum' ? `sha256:${'a'.repeat(64)}` : '2026-10-28T10:00:00.000000Z',
           textOrNull: () => null,
           int: () => 0,
+          // past_expiry (UXT-5 N11): the plan is not past its expiry.
+          bool: () => false,
         },
       ],
     }),
