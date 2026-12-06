@@ -18,6 +18,7 @@ import {
   verifyCsrf,
 } from '../src/index.ts'
 import { SoftAuthenticator } from '../src/testing/authenticator.ts'
+import { breakGlassAfter, openBreakGlassGrant } from './support/breakglass.ts'
 import {
   age,
   ceremonyHandle,
@@ -435,6 +436,9 @@ describe('re-authentication', () => {
 describe('recovery codes', () => {
   it('a recovery code opens a restricted session, ends the other sessions and is used once', async () => {
     const other = sessionSecrets((await passkeyLogin(owner.authenticator)).finished)
+    // REV-BG N-6: a recovery ends the person's break-glass grants and raises the sign-out epoch.
+    const before = await breakGlassAfter(h, 'bgl_none', owner.identityId)
+    const held = await openBreakGlassGrant(h, owner.identityId)
     const step = await passwordLogin(h.deps, meta(), owner.email, PASSWORD)
     const code = owner.recoveryCodes[0] ?? ''
     const recovered = await recoveryCodeLogin(
@@ -444,6 +448,9 @@ describe('recovery codes', () => {
       code.toLowerCase(),
     )
     const signedIn = value(recovered)
+    const afterCode = await breakGlassAfter(h, held, owner.identityId)
+    expect(afterCode).toMatchObject({ revoked: true, cause: 'sessions_revoked' })
+    expect(afterCode.epoch).toBeGreaterThan(before.epoch)
     expect(signedIn.assurance).toBe('recovery')
     expect(signedIn.recoveryRequired).toBe(true)
     expect(await loadSession(h.deps.store, other.token, { userAgent: UA })).toBeUndefined()
@@ -470,6 +477,8 @@ describe('recovery codes', () => {
     )
     expect(value(added).kind).toBe('passkey')
     expect(added.cookies.session).toBeUndefined()
+    // Completing the recovery ends a grant made meanwhile, with no other session left to end.
+    const meanwhile = await openBreakGlassGrant(h, owner.identityId)
     const setup = value(await selfService.totpOptions(h.deps, restricted))
     const replaced = await selfService.replaceTotp(
       h.deps,
@@ -479,6 +488,9 @@ describe('recovery codes', () => {
     )
     expect(value(replaced).kind).toBe('totp')
     const upgraded = await session(sessionSecrets(replaced).token)
+    const afterDone = await breakGlassAfter(h, meanwhile, owner.identityId)
+    expect(afterDone).toMatchObject({ revoked: true, cause: 'sessions_revoked' })
+    expect(afterDone.epoch).toBeGreaterThan(afterCode.epoch)
     expect(upgraded.assurance).toBe('full')
     expect(upgraded.recoveryRequired).toBe(false)
   })

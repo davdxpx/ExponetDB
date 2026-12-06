@@ -252,8 +252,11 @@ ALTER TABLE stepup.step_ups ADD CONSTRAINT step_ups_activation_summary
 -- grants, or commits first and the activation refuses. A session is live while it is not revoked,
 -- not expired and of the identity's current session epoch; a grant while it is active and not
 -- expired. Exactly one of the two credentials is named. The person's sign-out epoch is locked for
--- share after the identity and before the credential (the order a recovery takes them) and must
--- still be p_epoch, the epoch when the activation's request began (REV-BG R3-2). serve may lock
+-- share after the identity and before the credential and must still be p_epoch, the epoch when the
+-- activation's request began (REV-BG R3-2). One lock order for every path that ends a person's
+-- access or grants (REV-BG N-5): the identity first, then owner bindings, the sign-out epoch, then
+-- sessions, OAuth grants and break-glass grants; erase, every recovery and sign-out everywhere
+-- take the identity FOR UPDATE first through breakglass.end_for_identity. serve may lock
 -- no access row itself; this function locks exactly these rows and answers one boolean.
 CREATE FUNCTION breakglass.lock_active_owner(p_identity text, p_session text, p_grant text,
                                              p_epoch bigint)
@@ -270,13 +273,13 @@ BEGIN
   IF (p_session IS NULL) = (p_grant IS NULL) THEN
     RETURN false;
   END IF;
+  SELECT i.state, i.session_epoch INTO identity_state, identity_epoch
+    FROM auth.identities i WHERE i.identity_id = p_identity FOR SHARE;
   FOR b IN SELECT rb.state FROM auth.role_bindings rb
             WHERE rb.identity_id = p_identity AND rb.role_id = 'owner'
             ORDER BY rb.binding_id FOR SHARE LOOP
     owner_active := owner_active OR b.state = 'active';
   END LOOP;
-  SELECT i.state, i.session_epoch INTO identity_state, identity_epoch
-    FROM auth.identities i WHERE i.identity_id = p_identity FOR SHARE;
   INSERT INTO breakglass.signout_epochs (identity_id, epoch) VALUES (p_identity, 0)
   ON CONFLICT (identity_id) DO NOTHING;
   SELECT e.epoch INTO signout_epoch FROM breakglass.signout_epochs e
@@ -301,6 +304,26 @@ BEGIN
 END
 $fn$;
 REVOKE ALL ON FUNCTION breakglass.lock_active_owner(text, text, text, bigint) FROM PUBLIC;
+
+-- Ends a person's break-glass standing on a compromise path (REV-BG N-5, N-6): locks the identity
+-- FOR UPDATE first (the common lock order), raises the sign-out epoch so an activation in flight
+-- refuses, and revokes every open grant of the person as a system revocation. Called by every
+-- recovery (recovery-code login, completed recovery, out-of-band recovery link, operator
+-- recover-owner) and by erase, whatever number of web sessions they end: an attacker may hold only
+-- a CLI token. Answers the number of grants revoked.
+CREATE FUNCTION breakglass.end_for_identity(p_identity text, p_cause text) RETURNS integer
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $fn$
+BEGIN
+  IF p_cause NOT IN ('sessions_revoked', 'identity_erased') THEN
+    RAISE EXCEPTION 'unknown cause' USING ERRCODE = '22023';
+  END IF;
+  PERFORM 1 FROM auth.identities i WHERE i.identity_id = p_identity FOR UPDATE;
+  PERFORM breakglass.bump_signout_epoch(p_identity);
+  RETURN breakglass.revoke_for_identity(p_identity, p_cause);
+END
+$fn$;
+REVOKE ALL ON FUNCTION breakglass.end_for_identity(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION breakglass.end_for_identity(text, text) TO exdb_serve, exdb_worker;
 GRANT EXECUTE ON FUNCTION breakglass.lock_active_owner(text, text, text, bigint) TO exdb_serve;
 
 -- A Web App activation's proof (REV-BG follow-up of F-3): the re-authentication that confirms an

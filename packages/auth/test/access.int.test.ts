@@ -49,6 +49,7 @@ import {
   signIn,
   work,
 } from './support/access.ts'
+import { breakGlassAfter, openBreakGlassGrant } from './support/breakglass.ts'
 import {
   age,
   type Enrolled,
@@ -702,9 +703,16 @@ describe('OD-9 approvals', () => {
     const released = await apply(h, a, s, erase)
     expect(released).toMatchObject({ status: 'accepted', alreadyAccepted: true })
     expect(await state(operationId)).toBe('queued')
+    // REV-BG N-5: erase ends the person's break-glass grants first, under the identity lock.
+    const held = await openBreakGlassGrant(h, victim.identityId)
     expect(await work(h, a, operationId)).toMatchObject({
       state: 'succeeded',
       verificationOutcome: 'passed',
+    })
+    expect(await breakGlassAfter(h, held, victim.identityId)).toMatchObject({
+      revoked: true,
+      cause: 'identity_erased',
+      epoch: 1,
     })
     const erased = await h.db.asSuperuser(
       async (c) =>
