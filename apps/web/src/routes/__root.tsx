@@ -2,6 +2,7 @@ import { createRootRoute, Outlet, useRouterState } from '@tanstack/react-router'
 import { type ReactNode, useEffect } from 'react'
 import { RouteErrorPage } from '../app/error-page.tsx'
 import { titleOf } from '../app/title.ts'
+import { loadCatalog } from '../lib/i18n/i18n.ts'
 import { NotFoundPage } from '../shell/not-found.tsx'
 
 /**
@@ -14,6 +15,8 @@ import { NotFoundPage } from '../shell/not-found.tsx'
  * has one too, so a tree built without `createAppRouter` never shows it.
  */
 export const Route = createRootRoute({
+  // The message catalog outside the core loads here, beside the page's own chunk (`i18n.ts`).
+  loader: () => loadCatalog(),
   errorComponent: RouteErrorPage,
   component: () => (
     <>
