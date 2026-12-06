@@ -566,3 +566,38 @@ path that writes a role binding.
 | The test fails on the old order | With only the delete's `lockIdentityFirst` reverted: `N-7` fails (`expected 'failed' to be 'succeeded'`: the removal is the transaction PostgreSQL aborts), 49 others pass. Restored: 50 of 50. |
 | ACC (`feat/maturation-access-lifecycle`, `b0a9799`, not merged) | Its expiry sweep (`packages/auth/src/access/expiry.ts`) locks lapsed bindings `FOR UPDATE SKIP LOCKED` and revokes them, so the revision trigger then updates the identity: binding → identity. No cycle with an activation, because that branch's `role_bindings_owner_never_expires` CHECK keeps owner bindings out of the sweep, and the activation waits on owner bindings only. When ACC is merged, its own copies of the create, delete and erase paths (written before this fix) must keep `lockIdentityFirst` and `end_for_identity`. Any new binding-write path ACC adds for owners (e.g. an expiry extension or role change) must lock the identity first. Check this in the integration review. |
 | Checks on `970b190` | `http-breakglass` 50 passed; `packages/auth` integration 146 passed; `typecheck`, `check`, `secrets` pass; `golden:history origin/main`: 21 frozen bundles byte-identical, nothing newly frozen |
+
+## 11. Round 7 (`694e65c..a30d909`: `6bafb89`, `a30d909`; 2026-12-06)
+
+Break-glass v2 is on main (#89, #93). This round covers BG's two follow-up commits: N3 (a late
+approval refused), N6 (labels), N11 (agent remediation), N12 (review pending while work is open),
+and the re-versioned MCP plan tools. Same method: code reading and the suites run myself.
+
+### 11.1 Verdict
+
+**Merge.** No P0, P1 or P2. Two P3 notes (§11.3).
+
+### 11.2 Checked
+
+| Focus | Result |
+|---|---|
+| **(1) the `used_up` exception** | It cannot get a second plan approved. An operation exists only after an acceptance, and an acceptance of a plan that overrides rules counts one use in the same transaction (`countBreakGlassUse`, `uses < max_uses` on the database clock). So every operation awaiting approval under a grant already holds its own use. A second plan under a one-use grant is refused at acceptance and has no operation to approve. A batch of two plans needs two operations, hence two counted uses. A resume or rollback plan is a new plan: `planGrant` refuses a used-up grant, and its acceptance counts a use. `approvable` is not tied to `breakglass.uses.operation_id`, but by the above it does not need to be. If a plan carries a grant without overriding a rule, no use is counted and nothing is overridden. |
+| **(2) revocation racing the approval** | The check (`grantEndedFor`, `breakGlassGrantEnded` incl. `HOLDER_ACTIVE`, database clock) is a plain read in the approval transaction, not a lock. A revocation that commits between the check and the approval lets the approval commit; the revocation's `stopWorkUnderGrant` skips an operation row the approval holds (`SKIP LOCKED`). The operation then reaches dispatch, and the dispatch admission refuses it (`BREAK_GLASS_GRANT_ENDED`); the lifecycle sweep (F-9) stops what is left. Nothing runs. The approval path takes no identity, binding or grant lock, so the identity-first order is untouched and no new cycle exists. |
+| **(3) the refusal audit** | `#auditDenial` (the existing `authz.denied` mechanism) writes in its own transaction in the background: best effort by design, a failure goes to `onBackgroundError`, and the refusal stands. It runs after the approver's authorization (no grant-state oracle for the unauthorized). It records the action, the reason `break_glass_grant_ended`, the client and the plan subject; the grant id and state go only into the answer to an authorized approver. No reason, note or identity data. |
+| **(4) labels** | `human #n` / `service #n` from `auth.identities.kind` and `label_number`, the attributed-audit rule (#87), via `LABEL` in SQL and `personLabel`, which validates the format. Shown only where the identity id was already shown: grant records and timeline (owners and admins), notification subjects (their recipients), the holder's own list. Labels are nullable and optional in the contracts, so old notification rows without a label parse. An erased identity keeps its pseudonymous number, as in the audit. |
+| **(5) `WORK_OPEN` bound** | The open states are bounded. `awaiting_approval` under an expired or revoked grant is canceled by the lifecycle (`stopWorkUnderGrant`), at the latest when the grant's time box ends (≤ 2 h). `queued`, `running` and `verifying` end by execution. `needs_reconciliation` is a transient driver state that reconciles to `verifying`, `failed` or `needs_attention`. `needs_attention` (the stuck state) is **not** in `WORK_OPEN`, so a stuck operation does not keep the review pending. |
+| **(6) MCP versions** | `mcp-tool-versions.json` only appends `migration_plan` v3, `migration_resume_plan` v2, `migration_rollback_plan` v3, `plan_get` v3, `plan_withdraw` v3; the earlier digests are unchanged. `golden:history origin/main` (`694e65c`): 91 versions unchanged, 5 newly pinned, 453 vectors unchanged, 21 frozen bundles byte-identical. |
+| Checks on `a30d909` | `typecheck`, `check`, `boundaries`, `golden:check`, `verify:generated`, `secrets` pass. **Whole `apps/server` integration: 39 files, 536 passed**; `apps/server` unit 239; registry 19 + 64; auth 137 + 161; operations 17 + 63; control-store 28 + 119 (unit + integration). |
+
+### 11.3 P3 notes
+
+- **R7-1 (P3) The late-approval refusal is a read, not a lock.** A revocation can commit between the
+  check and the approval (§11.2 (2)). It is safe, because the dispatch admission refuses, but the
+  approver is told "approved" for an operation that will then fail with
+  `BREAK_GLASS_GRANT_ENDED`. Taking the grant row `FOR SHARE` in the approval transaction (the
+  revocation locks it `FOR UPDATE` first) would make the answer truthful.
+- **R7-2 (P3) The denial audit is best effort.** This is the pre-existing `authz.denied` design
+  (a background transaction that never fails the request), now also used for
+  `break_glass_grant_ended`. A refused late approval is therefore not guaranteed to appear in the
+  audit if the store is degraded at that instant. It is acceptable for a refusal (nothing
+  happened), but say so in the operations-engine text that calls it audited.
