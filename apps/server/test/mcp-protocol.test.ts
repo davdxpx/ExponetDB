@@ -1269,6 +1269,50 @@ describe('/mcp limits, headers and records', () => {
   })
 })
 
+describe('/mcp when the Control Store is away (error-model.md: CONTROL_PLANE_DEGRADED)', () => {
+  // The CI race of PR #91: under parallel load the serve role ran out of Control Store
+  // connections (53300) and /mcp answered a generic 500. A store that is away, slow or out of
+  // connections is the documented 503 with Retry-After, as over REST; a real bug stays a 500.
+  const unavailable = () =>
+    Object.assign(new Error('The Control Store is unreachable.'), {
+      name: 'ControlStoreError',
+      code: 'control_store_unavailable',
+      sqlstate: '53300',
+    })
+
+  it('answers 503 CONTROL_PLANE_DEGRADED with Retry-After and the request id', async () => {
+    const { app } = world({
+      available: true,
+      authenticate: async () => {
+        throw unavailable()
+      },
+    })
+    const call = modern('tools/call', { name: 'targets_list', arguments: {} })
+    const res = await post(app, call.body, call.headers)
+    expect(res.status).toBe(503)
+    expect(res.headers.get('retry-after')).toBe('5')
+    const error = errorOf(await rpc(res))
+    expect(error.code).toBe(-32603)
+    expect(error.data).toMatchObject({
+      code: 'CONTROL_PLANE_DEGRADED',
+      requestId: res.headers.get('x-request-id'),
+    })
+  })
+
+  it('keeps a real internal failure a 500 without a code', async () => {
+    const { app } = world({
+      available: true,
+      authenticate: async () => {
+        throw new Error('a bug')
+      },
+    })
+    const call = modern('tools/call', { name: 'targets_list', arguments: {} })
+    const res = await post(app, call.body, call.headers)
+    expect(res.status).toBe(500)
+    expect(errorOf(await rpc(res)).data).not.toHaveProperty('code')
+  })
+})
+
 describe('/mcp is absent without its surface', () => {
   it('stays a NOT_FOUND problem when serve mounts no MCP surface', async () => {
     const registry = new MetricsRegistry()

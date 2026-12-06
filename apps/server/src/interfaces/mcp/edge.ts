@@ -24,6 +24,7 @@ import { createMcpHandler, type McpHttpHandler } from '@modelcontextprotocol/ser
 import type { Context, Hono } from 'hono'
 import { authenticateBearer, authorizationHeaders } from '../http/bearer.ts'
 import type { HttpEnv } from '../http/env.ts'
+import { errorCodeOf } from '../http/request.ts'
 import { checkShape, classify, type RpcMessage } from './classify.ts'
 import { readJson } from './json.ts'
 import { checkHost, checkOrigin, type OriginPolicy, originPolicy } from './origin.ts'
@@ -868,7 +869,19 @@ export function mountMcp(app: Hono<Env>, deps: McpDeps): McpHttpHandler {
       response = await serve(c, record)
     } catch (error) {
       deps.logger.error('mcp.request_failed', { ...describeError(error) })
-      response = rpcError(c.get('requestId'), 500, MCP_ERROR_CODES.internalError, 'Internal error.')
+      // A Control Store that is away, slow or out of connections (53300) is the documented
+      // CONTROL_PLANE_DEGRADED (error-model.md: HTTP 503, Retry-After), as over REST and as the
+      // readiness denial above, never a generic 500; only a real internal failure is a 500.
+      response =
+        errorCodeOf(error) === 'CONTROL_PLANE_DEGRADED'
+          ? rpcError(
+              c.get('requestId'),
+              503,
+              MCP_ERROR_CODES.internalError,
+              'ExponetDB is not ready; retry later.',
+              { data: { code: 'CONTROL_PLANE_DEGRADED' }, headers: { 'retry-after': '5' } },
+            )
+          : rpcError(c.get('requestId'), 500, MCP_ERROR_CODES.internalError, 'Internal error.')
     }
     const durationMs = Math.round(performance.now() - started)
     const ctx = record.ctx

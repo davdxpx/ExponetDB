@@ -343,6 +343,13 @@ export class HostWorld {
   #agent: ChildProcess | undefined
   #helper: ChildProcess | undefined
   #respawnAgent = true
+  #serve: ControlStore | undefined
+
+  /** One serve pool for the world (a pool per call stayed open until the database was dropped). */
+  serveStore(): ControlStore {
+    this.#serve ??= this.db.store('exdb_serve')
+    return this.#serve
+  }
   #respawnHelper = true
   readonly #prefix: string
 
@@ -703,7 +710,7 @@ export class HostWorld {
     const logger = createLogger({ role: 'serve', level: 'warn', write: () => undefined })
     const access = composeAccess(
       serveConfig,
-      { store: this.db.store('exdb_serve'), keyring: this.keyring },
+      { store: this.serveStore(), keyring: this.keyring },
       { clock: systemClock },
     )
     expect((await access.roleCatalogCheck.run()).status).toBe('pass')
@@ -897,7 +904,7 @@ export class HostWorld {
         operationId: op,
       }),
     )
-    const revealed = await this.db.store('exdb_serve').transaction('test.reveal', (tx) =>
+    const revealed = await this.serveStore().transaction('test.reveal', (tx) =>
       revealEnrollmentToken(tx, this.keyring, clock, {
         tokenId,
         identityId,
