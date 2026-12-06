@@ -28,7 +28,7 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { failureOf } from '../plans/failure.ts'
 import { planPath } from '../plans/plan-model.ts'
-import { executionRolesQuery } from '../projects/execution-roles-page.tsx'
+import { targetAliasesQuery } from '../sql/keys.ts'
 import { RollbackFields, rollbackOutcome, useRollbackState } from '../sql/rollback-fields.tsx'
 import {
   defaultAlias,
@@ -58,8 +58,15 @@ export function ReviseButton(props: {
   readonly name: string
   readonly targetPath: string
   readonly environment: string
+  /**
+   * `verify`: a migration already applied whose verification failed (UXT-1 round 2 N-01): only
+   * verify.sql and the rollback change, the revision is stored without a plan (the server calls
+   * it a verify revision), and "Verify again" then checks with it.
+   */
+  readonly mode?: ReviseMode
 }): ReactNode {
   const [open, setOpen] = useState(false)
+  const verify = props.mode === 'verify'
   if (!isProjectId(props.projectId) || !isMigrationId(props.migrationId)) return null
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -69,9 +76,14 @@ export function ReviseButton(props: {
           size="tiny"
           variant="outline"
           data-revise={props.migrationId}
-          aria-label={t('migrationRevise.button.label', { migration: props.migrationId })}
+          data-revise-mode={verify ? 'verify' : 'revise'}
+          aria-label={
+            verify
+              ? t('migrationRevise.verify.button.label', { migration: props.migrationId })
+              : t('migrationRevise.button.label', { migration: props.migrationId })
+          }
         >
-          {t('migrationRevise.button')}
+          {verify ? t('migrationRevise.verify.button') : t('migrationRevise.button')}
         </Button>
       </SheetTrigger>
       <SheetContent side="right" size="w800" className="flex flex-col gap-0">
@@ -80,6 +92,8 @@ export function ReviseButton(props: {
     </Sheet>
   )
 }
+
+export type ReviseMode = 'revise' | 'verify'
 
 const FILES = ['migration.yaml', 'up.sql', 'verify.sql', 'down.sql'] as const
 type StoredFile = (typeof FILES)[number]
@@ -90,20 +104,25 @@ function ReviseBody(props: {
   readonly name: string
   readonly targetPath: string
   readonly environment: string
+  readonly mode?: ReviseMode
 }): ReactNode {
   const { client } = useApi()
   const read = useQuery(bundleQuery(client, props.projectId, props.migrationId))
   return (
     <>
       <SheetHeader>
-        <SheetTitle>{t('migrationRevise.title')}</SheetTitle>
+        <SheetTitle>
+          {props.mode === 'verify' ? t('migrationRevise.verify.title') : t('migrationRevise.title')}
+        </SheetTitle>
         <SheetDescription className="flex flex-wrap items-baseline gap-x-2">
           <UntrustedName name={props.name} label={t('migrationRevise.name')} />
           <span className="font-mono text-xs">{props.migrationId}</span>
         </SheetDescription>
       </SheetHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-auto px-5 py-4">
-        <p className="m-0 text-sm text-foreground-light">{t('migrationRevise.intro')}</p>
+        <p className="m-0 text-sm text-foreground-light">
+          {props.mode === 'verify' ? t('migrationRevise.verify.intro') : t('migrationRevise.intro')}
+        </p>
         <ReadableView
           readable={toReadable(read)}
           what={nounPhrase('bundle.stored.what')}
@@ -132,6 +151,7 @@ function ReviseFiles(props: {
   readonly name: string
   readonly targetPath: string
   readonly environment: string
+  readonly mode?: ReviseMode
   readonly revision: MigrationBundleRevision
 }): ReactNode {
   const { client } = useApi()
@@ -186,9 +206,12 @@ function ReviseForm(props: {
   readonly name: string
   readonly targetPath: string
   readonly environment: string
+  readonly mode?: ReviseMode
   readonly revision: MigrationBundleRevision
   readonly stored: Partial<Record<StoredFile, string>>
 }): ReactNode {
+  const verifyOnly = props.mode === 'verify'
+  const [storedAs, setStoredAs] = useState<number | undefined>(undefined)
   const { client, confirmIdentity } = useApi()
   const navigate = useNavigate()
   const id = useId()
@@ -203,8 +226,8 @@ function ReviseForm(props: {
     storedDown === undefined ? undefined : { downSql: storedDown, rollback: storedRollback },
   )
   const rollback = rollbackOutcome(rollbackState)
-  const roles = useQuery(executionRolesQuery(client, props.projectId))
-  const aliases = Object.keys(roles.data?.defaults ?? {}).sort()
+  const roles = useQuery(targetAliasesQuery(client, props.targetPath))
+  const aliases = roles.data ?? []
   const [chosenAlias, setAlias] = useState<string | undefined>(undefined)
   const alias = chosenAlias ?? defaultAlias(aliases) ?? ''
   const [searchPath, setSearchPath] = useState('public')
@@ -225,14 +248,16 @@ function ReviseForm(props: {
           rollback.kind === 'ready' ? rollback.rollback : undefined,
         )
   const changed =
-    up !== (props.stored['up.sql'] ?? '') ||
+    (!verifyOnly && up !== (props.stored['up.sql'] ?? '')) ||
     verify !== (props.stored['verify.sql'] ?? '') ||
     rollbackChanged
   const problem =
     manifest === undefined
       ? t('migrationRevise.noManifest')
       : !changed
-        ? t('migrationRevise.unchanged')
+        ? verifyOnly
+          ? t('migrationRevise.verify.unchanged')
+          : t('migrationRevise.unchanged')
         : up.trim().length === 0
           ? t('migrationRevise.upEmpty')
           : rollback.kind === 'incomplete'
@@ -255,13 +280,23 @@ function ReviseForm(props: {
         'verify.sql': verify,
         ...(down === undefined ? {} : { 'down.sql': down }),
       }
+      const bundles = [{ directory: `${props.migrationId}_${props.name}`, files }]
+      const defaults = draftDefaults(alias, schemas)
+      if (verifyOnly) {
+        // Stored without a plan: the same id and up.sql with a new verify.sql or rollback.
+        const result = await withReauth(client, confirmIdentity, () =>
+          client.operation('ingestBundles', {
+            params: { projectId: props.projectId },
+            body: { bundles, defaults },
+          }),
+        )
+        setStoredAs(result.items[0]?.revision)
+        return
+      }
       const plan = await withReauth(client, confirmIdentity, () =>
         client.operation('planMigrations', {
           params: { target: props.targetPath },
-          body: {
-            bundles: [{ directory: `${props.migrationId}_${props.name}`, files }],
-            defaults: draftDefaults(alias, schemas),
-          },
+          body: { bundles, defaults },
         }),
       )
       const to = planPath(plan.id)
@@ -289,8 +324,15 @@ function ReviseForm(props: {
           rows={10}
           spellCheck={false}
           value={up}
+          readOnly={verifyOnly}
+          aria-describedby={verifyOnly ? `${id}-up-fixed` : undefined}
           onChange={(event) => setUp(event.target.value)}
         />
+        {verifyOnly ? (
+          <p id={`${id}-up-fixed`} className="m-0 text-xs text-foreground-lighter">
+            {t('migrationRevise.verify.upFixed')}
+          </p>
+        ) : null}
       </div>
       <div className="flex flex-col gap-1.5">
         <Label htmlFor={`${id}-verify`}>verify.sql</Label>
@@ -316,7 +358,7 @@ function ReviseForm(props: {
             >
               {aliases.map((candidate) => (
                 <option key={candidate} value={candidate}>
-                  {candidate} → {roles.data?.defaults[candidate]}
+                  {candidate}
                 </option>
               ))}
             </select>
@@ -353,15 +395,22 @@ function ReviseForm(props: {
           aria-describedby={`${id}-problem`}
           onClick={() => void submit()}
         >
-          {t('migrationRevise.plan', { environment: props.environment })}
+          {verifyOnly
+            ? t('migrationRevise.verify.store')
+            : t('migrationRevise.plan', { environment: props.environment })}
         </Button>
         <span className="flex items-center gap-1 text-xs text-foreground-light">
           {t('sql.draft.planOn')} <MarkedCode text={props.targetPath} />
         </span>
       </div>
       <p id={`${id}-problem`} className="m-0 text-xs text-foreground-lighter">
-        {problem ?? t('migrationRevise.ready')}
+        {problem ?? (verifyOnly ? t('migrationRevise.verify.ready') : t('migrationRevise.ready'))}
       </p>
+      {storedAs === undefined ? null : (
+        <p className="m-0 text-sm" role="status" data-verify-revision-stored={storedAs}>
+          {t('migrationRevise.verify.stored', { revision: storedAs })}
+        </p>
+      )}
       {failure === undefined ? null : <FailureReport failure={failure} />}
     </div>
   )

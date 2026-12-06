@@ -512,6 +512,8 @@ function OperationView({
       <VerificationFailuresBlock
         runs={operation.verifications ?? []}
         targetPath={operation.subject.targetPath}
+        projectId={plan === undefined ? undefined : planBundlesOf(plan)?.projectId}
+        names={new Map((operation.migrations ?? []).map((m) => [m.migrationId, m.name] as const))}
       />
       <OperationFacts operation={operation} plan={plan} clientName={clientName} />
     </PlanFrame>
@@ -922,6 +924,40 @@ function MigrationNextSteps({
   )
 }
 
+/**
+ * What kind of failure a retry follows, from the SQLSTATE class as the server's
+ * failure-and-recovery.md §1.1 sorts it (UXT-1 round 2 N-02): a transient one clears by itself, an
+ * environment one needs the database server fixed first, any other only the server's word that
+ * the same revision can run again. Wording only: the server decides whether retry is offered.
+ */
+const RETRY_KIND_BY_CODE: Readonly<Record<string, 'transient' | 'environment'>> = {
+  '55P03': 'transient', // lock_not_available
+  '55006': 'transient', // object_in_use
+  '57P04': 'environment', // database_dropped
+  '53400': 'environment', // configuration_limit_exceeded
+}
+
+export function retryKind(m: {
+  readonly errorCode: string | null
+  readonly sqlstate: string | null
+}): 'transient' | 'environment' | 'other' {
+  if (m.errorCode === 'MIGRATION_LOCK_TIMEOUT') return 'transient'
+  const sqlstate = m.sqlstate ?? ''
+  if (!/^[0-9A-Z]{5}$/.test(sqlstate)) return 'other'
+  const byCode = RETRY_KIND_BY_CODE[sqlstate]
+  if (byCode !== undefined) return byCode
+  const kind = sqlstate.slice(0, 2)
+  if (['08', '40', '57', '72'].includes(kind)) return 'transient'
+  if (['53', '58', 'F0'].includes(kind)) return 'environment'
+  return 'other'
+}
+
+const RETRY_TEXT: Readonly<Record<ReturnType<typeof retryKind>, () => string>> = {
+  transient: () => t('migrationFailure.step.retryTransient'),
+  environment: () => t('migrationFailure.step.retryEnvironment'),
+  other: () => t('migrationFailure.step.retry'),
+}
+
 /** The server's next steps of each failed migration, each as the action or link that does it. */
 function ServerNextSteps({
   failed,
@@ -967,9 +1003,8 @@ function ServerNextSteps({
                 <UntrustedName name={m.name} label={t('changes.migrations.migration')} />
               </span>
               {steps.includes('retry') ? (
-                <p className="m-0" data-step="retry">
-                  {t('migrationFailure.step.retry')}{' '}
-                  {link(pending, 'migrationFailure.step.retryLink')}
+                <p className="m-0" data-step="retry" data-failure-kind={retryKind(m)}>
+                  {RETRY_TEXT[retryKind(m)]()} {link(pending, 'migrationFailure.step.retryLink')}
                 </p>
               ) : null}
               {steps.includes('fix_forward') ? (
@@ -1071,11 +1106,18 @@ function layerLines(run: VerificationRun): readonly { layer: string; text: strin
 function VerificationFailuresBlock({
   runs,
   targetPath,
+  projectId,
+  names,
 }: {
   readonly runs: readonly VerificationRun[]
   readonly targetPath: string | null
+  /** The plan's project, when the plan was read: "Correct verify.sql" stores there. */
+  readonly projectId: string | undefined
+  /** The names of the operation's migrations, by id. */
+  readonly names: ReadonlyMap<string, string>
 }): ReactNode {
   const Link = useLinkComponent()
+  const environment = targetPath === null ? undefined : targetPathParts(targetPath)?.environment
   const history =
     targetPath === null ? undefined : targetHrefOf(targetPath, '/migrations?view=history')
   const draft = targetPath === null ? undefined : targetHrefOf(targetPath, '/sql?mode=draft')
@@ -1210,6 +1252,23 @@ function VerificationFailuresBlock({
           )}
         </p>
       ) : null}
+      {projectId === undefined || targetPath === null || environment === undefined ? null : (
+        <div className="flex flex-wrap gap-2" data-verify-revision="">
+          {shown
+            .filter((run) => run.status !== 'passed' && names.has(run.migrationId))
+            .map((run) => (
+              <ReviseButton
+                key={run.verificationId}
+                mode="verify"
+                projectId={projectId}
+                migrationId={run.migrationId}
+                name={names.get(run.migrationId) ?? ''}
+                targetPath={targetPath}
+                environment={environment}
+              />
+            ))}
+        </div>
+      )}
     </PlanBlock>
   )
 }

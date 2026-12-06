@@ -27,8 +27,8 @@ import { withReauth } from '../../lib/api/reauth.ts'
 import { t } from '../../lib/i18n/i18n.ts'
 import { actionError, failureOf as actionFailureOf } from '../plans/failure.ts'
 import { planPath } from '../plans/plan-model.ts'
-import { executionRolesQuery } from '../projects/execution-roles-page.tsx'
 import { nounPhrase } from '../target/phrases.ts'
+import { targetAliasesQuery } from './keys.ts'
 import { RollbackFields, rollbackOutcome, useRollbackState } from './rollback-fields.tsx'
 import {
   allClasses,
@@ -107,8 +107,8 @@ export function DraftPanel(props: {
   // The execution role and search path the migration runs with: the project defaults the CLI
   // sends from exponetdb.project.yaml (they are part of the apply checksum). The aliases come
   // from the project's execution roles; the server resolves the alias through that map only.
-  const roles = useQuery(executionRolesQuery(client, props.projectId))
-  const aliases = Object.keys(roles.data?.defaults ?? {}).sort()
+  const roles = useQuery(targetAliasesQuery(client, props.path))
+  const aliases = roles.data ?? []
   const [chosenAlias, setAlias] = useState<string | undefined>(undefined)
   const alias = chosenAlias ?? defaultAlias(aliases) ?? ''
   const [searchPath, setSearchPath] = useState('public')
@@ -327,7 +327,7 @@ export function DraftPanel(props: {
             >
               {aliases.map((candidate) => (
                 <option key={candidate} value={candidate}>
-                  {candidate} → {roles.data?.defaults[candidate]}
+                  {candidate}
                 </option>
               ))}
             </select>

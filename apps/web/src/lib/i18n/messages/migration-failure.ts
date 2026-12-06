@@ -9,6 +9,10 @@ export const migrationFailureMessages = {
   'migrationFailure.steps.for': 'For the migration',
   'migrationFailure.step.retry':
     'The same revision can run again once the cause is gone: a lock timeout, deadlock or serialization failure clears by itself, anything else (a missing table, say) needs what it uses to exist first. Then plan it again from the pending migrations.',
+  'migrationFailure.step.retryTransient':
+    'The failure is transient (a lock timeout, deadlock, serialization failure or a canceled statement): plan the same revision again from the pending migrations.',
+  'migrationFailure.step.retryEnvironment':
+    'The database server could not do it (out of disk, memory or connections, or a system or configuration error): once that is fixed on the server, plan the same revision again from the pending migrations.',
   'migrationFailure.step.retryLink': 'Open the pending migrations',
   'migrationFailure.step.resume':
     'It stopped part-way: plan its resume from the warning in the migration history.',

@@ -17,6 +17,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
+import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { PromotePanel } from '../migrations/promote-panel.tsx'
 import { projectsQuery } from '../targets/keys.ts'
@@ -153,6 +154,16 @@ function streamMissing(stream: MigrationStream): readonly string[] | undefined {
 function ProjectStream({ projectId }: { readonly projectId: string }): ReactNode {
   const { client } = useApi()
   const stream = useQuery(migrationStreamQuery(client, projectId))
+  // The stream is a project read: a person bound to one target is refused it (as not found).
+  // Say who can promote instead of "Could not read" (UXT-1 round 2 N-03; OD-87 is open).
+  const kind = stream.isError ? classifyFailure(stream.error).kind : undefined
+  if (kind === 'not_found' || kind === 'not_permitted') {
+    return (
+      <div className="flex flex-col gap-2" data-stream={projectId} data-stream-refused="">
+        <p className="m-0 text-sm">{t('changes.promotion.projectOnly')}</p>
+      </div>
+    )
+  }
   return (
     <div className="flex flex-col gap-2" data-stream={projectId}>
       <p className="text-xs text-foreground-light">{t('changes.promotion.mirrorNote')}</p>
