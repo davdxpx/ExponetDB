@@ -42,6 +42,7 @@ import {
   NOTE_MAX_LENGTH,
   needsDecision,
 } from './model.ts'
+import { ImportAnalysisAction } from './recovery.tsx'
 
 type Item = ImportReport['items'][number]
 
@@ -98,7 +99,19 @@ export function LegacyImportSection({
       title={t('migrations.import.title')}
       description={t('migrations.import.description')}
     >
-      {report === undefined ? <NoReport /> : <ReportView reportId={report} tier={tier} />}
+      {report === undefined ? (
+        <div className="flex flex-col gap-6">
+          <div className="flex flex-col gap-2" data-slot="import-analysis">
+            <p className="m-0 text-sm text-foreground-light">
+              {t('migrationRecovery.import.intro')}
+            </p>
+            <ImportAnalysisAction />
+          </div>
+          <NoReport />
+        </div>
+      ) : (
+        <ReportView reportId={report} tier={tier} />
+      )}
     </Section>
   )
 }

@@ -88,6 +88,39 @@ describe('PlanAnalysisBlock', () => {
     expect(await axeViolations()).toEqual([])
   })
 
+  it('says a lock on a table the migration creates waits for nobody (MIG F-12)', () => {
+    renderPlan(
+      <PlanAnalysisBlock
+        overall={null}
+        migrations={[
+          {
+            ...MIGRATION,
+            statements: [
+              {
+                index: 0,
+                line: 3,
+                kind: 'CREATE INDEX',
+                lock: { mode: 'SHARE', severity: 'medium', onNewTable: true },
+                compatibility: 'additive',
+                rewrite: 'none',
+                transactional: true,
+                coverage: 'derived',
+              },
+            ],
+          },
+        ]}
+      />,
+    )
+    const row = statementRow(0)
+    expect(row).toHaveTextContent('SHARE')
+    expect(row.querySelector('[data-lock-on-new-table]')).toHaveTextContent(
+      'on a table this migration creates; waits for nobody',
+    )
+    cleanup()
+    renderPlan(<PlanAnalysisBlock overall={null} migrations={[MIGRATION]} />)
+    expect(document.querySelector('[data-lock-on-new-table]')).toBeNull()
+  })
+
   it('never shows a lock or a class it could not derive as safe', () => {
     renderPlan(<PlanAnalysisBlock overall={null} migrations={[MIGRATION]} />)
     // A derived statement without a lock: none.

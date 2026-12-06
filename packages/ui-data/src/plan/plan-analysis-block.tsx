@@ -32,7 +32,12 @@ import {
 
 /** The lock a statement takes: its mode and severity, `none` when the server derived none, `null` when not known. */
 export type StatementLock =
-  | { readonly mode: string; readonly severity?: string | null }
+  | {
+      readonly mode: string
+      readonly severity?: string | null
+      /** The lock is on a table a statement of the same migration created: it waits for nobody. */
+      readonly onNewTable?: boolean
+    }
   | 'none'
   | null
 
@@ -191,6 +196,11 @@ function LockValue({
       <span className="text-foreground-light">
         (severity <EnumValue value={lock.severity} labels={LOCK_SEVERITY} />)
       </span>
+      {lock.onNewTable === true ? (
+        <span className="text-foreground-light" data-lock-on-new-table="">
+          on a table this migration creates; waits for nobody
+        </span>
+      ) : null}
     </Words>
   )
 }

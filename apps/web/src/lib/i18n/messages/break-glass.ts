@@ -21,10 +21,6 @@ export const breakGlassMessages = {
     'A destructive change needs a recent verified backup of this target.',
   'breakGlass.rule.connections.replication-protect':
     'Replication and backup sessions are never terminated.',
-  'breakGlass.rule.unknown': 'A policy rule this version of the Web App does not describe.',
-  'breakGlass.risk.elevated': 'Elevated risk',
-  'breakGlass.risk.high': 'High risk',
-  'breakGlass.risk.critical': 'Critical risk',
   'breakGlass.rule.notApplicable': 'Does not apply on this tier',
   'breakGlass.rule.notOverridable': 'Break-glass cannot override this rule',
 
@@ -56,49 +52,6 @@ export const breakGlassMessages = {
     'An agent made this plan. Agents never use break-glass: if the emergency needs it, plan the same change yourself and check again on your plan.',
 
   // ----- why it is not available, and what to do -----
-  'breakGlass.refusal.PERMISSION_DENIED': 'Only an owner of this target can activate break-glass.',
-  'breakGlass.refusal.PERMISSION_DENIED.fix':
-    'Hand the incident to an owner. They see this plan and can activate break-glass for it.',
-  'breakGlass.refusal.BREAK_GLASS_UNAVAILABLE':
-    'A rule that blocks this plan cannot be overridden by break-glass.',
-  'breakGlass.refusal.BREAK_GLASS_UNAVAILABLE.fix':
-    'Fix the cause the rule names; break-glass never overrides it.',
-  'breakGlass.refusal.BREAK_GLASS_RULE_NOT_APPLICABLE':
-    'A named rule cannot apply to this target, so overriding it would grant nothing: {rules}.',
-  'breakGlass.refusal.BREAK_GLASS_RULE_NOT_APPLICABLE.fix':
-    'Name only the rules the denied plan shows as overridable for this target.',
-  'breakGlass.refusal.BREAK_GLASS_ALREADY_ACTIVE':
-    'You already hold an active grant on this target: {grants}.',
-  'breakGlass.refusal.BREAK_GLASS_ALREADY_ACTIVE.fix':
-    'Use that grant (re-plan under it), or revoke it before you activate a new one.',
-  'breakGlass.refusal.BREAK_GLASS_LIMIT_REACHED': 'A break-glass limit is reached: {limit}.',
-  'breakGlass.refusal.BREAK_GLASS_LIMIT_REACHED.fix':
-    'Ask for less (a shorter time or fewer uses), wait until the 24-hour window allows it, or ask another owner.',
-  'breakGlass.refusal.BREAK_GLASS_REVIEW_OVERDUE':
-    'Reviews of your earlier grants are overdue: {grants}.',
-  'breakGlass.refusal.BREAK_GLASS_REVIEW_OVERDUE.fix':
-    'Have another owner or admin review those grants (Settings, Break-glass) first.',
-  'breakGlass.refusal.BREAK_GLASS_NOTIFICATION_DEGRADED':
-    'No external notification channel is enabled, and the policy requires one.',
-  'breakGlass.refusal.BREAK_GLASS_NOTIFICATION_DEGRADED.ack':
-    'No external notification channel is enabled. Activating needs your acknowledgement of the degraded mode.',
-  'breakGlass.refusal.BREAK_GLASS_NOTIFICATION_DEGRADED.fix':
-    'An owner enables a webhook channel (Settings, Notifications), or allows the degraded mode (rule breakglass.notification-minimum).',
-  'breakGlass.refusal.REAUTH_REQUIRED': 'A fresh confirmation of your identity is needed.',
-  'breakGlass.refusal.REAUTH_REQUIRED.fix': 'Confirm with your passkey or authenticator code.',
-  'breakGlass.refusal.POLICY_DENIED': 'The policy refuses the activation.',
-  'breakGlass.refusal.POLICY_DENIED.fix':
-    'Ask an owner to check the break-glass rules (Settings, Policies).',
-  'breakGlass.refusal.other': 'The server refused the activation ({code}).',
-  'breakGlass.refusal.other.fix': 'Read the message below; nothing was activated.',
-  'breakGlass.limit.activations_per_day': 'Activations per person in 24 hours (at most {max})',
-  'breakGlass.limit.grant_minutes_per_target':
-    'Grant minutes on a target in 24 hours (at most {max})',
-  'breakGlass.limit.tier_duration': 'Duration for this risk tier (at most {max} minutes)',
-  'breakGlass.limit.tier_uses': 'Uses for this risk tier (at most {max})',
-  'breakGlass.limit.degraded_duration': 'Duration in degraded mode (at most {max} minutes)',
-  'breakGlass.limit.degraded_uses': 'Uses in degraded mode (at most {max})',
-  'breakGlass.limit.other': '{limit} (at most {max})',
 
   // ----- the activation dialog -----
   'breakGlass.activate.title': 'Activate break-glass',
@@ -119,14 +72,10 @@ export const breakGlassMessages = {
   'breakGlass.activate.incident': 'Incident reference (optional)',
   'breakGlass.activate.incident.hint':
     'A ticket or incident id, 1 to 64 characters: letters, digits and . _ : / # -',
-  'breakGlass.activate.incident.invalid':
-    'Use 1 to 64 letters, digits and . _ : / # -, starting with a letter or digit.',
   'breakGlass.activate.reason': 'Reason',
   'breakGlass.activate.reason.hint':
     'Why the rules must be overridden now: at least 20 characters. Every owner and the reviewer read it, and it is kept with the grant. Do not enter personal data or secrets.',
   'breakGlass.activate.reason.count': '{count} of {max} characters (at least {min})',
-  'breakGlass.activate.reason.short': 'Write at least {min} characters.',
-  'breakGlass.activate.reason.long': 'Use at most {max} characters.',
   'breakGlass.activate.duration': 'Duration',
   'breakGlass.activate.duration.option': '{n, plural, one {# minute} other {# minutes}}',
   'breakGlass.activate.duration.hintStrictest':
@@ -138,7 +87,6 @@ export const breakGlassMessages = {
   'breakGlass.activate.uses': 'Uses',
   'breakGlass.activate.uses.hint':
     'How many plans you may accept under the grant: 1 to {max}. One is usually enough.',
-  'breakGlass.activate.uses.invalid': 'Enter a whole number from 1 to {max}.',
   'breakGlass.activate.channel': 'Who is told',
   'breakGlass.activate.channel.external':
     '{n, plural, one {# external channel is} other {# external channels are}} enabled. Every owner gets an in-product notification now; the channels are told with retries until delivered.',
@@ -172,38 +120,10 @@ export const breakGlassMessages = {
   'breakGlass.activate.done.view': 'View the grant',
 
   // ----- the app-wide banner -----
-  'breakGlass.banner.label': 'Break-glass',
-  'breakGlass.banner.mine': 'Your break-glass grant is active on {target} until {until} ({uses}).',
-  'breakGlass.banner.mineUses': '{uses} of {max} uses',
-  'breakGlass.banner.mineUnlimited': '{uses} uses',
-  'breakGlass.banner.revoke': 'Revoke',
   'breakGlass.banner.revoke.title': 'Revoke your grant on {target}',
-  'breakGlass.banner.revoke.body':
-    'The grant ends now. Its plans that are not applied become invalid and its operations that have not started are canceled. A running operation finishes its current migration and starts no further one.',
   'breakGlass.banner.revoke.action': 'Revoke grant',
   'breakGlass.banner.revoked': 'Grant revoked.',
-  'breakGlass.banner.activated':
-    'Break-glass was activated on {target} until {until}. Activated by: {who}. {risk}. {mode}.',
-  'breakGlass.banner.escalated':
-    'Nobody acknowledged the break-glass activation on {target} yet. It was escalated to every owner and admin.',
-  'breakGlass.banner.revokedNote': 'A break-glass grant on {target} was revoked.',
-  'breakGlass.banner.reviewDue': 'A break-glass grant on {target} ended and waits for its review.',
-  'breakGlass.banner.reviewOverdue': 'The review of a break-glass grant on {target} is overdue.',
-  'breakGlass.banner.abandoned':
-    'An external break-glass notification could not be delivered for 72 hours and was given up.',
-  'breakGlass.banner.more': '{n, plural, one {# more notification} other {# more notifications}}',
-  'breakGlass.banner.acknowledge': 'Acknowledge',
-  'breakGlass.banner.open': 'Open',
   'breakGlass.banner.inbox': 'All notifications',
-  'breakGlass.banner.target':
-    'Break-glass is active on this target until {until}: {n, plural, one {# grant overrides} other {# grants override}} {rules}.',
-  'breakGlass.banner.targetActivate': 'Activate break-glass…',
-  'breakGlass.banner.failed':
-    'Could not read the break-glass state: {reason} This does not mean no grant is active.',
-  'breakGlass.mode.external': 'External channels told',
-  'breakGlass.mode.degraded_acknowledged': 'In-product only, acknowledged',
-  'breakGlass.someone': 'A person',
-  'breakGlass.you': 'You',
 
   // ----- grants list -----
   'breakGlass.list.title': 'Break-glass',
@@ -221,13 +141,11 @@ export const breakGlassMessages = {
   'breakGlass.list.state.ended': 'Ended',
   'breakGlass.list.review.due': 'Review due',
   'breakGlass.list.review.overdue': 'Review overdue',
-  'breakGlass.list.review.open': 'Review open',
   'breakGlass.list.review.done': 'Reviewed',
   'breakGlass.list.mine': 'My grants',
   'breakGlass.list.mine.empty': 'You hold no break-glass grants.',
   'breakGlass.list.mine.what': 'Your break-glass grants',
   'breakGlass.list.details': 'Details and timeline',
-  'breakGlass.list.revoke': 'Revoke',
   'breakGlass.list.revokeAll': 'Revoke all active grants…',
   'breakGlass.list.revokeAll.title': 'Revoke every active break-glass grant',
   'breakGlass.list.revokeAll.body':
@@ -237,37 +155,17 @@ export const breakGlassMessages = {
   'breakGlass.list.revokeAll.done':
     '{n, plural, one {# grant revoked} other {# grants revoked}}; {plans} plans invalidated, {operations} operations stopped.',
   'breakGlass.list.revokeAll.reasonMissing': 'Enter a reason of 1 to 500 characters.',
-  'breakGlass.revoke.title': 'Revoke the grant on {target}',
-  'breakGlass.revoke.reason': 'Reason (optional; kept with the revocation; no personal data)',
-  'breakGlass.revoke.reason.long': 'Use at most 500 characters.',
-  'breakGlass.revoke.action': 'Revoke grant',
   'breakGlass.revoke.done': 'Grant revoked.',
   'breakGlass.mode': 'Notification',
   'breakGlass.risk': 'Risk tier',
-  'breakGlass.incident': 'Incident',
   'breakGlass.incident.none': 'None given',
   'breakGlass.client': 'Activated from',
   'breakGlass.client.web': 'Web App',
   'breakGlass.client.cli': 'CLI (confirmed in the browser)',
   'breakGlass.reviewState': 'Review',
-  'breakGlass.reviewState.pending': 'Not yet (the grant can still be used)',
-  'breakGlass.reviewState.due': 'Due',
-  'breakGlass.reviewState.overdue': 'Overdue since {at}',
-  'breakGlass.reviewState.done': 'Reviewed',
   'breakGlass.reviewState.overdueAt': 'Due; overdue from {at}',
   'breakGlass.independent': 'Independent review required',
   'breakGlass.revocation': 'Revocation',
-  'breakGlass.revocation.by': '{kind} ({cause})',
-  'breakGlass.revocation.kind.self': 'By the activator',
-  'breakGlass.revocation.kind.owner': 'By an owner',
-  'breakGlass.revocation.kind.admin': 'By an admin',
-  'breakGlass.revocation.kind.system': 'By the system',
-  'breakGlass.revocation.cause.manual': 'Manual',
-  'breakGlass.revocation.cause.emergency_stop': 'Emergency stop',
-  'breakGlass.revocation.cause.identity_disabled': 'The person was disabled',
-  'breakGlass.revocation.cause.identity_erased': 'The person was erased',
-  'breakGlass.revocation.cause.role_removed': 'The owner role was removed',
-  'breakGlass.revocation.cause.sessions_revoked': 'Sessions ended by a recovery',
   'breakGlass.revocation.reason': 'Revocation reason',
 
   // ----- grant detail -----
@@ -311,26 +209,6 @@ export const breakGlassMessages = {
   // ----- review -----
   'breakGlass.review.title': 'Post-incident review',
   'breakGlass.review.checklist': 'Checklist (from the record)',
-  'breakGlass.review.check.ended': 'The grant has ended',
-  'breakGlass.review.check.endedNo': 'The grant is still active: revoke it or wait until it ends.',
-  'breakGlass.review.check.running': 'No operation under the grant is still running',
-  'breakGlass.review.check.runningNo':
-    'An operation under the grant is still running; the review waits until it finishes.',
-  'breakGlass.review.check.outcomes': 'Every use has an outcome: {summary}',
-  'breakGlass.review.check.outcomesNone': 'The grant was never used.',
-  'breakGlass.review.check.verified': '{verified} of {total} uses verified',
-  'breakGlass.review.check.deliveries': 'External notifications: {summary}',
-  'breakGlass.review.check.deliveriesNone':
-    'In-product notification only (degraded mode or no channel).',
-  'breakGlass.review.check.acks':
-    '{n, plural, one {# person} other {# people}} acknowledged the notification',
-  'breakGlass.review.check.acksNone': 'Nobody acknowledged the notification.',
-  'breakGlass.review.check.revocation': 'Revocation recorded: {how}',
-  'breakGlass.review.check.noRevocation': 'Not revoked: {how}',
-  'breakGlass.endedBy.expired': 'It ended at the end of its time box.',
-  'breakGlass.endedBy.used_up': 'It ended when its uses were used up.',
-  'breakGlass.review.check.staging':
-    'Bring the evidence environment in line: apply and verify the same bundles there (the staging catch-up).',
   'breakGlass.review.independent.required':
     'Another owner or admin than the activator must record this review.',
   'breakGlass.review.independent.you':

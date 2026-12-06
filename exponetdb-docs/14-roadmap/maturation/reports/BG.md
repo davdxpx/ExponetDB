@@ -274,3 +274,7 @@ The heuristics have limits. A writer counts as held when any `hold.require…` c
 
 The lock order is unchanged in this round. `tooling/test/row-holds.test.ts` has 11 tests.
 
+### 7.6 Merge of AGT (#97, main `99815b62`)
+
+AGT raised nearly every MCP tool by one version. It pinned `migration_plan`, `migration_rollback_plan`, `plan_get` and `plan_withdraw` at 3 and `migration_resume_plan` at 2, the same numbers this branch had pinned for its own definitions. Main's pins stay. This branch's five definitions are now one above them: 4, 4, 4, 4 and 3, appended to `mcp-tool-versions.json` (history append-only, 5 newly pinned). The catalog digests per grant shape and the replay transcripts are re-recorded on the merged catalog. The bundle chain is unchanged: `breakglass-row-holds` follows `notification-outbox`. AGT's agent flag and cancel texts merged without overlap in code.
+

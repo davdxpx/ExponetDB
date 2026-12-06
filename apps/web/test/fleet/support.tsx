@@ -202,6 +202,8 @@ export type Permission = ResponseOf<'getMe'>['effectivePermissions'][number]['pe
 export class World {
   /** The permissions the signed-in person holds (at any scope); none by default. */
   permissions: Permission[] = []
+  /** The scopes of a permission in `me`; a permission not here is held globally. */
+  readonly permissionScopes = new Map<Permission, unknown[]>()
   fleet: Fleet = fleetFixture()
   findings: FleetFinding[] = []
   findingsNextCursor: string | null = null
@@ -296,6 +298,8 @@ export class World {
   /** The product and project lists name a next page on every page, so the page follows them to its bound. */
   productsMore = false
   projectsMore = false
+  /** Extra routes a test adds; the first answer that is not `undefined` wins (after failures). */
+  readonly handlers: ((sent: Sent) => Response | undefined)[] = []
   readonly sent: Sent[] = []
 
   firstCluster(): Cluster {
@@ -318,7 +322,7 @@ export class World {
   }
 }
 
-function json(status: number, body: unknown): Response {
+export function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/json' },
@@ -341,7 +345,7 @@ function me(world: World) {
     bindings: [],
     effectivePermissions: world.permissions.map((permission) => ({
       permission,
-      scopes: [{ kind: 'global' }],
+      scopes: world.permissionScopes.get(permission) ?? [{ kind: 'global' }],
     })),
   }
 }
@@ -371,6 +375,10 @@ export function answer(world: World, sent: Sent): Response {
         message: failure.message ?? `${failure.code} happened.`,
       })
     }
+  }
+  for (const handler of world.handlers) {
+    const handled = handler(sent)
+    if (handled !== undefined) return handled
   }
   const url = new URL(path, 'http://localhost')
   const p = url.pathname

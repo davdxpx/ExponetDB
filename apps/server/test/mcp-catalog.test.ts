@@ -86,26 +86,32 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // Re-pinned 2026-12-06 (merge of maturation DBX, REV-DBX R2-1): the operation failure carries the kind's
 // reason (failure.reason); operation_get, operation_list, operation_cancel and plan_apply at toolVersion 5,
 // migration_verify at 6, above MIG's pins.
+// Re-pinned 2026-12-06 (maturation AGT, UXT-5 round 2): schema_diff takes a bare target per side,
+// annotations follow what a tool does (advisors_run records, plan_explain carries untrusted text),
+// plans and operations say whether an agent acted, and shared descriptions are shorter; every tool
+// whose definition changed is one toolVersion above main's pins.
+// Re-pinned 2026-12-06 (REV-AGT round 2 P3-3): migration_verify is no longer idempotentHint (a call
+// without an idempotencyKey is a new operation); its unreleased toolVersion 7 carries it.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:19a55e7b8608a6859d3546a4f6811cfb4d7bc98cf10355e06c255dc8e3b233bc',
+    digest: 'sha256:1ddaa2738ed3b88c6d013919a5d9dc9d7d3b1a0291fd312cdb32694d6e66fcfa',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:ddcdcdc85ad2f8e20b39c0c620c99627058188649ccfd4b71b87ef4de09d03b4',
+    digest: 'sha256:3b5e0cf84f92cd1c0aa74561b23e17413d555310718c50489a6bd78a94345b9a',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:1202d5573fa3bb94158bffa0825e45d1ffabb3327a5a7718d0e0eb198dd02fae',
+    digest: 'sha256:1f6539e4363babf7728bfe9c759b4e8297e8a84a32dd3b2198655f718714a485',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:4fe0dace8915c045dcd9a2bfa36069d23802ec40e7fe12257052e2836ab97782',
+    digest: 'sha256:4a8b8087452408627a1962f2c08d53c1cb5521779cc42309ed20b549bd7fd511',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:5fc0aa054fa316491ae07e3e36a7f6adffc856f708e3181188fec4bd123911b9',
+    digest: 'sha256:6ec8b1ce49cf439f0531853eeaef69e2efb222014deb7956c799a8d6f98f0f7d',
   },
 }
 

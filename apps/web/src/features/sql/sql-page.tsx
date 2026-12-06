@@ -80,6 +80,7 @@ import {
   postgresMajorOf,
   queryVerdict,
   type RunScope,
+  readFailureMessage,
   type SavedRef,
   type SqlMode,
   type SqlTab,
@@ -365,7 +366,11 @@ export function SqlBody(props: {
           kind: 'failed',
           what,
           queryId,
-          failure: { code: failure.code, message: failure.message },
+          failure: {
+            code: failure.code,
+            message: readFailureMessage(failure.code, failure.message, failure.details),
+            ...(failure.remediation === undefined ? {} : { remediation: failure.remediation }),
+          },
           ...(sqlstate === undefined ? {} : { sqlstate }),
           cancel: previous.kind === 'running' ? previous.cancel : NO_CANCEL,
           scope,
@@ -417,7 +422,11 @@ export function SqlBody(props: {
         tabId,
         patchCancel(queryId, {
           kind: 'failed',
-          failure: { code: failure.code, message: failure.message },
+          failure: {
+            code: failure.code,
+            message: readFailureMessage(failure.code, failure.message, failure.details),
+            ...(failure.remediation === undefined ? {} : { remediation: failure.remediation }),
+          },
         }),
       )
     }

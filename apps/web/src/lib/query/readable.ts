@@ -1,4 +1,6 @@
-import type { Readable, ReadSource } from '@exponetdb/ui-patterns'
+import type { Readable, ReadFailure, ReadSource } from '@exponetdb/ui-patterns'
+import { refusalFacts } from '../../features/plans/failure.ts'
+import { ApiError } from '../api/errors.ts'
 import { classifyFailure } from './errors.ts'
 
 /**
@@ -43,13 +45,29 @@ function freshness(value: unknown): { source?: ReadSource; observedAt?: string }
   }
 }
 
+/**
+ * A failed read as the page shows it: the catalog code and message, and for a server refusal its
+ * remediation and its labeled details (`refusalFacts`), the same facts a dialog shows. A refusal
+ * says which permission, rule or object blocks and what to do next, wherever it is drawn.
+ */
+export function readFailureOf(error: unknown): ReadFailure {
+  const failure = classifyFailure(error)
+  if (!(error instanceof ApiError)) return { code: failure.code, message: failure.message }
+  const facts = refusalFacts(error.details)
+  return {
+    code: failure.code,
+    message: failure.message,
+    ...(error.remediation === undefined ? {} : { remediation: error.remediation }),
+    ...(facts.length === 0 ? {} : { facts }),
+  }
+}
+
 export function toReadable<T>(query: QueryLike<T>, options: ReadableOptions<T> = {}): Readable<T> {
   const now = options.now ?? Date.now
   const staleAfterMs = options.staleAfterMs ?? 60_000
   if (query.data === undefined) {
     if (query.isError) {
-      const failure = classifyFailure(query.error)
-      return { state: 'failed', error: { code: failure.code, message: failure.message } }
+      return { state: 'failed', error: readFailureOf(query.error) }
     }
     return { state: 'loading' }
   }
@@ -65,7 +83,7 @@ export function toReadable<T>(query: QueryLike<T>, options: ReadableOptions<T> =
       value,
       source: told.source ?? 'cached',
       observedAt,
-      ...(failure === undefined ? {} : { error: { code: failure.code, message: failure.message } }),
+      ...(failure === undefined ? {} : { error: readFailureOf(query.error) }),
     }
   }
   const missing = options.missing?.(value)
