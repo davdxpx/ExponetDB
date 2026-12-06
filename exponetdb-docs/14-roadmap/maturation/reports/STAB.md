@@ -355,3 +355,17 @@ before serve looked" (fails before, passes after); the existing assertions are u
 
 **Runs.** `data-read-lane.int.test.ts` 30 of 30; `packages/diagnostics` integration 7 files, 527
 passed; `apps/server` integration 38 files, 480 passed.
+
+## CI isolation on the shared test servers (2026-12-06)
+
+Four failures of the same family, each a test depending on cluster-wide state of a shared test
+server that parallel suites change. The product behaves as documented in each case.
+
+| Failure | Root cause [OBSERVED] | Fix |
+|---|---|---|
+| main after #87: `node-operations` setup, `53300 too many connections for role "exdb_serve"` | The product's role limits (serve 50) hold per installation; the test Control Store hosts every parallel test installation. Measured (4 samples/s): serve peaks 22 to 24 locally; files that run real role processes hold 10 serve connections each, so a slower runner reaches 50. Per-call pools (`node-world`, `host-world`) opened a serve pool per token reveal. | `TEST_CONNECTION_LIMITS` (serve 120, worker 120, gateway 60) set by `ensureTestRoles` in the transaction of the product role SQL, like the targets' `SHARED_CONNECTION_LIMIT`; test server `max_connections` 400 (dev script, CI jobs); helpers reuse one pool. Product limits and bundles unchanged. |
+| #89: `fingerprint` "same cluster fingerprint from databases of different collations", two cfp1 values | The cluster fingerprint covers every role, membership and role setting of the server; parallel suites create and drop roles there between the two reads. Probe with role churn: unfrozen pairs differed, frozen never. | `withClusterGlobalsFrozen`: `SHARE` locks on `pg_authid`, `pg_auth_members`, `pg_db_role_setting` for the comparison; every role change of the cluster waits. Both comparisons of the file use it; no product code compares cluster fingerprints. |
+| #88 and earlier: diagnostics "samples twice…", `expected undefined to match object { textRedacted: true }`; locally `entries_deallocated` instead of `none` | Not a reset: the only reset is the case's own, under the exclusive lock (repository-wide search, product code and tooling included). `pg_stat_statements` evicts at `pg_stat_statements.max` (default 5000) for the whole server, and its entries are per database: a run's hundreds of test databases filled it (4911 entries, 47 evictions observed). An eviction anywhere marks the next sample `entries_deallocated`, and the once-called password statement is a first eviction victim. | Target test servers run with `pg_stat_statements.max=50000` (`tooling/dev/targets.sh`, used by CI). |
+| full parallel run: `probes` "counts every matching session exactly…", `expected 51 to be less than or equal to 50` | The activity read covers the whole server and caps its lists at 50 per flag combination (documented); another suite's long idle transaction in another combination was listed besides the test's 60. | The cap is asserted on the test's own sessions (`application_name = 'idle-tx'`). |
+
+The test-isolation rules are listed in `12-operations/local-development.md` §5a.
