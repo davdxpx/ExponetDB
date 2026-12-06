@@ -24,7 +24,7 @@ import {
   type PendingDelivery,
   recordNotification,
 } from './notifications.ts'
-import { revokeIdentitySessions } from './sessions.ts'
+import { endBreakGlassOfIdentity, revokeIdentitySessions } from './sessions.ts'
 
 /**
  * The two operator commands of Wave 3A (identity.md §6, bootstrap.md §3),
@@ -246,6 +246,9 @@ export async function recoverOwner(
     if (others.rows.length > 0) {
       throw new AuthError('recovery_other_owner')
     }
+    // REV-BG N-5, N-6: the identity is locked first, the break-glass grants end and the sign-out
+    // epoch rises, also when the person holds only a CLI token and no web session.
+    await endBreakGlassOfIdentity(tx, identity.identityId, 'sessions_revoked')
     const sessionsEnded = await revokeIdentitySessions(
       tx,
       identity.identityId,

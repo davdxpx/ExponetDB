@@ -143,7 +143,7 @@ async function registerInWebApp(environment: 'staging' | 'production'): Promise<
 
   await page.getByRole('button', { name: 'Apply', exact: true }).click()
   await confirmPlanDialog('Apply plan', path)
-  await withPasskeyIfAsked(page.locator('p.status', { hasText: /^Operation op_/ }))
+  await withPasskeyIfAsked(page.locator('p.status', { hasText: /^Applied: operation op_/ }))
   if (environment === 'production') {
     // A registration on a production target waits for a person's approval; it is the person's
     // own plan here, so the self-approval is acknowledged explicitly.

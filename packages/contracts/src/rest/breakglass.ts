@@ -88,6 +88,10 @@ export const BreakGlassRevokeAllResultSchema = z
     plansInvalidated: z.int().min(0),
     operationsStopped: z.int().min(0),
     observedAt: TimestampSchema,
+    replayed: z.boolean().optional().meta({
+      description:
+        'True when the Idempotency-Key was used before with the same body. An emergency stop always runs: a retry revokes what is open now and answers that, never the earlier answer (REV-BG R3-1).',
+    }),
   })
   .meta({ id: 'BreakGlassRevokeAllResult' })
 

@@ -8,11 +8,13 @@ import {
   type ApprovalBinding,
   type ApprovalEligibility,
   activeUntil,
+  ConfirmationRequirementsList,
   expiryStatus,
   hashKnown,
   NeedsAttentionNote,
   PlanAnalysisBlock,
   PlanBlock,
+  PlanChangeSummary,
   PlanDetailsList,
   PlanFrame,
   planActionAvailability,
@@ -65,6 +67,7 @@ import {
   filesOf,
   isPlanId,
   type PlanSource,
+  productionCueOf,
   requirementsOf,
   rulesOf,
 } from './plan-model.ts'
@@ -127,9 +130,20 @@ function useMessages(): readonly [Message | null, PageMessage] {
   return [message, (kind, text) => setMessage({ kind, text })] as const
 }
 
-/** The one sentence of the production frame: a plan without a tier says why it is production. */
-function productionNotice(tier: string | null): string {
-  return tier === null ? t('plans.production.noTier') : t('plans.production.notice')
+/**
+ * The one sentence of the production frame, in terms of the plan's real subject as the server
+ * names it (maturation UXT findings); a plan read without it keeps the tier's wording.
+ */
+function productionNotice(plan: PlanSource): string {
+  const subject = plan.confirmation?.subject
+  if (subject !== undefined) return productionCueOf(subject)
+  return plan.subject.tier === null ? t('plans.production.noTier') : t('plans.production.notice')
+}
+
+/** Production unless the server says the change does not touch it (or, without it, the tier is nonprod). */
+function productionOf(plan: PlanSource): boolean {
+  const subject = plan.confirmation?.subject
+  return subject !== undefined ? subject.production !== 'no' : isProductionTier(plan.subject.tier)
 }
 
 function ValidPlanPage({ planId }: { readonly planId: string }): ReactNode {
@@ -479,8 +493,9 @@ function PlanReview({
 }): ReactNode {
   const { plan, item } = data
   const isMigration = plan.kind.startsWith('migration.')
-  // Production unless the tier is exactly `nonprod` (fails closed).
-  const production = isProductionTier(plan.subject.tier)
+  // Production unless the server says otherwise, or the tier is exactly `nonprod` (fails closed).
+  const production = productionOf(plan)
+  const confirmation = plan.confirmation
   const read = toReadable(operationRead)
   const operation = readableValue(read)
   return (
@@ -489,7 +504,7 @@ function PlanReview({
         className={cn('card', item !== undefined && 'focused')}
         data-operation={operationId ?? undefined}
       >
-        <PlanFrame production={production} notice={productionNotice(plan.subject.tier)}>
+        <PlanFrame production={production} notice={productionNotice(plan)}>
           <div className="review flex min-w-0 flex-col gap-6">
             <div className="computed flex min-w-0 flex-col gap-4" data-review-part="computed">
               <PlanChecks
@@ -504,6 +519,13 @@ function PlanReview({
                 }}
               />
               <BreakGlassPlanPanel plan={plan} />
+              {confirmation === undefined || plan.state !== 'active' ? null : (
+                // Stated before anyone starts, for the applier and the approver (UXT-4 F7).
+                <ConfirmationRequirementsList
+                  confirmation={confirmation}
+                  title={t('plans.needs.title')}
+                />
+              )}
               {operation === undefined ? null : (
                 <OperationAttention
                   operation={operation}
@@ -543,6 +565,7 @@ function WhatChanges({
   // Without the queue's review (not an approver, nothing waiting, the queue unreadable), every
   // reader of the plan sees the files it runs from the bundle store, matched by its digest.
   const stored = useStoredFiles(plan, isMigration && files === undefined)
+  const summary = plan.confirmation?.summary
   return (
     <section
       aria-labelledby={headingId}
@@ -552,6 +575,14 @@ function WhatChanges({
       <h2 id={headingId} className="text-lg font-medium text-foreground">
         {t('plans.changes.title')}
       </h2>
+      {summary === undefined ? null : (
+        <PlanChangeSummary
+          sentence={summary.sentence}
+          facts={summary.facts.map((f) => ({ ...f, untrusted: f.data }))}
+          title={t('plans.summary.title')}
+          headingLevel={3}
+        />
+      )}
       {!isMigration ? (
         <StoredChange plan={plan} />
       ) : (

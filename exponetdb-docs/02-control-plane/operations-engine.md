@@ -631,8 +631,35 @@ restarted agent never executes a job twice (see protocol document).
     re-authenticate, apply;
   - a different plan hash is a different plan: no approval or cooling period
     carries over;
+  - **[DECIDED]** (maturation D-7, 2026-12-05) **apply and self-approve in
+    one step**: `POST /plans/{planId}/apply` with
+    `selfApprove: { planHash, acknowledgeSelfApproval: true }` accepts the
+    plan and records the self-approval in the same transaction with the same
+    proof, so the operation is queued at once; both `operation.accepted`
+    and `approval.approve` plus `approval.self_approval` are audited as for
+    two requests. Only for the plan's own person in a Web App session
+    (the approval guard needs one), a non-critical plan, and a plan that
+    needs exactly one approval; the reviewed hash must be the current one,
+    the person must be allowed `approval.approve` at the plan's subject and
+    `approval.self-approval` must allow it. Otherwise the request is refused
+    before anything is accepted (`SELF_APPROVAL_TWO_STEP` with the reason,
+    `PLAN_STALE`, `REAUTH_REQUIRED`, `POLICY_DENIED`); a refused approval
+    undoes the acceptance. A `critical` plan always keeps the two-step path
+    and its cooling period;
   - when several trusted approvers exist, a policy setting can require a
     distinct human; it is never switched by counting accounts.
+  - **[DECIDED]** (maturation D-9, 2026-12-05) **batch approval**: an
+    approver decides up to 25 operations awaiting approval in one action
+    (`POST /approvals/batch-approve`, Web App only, one proof) after reading
+    their combined impact (`GET /approvals/impact`, from the stored plans
+    only). The set must be alike (one kind family, class and tier), never
+    holds a `critical` plan, names each plan hash and the digest of the
+    impact shown (`exponetdb/approval-batch/v1`), acknowledges own plans and
+    plans of more than one requester; it is all or nothing, each operation
+    is authorized at its subject and inserted through the approval guard as
+    a single approval, operations are locked in id order (two approvers
+    with overlapping sets serialize; the later one is refused as a whole),
+    and `approval.approve_batch` is audited besides each `approval.approve`.
 - Re-authentication (`reauthWithinSeconds`) means the human proved presence with
   a passkey or TOTP within the window. It is checked at approval time and, for
   `critical` kinds, at apply time.
@@ -856,7 +883,30 @@ Wave 6 notification rule above ("refused without a channel"):
   of its session with that digest, at most 300 seconds old on the database
   clock; any other proof is `REAUTH_REQUIRED`. The availability read also
   answers the caps of every risk tier (`capsByRiskTier`), and the three
-  revocation routes honor `Idempotency-Key`.
+  revocation routes honor `Idempotency-Key`; the emergency stop always runs
+  (a retry with the same key revokes what is open now and answers
+  `replayed: true`, never the earlier result).
+- **Sign-out epoch (REV-BG R3-2, 2026-12-06).** Every sign-out everywhere and
+  every recovery raises the person's sign-out epoch
+  (`breakglass.signout_epochs`), also one that ends no other session. An
+  activation reads the epoch when its request begins and, under its lock,
+  locks the epoch row for share and refuses unless it is unchanged, so a
+  sign-out committed meanwhile refuses the activation even from the very
+  session that signed the others out (which stays live), and a later one
+  waits and then revokes the new grants. Sign-out everywhere locks the
+  identity before any session row, the same order as the activation.
+- **Compromise paths (REV-BG N-5, N-6, 2026-12-06).** One lock order for
+  every path that ends a person's access or grants: the identity first, then
+  owner bindings, the sign-out epoch, then sessions, OAuth grants and
+  break-glass grants. Every recovery (recovery-code sign-in, completing a
+  recovery, the out-of-band recovery link, the operator's `recover-owner`) and
+  erase call `breakglass.end_for_identity` first: it locks the identity
+  `FOR UPDATE`, raises the sign-out epoch and revokes every open grant of the
+  person, whatever number of web sessions the path ends (an attacker may hold
+  only a CLI token). A deadlock or serialization failure on these paths rolls
+  the whole transaction back and is answered `CONTROL_PLANE_DEGRADED`
+  (retryable) over HTTP; the operator command reports the store error with
+  nothing changed.
 - **Reach.** Migration apply, rollback (a lossy rollback without a fresh
   backup) and resume plan requests take `breakGlassGrantId`, checked the same
   way (the caller's own usable grant on the target, never MCP or a service
