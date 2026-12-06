@@ -1,96 +1,87 @@
-import { Button, Form, FormControl, FormField, Input } from '@exponetdb/ui'
-import { FormItemLayout } from '@exponetdb/ui-patterns'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { type ReactNode, useMemo, useRef } from 'react'
-import { useForm } from 'react-hook-form'
-import * as z from 'zod'
-import { t } from '../../lib/i18n/i18n.ts'
+import { Input } from '@exponetdb/ui'
+import { ResourceSheet, ResourceSheetAlert, useNavigate } from '@exponetdb/ui-patterns'
+import { type ReactNode, useId, useRef, useState } from 'react'
+import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { useAccessAction } from './actions.ts'
+import { Field } from './fields.tsx'
 import { accessKeys } from './keys.ts'
-import type { StatusLine } from './status.tsx'
 
 /**
- * Creates a service account (`#service-create`, identity.md §5): a name
- * only. It starts active with no role and no credential; the responsible
- * person is the creator. Re-authentication when the server asks for it.
+ * "New service account" (`#service-create`, identity.md §5) in the resource sheet: a name only.
+ * The account starts active with no role and no credential; the responsible person is the
+ * creator. Re-authentication when the server asks for it. Creating is not a plan (the API creates
+ * it at once), so the sheet closes onto the new account's page, where its keys are added.
  */
 const NAME_MAX_LENGTH = 128
+const NAME = /^[^\p{Cc}]+$/u
 
-interface CreateValues {
-  name: string
-}
-
-const DEFAULTS: CreateValues = { name: '' }
-
-function createSchema() {
-  const invalid = t('access.services.create.invalid')
-  return z.object({
-    name: z
-      .string()
-      .trim()
-      .min(1, invalid)
-      .max(NAME_MAX_LENGTH, invalid)
-      .regex(/^[^\p{Cc}]+$/u, invalid),
-  })
-}
-
-export function ServiceCreateForm({ line }: { readonly line: StatusLine }): ReactNode {
+export function ServiceCreateSheet({ onClose }: { readonly onClose: () => void }): ReactNode {
   const action = useAccessAction()
-  const schema = useMemo(createSchema, [])
-  const form = useForm<CreateValues>({ resolver: zodResolver(schema), defaultValues: DEFAULTS })
-  const { isSubmitting } = form.formState
+  const navigate = useNavigate()
+  const id = useId()
+  const [name, setName] = useState('')
+  const [problem, setProblem] = useState<string | undefined>(undefined)
+  const [failure, setFailure] = useState('')
+  const [busy, setBusy] = useState(false)
   const inFlight = useRef(false)
 
-  const onSubmit = async (values: CreateValues): Promise<void> => {
+  const submit = async (): Promise<void> => {
+    const value = name.trim()
+    if (value === '' || value.length > NAME_MAX_LENGTH || !NAME.test(value)) {
+      setProblem(t('access.services.create.invalid'))
+      return
+    }
+    setProblem(undefined)
     if (inFlight.current) return
     inFlight.current = true
-    line.clear()
+    setBusy(true)
+    setFailure('')
     try {
-      await action.run(
-        () =>
-          action.client.operation('createServiceAccount', {
-            body: { displayName: values.name.trim() },
-          }),
+      const created = await action.run(
+        () => action.client.operation('createServiceAccount', { body: { displayName: value } }),
         accessKeys.serviceAccounts,
       )
-      form.reset(DEFAULTS)
-      line.say(t('access.services.create.done'))
+      onClose()
+      navigate(`/access/service-accounts/${created.id}`)
     } catch (error) {
-      line.fail(error)
+      setFailure(describeError(error))
     } finally {
       inFlight.current = false
+      setBusy(false)
     }
   }
 
   return (
-    <Form {...form}>
-      <form
-        id="service-create"
-        className="flex flex-col gap-4"
-        noValidate
-        onSubmit={form.handleSubmit(onSubmit)}
+    <ResourceSheet
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+      title={t('access.services.sheet.title')}
+      description={t('access.services.sheet.description')}
+      submitLabel={t('access.services.create.submit')}
+      onSubmit={submit}
+      pending={busy}
+      dirty={name !== ''}
+      formId="service-create"
+    >
+      <Field
+        id={`${id}-name`}
+        label={t('access.services.create.name')}
+        description={t('access.services.create.hint')}
+        error={problem}
       >
-        <FormField
-          control={form.control}
-          name="name"
-          render={({ field }) => (
-            <FormItemLayout
-              layout="vertical"
-              label={t('access.services.create.name')}
-              description={t('access.services.create.hint')}
-            >
-              <FormControl>
-                <Input {...field} maxLength={NAME_MAX_LENGTH} autoComplete="off" required />
-              </FormControl>
-            </FormItemLayout>
-          )}
+        <Input
+          id={`${id}-name`}
+          maxLength={NAME_MAX_LENGTH}
+          autoComplete="off"
+          value={name}
+          aria-invalid={problem !== undefined}
+          aria-describedby={`${id}-name-description`}
+          onChange={(event) => setName(event.target.value)}
         />
-        <div>
-          <Button type="submit" variant="default" size="small" loading={isSubmitting}>
-            {t('access.services.create.submit')}
-          </Button>
-        </div>
-      </form>
-    </Form>
+      </Field>
+      <ResourceSheetAlert>{failure}</ResourceSheetAlert>
+    </ResourceSheet>
   )
 }

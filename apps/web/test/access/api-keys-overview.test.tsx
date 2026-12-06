@@ -233,18 +233,40 @@ describe('the All API keys overview', () => {
   it('filters by state and says "No match" with a Reset when none fits, unlike an empty list', async () => {
     const user = userEvent.setup()
     const world = overviewWorld()
-    mountApp('/access/service-accounts', world)
+    const { router } = mountApp('/access/service-accounts', world)
     await open()
     await waitFor(() => expect(rows()).toHaveLength(3))
     await user.selectOptions(within(section()).getByLabelText('State'), 'revoked')
-    expect(rows().map((r) => r.getAttribute('data-api-key'))).toEqual([kid(3)])
+    await waitFor(() => expect(rows().map((r) => r.getAttribute('data-api-key'))).toEqual([kid(3)]))
     expect(screen.getByText('Showing 1 of 3 API keys.')).toBeInTheDocument()
+    // The filter is in the address.
+    expect(router.state.location.search).toEqual({ keys: 'revoked' })
     await user.selectOptions(within(section()).getByLabelText('State'), 'expired')
     expect(await screen.findByText('No match')).toBeInTheDocument()
     expect(rows()).toHaveLength(0)
     await user.click(screen.getByRole('button', { name: 'Reset filters' }))
-    expect(rows()).toHaveLength(3)
+    await waitFor(() => expect(rows()).toHaveLength(3))
     expect(within(section()).getByLabelText('State')).toHaveValue('all')
+    expect(router.state.location.search).toEqual({})
+  })
+
+  it('opens the overview filtered from its address, and drops a filter of another shape', async () => {
+    const world = overviewWorld()
+    mountApp('/access/service-accounts?keys=revoked', world)
+    // A set filter opens the section without a click.
+    await waitFor(() => expect(rows().map((r) => r.getAttribute('data-api-key'))).toEqual([kid(3)]))
+    expect(within(section()).getByLabelText('State')).toHaveValue('revoked')
+    // Each key's account leads to the account's page, where the key is managed.
+    const link = within(rows()[0] as HTMLElement).getByRole('link')
+    expect(link.getAttribute('href')).toMatch(/^\/access\/service-accounts\/idn_/)
+    cleanup()
+    mountApp('/access/service-accounts?keys=everything', overviewWorld())
+    await waitFor(() => expect(section()).toBeInTheDocument())
+    expect(rows()).toHaveLength(0)
+    expect(within(section()).getByRole('button', { name: 'All API keys' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
   })
 
   it('shows where a limited key may act, with paths when the registry can be read and IDs otherwise', async () => {
@@ -386,26 +408,31 @@ describe('the read states of the All API keys overview', () => {
 })
 
 describe('the overview and the secret of a new key', () => {
-  it('lists a new key without its secret, which is shown once in the account card only', async () => {
+  it('lists a new key without its secret, which is shown once on the account page only', async () => {
     const user = userEvent.setup()
     const world = new World()
     world.accounts = [serviceAccount()]
-    const { queryClient } = mountApp('/access/service-accounts', world)
-    await open()
-    expect(await screen.findByText('No API keys yet')).toBeInTheDocument()
+    const account = world.accounts[0]
+    if (account === undefined) throw new Error('no account')
+    const { queryClient, router } = mountApp(`/access/service-accounts/${account.id}`, world)
     const card = await waitFor(() => {
-      const found = document.querySelector<HTMLElement>('li[data-service]')
-      if (found === null) throw new Error('no card')
+      const found = document.querySelector<HTMLElement>('article[data-service]')
+      if (found === null) throw new Error('no account page')
       return found
     })
+    expect(card.textContent).toContain('No API keys yet.')
     await user.click(within(card).getByRole('button', { name: 'Create API key' }))
     expect(await screen.findByText(SECRET)).toBeInTheDocument()
-    // The overview read the keys again (it sits under the service accounts' key) and holds the key.
-    await waitFor(() => expect(rows()).toHaveLength(1))
-    expect(section().textContent).not.toContain(SECRET)
     expect(cacheText(queryClient)).not.toContain(SECRET)
     expect(secretExposure(document.body, SECRET, '#api-key-secret')).toEqual([])
     fireEvent.click(within(card).getByRole('button', { name: 'Hide the key' }))
     expect(document.body.innerHTML).not.toContain(SECRET)
+    // The list's overview read the keys again (under the service accounts' key) and holds the key.
+    await router.navigate({ to: '/access/service-accounts' })
+    await open()
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    expect(section().textContent).not.toContain(SECRET)
+    expect(document.body.innerHTML).not.toContain(SECRET)
+    expect(cacheText(queryClient)).not.toContain(SECRET)
   })
 })

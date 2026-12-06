@@ -3,6 +3,7 @@ import {
   formatUtc,
   PageContainer,
   PageHeader,
+  PageHeaderAside,
   PageHeaderDescription,
   PageHeaderMeta,
   PageHeaderSummary,
@@ -38,10 +39,13 @@ export function InfraPage({
   title,
   description,
   production = false,
+  actions,
   children,
 }: {
   readonly title: ReactNode
   readonly description?: ReactNode
+  /** The page's primary action ("Register server"), right of the title. */
+  readonly actions?: ReactNode
   /** The page shows a production object: the reserved production frame (C-24). */
   readonly production?: boolean
   readonly children: ReactNode
@@ -60,6 +64,7 @@ export function InfraPage({
               <PageHeaderDescription>{description}</PageHeaderDescription>
             )}
           </PageHeaderSummary>
+          {actions === undefined ? null : <PageHeaderAside>{actions}</PageHeaderAside>}
         </PageHeaderMeta>
       </PageHeader>
       <PageContainer size="large" className="flex flex-col gap-10 py-6">
