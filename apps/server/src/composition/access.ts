@@ -38,6 +38,7 @@ import {
 import {
   ACCESS_RULES,
   BACKUP_RULES,
+  BREAKGLASS_RULES,
   CONNECTION_RULES,
   DATA_RULES,
   MIGRATION_RULES,
@@ -78,6 +79,8 @@ export const POLICY_RULES = [
   ...CONNECTION_RULES,
   // Wave 9 Part B (policy-engine.md §4, backups and restore): human-only restores, verified sources.
   ...BACKUP_RULES,
+  // Break-glass v2 (maturation BG; break-glass.md §8.6, §8.7): the activation limits as rules.
+  ...BREAKGLASS_RULES,
 ]
 
 /** Features this release serves (`GET /installation`); a feature is listed only when it works. */

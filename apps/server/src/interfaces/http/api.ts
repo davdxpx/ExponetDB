@@ -46,9 +46,14 @@ import {
   BackupRunRequestSchema,
   BaselinePlanRequestSchema,
   BreakGlassActivateRequestSchema,
+  BreakGlassActivationBindingSchema,
+  BreakGlassActivationRequestSchema,
+  BreakGlassAvailabilityQuerySchema,
   BreakGlassGrantIdSchema,
   BreakGlassGrantListQuerySchema,
   BreakGlassReviewRequestSchema,
+  BreakGlassRevokeAllRequestSchema,
+  BreakGlassRevokeRequestSchema,
   BundleIngestRequestSchema,
   CimdClientRequestSchema,
   CLIENT_STATES,
@@ -107,11 +112,17 @@ import {
   MigrationRollbackRequestSchema,
   MigrationValidateRequestSchema,
   MigrationVerifyRequestSchema,
+  MyBreakGlassGrantListQuerySchema,
   NodeConfigUpdateRequestSchema,
   NodeIdSchema,
   NodeInspectionRequestSchema,
   NodeObservationQuerySchema,
   NodePlanRequestSchema,
+  NotificationChannelChangeRequestSchema,
+  NotificationChannelCreateRequestSchema,
+  NotificationChannelIdSchema,
+  NotificationIdSchema,
+  NotificationListQuerySchema,
   OAuthClientIdSchema,
   OfflineDrillRecordRequestSchema,
   OperationIdListSchema,
@@ -158,6 +169,7 @@ import {
   SlugSchema,
   SqlClassificationRequestSchema,
   StepUpIdSchema,
+  StepUpRequestSchema,
   TargetRefSchema,
   TargetRegisterRequestSchema,
   TargetStateChangeRequestSchema,
@@ -293,6 +305,12 @@ function field(source: unknown, key: string): unknown {
   return typeof source === 'object' && source !== null && !Array.isArray(source)
     ? Object.getOwnPropertyDescriptor(source, key)?.value
     : undefined
+}
+
+/** The break-glass activation a Web App re-authentication confirms, when it names one. */
+function activationBinding(body: unknown) {
+  const raw = field(body, 'breakGlassActivation')
+  return raw === undefined ? undefined : BreakGlassActivationBindingSchema.parse(raw)
 }
 
 function optionalText(source: unknown, key: string): string | undefined {
@@ -467,6 +485,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         call.meta,
         session(call),
         AuthenticationCredentialSchema.parse(field(call.body, 'credential')),
+        activationBinding(call.body),
       ),
     ),
   reauthTotp: async (app, call) =>
@@ -475,6 +494,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         call.meta,
         session(call),
         TotpCodeSchema.parse(field(call.body, 'code')),
+        activationBinding(call.body),
       ),
     ),
   passkeyOptions: async (app, call) => outcome(await app.passkeyOptions(session(call))),
@@ -792,17 +812,13 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     )
   },
   requestStepUp: async (app, call) => {
-    const body = call.body as {
-      action: string
-      planId?: string
-      tokenId?: string
-      plans?: { planId: string; planHash: string }[]
-    }
+    const body = StepUpRequestSchema.parse(call.body)
     return value(
       await app.requestStepUp(caller(call), {
         action: body.action,
         planId: body.planId,
         tokenId: body.tokenId,
+        activation: body.activation,
         plans: body.plans,
       }),
     )
@@ -1566,13 +1582,14 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       ),
     ),
   planMigrationRollback: async (app, call) => {
-    MigrationRollbackRequestSchema.parse(call.body ?? {})
+    const body = MigrationRollbackRequestSchema.parse(call.body ?? {})
     return value(
       await app.migrations.planRollback(
         caller(call),
         target(call),
         MigrationIdSchema.parse(field(call.params, 'migrationId')),
         idempotency(call),
+        body,
       ),
     )
   },
@@ -1582,6 +1599,95 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         caller(call),
         target(call),
         BreakGlassActivateRequestSchema.parse(call.body),
+        idempotency(call),
+      ),
+    ),
+  // Break-glass v2 (maturation BG; break-glass.md §8.9). No MCP tool reaches any of these.
+  activateBreakGlassOnTargets: async (app, call) =>
+    value(
+      await app.breakGlass.activateOnTargets(
+        caller(call),
+        BreakGlassActivationRequestSchema.parse(call.body),
+        idempotency(call),
+      ),
+    ),
+  getBreakGlassGrant: async (app, call) =>
+    value(
+      await app.breakGlass.detail(
+        caller(call),
+        BreakGlassGrantIdSchema.parse(field(call.params, 'grant')),
+      ),
+    ),
+  revokeBreakGlassGrant: async (app, call) =>
+    value(
+      await app.breakGlass.revoke(
+        caller(call),
+        BreakGlassGrantIdSchema.parse(field(call.params, 'grant')),
+        BreakGlassRevokeRequestSchema.parse(call.body ?? {}),
+        idempotency(call),
+      ),
+    ),
+  revokeAllBreakGlassGrants: async (app, call) =>
+    value(
+      await app.breakGlass.revokeAll(
+        caller(call),
+        BreakGlassRevokeAllRequestSchema.parse(call.body),
+        idempotency(call),
+      ),
+    ),
+  listMyBreakGlassGrants: async (app, call) => {
+    const query = MyBreakGlassGrantListQuerySchema.parse(call.query)
+    return value(
+      await app.breakGlass.listOwn(caller(call), { state: query.state, ...pageOf(call.query) }),
+    )
+  },
+  getMyBreakGlassAvailability: async (app, call) => {
+    const query = BreakGlassAvailabilityQuerySchema.parse(call.query)
+    return value(
+      await app.breakGlass.availability(caller(call), { target: query.target, plan: query.plan }),
+    )
+  },
+  revokeMyBreakGlassGrant: async (app, call) =>
+    value(
+      await app.breakGlass.revokeOwn(
+        caller(call),
+        BreakGlassGrantIdSchema.parse(field(call.params, 'grant')),
+        BreakGlassRevokeRequestSchema.parse(call.body ?? {}),
+        idempotency(call),
+      ),
+    ),
+  listMyNotifications: async (app, call) => {
+    const query = NotificationListQuerySchema.parse(call.query)
+    return value(
+      await app.breakGlass.notifications(caller(call), {
+        state: query.state,
+        ...pageOf(call.query),
+      }),
+    )
+  },
+  acknowledgeMyNotification: async (app, call) =>
+    value(
+      await app.breakGlass.acknowledge(
+        caller(call),
+        NotificationIdSchema.parse(field(call.params, 'notification')),
+      ),
+    ),
+  listNotificationChannels: async (app, call) => value(await app.breakGlass.channels(caller(call))),
+  planNotificationChannel: async (app, call) =>
+    value(
+      await app.breakGlass.planChannel(
+        caller(call),
+        NotificationChannelCreateRequestSchema.parse(call.body),
+        idempotency(call),
+      ),
+    ),
+  planNotificationChannelChange: async (app, call) =>
+    value(
+      await app.breakGlass.planChannelChange(
+        caller(call),
+        NotificationChannelIdSchema.parse(field(call.params, 'channel')),
+        NotificationChannelChangeRequestSchema.parse(call.body),
+        idempotency(call),
       ),
     ),
   // Wave 8 (order §9): the grants and their post-incident review; nothing here activates one.
@@ -1591,6 +1697,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       await app.breakGlass.list(caller(call), {
         state: query.state,
         review: query.review,
+        reviewState: query.reviewState,
         target: query.target,
         ...pageOf(call.query),
       }),

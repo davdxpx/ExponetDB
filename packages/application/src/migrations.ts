@@ -406,6 +406,7 @@ export class MigrationUseCases {
     ref: string,
     migrationId: string,
     idem?: Idempotency,
+    request: { readonly breakGlassGrantId?: string | undefined } = {},
   ): Promise<PlanView> {
     const target = await this.#target('migration.rollback.plan', caller, ref)
     return this.#h.plan(
@@ -414,7 +415,7 @@ export class MigrationUseCases {
       idem,
       async () => ({ kind: 'target', targetId: target.targetId }),
       (tx, actor) =>
-        planMigrationRollback(tx, this.#context(), actor, target.targetId, migrationId),
+        planMigrationRollback(tx, this.#context(), actor, target.targetId, migrationId, request),
     )
   }
 
@@ -427,7 +428,10 @@ export class MigrationUseCases {
     caller: CallerLike,
     ref: string,
     migrationId: string,
-    request: { readonly cleanup?: boolean | undefined },
+    request: {
+      readonly cleanup?: boolean | undefined
+      readonly breakGlassGrantId?: string | undefined
+    },
     idem?: Idempotency,
   ): Promise<PlanView> {
     const target = await this.#target('migration.resume.plan', caller, ref)

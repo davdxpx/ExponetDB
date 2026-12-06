@@ -174,6 +174,36 @@ describe('time-bound role bindings', () => {
     expect((await verifyAuditChain(h.deps.store)).ok).toBe(true)
   })
 
+  it('the sweep locks the identity before the binding, so a path that locked the identity first never deadlocks with it (REV-BG N-5, N-7)', async () => {
+    const { plan: p } = await grant({
+      identityId: idn(ops.identityId),
+      roleId: 'viewer',
+      scope: { kind: 'global' },
+      validForMinutes: 60,
+    })
+    const bindingId = (p.body['content'] as Record<string, unknown>)['bindingId'] as string
+    await lapse(bindingId)
+    let sweep: Promise<number> | undefined
+    await h.db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      // An erase, a binding removal or an activation in flight holds the identity first ...
+      await c.query('SELECT 1 FROM auth.identities WHERE identity_id = $1 FOR SHARE', [
+        ops.identityId,
+      ])
+      // ... the sweep starts meanwhile and must wait at the identity, before the binding (it
+      // marked the binding first and its revision trigger then wanted the identity: 40P01) ...
+      sweep = expireRoleBindings(a.worker, h.clock)
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      // ... and the first path then reaches the binding.
+      await c.query('SELECT 1 FROM auth.role_bindings WHERE binding_id = $1 FOR UPDATE', [
+        bindingId,
+      ])
+      await c.query('COMMIT')
+    })
+    await expect(sweep).resolves.toBeGreaterThanOrEqual(1)
+    expect(await row(bindingId)).toMatchObject({ state: 'revoked', revoke_reason: 'expired' })
+  })
+
   it('a lapsed binding does not block a new grant of the same role and scope', async () => {
     const first = await grant({
       identityId: idn(ops.identityId),

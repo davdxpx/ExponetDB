@@ -47,6 +47,7 @@ import {
 import { liveBinding, scopeColumns } from '../authorization/scope.ts'
 import { AuthError } from '../errors.ts'
 import { readIdentity } from '../identities.ts'
+import { endBreakGlassOfIdentity } from '../sessions.ts'
 import { bindingAuditSubject, expireLapsedBindings, identityAuditLabel } from './expiry.ts'
 import { type AccessChange, accessFactProvider, computeAccessFacts } from './facts.ts'
 
@@ -833,6 +834,34 @@ abstract class AccessKind implements OperationKind {
   }
 }
 
+/**
+ * Locks the identity a binding change concerns FOR UPDATE before the binding is written
+ * (REV-BG N-7): the one lock order of every path that changes a person's access is the identity,
+ * then the owner bindings, then sessions and grants. The frozen role-binding revision trigger
+ * updates the identity after the binding; without this lock a binding change took binding ->
+ * identity while an activation takes identity -> bindings (40P01).
+ */
+async function lockIdentityFirst(
+  tx: Tx,
+  of: { readonly identityId: string } | { readonly bindingId: string | null },
+): Promise<void> {
+  if ('identityId' in of) {
+    await tx.query(
+      'auth.kind.lock_identity',
+      'SELECT 1 FROM auth.identities WHERE identity_id = $1 FOR UPDATE',
+      [of.identityId],
+    )
+    return
+  }
+  await tx.query(
+    'auth.kind.lock_identity_of_binding',
+    `SELECT 1 FROM auth.identities
+      WHERE identity_id = (SELECT b.identity_id FROM auth.role_bindings b WHERE b.binding_id = $1)
+        FOR UPDATE`,
+    [of.bindingId],
+  )
+}
+
 export class RoleBindingCreateKind extends AccessKind {
   readonly kind = 'access.role_binding.create'
   readonly actionClass = 'high'
@@ -876,6 +905,10 @@ export class RoleBindingCreateKind extends AccessKind {
     }
     const { kind, id } = scopeColumns(content.scope)
     return this.effect(async (tx) => {
+      // REV-BG N-7: the identity first, then the binding (the frozen revision trigger updates the
+      // identity after the binding; an activation locks the identity before the bindings). The
+      // sweep of a lapsed binding below runs after it, so it keeps the same order.
+      await lockIdentityFirst(tx, { identityId: content.identityId })
       // A lapsed binding of the same identity, role and scope still holds the
       // one-active slot until the sweep marks it; mark it now (audited), so the
       // new binding can take its place (authorization.md §3.2).
@@ -970,6 +1003,9 @@ export class RoleBindingDeleteKind extends AccessKind {
   async execute(ctx: ExecutionContext) {
     const bindingId = this.#bindingId(ctx.plan)
     return this.effect(async (tx) => {
+      // REV-BG N-7: the identity of the binding first, then the binding (an owner removal racing
+      // an activation waits for it, or the activation waits and then refuses).
+      await lockIdentityFirst(tx, { bindingId: bindingId ?? null })
       const { rows, rowCount } = await tx.query(
         'auth.kind.binding_delete.revoke',
         `UPDATE auth.role_bindings SET state = 'revoked', revoked_at = clock_timestamp(),
@@ -1184,6 +1220,9 @@ export class IdentityEraseKind extends AccessKind {
       return 'not_applied' as const
     }
     return this.effect(async (tx) => {
+      // REV-BG N-5: the identity first (the common lock order), its break-glass grants ended and
+      // its sign-out epoch raised before its sessions, bindings and factors change.
+      await endBreakGlassOfIdentity(tx, identityId as IdentityId, 'identity_erased')
       const sessions = await tx.query(
         'auth.kind.identity_erase.sessions',
         `UPDATE auth.web_sessions SET revoked_at = clock_timestamp(), revoke_reason = 'identity_erased'

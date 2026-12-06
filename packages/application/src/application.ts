@@ -215,7 +215,7 @@ import {
 import { AuditChainReader } from './audit-chain.ts'
 import { type AuditExportQuery, auditExportNdjson, readAuditExport } from './audit-export.ts'
 import { BackupUseCases } from './backups.ts'
-import { BreakGlassUseCases } from './breakglass.ts'
+import { activationDigest, activationSummary, BreakGlassUseCases } from './breakglass.ts'
 import { confirmationOf, productionWrite } from './confirmation.ts'
 import { explainedDenial } from './denials.ts'
 import { type InstallationHealthSources, readInstallationHealth } from './installation-health.ts'
@@ -593,6 +593,26 @@ function deciderOf(caller: Caller): oauth.Decider {
     : oauth.delegatedDecider(caller.principal)
 }
 
+/** The Web App session or a person's delegated OAuth grant behind a caller (REV-BG N-2). */
+function credentialOf(caller: Caller): { session: string | null; grant: string | null } {
+  if (caller.kind === 'session') {
+    return { session: caller.session.sessionId, grant: null }
+  }
+  const p = caller.principal
+  const credential = p.delegation.credential
+  return p.identityKind === 'human' &&
+    credential.type === 'access_token' &&
+    credential.grantKind === 'delegated'
+    ? { session: null, grant: credential.grantId }
+    : { session: null, grant: null }
+}
+
+/** The activation a Web App re-authentication confirms (`breakGlassActivation`). */
+export interface ActivationBinding {
+  readonly targets: readonly string[]
+  readonly request: Parameters<typeof activationDigest>[1]
+}
+
 function idempotencyPrincipal(caller: Caller): string {
   return `idn:${identityOf(caller)}`
 }
@@ -724,8 +744,13 @@ export class Application {
       parties: (caller) => readParties(caller as Caller),
     })
     this.breakGlass = new BreakGlassUseCases(host, {
-      channel: deps.auth.channel,
-      dispatch: (pending) => dispatchNotifications(deps.auth.store, deps.auth.channel, pending),
+      notifier: {
+        channel: deps.auth.channel,
+        dispatch: (pending) => dispatchNotifications(deps.auth.store, deps.auth.channel, pending),
+      },
+      principal: (caller) => idempotencyPrincipal(caller as Caller),
+      credential: (caller) => credentialOf(caller as Caller),
+      publicOrigin: deps.auth.config.publicOrigin,
     })
   }
 
@@ -1039,9 +1064,12 @@ export class Application {
     meta: RequestMeta,
     session: SessionContext,
     credential: AuthenticationCredential,
+    breakGlassActivation?: ActivationBinding,
   ): Promise<Outcome<ReauthResult>> {
-    return this.#ceremony('auth.reauth', session, () =>
-      finishPasskeyReauth(this.#d.auth, meta, session, credential),
+    return this.#boundReauth(session, breakGlassActivation, () =>
+      this.#ceremony('auth.reauth', session, () =>
+        finishPasskeyReauth(this.#d.auth, meta, session, credential),
+      ),
     )
   }
 
@@ -1049,10 +1077,54 @@ export class Application {
     meta: RequestMeta,
     session: SessionContext,
     code: string,
+    breakGlassActivation?: ActivationBinding,
   ): Promise<Outcome<ReauthResult>> {
-    return this.#ceremony('auth.reauth', session, () =>
-      totpReauth(this.#d.auth, meta, session, code),
+    return this.#boundReauth(session, breakGlassActivation, () =>
+      this.#ceremony('auth.reauth', session, () => totpReauth(this.#d.auth, meta, session, code)),
     )
+  }
+
+  /**
+   * A re-authentication that confirms one break-glass activation (REV-BG F-3, Web): the content
+   * is resolved first (an unknown target refuses before any proof is made), and a successful
+   * proof is recorded bound to the activation digest, the same digest the CLI's step-up binds.
+   * The Web App activation consumes exactly that proof (`breakglass.activation_proofs`).
+   */
+  async #boundReauth(
+    session: SessionContext,
+    binding: ActivationBinding | undefined,
+    run: () => Promise<Outcome<ReauthResult>>,
+  ): Promise<Outcome<ReauthResult>> {
+    if (binding === undefined) {
+      return run()
+    }
+    const digest = await this.#d.auth.store.transaction(
+      'application.breakglass.proof_content',
+      async (tx) => {
+        const targets: string[] = []
+        for (const ref of binding.targets) {
+          const target = await findTarget(tx, ref)
+          if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
+          if (!targets.includes(target.targetId)) targets.push(target.targetId)
+        }
+        return activationDigest(targets, binding.request)
+      },
+    )
+    const outcome = await run()
+    if (!outcome.ok) {
+      return outcome
+    }
+    await this.#d.auth.store.transaction('application.breakglass.proof', (tx) =>
+      tx.query(
+        'application.breakglass.proof',
+        `INSERT INTO breakglass.activation_proofs (reauth_event_id, session_id, identity_id, digest)
+         SELECT s.reauth_event_id, s.session_id, s.identity_id, $2
+           FROM auth.web_sessions s
+          WHERE s.session_id = $1 AND s.reauth_event_id IS NOT NULL`,
+        [session.sessionId, digest],
+      ),
+    )
+    return { ...outcome, value: { ...outcome.value, boundTo: 'breakglass.activate' } }
   }
 
   passkeyOptions(session: SessionContext): Promise<Outcome<CreationOptions>> {
@@ -2250,6 +2322,12 @@ export class Application {
       readonly action: string
       readonly planId?: string | undefined
       readonly tokenId?: string | undefined
+      readonly activation?:
+        | {
+            readonly targets: readonly string[]
+            readonly request: Parameters<typeof activationDigest>[1]
+          }
+        | undefined
       readonly plans?: readonly { readonly planId: string; readonly planHash: string }[] | undefined
     },
   ): Promise<StepUpWithPlans> {
@@ -2273,6 +2351,7 @@ export class Application {
         tokenId: string | null
         planSetDigest?: string
       }
+      let summary: Record<string, unknown> | undefined
       if (body.action === 'authorization_window.create') {
         // Maturation D-8 (binding v2): own active CLI plans at their hashes, none critical.
         const plans = body.plans ?? []
@@ -2316,6 +2395,36 @@ export class Application {
           productionWrite(plan)
         if (!needsProof) throw new AuthError('CONFLICT')
         bound = { planId: plan.planId, planHash: plan.planHash, tokenId: null }
+      } else if (body.action === 'breakglass.activate') {
+        // Bound to the exact activation the person confirms (REV-BG F-3); the activation itself is
+        // authorized when the receipt is redeemed (break-glass.md §8.3).
+        const activation = body.activation
+        if (body.planId !== undefined || body.tokenId !== undefined || activation === undefined) {
+          throw new RegistryError('VALIDATION_FAILED', {
+            errors: [
+              {
+                path: '/activation',
+                code: 'required',
+                message: 'A break-glass step-up names the activation it confirms.',
+              },
+            ],
+          })
+        }
+        const targets: { targetId: string; path: string; tier: string }[] = []
+        for (const ref of activation.targets) {
+          const target = await findTarget(tx, ref)
+          if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
+          if (!targets.some((t) => t.targetId === target.targetId)) targets.push(target)
+        }
+        bound = {
+          planId: null,
+          planHash: activationDigest(
+            targets.map((t) => t.targetId),
+            activation.request,
+          ),
+          tokenId: null,
+        }
+        summary = activationSummary(targets, activation.request)
       } else {
         const tokenId = body.tokenId
         const { rows } =
@@ -2336,6 +2445,7 @@ export class Application {
         { installationId, ...grant, action: body.action, ...bound },
         caller.principal,
         this.publicOrigin,
+        summary,
       )
       if (body.action === 'authorization_window.create') {
         // REV-APR P1-1: the set is kept beside the step-up, so the person confirming in the
