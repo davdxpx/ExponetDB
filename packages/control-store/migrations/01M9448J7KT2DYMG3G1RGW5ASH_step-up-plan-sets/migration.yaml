@@ -1,0 +1,20 @@
+schema: exponetdb.migration/v1
+id: 01M9448J7KT2DYMG3G1RGW5ASH
+name: step-up-plan-sets
+description: |
+  Maturation review REV-APR P1-1 (2026-12-05): the browser confirmation of a CLI
+  step-up for an authorization window showed nothing about the plans it
+  authorizes. The set a window step-up is bound to is now kept beside the
+  step-up, written in the step-up's own creating transaction and never changed,
+  so the confirming person's page shows the server's combined impact of exactly
+  those plans (never text the CLI supplied). Additive: one table with a guard
+  in the stepup schema; the earlier verify.sql files stay true.
+dependsOn:
+  - 01M93Y8Y45Z9G5RCGX6NM0VH4E
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql

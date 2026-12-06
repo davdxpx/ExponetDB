@@ -75,10 +75,10 @@ describe('action registry', () => {
           expect(id).toBe('oauth.metadata.get')
         }
       } else if (a.permission.kind === 'own_grant') {
-        // A person's own step-up (ADR-0026): no scope, the person is the
-        // subject, human only, the first-party CLI (and the Web App to read
-        // or cancel it); never consequential.
-        expect(id, id).toMatch(/^step_up\./)
+        // A person's own step-up (ADR-0026) or authorization window (maturation
+        // D-8): no scope, the person is the subject, human only, the first-party
+        // CLI (and the Web App); never consequential.
+        expect(id, id).toMatch(/^(step_up|authorization_window)\./)
         expect(a.subject, id).toBe('identity')
         expect(a.scope, id).toEqual({ kind: 'none' })
         expect(a.humanOnly, id).toBe(true)
