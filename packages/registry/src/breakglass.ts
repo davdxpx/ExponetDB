@@ -644,9 +644,13 @@ export async function recordBreakGlassEvent(
   return rows.length === 1
 }
 
-/** The SQL test of a plan body made under grant `$1`. */
+/**
+ * The SQL test of a plan body made under grant `$1`. The body is text and may hold an escaped NUL
+ * (`\u0000`), which is not valid jsonb: the cast goes through the repository's guarded replace
+ * (VC-056), so one such body never makes the grant's end fail to stop the work under it.
+ */
 const UNDER_GRANT = `strpos(b.body, $1) > 0
-  AND b.body::jsonb -> 'content' -> 'breakGlass' ->> 'grantId' = $1`
+  AND (replace(b.body, '\\u0000', '\\ufffd')::jsonb -> 'content' -> 'breakGlass' ->> 'grantId') = $1`
 
 /**
  * Stops everything under an ended grant that has not started (break-glass.md §8.5): its active
