@@ -19,7 +19,12 @@ import { tokenHash } from './tokens.ts'
  * (installation, identity, client, grant, action, plan id and hash or
  * token id); a client timestamp or flag never counts.
  */
-export const STEP_UP_ACTIONS = ['plan.apply', 'node.enrollment_token.reveal'] as const
+export const STEP_UP_ACTIONS = [
+  'plan.apply',
+  'node.enrollment_token.reveal',
+  // Maturation D-8: one step-up for a window over a set of own plans (binding v2).
+  'authorization_window.create',
+] as const
 export type StepUpAction = (typeof STEP_UP_ACTIONS)[number]
 
 export function isStepUpAction(value: string): value is StepUpAction {
@@ -39,11 +44,36 @@ export interface StepUpBinding {
   readonly planId: string | null
   readonly planHash: string | null
   readonly tokenId: string | null
+  /**
+   * Maturation D-8: the digest of the plan set (`exponetdb/authorization-window/v1`) a window
+   * step-up is bound to; only for `authorization_window.create`, whose binding is version 2.
+   */
+  readonly planSetDigest?: string
 }
 
-/** `sha256:` over the JCS of the binding (with a version tag). */
+/**
+ * `sha256:` over the JCS of the binding (with a version tag). Version 1 (plan
+ * apply, token reveal) is unchanged; version 2 binds a window's plan set.
+ */
 export function stepUpBindingDigest(binding: StepUpBinding): string {
-  const bytes = canonicalBytes({ v: 'exponetdb/step-up/v1', ...binding })
+  const base = {
+    installationId: binding.installationId,
+    identityId: binding.identityId,
+    clientId: binding.clientId,
+    grantId: binding.grantId,
+    action: binding.action,
+    planId: binding.planId,
+    planHash: binding.planHash,
+    tokenId: binding.tokenId,
+  }
+  const bytes =
+    binding.action === 'authorization_window.create'
+      ? canonicalBytes({
+          v: 'exponetdb/step-up/v2',
+          ...base,
+          planSetDigest: binding.planSetDigest ?? null,
+        })
+      : canonicalBytes({ v: 'exponetdb/step-up/v1', ...base })
   if (!bytes.ok) throw new AuthError('INTERNAL')
   return `sha256:${createHash('sha256').update(bytes.value).digest('hex')}`
 }

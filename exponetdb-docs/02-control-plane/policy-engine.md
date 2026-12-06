@@ -240,12 +240,19 @@ before they are returned ([`../03-database-model/sql-execution-security.md`](../
 
 **[DECIDED]** (Wave 5 correction F2, `packages/policy/src/catalog/nodes.ts`)
 `node.prod-apply-approval` as implemented: severity `require`, not
-overridable, parameter `approvals` (default 1, 1 to 10), version 3
+overridable, parameter `approvals` (default 1, 1 to 10), version 4
 (**[DECIDED]** Wave 8, owner decision S3: version 1 lacked
-`postgres.roles.verifier.set`; **[DECIDED]** maturation SEC-10,
-2026-12-05: version 2 lacked `packages.apply_update`, a `nodes.operate`
-kind without a planner yet that would have run on production without an
-approval once one exists). It
+`postgres.roles.verifier.set`; **[DECIDED]** maturation D-10, 2026-12-05:
+version 3 reads the cluster's **effective tier**, the stricter of its
+derived tier and its declared tier (OD-22): production when a live target
+or the declaration says so, nonprod when the targets or, without a live
+target, the declaration say nonprod, unknown otherwise; a server is
+production when any of its clusters is and nonprod only when every one is;
+a declared `nonprod` staging cluster without a target no longer meets the
+production approval, as backups already did; **[DECIDED]** maturation
+SEC-10, 2026-12-05: version 4 adds `packages.apply_update`, a
+`nodes.operate` kind without a planner yet that would have run on
+production without an approval once one exists). It
 applies to every apply of the Wave 5 catalog on a node or cluster:
 `postgres.config.apply`, `postgres.reload`, `postgres.restart`,
 `postgres.hba.apply`, `postgres.roles.apply`, `postgres.extensions.apply`,
@@ -336,6 +343,8 @@ queries nothing); a missing or malformed fact is `unknown` and denies.
 | `access.policy-safety` | `access.policy_settings.update` | deny, not overridable | a non-owner may only tighten; a change whose direction is not known to be a tightening is treated as lowering safety (order §41: unknown is not safe to relax). Known directions exist only where a comparator is written (`approval.self-approval`: `allowed` true → false and a longer `criticalCoolingSeconds` tighten) |
 | `access.erase-approval` | `access.identity.erase` | require approval (`approvals`, default 1) | erasure destroys data that cannot be restored |
 | `approval.self-approval` | `approval.approve` | deny, not overridable | OD-9: a self-approval is allowed when `allowed` (default true); `criticalCoolingSeconds` (default 600) is the cooling period of a `critical` self-approval |
+| `approval.batch-limits` | `approval.approve_batch` | deny, not overridable | **[DECIDED]** (maturation D-9) a batch approval decides at most `maxItems` operations (default and ceiling 25); a larger cap lowers safety (owner-only) |
+| `authorization.window-limits` | `authorization_window.create` | deny, not overridable | **[DECIDED]** (maturation D-8) an authorization window lasts at most `maxMinutes` (default and ceiling 15) and lists at most `maxPlans` plans (default and ceiling 25); larger caps lower safety (owner-only) |
 
 **[DECIDED]** (Wave 3B) `access.mcp-ineligible-scopes` is an invariant,
 not a configurable rule in the `pv1` registry: it is never overridable and

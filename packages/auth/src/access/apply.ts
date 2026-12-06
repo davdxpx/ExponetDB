@@ -16,7 +16,7 @@ import {
   recheckDecision,
 } from '@exponetdb/policy'
 import { releaseAfterCooling } from '../approvals.ts'
-import { freshProof, type Principal } from '../authorization/engine.ts'
+import { freshProof, type Principal, type WindowProof } from '../authorization/engine.ts'
 import { AuthError } from '../errors.ts'
 import type { SessionContext } from '../sessions.ts'
 import { type AccessPolicyContext, operationActor, reevaluateAccessPlan } from './operations.ts'
@@ -84,12 +84,14 @@ export function accessAcceptDependencies(
   context: AccessPolicyContext,
   kinds: KindRegistry,
   session: SessionContext,
+  window?: WindowProof,
 ): AcceptDependencies {
   const principal: Principal = {
     kind: 'human',
     identityId: session.identityId,
     client: 'web',
     session,
+    ...(window === undefined ? {} : { window }),
   }
   return {
     kinds,
@@ -107,7 +109,10 @@ export function accessAcceptDependencies(
       return recheckDecision(planned, current)
     },
     async requirementMet(requirement) {
-      return requirement.kind === 'reauth' && freshProof(principal, requirement.withinSeconds)
+      return (
+        requirement.kind === 'reauth' &&
+        freshProof(principal, requirement.withinSeconds, 'plan.apply')
+      )
     },
   }
 }
@@ -130,11 +135,12 @@ export async function applyAccessPlan(
   kinds: KindRegistry,
   session: SessionContext,
   planId: string,
+  window?: WindowProof,
 ): Promise<ApplyResult> {
   const result = await acceptPlan(
     tx,
     { planId, actor: operationActor(session) },
-    accessAcceptDependencies(tx, context, kinds, session),
+    accessAcceptDependencies(tx, context, kinds, session, window),
   )
   if (result.status !== 'accepted') {
     return result
