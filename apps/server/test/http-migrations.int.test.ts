@@ -1292,6 +1292,94 @@ describe('break-glass v2 end to end (UXT-4)', () => {
     expect(await grantNow()).toMatchObject({ state: 'expired', reviewState: 'due' })
   })
 
+  it('serializes an approval and a revocation of its grant on the grant row (REV-BG R7-1)', async () => {
+    const waiting = async (label: string) => {
+      const granted = await activateWeb(
+        {
+          rules: ['migration.staging-evidence', 'migration.dependencies-verified'],
+          reason: `Race of an approval and a revocation, ${label}.`,
+          maxUses: 1,
+          acknowledgeDegradedNotification: true,
+        },
+        silent,
+      )
+      expect(granted.status, granted.text).toBe(201)
+      const planned = await productionPlan(`uxt-race-${label}`, granted.body.grantId)
+      expect(planned.status, planned.text).toBe(201)
+      await reauth()
+      const applied = await owner.browser.call(
+        'POST',
+        `/api/v1/plans/${planned.body.id}/apply`,
+        {},
+        silent,
+      )
+      expect(applied.body.state, applied.text).toBe('awaiting_approval')
+      return { grantId: granted.body.grantId, plan: planned.body, operationId: applied.body.id }
+    }
+    const pending = <T>(p: Promise<T>) =>
+      Promise.race([p.then(() => 'done'), new Promise((r) => setTimeout(() => r('waiting'), 700))])
+
+    // 1. A revocation in flight holds the grant: the approval waits, then sees it and refuses.
+    const a = await waiting('approve-waits')
+    await reauth()
+    await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SELECT 1 FROM breakglass.grants WHERE grant_id = $1 FOR UPDATE', [a.grantId])
+      const approval = owner.browser.call(
+        'POST',
+        `/api/v1/approvals/${a.operationId}/approve`,
+        { planHash: a.plan.planHash, acknowledgeSelfApproval: true },
+        silent,
+      )
+      expect(await pending(approval)).toBe('waiting')
+      await c.query(
+        `INSERT INTO breakglass.revocations (grant_id, revoked_by, kind, cause)
+         VALUES ($1, $2, 'self', 'manual')`,
+        [a.grantId, owner.identityId],
+      )
+      await c.query('COMMIT')
+      const answer = await approval
+      expect([answer.status, answer.body.code, answer.body.details]).toEqual([
+        409,
+        'BREAK_GLASS_GRANT_ENDED',
+        { grantId: a.grantId, state: 'revoked' },
+      ])
+    })
+    await reauth()
+    expect(
+      (
+        await owner.browser.call(
+          'POST',
+          `/api/v1/approvals/${a.operationId}/reject`,
+          { planHash: a.plan.planHash },
+          silent,
+        )
+      ).status,
+    ).toBe(200)
+
+    // 2. An approval in flight holds the grant for share: the revocation waits, then cancels
+    // the operation the approval queued.
+    const b = await waiting('revoke-waits')
+    await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SELECT 1 FROM breakglass.grants WHERE grant_id = $1 FOR SHARE', [b.grantId])
+      const revocation = owner.browser.call(
+        'POST',
+        `/api/v1/me/break-glass-grants/${b.grantId}/revoke`,
+        {},
+        silent,
+      )
+      expect(await pending(revocation)).toBe('waiting')
+      await c.query('COMMIT')
+      const answer = await revocation
+      expect([answer.status, answer.body.state]).toEqual([200, 'revoked'])
+    })
+    expect(await operation(b.operationId)).toMatchObject({
+      state: 'canceled',
+      errorCode: 'BREAK_GLASS_GRANT_ENDED',
+    })
+  })
+
   it('invalidates a plan under an ended grant whose stored body holds an escaped NUL (VC-056)', async () => {
     const granted = await activateWeb(
       {
