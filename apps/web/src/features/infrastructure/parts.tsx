@@ -19,13 +19,17 @@ import {
   useLinkComponent,
   useResolvedNow,
 } from '@exponetdb/ui-patterns'
+import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
+import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
+import { serversQuery } from './keys.ts'
 import {
   type ExpiryState,
   expiryState,
   knownNodeState,
   nodeHealth,
+  serverPath,
   skewBeyondTolerance,
 } from './model.ts'
 
@@ -115,6 +119,38 @@ export function ObjectLink({
   return (
     <Link href={href} className="font-mono text-xs text-primary underline focus-ring">
       {text}
+    </Link>
+  )
+}
+
+/**
+ * A link to a server by its name (UXT-2 round 2 F-N7): the name comes from the servers list the
+ * page already polls (marked as untrusted text, the id as its title); a server not in that read,
+ * or a list that cannot be read, shows the id as before.
+ */
+export function ServerRef({
+  serverId,
+  label,
+}: {
+  readonly serverId: string
+  readonly label: string
+}): ReactNode {
+  const { client } = useApi()
+  const Link = useLinkComponent()
+  const servers = useQuery(serversQuery(client))
+  const name = servers.data?.items.find((s) => s.id === serverId)?.displayName
+  const href = serverPath(serverId)
+  if (name === undefined || href === undefined) {
+    return <ObjectLink href={href} text={serverId} label={label} />
+  }
+  return (
+    <Link
+      href={href}
+      className="text-primary underline focus-ring"
+      title={serverId}
+      data-server-ref={serverId}
+    >
+      <UntrustedName name={name} label={label} />
     </Link>
   )
 }

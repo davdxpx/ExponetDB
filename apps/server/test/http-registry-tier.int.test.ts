@@ -509,6 +509,8 @@ describe('declared cluster tier and tier-aware registry.manage over REST', () =>
       name,
     })
     expect([planned.status, planned.body.code], planned.text).toEqual([201, undefined])
+    // The plan shows the cluster's declared registry tier, not an unknown one (UXT-2 round 2 F-N4).
+    expect(planned.body.subject).toMatchObject({ clusterId: ids.cluster, tier: 'nonprod' })
     const applied = await cli(tokens.nonprod, 'POST', `/api/v1/plans/${planned.body.id}/apply`, {})
     expect([applied.status, applied.body.code], applied.text).toEqual([202, undefined])
     await drive()
