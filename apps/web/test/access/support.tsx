@@ -8,7 +8,7 @@ import type {
   OAuthClient,
   ServiceAccount,
 } from '../../src/features/access/model.ts'
-import type { Identity } from '../../src/features/access/people-model.ts'
+import type { Identity, RoleBinding } from '../../src/features/access/people-model.ts'
 import type { TargetChoice } from '../../src/features/access/scope-reads.ts'
 import { createReauthBridge } from '../../src/features/reauth/reauth.tsx'
 import { ApiClient } from '../../src/lib/api/client.ts'
@@ -50,7 +50,7 @@ export function oauthClient(over: Partial<OAuthClient> = {}): OAuthClient {
     createdAt: T0,
     firstParty: false,
     grantTypes: ['authorization_code', 'refresh_token'],
-    id: ulid('ocl'),
+    id: ulid('cli'),
     keys: [],
     kind: 'mcp',
     metadataExpiresAt: null,
@@ -221,6 +221,8 @@ export class World {
   grants: MachineGrant[] = []
   /** `GET /identities`, all states; the read filters by the `state` query. */
   identities: Identity[] = []
+  /** `GET /role-bindings`, active ones; the read filters by the `identity` query. */
+  bindings: RoleBinding[] = []
   /** A cursor for the list read at this path (a list with more entries than one read). */
   readonly cursors = new Map<string, string>()
   permissions: Permission[] = ['access.read', 'access.manage']
@@ -299,6 +301,32 @@ export function answer(world: World, input: string | URL | Request, init?: Reque
   if (method === 'GET' && path === '/api/v1/service-accounts') {
     return json(200, { items: world.accounts, nextCursor: world.nextCursor })
   }
+  const one = /^\/api\/v1\/service-accounts\/([^/]+)$/.exec(path)
+  if (method === 'GET' && one !== null) {
+    const found = world.accounts.find((account) => account.id === one[1])
+    return found === undefined ? problem(404, 'NOT_FOUND', 'Not found.') : json(200, found)
+  }
+  const client = /^\/api\/v1\/oauth-clients\/(cli_[^/]+)$/.exec(path)
+  if (method === 'GET' && client !== null) {
+    const found = world.clients.find((item) => item.id === client[1])
+    return found === undefined ? problem(404, 'NOT_FOUND', 'Not found.') : json(200, found)
+  }
+  const identity = /^\/api\/v1\/identities\/([^/]+)$/.exec(path)
+  if (method === 'GET' && identity !== null) {
+    const found = world.identities.find((item) => item.id === identity[1])
+    return found === undefined ? problem(404, 'NOT_FOUND', 'Not found.') : json(200, found)
+  }
+  if (method === 'GET' && path === '/api/v1/role-bindings') {
+    const of = url.searchParams.get('identity')
+    const items = world.bindings.filter((b) => of === null || b.identityId === of)
+    return json(200, { items, nextCursor: null })
+  }
+  if (method === 'GET' && path === '/api/v1/roles') {
+    return json(200, { items: [] })
+  }
+  if (method === 'DELETE' && /^\/api\/v1\/role-bindings\/rbd_[^/]+$/.test(path)) {
+    return json(201, { id: 'pln_01JZ0000000000000000000001' })
+  }
   if (method === 'GET' && path === '/api/v1/api-keys') {
     return json(200, {
       items: world.accounts.flatMap((account) => account.apiKeys),
@@ -307,7 +335,10 @@ export function answer(world: World, input: string | URL | Request, init?: Reque
   }
   if (method === 'GET' && path === '/api/v1/grants') {
     const state = url.searchParams.get('state')
-    const items = state === null ? world.grants : world.grants.filter((g) => g.state === state)
+    const of = url.searchParams.get('identity')
+    const items = (
+      state === null ? world.grants : world.grants.filter((g) => g.state === state)
+    ).filter((g) => of === null || g.identityId === of)
     return json(200, { items, nextCursor: world.cursors.get(path) ?? null })
   }
   if (method === 'GET' && path === '/api/v1/identities') {
@@ -452,6 +483,9 @@ function change(
       }
     }
   }
+  if (path === '/api/v1/role-bindings') {
+    return json(201, { id: 'pln_01JZ0000000000000000000001' })
+  }
   const identityChange =
     /^\/api\/v1\/identities\/([^/]+)\/(disable|enable-plans|erasure-plans)$/.exec(path)
   if (identityChange?.[1] !== undefined) {
@@ -494,6 +528,26 @@ function change(
     return json(200, { revoked: true })
   }
   return problem(404, 'NOT_FOUND', 'Not found.')
+}
+
+/**
+ * The page of the world's first service account (its lifecycle, keys and grant live there), or
+ * the list when the world holds none.
+ */
+export function accountPage(world: World): string {
+  const first = world.accounts[0]
+  return first === undefined ? '/access/service-accounts' : `/access/service-accounts/${first.id}`
+}
+
+/**
+ * The page body of the service account whose page is open (`article[data-service]`), checked to
+ * be the one named.
+ */
+export function accountCard(name: string): HTMLElement {
+  const found = document.querySelector<HTMLElement>('article[data-service]')
+  const title = document.querySelector('h1')?.textContent ?? ''
+  if (found === null || !title.includes(name)) throw new Error(`no page for ${name}`)
+  return found
 }
 
 export function mountApp(initialPath: string, world: World) {
