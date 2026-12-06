@@ -250,7 +250,7 @@ function approvalsCheck(
   const children =
     required === 0 ? undefined : (
       <>
-        {plan.actor.via === 'mcp' ? (
+        {(('agent' in plan.actor ? plan.actor.agent : undefined) ?? plan.actor.via === 'mcp') ? (
           <AgentProposedNote id={operationId === null ? undefined : `agent-note-${operationId}`} />
         ) : null}
         {entries.length === 0 ? null : <ApprovalDecisionList approvals={entries} />}

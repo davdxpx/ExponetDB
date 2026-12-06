@@ -92,6 +92,30 @@ describe('the approvals queue', () => {
     expect(await axeViolations(document.body)).toEqual([])
   })
 
+  it('notes an agent by the server’s actor.agent fact, whatever the client (maturation AGT)', async () => {
+    const world = new World()
+    const item = hostileItem({ actorClient: 'rest' })
+    world.queue = [
+      {
+        ...item,
+        review: {
+          ...item.review,
+          plan: {
+            ...item.review?.plan,
+            actor: { ...item.review?.plan.actor, via: 'rest', agent: true },
+          },
+        },
+      } as ApprovalQueueItem,
+      hostileItem({ operationId: OTHER_OP, planId: OTHER_PLAN, actorClient: 'web' }),
+    ]
+    mountApp('/approvals', world)
+    const list = await screen.findByRole('list', { name: 'Operations waiting for approval' })
+    const agentCard = list.querySelector(`li.card[data-operation="${OP}"]`) as HTMLElement
+    expect(within(agentCard).getByText(/An agent proposed this plan/)).toBeInTheDocument()
+    const person = list.querySelector(`li.card[data-operation="${OTHER_OP}"]`) as HTMLElement
+    expect(within(person).queryByText(/An agent proposed this plan/)).toBeNull()
+  })
+
   it('says on the card that a plan runs under break-glass (UXT round 2 F11)', async () => {
     const world = new World()
     const item = hostileItem()

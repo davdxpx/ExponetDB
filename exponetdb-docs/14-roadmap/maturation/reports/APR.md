@@ -240,3 +240,13 @@ The unreleased MCP versions of round 2 (`operation_*` and `plan_apply` 6, `migra
 | UXT-4 F11: anonymous approval rows | Covered by N3 (the change in words, the requester, the client, the deadline). A plan that overrides rules also says on its card that it runs under break-glass. The grant's end time is not in the plan view, so the card points to the plan page, which names the grant. | `approvals-page.test.tsx` "tells two waiting changes apart", "runs under break-glass" |
 | UXT-4 F9: no "plan again" action | Stays owner question OD-94 (not decided) | — |
 | A window's expiry printed "dated in the future" | Waits for WEB-1's shared `formatUntil` / `DeadlineTime` (on `506bde3a`, not yet on `main`); done at the next merge of `main` | — |
+
+### 9.4 Merge with AGT (`main` at `99815b62`): one N6 and one N11
+
+| Finding | Kept | Dropped |
+|---|---|---|
+| UXT-5 N6 (a cancel by the requester read as a rejection) | AGT's rule and text. Only the cancel event naming the plan's own actor counts as the requester's own cancel (another person canceling does not), and the remediation is state-aware, lease loss included. APR's `failure.reason` tokens `approval_rejected` and `canceled_by_requester` stay on top, computed from that same rule. A rejection keeps APR's remediation pointing to `approval.reason`. | APR's second `canceled_by` column and its weaker rule (any `canceledBy` counted as the requester) |
+| UXT-5 N11 (an expired plan read `active`) | AGT's `past_expiry` on the plan read and the list filter by the state a read shows, both on the database clock | APR's duplicate `effective_state` column |
+| Agent note on the queue and the plan page | Keyed on the actor's `agent` fact (AGT), with the MCP client as the fallback when the fact is absent | the `actorClient === 'mcp'` TODO |
+
+MCP: `operation_get`, `operation_list`, `operation_cancel` and `plan_apply` are at 7, `migration_verify` at 8 and `plan_get` at 4, above AGT's pins (golden history against `99815b62`: 128 unchanged, 6 newly pinned). The catalog digests and replay transcripts were re-pinned.

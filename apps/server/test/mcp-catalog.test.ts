@@ -86,32 +86,36 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // Re-pinned 2026-12-06 (merge of maturation DBX, REV-DBX R2-1): the operation failure carries the kind's
 // reason (failure.reason); operation_get, operation_list, operation_cancel and plan_apply at toolVersion 5,
 // migration_verify at 6, above MIG's pins.
-// Re-pinned 2026-12-06 (maturation round 2, APR, UXT-5 N2/N10): an operation's approval round carries
-// a rejection's reason and who decided (untrusted text); plan_get carries that round too and is open
-// world; operation_get, operation_list, operation_cancel and plan_apply at toolVersion 6,
-// migration_verify at 7, plan_get at 3. Re-pinned the same day after REV-APR round 3 (OD-8 (a)):
-// a decision names its approver by the audit's pseudonym, the display name only with access.read;
-// those versions never reached main, so they keep their numbers.
+// Re-pinned 2026-12-06 (maturation AGT, UXT-5 round 2): schema_diff takes a bare target per side,
+// annotations follow what a tool does (advisors_run records, plan_explain carries untrusted text),
+// plans and operations say whether an agent acted, and shared descriptions are shorter; every tool
+// whose definition changed is one toolVersion above main's pins.
+// Re-pinned 2026-12-06 (REV-AGT round 2 P3-3): migration_verify is no longer idempotentHint (a call
+// without an idempotencyKey is a new operation); its unreleased toolVersion 7 carries it.
+// Re-pinned 2026-12-06 (merge of maturation AGT into APR round 2): an operation's approval round
+// carries a rejection's reason and who decided (pseudonym; the name only in a Web App session with
+// access.read); plan_get carries that round; operation_get, operation_list, operation_cancel and
+// plan_apply at toolVersion 7, migration_verify at 8, plan_get at 4, above AGT's pins.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:2a4fc59bce2fc19195d6647662e28e6ab325b70ce5d76e613acad588b7b2d304',
+    digest: 'sha256:deb4292d38684e582bdcfc44e8511b8e121e5365c4c1367526acdc50131f6f1c',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:08b4aca01afae6009f348abcf20020f8bb0c98c59de817b83fb815342a24238b',
+    digest: 'sha256:0ce177a3b15bfaacecb11df581d46a38727806d00b943e740e10923e841b762d',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:11064d0a9e039ebaef2c8ab21f74c8261b82e9d8fe6abcf0c6fb742bf7458046',
+    digest: 'sha256:ccc55c1557e2e49e8ce804025e5a1783688c200ee5760d0b02f467bbf7411638',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:29a206d392cd5fd064d9cb863463f9bfe775c114716632eb9df3039783fc1ff6',
+    digest: 'sha256:7cafa7c0ff1ba8acb5e44a628bcce1a84c0d7b75b940e7797fbc8a40bcdb4476',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:7d61ae1f4e80b3360678042123082bebc890df8a9afb4b480646720828bb291c',
+    digest: 'sha256:78cb682f2f518d0d2f4f63da7d20c554a76eca7ae41450442aff68a26fe138a2',
   },
 }
 

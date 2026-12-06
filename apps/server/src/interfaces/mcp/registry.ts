@@ -175,8 +175,12 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
   },
   schema_search: (app, caller, a) =>
     app.registry.searchSchema(caller, a.target, { q: a.q, kinds: a.kinds }, page(a)),
+  // UXT-5 F13: a bare target string is the side {target}.
   schema_diff: (app, caller, a) =>
-    app.registry.schemaDiff(caller, { left: a.left, right: a.right }),
+    app.registry.schemaDiff(caller, {
+      left: typeof a.left === 'string' ? { target: a.left } : a.left,
+      right: typeof a.right === 'string' ? { target: a.right } : a.right,
+    }),
   drift_check: (app, caller, a) => app.registry.runDriftCheck(caller, a.target),
   // Data reads (ADR-0028): a closed stream cancels the read on the worker; sql_cancel names one.
   sql_query: (app, caller, a, ctx) =>
@@ -407,6 +411,25 @@ export function withVerificationResults(value: unknown): unknown {
     }
   })
   return { ...value, verificationResults: { runs: summary, truncated } }
+}
+
+/** The items of a list without `migrations` (UXT-5 F16): the per-operation detail stays on operation_get. */
+export function withoutMigrationDetail(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null) return value
+  const items = (value as Record<string, unknown>)['items']
+  if (!Array.isArray(items)) return value
+  return {
+    ...value,
+    items: items.map((item) => {
+      if (typeof item !== 'object' || item === null) return item
+      const {
+        migrations: _migrations,
+        verifications: _verifications,
+        ...rest
+      } = item as Record<string, unknown>
+      return rest
+    }),
+  }
 }
 
 /** The tools that create a plan (their denied plans answer as PLAN_DENIED). */
@@ -896,6 +919,8 @@ export function createToolHost(
       }
       // operation_get alone carries the bounded summary (REV-AGT P3-4).
       if (name === 'operation_get') value = withVerificationResults(value)
+      // UXT-5 F16: a list an agent polls carries no per-migration detail (operation_get has it).
+      if (name === 'operation_list') value = withoutMigrationDetail(value)
       const output = tool.output.safeParse(value)
       if (!output.success) {
         logger.error('mcp.output_contract_violation', { tool: name })
