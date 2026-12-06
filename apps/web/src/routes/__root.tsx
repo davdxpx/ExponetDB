@@ -1,9 +1,9 @@
 import { createRootRoute, Outlet, useRouterState } from '@tanstack/react-router'
-import { type ReactNode, useEffect } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { RouteErrorPage } from '../app/error-page.tsx'
 import { titleOf } from '../app/title.ts'
 import { catalogPathOf } from '../lib/i18n/chunks.ts'
-import { loadCatalog } from '../lib/i18n/i18n.ts'
+import { loadCatalog, t } from '../lib/i18n/i18n.ts'
 import { NotFoundPage } from '../shell/not-found.tsx'
 
 /**
@@ -44,6 +44,7 @@ export const Route = createRootRoute({
   component: () => (
     <>
       <DocumentTitle />
+      <NavigationProgress />
       <Outlet />
     </>
   ),
@@ -63,4 +64,34 @@ function DocumentTitle(): ReactNode {
     document.title = title
   }, [title])
   return null
+}
+
+/** How long a navigation may take before the progress bar shows, so a fast one never flickers. */
+const PROGRESS_DELAY_MS = 150
+
+/**
+ * A thin bar at the top while the router loads the next page: its catalog chunks and its code
+ * (REV-WEB-CATALOG-SPLIT F-5: a slow chunk kept the previous page up with no sign). It shows
+ * after a short delay and names itself for a reader; its words are in the core.
+ */
+export function NavigationProgress(): ReactNode {
+  const loading = useRouterState({ select: (state) => state.isLoading })
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    if (!loading) {
+      setShown(false)
+      return
+    }
+    const timer = setTimeout(() => setShown(true), PROGRESS_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [loading])
+  if (!shown) return null
+  return (
+    <div
+      role="progressbar"
+      aria-label={t('nav.loading')}
+      data-navigation-progress=""
+      className="fixed inset-x-0 top-0 z-50 h-0.5 animate-pulse bg-foreground"
+    />
+  )
 }
