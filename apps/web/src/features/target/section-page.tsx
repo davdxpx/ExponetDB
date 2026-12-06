@@ -1,6 +1,5 @@
 import {
   LoadingState,
-  NotAvailableYetState,
   PageContainer,
   PageHeader,
   PageHeaderAside,
@@ -38,18 +37,15 @@ const SqlBody = lazy(async () => {
 
 /**
  * The page of one target section: the title, then `ContentWrapper` with the
- * section's requirements from `TARGET_NAV`, then the section's body. The
- * overview and the schema browser are built (Phase 10); a section whose screen
- * is not built yet says so in a named "not available yet" state, which shows
- * no data and no list, so it cannot show an empty or failed read as anything
- * else. The pages that wait for Wave 9 never reach the body: the wrapper
- * renders their own named state.
+ * section's requirements from `TARGET_NAV`, then the section's body. It
+ * serves the overview, the schema browser and the SQL editor; every other
+ * section has its own route and page.
  */
 export function TargetSectionPage({
   section,
   kind,
 }: {
-  readonly section: TargetSection
+  readonly section: SectionPageId
   /** The kind of schema object below `/schema/<kind>` (already validated). */
   readonly kind?: SchemaKind
 }): ReactNode {
@@ -96,7 +92,7 @@ export function TargetSectionPage({
           busy={scope.fetching}
         >
           <Suspense fallback={<LoadingState what={label} lines={6} />}>
-            <SectionBody section={section} kind={kind} label={label} />
+            <SectionBody section={section} kind={kind} />
           </Suspense>
         </ContentWrapper>
       </PageContainer>
@@ -104,15 +100,13 @@ export function TargetSectionPage({
   )
 }
 
-/**
- * The content of a section once `ContentWrapper` lets it through. The overview
- * and the schema browser are built (Phase 10); every other section still says
- * that its page is not built, which shows no data and no list.
- */
+/** The sections served by this page; every other section has a route of its own. */
+type SectionPageId = Extract<TargetSection, 'overview' | 'schema' | 'sql'>
+
+/** The content of a section once `ContentWrapper` lets it through. */
 function SectionBody(props: {
-  readonly section: TargetSection
+  readonly section: SectionPageId
   readonly kind: SchemaKind | undefined
-  readonly label: string
 }): ReactNode {
   const scope = useTargetScope()
   const value = readableValue(scope.read)
@@ -124,13 +118,5 @@ function SectionBody(props: {
       return <SchemaBody target={scope.target} kind={props.kind} />
     case 'sql':
       return value === undefined ? null : <SqlBody route={scope.target} target={value} />
-    default:
-      return (
-        <NotAvailableYetState
-          what={props.label}
-          reason={t('target.placeholder.reason')}
-          headingLevel={2}
-        />
-      )
   }
 }

@@ -16,6 +16,7 @@ import { lifecycleLabelKey } from '../target/environments.ts'
 import type { TargetRoute } from '../target/params.ts'
 import { useTargetHref } from '../target-ops/links.ts'
 import { TargetBackupFact } from '../wave9/target-backup-fact.tsx'
+import { useLedgerSummary } from './ledger-summary.ts'
 
 /**
  * The top of a target's overview, as Studio's project home has one but in ExponetDB's model:
@@ -55,17 +56,17 @@ export function TargetHero({
             )}
           </h2>
         </div>
-        <Facts target={target} />
+        <Facts target={target} path={route.path} />
       </div>
       <Topology target={target} className="lg:col-span-2" />
     </section>
   )
 }
 
-function Facts({ target }: { readonly target: Target }): ReactNode {
+function Facts({ target, path }: { readonly target: Target; readonly path: string }): ReactNode {
   const href = useTargetHref()
   const Link = useLinkComponent()
-  const ledger = target.ledger
+  const ledger = useLedgerSummary(target, path)
   return (
     <dl className="m-0 grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
       <Fact label={t('overview.hero.version')}>
@@ -77,11 +78,13 @@ function Facts({ target }: { readonly target: Target }): ReactNode {
       </Fact>
       <Fact label={t('overview.hero.migrations')}>
         <Link href={href('/migrations')} className="rounded-sm hover:underline focus-ring">
-          {ledger === null
-            ? t('overview.health.fact.ledgerNone')
-            : t('overview.hero.applied', { count: formatCount(ledger.appliedCount) })}
+          {ledger.state === 'loading'
+            ? t('overview.ledger.reading')
+            : ledger.state === 'failed'
+              ? t('overview.ledger.failed')
+              : t('overview.hero.applied', { count: formatCount(ledger.appliedCount) })}
         </Link>
-        {ledger?.lastAppliedAt == null ? null : (
+        {ledger.state !== 'value' || ledger.lastAppliedAt === null ? null : (
           <span className="block text-xs text-foreground-lighter">
             {t('overview.hero.last')} <ObservedTime observedAt={ledger.lastAppliedAt} />
           </span>

@@ -143,6 +143,14 @@ const VERIFICATION: Readonly<Record<string, OutcomeText>> = {
   },
 }
 
+/** Verification after an apply that changed nothing: the checks did not run, whatever the bundle holds. */
+const NOT_RUN: OutcomeText = {
+  label: 'Not run',
+  icon: Dot,
+  tone: 'neutral',
+  meaning: 'Nothing was applied, so the checks did not run.',
+}
+
 const TONE_CLASSES: Readonly<Record<Tone, string>> = {
   waiting: 'border-default text-foreground-light',
   progress: 'border-strong text-foreground',
@@ -281,7 +289,13 @@ export function applyVerifyChecks({
   readonly operationState?: string | null
 }): readonly [PlanCheck, PlanCheck] {
   const apply = outcomeOf(applyOutcome, APPLY, operationState === 'running')
-  const verification = outcomeOf(verificationOutcome, VERIFICATION, operationState === 'verifying')
+  const verified = outcomeOf(verificationOutcome, VERIFICATION, operationState === 'verifying')
+  // "Not applicable" after an apply that changed nothing means the checks never ran, not that the
+  // change has none (UXT-4 F4): say exactly that.
+  const verification =
+    verified.key === 'not_applicable' && (apply.key === 'not_applied' || apply.key === 'failed')
+      ? { key: 'not_applicable', text: NOT_RUN }
+      : verified
   return [
     {
       id: 'apply',
@@ -451,7 +465,13 @@ export function ApplyVerifyIndicators({
 }: ApplyVerifyIndicatorsProps): ReactNode {
   const current = useResolvedNow(now)
   const apply = outcomeOf(applyOutcome, APPLY, operationState === 'running')
-  const verification = outcomeOf(verificationOutcome, VERIFICATION, operationState === 'verifying')
+  const verified = outcomeOf(verificationOutcome, VERIFICATION, operationState === 'verifying')
+  // "Not applicable" after an apply that changed nothing means the checks never ran, not that the
+  // change has none (UXT-4 F4): say exactly that.
+  const verification =
+    verified.key === 'not_applicable' && (apply.key === 'not_applied' || apply.key === 'failed')
+      ? { key: 'not_applicable', text: NOT_RUN }
+      : verified
   const attention = needsAttention ?? null
 
   return (

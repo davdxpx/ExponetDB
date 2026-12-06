@@ -284,6 +284,52 @@ describe('the overview: each block reads and fails on its own', () => {
     expect(within(el).queryByText(/The project has no bundle/)).toBeNull()
   })
 
+  it('takes the ledger facts from the ledger read when the target read has none (UXT-1 F-14)', async () => {
+    const world = readyWorld()
+    mountApp(OVERVIEW, world)
+    const hero = await block('hero')
+    expect(await within(hero).findByRole('link', { name: '1 applied' })).toHaveAttribute(
+      'href',
+      '/t/shop/platform/staging/migrations',
+    )
+    const facts = await block('facts')
+    expect(await within(facts).findByText(/1 applied/)).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('No ledger state is recorded yet')
+  })
+
+  it("uses the target read's own ledger summary when the server fills it (MIG F-14)", async () => {
+    const world = readyWorld()
+    world.update(STAGING, {
+      ledger: {
+        appliedCount: 7,
+        lastAppliedAt: new Date(Date.now() - 60_000).toISOString(),
+        ledgerStateHash: `sha256:${'a'.repeat(64)}`,
+        source: 'cached',
+        observedAt: new Date().toISOString(),
+      },
+    })
+    mountApp(OVERVIEW, world)
+    const hero = await block('hero')
+    // The ledger read of this world says 1 applied: 7 comes from the target read itself.
+    expect(await within(hero).findByRole('link', { name: '7 applied' })).toBeInTheDocument()
+  })
+
+  it('says the ledger read failed instead of "no ledger state"', async () => {
+    const world = readyWorld()
+    world.failures.set('/targets/shop%2Fplatform%2Fstaging/migrations', {
+      status: 500,
+      code: 'INTERNAL_ERROR',
+      message: 'Ledger read failed.',
+    })
+    mountApp(OVERVIEW, world)
+    const hero = await block('hero')
+    expect(
+      await within(hero).findByText(
+        'The ledger could not be read. Open Migrations for the reason.',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('shows empty lists only after a successful read', async () => {
     const world = readyWorld()
     world.findings = []

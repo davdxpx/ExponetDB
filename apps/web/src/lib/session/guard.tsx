@@ -18,7 +18,10 @@ import { isRetryable } from '../query/errors.ts'
  */
 export type Me = ResponseOf<'getMe'>
 
-export const SESSION_QUERY_KEY = ['session', 'me'] as const
+// Kept in session.ts so the entry chunk can read it without the guard's imports.
+export { SESSION_QUERY_KEY } from './session.ts'
+
+import { SESSION_QUERY_KEY } from './session.ts'
 
 const MeContext = createContext<Me | undefined>(undefined)
 

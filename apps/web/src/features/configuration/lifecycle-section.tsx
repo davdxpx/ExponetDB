@@ -1,16 +1,17 @@
 import { Button } from '@exponetdb/ui'
 import {
-  ConfirmDialog,
+  type ActionFailure,
+  FailureReport,
   NotPermittedState,
   TierChip,
-  TypedConfirmDialog,
   UntrustedName,
 } from '@exponetdb/ui-patterns'
-import { type FormEvent, type ReactNode, useId, useState } from 'react'
+import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { useMe } from '../../lib/session/guard.tsx'
 import { holds } from '../access/fields.tsx'
+import { failureOf } from '../plans/failure.ts'
 import type { Target } from '../target/queries.ts'
 import { Section } from '../target-ops/section.tsx'
 import { phrase } from '../targets/phrase.ts'
@@ -25,8 +26,8 @@ import { ReasonCodeField } from './reason-code-field.tsx'
  * asks the server for the plan with the reason code the contract requires
  * and opens the plan review page; nothing is applied here. A person without
  * `registry.manage` gets a named "not permitted" state instead of controls
- * that would be refused. Decommission needs the exact target path typed and
- * says that the path is never reused.
+ * that would be refused. Decommission says that the path is never reused;
+ * its Apply dialog on the plan page asks for the target path typed.
  */
 export function LifecycleSection({ target }: { readonly target: Target }): ReactNode {
   const me = useMe()
@@ -97,48 +98,32 @@ const OPERATION = {
 const TEXT: Readonly<
   Record<
     Kind,
-    {
-      readonly title: MessageKey
-      readonly body: MessageKey
-      readonly submit: MessageKey
-      readonly confirmTitle: MessageKey
-      readonly confirmBody: MessageKey
-      readonly confirmAction: MessageKey
-    }
+    { readonly title: MessageKey; readonly body: MessageKey; readonly submit: MessageKey }
   >
 > = {
   suspend: {
     title: 'configuration.lifecycle.suspend.title',
     body: 'configuration.lifecycle.suspend.body',
     submit: 'configuration.lifecycle.suspend.submit',
-    confirmTitle: 'configuration.lifecycle.suspend.confirm.title',
-    confirmBody: 'configuration.lifecycle.suspend.confirm.body',
-    confirmAction: 'configuration.lifecycle.suspend.confirm.action',
   },
   resume: {
     title: 'configuration.lifecycle.resume.title',
     body: 'configuration.lifecycle.resume.body',
     submit: 'configuration.lifecycle.resume.submit',
-    confirmTitle: 'configuration.lifecycle.resume.confirm.title',
-    confirmBody: 'configuration.lifecycle.resume.confirm.body',
-    confirmAction: 'configuration.lifecycle.resume.confirm.action',
   },
   decommission: {
     title: 'configuration.lifecycle.decommission.title',
     body: 'configuration.lifecycle.decommission.body',
     submit: 'configuration.lifecycle.decommission.submit',
-    confirmTitle: 'configuration.lifecycle.decommission.confirm.title',
-    confirmBody: 'configuration.lifecycle.decommission.confirm.body',
-    confirmAction: 'configuration.lifecycle.decommission.confirm.action',
   },
 }
 
 /**
- * One lifecycle plan: the reason code, then a confirmation (the ladder step
- * for what the plan does), then the plan request. Suspend and resume are
- * reversible and confirm once; decommission is not, and needs the exact
- * target path typed. The confirmation names the tier, so a production target
- * is recognizable in the dialog.
+ * One lifecycle plan: the reason code, then the plan request. Creating the
+ * plan changes nothing (approval-ux P5), so no dialog comes first: the plan's
+ * review page names the target, its tier and the effect, and its Apply dialog
+ * is the confirmation (for a decommission, with the target path typed). A
+ * refusal is shown below the form with its details.
  */
 function ReasonedPlan({
   kind,
@@ -153,32 +138,33 @@ function ReasonedPlan({
   const text = TEXT[kind]
   const [reason, setReason] = useState('')
   const [problem, setProblem] = useState<ReasonProblem | undefined>(undefined)
-  const [confirming, setConfirming] = useState(false)
+  const [pending, setPending] = useState(false)
+  const inFlight = useRef(false)
+  const [failure, setFailure] = useState<ActionFailure | undefined>(undefined)
 
-  const submit = (event: FormEvent<HTMLFormElement>): void => {
+  const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
+    if (inFlight.current) return
     const found = reasonCodeProblem(reason, true)
     setProblem(found)
-    if (found === undefined) setConfirming(true)
+    if (found !== undefined) return
+    inFlight.current = true
+    setPending(true)
+    setFailure(undefined)
+    try {
+      await createPlan(() =>
+        client.operation(OPERATION[kind], {
+          params: { target: target.id },
+          body: { reason: reason.trim() },
+        }),
+      )
+    } catch (error) {
+      setFailure(failureOf(error))
+    } finally {
+      inFlight.current = false
+      setPending(false)
+    }
   }
-  const create = async (): Promise<void> => {
-    await createPlan(() =>
-      client.operation(OPERATION[kind], {
-        params: { target: target.id },
-        body: { reason: reason.trim() },
-      }),
-    )
-  }
-  const description = t(text.confirmBody, { path: target.path })
-  const common = {
-    open: confirming,
-    onOpenChange: setConfirming,
-    title: t(text.confirmTitle),
-    description,
-    actionLabel: t(text.confirmAction),
-    tier: target.tier,
-    onConfirm: create,
-  } as const
 
   return (
     <section
@@ -190,7 +176,7 @@ function ReasonedPlan({
         {t(text.title)}
       </h3>
       <p className="m-0 text-sm text-foreground-light">{t(text.body)}</p>
-      <form noValidate className="flex flex-col gap-3" onSubmit={submit}>
+      <form noValidate className="flex flex-col gap-3" onSubmit={(event) => void submit(event)}>
         <ReasonCodeField
           id={`${id}-reason`}
           value={reason}
@@ -205,22 +191,13 @@ function ReasonedPlan({
             type="submit"
             variant={kind === 'decommission' ? 'danger' : 'default'}
             size="small"
+            loading={pending}
           >
             {t(text.submit)}
           </Button>
         </div>
       </form>
-      {kind === 'decommission' ? (
-        <TypedConfirmDialog
-          {...common}
-          destructive
-          expectedText={target.path}
-          expectedTextName={phrase('configuration.lifecycle.decommission.typedName')}
-          resetKey={`${target.id}:${target.generation}`}
-        />
-      ) : (
-        <ConfirmDialog {...common} />
-      )}
+      {failure === undefined ? null : <FailureReport failure={failure} />}
     </section>
   )
 }
