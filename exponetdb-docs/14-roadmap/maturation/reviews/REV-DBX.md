@@ -346,7 +346,7 @@ round-1 P2 findings are resolved. No new P0, P1 or P2.
 | `packages/registry` integration (`registry.int`) | pass, 30 tests |
 | `packages/diagnostics` integration | pass, 222 tests |
 | `apps/server` integration: `http-nodes`, `http-registry`, `node-credential-rotation`, `mcp-replay` | pass, 29 tests |
-| `apps/server` unit, `apps/web` unit | running when this section was first committed; result in the next commit |
+| `apps/server` unit, `apps/web` unit | pass: server 19 files, 226 tests; web 170 files, 2568 tests |
 | MIG pin comparison | collision (R2-1) |
 | Lab walk | NOT EXECUTED (image build); the PKI retrofit was read in code |
 
