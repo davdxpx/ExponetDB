@@ -1,4 +1,5 @@
 import {
+  type ApprovalRulesView,
   BUILT_IN_ROLE_IDS,
   BUILT_IN_ROLES,
   type BuiltInRoleId,
@@ -11,8 +12,8 @@ import {
 import type { Queryable } from '@exponetdb/control-store'
 import { type IdentityId, isId } from '@exponetdb/kernel'
 import { readPolicySettings } from '@exponetdb/operations'
-import type { RuleRegistry } from '@exponetdb/policy'
-import { bindingScope, type Grant, loadGrants } from '../authorization/scope.ts'
+import { type Rule, type RuleRegistry, resolveParams, type SettingRow } from '@exponetdb/policy'
+import { bindingScope, type Grant, liveBinding, loadGrants } from '../authorization/scope.ts'
 import { AuthError } from '../errors.ts'
 import { readIdentity } from '../identities.ts'
 import { type SessionContext, sessionView } from '../sessions.ts'
@@ -44,11 +45,19 @@ export async function listRoleBindings(
 ): Promise<RoleBindingView[]> {
   const { rows } = await q.query(
     'auth.bindings.list',
-    `SELECT binding_id, identity_id, role_id, scope_kind, scope_id, state, created_by_operation_id,
+    // A binding past its end reads as revoked (reason `expired`, ended at its end)
+    // from that instant on, before the worker's sweep marks it (authorization.md §3.2).
+    `SELECT binding_id, identity_id, role_id, scope_kind, scope_id, created_by_operation_id,
+            CASE WHEN ${liveBinding('b')} THEN 'active' ELSE 'revoked' END AS state,
+            CASE WHEN b.state = 'revoked' THEN b.revoke_reason
+                 WHEN b.expires_at <= clock_timestamp() THEN 'expired' END AS end_reason,
             to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
-            to_char(revoked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS revoked_at
-       FROM auth.role_bindings
-      WHERE ($1::text IS NULL OR identity_id = $1) AND ($2 OR state = 'active')
+            to_char(CASE WHEN b.revoke_reason = 'expired' OR (b.state = 'active' AND b.expires_at <= clock_timestamp())
+                         THEN b.expires_at ELSE b.revoked_at END
+                    AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS revoked_at,
+            to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS expires_at
+       FROM auth.role_bindings b
+      WHERE ($1::text IS NULL OR identity_id = $1) AND ($2 OR ${liveBinding('b')})
       ORDER BY created_at, binding_id`,
     [filter.identityId ?? null, filter.includeRevoked === true],
   )
@@ -59,13 +68,18 @@ export async function listRoleBindings(
     const scope = bindingScope(row.text('scope_kind'), row.textOrNull('scope_id'))
     const state = row.text('state')
     const operation = row.textOrNull('created_by_operation_id')
+    const endReason = row.textOrNull('end_reason')
     if (
       !isId('rlb', id) ||
       !isId('idn', identityId) ||
       !isBuiltInRoleId(roleId) ||
       scope === undefined ||
       (state !== 'active' && state !== 'revoked') ||
-      (operation !== null && !isId('op', operation))
+      (operation !== null && !isId('op', operation)) ||
+      (endReason !== null &&
+        endReason !== 'operation' &&
+        endReason !== 'identity_erased' &&
+        endReason !== 'expired')
     ) {
       throw new AuthError('INTERNAL')
     }
@@ -78,6 +92,8 @@ export async function listRoleBindings(
       createdAt: row.text('created_at'),
       createdByOperationId: operation,
       revokedAt: row.textOrNull('revoked_at'),
+      expiresAt: row.textOrNull('expires_at'),
+      endReason: state === 'active' ? null : endReason,
     }
   })
 }
@@ -113,8 +129,13 @@ export async function policySettingsView(
   q: Queryable,
   registry: RuleRegistry,
   ruleIds: readonly string[],
+  caller?: { readonly identityId: IdentityId | null },
 ): Promise<PolicySettingsView> {
   const settings = await readPolicySettings(q, {})
+  const approvals =
+    caller === undefined
+      ? undefined
+      : await approvalRules(q, registry, ruleIds, settings, caller.identityId)
   const { rows } = await q.query(
     'auth.policy_settings.rows',
     `SELECT rule_id, revision, operation_id,
@@ -153,6 +174,96 @@ export async function policySettingsView(
         },
       ]
     }),
+    ...(approvals === undefined ? {} : { approvals }),
+  }
+}
+
+/**
+ * The approval rules in effect at the installation (maturation F-10): who may
+ * approve (the roles holding `plans.approve`), the self-approval rule's
+ * effective parameters, every `require` rule's approval count, and who may
+ * change them (tighten: `policy.manage`; loosen: an owner, `access.policy-safety`).
+ */
+async function approvalRules(
+  q: Queryable,
+  registry: RuleRegistry,
+  ruleIds: readonly string[],
+  settings: readonly SettingRow[],
+  callerId: IdentityId | null,
+): Promise<ApprovalRulesView> {
+  const installation = settings.filter((s) => s.scopeKind === 'installation')
+  const effective = (rule: Rule) => {
+    const resolved = resolveParams(rule, installation, {})
+    if (!resolved.ok) throw new AuthError('CONTROL_PLANE_DEGRADED')
+    const own = installation.filter((s) => s.ruleId === rule.id)
+    const revision = own.reduce<number | null>(
+      (max, s) => (max === null || s.revision > max ? s.revision : max),
+      null,
+    )
+    return { params: resolved.value, revision }
+  }
+  const { rows } = await q.query(
+    'auth.approval_rules.overrides',
+    `SELECT rule_id, count(DISTINCT scope_id)::int AS n FROM policy.rule_settings
+      WHERE scope_kind = 'target' GROUP BY rule_id`,
+  )
+  const overrides = new Map(rows.map((r) => [r.text('rule_id'), r.int('n')] as const))
+  const self = registry.get('approval.self-approval')
+  if (self === undefined) throw new AuthError('INTERNAL')
+  const selfParams = effective(self)
+  const allowed = selfParams.params['allowed']
+  const cooling = selfParams.params['criticalCoolingSeconds']
+  const requirements: ApprovalRulesView['requirements'] = []
+  for (const id of ruleIds) {
+    const rule = registry.get(id)
+    if (rule === undefined || rule.severity !== 'require') continue
+    const { params, revision } = effective(rule)
+    const approvals = rule
+      .requirements(params)
+      .reduce((n, r) => (r.kind === 'approval' ? Math.max(n, r.count) : n), 0)
+    requirements.push({
+      ruleId: rule.id,
+      description: rule.description,
+      appliesTo: [...rule.appliesTo],
+      approvals,
+      source: revision === null ? 'default' : 'setting',
+      targetOverrides: overrides.get(rule.id) ?? 0,
+    })
+  }
+  const callerIsOwner =
+    callerId === null
+      ? false
+      : (
+          await q.query(
+            'auth.approval_rules.owner',
+            `SELECT 1 FROM auth.role_bindings b JOIN auth.identities i USING (identity_id)
+              WHERE b.identity_id = $1 AND b.role_id = 'owner' AND b.scope_kind = 'global'
+                AND b.state = 'active' AND i.state = 'active'`,
+            [callerId],
+          )
+        ).rows.length > 0
+  return {
+    approvers: {
+      permission: 'plans.approve',
+      roles: BUILT_IN_ROLE_IDS.filter((r) =>
+        (BUILT_IN_ROLES[r].permissions as readonly string[]).includes('plans.approve'),
+      ),
+      humanOnly: true,
+    },
+    selfApproval: {
+      ruleId: 'approval.self-approval',
+      allowed: allowed === true,
+      criticalCoolingSeconds: typeof cooling === 'number' && cooling >= 0 ? cooling : 0,
+      source: selfParams.revision === null ? 'default' : 'setting',
+      revision: selfParams.revision,
+    },
+    requirements,
+    changeBy: {
+      planKind: 'access.policy_settings.update',
+      tighten: 'policy.manage',
+      loosen: 'owner',
+      callerIsOwner,
+    },
   }
 }
 

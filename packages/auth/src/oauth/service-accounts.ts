@@ -26,6 +26,7 @@ import type { AuthDeps } from '../deps.ts'
 import { AuthError } from '../errors.ts'
 import type { SessionContext } from '../sessions.ts'
 import { newToken, tokenHash } from '../tokens.ts'
+import { API_KEY_TOUCH_SECONDS } from './bearer.ts'
 import {
   CLIENT_COLUMNS,
   clientFingerprint,
@@ -164,8 +165,17 @@ export async function createServiceAccount(
      VALUES ($1, $2, $3, clock_timestamp())`,
     [identityId, responsible, session.identityId],
   )
+  const label = await tx.query(
+    'oauth.service.created_label',
+    'SELECT label_number FROM auth.identities WHERE identity_id = $1',
+    [identityId],
+  )
+  // Maturation F-3: the event names the account (id, pseudonymous label, its name).
   await auditEvent(tx, deps, session, request, 'service_account.created', {
     identityId,
+    serviceAccountId: identityId,
+    serviceAccountLabel: `service #${label.rows[0]?.int('label_number') ?? 0}`,
+    name: input.displayName.slice(0, 128),
     responsibleIdentityId: responsible,
   })
   return identityId
@@ -449,6 +459,23 @@ export async function createMachineGrant(
   return grantId
 }
 
+/** `<account name> key <UTC day> <last 4 of the id>`, at most 64 characters, no control characters. */
+async function generatedKeyLabel(
+  q: Queryable,
+  account: { readonly labelNumber: number; readonly displayName: string | null },
+  keyId: string,
+): Promise<string> {
+  const { rows } = await q.query(
+    'oauth.api_key.label_day',
+    `SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day`,
+  )
+  const name = (account.displayName ?? `service #${account.labelNumber}`)
+    .replace(/\p{Cc}/gu, '')
+    .trim()
+  const suffix = ` key ${rows[0]?.text('day') ?? ''} ${keyId.slice(-4).toLowerCase()}`
+  return `${(name === '' ? `service #${account.labelNumber}` : name).slice(0, 64 - suffix.length)}${suffix}`
+}
+
 export async function createApiKey(
   tx: Tx,
   deps: Pick<AuthDeps, 'clock'>,
@@ -460,10 +487,13 @@ export async function createApiKey(
     readonly label?: string | undefined
   },
 ): Promise<{ readonly keyId: ApiKeyId; readonly secret: string }> {
-  await activeServiceIdentity(tx, identityId)
+  const account = await activeServiceIdentity(tx, identityId)
   await checkMachineAuthority(tx, session, authority)
   const keyId = newId('key', deps.clock.nowMs())
   const secret = newToken('apiKey')
+  // Maturation F-14: every key has a label; without one the server names it after the
+  // account, the day and the end of its id, so two keys never read alike.
+  const label = authority.label ?? (await generatedKeyLabel(tx, account, keyId))
   try {
     await tx.savepoint((inner) =>
       inner.query(
@@ -476,7 +506,7 @@ export async function createApiKey(
           keyId,
           identityId,
           tokenHash('apiKey', secret),
-          authority.label ?? null,
+          label,
           authority.scopes,
           authority.restrictions.tiers,
           authority.restrictions.targets.kind === 'all'
@@ -497,6 +527,8 @@ export async function createApiKey(
   await auditEvent(tx, deps, session, request, 'api_key.created', {
     apiKeyId: keyId,
     serviceAccountId: identityId,
+    serviceAccountLabel: `service #${account.labelNumber}`,
+    label,
     ...authorityChanges(authority, authority.lifetimeDays),
   })
   return { keyId, secret }
@@ -515,7 +547,7 @@ export async function revokeApiKey(
     `UPDATE oauth.api_keys SET revoked_at = clock_timestamp(), revoke_reason = 'administrator',
             revoked_by_identity_id = $2
       WHERE key_id = $1 AND revoked_at IS NULL
-      RETURNING identity_id`,
+      RETURNING identity_id, label`,
     [keyId, session.identityId],
   )
   const exists = await tx.query(
@@ -536,7 +568,7 @@ export async function revokeApiKey(
     session,
     request,
     'api_key.revoked',
-    { apiKeyId: keyId, serviceAccountId: row.text('identity_id') },
+    { apiKeyId: keyId, serviceAccountId: row.text('identity_id'), label: row.textOrNull('label') },
     reason,
   )
   return true
@@ -613,6 +645,7 @@ function apiKeyFromRow(row: Row): ApiKeyView {
     lastUsedAt: row.textOrNull('key_last_used_at'),
     revokedAt: row.textOrNull('key_revoked_at'),
     state: state === 'revoked' ? 'revoked' : state === 'expired' ? 'expired' : 'active',
+    lastUse: { precisionSeconds: API_KEY_TOUCH_SECONDS, clientRecorded: false },
   }
 }
 

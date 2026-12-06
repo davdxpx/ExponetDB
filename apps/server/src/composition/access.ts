@@ -320,10 +320,12 @@ export function workerDispatchAdmission(
     },
     // STB-05: every kind the worker runs (node, cluster, SQL, migration, baseline, ledger reconcile,
     // import replay, revision purge, registry, target, backup, restore, drift, connections, force
-    // release), except the access kinds and their written reason (DISPATCH_EXEMPT_KINDS).
-    dispatchCoveredKinds(kinds),
+    // release): authority, policy and approvals re-checked.
+    dispatchCoveredKinds(kinds).filter((k) => !ACCESS_ENGINE_KINDS.has(k)),
     // The plan's subject as serve's authorizer resolves it, read in the dispatch transaction.
     (q) => new ControlPlaneSubjectResolver(registryChains(q)),
+    // D-25: the access kinds re-check the applier's live authority and the approvals only.
+    dispatchCoveredKinds(kinds).filter((k) => ACCESS_ENGINE_KINDS.has(k)),
   )
 }
 
@@ -333,16 +335,22 @@ export function workerDispatchAdmission(
  * here with the reason it may start without that re-check. A test lists every registered kind
  * against this set, so a new kind is classified, never silently left out.
  */
-const ACCESS_ENGINE_REASON =
-  'accepted by the access engine with its own policy (reevaluateAccessPlan, reauthentication, the last-owner invariant in the database); the registry re-check does not evaluate access plans and refused every one (evidence: the server suites, 2026-12-05). A dispatch re-check through the access engine is open (OD-85).'
+/**
+ * D-25 (maturation, 2026-12-05; OD-85 option (a), provisionally): the access kinds are re-checked
+ * at dispatch too: the applier's live authority (a lapsed time-bound binding or a revoked one is
+ * `GRANT_REVOKED`, nothing applied) and the approvals. Their policy is the access engine's, run
+ * at plan and apply; the registry policy re-check does not evaluate access plans and is skipped.
+ */
+export const ACCESS_ENGINE_KINDS: ReadonlySet<string> = new Set([
+  'access.identity.enable',
+  'access.identity.erase',
+  'access.policy_settings.update',
+  'access.role_binding.create',
+  'access.role_binding.delete',
+])
 
-export const DISPATCH_EXEMPT_KINDS: Readonly<Record<string, string>> = {
-  'access.identity.enable': ACCESS_ENGINE_REASON,
-  'access.identity.erase': ACCESS_ENGINE_REASON,
-  'access.policy_settings.update': ACCESS_ENGINE_REASON,
-  'access.role_binding.create': ACCESS_ENGINE_REASON,
-  'access.role_binding.delete': ACCESS_ENGINE_REASON,
-}
+/** Kinds that start without any dispatch re-check, each with its reason. Empty since D-25. */
+export const DISPATCH_EXEMPT_KINDS: Readonly<Record<string, string>> = {}
 
 /** The kinds the dispatch admission re-checks: every registered kind but the exempt ones. */
 export function dispatchCoveredKinds(kinds: readonly OperationKind[]): readonly string[] {
