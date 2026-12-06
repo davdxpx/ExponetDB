@@ -347,7 +347,8 @@ describe('listing break-glass grants', () => {
     expect(byId.get(revoked)).toMatchObject({ state: 'revoked' })
     expect(byId.get(active)).toMatchObject({
       target: { targetId: prodTarget, path: `${world.slug}/platform/production`, tier: 'prod' },
-      activatedBy: { identityId: owner.identityId },
+      // UXT-4 N6: a display label (the audit's human #n), not only the raw id.
+      activatedBy: { identityId: owner.identityId, label: expect.stringMatching(/^human #\d+$/) },
       rules: ['migration.staging-evidence'],
       revokedAt: null,
     })
@@ -449,7 +450,10 @@ describe('reviewing a break-glass grant', () => {
     expect(r.body).toMatchObject({
       grantId,
       state: 'expired',
-      review: { reviewedBy: { identityId: owner.identityId }, note: NOTE },
+      review: {
+        reviewedBy: { identityId: owner.identityId, label: expect.stringMatching(/^human #\d+$/) },
+        note: NOTE,
+      },
     })
     expect(Math.abs(Date.parse(r.body.review.reviewedAt) - Date.now())).toBeLessThan(60_000)
     const stored = await storedGrant(grantId)
@@ -828,7 +832,7 @@ describe('activation without an external channel (decision D-2)', () => {
         tier: 'prod',
         rules: ['migration.staging-verify-digest'],
         notificationMode: 'degraded_acknowledged',
-        activatedBy: { identityId: owner.identityId },
+        activatedBy: { identityId: owner.identityId, label: expect.stringMatching(/^human #\d+$/) },
       },
     })
     expect(JSON.stringify(inbox.body)).not.toContain('hotfix cannot wait')
@@ -1198,7 +1202,7 @@ describe('revocation', () => {
       revocation: {
         kind: 'admin',
         cause: 'manual',
-        revokedBy: { identityId: admin.identityId },
+        revokedBy: { identityId: admin.identityId, label: expect.stringMatching(/^human #\d+$/) },
         reason: 'Not needed any more.',
       },
       reviewState: 'due',
@@ -1232,6 +1236,9 @@ describe('revocation', () => {
       expect.arrayContaining(['activated', 'notified', 'revoked']),
     )
     expect(JSON.stringify(detail.body.timeline)).not.toContain('hotfix cannot wait')
+    expect(
+      detail.body.timeline.find((e: { kind: string }) => e.kind === 'activated')?.actor,
+    ).toEqual({ identityId: owner.identityId, label: expect.stringMatching(/^human #\d+$/) })
     // Others cannot revoke, an agent-like bearer cannot either.
     for (const p of [operator, auditor]) {
       const denied = await p.browser.call(
@@ -1364,7 +1371,7 @@ describe('revocation', () => {
     expect(r.rows[0]).toEqual({ kind: 'system', cause: 'role_removed' })
   })
 
-  it('honors an Idempotency-Key on every revocation route: same body same answer, other body refused', async () => {
+  it('honors an Idempotency-Key on every revocation route; a retried emergency stop always runs', async () => {
     const one = await activate(
       owner,
       { rules: ['connections.replication-protect'], reason: REASON },
@@ -1410,13 +1417,26 @@ describe('revocation', () => {
     )
     expect(all.status, all.text).toBe(200)
     expect(all.body.revoked).toContain(three.body.grantId)
+    // R3-1: a retried emergency stop always runs: a grant activated since is revoked by it.
+    const four = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(four.status, four.text).toBe(201)
     const retried = await postWithKey(
       owner,
       '/api/v1/break-glass-grants/revoke-all',
       stop,
       'stop-key-1',
     )
-    expect(retried.body).toEqual(all.body)
+    expect(retried.status, retried.text).toBe(200)
+    expect(retried.body).toMatchObject({ revoked: [four.body.grantId], replayed: true })
+    const fourNow = await owner.browser.call(
+      'GET',
+      `/api/v1/break-glass-grants/${four.body.grantId}`,
+    )
+    expect(fourNow.body.grant.state).toBe('revoked')
     const changed = await postWithKey(
       owner,
       '/api/v1/break-glass-grants/revoke-all',
@@ -2071,14 +2091,58 @@ describe('review fixes (REV-BG)', () => {
     expect(after.rows[0]?.n).toBe(0)
   })
 
+  it('R3-2: a sign-out everywhere from the activating session itself, committed meanwhile, refuses the activation', async () => {
+    const racer = await person('signout-racer@example.test', 'owner')
+    await racer.reauth(
+      binding({ rules: ['connections.replication-protect'], reason: REASON }, nonprodTarget),
+    )
+    await db.asSuperuser(async (c) => {
+      await c.query('SELECT pg_advisory_lock($1::int, $2::int)', [
+        EXDB_LOCK_NAMESPACE,
+        lockKey2(`breakglass/activate/${racer.identityId}`),
+      ])
+      const pending = activate(
+        racer,
+        { rules: ['connections.replication-protect'], reason: REASON },
+        { channel: true, target: nonprodTarget, reauth: false },
+      )
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      // The same browser session signs the others out (none are open): it stays live itself.
+      const out = await racer.browser.call('POST', '/api/v1/me/sessions/revoke-others', {})
+      expect(out.status, out.text).toBe(200)
+      await c.query('SELECT pg_advisory_unlock($1::int, $2::int)', [
+        EXDB_LOCK_NAMESPACE,
+        lockKey2(`breakglass/activate/${racer.identityId}`),
+      ])
+      const result = await pending
+      expect([result.status, result.body.code]).toEqual([403, 'PERMISSION_DENIED'])
+    })
+    const after = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT count(*)::int AS n FROM breakglass.grants
+          WHERE identity_id = $1 AND revoked_at IS NULL`,
+        [racer.identityId],
+      ),
+    )
+    expect(after.rows[0]?.n).toBe(0)
+    // A later activation from the same, still live session (a new request) is not affected.
+    const again = await activate(
+      racer,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(again.status, again.text).toBe(201)
+    await revokeAll()
+  })
+
   it('N-2: the lock answers false for an unknown or foreign session, for two credentials and for none', async () => {
     const ok = (identity: string, session: string | null, grant: string | null) =>
       db.asSuperuser(async (c) => {
-        const r = await c.query('SELECT breakglass.lock_active_owner($1, $2, $3) AS ok', [
-          identity,
-          session,
-          grant,
-        ])
+        const r = await c.query(
+          `SELECT breakglass.lock_active_owner($1, $2, $3,
+                    coalesce((SELECT epoch FROM breakglass.signout_epochs WHERE identity_id = $1), 0)) AS ok`,
+          [identity, session, grant],
+        )
         return r.rows[0]?.ok as boolean
       })
     const live = await db.asSuperuser((c) =>
@@ -2139,6 +2203,73 @@ describe('review fixes (REV-BG)', () => {
       await c.query('COMMIT')
       await removal
     })
+    const r = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT g.revoked_at IS NOT NULL AS revoked, r.cause FROM breakglass.grants g
+           LEFT JOIN breakglass.revocations r USING (grant_id) WHERE g.grant_id = $1`,
+        [grantId],
+      ),
+    )
+    expect(r.rows[0]).toEqual({ revoked: true, cause: 'role_removed' })
+  })
+
+  it('N-7: an owner removal racing an activation waits for it, with no lock cycle, and revokes its grant', async () => {
+    const holder = await person('n7-holder@example.test', 'owner')
+    const binding = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT binding_id FROM auth.role_bindings WHERE identity_id = $1 AND role_id = 'owner' AND state = 'active'`,
+        [holder.identityId],
+      ),
+    )
+    await owner.reauth()
+    const planned = await owner.browser.call(
+      'DELETE',
+      `/api/v1/role-bindings/${binding.rows[0]?.binding_id}`,
+    )
+    expect(planned.status, planned.text).toBe(201)
+    await owner.reauth()
+    expect(
+      (await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})).status,
+    ).toBe(202)
+    const sessionRow = await db.asSuperuser((c) =>
+      c.query(
+        'SELECT session_id FROM auth.web_sessions WHERE identity_id = $1 AND revoked_at IS NULL LIMIT 1',
+        [holder.identityId],
+      ),
+    )
+    const grantId = newId('bgl', Date.now())
+    const locked = await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      // The activation in flight holds the identity for share (its first lock) ...
+      await c.query('SELECT 1 FROM auth.identities WHERE identity_id = $1 FOR SHARE', [
+        holder.identityId,
+      ])
+      // ... the worker runs the owner removal meanwhile: it must wait at the identity before it
+      // touches the binding (it revoked the binding first and the frozen revision trigger then
+      // wanted the identity: 40P01) ...
+      const removal = drive()
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      // ... and the activation takes the owner bindings, the epoch and its session, and writes
+      // its grant; no deadlock is detected.
+      const ok = await c.query(
+        `SELECT breakglass.lock_active_owner($1, $2, NULL,
+                  coalesce((SELECT epoch FROM breakglass.signout_epochs WHERE identity_id = $1), 0)) AS ok`,
+        [holder.identityId, sessionRow.rows[0]?.session_id],
+      )
+      await c.query(
+        `INSERT INTO breakglass.grants (grant_id, identity_id, target_id, rules, reason, expires_at, max_uses)
+         VALUES ($1, $2, $3, ARRAY['connections.replication-protect'], $4, clock_timestamp() + interval '30 minutes', 1)`,
+        [grantId, holder.identityId, nonprodTarget, REASON],
+      )
+      await c.query('COMMIT')
+      await removal
+      return ok.rows[0]?.ok
+    })
+    expect(locked).toBe(true)
+    const op = await db.asSuperuser((c) =>
+      c.query('SELECT state FROM operations.operations WHERE plan_id = $1', [planned.body.id]),
+    )
+    expect(op.rows[0]?.state).toBe('succeeded')
     const r = await db.asSuperuser((c) =>
       c.query(
         `SELECT g.revoked_at IS NOT NULL AS revoked, r.cause FROM breakglass.grants g

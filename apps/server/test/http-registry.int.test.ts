@@ -521,6 +521,17 @@ describe('registry over REST', () => {
     expect(sessions.body).toMatchObject({ source: 'live', truncated: false })
     const locks = await owner.browser.call('GET', `/api/v1/targets/${ids.target}/locks`)
     expect(locks.body).toMatchObject({ waits: [], source: 'live' })
+    // The cluster's settings and roles through the same diagnostics path (maturation DBX, UXT-2 F9).
+    const settings = await owner.browser.call('GET', `/api/v1/targets/${ids.target}/settings`)
+    expect(settings.status).toBe(200)
+    expect(settings.body).toMatchObject({ source: 'live', truncated: false, cap: 1000 })
+    expect(
+      settings.body.settings.find((x: { name: string }) => x.name === 'primary_conninfo'),
+    ).toMatchObject({ withheld: true, value: null })
+    const roles = await owner.browser.call('GET', `/api/v1/targets/${ids.target}/roles`)
+    expect(roles.status).toBe(200)
+    expect(roles.body.roles.map((r: { name: string }) => r.name)).toContain('exponetdb_observer')
+    expect(JSON.stringify(roles.body)).not.toMatch(/SCRAM-SHA-256|rolpassword/)
   })
 
   it('needs an approval and re-authentication to register a production target', async () => {

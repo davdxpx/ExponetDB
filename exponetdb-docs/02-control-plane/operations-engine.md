@@ -631,8 +631,35 @@ restarted agent never executes a job twice (see protocol document).
     re-authenticate, apply;
   - a different plan hash is a different plan: no approval or cooling period
     carries over;
+  - **[DECIDED]** (maturation D-7, 2026-12-05) **apply and self-approve in
+    one step**: `POST /plans/{planId}/apply` with
+    `selfApprove: { planHash, acknowledgeSelfApproval: true }` accepts the
+    plan and records the self-approval in the same transaction with the same
+    proof, so the operation is queued at once; both `operation.accepted`
+    and `approval.approve` plus `approval.self_approval` are audited as for
+    two requests. Only for the plan's own person in a Web App session
+    (the approval guard needs one), a non-critical plan, and a plan that
+    needs exactly one approval; the reviewed hash must be the current one,
+    the person must be allowed `approval.approve` at the plan's subject and
+    `approval.self-approval` must allow it. Otherwise the request is refused
+    before anything is accepted (`SELF_APPROVAL_TWO_STEP` with the reason,
+    `PLAN_STALE`, `REAUTH_REQUIRED`, `POLICY_DENIED`); a refused approval
+    undoes the acceptance. A `critical` plan always keeps the two-step path
+    and its cooling period;
   - when several trusted approvers exist, a policy setting can require a
     distinct human; it is never switched by counting accounts.
+  - **[DECIDED]** (maturation D-9, 2026-12-05) **batch approval**: an
+    approver decides up to 25 operations awaiting approval in one action
+    (`POST /approvals/batch-approve`, Web App only, one proof) after reading
+    their combined impact (`GET /approvals/impact`, from the stored plans
+    only). The set must be alike (one kind family, class and tier), never
+    holds a `critical` plan, names each plan hash and the digest of the
+    impact shown (`exponetdb/approval-batch/v1`), acknowledges own plans and
+    plans of more than one requester; it is all or nothing, each operation
+    is authorized at its subject and inserted through the approval guard as
+    a single approval, operations are locked in id order (two approvers
+    with overlapping sets serialize; the later one is refused as a whole),
+    and `approval.approve_batch` is audited besides each `approval.approve`.
 - Re-authentication (`reauthWithinSeconds`) means the human proved presence with
   a passkey or TOTP within the window. It is checked at approval time and, for
   `critical` kinds, at apply time.
@@ -856,7 +883,62 @@ Wave 6 notification rule above ("refused without a channel"):
   of its session with that digest, at most 300 seconds old on the database
   clock; any other proof is `REAUTH_REQUIRED`. The availability read also
   answers the caps of every risk tier (`capsByRiskTier`), and the three
-  revocation routes honor `Idempotency-Key`.
+  revocation routes honor `Idempotency-Key`; the emergency stop always runs
+  (a retry with the same key revokes what is open now and answers
+  `replayed: true`, never the earlier result).
+- **Sign-out epoch (REV-BG R3-2, 2026-12-06).** Every sign-out everywhere and
+  every recovery raises the person's sign-out epoch
+  (`breakglass.signout_epochs`), also one that ends no other session. An
+  activation reads the epoch when its request begins and, under its lock,
+  locks the epoch row for share and refuses unless it is unchanged, so a
+  sign-out committed meanwhile refuses the activation even from the very
+  session that signed the others out (which stays live), and a later one
+  waits and then revokes the new grants. Sign-out everywhere locks the
+  identity before any session row, the same order as the activation.
+- **Compromise paths (REV-BG N-5, N-6, 2026-12-06).** One lock order for
+  every path that ends a person's access or grants: the identity first, then
+  owner bindings, the sign-out epoch, then sessions, OAuth grants and
+  break-glass grants. Every recovery (recovery-code sign-in, completing a
+  recovery, the out-of-band recovery link, the operator's `recover-owner`) and
+  erase call `breakglass.end_for_identity` first: it locks the identity
+  `FOR UPDATE`, raises the sign-out epoch and revokes every open grant of the
+  person, whatever number of web sessions the path ends (an attacker may hold
+  only a CLI token). A deadlock or serialization failure on these paths rolls
+  the whole transaction back and is answered `CONTROL_PLANE_DEGRADED`
+  (retryable) over HTTP; the operator command reports the store error with
+  nothing changed.
+- **Round-2 walkthrough fixes (UXT-4, 2026-12-06).** An approval of a plan
+  under a grant that was revoked or expired is refused at the approval itself
+  (`BREAK_GLASS_GRANT_ENDED`; the denial is recorded as `authz.denied` on a
+  best-effort basis, in its own transaction like every denial), not only
+  later at dispatch; a used-up grant still holds, because the waiting plan counted its
+  use at acceptance. Plan and approval reads carry the grant's state and end
+  (`breakGlass`). Break-glass reads name people by their display label
+  (`human #n`, the audit's rule) next to the identity id: the activator, the
+  reviewer, the revoker, the notification subject and the timeline. A grant's
+  review is not due while an operation accepted under it still waits, runs
+  or verifies (it stays `pending`; the worker announces it once that work is
+  over).
+- **Grant rows in the lock order (REV-BG R7-1, 2026-12-06).** An approval
+  holds the plan's grant row for share before it reads whether the grant
+  ended, so the answer is truthful: a revocation in flight is waited for and
+  then refuses the approval, and a later one waits for the approval and then
+  cancels the operation it queued. The one order of every path that touches a
+  grant row: the identity (where one is locked), grant rows in grant-id
+  order, plan and operation rows, the audit chain. A revocation locks its
+  grant first; a revoke-all locks all of its grants before it stops any work
+  or writes any audit event; an acceptance under a grant locks it before the
+  operation and the audit event are written; a batch approval locks the
+  grants of all its plans before its first approval. Identity paths reach a
+  grant only through the revocation trigger after the identity, and the
+  worker never locks a grant row.
+- **Role-binding changes (REV-BG N-7, 2026-12-06).** The worker's role-binding
+  create and delete (owner removal among them) lock the identity the binding
+  concerns `FOR UPDATE` before they write the binding. The frozen revision
+  trigger still updates the identity after the binding; the application-level
+  lock in the same transaction puts the identity first, the same order as an
+  activation, so an owner removal racing an activation waits for it and then
+  revokes the new grant instead of deadlocking.
 - **Reach.** Migration apply, rollback (a lossy rollback without a fresh
   backup) and resume plan requests take `breakGlassGrantId`, checked the same
   way (the caller's own usable grant on the target, never MCP or a service
@@ -937,7 +1019,7 @@ checksums.
 | Same plan applied twice concurrently by the same caller | One `UPDATE plans SET state='consumed' WHERE id=… AND state='active'` wins; the other returns the created operation (`alreadyAccepted`). |
 | Apply request arrives 1 s before expiry, worker starts 5 s later | Expiry is checked at acceptance. Live bindings are checked again under lock. Expiry is not re-checked at execution (the plan was accepted in time). |
 | Token expires between plan and apply | The apply request must carry a valid token; the client refreshes. Plan binding is to client and grant, not to the token. |
-| Grant revoked while operation is `awaiting_approval` or `queued` | The worker's dispatch admission re-checks the authority of the person or service account that applied the plan (its live role bindings cover the plan's subject with the kind's permission; for a delegated client, a live grant of that client still carries the kind's scope at the plan's tier and target); without it the operation ends `failed` with `GRANT_REVOKED` and nothing runs. **[DECIDED]** Wave 6 (`planAuthorityHolds`, `packages/auth/src/authorization/authority.ts`) for the kinds the admission covers. **[DECIDED]** (maturation STB-05, 2026-12-05) The admission is default-deny: it covers every kind the worker runs (node, cluster, SQL, migration, `migration.baseline`, `ledger.reconcile`, import replay, revision purge, `operation.force_release`, `registry.*`, `target.*`, `credential.rotate`, backup, restore, drift, connections) except the kinds named with a reason in `DISPATCH_EXEMPT_KINDS` (`apps/server/src/composition/access.ts`), tested by `apps/server/test/dispatch-coverage.test.ts`. Exempt today: the `access.*` kinds, which the access engine accepts with its own policy (`reevaluateAccessPlan`, reauthentication, the database's last-owner invariant); the registry re-check does not evaluate them, so an access dispatch re-check through the access engine is **[OPEN: OD-85]**; the exact exemption list is pinned by that test. |
+| Grant revoked while operation is `awaiting_approval` or `queued` | The worker's dispatch admission re-checks the authority of the person or service account that applied the plan (its live role bindings cover the plan's subject with the kind's permission; for a delegated client, a live grant of that client still carries the kind's scope at the plan's tier and target); without it the operation ends `failed` with `GRANT_REVOKED` and nothing runs. **[DECIDED]** Wave 6 (`planAuthorityHolds`, `packages/auth/src/authorization/authority.ts`) for the kinds the admission covers. **[DECIDED]** (maturation STB-05, 2026-12-05) The admission is default-deny: it covers every kind the worker runs (node, cluster, SQL, migration, `migration.baseline`, `ledger.reconcile`, import replay, revision purge, `operation.force_release`, `registry.*`, `target.*`, `credential.rotate`, backup, restore, drift, connections) except the kinds named with a reason in `DISPATCH_EXEMPT_KINDS` (`apps/server/src/composition/access.ts`), tested by `apps/server/test/dispatch-coverage.test.ts`. **[DECIDED]** (maturation D-25, 2026-12-05, OD-85 option (a) provisionally; review REV-ACC R-1) No kind is exempt: the `access.*` kinds re-check the applier's live authority (a lapsed time-bound binding counts as none) and the approvals at dispatch, without the registry policy re-check (their policy is the access engine's, at plan and apply: `reevaluateAccessPlan`, reauthentication, the database's last-owner invariant); a refusal ends the operation `failed`, `not_started`, `GRANT_REVOKED`, and no completion event is written. `DISPATCH_EXEMPT_KINDS` is empty, pinned by that test; `apps/server/test/http-auth.int.test.ts` lapses the applier between apply and dispatch and before an approval. |
 | Grant revoked while operation is `running` | Running work is not interrupted mid-transaction (that could leave partial state). A migration operation asks again at execution start and before each further migration (failure case E27): what ran stays applied and is verified; the remaining migrations are not started and carry `GRANT_REVOKED` in their progress, so the operation ends `verification_failed` (`partially_applied`, verification `partial`); when nothing ran yet it ends `failed` with `GRANT_REVOKED`. |
 | Control Plane restarts during `running` | Lease expires, another worker reconciles (§4.2). |
 | Policy configuration changed after plan creation | Policy binding re-evaluates; stricter result → `PLAN_STALE` (`policy`). |
@@ -1037,6 +1119,13 @@ call the application use cases that REST calls.
   create plans; `migration_verify` starts a verification operation. No MCP
   tool plans a node, access, registry or restore change
   ([OD-29](../00-product/open-decisions.md#od-29-node-changes-by-machine-callers-through-mcp-g5-follow-up-f9)).
+  **[DECIDED]** (maturation SEC-02, 2026-12-05, enforcing OD-29 (c)) For
+  node changes this is enforced by the engine, not only by the tool list:
+  `node.plan` and every `nodes.operate` kind exclude the client kind `mcp`
+  (and `node.inspect`, a read job: **[OPEN: D-SEC-2]**, a provisional decision of the [maturation initiative](../14-roadmap/maturation/decisions.md)), and the generic `plan.apply`, `plan.withdraw` and
+  `operation.cancel` take their clients from the plan's kind. The node
+  scopes stay MCP-grantable at consent (a change of consent waits for the
+  owner) but grant an MCP client nothing on a node.
   `breakGlassGrantId` is not an argument of any tool (the strict input
   refuses it with `VALIDATION_FAILED`; break-glass stays human-only, §8).
 - **Attribution.** A plan or operation made through MCP names the person

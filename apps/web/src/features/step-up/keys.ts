@@ -34,6 +34,8 @@ export function withoutCode(view: StepUp): StepUpView {
     verificationUri: view.verificationUri,
     // What a break-glass activation step-up confirms (never the reason).
     ...(view.activation === undefined ? {} : { activation: view.activation }),
+    // What the confirmation is for, from the server's records (REV-APR P1-1, P2-1).
+    ...(view.plans === undefined ? {} : { plans: view.plans }),
   }
 }
 

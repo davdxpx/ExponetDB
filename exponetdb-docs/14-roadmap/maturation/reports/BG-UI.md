@@ -80,8 +80,8 @@ Lab: `bash tooling/dev/walkthrough/up.sh` built from this branch (image of
 the working tree at `1a02c09`, after `down.sh --destroy`), then
 `bun tooling/dev/walkthrough/break-glass-e2e.ts` (the walk is committed;
 it stops `exdb-lab-walk-staging` and starts it again at the end). Run of
-2026-12-05, exit 0. Screenshots in [`BG-UI/`](BG-UI/) (1440x900 at 2x,
-stored at half size; 13 is a 390 px phone).
+2026-12-06 (round 3 run, §11), exit 0. Screenshots in [`BG-UI/`](BG-UI/) (1440x900 at 2x,
+stored at half size; 15 is a 390 px phone).
 
 | # | Step | Who | Result | Evidence |
 |---|---|---|---|---|
@@ -89,14 +89,14 @@ stored at half size; 13 is a 390 px phone).
 | 2 | Plan a production hotfix (new bundle adding a column to `orders`) | owner, REST | HTTP 201 `pln_01M944S8YM92DV5QYGN3SE9A1G`, decision `deny` (`migration.staging-evidence`, could not be evaluated) | |
 | 3 | Open the denied plan | owner, Web | break-glass block: "can override: migration.staging-evidence", available in degraded mode, caps 30 min / 3 uses | [03](BG-UI/03-denied-plan-break-glass-available.png) |
 | 4 | Activation dialog: reason, incident `INC-2026-1205`, 2 uses, degraded acknowledgement, typed path | owner | form filled; rule preselected from the plan | [04](BG-UI/04-activation-dialog-degraded.png) |
-| 5 | Activate, passkey re-authentication | owner | active: grant `bgl_01M944SC954SR9ZK4SN695X5WH`, `degraded_acknowledged`, owners told in product | [05](BG-UI/05-activated.png) |
-| 6 | "Re-plan under this grant" | owner | new plan `pln_01M944SPRP63FCP1XSD0FH16F9`, "Overridden by break-glass: migration.staging-evidence", requires 1 approval | [06](BG-UI/06-plan-under-grant.png) |
+| 5 | Activate, passkey re-authentication | owner | active: grant `bgl_01M96GH0N18NEAZ95C0SNZDGS1`, `degraded_acknowledged`, owners told in product | [05](BG-UI/05-activated.png) |
+| 6 | "Re-plan under this grant" | owner | new plan `pln_01M96GH1DQBG5YJAVP72H84FZQ`, "Overridden by break-glass: migration.staging-evidence", requires 1 approval | [06](BG-UI/06-plan-under-grant.png) |
 | 7 | Apply with typed confirmation and passkey | owner | operation awaiting approval | [07](BG-UI/07-apply-confirmation.png), [08](BG-UI/08-applied-awaiting-approval.png) |
-| 8 | Sign in as admin: banner "Break-glass was activated on demo/app/production …"; approve with passkey | admin | approved | [09](BG-UI/09-admin-banner-activation.png), [10](BG-UI/10-admin-approved.png) |
-| 9 | Watch the operation | | `op_01M944SR0BXT06MRR6WSJ3Q1WF`: `succeeded`, apply `applied`, verification `passed` | [11](BG-UI/11-operation-verified.png) |
-| 10 | Banner for the activator on another page ("1 of 2 uses", Revoke) and the settings page at 390 px | owner | as described | [12](BG-UI/12-owner-banner.png), [13](BG-UI/13-phone-390-settings.png) |
-| 11 | Revoke from the banner | owner | grant revoked (self, manual); banner gone | [14](BG-UI/14-revoke-confirmation.png), [15](BG-UI/15-revoked.png) |
-| 12 | Inbox; grant page with checklist and timeline; review note, confirmation, passkey | admin | "You are not the activator: your review is independent"; checklist: ended, nothing running, 1 of 1 uses verified, in-product only, revocation by the activator, staging catch-up; review recorded | [16](BG-UI/16-admin-inbox.png), [17](BG-UI/17-grant-timeline-and-checklist.png), [18](BG-UI/18-reviewed.png) |
+| 8 | Sign in as admin: banner "Break-glass was activated on demo/app/production …"; approve with passkey | admin | approved; before approving, the approvals row and the plan show the grant's end (round 3, §11) | [09](BG-UI/09-admin-banner-activation.png), [10](BG-UI/10-admin-approvals-grant-end.png), [11](BG-UI/11-admin-plan-grant-row.png), [12](BG-UI/12-admin-approved.png) |
+| 9 | Watch the operation | | `op_01M96GH2QFAWWX3EF5CTHRHJXV`: `succeeded`, apply `applied`, verification `passed` | [13](BG-UI/13-operation-verified.png) |
+| 10 | Banner for the activator on another page ("1 of 2 uses", Revoke) and the settings page at 390 px | owner | as described | [14](BG-UI/14-owner-banner.png), [15](BG-UI/15-phone-390-settings.png) |
+| 11 | Revoke from the banner | owner | grant revoked (self, manual); banner gone | [16](BG-UI/16-revoke-confirmation.png), [17](BG-UI/17-revoked.png) |
+| 12 | Inbox; grant page with checklist and timeline; review note, confirmation, passkey | admin | "You are not the activator: your review is independent"; checklist: ended, nothing running, 1 of 1 uses verified, in-product only, revocation by the activator, staging catch-up; review recorded | [18](BG-UI/18-admin-inbox.png), [19](BG-UI/19-grant-timeline-and-checklist.png), [20](BG-UI/20-reviewed.png) |
 
 Found by the walk and fixed in `1a02c09` before the final run: the review
 checklist counted `verified` while the server reports `passed` ("0 of 1
@@ -150,7 +150,7 @@ CLI 249 tests, `check`, `boundaries`, `ui-safety`, `third-party`,
 `secrets` pass, entry bundle 299.7 of 308.0 kB. Lab rebuilt with
 `up.sh --rebuild` from `e895581`, walk exit 0 (operation
 `op_01M947D9APR5JCXNYTKJ4YH0CF`: succeeded, applied, verification passed);
-the screenshots in `BG-UI/` are from this run (05 now names the target by
+the screenshots in `BG-UI/` were then from this run, now from round 3, §11 (05 now names the target by
 path). `bun run test:e2e` still stops at the backend's contracts build
 (`URL`, §5); nothing in this change touches what the nine runnable files
 check.
@@ -214,6 +214,99 @@ merged tree:
 | `bun run --cwd apps/web build` | entry 302.7 of 308.0 kB (includes #81) |
 | `bun run test:e2e` | 10 of 10 files, 52 of 52 tests |
 | Lab `up.sh --rebuild` + `break-glass-e2e.ts` | exit 0; activation with the bound proof; `op_01M94BRZ8HP2H2QX57HQ1875T6` succeeded, applied, verification passed |
+
+
+## 9. Final merge: backend head `dec3d4d3` (with `main` `ee6f27f8`)
+
+REV-BGUI round 2 verdict: merge; R2-1 (focus after a banner revoke) fixed
+in `1aa5d53` (an optional `onCloseAutoFocus` on the confirm dialogs; a
+test asserts `document.activeElement`). Merge `d18e17b`. The conflicts were
+unions with the approvals work in `main`: the step-up target, which now
+carries both `activation` and the authorization window's `plans`; the
+step-up page's action names and the bound activation summary next to the
+plan list; the confirm dialog's `onCloseAutoFocus` next to
+`productionCue`; the plan page's break-glass block next to the
+confirmation requirements list. The `notify.channel.*` plan titles are
+identical on both sides, one copy each.
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` (root) | 29 of 29 tasks |
+| `check`, `boundaries`, `verify:generated`, `ui-safety`, `third-party`, `secrets` | pass |
+| `golden:history origin/main` | intact against `ee6f27f8` (453 vectors, 21 frozen bundles, 80 MCP tool versions) |
+| Web App | 176 files, 2608 tests passed |
+| CLI | 252 tests passed |
+| ui-patterns | 1152 tests passed |
+| `bun run test:e2e` | 10 of 10 files, 52 of 52 tests (after a container restart had stopped Docker; services started again) |
+| Lab `up.sh --rebuild` + walk | exit 0; bound proof; `op_01M94H7GCTVS9R0Y8H9J9J836H` succeeded, applied, verification passed |
+
+
+## 10. On `main` after the backend PR (#89, `b0ca5516`)
+
+Merge `c732f4d`. The one conflict was the message catalog: `main` moved
+the core messages into `messages/core.ts` and loads the catalog beside the
+page (#90). Resolved by taking `main`'s `en.ts`, adding the `breakGlass`
+part, and moving the one break-glass key that renders before a page's
+catalog (`reauth.description.breakGlass`, in the root re-authentication
+dialog) into `core.ts`. No break-glass module reads a key at module scope.
+REV-BGUI R2-1 is closed (`1aa5d53`, §9).
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` (root) | 29 of 29 |
+| `check`, `boundaries`, `verify:generated`, `ui-safety`, `third-party`, `secrets` | pass |
+| `golden:history origin/main` | intact against `b0ca5516` (453 vectors, 21 frozen bundles, 81 MCP tool versions) |
+| Web App build budgets | entry 219.9 of 260.0 kB; catalog chunk `en` 86.4 of 89.0 kB; all other budgets green |
+| Web App tests (incl. budgets and the module-scope test) | 180 files, 2621 tests |
+| CLI | 252 tests |
+| ui-patterns | 1152 tests |
+| `bun run test:e2e` | 10 of 10 files, 52 of 52 tests |
+| Lab `up.sh --rebuild` + walk | exit 0; `op_01M95TQRD5VAFK8QAV8VJHGC00` succeeded, applied, verification passed |
+
+Nothing was run against a real host; no ExponetDB, Coolify, Supabase or
+REOSA MCP or connector tool was used.
+
+## 11. Round 3: UXT-4 findings on break-glass (N3, N4, N6, P3s)
+
+Base: `main` `53eceba3` (#95, per-area message catalogs), merged with the
+backend head `a30d909f` (`1a0aa138`) and then with BG's R7 follow-up
+`86cc914a`. Findings from walkthrough
+[`round-2/UXT-4.md`](../walkthroughs/round-2/UXT-4.md) on
+`feat/maturation-uxt2-4`.
+
+| Finding | Change (IMPLEMENTED, TESTED LOCALLY) |
+|---|---|
+| N3 (P2): the approver is not told the grant ends | A plan made under a grant has a "Break-glass grant" row in "Before it can run", read from `PlanBreakGlass` on the queue item, falling back to the plan read. While the grant can be approved, the row shows its end, the time left and "an approval is accepted only until then". Once the server says `approvable: false`, or the end passes on the browser clock, Approve and Reject go away, the approvals row says no approval is offered, and the grant row shows the remediation of `BREAK_GLASS_GRANT_ENDED` with a link to the grant. The approvals list names the grant's end per row, and a row whose grant ended cannot be selected for a batch approval. A late approval the server refuses shows the problem's remediation, and `details.grantId` links the grant. |
+| N4 (P2): the server's remediation is ignored | `errorCode.BREAK_GLASS_GRANT_ENDED` was already known after #95. The operation page now shows `failure.remediation` and the `nextAction` sentence for every `BREAK_GLASS_*` code. Before, it showed them only when the failure named a reason. |
+| N6 (P2): the activator is a raw id | People are shown by the audit label (`human #n`), or "You" for the viewer. This covers the banner, the inbox, the grant cards, the detail, the review, the revocation and the timeline. The identity id stays as hover text and `data-identity`. A label of any other shape falls back to the id. CLI: `break-glass list` has a BY column; `show` prints labels for the activator (with the id), the revoker, the reviewer and the timeline actors. |
+| N8 (P3): `activate` does not mention the apply scope | `break-glass activate` says that applying needs `migrations.apply:prod` on production, and how to sign in for it. |
+| N10 (P3): "acknowledged" means two things; two banners | The degraded mode now reads "In-product only (degraded mode was accepted)" in the Web App and the CLI. The activator's own activation notice is not stacked under their own grant's strip; it stays in the inbox. |
+| N12 (P3): `show` prints "Revoked: unknown" | It prints "Revoked: no" for a grant that was not revoked, and "Reviewed by: not yet" for an open review. |
+
+New keys are in `breakGlassShell` (chunk `catalog-app`): the plan page and
+the approvals list also load on routes without the `break-glass` chunk.
+Changes in WEB's shared files only add to what is there: the `plan-checks`
+row and `DecisionState.grantEnded`, the `plan-page` approvability gate,
+the `failure.ts` grant link, the `operation-page` remediation, the
+`approvals-page` row, and `remediation`/`details` in the plans test
+fake server's `FailureSpec`.
+
+Not done here: N5, N7, N9, N11, N13, N14 and N15 belong to the plan page,
+the step-up page, MCP or the server; N1 and N2 belong to access. Missing
+reads: the grant detail's `acknowledgements` carry no label, so they still
+show the identity id; no read sends a person's name.
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` (root, after the R7 merge) | 29 of 29 |
+| `check`, `boundaries`, `verify:generated` | pass |
+| `golden:history origin/main` | intact against `53eceba3` (453 vectors, 21 frozen bundles) |
+| Web App tests (incl. catalog-chunks, module-scope-keys, budgets) | 195 files, 2773 tests |
+| CLI | 253 tests |
+| ui-patterns | 1161 tests |
+| Build budgets | all green; entry 228.0 of 260.0 kB, catalog-app 34.7 of 40.0 kB, catalog-break-glass 4.2 of 5.0 kB |
+| `bun run test:e2e` | 10 of 10 files, 52 of 52 tests |
+| Lab `up.sh --rebuild` + walk | exit 0. The walk now also waits for the grant's end in the approvals list and the grant row on the plan before approving ([10](BG-UI/10-admin-approvals-grant-end.png), [11](BG-UI/11-admin-plan-grant-row.png)). `op_01M96GH2QFAWWX3EF5CTHRHJXV` succeeded, applied, verification passed. Screenshots in `BG-UI/` are from this run: labels instead of ids in [19](BG-UI/19-grant-timeline-and-checklist.png). |
 
 Nothing was run against a real host; no ExponetDB, Coolify, Supabase or
 REOSA MCP or connector tool was used.

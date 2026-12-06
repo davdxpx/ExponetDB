@@ -255,6 +255,12 @@ function KeyRow({
         ) : (
           utc(apiKey.lastUsedAt)
         )}
+        {/* Maturation F-14: what the last-use record covers, and that the client is not in it. */}
+        {apiKey.lastUse === undefined ? null : (
+          <span className="block text-xs whitespace-normal text-foreground-lighter">
+            {t('access.keys.lastUse.client')}
+          </span>
+        )}
       </TableCell>
       <TableCell>
         <span className="flex flex-col items-start gap-1">

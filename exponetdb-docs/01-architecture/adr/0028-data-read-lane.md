@@ -159,7 +159,14 @@ differences, each stated here rather than hidden:
    went stale while the read waited, or a read nobody claimed by the
    deadline: `CAPABILITY_UNAVAILABLE`; the deadline of a running read:
    `QUERY_TIMEOUT`; a request the worker cannot open (another key, a
-   changed binding): `INTERNAL`, and nothing runs.
+   changed binding): `INTERNAL`, and nothing runs. **[DECIDED]**
+   (maturation, 2026-12-06) The deadline is `QUERY_TIMEOUT` whichever side
+   notices it first: the worker stops a running read past its deadline (by
+   the database clock) and records it `canceled`, and `serve` answers a
+   `canceled` read whose deadline has passed and for which no cancel was
+   requested as `QUERY_TIMEOUT`; `QUERY_CANCELED` is only a requested cancel
+   (`sql_cancel`, a closed stream). Before, a worker that stopped the read
+   ahead of `serve`'s own deadline check made it `QUERY_CANCELED` (a CI race).
 7. **Per-target setting.** Policy-settings plans accept the scope
    `target` (Wave 3A planned installation settings only); the effective
    values before and after include what the target inherits, and

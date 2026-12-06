@@ -77,26 +77,35 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // descriptions (timestamps, entity ids, observation source) to keep tool-list headroom (REV-AGT P3-3).
 // Re-pinned 2026-12-05 (REV-AGT addendum): plan_list client filter, untrusted lint messages
 // (migration_lint, migration_validate open-world), nextAction values described again.
+// Re-pinned 2026-12-05 (maturation MIG after REV-MIG): the tools that return an operation carry a
+// failed statement's condition and next steps (fix_forward added), no server message; toolVersion raised.
+// Re-pinned 2026-12-05 (maturation ACC, F-3 and REV-ACC R-4): audit_search at toolVersion 4, its
+// events carry `access` (who got what in an access change) and its description says access
+// completions name the applier as actor; every list holding audit_search changes.
+// Re-pinned 2026-12-06 (merge of maturation ACC into MIG): both changes together; no toolVersion changes.
+// Re-pinned 2026-12-06 (merge of maturation DBX, REV-DBX R2-1): the operation failure carries the kind's
+// reason (failure.reason); operation_get, operation_list, operation_cancel and plan_apply at toolVersion 5,
+// migration_verify at 6, above MIG's pins.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:2025d784b71acfdaf66989da8807ccc80a78aaef31e0ba71465af8f73db0f606',
+    digest: 'sha256:19a55e7b8608a6859d3546a4f6811cfb4d7bc98cf10355e06c255dc8e3b233bc',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:832d53f31d293bd7bf5dcb77cc83ff0787346a77a827171535cdbfbd51c12614',
+    digest: 'sha256:ddcdcdc85ad2f8e20b39c0c620c99627058188649ccfd4b71b87ef4de09d03b4',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:9ae40c8f0a2bc4a8b85e8fddca5fa1dc524a21747f3883b12363426c002d4b1c',
+    digest: 'sha256:1202d5573fa3bb94158bffa0825e45d1ffabb3327a5a7718d0e0eb198dd02fae',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:4b418ac8cb50c9f1a61ab8e35ff57863e49c395bacb742f083b49bb2e8d12353',
+    digest: 'sha256:4fe0dace8915c045dcd9a2bfa36069d23802ec40e7fe12257052e2836ab97782',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:fa23b1297f2e079b18e60ebcfcbf2053142e7b3fd701e53052d0f6a3535e8378',
+    digest: 'sha256:5fc0aa054fa316491ae07e3e36a7f6adffc856f708e3181188fec4bd123911b9',
   },
 }
 

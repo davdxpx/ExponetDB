@@ -1,11 +1,14 @@
 /** Messages of the target layout (`src/features/target/`). */
 export const targetMessages = {
+  'target.notFound.hint':
+    'If you expected a database at this address, you may not have access to its environment. Ask an owner or administrator of this installation to check your role.',
   'target.read.what': 'Target',
   'target.health.what': 'Target health',
   'target.feature.default': 'This page',
   'target.bar.label': 'Target',
   'target.bar.environment': 'Environment',
   'target.tier.unknown': 'Tier unknown',
+  'target.tier.production': 'Production',
   'target.nav.label': 'Target sections',
   'target.commands.section': 'Switch environment',
   'target.command.switch': 'Switch to {environment}',
@@ -60,7 +63,6 @@ export const targetMessages = {
   'target.lifecycle.suspended': 'Suspended',
   'target.lifecycle.decommissioned': 'Decommissioned',
   'target.schema.kind': 'Object kind: {kind}',
-  'target.placeholder.reason': 'This page of the Web App is not built yet.',
   'target.state.observation': 'Source: {source}. Observed',
   'target.state.observationNoSource': 'Source: not reported. Observed',
   'target.state.readHealth': 'Read health again',
@@ -72,7 +74,6 @@ export const targetMessages = {
   'target.state.suspended.body':
     'Writes are blocked until a person resumes it. The reason is in the audit log.',
   'target.state.suspended.action': 'Open the audit log',
-  'target.state.wave9.reason': 'Its data comes from a part of ExponetDB that arrives with Wave 9.',
   'target.state.od21.reason':
     'It waits for the owner decision on the notification channel (OD-21).',
   'target.state.permission.what': 'This page',

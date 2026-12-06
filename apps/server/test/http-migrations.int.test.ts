@@ -621,6 +621,8 @@ describe('migrations over REST', () => {
       verificationOutcome: 'passed',
       nextAction: 'none',
       waitingFor: null,
+      // Maturation F-16: the operation names its target by path, like its plan.
+      subject: { targetId: ids.stagingTarget, targetPath: `${slug}/platform/staging` },
       // The driver's steps, from the operation's events (what a CLI watch shows).
       steps: [
         expect.objectContaining({ index: 0, name: 'execute', state: 'succeeded' }),
@@ -1187,6 +1189,251 @@ describe('break-glass v2 end to end (UXT-4)', () => {
     // Nothing ran.
     await drive()
     expect((await operation(applied.body.id)).state).toBe('canceled')
+  })
+
+  it("refuses an approval once the plan's grant ended, and shows the grant's end to the approver (UXT-4 N3)", async () => {
+    const granted = await activateWeb(
+      {
+        rules: ['migration.staging-evidence', 'migration.dependencies-verified'],
+        reason: 'A hotfix whose approval comes after the grant ended.',
+        maxUses: 1,
+        acknowledgeDegradedNotification: true,
+      },
+      silent,
+    )
+    expect(granted.status, granted.text).toBe(201)
+    const planned = await productionPlan('uxt-late-approval', granted.body.grantId)
+    expect(planned.status, planned.text).toBe(201)
+    await reauth()
+    const applied = await owner.browser.call(
+      'POST',
+      `/api/v1/plans/${planned.body.id}/apply`,
+      {},
+      silent,
+    )
+    expect(applied.status, applied.text).toBe(202)
+    expect(applied.body.state).toBe('awaiting_approval')
+    // While the grant holds: the approver sees it and its end. A one-use grant is used up by this
+    // very plan's acceptance and still holds.
+    const queued = async () =>
+      (await owner.browser.call('GET', '/api/v1/approvals')).body.items.find(
+        (i: { operationId: string }) => i.operationId === applied.body.id,
+      )
+    expect((await queued())?.breakGlass).toMatchObject({
+      grantId: granted.body.grantId,
+      state: 'used_up',
+      approvable: true,
+      expiresAt: expect.any(String),
+    })
+    const plan = await owner.browser.call('GET', `/api/v1/plans/${planned.body.id}`)
+    expect(plan.body.breakGlass).toMatchObject({ grantId: granted.body.grantId, approvable: true })
+    // UXT-4 N12: used up, but its operation still waits: the review is not due yet.
+    const grantNow = async () =>
+      (await owner.browser.call('GET', `/api/v1/break-glass-grants/${granted.body.grantId}`)).body
+        .grant
+    expect(await grantNow()).toMatchObject({ state: 'used_up', reviewState: 'pending' })
+    // The grant's time runs out before anyone approves.
+    await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query(
+        `UPDATE breakglass.grants SET created_at = clock_timestamp() - interval '20 minutes',
+                expires_at = clock_timestamp() - interval '1 second' WHERE grant_id = $1`,
+        [granted.body.grantId],
+      )
+      await c.query('COMMIT')
+    })
+    expect((await queued())?.breakGlass).toMatchObject({ state: 'expired', approvable: false })
+    await reauth()
+    const late = await owner.browser.call(
+      'POST',
+      `/api/v1/approvals/${applied.body.id}/approve`,
+      { planHash: planned.body.planHash, acknowledgeSelfApproval: true },
+      silent,
+    )
+    expect([late.status, late.body.code, late.body.details]).toEqual([
+      409,
+      'BREAK_GLASS_GRANT_ENDED',
+      { grantId: granted.body.grantId, state: 'expired' },
+    ])
+    expect(late.body.remediation).toMatch(/Plan the change again/)
+    // Nothing was approved; the refusal is audited (in its own transaction, after the answer).
+    const given = await db.asSuperuser((c) =>
+      c.query('SELECT count(*)::int AS n FROM approvals.plan_approvals WHERE plan_id = $1', [
+        planned.body.id,
+      ]),
+    )
+    expect(given.rows[0]?.n).toBe(0)
+    let denials: unknown[] = []
+    for (let i = 0; i < 50 && denials.length === 0; i++) {
+      denials = (
+        await db.asSuperuser((c) =>
+          c.query(
+            `SELECT event::jsonb -> 'changes' AS changes FROM audit.audit_events
+              WHERE action = 'authz.denied' AND event::jsonb -> 'changes' ->> 'reason' = 'break_glass_grant_ended'`,
+          ),
+        )
+      ).rows
+      if (denials.length === 0) await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    expect(denials).toEqual([
+      { changes: { action: 'approval.approve', reason: 'break_glass_grant_ended' } },
+    ])
+    // The operation is still decidable the other way: a rejection ends it.
+    await reauth()
+    const rejected = await owner.browser.call(
+      'POST',
+      `/api/v1/approvals/${applied.body.id}/reject`,
+      { planHash: planned.body.planHash },
+      silent,
+    )
+    expect(rejected.status, rejected.text).toBe(200)
+    // The operation is over: now the review is due.
+    expect(await grantNow()).toMatchObject({ state: 'expired', reviewState: 'due' })
+  })
+
+  it('serializes an approval and a revocation of its grant on the grant row (REV-BG R7-1)', async () => {
+    const waiting = async (label: string) => {
+      const granted = await activateWeb(
+        {
+          rules: ['migration.staging-evidence', 'migration.dependencies-verified'],
+          reason: `Race of an approval and a revocation, ${label}.`,
+          maxUses: 1,
+          acknowledgeDegradedNotification: true,
+        },
+        silent,
+      )
+      expect(granted.status, granted.text).toBe(201)
+      const planned = await productionPlan(`uxt-race-${label}`, granted.body.grantId)
+      expect(planned.status, planned.text).toBe(201)
+      await reauth()
+      const applied = await owner.browser.call(
+        'POST',
+        `/api/v1/plans/${planned.body.id}/apply`,
+        {},
+        silent,
+      )
+      expect(applied.body.state, applied.text).toBe('awaiting_approval')
+      return { grantId: granted.body.grantId, plan: planned.body, operationId: applied.body.id }
+    }
+    const pending = <T>(p: Promise<T>) =>
+      Promise.race([p.then(() => 'done'), new Promise((r) => setTimeout(() => r('waiting'), 700))])
+
+    // 1. A revocation in flight holds the grant: the approval waits, then sees it and refuses.
+    const a = await waiting('approve-waits')
+    await reauth()
+    await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SELECT 1 FROM breakglass.grants WHERE grant_id = $1 FOR UPDATE', [a.grantId])
+      const approval = owner.browser.call(
+        'POST',
+        `/api/v1/approvals/${a.operationId}/approve`,
+        { planHash: a.plan.planHash, acknowledgeSelfApproval: true },
+        silent,
+      )
+      expect(await pending(approval)).toBe('waiting')
+      await c.query(
+        `INSERT INTO breakglass.revocations (grant_id, revoked_by, kind, cause)
+         VALUES ($1, $2, 'self', 'manual')`,
+        [a.grantId, owner.identityId],
+      )
+      await c.query('COMMIT')
+      const answer = await approval
+      expect([answer.status, answer.body.code, answer.body.details]).toEqual([
+        409,
+        'BREAK_GLASS_GRANT_ENDED',
+        { grantId: a.grantId, state: 'revoked' },
+      ])
+    })
+    await reauth()
+    expect(
+      (
+        await owner.browser.call(
+          'POST',
+          `/api/v1/approvals/${a.operationId}/reject`,
+          { planHash: a.plan.planHash },
+          silent,
+        )
+      ).status,
+    ).toBe(200)
+
+    // 2. An approval in flight holds the grant for share: the revocation waits, then cancels
+    // the operation the approval queued.
+    const b = await waiting('revoke-waits')
+    await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SELECT 1 FROM breakglass.grants WHERE grant_id = $1 FOR SHARE', [b.grantId])
+      const revocation = owner.browser.call(
+        'POST',
+        `/api/v1/me/break-glass-grants/${b.grantId}/revoke`,
+        {},
+        silent,
+      )
+      expect(await pending(revocation)).toBe('waiting')
+      await c.query('COMMIT')
+      const answer = await revocation
+      expect([answer.status, answer.body.state]).toEqual([200, 'revoked'])
+    })
+    expect(await operation(b.operationId)).toMatchObject({
+      state: 'canceled',
+      errorCode: 'BREAK_GLASS_GRANT_ENDED',
+    })
+  })
+
+  it('invalidates a plan under an ended grant whose stored body holds an escaped NUL (VC-056)', async () => {
+    const granted = await activateWeb(
+      {
+        rules: ['migration.staging-evidence', 'migration.dependencies-verified'],
+        reason: 'A hotfix whose plan body carries an escaped NUL character.',
+        maxUses: 1,
+        acknowledgeDegradedNotification: true,
+      },
+      silent,
+    )
+    expect(granted.status, granted.text).toBe(201)
+    const planned = await productionPlan('uxt-nul-body', granted.body.grantId)
+    expect(planned.status, planned.text).toBe(201)
+    // A stored body may hold the six characters of an escaped NUL, which bare jsonb refuses. The
+    // fixture edits the stored text (its hash no longer matches, so the plan is not read through
+    // the API here) and restores it afterwards.
+    const original = await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      const before = await c.query('SELECT body FROM operations.plan_bodies WHERE plan_id = $1', [
+        planned.body.id,
+      ])
+      const changed = await c.query(
+        `UPDATE operations.plan_bodies SET body = '{"untrusted":"a\\u0000b",' || substr(body, 2)
+          WHERE plan_id = $1`,
+        [planned.body.id],
+      )
+      expect(changed.rowCount).toBe(1)
+      await c.query('COMMIT')
+      return before.rows[0]?.body as string
+    })
+    try {
+      const revoked = await owner.browser.call(
+        'POST',
+        `/api/v1/me/break-glass-grants/${granted.body.grantId}/revoke`,
+        {},
+        silent,
+      )
+      expect(revoked.status, revoked.text).toBe(200)
+      const state = await db.asSuperuser((c) =>
+        c.query('SELECT state FROM operations.plans WHERE plan_id = $1', [planned.body.id]),
+      )
+      expect(state.rows[0]?.state).toBe('invalidated')
+    } finally {
+      await db.asSuperuser(async (c) => {
+        await c.query('BEGIN')
+        await c.query('SET LOCAL session_replication_role = replica')
+        await c.query('UPDATE operations.plan_bodies SET body = $2 WHERE plan_id = $1', [
+          planned.body.id,
+          original,
+        ])
+        await c.query('COMMIT')
+      })
+    }
   })
 
   // Two concurrent applies: the suite's serve pool (5 connections, up to 2 per apply) bounds N.

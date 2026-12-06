@@ -21,6 +21,7 @@ import { databaseNowMs, type Outcome, refusal, success } from '../outcome.ts'
 import { descriptors } from '../passkeys.ts'
 import { newPendingTotp, newRecoveryCodeSet, totpFactor, useTotp } from '../second-factors.ts'
 import {
+  endBreakGlassOfIdentity,
   listSessions,
   lockSession,
   revokeIdentitySessions,
@@ -145,6 +146,9 @@ async function finishRecovery(
     'UPDATE auth.identities SET recovery_required = false WHERE identity_id = $1',
     [identity.identityId],
   )
+  // A recovery ends the person's break-glass grants and raises the sign-out epoch, also when no
+  // other session is open (REV-BG N-6); the identity is locked before any session.
+  await endBreakGlassOfIdentity(tx, identity.identityId, 'sessions_revoked')
   const rotated = await rotateSession(tx, session.sessionId, { assurance: 'full' })
   await revokeIdentitySessions(tx, identity.identityId, 'recovery', session.sessionId)
   await audit(tx, deps, meta, session, 'auth.recovery.complete', { assurance: 'full' })
@@ -431,6 +435,14 @@ export function revokeOtherSessions(
   session: SessionContext,
 ): Promise<Outcome<{ readonly revoked: number }>> {
   return deps.store.transaction('auth.session.revoke_others', async (tx) => {
+    // The identity row is locked first, before any session row, so an activation of this person
+    // in flight (which locks the identity for share, then its own session) either commits before
+    // this revocation looks for its grants or waits for it (REV-BG F-1), with no lock cycle.
+    await tx.query(
+      'auth.session.revoke_others.lock_identity',
+      'SELECT 1 FROM auth.identities WHERE identity_id = $1 FOR UPDATE',
+      [session.identityId],
+    )
     const revoked = await revokeIdentitySessions(
       tx,
       session.identityId,
@@ -440,14 +452,12 @@ export function revokeOtherSessions(
     // Signing out everywhere ends the person's break-glass grants in the same transaction, also
     // when no other session was open (break-glass.md §8.5); the revocation's trigger sets the
     // grant's `revoked_at`, and the worker audits the system revocation and stops the work under it.
-    // The identity row is locked first, so an activation of this person in flight (which locks it
-    // for share) commits before this revocation looks for its grants, or waits for it (REV-BG F-1);
-    // a manual revocation committed meanwhile wins (F-8).
-    await tx.query(
-      'auth.session.revoke_others.lock_identity',
-      'SELECT 1 FROM auth.identities WHERE identity_id = $1 FOR UPDATE',
-      [session.identityId],
-    )
+    // The sign-out epoch is raised as well, so an activation whose request began before this
+    // commits is refused, even one from this very session (REV-BG R3-2); a manual revocation
+    // committed meanwhile wins (F-8).
+    await tx.query('auth.session.revoke_others.epoch', 'SELECT breakglass.bump_signout_epoch($1)', [
+      session.identityId,
+    ])
     await tx.query(
       'auth.session.revoke_others.breakglass',
       `INSERT INTO breakglass.revocations (grant_id, revoked_by, kind, cause)

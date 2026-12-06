@@ -198,6 +198,26 @@ export const infrastructureMessages = {
   'infra.enroll.tokens.server': 'Server',
   'infra.enroll.tokens.planned': 'Planned',
   'infra.enroll.tokens.revealed': 'Revealed. It is not shown again.',
+  'infra.enroll.tokens.until': 'Revealable until',
+  'infra.enroll.tokens.onlyYou': 'Only you, who applied the plan, can reveal it, once.',
+  'infra.enroll.tokens.used': 'A node agent used this token to enroll.',
+  'infra.enroll.tokens.expired':
+    'This token expired without being used. Plan the enrollment again for a new one.',
+  'infra.enroll.tokens.notYours':
+    'The enrollment succeeded, but its token is not yours to reveal: only the person who applied the plan can.',
+  'infra.enroll.tokens.failed': 'The enrollment failed ({code}).',
+  'infra.enroll.tokens.noCode': 'No error code',
+  'infra.enroll.tokens.noToken': 'No token was created, so there is nothing to reveal.',
+  'infra.enroll.tokens.openOperation': 'Open the operation',
+  'infra.enroll.tokens.running':
+    'The enrollment is still running; its token can be revealed once it succeeds.',
+  'infra.enroll.tokens.windowOver':
+    'The 30 minutes to reveal this token have passed. Plan the enrollment again for a new token.',
+  'infra.enroll.tokens.unreadable':
+    'The state of this enrollment could not be read, so no reveal is offered.',
+  'infra.enroll.tokens.reading': 'Reading the state of this enrollment.',
+  'infra.enroll.tokens.gone':
+    'The server no longer reveals this token: it was revealed already, its 30 minutes passed, or another person applied the plan. Plan the enrollment again for a new token.',
   'infra.enroll.tokens.window':
     'A token can be revealed once, within 30 minutes after its plan was applied. After that, plan the enrollment again.',
   'infra.enroll.token.region': 'Enrollment token',
@@ -294,6 +314,10 @@ export const infrastructureMessages = {
   'infra.cluster.credentials.description':
     "Enter the password of one of ExponetDB's own roles on this cluster on the credentials page. It is write-only.",
   'infra.cluster.credentials.link': 'Set the {role} password',
+  'infra.cluster.credentials.rotateLink': 'Rotate the {role} password',
+  'infra.cluster.credentials.afterConfirm': 'After the cluster is confirmed',
+  'infra.cluster.credentials.order':
+    'First set the observer password, then confirm the cluster; the other roles follow after the confirmation.',
 
   // Registering a cluster, adding and retiring endpoints, registering a database, rotating a password.
   'infra.register.title': 'Register an external cluster',
@@ -397,10 +421,6 @@ export const infrastructureMessages = {
     'Read the script before you run it. Characters that are marked are not what they look like.',
   'infra.credential.rotate': 'Rotate',
   'infra.credential.rotate.label': 'Rotate the {role} password',
-  'infra.credential.rotate.title': 'Create the rotation plan?',
-  'infra.credential.rotate.body':
-    'The plan rotates the password of {role} on this cluster: the worker generates a new password, sets its verifier through the node agent and logs in with it. Nobody sees the password. Nothing changes until the plan is applied.',
-  'infra.credential.rotate.action': 'Create rotation plan',
 
   // Roles.
   'infra.roles.title': 'Roles',
@@ -441,12 +461,11 @@ export const infrastructureMessages = {
     'Role {row}: a role name is lowercase letters, digits, _, $ or -, starting with a letter or _.',
   'infra.roles.problem.duplicate': 'Role {row} names a role listed above.',
   'infra.roles.problem.limit': 'Role {row}: the connection limit is a number from -1 to 100000.',
-  'infra.roles.dangerous.title': 'Grant powerful role attributes?',
+  'infra.roles.dangerous.title': 'These changes grant powerful role attributes',
   'infra.roles.dangerous.description':
-    'These attributes bypass row security, read the whole cluster through replication or create other roles. Type the cluster name to continue; the plan still needs review and apply.',
+    'They bypass row security, read the whole cluster through replication or create other roles. The plan is critical: applying it asks for its effect typed.',
   'infra.roles.dangerous.list': 'Powerful attributes this plan grants',
   'infra.roles.dangerous.grant': 'Grants {attribute} to',
-  'infra.roles.dangerous.action': 'Plan role changes',
 
   // Role verifiers.
   'infra.verifier.title': "Set a role's password",
@@ -551,16 +570,12 @@ export const infrastructureMessages = {
   'infra.node.config.invalid':
     'A key ID is lowercase letters, digits and _, starting with a letter; at most two keys each.',
   'infra.node.config.twice': 'Name each key once.',
-  'infra.node.revoke.button': 'Revoke node',
-  'infra.node.revoke.title': 'Plan the revocation of this node?',
+  'infra.node.revoke.button': 'Plan revocation',
   'infra.node.revoke.description':
-    'Once applied, the gateway refuses the node and its waiting jobs are canceled. A revoked node does not come back; the host must enroll again. Type the node ID to continue.',
-  'infra.node.revoke.action': 'Plan revocation',
-  'infra.node.decommission.button': 'Decommission node',
-  'infra.node.decommission.title': 'Plan the decommissioning of this node?',
+    'Once applied, the gateway refuses the node and its waiting jobs are canceled. A revoked node does not come back; the host must enroll again.',
+  'infra.node.decommission.button': 'Plan decommissioning',
   'infra.node.decommission.description':
-    'Once applied, the node is retired for good and its waiting jobs are canceled. Type the node ID to continue.',
-  'infra.node.decommission.action': 'Plan decommissioning',
+    'Once applied, the node is retired for good and its waiting jobs are canceled.',
 
   // Certificates.
   'infra.certificates.title': 'Certificates',

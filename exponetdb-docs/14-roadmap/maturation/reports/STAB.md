@@ -226,3 +226,169 @@ frozen bundles byte-identical); `packages/operations` unit 17 / integration 63 p
 `packages/audit` integration 50 passed; `packages/migrations-engine` integration 263 passed;
 `apps/server` unit 223 passed, `http-migrations`, `http-nodes`, `http-backups`, `node-operations`
 65 passed.
+
+## Flaky test: `http-performance` "serves the sampled statement statistics" (2026-12-05)
+
+**Symptom.** CI run 47576460470 (job 145850809296, head `21197fe`): after `work(1)`,
+`sampleStatements()`, `work(12)`, `sampleStatements()`, the `GET /query-stats` answer had no
+statement `public.accounts WHERE id = $1` (`expected undefined to match object { calls: 12 }`).
+
+**Root cause [OBSERVED].** `packages/diagnostics/test/performance.int.test.ts` tests the
+sampler's reset case with `SELECT pg_stat_statements_reset()`, which without arguments clears the
+statistics of the **whole cluster**, on the shared PostgreSQL 16, 17 and 18 test servers. CI runs
+two packages' integration suites at once (`turbo run test:integration --concurrency=2`), so the
+diagnostics suite can reset the PG 17 cluster between the two samples of `http-performance`. The
+second sample then sees a new `stats_reset` mark, records the `stats_reset` discontinuity and, as
+designed, no delta (a reset erases what happened before it); the statement has no delta to
+serve. The sampler behaves correctly; the tests interfered through shared state. The other
+candidates were not shown to cause it: the statement key is per database and user, the read's
+`limit=500` and `order=calls` do not cut a 12-call statement of a small test database, eviction
+needs the cluster's default 5 000 entries, and the sampler's top 200 by total time was not
+reproduced as a cause; the cluster-wide reset reproduces the exact failure.
+
+**Reproduction (deterministic).** A scratch copy of the test that runs a full reset from another
+database of the same cluster between the two samples fails with exactly the CI message; with the
+fix, the same scratch copy issuing the reset through the lock mid-window passes (the reset waits
+for the window). The scratch file was not committed: a test that resets the shared cluster's
+statistics is itself an interference source.
+
+**Fix.** `packages/testkit` `withStatementStatistics(server, 'sampling' | 'reset', fn)`: a shared
+advisory lock in the server's `postgres` database for a suite's sampling window, the exclusive
+form for a full reset. `http-performance` holds it shared from the first workload to the second
+sample; the diagnostics reset takes it exclusively. No assertion changed.
+
+**Runs.** `apps/server`: `npx vitest run --config vitest.integration.config.ts
+test/http-performance.int.test.ts` 30 times in a row while the `packages/diagnostics`
+integration suite ran three times concurrently on the same servers: **30 of 30 passed**; the
+diagnostics suite passed each time (6 files, 220 tests).
+
+**A second defect the loop exposed.** The first 30-run loop had the target case pass every time
+but failed 17 times in "refuses a cancel bound to another query as stale" (`binding` `session`
+instead of `query`). The test helper `activeBackend` matched `pg_stat_activity` by application
+name only; the stale case's `pg_sleep(30)` backend outlives its client's `end()` by up to 30 s,
+so a run started within that time took the previous run's backend in another database (`here`
+false, the `session` binding). It filters by the run's database and role now. A single CI run
+does not meet this (the file runs once); repeated or overlapping runs did.
+
+## Red `main` after #83: `observer_credential_missing` in the registry integration suite (2026-12-05)
+
+**Symptom.** Since #83 (`5a49f2b5`) the "PostgreSQL integration" job failed in
+`packages/registry`: on `main` (run 47576463319, job 145850820482)
+`test/database-retire.int.test.ts` at load (`RegistryError REGISTRY_CONFLICT`, reason
+`observer_credential_missing`, from `planClusterConfirm` in `readyCluster`); on #84 the same in
+`test/registry.int.test.ts` (PostgreSQL 16 cases).
+
+**Root cause [OBSERVED].** `test/bootstrap.int.test.ts`, case "the observer-only bootstrap SQL as a
+non-superuser administrator", proves that the script refuses an observer that is a member of a
+role other than `pg_monitor`. It did so by **committing** `GRANT pg_read_all_settings TO
+exponetdb_observer` on the shared test server, running the refused script, then revoking. The
+role is shared by every suite on that server, and the product's credential verification
+(`packages/registry/src/credentials.ts`, `EXPECTED_MEMBERSHIPS`) rightly fails an observer with
+any other membership. A suite that verified its observer credential inside that window (the
+registry files run in parallel, and turbo runs two packages at once) got `failed`, so the cluster
+could not be confirmed. Until `182e0b67` (in #83) the case failed before its body on a fresh
+server (`role "exponetdb_observer" does not exist`), so the window never opened; once the case
+provisioned the roles itself, it ran its full body and the race appeared. The `withRolesHeld`
+lock does not help: it serializes role provisioning, not the readers (credential verification is
+product code and takes no test lock). Proven by a probe: with that membership granted,
+`readyCluster` on PostgreSQL 17 fails with exactly `observer_credential_missing`. No product bug:
+the full script run as the administrator stops at its first statement (no `ADMIN` on
+`exponetdb_ledger_owner`) and commits nothing; the observer-only runs commit a valid state.
+
+**Fix.** The refusal case grants the membership in the **same psql session and transaction** as
+the refused script (`BEGIN; GRANT …; SET ROLE admin; <script>`): the script fails, the
+transaction is never committed, and no other session can see the membership. The case now also
+asserts that the shared observer has no `pg_read_all_settings` membership afterwards. No
+assertion was weakened.
+
+**Runs.** `packages/registry` integration, 5 runs, each on freshly recreated target containers:
+5 of 5 passed (6 files, 56 tests). Then the registry suite and the whole `apps/server`
+integration suite at the same time: 56 passed and 35 files / 432 passed. A local run of the
+previous code also passed (the window is short and timing-dependent), so the proof is by probe:
+with the membership committed, `readyCluster` fails with `observer_credential_missing`; with the
+new uncommitted grant held open for 6 s, a concurrent `readyCluster` on the same server confirms
+its cluster. The probes were scratch files and are not committed.
+
+## Flaky test: diagnostics "samples twice with a reset in between" on PostgreSQL 17 (2026-12-06)
+
+**Symptom.** #84's CI (job 145878465427, head `e92e72a8`): `expected 'SELECT set_config(<setting>,
+<redacte…' to be 'ALTER ROLE <name> PASSWORD <redacted>'`.
+
+**Root cause [OBSERVED].** Not a statistics reset. The case took "the first redacted statement" of
+the answer and expected it to be the password statement. Every sample runs ExponetDB's own
+`diagnosticLimits` (`set_config` of its timeouts, `packages/diagnostics/src/live.ts`) in the
+target database, so a second redacted statement (`SELECT set_config(<setting>, <redacted>, …)`)
+always has a delta too. Listing the redacted statements of three local runs shows both every time,
+ordered by total time (about 4 ms against 0.008 ms here); on the CI runner the order flipped. The
+selector, not the product, was ambiguous.
+
+**Fix.** The case finds the password statement by its fixed summary and asserts it is redacted,
+and now asserts that **no** redacted statement carries the secret (stricter than before). The
+case's own two sampling windows also hold the shared statistics lock (`withStatementStatistics`),
+and its reset stays exclusive between them. A repository-wide search
+(`pg_stat_statements_reset`, `pg_stat_reset*`, `pg_stat_clear_snapshot`, statement resets in any
+`.ts`, `.sql`, `.go` file) finds no other reset: no product code path and no other test resets
+statistics.
+
+**Runs.** The `packages/diagnostics` integration suite 10 times while `apps/server`
+`http-performance` ran 30 times at the same time: diagnostics 10 of 10 passed (220 tests each),
+`http-performance` 30 of 30 passed.
+
+## Product race: a data read past its deadline answered `QUERY_CANCELED` (2026-12-06)
+
+**Symptom.** CI of PR #88 (run 47648320446, job 146078421113): `packages/diagnostics/test/data-read-lane.int.test.ts`
+"reports a read past its deadline as QUERY_TIMEOUT and stops it on the worker" got `QUERY_CANCELED`.
+
+**Root cause [OBSERVED], a product bug.** Not two PostgreSQL cancellations (the case uses a synthetic
+executor; no `statement_timeout` is involved). The lane worker stops a running read when
+`deadline_at <= clock_timestamp()` (database clock) and records it `canceled`, the same state as a
+requested cancel, with no reason. `serve`'s `awaitDataRead` checks the row's state before its own
+deadline (`Date.now()`) and answered every `canceled` row `QUERY_CANCELED`. When the worker's finish
+landed before `serve`'s deadline poll, a timed-out read was reported as canceled. Reproduced
+deterministically: let the worker stop the read at its deadline first, then await it.
+
+**Fix.** `awaitDataRead` reads `cancel_requested` and `deadline_at <= clock_timestamp()` with the
+state: a `canceled` read whose deadline passed and for which no cancel was requested is
+`QUERY_TIMEOUT`; a requested cancel stays `QUERY_CANCELED`. ADR-0028 §6 records the rule. New
+regression case "reports QUERY_TIMEOUT also when the worker stopped the read at its deadline
+before serve looked" (fails before, passes after); the existing assertions are unchanged.
+
+**Runs.** `data-read-lane.int.test.ts` 30 of 30; `packages/diagnostics` integration 7 files, 527
+passed; `apps/server` integration 38 files, 480 passed.
+
+## CI isolation on the shared test servers (2026-12-06)
+
+Four failures of the same family, each a test depending on cluster-wide state of a shared test
+server that parallel suites change. The product behaves as documented in each case.
+
+| Failure | Root cause [OBSERVED] | Fix |
+|---|---|---|
+| main after #87: `node-operations` setup, `53300 too many connections for role "exdb_serve"` | The product's role limits (serve 50) hold per installation; the test Control Store hosts every parallel test installation. Measured (4 samples/s): serve peaks 22 to 24 locally; files that run real role processes hold 10 serve connections each, so a slower runner reaches 50. Per-call pools (`node-world`, `host-world`) opened a serve pool per token reveal. | `TEST_CONNECTION_LIMITS` (serve 120, worker 120, gateway 60) set by `ensureTestRoles` in the transaction of the product role SQL, like the targets' `SHARED_CONNECTION_LIMIT`; test server `max_connections` 400 (dev script, CI jobs); helpers reuse one pool. Product limits and bundles unchanged. |
+| #89: `fingerprint` "same cluster fingerprint from databases of different collations", two cfp1 values | The cluster fingerprint covers every role, membership and role setting of the server; parallel suites create and drop roles there between the two reads. Probe with role churn: unfrozen pairs differed, frozen never. | `withClusterGlobalsFrozen`: `SHARE` locks on `pg_authid`, `pg_auth_members`, `pg_db_role_setting` for the comparison; every role change of the cluster waits. Both comparisons of the file use it; no product code compares cluster fingerprints. |
+| #88 and earlier: diagnostics "samples twice…", `expected undefined to match object { textRedacted: true }`; locally `entries_deallocated` instead of `none` | Not a reset: the only reset is the case's own, under the exclusive lock (repository-wide search, product code and tooling included). `pg_stat_statements` evicts at `pg_stat_statements.max` (default 5000) for the whole server, and its entries are per database: a run's hundreds of test databases filled it (4911 entries, 47 evictions observed). An eviction anywhere marks the next sample `entries_deallocated`, and the once-called password statement is a first eviction victim. | Target test servers run with `pg_stat_statements.max=50000` (`tooling/dev/targets.sh`, used by CI). |
+| full parallel run: `probes` "counts every matching session exactly…", `expected 51 to be less than or equal to 50` | The activity read covers the whole server and caps its lists at 50 per flag combination (documented); another suite's long idle transaction in another combination was listed besides the test's 60. | The cap is asserted on the test's own sessions (`application_name = 'idle-tx'`). |
+
+| #91: `mcp-adversarial` goal 17, `migration_plan` answered `http:500` | Under CI's parallel load the serve role ran out of Control Store connections (the 53300 row above), and the MCP endpoint's top-level catch answered every escaped error with a generic 500, against the error model (`CONTROL_PLANE_DEGRADED`: 503, `Retry-After`). Reproduced: with serve's Control Store connections exhausted, an MCP call answered `500 -32603`, logged `control_store_unavailable`, cause `53300`. **Product bug.** | The MCP edge answers a degraded Control Store with 503, `-32603`, `data.code CONTROL_PLANE_DEGRADED`, `Retry-After: 5` (as REST and the readiness denial); other failures stay 500. Unit tests in `mcp-protocol.test.ts` (the 503 case fails before). `protocol-baseline.md` row added. |
+
+The test-isolation rules are listed in `12-operations/local-development.md` §5a.
+
+**Runs [OBSERVED].** On the branch head after merging `origin/main` (`df3215e`): typecheck, check,
+boundaries, `golden:history origin/main` (453 vectors, 21 frozen bundles, 86 tool versions
+unchanged) and `verify:generated` pass. A full CI-like parallel integration run
+(`bun run test:integration`, turbo concurrency 2, every PostgreSQL major) passed 12 of 12 tasks,
+2,371 tests, with peak Control Store connections serve 18, worker 26, gateway 12 (test limits 120,
+120, 60). Before the merge, two more full runs on the same commits were green and one failed only on
+the `probes` cap fixed above.
+
+**Review of the MCP 503 fix (REV-AGT, `reviews/REV-STAB-MCP503.md`: MERGE).** P2-1 fixed in the same
+pull request: `error-model.md` and `protocol-baseline.md` §5 now separate the 503 (failures outside a
+tool's use case: authentication, `tools/list`, the endpoint's own reads) from a degraded Control Store
+inside a tool's use case, which the tool host answers as a tool error (HTTP 200, `isError: true`,
+`CONTROL_PLANE_DEGRADED`, no `Retry-After`). Follow-ups [OPEN], not fixed here:
+
+| Id | Finding |
+|---|---|
+| P3-1 | The edge's `Retry-After: 5` and the tool error guidance's `pollAfterSeconds` 30 differ for the same code. |
+| P3-2 | The 503 carries no JSON-RPC `id` and ignores an SSE-only `Accept` (as the earlier 500 did). |
+| P3-3 | A batch during an outage gets 503 before the batch check, 400 once the store is back. |
+| P3-4 | [ASSUMPTION] The `toolCalls` metric outcome falls back to `INTERNAL` for an edge-level degraded failure. |

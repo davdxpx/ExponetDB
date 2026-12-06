@@ -182,6 +182,15 @@ const HUMAN: readonly ClientKind[] = HUMAN_SESSION_CLIENT_KINDS
  * action says so as well, so a tool cannot be bound to it by accident.
  */
 const REST_ONLY: readonly ClientKind[] = ['web', 'cli', 'ci']
+/**
+ * OD-29 (c), made structural by the maturation initiative (SEC-02): no MCP
+ * client plans, inspects or applies a change through the node agent. The
+ * generic `plan.apply`, `plan.withdraw` and `operation.cancel` take their
+ * clients from the plan's kind, so an MCP caller is refused at admission
+ * (`client_kind`) for every node kind, whatever scopes its grant holds and
+ * whatever tool a later wave adds.
+ */
+const NO_MCP: readonly ClientKind[] = ['web', 'cli', 'ci']
 const fixed = (c: ActionClass): ClassRule => ({ kind: 'fixed', class: c })
 const byTier = (nonprod: ActionClass, prod: ActionClass): ClassRule => ({
   kind: 'by_tier',
@@ -368,6 +377,27 @@ function stepUp(
     operationKind: false,
     wave: '6',
     basis: 'ADR-0026',
+  }
+}
+
+/**
+ * Maturation D-8: a person's own authorization windows, in the Web App or
+ * through their own first-party CLI grant (as step-ups are). Creating one
+ * needs a fresh proof: the session's, or a step-up confirmed for exactly
+ * that set of plans.
+ */
+function ownWindow(
+  title: string,
+  effect: 'read' | 'control_record',
+  reauthentication: boolean,
+): ActionDefinition {
+  return {
+    ...stepUp(title, effect, ['web', 'cli']),
+    reauthentication,
+    ...(reauthentication ? { reauthWithinSeconds: 300 } : {}),
+    // The approvals family (as approval.approve_batch); the maturation initiative is not a wave.
+    wave: '3A',
+    basis: 'maturation D-8 (2026-12-05): one fresh proof for an explicit set of own plans',
   }
 }
 
@@ -659,6 +689,20 @@ export const ACTIONS = {
   ),
   'session.list': read('List sessions', 'target', 'diagnostics.read'),
   'lock.list': read('List locks', 'target', 'diagnostics.read'),
+  // Maturation DBX (UXT-2 F9): the cluster's settings and roles, through the diagnostics path.
+  'pg_setting.list': read(
+    'List the PostgreSQL settings of a target',
+    'target',
+    'diagnostics.read',
+    {
+      wave: 'M',
+      basis: 'sql-execution-security.md §1 (engine-authored introspection; maturation DBX)',
+    },
+  ),
+  'pg_role.list': read('List the roles of a target cluster', 'target', 'diagnostics.read', {
+    wave: 'M',
+    basis: 'sql-execution-security.md §1 (engine-authored introspection; maturation DBX)',
+  }),
   'query_stats.list': read('List statement statistics', 'target', 'diagnostics.read', {
     wave: '9',
   }),
@@ -737,6 +781,14 @@ export const ACTIONS = {
     'project',
     perm('migrations.plan'),
     scopeOf('migrations.plan'),
+  ),
+  // Maturation F-10: a pending bundle that will never be applied leaves the pending list.
+  'migration.bundle.discard': record(
+    'Discard a pending bundle that was applied nowhere',
+    'project',
+    perm('migrations.plan'),
+    scopeOf('migrations.plan'),
+    { wave: 'M', basis: 'migration-bundles.md "Discarding a pending bundle"' },
   ),
   'migration.import.analyze': record(
     'Analyze a legacy import',
@@ -840,6 +892,7 @@ export const ACTIONS = {
     perm('nodes.plan'),
     scopeOf('nodes.plan'),
     {
+      clientKinds: NO_MCP,
       tierSemantics: 'subject_max',
       wave: '5',
     },
@@ -909,6 +962,21 @@ export const ACTIONS = {
       reauthWithinSeconds: 300,
       wave: '3A',
       basis: 'operations-engine.md §6, authorization.md §6',
+    },
+  ),
+  'approval.approve_batch': record(
+    'Approve several plans in one decision',
+    'plan',
+    perm('plans.approve'),
+    scopeOf('plans.approve'),
+    {
+      clientKinds: ['web'],
+      humanOnly: true,
+      reauthentication: true,
+      reauthWithinSeconds: 300,
+      wave: '3A',
+      basis:
+        'maturation D-9 (2026-12-05): all or nothing, never critical; each operation is authorized and checked by the approval guard as a single approval',
     },
   ),
   'breakglass.activate': record(
@@ -1149,6 +1217,7 @@ export const ACTIONS = {
     'nodes.operate',
     tieredScope('nodes.operate'),
     {
+      clientKinds: NO_MCP,
       exclusivity: ['cluster.config'],
       tierSemantics: 'subject_max',
       wave: '5',
@@ -1161,6 +1230,7 @@ export const ACTIONS = {
     'nodes.operate',
     tieredScope('nodes.operate'),
     {
+      clientKinds: NO_MCP,
       exclusivity: ['cluster.config'],
       tierSemantics: 'subject_max',
       wave: '5',
@@ -1173,6 +1243,7 @@ export const ACTIONS = {
     'nodes.operate',
     tieredScope('nodes.operate'),
     {
+      clientKinds: NO_MCP,
       exclusivity: ['cluster.config', 'target.schema'],
       tierSemantics: 'subject_max',
       wave: '5',
@@ -1187,6 +1258,7 @@ export const ACTIONS = {
     'nodes.operate',
     tieredScope('nodes.operate'),
     {
+      clientKinds: NO_MCP,
       exclusivity: ['cluster.config'],
       tierSemantics: 'subject_max',
       wave: '5',
@@ -1203,6 +1275,7 @@ export const ACTIONS = {
     'nodes.operate',
     tieredScope('nodes.operate'),
     {
+      clientKinds: NO_MCP,
       exclusivity: ['cluster.config'],
       tierSemantics: 'subject_max',
       wave: '5',
@@ -1215,6 +1288,7 @@ export const ACTIONS = {
     'nodes.operate',
     tieredScope('nodes.operate'),
     {
+      clientKinds: NO_MCP,
       exclusivity: ['cluster.config'],
       tierSemantics: 'subject_max',
       wave: '5',
@@ -1227,6 +1301,7 @@ export const ACTIONS = {
     'nodes.operate',
     tieredScope('nodes.operate'),
     {
+      clientKinds: NO_MCP,
       exclusivity: ['cluster.config'],
       tierSemantics: 'subject_max',
       wave: '5',
@@ -1239,6 +1314,7 @@ export const ACTIONS = {
     'nodes.operate',
     tieredScope('nodes.operate'),
     {
+      clientKinds: NO_MCP,
       exclusivity: ['node.packages'],
       tierSemantics: 'subject_max',
       wave: 'after 9',
@@ -1371,10 +1447,27 @@ export const ACTIONS = {
     'nodes.plan',
     scopeOf('nodes.plan'),
     {
+      clientKinds: NO_MCP,
       tierSemantics: 'none',
       wave: '5',
       basis:
         'control-plane.md §9.2: one read or plan capability as one signed job, planned and accepted in one call and run by the worker; its node-signed result is kept as an observation',
+    },
+  ),
+  // Maturation DBX (REV-DBX P3-4): the caller's own tokens and their reveal window, so a page
+  // offers "Reveal" only where the reveal would be answered.
+  'node.enrollment_token.list': read(
+    "List the caller's own enrollment tokens and their reveal window",
+    'installation',
+    'registry.manage',
+    {
+      wave: 'M',
+      clientKinds: HUMAN,
+      humanOnly: true,
+      scope: REGISTRY_SCOPE,
+      // Installation-wide like the reveal it serves: production registry authority (OD-22).
+      tierSemantics: 'production',
+      basis: 'control-plane.md §4 (maturation DBX): only tokens whose reveal belongs to the caller',
     },
   ),
   'node.enrollment_token.reveal': {
@@ -1488,6 +1581,10 @@ export const ACTIONS = {
   'role.list': accessRead('List built-in roles'),
   'role.get': accessRead('Get a role and its permissions'),
   'role_binding.list': accessRead('List role bindings'),
+  'access_review.list': accessRead('Review live role bindings that reach production', {
+    wave: 'M',
+    basis: 'authorization.md §3.3 (maturation initiative, UXT-3 F-2)',
+  }),
   'policy_settings.get': accessRead('Get policy settings and rule parameters'),
   'approval.list': read('List operations awaiting approval', 'plan', 'plans.approve', {
     clientKinds: ['web'],
@@ -1495,6 +1592,33 @@ export const ACTIONS = {
     wave: '3A',
     basis: 'resources.md: the approval queue',
   }),
+  'approval.impact': read(
+    'Combined impact of operations awaiting approval',
+    'plan',
+    'plans.approve',
+    {
+      clientKinds: ['web'],
+      humanOnly: true,
+      wave: '3A',
+      basis: 'maturation D-9, P7: the union of what a set of stored plans affects',
+    },
+  ),
+  'authorization_window.create': ownWindow(
+    'Authorize the apply of a set of own plans for a short window',
+    'control_record',
+    true,
+  ),
+  'authorization_window.list': ownWindow('List own authorization windows', 'read', false),
+  'authorization_window.revoke': ownWindow(
+    'Revoke an own authorization window',
+    'control_record',
+    false,
+  ),
+  'authorization_window.preview': ownWindow(
+    'Combined impact of a set of own active plans',
+    'read',
+    false,
+  ),
   'access.identity.invite': inlineAccess('Invite a person (identity without roles)'),
   'access.invitation.reissue': inlineAccess(
     'Issue a new invitation link (the old one stops working)',

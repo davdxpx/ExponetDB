@@ -240,7 +240,7 @@ describe('the cluster page', () => {
     ])
   })
 
-  it('needs the cluster name typed before granting BYPASSRLS, REPLICATION or CREATEROLE', async () => {
+  it('names the powerful grants before the plan is made, then creates it (Apply types the effect)', async () => {
     const user = userEvent.setup()
     const world = new World()
     world.clusters = [cluster({ displayName: `shop-main${BIDI}` })]
@@ -250,28 +250,18 @@ describe('the cluster page', () => {
       target: { value: 'shop_service' },
     })
     fireEvent.change(within(rolesForm).getByLabelText('BYPASSRLS'), { target: { value: 'grant' } })
-    await user.click(within(rolesForm).getByRole('button', { name: 'Plan role changes' }))
-
-    const dialog = await screen.findByRole('alertdialog', {
-      name: 'Grant powerful role attributes?',
+    const warning = await waitFor(() => {
+      const found = rolesForm.querySelector<HTMLElement>('[data-dangerous-grants]')
+      if (found === null) throw new Error('no warning')
+      return found
     })
-    expect(dialog.textContent).toContain('Grants BYPASSRLS to')
-    expect(dialog.textContent).toContain('shop_service')
-    // The expected text shows the direction override as a code point.
-    expect(dialog.textContent).toContain('shop-main⟨U+202E⟩')
-    const action = within(dialog).getByRole('button', { name: 'Plan role changes' })
-    expect(action).toHaveAttribute('aria-disabled', 'true')
-    await user.click(action)
+    expect(warning.textContent).toContain('These changes grant powerful role attributes')
+    expect(warning.textContent).toContain('Grants BYPASSRLS to')
+    expect(warning.textContent).toContain('shop_service')
     expect(world.changes).toEqual([])
-
-    const field = within(dialog).getByRole('textbox')
-    fireEvent.change(field, { target: { value: 'shop-main' } })
-    await user.click(action)
-    expect(world.changes).toEqual([])
-
-    fireEvent.change(field, { target: { value: `shop-main${BIDI}` } })
-    await waitFor(() => expect(action).not.toHaveAttribute('aria-disabled', 'true'))
-    await user.click(action)
+    // Creating the plan changes nothing (approval-ux P5): no typed dialog before it.
+    await user.click(within(rolesForm).getByRole('button', { name: 'Plan role changes' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
     expect(world.changes).toHaveLength(1)
     expect(world.changes[0]).toMatchObject({
@@ -397,6 +387,75 @@ describe('the cluster page', () => {
     mountApp(DETAIL, world)
     const link = await screen.findByRole('link', { name: 'Set the reader password' })
     expect(link).toHaveAttribute('href', `/credentials#cluster=${CLUSTER}&role=reader`)
+  })
+
+  it('offers "Rotate" for a role with an active password and "Set" for the others (UXT-2 F7)', async () => {
+    const world = new World()
+    world.clusters = [cluster({ managementMode: 'external', serverId: null })]
+    world.credentialItems = [
+      {
+        id: 'crd_01M4S9000000000000000000AK',
+        clusterId: CLUSTER,
+        accessRole: 'observer',
+        roleName: 'exponetdb_observer',
+        version: 1,
+        state: 'active',
+        failureCode: null,
+        submittedAt: '2026-10-12T08:00:00.000Z',
+        submittedBy: null,
+        stateChangedAt: '2026-10-12T08:01:00.000Z',
+        verifiedAt: '2026-10-12T08:01:00.000Z',
+      },
+    ]
+    mountApp(DETAIL, world)
+    expect(
+      await screen.findByRole('link', { name: 'Rotate the observer password' }),
+    ).toHaveAttribute('href', `/credentials#cluster=${CLUSTER}&role=observer`)
+    expect(screen.getByRole('link', { name: 'Set the reader password' })).toBeInTheDocument()
+  })
+
+  it('offers no hand-over link for an active role of an agent-managed cluster, only the node rotation (REV-DBX P2-1)', async () => {
+    const world = new World()
+    world.credentialItems = [
+      {
+        id: 'crd_01M4S9000000000000000000AK',
+        clusterId: CLUSTER,
+        accessRole: 'observer',
+        roleName: 'exponetdb_observer',
+        version: 1,
+        state: 'active',
+        failureCode: null,
+        submittedAt: '2026-10-12T08:00:00.000Z',
+        submittedBy: null,
+        stateChangedAt: '2026-10-12T08:01:00.000Z',
+        verifiedAt: '2026-10-12T08:01:00.000Z',
+      },
+    ]
+    mountApp(DETAIL, world)
+    const item = await waitFor(() => {
+      const found = document.querySelector('[data-credential-role="observer"]')
+      if (!(found instanceof HTMLElement)) throw new Error('no role row')
+      return found
+    })
+    await waitFor(() =>
+      expect(
+        within(item).getByRole('button', { name: 'Rotate the observer password' }),
+      ).toBeInTheDocument(),
+    )
+    expect(within(item).queryByRole('link', { name: /Rotate the observer password/ })).toBeNull()
+  })
+
+  it('offers only the observer before an external cluster is confirmed, and says the order', async () => {
+    const world = new World()
+    world.clusters = [cluster({ managementMode: 'external', serverId: null, state: 'pending' })]
+    mountApp(DETAIL, world)
+    expect(
+      await screen.findByRole('link', { name: 'Set the observer password' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Set the reader password' })).toBeNull()
+    expect(document.querySelector('[data-credential-order]')).toHaveTextContent(
+      /First set the observer password, then confirm the cluster/,
+    )
   })
 
   it('says the roles of an external cluster are not managed', async () => {

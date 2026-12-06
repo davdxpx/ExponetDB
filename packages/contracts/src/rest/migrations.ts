@@ -165,6 +165,29 @@ export const BundleIngestResultSchema = z
   })
   .meta({ id: 'MigrationBundleIngestResult' })
 
+/** Maturation F-10: discard a pending bundle that will never be applied. */
+export const BundleDiscardRequestSchema = z
+  .strictObject({
+    reason: untrustedText(
+      500,
+      'Why the bundle will never be applied; stored with the discard (the audit records its length).',
+    )
+      .min(1)
+      .optional(),
+  })
+  .meta({ id: 'MigrationBundleDiscardRequest' })
+
+export const BundleDiscardResultSchema = z
+  .object({
+    migrationId: MigrationIdSchema,
+    revision: z.int().min(1).meta({
+      description: 'The newest revision the discard covers; a newer revision is pending again.',
+    }),
+    status: z.enum(['discarded', 'unchanged']),
+    discardedAt: TimestampSchema,
+  })
+  .meta({ id: 'MigrationBundleDiscardResult' })
+
 export const BundleViewSchema = z
   .object({
     projectId: ProjectIdSchema,
@@ -251,6 +274,10 @@ export const StatementAnalysisSchema = z.object({
       mode: z.string().max(40),
       severity: LockSeveritySchema,
       objects: z.array(z.string().max(300)),
+      onNewTable: z.boolean().optional().meta({
+        description:
+          'Every lock of the statement is on a table this transactional bundle created (maturation F-12): it waits for nobody and does not count towards the bundle lock severity. Absent on plans made before.',
+      }),
     })
     .nullable(),
   rewrite: z.enum(['none', 'table', 'possible', 'unknown']),
@@ -280,6 +307,15 @@ export const LintEntrySchema = z.object({
   line: z.int().min(1).nullable(),
   remediation: z.string().max(512).nullable(),
   code: LintCodeSchema.optional(),
+  column: z.int().min(1).optional().meta({ description: 'The column of `line`, when known.' }),
+  blocksProduction: z.boolean().optional().meta({
+    description:
+      'The finding blocks a production plan of this bundle (maturation F-02): on a staging plan this is the warning that the production plan will be denied; on a production plan it equals blocking. Absent on findings the planner adds itself (they block on every tier) and on plans made before.',
+  }),
+  escalatedFrom: z.enum(['warn', 'info']).optional().meta({
+    description:
+      "The rule's configured level when this tier made the finding blocking; level is then error. A finding with level warn or info never blocks.",
+  }),
 })
 
 export const VerifyCheckAdmissionSchema = z.object({
@@ -490,6 +526,29 @@ export const MigrationPlanContentSchema = z
         lockSeverity: LockSeveritySchema,
         nontransactional: z.boolean(),
         blockingFindings: z.int().min(0),
+        blockingRules: z
+          .array(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/))
+          .max(32)
+          .optional()
+          .meta({
+            description:
+              'The lint rules whose findings block this plan (maturation F-02); absent when none block, and on plans made before.',
+          }),
+        lineageDifference: z
+          .object({
+            // Ledger ids: a bundle ULID, `legacy:<stem>` or `baseline:<slug>`.
+            missingHere: z.array(z.string().min(1).max(200)).max(32),
+            onlyHere: z.array(z.string().min(1).max(200)).max(32),
+          })
+          .optional()
+          .meta({
+            description:
+              "On a lineage mismatch (maturation F-12): the migrations the evidence target had applied before this plan's first migration that production lacks (missingHere), and those only production has (onlyHere); both empty means objects changed outside migrations. Absent otherwise and on plans made before.",
+          }),
+        productionBlockingFindings: z.int().min(0).optional().meta({
+          description:
+            'How many findings would block a production plan of the same bundles (maturation F-02): on a staging plan the warning that production will refuse them, on a production plan equal to blockingFindings.',
+        }),
         consumerCode: z.int().min(0),
         requirementsUnmet: z.array(z.enum(['postgres', 'extensions', 'execution_role'])),
         evidence: z.enum([
@@ -570,6 +629,10 @@ export const MigrationPlanAnalysisSchema = z
       nontransactional: z.boolean(),
       consumerCodeChecks: z.int().min(0),
       blockingLints: z.int().min(0),
+      productionBlockingLints: z.int().min(0).optional().meta({
+        description:
+          'Findings that would block a production plan of the same bundles (maturation F-02); absent on plans made before.',
+      }),
     }),
     evidence: z.array(EvidenceItemSchema),
     sourceCheck: z
@@ -767,6 +830,16 @@ export const MigrationProgressSchema = z
     gate: MigrationGateSchema.optional().meta({
       description: 'What the pre-commit gate (L0) found when it rolled the migration back.',
     }),
+    // Maturation F-09, a failed statement (failure-and-recovery.md §1.1).
+    condition: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]{0,63}$/)
+      .optional()
+      .meta({ description: 'SQLSTATE condition name.' }),
+    nextSteps: z
+      .array(z.enum(['revise', 'discard', 'retry', 'resume', 'fix_forward']))
+      .max(4)
+      .optional(),
   })
   .meta({ id: 'MigrationProgress' })
 
@@ -1078,6 +1151,16 @@ export const StepUpRequestSchema = z
         description:
           'For `breakglass.activate` (required): the exact activation the person confirms. The receipt is bound to a digest of the targets, rules, duration, uses, incident reference, mode, based-on plan and the reason (by its digest); an activation with any other content is refused (REV-BG F-3).',
       }),
+    // Maturation D-8: the plan set of an authorization window (action authorization_window.create).
+    plans: z
+      .array(z.strictObject({ planId: PlanIdSchema, planHash: Sha256DigestSchema }))
+      .min(1)
+      .max(25)
+      // REV-APR R2-P3-2: like the window request, each plan once (a duplicate is a 400, not a 500).
+      .refine((plans) => new Set(plans.map((p) => p.planId)).size === plans.length, {
+        message: 'Each plan once.',
+      })
+      .optional(),
   })
   .meta({ id: 'StepUpRequest' })
 
@@ -1150,6 +1233,8 @@ export type BundleIngestResult = z.infer<typeof BundleIngestResultSchema>
 export type BundleView = z.infer<typeof BundleViewSchema>
 export type BundleFile = z.infer<typeof BundleFileSchema>
 export type BundleIngestRequest = z.infer<typeof BundleIngestRequestSchema>
+export type BundleDiscardRequest = z.infer<typeof BundleDiscardRequestSchema>
+export type BundleDiscardResult = z.infer<typeof BundleDiscardResultSchema>
 export type BundleRevision = z.infer<typeof BundleRevisionSchema>
 export type SourceClaim = z.infer<typeof SourceClaimSchema>
 export type SourceReference = z.infer<typeof SourceReferenceSchema>
@@ -1256,12 +1341,40 @@ export const BreakGlassGrantSchema = z
  * counted), else `active`. The frozen `breakglass` bundle records a grant at
  * its activation, so there is no requested or approved state to show.
  */
+/**
+ * The display label of a person on break-glass reads (UXT-4 N6): `human #n` (or `service #n`), the
+ * same rule as the audit attribution; optional for records written before it existed.
+ */
+const BREAK_GLASS_PERSON_LABEL = z
+  .string()
+  .regex(/^(human|service) #[0-9]+$/)
+  .nullable()
+  .optional()
+  .meta({ description: 'The person as the audit names them: human #n.' })
+
 export const BREAK_GLASS_GRANT_STATES = ['active', 'expired', 'revoked', 'used_up'] as const
 export const BreakGlassGrantStateSchema = z.enum(BREAK_GLASS_GRANT_STATES).meta({
   id: 'BreakGlassGrantState',
   description:
     'Derived from the stored grant and the database clock: revoked, else expired, else used_up, else active.',
 })
+
+/**
+ * The break-glass grant a plan was made under, as a plan or an approval shows it (UXT-4 N3): its
+ * state and end on the database clock at the read, so an approver sees that the grant ends (an
+ * approval is refused once it was revoked or expired).
+ */
+export const PlanBreakGlassSchema = z
+  .object({
+    grantId: BreakGlassGrantIdSchema,
+    state: BreakGlassGrantStateSchema,
+    expiresAt: TimestampSchema,
+    approvable: z.boolean().meta({
+      description:
+        'Whether an approval can still be given: false once the grant was revoked or expired (a used-up grant still holds; the plan counted its use when it was applied).',
+    }),
+  })
+  .meta({ id: 'PlanBreakGlass' })
 
 /** The longest review note in characters (the frozen bundle's CHECK on `review_note`). */
 export const BREAK_GLASS_REVIEW_NOTE_MAX = 2000
@@ -1305,7 +1418,7 @@ export const BreakGlassGrantRecordSchema = z
     grantId: BreakGlassGrantIdSchema,
     target: z.object({ targetId: TargetIdSchema, path: TargetPathSchema, tier: TierSchema }),
     state: BreakGlassGrantStateSchema,
-    activatedBy: z.object({ identityId: IdentityIdSchema }).meta({
+    activatedBy: z.object({ identityId: IdentityIdSchema, label: BREAK_GLASS_PERSON_LABEL }).meta({
       description:
         'The person who activated the grant (the only one who may use it); there is no separate requester or approver.',
     }),
@@ -1321,7 +1434,7 @@ export const BreakGlassGrantRecordSchema = z
     revokedAt: TimestampSchema.nullable(),
     review: z
       .object({
-        reviewedBy: z.object({ identityId: IdentityIdSchema }),
+        reviewedBy: z.object({ identityId: IdentityIdSchema, label: BREAK_GLASS_PERSON_LABEL }),
         reviewedAt: TimestampSchema,
         note: untrustedText(
           BREAK_GLASS_REVIEW_NOTE_MAX,
@@ -1356,7 +1469,9 @@ export const BreakGlassGrantRecordSchema = z
           'role_removed',
           'sessions_revoked',
         ]),
-        revokedBy: z.object({ identityId: IdentityIdSchema }).nullable(),
+        revokedBy: z
+          .object({ identityId: IdentityIdSchema, label: BREAK_GLASS_PERSON_LABEL })
+          .nullable(),
         recordedAt: TimestampSchema,
         reason: untrustedText(
           500,

@@ -437,7 +437,17 @@ describe('production approval of node operations (F2)', () => {
         ],
       },
     })
-    const applied = await application.apply(cli, plan.id)
+    // Maturation D-12: a production apply from the CLI without a proof of presence is refused.
+    await expect(application.apply(cli, plan.id)).rejects.toMatchObject({ code: 'REAUTH_REQUIRED' })
+    // With the proof a redeemed step-up receipt gives the request (ADR-0026), it is accepted.
+    const attended: Caller = {
+      ...cli,
+      principal: {
+        ...cli.principal,
+        stepUp: { reauthAt: new Date().toISOString(), reauthAgeSeconds: 0 },
+      },
+    } as Caller
+    const applied = await application.apply(attended, plan.id)
     expect(applied.state).toBe('awaiting_approval')
     const approved = await approve(applied.id, plan.planHash)
     expect(approved.status, JSON.stringify(approved.body)).toBe(200)
@@ -533,6 +543,60 @@ describe('production approval of node operations (F2)', () => {
     expect(applied.body).toMatchObject({ state: 'awaiting_approval' })
     await drive()
     expect(await jobsOf(applied.body.id)).toEqual([])
+    await node.stop()
+  })
+
+  /** A declared cluster tier as the `registry.cluster.declare_tier` kind records it (test-only shortcut). */
+  async function declareTier(clusterId: string, tier: 'prod' | 'nonprod') {
+    await asReplica(
+      `UPDATE registry.clusters SET declared_tier = $2, declared_tier_at = clock_timestamp(),
+              declared_tier_by_operation_id = created_by_operation_id
+        WHERE cluster_id = $1`,
+      [clusterId, tier],
+    )
+  }
+
+  it('runs a reload on a declared nonprod cluster without a target without approval (D-10)', async () => {
+    const { w, node } = await setup('unknown')
+    await declareTier(w.clusterId, 'nonprod')
+    const plan = await planReload(w, node)
+    expect(plan.requirements).toEqual([])
+    const applied = await owner.browser.call('POST', `/api/v1/plans/${plan.id}/apply`, {})
+    expect(applied.body).toMatchObject({ state: 'queued' })
+    await drive()
+    expect((await view(applied.body.id)).state).toBe('succeeded')
+    // The server's only cluster is declared nonprod: a node-wide change is nonprod too.
+    expect(await nodePolicySubject(storeOf(db, 'exdb_worker'), { serverId: w.serverId })).toEqual({
+      tier: 'nonprod',
+    })
+    await node.stop()
+  })
+
+  it('takes the stricter of derived and declared tier (D-10)', async () => {
+    // Declared production over nonprod targets: production.
+    const { w, node } = await setup('nonprod')
+    await declareTier(w.clusterId, 'prod')
+    const plan = await planReload(w, node)
+    expect(plan.requirements).toEqual([{ kind: 'approval', count: 1, permission: 'plans.approve' }])
+    await node.stop()
+    // Declared nonprod with a production target: production.
+    const prod = await setup('prod')
+    await declareTier(prod.w.clusterId, 'nonprod')
+    const prodPlan = await planReload(prod.w, prod.node)
+    expect(prodPlan.requirements).toEqual([
+      { kind: 'approval', count: 1, permission: 'plans.approve' },
+    ])
+    await prod.node.stop()
+  })
+
+  it('makes a declared-nonprod plan stale once a production target is placed (D-10)', async () => {
+    const { w, node } = await setup('unknown')
+    await declareTier(w.clusterId, 'nonprod')
+    const plan = await planReload(w, node)
+    expect(plan.requirements).toEqual([])
+    await placeTarget(db, w, 'prod')
+    const applied = await owner.browser.call('POST', `/api/v1/plans/${plan.id}/apply`, {})
+    expect(applied.body?.code).toBe('PLAN_STALE')
     await node.stop()
   })
 
@@ -980,6 +1044,96 @@ describe('the authorized caller through node operations (F9)', () => {
     ] as const) {
       expect((await bearer(key.secret, path, method, body)).status, path).toBe(403)
     }
+    await node.stop()
+  })
+
+  it('refuses an MCP client the apply of a node plan made in its own name (OD-29 (c), SEC-02)', async () => {
+    // No MCP tool plans a node change today; this plan stands for one a later tool or a bug
+    // would create. The engine must refuse its apply by the client kind, not because the plan
+    // belongs to another caller.
+    const { w, node } = await setup('nonprod')
+    const mcpClientId = newId('cli', Date.now()) as OAuthClientId
+    await asReplica(
+      `INSERT INTO oauth.clients (client_id, external_id, registration, kind, state, display_name, redirect_uris,
+                                    application_type, token_endpoint_auth_method, grant_types, metadata_fingerprint,
+                                    approved_fingerprint, approved_at, created_at, state_changed_at)
+         VALUES ($1, $2, 'dcr', 'mcp', 'active', 'Node Agent Probe', ARRAY['https://agent.example.test/cb'],
+                 'web', 'none', ARRAY['authorization_code', 'refresh_token'], $3, $3, now(), now(), now())`,
+      [mcpClientId, `exdb-dcr-${'s'.repeat(43)}`, `sha256:${'1'.repeat(64)}`],
+    )
+    const scopes = ['nodes.read', 'nodes.plan', 'nodes.operate:nonprod'] as const
+    const grantId = newId('grt', Date.now()) as GrantId
+    await asReplica(
+      `INSERT INTO oauth.grants (grant_id, kind, identity_id, client_id, client_kind, resource, scopes, tiers,
+                                 created_by_identity_id, created_at, consent_at, expires_at, state)
+       VALUES ($1, 'delegated', $2, $3, 'mcp', 'mcp', $4, ARRAY['nonprod'], $2,
+               clock_timestamp(), clock_timestamp(), clock_timestamp() + interval '1 day', 'active')`,
+      [grantId, owner.identityId, mcpClientId, scopes],
+    )
+    const { rows } = await db.asSuperuser((c) =>
+      c.query('SELECT label_number FROM auth.identities WHERE identity_id = $1', [
+        owner.identityId,
+      ]),
+    )
+    const label = `human #${rows[0]?.label_number}`
+    const mcp: Caller = {
+      kind: 'bearer',
+      principal: {
+        kind: 'delegated',
+        identityId: owner.identityId as IdentityId,
+        identityKind: 'human',
+        label,
+        client: 'mcp',
+        delegation: {
+          credential: {
+            type: 'access_token',
+            grantId,
+            clientId: mcpClientId,
+            grantKind: 'delegated',
+          },
+          resource: 'mcp',
+          scopes: new Set(scopes),
+          restrictions: { targets: { kind: 'all' }, tiers: ['nonprod'] },
+        },
+      },
+      resource: 'mcp',
+    }
+    // Planning itself is refused to the MCP client by the engine.
+    await expect(
+      application.nodes.planOperation(mcp, node.nodeId, {
+        clusterId: w.clusterId,
+        change: { kind: 'postgres.reload' },
+      }),
+    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' })
+    // A plan in the MCP client's name, written past the planner's authorization.
+    const policy = registryPolicy(POLICY_RULES, codeVersion(), systemClock)
+    const plan = await storeOf(db, 'exdb_serve').transaction('test.mcp_node_plan', (tx) =>
+      planNodeOperation(
+        tx,
+        { policy },
+        {
+          identityId: owner.identityId as never,
+          label,
+          reauthAt: null,
+          client: 'mcp',
+          clientId: mcpClientId,
+        },
+        node.nodeId,
+        { clusterId: w.clusterId, change: { kind: 'postgres.reload' } },
+      ),
+    )
+    await expect(application.apply(mcp, plan.planId)).rejects.toMatchObject({
+      code: 'PERMISSION_DENIED',
+    })
+    await expect(application.withdraw(mcp, plan.planId)).rejects.toMatchObject({
+      code: 'PERMISSION_DENIED',
+    })
+    const { rows: operations } = await db.asSuperuser((c) =>
+      c.query('SELECT count(*)::int AS n FROM operations.operations WHERE plan_id = $1', [
+        plan.planId,
+      ]),
+    )
+    expect(operations[0]?.n).toBe(0)
     await node.stop()
   })
 

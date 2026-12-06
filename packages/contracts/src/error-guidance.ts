@@ -48,7 +48,7 @@ export const ERROR_GUIDANCE = {
   PLAN_DENIED: {
     resolution: 'fix_input',
     remediation:
-      'The plan is stored but can never be applied. Read why with plan_explain (the planId of this refusal; details.rules names the denying rules), change the bundle or the order of work so they pass, and plan again.',
+      'The plan is stored but can never be applied. Read why with plan_explain (the planId of this refusal; details.rules names the denying rules), change the bundle or the order of work so they pass, and plan again. A rule plan_explain marks overridableByBreakGlass can be overridden only by a person, never by you: give your human the plan link; they may activate break-glass and plan again under the grant.',
   },
   APPROVAL_REQUIRED: {
     resolution: HUMAN,
@@ -71,6 +71,11 @@ export const ERROR_GUIDANCE = {
     resolution: 'fix_input',
     remediation: 'Confirm in the request that you approve your own plan, then send it again.',
   },
+  // Maturation APR (D-7, D-9, D-8): the catalog carries the remediation; each is
+  // fixed by changing the request (apply alone, leave a plan out of the set).
+  SELF_APPROVAL_TWO_STEP: { resolution: 'fix_input' },
+  APPROVAL_BATCH_REFUSED: { resolution: 'fix_input' },
+  AUTHORIZATION_WINDOW_REFUSED: { resolution: 'fix_input' },
   APPROVAL_NOT_PENDING: {
     resolution: 'none',
     remediation:
@@ -128,7 +133,9 @@ export const ERROR_GUIDANCE = {
   },
   PRECONDITION_FAILED: {
     resolution: 'fix_input',
-    remediation: 'Read the object again and repeat the request with its current state.',
+    // Maturation DBX: a missing setup step is named by details.reason, its fix by failure.remediation.
+    remediation:
+      'When details.reason names a missing setup step of the installation, complete that step (a failed operation names the fix in failure.remediation); otherwise read the object again and repeat the request with its current state.',
   },
   IDEMPOTENCY_KEY_REUSED: {
     resolution: 'fix_input',
@@ -190,6 +197,8 @@ export const ERROR_GUIDANCE = {
   MIGRATION_INCOMPLETE: { resolution: 'replan' },
   MIGRATION_REVERTED: { resolution: 'fix_input' },
   MIGRATION_ROLLBACK_BLOCKED: { resolution: HUMAN },
+  // Maturation F-10: the catalog's remediation names the step per details.reason.
+  MIGRATION_BUNDLE_NOT_DISCARDABLE: { resolution: HUMAN },
   VERIFICATION_FAILED: {
     resolution: HUMAN,
     remediation:

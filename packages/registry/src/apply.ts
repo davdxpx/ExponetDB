@@ -23,6 +23,7 @@ import { type Recheck, recheckDecision, type SubjectScope } from '@exponetdb/pol
 import {
   countBreakGlassUse,
   grantUsableNow,
+  lockBreakGlassGrants,
   planBreakGlass,
   proofFreshNow,
   readBreakGlassGrant,
@@ -177,11 +178,23 @@ export function registryAcceptDependencies(
             : null
         return (await context.backupMet?.(tx, clusterId, requirement.newerThan)) ?? false
       }
+      // Maturation D-8: a window matched to this apply stands for the proof given at its creation.
+      if (requirement.kind === 'reauth' && actor.windowId !== undefined) {
+        return true
+      }
       if (requirement.kind !== 'reauth' || actor.reauthAt === null) {
         return false
       }
-      const age = context.policy.clock.nowMs() - Date.parse(actor.reauthAt)
-      return Number.isFinite(age) && age >= 0 && age <= requirement.withinSeconds * 1000
+      // On the database clock, as freshProof and the approvals measure their windows (SEC-04):
+      // a serve host whose clock lags the Control Store must not stretch the window.
+      const { rows } = await tx.query(
+        'registry.reauth.fresh',
+        `SELECT $1::timestamptz <= now AND now - $1::timestamptz <= pg_catalog.make_interval(secs => $2)
+                  AS fresh
+           FROM (SELECT pg_catalog.clock_timestamp() AS now) c`,
+        [actor.reauthAt, requirement.withinSeconds],
+      )
+      return rows[0]?.boolOrNull('fresh') === true
     },
   }
 }
@@ -201,15 +214,19 @@ export async function applyRegistryPlan(
   // A plan under a grant asks for the fresh proof first, so the person is told what is missing
   // (REAUTH_REQUIRED) rather than that break-glass is required.
   const candidate = await readPlan(tx, planId)
+  const candidateGrant = candidate === undefined ? undefined : planBreakGlass(candidate)
   if (
     candidate !== undefined &&
     candidate.state === 'active' &&
-    planBreakGlass(candidate) !== undefined &&
+    candidateGrant !== undefined &&
     overridesRules(candidate)
   ) {
     if (!(await proofFreshNow(tx, actor.reauthAt, BREAK_GLASS_USE_PROOF_SECONDS))) {
       throw new OperationError('REAUTH_REQUIRED')
     }
+    // The grant row before the acceptance writes the operation and the audit chain, the order
+    // an approval and a revocation take too (REV-BG R7-1): its use is counted under this lock.
+    await lockBreakGlassGrants(tx, [candidateGrant.grantId], 'update')
   }
   const result = await acceptPlan(
     tx,

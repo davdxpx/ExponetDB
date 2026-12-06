@@ -3,7 +3,7 @@ import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
-import { mountApp, problem, T0, World } from '../admin/support.tsx'
+import { ME, mountApp, OTHER, problem, T0, World } from '../admin/support.tsx'
 import {
   GRANT,
   grantList,
@@ -51,8 +51,13 @@ describe('the break-glass banner', () => {
     expect(await axeViolations(container)).toEqual([])
     await user.click(within(banner).getByRole('button', { name: 'Revoke' }))
     const dialog = await screen.findByRole('alertdialog', { name: `Revoke the grant on ${PATH}` })
+    // The grant ends: the next read has no active grant, so the strip and its trigger go.
+    w.on('GET', MINE, grantList([]))
     await user.click(within(dialog).getByRole('button', { name: 'Revoke grant' }))
     await waitFor(() => expect(w.changes.map((r) => r.path)).toEqual([`${MINE}/${GRANT}/revoke`]))
+    await waitFor(() => expect(document.querySelector('[data-banner="mine"]')).toBeNull())
+    // Focus lands on the page, not on the document body after the trigger left (R2-1).
+    await waitFor(() => expect(document.activeElement).toBe(document.getElementById('content')))
   })
 
   it('tells every owner and admin about an activation until they acknowledge it', async () => {
@@ -85,6 +90,44 @@ describe('the break-glass banner', () => {
     w.on('GET', INBOX, notificationList([]))
     await user.click(within(banner).getByRole('button', { name: 'Acknowledge' }))
     await waitFor(() => expect(document.querySelector('[data-banner="notification"]')).toBeNull())
+  })
+
+  it('does not stack the activator’s own activation notice under their grant’s strip (UXT-4 N10)', async () => {
+    const w = quietWorld()
+    w.on('GET', MINE, grantList([grantRecord({ expiresAt: '2099-01-01T00:00:00Z' })]))
+    w.on(
+      'GET',
+      INBOX,
+      notificationList([
+        notification({
+          subject: { ...notification().subject, activatedBy: { identityId: ME } },
+        }),
+      ]),
+    )
+    mountApp('/settings/products', w)
+    await strip('mine')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(document.querySelector('[data-banner="notification"]')).toBeNull()
+  })
+
+  it('names the activator by the audit label (UXT-4 N6)', async () => {
+    const w = quietWorld()
+    w.on(
+      'GET',
+      INBOX,
+      notificationList([
+        notification({
+          subject: {
+            ...notification().subject,
+            activatedBy: { identityId: OTHER, label: 'human #2' },
+          },
+        }),
+      ]),
+    )
+    mountApp('/settings/products', w)
+    const banner = await strip('notification')
+    expect(banner.textContent).toContain('Activated by: human #2.')
+    expect(banner.textContent).not.toContain(OTHER)
   })
 
   it('puts an escalation first and names overdue reviews', async () => {

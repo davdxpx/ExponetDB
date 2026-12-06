@@ -63,6 +63,8 @@ import {
 } from '../oauth/views.ts'
 import { RoleIdSchema, RoleViewSchema } from '../roles.ts'
 import {
+  AccessReviewSchema,
+  ApplyPlanRequestSchema,
   ApprovalDecisionRequestSchema,
   ApprovalQueueItemSchema,
   ApprovalViewSchema,
@@ -93,6 +95,17 @@ import {
   MigrationValidateRequestSchema,
   MigrationValidationSchema,
 } from './agent.ts'
+import {
+  ApprovalBatchRequestSchema,
+  ApprovalBatchResultSchema,
+  ApprovalImpactQuerySchema,
+  AuthorizationWindowIdSchema,
+  AuthorizationWindowPreviewQuerySchema,
+  AuthorizationWindowRequestSchema,
+  AuthorizationWindowViewSchema,
+  PlanSetImpactSchema,
+  StepUpViewSchema,
+} from './approval-ux.ts'
 import {
   BackupOverviewSchema,
   BackupPolicyBodySchema,
@@ -137,6 +150,8 @@ import {
   BreakGlassGrantRecordSchema,
   BreakGlassGrantSchema,
   BreakGlassReviewRequestSchema,
+  BundleDiscardRequestSchema,
+  BundleDiscardResultSchema,
   BundleFileSchema,
   BundleIngestRequestSchema,
   BundleIngestResultSchema,
@@ -156,7 +171,6 @@ import {
   ScratchCheckSchema,
   StepUpConfirmRequestSchema,
   StepUpRequestSchema,
-  StepUpSchema,
 } from './migrations.ts'
 import {
   NodeCertificatesSchema,
@@ -179,6 +193,7 @@ import {
   ClusterMemoryLimitRequestSchema,
   ClusterRegisterRequestSchema,
   ClusterRetireRequestSchema,
+  CredentialHandOverSchema,
   CredentialSubmissionSchema,
   CredentialViewSchema,
   DatabaseRegisterRequestSchema,
@@ -217,6 +232,7 @@ import {
   DriftCheckSchema,
   DriftCheckSummarySchema,
   EnrollmentTokenRevealSchema,
+  EnrollmentTokenStatusListSchema,
   EnvironmentSchema,
   ExplainRequestSchema,
   ExplainResultSchema,
@@ -237,6 +253,8 @@ import {
   OperationReadSchema,
   OperationSchema,
   OperationStateSchema,
+  PgRoleListSchema,
+  PgSettingListSchema,
   PlanReadSchema,
   PlanStateSchema,
   PlanViewSchema,
@@ -965,6 +983,28 @@ export const ROUTES = [
     errors: LIVE_TARGET_ERRORS,
   },
   {
+    operationId: 'listTargetSettings',
+    method: 'get',
+    path: '/targets/{target}/settings',
+    summary:
+      'The PostgreSQL settings of the target cluster (pg_settings), read live as the observer; values that can carry a secret are withheld (maturation DBX).',
+    action: 'pg_setting.list',
+    pathParams: targetParams,
+    response: { status: 200, schema: PgSettingListSchema },
+    errors: LIVE_TARGET_ERRORS,
+  },
+  {
+    operationId: 'listTargetRoles',
+    method: 'get',
+    path: '/targets/{target}/roles',
+    summary:
+      'The roles of the target cluster (pg_roles): attributes and memberships, never a password (maturation DBX).',
+    action: 'pg_role.list',
+    pathParams: targetParams,
+    response: { status: 200, schema: PgRoleListSchema },
+    errors: LIVE_TARGET_ERRORS,
+  },
+  {
     operationId: 'getQueryStats',
     method: 'get',
     path: '/targets/{target}/query-stats',
@@ -1408,6 +1448,21 @@ export const ROUTES = [
     errors: [],
   },
   {
+    operationId: 'listAccessReview',
+    method: 'get',
+    path: '/access-review',
+    summary:
+      'Live role bindings that reach production: who, which role where, granted by whom, since and until when (maturation F-2).',
+    action: 'access_review.list',
+    pathParams: noParams,
+    query: z.strictObject({
+      reach: z.enum(['production', 'all']).optional(),
+      ...page(500, 200),
+    }),
+    response: { status: 200, schema: AccessReviewSchema },
+    errors: [],
+  },
+  {
     operationId: 'planRoleBinding',
     method: 'post',
     path: '/role-bindings',
@@ -1463,6 +1518,96 @@ export const ROUTES = [
     errors: [],
   },
   {
+    operationId: 'approvalImpact',
+    method: 'get',
+    path: '/approvals/impact',
+    summary:
+      'The combined impact of operations awaiting approval (P7): objects, classes, tiers, lock severities, destructive changes, evidence, actors and hashes, from the stored plans only.',
+    action: 'approval.impact',
+    pathParams: noParams,
+    query: ApprovalImpactQuerySchema,
+    response: { status: 200, schema: PlanSetImpactSchema },
+    errors: ['VALIDATION_FAILED', 'NOT_FOUND'],
+  },
+  {
+    operationId: 'approveOperationBatch',
+    method: 'post',
+    path: '/approvals/batch-approve',
+    summary:
+      'Approve up to 25 alike operations awaiting approval in one decision (D-9): all or nothing, never a critical plan; each is checked as a single approval.',
+    action: 'approval.approve_batch',
+    pathParams: noParams,
+    body: ApprovalBatchRequestSchema,
+    response: { status: 200, schema: ApprovalBatchResultSchema },
+    errors: [
+      'REAUTH_REQUIRED',
+      'CSRF_FAILED',
+      'VALIDATION_FAILED',
+      'NOT_FOUND',
+      'PLAN_STALE',
+      'POLICY_DENIED',
+      'SELF_APPROVAL_UNACKNOWLEDGED',
+      'APPROVAL_BATCH_REFUSED',
+    ],
+  },
+  {
+    operationId: 'listAuthorizationWindows',
+    method: 'get',
+    path: '/authorization-windows',
+    summary:
+      'Own authorization windows (maturation D-8): the live ones and those that ended in the last day.',
+    action: 'authorization_window.list',
+    pathParams: noParams,
+    response: {
+      status: 200,
+      schema: z.object({ items: z.array(AuthorizationWindowViewSchema) }),
+    },
+    errors: [],
+  },
+  {
+    operationId: 'previewAuthorizationWindow',
+    method: 'get',
+    path: '/authorization-windows/preview',
+    summary:
+      'The combined impact of a set of own active plans (P7) and the digest a window over exactly that set names.',
+    action: 'authorization_window.preview',
+    pathParams: noParams,
+    query: AuthorizationWindowPreviewQuerySchema,
+    response: { status: 200, schema: PlanSetImpactSchema },
+    errors: ['VALIDATION_FAILED', 'PLAN_NOT_FOUND'],
+  },
+  {
+    operationId: 'createAuthorizationWindow',
+    method: 'post',
+    path: '/authorization-windows',
+    summary:
+      'Authorize the apply of up to 25 own active plans, each by id and hash, for at most 15 minutes with one fresh proof (Web App re-authentication, or a CLI step-up bound to exactly this set). Never for a critical plan.',
+    action: 'authorization_window.create',
+    pathParams: noParams,
+    body: AuthorizationWindowRequestSchema,
+    response: { status: 201, schema: AuthorizationWindowViewSchema },
+    errors: [
+      'REAUTH_REQUIRED',
+      'CSRF_FAILED',
+      'VALIDATION_FAILED',
+      'PLAN_NOT_FOUND',
+      'PLAN_STALE',
+      'POLICY_DENIED',
+      'AUTHORIZATION_WINDOW_REFUSED',
+    ],
+  },
+  {
+    operationId: 'revokeAuthorizationWindow',
+    method: 'post',
+    path: '/authorization-windows/{windowId}/revoke',
+    summary: 'Revoke an own authorization window at once.',
+    action: 'authorization_window.revoke',
+    pathParams: z.strictObject({ windowId: AuthorizationWindowIdSchema }),
+    body: z.strictObject({}),
+    response: { status: 200, schema: AuthorizationWindowViewSchema },
+    errors: ['CSRF_FAILED', 'NOT_FOUND'],
+  },
+  {
     operationId: 'approveOperation',
     method: 'post',
     path: '/approvals/{operationId}/approve',
@@ -1480,6 +1625,7 @@ export const ROUTES = [
       'POLICY_DENIED',
       'SELF_APPROVAL_UNACKNOWLEDGED',
       'CONFLICT',
+      'BREAK_GLASS_GRANT_ENDED',
     ],
   },
   {
@@ -1501,7 +1647,7 @@ export const ROUTES = [
       "Apply a plan (idempotent). Repeating it after a critical self-approval's cooling period, with a fresh re-authentication, releases the waiting operation.",
     action: 'plan.apply',
     pathParams: z.strictObject({ planId: PlanIdSchema }),
-    body: z.strictObject({}),
+    body: ApplyPlanRequestSchema,
     response: { status: 202, schema: OperationSchema },
     errors: [
       'CSRF_FAILED',
@@ -1516,6 +1662,9 @@ export const ROUTES = [
       'REAUTH_REQUIRED',
       'APPROVAL_COOLING_PERIOD',
       'OWNER_INVARIANT',
+      'SELF_APPROVAL_TWO_STEP',
+      'SELF_APPROVAL_UNACKNOWLEDGED',
+      'POLICY_DENIED',
     ],
   },
   {
@@ -2119,7 +2268,14 @@ export const REGISTRY_ROUTES = [
     pathParams: clusterParams,
     response: {
       status: 200,
-      schema: z.object({ items: z.array(CredentialViewSchema), truncated: z.boolean() }),
+      schema: z.object({
+        items: z.array(CredentialViewSchema),
+        truncated: z.boolean(),
+        handOver: CredentialHandOverSchema.optional().meta({
+          description:
+            'Maturation DBX, additive: how a new password reaches this cluster, from the same rule the verification round uses.',
+        }),
+      }),
     },
     errors: ['NOT_FOUND'],
   },
@@ -2218,6 +2374,17 @@ export const NODE_ROUTES = [
     body: z.strictObject({}),
     response: planned,
     errors: ['CSRF_FAILED', 'IDEMPOTENCY_KEY_REUSED', 'NOT_FOUND', 'NODE_ALREADY_ENROLLED'],
+  },
+  {
+    operationId: 'listEnrollmentTokens',
+    method: 'get',
+    path: '/enrollment-tokens',
+    summary:
+      "The caller's own enrollment tokens with the server's reveal window (maturation DBX): which one the caller may reveal now; never a secret.",
+    action: 'node.enrollment_token.list',
+    pathParams: noParams,
+    response: { status: 200, schema: EnrollmentTokenStatusListSchema },
+    errors: [],
   },
   {
     operationId: 'revealEnrollmentToken',
@@ -2467,6 +2634,18 @@ export const MIGRATION_ROUTES = [
     }),
     response: { status: 200, schema: BundleFileSchema },
     errors: ['NOT_FOUND'],
+  },
+  {
+    operationId: 'discardBundle',
+    method: 'post',
+    path: '/projects/{projectId}/bundles/{migrationId}/discard',
+    summary:
+      'Discard a pending bundle that will never be applied (maturation F-10): an audited record; its revisions stay, a newer revision is pending again. Refused while a target has it applied, a plan or operation uses it, or another bundle depends on it.',
+    action: 'migration.bundle.discard',
+    pathParams: z.strictObject({ projectId: ProjectIdSchema, migrationId: MigrationIdSchema }),
+    body: BundleDiscardRequestSchema,
+    response: { status: 200, schema: BundleDiscardResultSchema },
+    errors: ['CSRF_FAILED', 'NOT_FOUND', 'MIGRATION_BUNDLE_NOT_DISCARDABLE'],
   },
   {
     operationId: 'checkScratchTarget',
@@ -2842,7 +3021,7 @@ export const STEP_UP_ROUTES = [
     action: 'step_up.request',
     pathParams: noParams,
     body: StepUpRequestSchema,
-    response: { status: 201, schema: StepUpSchema },
+    response: { status: 201, schema: StepUpViewSchema },
     errors: ['NOT_FOUND', 'CONFLICT'],
   },
   {
@@ -2852,7 +3031,7 @@ export const STEP_UP_ROUTES = [
     summary: 'A step-up of your own: its binding, state and expiry.',
     action: 'step_up.get',
     pathParams: z.strictObject({ stepUpId: StepUpIdSchema }),
-    response: { status: 200, schema: StepUpSchema },
+    response: { status: 200, schema: StepUpViewSchema },
     errors: ['NOT_FOUND'],
   },
   {
@@ -2864,7 +3043,7 @@ export const STEP_UP_ROUTES = [
     action: 'step_up.confirm',
     pathParams: z.strictObject({ stepUpId: StepUpIdSchema }),
     body: StepUpConfirmRequestSchema,
-    response: { status: 200, schema: StepUpSchema },
+    response: { status: 200, schema: StepUpViewSchema },
     errors: ['CSRF_FAILED', 'NOT_FOUND', 'REAUTH_REQUIRED', 'CONFLICT'],
   },
   {
@@ -2875,7 +3054,7 @@ export const STEP_UP_ROUTES = [
     action: 'step_up.cancel',
     pathParams: z.strictObject({ stepUpId: StepUpIdSchema }),
     body: z.strictObject({}),
-    response: { status: 200, schema: StepUpSchema },
+    response: { status: 200, schema: StepUpViewSchema },
     errors: ['CSRF_FAILED', 'NOT_FOUND'],
   },
 ] as const satisfies readonly RouteContract[]

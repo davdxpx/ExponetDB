@@ -13,6 +13,7 @@ import {
 } from '@exponetdb/ui'
 import {
   Admonition,
+  FailureReport,
   formatCount,
   ObservedTime,
   Pager,
@@ -38,6 +39,7 @@ import { Section } from '../target-ops/section.tsx'
 import { evidenceOf, isMigrationId } from './bundle-model.ts'
 import { BundleCheckbox, SelectAllCheckbox, useBundleSelection } from './bundle-select.tsx'
 import { ViewSqlButton } from './bundle-sheet.tsx'
+import { DiscardButton } from './discard.tsx'
 import {
   DEFAULT_HISTORY_SIZE,
   HISTORY_SEARCH_MAX_LENGTH,
@@ -49,6 +51,15 @@ import {
   type VerificationFilter,
 } from './history-model.ts'
 import { EvidenceNote, PlanBundlesAction } from './plan-bundles.tsx'
+import {
+  LedgerRowActions,
+  ReconcileAction,
+  ResumeAction,
+  type RowFailure,
+  useNotPermitted,
+  useRecoveryNote,
+} from './recovery.tsx'
+import { ReviseButton } from './revise.tsx'
 
 /**
  * The target's ledger (`GET /targets/{t}/migrations`, `migrations.read`): the
@@ -108,7 +119,12 @@ export function PendingSection({ target }: { readonly target: Target }): ReactNo
         query={query}
         what={nounPhrase('migrations.ledger.what')}
         permission="migrations.read"
-        ready={(status) => <PendingBlock pending={status.pending} context={context} />}
+        ready={(status) => (
+          <div className="flex flex-col gap-6">
+            <PendingBlock pending={status.pending} context={context} />
+            <DiscardedBlock discarded={status.discarded ?? []} />
+          </div>
+        )}
       />
     </Section>
   )
@@ -186,6 +202,7 @@ function LedgerBody({
           type="warning"
           title={t('migrations.ledger.mirrorDiffers.title')}
           description={t('migrations.ledger.mirrorDiffers.body')}
+          actions={<ReconcileAction targetPath={context.path} />}
         />
       )}
       {status.incompleteNontransactional === undefined ||
@@ -203,6 +220,13 @@ function LedgerBody({
                 </span>
               ))}
             </>
+          }
+          actions={
+            <div className="flex flex-wrap gap-3">
+              {status.incompleteNontransactional.map((id) => (
+                <ResumeAction key={id} migrationId={id} targetPath={context.path} />
+              ))}
+            </div>
           }
         />
       )}
@@ -465,90 +489,118 @@ function LedgerTable({
   readonly change: (next: Partial<MigrationsSearch>) => void
 }): ReactNode {
   const Link = useLinkComponent()
+  // A refused row action is shown above the rows, naming the row (REV-WEB1 P1-1), never in a cell.
+  const [rowFailure, setRowFailure] = useState<RowFailure | undefined>(undefined)
+  const note = useRecoveryNote()
   return (
-    <Table>
-      <TableCaption className="sr-only">{t('migrations.ledger.caption')}</TableCaption>
-      <TableHeader>
-        <TableRow>
-          <TableHead scope="col">{t('migrations.ledger.column.migration')}</TableHead>
-          <TableHead scope="col">{t('migrations.ledger.column.checksum')}</TableHead>
-          <TableHead scope="col">{t('migrations.ledger.column.origin')}</TableHead>
-          <TableHead scope="col">{t('migrations.ledger.column.applied')}</TableHead>
-          <TableHead scope="col">{t('migrations.ledger.column.verification')}</TableHead>
-          <TableHead scope="col">
-            <span className="sr-only">{t('migrations.ledger.column.sql')}</span>
-          </TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {entries.map((entry) => {
-          const operation = operationPath(entry.operationId)
-          return (
-            <TableRow
-              key={`${entry.migrationId}:${entry.appliedAt}:${entry.checksum}`}
-              data-migration={entry.migrationId}
-            >
-              <TableCell>
-                <UntrustedName name={entry.name} label={t('migrations.ledger.column.migration')} />
-                <div className="text-xs text-foreground-lighter">
+    <>
+      {note === undefined ? null : (
+        <p className="m-0 text-xs text-foreground-light" data-recovery-note="">
+          {note}
+        </p>
+      )}
+      {rowFailure === undefined ? null : (
+        <FailureReport
+          failure={rowFailure.failure}
+          title={t('migrationRecovery.rowFailure', { migration: rowFailure.name })}
+          className="mb-2"
+        />
+      )}
+      <Table>
+        <TableCaption className="sr-only">{t('migrations.ledger.caption')}</TableCaption>
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">{t('migrations.ledger.column.migration')}</TableHead>
+            <TableHead scope="col">{t('migrations.ledger.column.checksum')}</TableHead>
+            <TableHead scope="col">{t('migrations.ledger.column.origin')}</TableHead>
+            <TableHead scope="col">{t('migrations.ledger.column.applied')}</TableHead>
+            <TableHead scope="col">{t('migrations.ledger.column.verification')}</TableHead>
+            <TableHead scope="col">
+              <span className="sr-only">{t('migrations.ledger.column.sql')}</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {entries.map((entry) => {
+            const operation = operationPath(entry.operationId)
+            return (
+              <TableRow
+                key={`${entry.migrationId}:${entry.appliedAt}:${entry.checksum}`}
+                data-migration={entry.migrationId}
+              >
+                <TableCell>
                   <UntrustedName
-                    name={entry.migrationId}
-                    mono
+                    name={entry.name}
                     label={t('migrations.ledger.column.migration')}
                   />
-                </div>
-                {entry.reverted ? (
-                  <div className="text-xs text-foreground-light">
-                    {t('migrations.ledger.reverted')}
+                  <div className="text-xs text-foreground-lighter">
+                    <UntrustedName
+                      name={entry.migrationId}
+                      mono
+                      label={t('migrations.ledger.column.migration')}
+                    />
                   </div>
-                ) : null}
-              </TableCell>
-              <TableCell className="font-mono text-xs">
-                <UntrustedName
-                  name={entry.checksum}
-                  mono
-                  maxCodePoints={40}
-                  label={t('migrations.ledger.column.checksum')}
-                />
-              </TableCell>
-              <TableCell>
-                <UntrustedName name={entry.origin} label={t('migrations.ledger.column.origin')} />
-              </TableCell>
-              <TableCell>
-                <ObservedTime observedAt={entry.appliedAt} withDate />
-                {operation === undefined ? null : (
-                  <div className="text-xs">
-                    <Link href={operation} className="text-primary underline focus-ring">
-                      {t('migrations.ledger.operation')}
-                    </Link>
-                  </div>
-                )}
-              </TableCell>
-              <TableCell>
-                <Verification entry={entry} />
-              </TableCell>
-              <TableCell>
-                {isMigrationId(entry.migrationId) ? (
-                  <ViewSqlButton
-                    bundle={{
-                      projectId: context.projectId,
-                      migrationId: entry.migrationId,
-                      name: entry.name,
-                      targetPath: context.path,
-                    }}
-                    // The open panel is in the address (`?migration=`), so a link opens it again.
-                    open={search.migration === entry.migrationId}
-                    onOpenChange={(open) =>
-                      change({ migration: open ? entry.migrationId : undefined })
-                    }
+                  {entry.reverted ? (
+                    <div className="text-xs text-foreground-light">
+                      {t('migrations.ledger.reverted')}
+                    </div>
+                  ) : null}
+                </TableCell>
+                <TableCell className="font-mono text-xs">
+                  <UntrustedName
+                    name={entry.checksum}
+                    mono
+                    maxCodePoints={40}
+                    label={t('migrations.ledger.column.checksum')}
                   />
-                ) : null}
-              </TableCell>
-            </TableRow>
-          )
-        })}
-      </TableBody>
-    </Table>
+                </TableCell>
+                <TableCell>
+                  <UntrustedName name={entry.origin} label={t('migrations.ledger.column.origin')} />
+                </TableCell>
+                <TableCell>
+                  <ObservedTime observedAt={entry.appliedAt} withDate />
+                  {operation === undefined ? null : (
+                    <div className="text-xs">
+                      <Link href={operation} className="text-primary underline focus-ring">
+                        {t('migrations.ledger.operation')}
+                      </Link>
+                    </div>
+                  )}
+                </TableCell>
+                <TableCell>
+                  <Verification entry={entry} />
+                </TableCell>
+                <TableCell>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {isMigrationId(entry.migrationId) ? (
+                      <ViewSqlButton
+                        bundle={{
+                          projectId: context.projectId,
+                          migrationId: entry.migrationId,
+                          name: entry.name,
+                          targetPath: context.path,
+                        }}
+                        // The open panel is in the address (`?migration=`), so a link opens it again.
+                        open={search.migration === entry.migrationId}
+                        onOpenChange={(open) =>
+                          change({ migration: open ? entry.migrationId : undefined })
+                        }
+                      />
+                    ) : null}
+                    <LedgerRowActions
+                      entry={entry}
+                      targetPath={context.path}
+                      projectId={context.projectId}
+                      onFailure={setRowFailure}
+                    />
+                  </div>
+                </TableCell>
+              </TableRow>
+            )
+          })}
+        </TableBody>
+      </Table>
+    </>
   )
 }
 
@@ -625,8 +677,14 @@ function PendingBlock({
   // One page of rows; the selection (and "select all") still spans every pending bundle.
   const [pageNumber, setPageNumber] = useState(1)
   const page = pageSlice(pending, pageNumber, PENDING_PAGE_SIZE)
+  // Discard is offered only to a person who may plan migrations here (MIG D-MIG-3).
+  const mayDiscard = useNotPermitted()('migrations.plan') === undefined
+  const [discarded, setDiscarded] = useState('')
   return (
     <div className="flex flex-col gap-2" data-pending-block>
+      <p className="m-0 text-sm empty:hidden" role="status" data-discard-status="">
+        {discarded}
+      </p>
       {pending.length === 0 ? (
         <p className="m-0 text-sm text-foreground-light">{t('migrations.pending.empty')}</p>
       ) : (
@@ -697,14 +755,32 @@ function PendingBlock({
                     ) : null}
                     <TableCell>
                       {valid ? (
-                        <ViewSqlButton
-                          bundle={{
-                            projectId: context.projectId,
-                            migrationId: bundle.migrationId,
-                            name: bundle.name,
-                            targetPath: context.path,
-                          }}
-                        />
+                        <div className="flex flex-wrap justify-end gap-2">
+                          <ViewSqlButton
+                            bundle={{
+                              projectId: context.projectId,
+                              migrationId: bundle.migrationId,
+                              name: bundle.name,
+                              targetPath: context.path,
+                            }}
+                          />
+                          <ReviseButton
+                            projectId={context.projectId}
+                            migrationId={bundle.migrationId}
+                            name={bundle.name}
+                            targetPath={context.path}
+                            environment={context.environment}
+                          />
+                          {mayDiscard ? (
+                            <DiscardButton
+                              projectId={context.projectId}
+                              migrationId={bundle.migrationId}
+                              name={bundle.name}
+                              notPermitted={undefined}
+                              onDone={setDiscarded}
+                            />
+                          ) : null}
+                        </div>
                       ) : null}
                     </TableCell>
                   </TableRow>
@@ -738,5 +814,47 @@ function PendingBlock({
         </>
       )}
     </div>
+  )
+}
+
+/**
+ * The bundles discarded from the pending list (MIG D-MIG-3, `discarded` of the target's
+ * migration read): named with their revision and when, so a person sees where a bundle went.
+ */
+function DiscardedBlock({
+  discarded,
+}: {
+  readonly discarded: NonNullable<MigrationStatus['discarded']>
+}): ReactNode {
+  const id = useId()
+  if (discarded.length === 0) return null
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-2" data-discarded-block="">
+      <h3 id={id} className="m-0 text-sm font-medium">
+        {t('bundleDiscard.list.title')}
+      </h3>
+      <p className="m-0 text-xs text-foreground-light">{t('bundleDiscard.list.description')}</p>
+      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-sm">
+        {discarded.map((bundle) => (
+          <li
+            key={`${bundle.migrationId}:${bundle.revision}`}
+            className="flex flex-wrap items-baseline gap-x-2"
+            data-discarded={bundle.migrationId}
+          >
+            <UntrustedName name={bundle.name} label={t('migrations.ledger.column.migration')} />
+            <UntrustedName
+              name={bundle.migrationId}
+              mono
+              label={t('migrations.ledger.column.migration')}
+            />
+            <span className="text-xs text-foreground-light">
+              {t('bundleDiscard.list.revision', { revision: bundle.revision })} ·{' '}
+              {t('bundleDiscard.list.when')}{' '}
+              <ObservedTime observedAt={bundle.discardedAt} withDate />
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }

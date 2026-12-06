@@ -58,6 +58,7 @@ import {
   listBreakGlassGrants,
   listChannels,
   listInbox,
+  lockBreakGlassGrants,
   type NotificationSubject,
   openBreakGlassGrants,
   ownersAndAdmins,
@@ -246,6 +247,10 @@ export class BreakGlassUseCases {
     inProduct: number
     deliveriesQueued: number
   }> {
+    // The person's sign-out epoch when the request began (REV-BG R3-2): a sign-out everywhere or
+    // a recovery committed after it refuses this activation at its lock, even when it came from
+    // the very session that is activating (that session stays live).
+    const signoutEpoch = await readSignoutEpoch(this.#h.store, this.#h.identityOf(caller))
     await this.#h.admit(this.#h.store, 'breakglass.activate', caller)
     const targets: NonNullable<Awaited<ReturnType<typeof findTarget>>>[] = []
     for (const ref of refs) {
@@ -344,7 +349,7 @@ export class BreakGlassUseCases {
             'SELECT pg_advisory_xact_lock($1::int, $2::int)',
             [EXDB_LOCK_NAMESPACE, lockKey2(`breakglass/activate/${identityId}`)],
           )
-          if (!(await lockActiveOwner(tx, this.#d.credential(caller), identityId))) {
+          if (!(await lockActiveOwner(tx, this.#d.credential(caller), identityId, signoutEpoch))) {
             throw new AuthError('PERMISSION_DENIED')
           }
           const external =
@@ -419,7 +424,14 @@ export class BreakGlassUseCases {
             inProduct += await recordInProduct(tx, this.#h.clock, {
               kind: 'breakglass.activated',
               recipients,
-              subject: subjectOf(grant, target, activationId, riskTier, notificationMode),
+              subject: subjectOf(
+                grant,
+                target,
+                activationId,
+                riskTier,
+                notificationMode,
+                actor.label,
+              ),
             })
             await appendAuditEvent(
               tx,
@@ -841,6 +853,8 @@ export class BreakGlassUseCases {
     return this.#h.store.transaction('application.breakglass.revoke', async (tx) => {
       const replay = await this.#beginIdempotent(tx, caller, idempotency)
       if (replay !== undefined) return BreakGlassGrantRecordSchema.parse(replay)
+      // The grant row first (REV-BG R7-1), the order an approval and an acceptance take.
+      await lockBreakGlassGrants(tx, [grantId], 'update')
       const grant = await readBreakGlassGrant(tx, grantId)
       if (grant === undefined || (mode === 'own' && grant.identityId !== identityId)) {
         throw new AuthError('NOT_FOUND')
@@ -913,13 +927,23 @@ export class BreakGlassUseCases {
     const actor = this.#h.planActor(caller)
     return this.#h.store.transaction('application.breakglass.revoke_all', async (tx) => {
       await this.#h.authorize(tx, 'breakglass.revoke', caller, INSTALLATION)
-      const replay = await this.#beginIdempotent(tx, caller, idempotency)
-      if (replay !== undefined) return BreakGlassRevokeAllResultSchema.parse(replay)
+      // An emergency stop always runs (REV-BG R3-1): a retry with the same key revokes what is
+      // open now, never answers the earlier result; another body is still refused.
+      const replayed = (await this.#beginIdempotent(tx, caller, idempotency)) !== undefined
       const isOwner = (await ownersAndAdmins(tx, { admins: false })).includes(identityId)
       const revoked: string[] = []
       let plansInvalidated = 0
       let operationsStopped = 0
-      for (const grant of await openBreakGlassGrants(tx, { targetId })) {
+      // Every grant row first, in grant-id order, before any work is stopped or any audit event
+      // is written (REV-BG R7-1): an approval holds its grant for share and then needs the audit
+      // chain, so revoking grant after grant while holding the chain could close a cycle.
+      const open = await openBreakGlassGrants(tx, { targetId })
+      await lockBreakGlassGrants(
+        tx,
+        open.map((g) => g.grantId),
+        'update',
+      )
+      for (const grant of open) {
         const outcome = await this.#revokeOne(tx, grant, {
           identityId,
           actor,
@@ -942,8 +966,9 @@ export class BreakGlassUseCases {
         plansInvalidated,
         operationsStopped,
         observedAt: rows[0]?.text('now'),
+        ...(replayed ? { replayed: true } : {}),
       })
-      await this.#completeIdempotent(tx, caller, idempotency, result)
+      if (!replayed) await this.#completeIdempotent(tx, caller, idempotency, result)
       return result
     })
   }
@@ -1222,7 +1247,7 @@ export class BreakGlassUseCases {
       uses,
       deliveries: notify.deliveries.map(({ createdAt: _c, ...d }) => d),
       acknowledgements: notify.acknowledgements.map(({ kind: _k, ...a }) => a),
-      timeline: timeline.slice(0, 1000),
+      timeline: await withLabels(q, timeline.slice(0, 1000)),
       observedAt: record.observedAt,
     })
   }
@@ -1531,12 +1556,18 @@ async function emailRecipients(
   }))
 }
 
+/** A label as the contract allows it (`human #n`, `service #n`), else null. */
+function personLabel(label: string | null | undefined): string | null {
+  return typeof label === 'string' && /^(human|service) #[0-9]+$/.test(label) ? label : null
+}
+
 function subjectOf(
   grant: BreakGlassGrant,
   target: { readonly targetId: string; readonly path: string; readonly tier: string },
   activationId: string,
   riskTier: string,
   notificationMode: string,
+  label: string | null | undefined,
 ): NotificationSubject {
   return {
     grantId: grant.grantId,
@@ -1546,7 +1577,8 @@ function subjectOf(
     tier: target.tier,
     rules: [...grant.rules],
     expiresAt: grant.expiresAt,
-    activatedBy: { identityId: grant.identityId },
+    // UXT-4 N6: the activator's display label (human #n), as the audit names them.
+    activatedBy: { identityId: grant.identityId, label: personLabel(label) },
     riskTier,
     notificationMode,
   }
@@ -1564,7 +1596,7 @@ function recordSubject(
     tier: r.target.tier,
     rules: [...r.rules],
     expiresAt: r.expiresAt,
-    activatedBy: { identityId: r.activatedBy.identityId },
+    activatedBy: { identityId: r.activatedBy.identityId, label: r.activatedBy.label ?? null },
     riskTier: r.activation?.riskTier ?? null,
     notificationMode: r.activation?.notificationMode ?? null,
   }
@@ -1607,6 +1639,30 @@ export function webhookPayload(
     ...(input.revocation === undefined ? {} : { revocation: { ...input.revocation } }),
     reviewUrl: `${origin}/settings/break-glass`,
   }
+}
+
+/**
+ * The timeline's people with their display labels (UXT-4 N6): `human #n`, the audit's rule, read
+ * once for every person the timeline names.
+ */
+async function withLabels(
+  q: Queryable,
+  timeline: readonly BreakGlassTimelineEntry[],
+): Promise<BreakGlassTimelineEntry[]> {
+  const ids = [...new Set(timeline.flatMap((e) => (e.actor === null ? [] : [e.actor.identityId])))]
+  if (ids.length === 0) return [...timeline]
+  const { rows } = await q.query(
+    'application.breakglass.labels',
+    `SELECT identity_id, kind || ' #' || label_number AS label FROM auth.identities
+      WHERE identity_id = ANY ($1::text[]) AND kind IN ('human', 'service')`,
+    [ids],
+  )
+  const labels = new Map(rows.map((r) => [r.text('identity_id'), r.text('label')]))
+  return timeline.map((e) =>
+    e.actor === null
+      ? e
+      : { ...e, actor: { ...e.actor, label: labels.get(e.actor.identityId) ?? null } },
+  )
 }
 
 function entry(
@@ -1791,10 +1847,23 @@ async function claimWebProof(
   return rows[0]?.text('reauth_event_id')
 }
 
+/** The person's sign-out epoch as committed now (0 before the first sign-out), as text. */
+async function readSignoutEpoch(q: Queryable, identityId: string): Promise<string> {
+  const { rows } = await q.query(
+    'application.breakglass.signout_epoch',
+    `SELECT coalesce((SELECT epoch FROM breakglass.signout_epochs WHERE identity_id = $1), 0)::text AS epoch`,
+    [identityId],
+  )
+  const epoch = rows[0]?.text('epoch')
+  if (epoch === undefined) throw new RegistryError('INTERNAL')
+  return epoch
+}
+
 async function lockActiveOwner(
   tx: Tx,
   credential: { readonly session: string | null; readonly grant: string | null },
   identityId: string,
+  signoutEpoch: string,
 ): Promise<boolean> {
   const { session, grant } = credential
   if ((session === null) === (grant === null)) {
@@ -1803,8 +1872,8 @@ async function lockActiveOwner(
   // The bundle's function takes the locks: serve holds no lock right on access rows itself.
   const { rows } = await tx.query(
     'application.breakglass.lock_active_owner',
-    'SELECT breakglass.lock_active_owner($1, $2, $3) AS ok',
-    [identityId, session, grant],
+    'SELECT breakglass.lock_active_owner($1, $2, $3, $4::bigint) AS ok',
+    [identityId, session, grant, signoutEpoch],
   )
   return rows[0]?.bool('ok') === true
 }

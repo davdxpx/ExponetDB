@@ -22,6 +22,13 @@ export {
   skipReasonOf,
 } from './advisors/run.ts'
 export {
+  listTargetRoles,
+  listTargetSettings,
+  ROLES_CAP,
+  SETTINGS_CAP,
+  WITHHELD_SETTING,
+} from './cluster-config.ts'
+export {
   CANCEL_KIND,
   CancelKind,
   type ConnectionKindDeps,

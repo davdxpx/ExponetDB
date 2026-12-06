@@ -271,8 +271,12 @@ const McpOperationDetailSchema = McpOperationSchema.extend({
   description: 'Apply and verification outcomes are separate fields (C-13).',
 })
 
-/** A plan as MCP tools return it: with the operation that applied it (maturation AGT). */
-const McpPlanSchema = PlanReadSchema
+/**
+ * A plan as MCP tools return it: with the operation that applied it (maturation AGT),
+ * without the REST-only `confirmation` (maturation P4: what applying will require is
+ * for the person who applies; an agent learns it from the refusal or the operation).
+ */
+const McpPlanSchema = PlanReadSchema.omit({ confirmation: true })
 
 export const MCP_TOOLS = [
   {
@@ -554,7 +558,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_plan',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Plan migrations',
     description:
       'Plans migrations on a target: inline bundles (migration.yaml, up.sql, verify.sql, optional down.sql) or migrationIds of bundles stored with bundle_ingest (bundles_list lists them). Returns the full plan: analysis per statement, lock levels, evidence, the policy decision with its rules, the required approval, the plan hash and expiry (plan_explain says why). Creates a plan; changes no database. Without idempotencyKey every call is a new, appliable plan: pass one, so a retry after a timeout returns the first plan. Apply it with plan_apply.',
@@ -585,7 +589,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_rollback_plan',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Plan a rollback',
     description:
       'Plans the rollback of one applied migration on a target with its down.sql: rollback digest, analysis and dependants. Creates a plan; changes no database. Apply it with plan_apply.',
@@ -601,7 +605,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_verify',
-    toolVersion: 4,
+    toolVersion: 6,
     title: 'Verify a migration again',
     description: `Runs the verify.sql of an applied migration on a target again and returns the operation; observe it with operation_get. The checks run in a READ ONLY transaction that is always rolled back, and only allowlisted built-in functions are accepted, so it changes no data.${UNTRUSTED_NOTE}`,
     action: 'migration.verify',
@@ -621,7 +625,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'plan_get',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Get plan',
     description:
       'A plan with its decision, state, requirements and approval status. Readable with the read scope of the plan kind on its subject.',
@@ -637,7 +641,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'plan_apply',
-    toolVersion: 3,
+    toolVersion: 5,
     title: 'Apply a plan',
     description: `Applies a plan from migration_plan or migration_rollback_plan and returns the operation at once; it never waits for the outcome. Takes only the plan id: what runs is fixed by the plan. A plan that needs a human approval returns the operation awaiting_approval with an approvalUrl to give to the human (at most 20 own operations wait at once; a critical plan is applied by a person: HUMAN_APPLY_REQUIRED). After a lost answer, plan_apply with the same planId returns the same operation. Observe it with operation_get.${UNTRUSTED_NOTE}`,
     action: 'plan.apply',
@@ -657,7 +661,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'plan_withdraw',
-    toolVersion: 2,
+    toolVersion: 3,
     title: 'Withdraw a plan',
     description:
       'Withdraws an active plan the same identity and client created; it can no longer be applied.',
@@ -673,7 +677,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'operation_get',
-    toolVersion: 3,
+    toolVersion: 5,
     title: 'Get operation',
     description: `Operation state with the apply outcome and the verification outcome as separate fields, per-migration outcomes (a migration the pre-commit gate rolled back carries gate: the assertions run and failed, and the first failing object), steps, the approval round and resolution: the next step (wait: look again after pollAfterSeconds; replan: the plan is consumed, plan again; ask_human or ask_admin: stop and report, as when blockedBy names a stuck operation). Applied is not verified. With waitSeconds it answers at the next change of state, at the latest after that many seconds.${UNTRUSTED_NOTE}`,
     action: 'operation.get',
@@ -698,7 +702,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'operation_list',
-    toolVersion: 3,
+    toolVersion: 5,
     title: 'List operations',
     description: `Operations this grant can see, newest first, filtered by target, kind, state, planId or actor (self: the operations of the identity behind this grant). Own operations waiting for a person: state awaiting_approval, actor self.${UNTRUSTED_NOTE}`,
     action: 'operation.list',
@@ -727,7 +731,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'operation_cancel',
-    toolVersion: 3,
+    toolVersion: 5,
     title: 'Cancel an operation',
     description: `Cancels an operation that has not started (queued or awaiting approval). Only the identity and client that applied its plan may cancel it; a running or finished operation is not changed.${UNTRUSTED_NOTE}`,
     action: 'operation.cancel',
@@ -896,10 +900,10 @@ export const MCP_TOOLS = [
   },
   {
     name: 'audit_search',
-    toolVersion: 3,
+    toolVersion: 4,
     title: 'Search audit',
     description:
-      'Audit events with pseudonymized actors, filtered by time, target, action, actor, result, client and grant; paged, no bulk export. Changes, data reads (sql_query, sql_explain) and refusals of high-risk actions are audited; other reads and refusals are not.' +
+      'Audit events with pseudonymized actors, filtered by time, target, action, actor, result, client and grant; paged, no bulk export. Changes, data reads (sql_query, sql_explain) and refusals of high-risk actions are audited; other reads and refusals are not. Access changes carry `access` (who got what); since v4 their actor is the applier, the worker is access.executor.' +
       UNTRUSTED_NOTE,
     action: 'audit.search',
     restOperationId: 'searchAuditEvents',
@@ -1063,7 +1067,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_resume_plan',
-    toolVersion: 1,
+    toolVersion: 2,
     title: 'Plan resuming a migration',
     description:
       'Plans continuing a non-transactional migration that stopped part-way, optionally cleaning an invalid concurrent index. Creates a plan; changes no database; apply with plan_apply.',

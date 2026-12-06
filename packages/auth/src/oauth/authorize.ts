@@ -31,7 +31,15 @@ import {
  *    established every error is a local error page: ExponetDB never
  *    redirects to a URI it has not matched (no open redirector);
  * 2. then every other error redirects to that URI with `error`, `state`
- *    (when it was valid) and `iss`: a repeated parameter, `response_type`
+ *    (when it was valid) and `iss`, **only when the redirect URI is
+ *    verified**: the client is first-party or pre-registered, or an
+ *    administrator approved it (and its metadata since). A client approved
+ *    automatically under open registration has a redirect URI nobody
+ *    reviewed, so its errors are a local error page (`request_invalid`)
+ *    before anyone signs in or consents: otherwise any DCR or CIMD
+ *    registrant could use this endpoint to bounce a browser from the
+ *    trusted domain to any site (RFC 9700 §4.11.2; maturation SEC-05).
+ *    The errors are: a repeated parameter, `response_type`
  *    other than `code`, a `response_mode` other than `query`, a missing or
  *    invalid `state`, PKCE other than S256, a missing or foreign
  *    `resource`, a scope that is unknown or that this client kind may never
@@ -83,6 +91,20 @@ function errorRedirect(
   }
   url.searchParams.append('iss', issuer)
   return { kind: 'redirect', location: url.href }
+}
+
+/**
+ * Whether ExponetDB may send an error to the client's registered redirect
+ * URI before anyone signed in (SEC-05): the installation's own clients and
+ * those an administrator approved (the approval is cleared when the
+ * security metadata changes). An automatically approved client is not.
+ */
+function redirectVerified(client: OAuthClientRecord): boolean {
+  return (
+    client.registration === 'first_party' ||
+    client.registration === 'pre_registered' ||
+    client.approvedBy !== null
+  )
 }
 
 const local = (reason: AuthorizeLocalError, retryAfterSeconds?: number): AuthorizeOutcome => ({
@@ -149,10 +171,13 @@ export async function startAuthorization(
     return local('redirect_uri_invalid')
   }
 
-  // 2. Everything else: an error response at the matched redirect URI.
+  // 2. Everything else: an error response at the matched redirect URI when a person or the
+  // installation verified it, a local error page otherwise (SEC-05).
   const rawState = params.get('state')
   const state = isValidState(rawState) && !params.repeated.has('state') ? rawState : undefined
-  const fail = (error: OAuthErrorCode) => errorRedirect(redirectUri, issuer, error, state)
+  const verified = redirectVerified(client)
+  const fail = (error: OAuthErrorCode): AuthorizeOutcome =>
+    verified ? errorRedirect(redirectUri, issuer, error, state) : local('request_invalid')
   if (params.repeated.size > 0) {
     return fail('invalid_request')
   }

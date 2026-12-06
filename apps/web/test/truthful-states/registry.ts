@@ -89,6 +89,7 @@ export const COVERAGE: Record<string, Coverage> = {
     tests: ['admin/access-pages.test.tsx', 'admin/people-filters.test.tsx'],
   },
   'src/features/access/roles-page.tsx': { tests: ['admin/access-pages.test.tsx'] },
+  'src/features/access/access-review-page.tsx': { tests: ['access/access-lifecycle.test.tsx'] },
   'src/features/account/factors-section.tsx': { tests: ACCOUNT },
   'src/features/account/grants-section.tsx': { tests: ACCOUNT },
   'src/features/account/pages.tsx': { tests: ACCOUNT },
@@ -104,6 +105,12 @@ export const COVERAGE: Record<string, Coverage> = {
       partial:
         'GET /approvals answers { items } with no cursor or truncation flag (ApprovalQueueItem list), so the queue read cannot be partial.',
     },
+  },
+  'src/features/approvals/batch-approve.tsx': {
+    tests: ['approvals/approval-ux-states.test.tsx'],
+  },
+  'src/features/approvals/authorization-windows.tsx': {
+    tests: ['approvals/approval-ux-states.test.tsx'],
   },
   'src/features/audit/audit-page.tsx': { tests: ['audit/audit-page.test.tsx', SETTINGS_STATES] },
   'src/features/audit/chain-panel.tsx': {
@@ -172,6 +179,16 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/fleet/findings-triage.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
   'src/features/fleet/fleet-page.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
   'src/features/fleet/work-queue.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
+  'src/features/migrations/revise.tsx': {
+    tests: ['target-pages/migration-recovery.test.tsx'],
+    exempt: {
+      stale:
+        'The sheet reads the bundle when it opens to copy the newest revision into a form; stored revisions never change, so there is no older read to show as stale.',
+    },
+  },
+  'src/features/projects/execution-roles-page.tsx': {
+    tests: ['projects/execution-roles.test.tsx'],
+  },
   'src/features/projects/project-environments.tsx': { tests: ['projects/projects.test.tsx'] },
   'src/features/projects/project-infrastructure.tsx': { tests: ['projects/projects.test.tsx'] },
   'src/features/projects/project-page.tsx': { tests: ['projects/projects.test.tsx'] },

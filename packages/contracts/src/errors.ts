@@ -149,6 +149,37 @@ const PermissionDeniedDetailsSchema = z
   })
 
 /**
+ * Installation preconditions a PRECONDITION_FAILED can name (maturation DBX,
+ * error-model.md §4.2). Each has one fixed remediation; neither carries data
+ * of the request.
+ */
+export const PRECONDITION_REASONS = ['node_pki_not_initialized', 'job_key_not_active'] as const
+export type PreconditionReason = (typeof PRECONDITION_REASONS)[number]
+
+/** The fixed remediation of each precondition reason (shown by every interface). */
+export const PRECONDITION_REMEDIATIONS: Readonly<Record<PreconditionReason, string>> = {
+  node_pki_not_initialized:
+    'The agent PKI of this installation is not initialized. An operator runs `exponetdb node-pki init --gateway-url <https://host:port> --server-name <dns name> --root-key-out <new file>` once (login exdb_worker), then plans the enrollment again.',
+  job_key_not_active:
+    'No job-signing key is active. An operator lists the keys with `exponetdb node-pki job-key list` and activates the staged one (`node-pki job-key activate <key id>`), then tries again.',
+}
+
+/** The fix of a precondition reason, or `undefined` for a reason this catalog does not know. */
+export function preconditionRemediation(reason: string | undefined): string | undefined {
+  return PRECONDITION_REASONS.some((r) => r === reason)
+    ? PRECONDITION_REMEDIATIONS[reason as PreconditionReason]
+    : undefined
+}
+
+const PreconditionFailedDetailsSchema = z
+  .strictObject({ reason: z.enum(PRECONDITION_REASONS) })
+  .meta({
+    id: 'PreconditionFailedDetails',
+    description:
+      'The installation setup step that is missing; an operation that fails with it names the fix in failure.remediation.',
+  })
+
+/**
  * The stable error catalog. Codes are never renamed or reused; deprecated codes
  * keep working (versioning.md).
  */
@@ -271,6 +302,77 @@ export const ERRORS = {
     retryable: false,
     title: 'Self-approval not acknowledged',
     message: 'Approving your own plan must be acknowledged explicitly in the request.',
+  },
+  SELF_APPROVAL_TWO_STEP: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Self-approval needs its own step',
+    message:
+      'This plan cannot be applied and self-approved in one request; nothing was applied. The reason is in details.',
+    remediation:
+      'Apply the plan without selfApprove, then approve it from the approval queue (a critical plan keeps its cooling period).',
+    details: z.strictObject({
+      reason: z.enum([
+        'not_own_plan',
+        'no_approval_required',
+        'several_approvals_required',
+        'critical_plan',
+        'web_session_required',
+      ]),
+    }),
+  },
+  APPROVAL_BATCH_REFUSED: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Batch approval refused',
+    message:
+      'The batch was refused as a whole; nothing was approved. Details name the first operation that did not qualify and why.',
+    remediation:
+      'Read the combined impact again, leave out or decide the named operation on its own, and approve the rest again.',
+    details: z.strictObject({
+      operationId: OperationIdSchema.nullable(),
+      reason: z.enum([
+        'digest_mismatch',
+        'critical_plan',
+        'kind_families_differ',
+        'classes_differ',
+        'tiers_differ',
+        'actors_unacknowledged',
+        'not_awaiting_approval',
+        'approval_expired',
+        'plan_stale',
+        'permission_denied',
+        'policy_denied',
+        'self_approval_unacknowledged',
+        'duplicate',
+        'not_found',
+        'break_glass_grant_ended',
+      ]),
+    }),
+  },
+  AUTHORIZATION_WINDOW_REFUSED: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Authorization window refused',
+    message:
+      'No window was created; details name the first plan that cannot be listed (or none for the set) and why.',
+    remediation:
+      "Leave out the named plan (a critical plan, another person's plan, or one that is no longer active), read the combined impact again and create the window anew.",
+    details: z.strictObject({
+      planId: PlanIdSchema.nullable(),
+      reason: z.enum([
+        'digest_mismatch',
+        'critical_plan',
+        'not_own_plan',
+        'not_active',
+        'other_client',
+        'plan_stale',
+        'policy_change',
+      ]),
+    }),
   },
   APPROVAL_NOT_PENDING: {
     group: 'plans_and_operations',
@@ -506,7 +608,10 @@ export const ERRORS = {
     status: 412,
     retryable: false,
     title: 'Precondition failed',
-    message: 'The object changed since it was observed; the inline precondition no longer matches.',
+    message:
+      'A precondition of this action is not met: the object changed since it was observed, or a setup step of the installation is missing.',
+    // Maturation DBX (error-model.md §4.2): which installation precondition is missing.
+    details: PreconditionFailedDetailsSchema.optional(),
   },
   IDEMPOTENCY_KEY_REUSED: {
     group: 'plans_and_operations',
@@ -708,6 +813,24 @@ export const ERRORS = {
     details: z.strictObject({
       migrationId: MigrationIdSchema,
       reason: z.enum(['dependents_applied', 'not_latest', 'no_down_sql']),
+    }),
+  },
+  // Maturation F-10 (2026-12-05): a pending bundle that cannot be discarded.
+  MIGRATION_BUNDLE_NOT_DISCARDABLE: {
+    group: 'migrations',
+    status: 409,
+    retryable: false,
+    title: 'Bundle cannot be discarded',
+    message:
+      'The bundle is applied on a target, in use by a plan or operation, or needed by another bundle.',
+    remediation:
+      'applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or clean it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.',
+    details: z.strictObject({
+      migrationId: MigrationIdSchema,
+      reason: z.enum(['applied', 'partially_applied', 'in_use', 'dependents']),
+      targetIds: z.array(TargetIdSchema).max(20).optional(),
+      planIds: z.array(PlanIdSchema).max(20).optional(),
+      migrationIds: z.array(MigrationIdSchema).max(20).optional(),
     }),
   },
   VERIFICATION_FAILED: {

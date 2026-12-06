@@ -22,13 +22,19 @@ import {
   AdvisorRunRequestSchema,
   ApiKeyCreateRequestSchema,
   ApiKeyIdSchema,
+  ApplyPlanRequestSchema,
+  ApprovalBatchRequestSchema,
   ApprovalDecisionRequestSchema,
+  ApprovalImpactQuerySchema,
   AUTH_BASE_PATH,
   AUTH_ROUTES,
   AuditExportQuerySchema,
   AuthenticationCredentialSchema,
   AuthFactorIdSchema,
   AuthorizationRequestHandleSchema,
+  AuthorizationWindowIdSchema,
+  AuthorizationWindowPreviewQuerySchema,
+  AuthorizationWindowRequestSchema,
   actionDefinition,
   BackupIdSchema,
   BackupPolicyBodySchema,
@@ -48,6 +54,7 @@ import {
   BreakGlassReviewRequestSchema,
   BreakGlassRevokeAllRequestSchema,
   BreakGlassRevokeRequestSchema,
+  BundleDiscardRequestSchema,
   BundleIngestRequestSchema,
   CimdClientRequestSchema,
   CLIENT_STATES,
@@ -119,9 +126,11 @@ import {
   NotificationListQuerySchema,
   OAuthClientIdSchema,
   OfflineDrillRecordRequestSchema,
+  OperationIdListSchema,
   OperationIdSchema,
   OperationStateSchema,
   PasswordInputSchema,
+  PlanIdListSchema,
   PlanIdSchema,
   PlanStateSchema,
   PolicySettingsPlanRequestSchema,
@@ -343,11 +352,15 @@ function optional<T>(source: unknown, key: string, parse: (v: unknown) => T): T 
   return v === undefined ? undefined : parse(v)
 }
 
-function limitOf(query: unknown): number {
+function limitOf(query: unknown, bounds: { max: number; fallback: number } = DEFAULT_PAGE): number {
   const raw = field(query, 'limit')
-  const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : 50
-  return Number.isInteger(n) && n >= 1 && n <= 200 ? n : 50
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : bounds.fallback
+  return Number.isInteger(n) && n >= 1 && n <= bounds.max ? n : bounds.fallback
 }
+
+const DEFAULT_PAGE = { max: 200, fallback: 50 }
+/** REV-ACC R-2: the access review's own bounds, the contract's `page(500, 200)`. */
+const ACCESS_REVIEW_PAGE = { max: 500, fallback: 200 }
 
 /** The handlers, by contract operation id. A route without a handler is not served (test: all Wave 3A routes have one). */
 function revisionOf(raw: unknown): number {
@@ -647,6 +660,16 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       }),
     )
   },
+  listAccessReview: async (app, call) => {
+    const reach = field(call.query, 'reach')
+    return value(
+      await app.accessReview(caller(call), {
+        reach: reach === 'production' || reach === 'all' ? reach : undefined,
+        limit: limitOf(call.query, ACCESS_REVIEW_PAGE),
+        cursor: optionalText(call.query, 'cursor'),
+      }),
+    )
+  },
   planRoleBinding: async (app, call) =>
     value(
       await app.planRoleBinding(
@@ -681,6 +704,34 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
 
   // ----- /api/v1: approvals and plans -----
   listApprovals: async (app, call) => value(await app.approvals(caller(call))),
+  listAuthorizationWindows: async (app, call) =>
+    value(await app.authorizationWindows(caller(call))),
+  previewAuthorizationWindow: async (app, call) => {
+    const query = AuthorizationWindowPreviewQuerySchema.parse({ plans: field(call.query, 'plans') })
+    const ids = PlanIdListSchema.parse(query.plans.split(','))
+    return value(await app.authorizationWindowPreview(caller(call), ids))
+  },
+  createAuthorizationWindow: async (app, call) =>
+    value(
+      await app.createAuthorizationWindow(
+        caller(call),
+        AuthorizationWindowRequestSchema.parse(call.body),
+      ),
+    ),
+  revokeAuthorizationWindow: async (app, call) =>
+    value(
+      await app.revokeAuthorizationWindow(
+        caller(call),
+        AuthorizationWindowIdSchema.parse(field(call.params, 'windowId')),
+      ),
+    ),
+  approvalImpact: async (app, call) => {
+    const query = ApprovalImpactQuerySchema.parse({ operations: field(call.query, 'operations') })
+    const ids = OperationIdListSchema.parse(query.operations.split(','))
+    return value(await app.approvalImpact(caller(call), ids))
+  },
+  approveOperationBatch: async (app, call) =>
+    value(await app.approveBatch(caller(call), ApprovalBatchRequestSchema.parse(call.body))),
   approveOperation: async (app, call) =>
     value(
       await app.approve(
@@ -698,7 +749,13 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       ),
     ),
   applyPlan: async (app, call) =>
-    value(await app.apply(caller(call), PlanIdSchema.parse(field(call.params, 'planId')))),
+    value(
+      await app.apply(
+        caller(call),
+        PlanIdSchema.parse(field(call.params, 'planId')),
+        ApplyPlanRequestSchema.parse(call.body ?? {}),
+      ),
+    ),
   withdrawPlan: async (app, call) =>
     value(await app.withdraw(caller(call), PlanIdSchema.parse(field(call.params, 'planId')))),
 
@@ -763,6 +820,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         planId: body.planId,
         tokenId: body.tokenId,
         activation: body.activation,
+        plans: body.plans,
       }),
     )
   },
@@ -1504,6 +1562,15 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         bundleFileOf(field(call.params, 'file')),
       ),
     ),
+  discardBundle: async (app, call) =>
+    value(
+      await app.migrations.discard(
+        caller(call),
+        ProjectIdSchema.parse(field(call.params, 'projectId')),
+        MigrationIdSchema.parse(field(call.params, 'migrationId')),
+        BundleDiscardRequestSchema.parse(call.body ?? {}),
+      ),
+    ),
   getTargetMigrations: async (app, call) =>
     value(await app.migrations.status(caller(call), target(call))),
   getTargetMigration: async (app, call) =>
@@ -1754,6 +1821,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         idempotency(call),
       ),
     ),
+  listEnrollmentTokens: async (app, call) => value(await app.nodes.tokens(caller(call))),
   revealEnrollmentToken: async (app, call) =>
     value(
       await app.nodes.revealToken(
@@ -2095,6 +2163,10 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     )
   },
   getLockGraph: async (app, call) => value(await app.registry.locks(caller(call), target(call))),
+  listTargetSettings: async (app, call) =>
+    value(await app.registry.settings(caller(call), target(call))),
+  listTargetRoles: async (app, call) =>
+    value(await app.registry.clusterRoles(caller(call), target(call))),
   // ----- Wave 9 Part B: statement and table statistics, advisors, findings, session actions -----
   getQueryStats: async (app, call) => {
     const order = field(call.query, 'order')

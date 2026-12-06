@@ -29,8 +29,10 @@ export {
   grantUsable,
   grantUsableNow,
   listBreakGlassGrants,
+  lockBreakGlassGrants,
   openBreakGlassGrants,
   planBreakGlass,
+  planGrantStatus,
   plansUnderGrant,
   proofFreshNow,
   REVIEW_OVERDUE_DAYS,
@@ -64,13 +66,21 @@ export {
 } from './connect.ts'
 export { Body, ContentInvalid } from './content.ts'
 export {
+  CREDENTIAL_ROUND_MS,
   EXPECTED_MEMBERSHIPS,
   EXPECTED_REACH,
+  type HandOverMode,
+  handOverMode,
   recordActivation,
   recordVerification,
   refusedLogin,
+  STAGED_FAST_MS,
+  STAGED_SLOW_MS,
+  STAGED_WAIT_MS,
   type SubmissionDeps,
   type SubmissionInput,
+  stagedCheckDue,
+  stagedWaitUntil,
   submitCredential,
   type VerificationResult,
   type VerificationTaskDeps,
@@ -233,6 +243,7 @@ export {
   type PageRequest,
   type TargetFilter,
   type TargetVisibility,
+  targetIdsOf,
   targetVisibilitySql,
 } from './reads.ts'
 export type {

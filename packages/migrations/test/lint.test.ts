@@ -893,3 +893,315 @@ describe('invalid bundles', () => {
     expect(finding(r, 'parse_error')?.message).toContain('MIGRATION_BUNDLE_INVALID')
   })
 })
+
+describe('lint levels and production blocking (maturation F-02, F-03)', () => {
+  const NO_GRANT = 'CREATE TABLE public.invoice (id bigint PRIMARY KEY);\n'
+  const all = (r: LintReport) => [...r.findings, ...r.bundles.flatMap((b) => b.findings)]
+
+  it('never reports a blocking finding as a warning', () => {
+    const bundles = [
+      bundle({ up: NO_GRANT }),
+      bundle({ up: TABLE, verify: null, lockTimeout: '2m' }),
+      bundle({ up: 'CREATE INDEX lead_note ON public.lead (note);', declared: 'additive' }),
+    ]
+    for (const tier of ['prod', 'nonprod'] as const) {
+      for (const f of all(lint(bundles, { tier }))) {
+        if (f.blocking) expect(f.level, `${f.rule} on ${tier}`).toBe('error')
+        if (f.level === 'warn' || f.level === 'info') expect(f.blocking).toBe(false)
+      }
+    }
+  })
+
+  it('marks table_without_grant on staging as a warning that blocks production', () => {
+    const f = finding(lint([bundle({ up: NO_GRANT })], { tier: 'nonprod' }), 'table_without_grant')
+    expect(f).toMatchObject({
+      level: 'warn',
+      blocking: false,
+      blocksProduction: true,
+      escalatedFrom: null,
+    })
+    expect(f?.message).toContain('this same bundle')
+    expect(f?.message).toContain('GRANT SELECT, INSERT, UPDATE, DELETE ON public.invoice')
+    expect(f?.remediation).toContain('same bundle')
+  })
+
+  it('escalates table_without_grant to an error on production', () => {
+    expect(finding(lint([bundle({ up: NO_GRANT })]), 'table_without_grant')).toMatchObject({
+      level: 'error',
+      blocking: true,
+      blocksProduction: true,
+      escalatedFrom: 'warn',
+    })
+  })
+
+  it('keeps advisory findings advisory on both tiers', () => {
+    const f = finding(lint([bundle({ up: TABLE, lockTimeout: '2m' })]), 'long_lock_timeout')
+    expect(f).toMatchObject({ level: 'warn', blocking: false, blocksProduction: false })
+  })
+
+  it('counts a GRANT in a later bundle of the request that depends on the table bundle', () => {
+    const first = bundle({ up: NO_GRANT })
+    const id = first.directory.slice(0, 26)
+    const grant = bundle({
+      up: 'GRANT SELECT ON public.invoice TO app;',
+      dependsOn: [id],
+    })
+    const r = lint([first, grant])
+    expect(finding(r, 'table_without_grant')).toBeUndefined()
+  })
+
+  it('does not count a GRANT in a bundle with no order after the table bundle', () => {
+    const first = bundle({ up: NO_GRANT })
+    const unrelated = bundle({ up: 'GRANT SELECT ON public.invoice TO app;' })
+    const r = lint([first, unrelated])
+    expect(finding(r, 'table_without_grant')).toMatchObject({ blocking: true })
+  })
+
+  it('does not count a GRANT the table bundle itself depends on', () => {
+    const before = bundle({ up: 'GRANT SELECT ON public.invoice TO app;' })
+    const first = bundle({ up: NO_GRANT, dependsOn: [before.directory.slice(0, 26)] })
+    expect(finding(lint([before, first]), 'table_without_grant')).toMatchObject({ blocking: true })
+  })
+})
+
+describe('lock severity of tables created in the same bundle (maturation F-12)', () => {
+  const NEW =
+    'CREATE TABLE public.payment (id bigint PRIMARY KEY, lead bigint);\nCREATE INDEX payment_lead ON public.payment (lead);\nGRANT SELECT ON public.payment TO app;\n'
+
+  it('does not count an index build on a table the transaction created', () => {
+    const r = lint([bundle({ up: NEW })])
+    expect(r.bundles[0]?.lockSeverity).not.toBe('high')
+    expect(r.bundles[0]?.lockSeverity).not.toBe('critical')
+  })
+
+  it('still counts an index build on an existing table', () => {
+    const r = lint([bundle({ up: 'CREATE INDEX lead_note ON public.lead (note);\n' })])
+    expect(['high', 'critical']).toContain(r.bundles[0]?.lockSeverity)
+  })
+
+  it('still counts an index build on an existing table next to a new table', () => {
+    const r = lint([bundle({ up: `${NEW}CREATE INDEX lead_note ON public.lead (note);\n` })])
+    expect(['high', 'critical']).toContain(r.bundles[0]?.lockSeverity)
+  })
+
+  it('counts a table created by an earlier bundle, which other sessions can already see', () => {
+    const first = bundle({
+      up: 'CREATE TABLE public.payment (id bigint PRIMARY KEY, lead bigint);\nGRANT SELECT ON public.payment TO app;\n',
+    })
+    const second = bundle({
+      up: 'CREATE INDEX payment_lead ON public.payment (lead);\n',
+      dependsOn: [first.directory.slice(0, 26)],
+    })
+    const r = lint([first, second])
+    expect(['high', 'critical']).toContain(r.bundles[1]?.lockSeverity)
+  })
+})
+
+describe('IF NOT EXISTS never proves a new table (review REV-MIG P1-1)', () => {
+  const EXISTING =
+    'CREATE TABLE IF NOT EXISTS public.big (id bigint PRIMARY KEY, c int);\nGRANT SELECT ON public.big TO app;\nALTER TABLE public.big ADD COLUMN d int;\nCREATE INDEX big_c ON public.big (c);\n'
+  const NEW =
+    'CREATE TABLE public.big (id bigint PRIMARY KEY, c int);\nGRANT SELECT ON public.big TO app;\nALTER TABLE public.big ADD COLUMN d int;\nCREATE INDEX big_c ON public.big (c);\n'
+
+  for (const major of [16, 17, 18] as const) {
+    it(`counts every lock after IF NOT EXISTS on PostgreSQL ${major}`, () => {
+      const r = lint([bundle({ up: EXISTING, declared: 'potentially_breaking' })], { major })
+      expect(['high', 'critical']).toContain(r.bundles[0]?.lockSeverity)
+    })
+
+    it(`does not count the locks after an unconditional CREATE TABLE on PostgreSQL ${major}`, () => {
+      const r = lint([bundle({ up: NEW, declared: 'potentially_breaking' })], { major })
+      expect(['high', 'critical']).not.toContain(r.bundles[0]?.lockSeverity)
+    })
+  }
+
+  it('treats an IF NOT EXISTS table as one of unknown size for the size-gated rules', () => {
+    const r = lint([bundle({ up: EXISTING, declared: 'potentially_breaking' })])
+    // CREATE INDEX without CONCURRENTLY on a table that may exist and be large blocks production.
+    expect(finding(r, 'create_index_without_concurrently')).toMatchObject({ blocking: true })
+    const fresh = lint([bundle({ up: NEW, declared: 'potentially_breaking' })])
+    expect(finding(fresh, 'create_index_without_concurrently')?.blocking ?? false).toBe(false)
+  })
+})
+
+describe('a temporary table is never a new table (review REV-MIG round 2, P1-1b)', () => {
+  for (const major of [16, 17, 18] as const) {
+    for (const create of [
+      'CREATE TEMP TABLE big (id bigint, c int);',
+      'CREATE TEMPORARY TABLE big (id bigint, c int);',
+      'CREATE LOCAL TEMP TABLE big (id bigint, c int);',
+      'CREATE TEMP TABLE big AS SELECT 1 AS c;',
+    ]) {
+      it(`counts the locks on the live table after "${create}" on PostgreSQL ${major}`, () => {
+        const up = `${create}\nALTER TABLE public.big ADD COLUMN d int;\nCREATE INDEX big_c ON public.big (c);\n`
+        const r = lint([bundle({ up, declared: 'potentially_breaking' })], { major })
+        expect(['high', 'critical']).toContain(r.bundles[0]?.lockSeverity)
+        // The live table may be large: the index build blocks production.
+        expect(finding(r, 'create_index_without_concurrently')).toMatchObject({ blocking: true })
+        // A temporary table needs no grant and is no expectation of the migration.
+        expect(finding(r, 'table_without_grant')).toBeUndefined()
+      })
+    }
+  }
+
+  it('needs no verify.sql coverage for a temporary table (nothing persistent to verify)', () => {
+    const r = lint([bundle({ up: 'CREATE TEMP TABLE scratch (id int);\n' })])
+    expect(finding(r, 'uncovered_statement')).toBeUndefined()
+    expect(r.bundles[0]?.statements[0]).toMatchObject({
+      kind: 'CREATE TEMP TABLE',
+      coverage: 'derived',
+    })
+  })
+
+  it('keeps UNLOGGED tables persistent and new', () => {
+    const up =
+      'CREATE UNLOGGED TABLE public.u (id int, c int);\nGRANT SELECT ON public.u TO app;\nCREATE INDEX u_c ON public.u (c);\n'
+    const r = lint([bundle({ up })])
+    expect(['high', 'critical']).not.toContain(r.bundles[0]?.lockSeverity)
+  })
+})
+
+describe('newness ends with a drop, a move or a table moved in (review REV-MIG round 3, R3-1, R3-2)', () => {
+  const create = 'CREATE TABLE public.big (id bigint, c int);\nGRANT SELECT ON public.big TO app;\n'
+  const index = 'CREATE INDEX big_c ON public.big (c);\n'
+  const cases: [string, string][] = [
+    [
+      'dropped, then a live table moved in by SET SCHEMA',
+      `${create}DROP TABLE public.big;\nALTER TABLE archive.big SET SCHEMA public;\n${index}`,
+    ],
+    [
+      'dropped, then a live table renamed onto the name',
+      `${create}DROP TABLE public.big;\nALTER TABLE public.old_big RENAME TO big;\n${index}`,
+    ],
+    [
+      'renamed away, then a live table renamed onto the name',
+      `${create}ALTER TABLE public.big RENAME TO big_new;\nALTER TABLE public.old_big RENAME TO big;\n${index}`,
+    ],
+    [
+      'moved away by SET SCHEMA, then a live table moved in',
+      `${create}ALTER TABLE public.big SET SCHEMA scratch;\nALTER TABLE archive.big SET SCHEMA public;\n${index}`,
+    ],
+    ['a DO block in between', `${create}DO $$ BEGIN PERFORM 1; END $$;\n${index}`],
+  ]
+  for (const major of [16, 17, 18] as const) {
+    for (const [name, up] of cases) {
+      it(`counts the index build on ${name} (PostgreSQL ${major})`, () => {
+        const r = lint([bundle({ up, declared: 'destructive' })], { major })
+        expect(['high', 'critical']).toContain(r.bundles[0]?.lockSeverity)
+        expect(finding(r, 'create_index_without_concurrently')).toMatchObject({ blocking: true })
+      })
+    }
+
+    it(`carries newness with a rename of the new table (PostgreSQL ${major})`, () => {
+      const up = `${create}ALTER TABLE public.big RENAME TO big2;\nCREATE INDEX big2_c ON public.big2 (c);\n`
+      const r = lint([bundle({ up, declared: 'potentially_breaking' })], { major })
+      expect(finding(r, 'create_index_without_concurrently')?.blocking ?? false).toBe(false)
+    })
+
+    it(`records ALTER TABLE … SET SCHEMA with an ACCESS EXCLUSIVE lock (PostgreSQL ${major})`, () => {
+      const r = lint(
+        [
+          bundle({
+            up: 'ALTER TABLE archive.big SET SCHEMA public;\n',
+            declared: 'potentially_breaking',
+          }),
+        ],
+        { major },
+      )
+      const s = r.bundles[0]?.statements[0]
+      expect(s?.kind).toBe('ALTER TABLE SET SCHEMA')
+      expect(s?.locks).toEqual([
+        expect.objectContaining({ mode: 'ACCESS EXCLUSIVE', on: 'archive.big', severity: 'high' }),
+      ])
+      expect(['high', 'critical']).toContain(r.bundles[0]?.lockSeverity)
+    })
+  }
+})
+
+describe('pg_temp in the search path (review REV-MIG round 3)', () => {
+  it('blocks a bundle whose execution.searchPath names pg_temp or pg_temp_N, on every tier', () => {
+    for (const entry of ['pg_temp', 'pg_temp_3']) {
+      for (const tier of ['prod', 'nonprod'] as const) {
+        const b = bundle({ up: 'CREATE TABLE big (id int);\nGRANT SELECT ON big TO app;\n' })
+        const yaml = new TextDecoder()
+          .decode(b.files.get('migration.yaml'))
+          .replace(
+            '  transactional: true',
+            `  transactional: true\n  searchPath: ["${entry}", "public"]`,
+          )
+        const files = new Map(b.files)
+        files.set('migration.yaml', new TextEncoder().encode(yaml))
+        expect(
+          finding(lint([{ ...b, files }], { tier }), 'search_path_temporary_schema'),
+          entry,
+        ).toMatchObject({
+          level: 'error',
+          blocking: true,
+        })
+      }
+    }
+  })
+
+  it('accepts a quoted "PG_TEMP" schema, which is an ordinary schema', () => {
+    const b = bundle({
+      up: 'CREATE TABLE "PG_TEMP".big (id int);\nGRANT SELECT ON "PG_TEMP".big TO app;\n',
+    })
+    expect(finding(lint([b]), 'search_path_temporary_schema')).toBeUndefined()
+    expect(lint([b]).bundles[0]?.statements[0]?.details.createdTable).toEqual({
+      schema: 'PG_TEMP',
+      name: 'big',
+    })
+  })
+})
+
+describe('partition attach and detach lock the partition (review REV-MIG round 4, R4-1)', () => {
+  const parent =
+    'CREATE TABLE public.p (id bigint, k int) PARTITION BY LIST (k);\nGRANT SELECT ON public.p TO app;\n'
+  for (const major of [16, 17, 18] as const) {
+    it(`keeps a live table attached to a new parent high (PostgreSQL ${major})`, () => {
+      const up = `${parent}ALTER TABLE public.p ATTACH PARTITION public.big FOR VALUES IN (1);\n`
+      const r = lint([bundle({ up, declared: 'potentially_breaking' })], { major })
+      const locks = r.bundles[0]?.statements[2]?.locks ?? []
+      expect(locks).toContainEqual(
+        expect.objectContaining({ on: 'public.big', mode: 'ACCESS EXCLUSIVE', duration: 'scan' }),
+      )
+      expect(['high', 'critical']).toContain(r.bundles[0]?.lockSeverity)
+    })
+
+    it(`does not count attaching a table created in the same bundle (PostgreSQL ${major})`, () => {
+      const up = `${parent}CREATE TABLE public.p1 (id bigint, k int);\nGRANT SELECT ON public.p1 TO app;\nALTER TABLE public.p ATTACH PARTITION public.p1 FOR VALUES IN (1);\n`
+      const r = lint([bundle({ up, declared: 'potentially_breaking' })], { major })
+      expect(['high', 'critical']).not.toContain(r.bundles[0]?.lockSeverity)
+    })
+
+    it(`locks parent and partition on DETACH, both lightly with CONCURRENTLY (PostgreSQL ${major})`, () => {
+      const plain = lint(
+        [
+          bundle({
+            up: 'ALTER TABLE public.p DETACH PARTITION public.big;\n',
+            declared: 'destructive',
+          }),
+        ],
+        { major },
+      )
+      expect(plain.bundles[0]?.statements[0]?.locks).toEqual([
+        expect.objectContaining({ on: 'public.p', mode: 'ACCESS EXCLUSIVE' }),
+        expect.objectContaining({ on: 'public.big', mode: 'ACCESS EXCLUSIVE' }),
+      ])
+      const concurrent = lint(
+        [
+          bundle({
+            up: 'ALTER TABLE public.p DETACH PARTITION public.big CONCURRENTLY;\n',
+            declared: 'destructive',
+            transactional: false,
+          }),
+        ],
+        { major },
+      )
+      expect(concurrent.bundles[0]?.statements[0]?.locks).toEqual([
+        expect.objectContaining({ on: 'public.p', mode: 'SHARE UPDATE EXCLUSIVE' }),
+        expect.objectContaining({ on: 'public.big', mode: 'SHARE UPDATE EXCLUSIVE' }),
+      ])
+    })
+  }
+})

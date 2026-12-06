@@ -71,7 +71,7 @@ the full situation table is
 | `UNAUTHENTICATED` (no token, unknown, expired, revoked, other audience, disabled client) | HTTP 401, `WWW-Authenticate` (`error="invalid_token"` when a token was sent; without one the baseline `scope`); JSON-RPC error without `id`, `data.code` `UNAUTHENTICATED`. `TOKEN_EXPIRED` and `GRANT_REVOKED` are never told apart |
 | `INSUFFICIENT_SCOPE` | HTTP 403 with `error="insufficient_scope"` and `scope` = the held scopes plus the missing one (some clients replace rather than merge); `data` = the tool error with `requiredScope` |
 | `RATE_LIMITED` | HTTP 429, `Retry-After`; `data.code` `RATE_LIMITED`, `data.retryAfterSeconds` |
-| `CONTROL_PLANE_DEGRADED` | HTTP 503, `Retry-After` |
+| `CONTROL_PLANE_DEGRADED` | Outside a tool's use case (authentication, the readiness denial, `tools/list`, the endpoint's own Control Store reads; `53300` included): HTTP 503, `Retry-After: 5`, JSON-RPC `-32603`, `data.code` `CONTROL_PLANE_DEGRADED`. Inside a tool's use case the tool host turns it into a tool error: HTTP 200, `isError: true`, code `CONTROL_PLANE_DEGRADED`, no `Retry-After` header (2026-12-06, [OBSERVED]) |
 | `PERMISSION_DENIED`, `TARGET_NOT_FOUND`, `TARGET_NOT_IN_GRANT`, `TIER_NOT_PERMITTED`, `PLAN_DENIED`, `PLAN_STALE`, `PLAN_ALREADY_USED`, `APPROVAL_REQUIRED`, `IDEMPOTENCY_KEY_REUSED`, `CLIENT_NOT_APPROVED`, `CAPABILITY_UNAVAILABLE`, the `QUERY_*` codes, `DATA_READ_NOT_PERMITTED`, every other catalog code | HTTP 200, `isError: true`, the problem body in the text; never an HTTP 403 (a policy or RBAC refusal is a tool error) |
 | `VALIDATION_FAILED` (invalid tool arguments, an unknown or expired list cursor) | HTTP 200, `isError: true` with the issue paths, so the model can correct its call |
 | `INTERNAL` | HTTP 200, `isError: true`, code only; the cause stays in the server log under the request id (a `resources/read` that fails this way, or with `CONTROL_PLANE_DEGRADED`, is JSON-RPC `-32603` without text) |
@@ -110,7 +110,9 @@ class, so it reveals nothing the caller could not do otherwise).
 - `/oauth/authorize` redirects errors to the matched redirect URI with
   `error`, `state` and `iss`; until the client and its exact redirect URI
   are established it never redirects there and sends the browser to
-  `/oauth/error?reason=<fixed reason>` (no open redirector).
+  `/oauth/error?reason=<fixed reason>` (no open redirector). For a client
+  approved automatically under open registration it never redirects errors
+  at all (`reason=request_invalid`; maturation SEC-05, [oauth.md §4](../05-mcp/oauth.md)).
 - At `/api/v1` a bearer credential that is unknown, expired, revoked, of a
   disabled client or identity, or for the other resource is one answer:
   `UNAUTHENTICATED` (401) with `WWW-Authenticate: Bearer
@@ -148,6 +150,9 @@ later without changes).
 | `REAUTH_REQUIRED` | 401 | no | Fresh passkey/TOTP proof needed. |
 | `APPROVAL_COOLING_PERIOD` | 409 | yes | A `critical` self-approval is in its cooling period ([OD-9](../00-product/open-decisions.md#od-9-approval-model-for-a-one-person-organization)); apply again after `details.notBefore` with a fresh re-authentication (Wave 3A). |
 | `SELF_APPROVAL_UNACKNOWLEDGED` | 422 | no | An approval of one's own plan must carry the explicit acknowledgement (Wave 3A). |
+| `AUTHORIZATION_WINDOW_REFUSED` | 409 | no | No authorization window was created; details name the first plan (or none for the set) and the reason (`digest_mismatch`, `critical_plan`, `not_own_plan`, `not_active`, `other_client`, `plan_stale`, `policy_change`) (maturation D-8). |
+| `APPROVAL_BATCH_REFUSED` | 409 | no | A batch approval was refused as a whole, nothing approved; details name the first operation (or none for the set) and the reason (`digest_mismatch`, `critical_plan`, `kind_families_differ`, `classes_differ`, `tiers_differ`, `actors_unacknowledged`, `not_awaiting_approval`, `approval_expired`, `plan_stale`, `permission_denied`, `policy_denied`, `self_approval_unacknowledged`, `duplicate`, `not_found`) (maturation D-9). |
+| `SELF_APPROVAL_TWO_STEP` | 409 | no | An apply with `selfApprove` for a plan that cannot be self-approved in one step (details `reason`: `not_own_plan`, `no_approval_required`, `several_approvals_required`, `critical_plan`, `web_session_required`); nothing was applied (maturation D-7). |
 | `APPROVAL_EXPIRED` | 409 | no | [DECIDED] (VC-057, OD-64, 2026-11-02): the operation waited for an approval longer than the approval window (4 hours from the apply request); it is canceled by the worker and an approval is refused. |
 | `APPROVAL_NOT_PENDING` | 409 | no | Approving or rejecting an operation that does not await approval (Wave 3A). |
 | `APPROVAL_DUPLICATE` | 409 | no | The same person decides twice on one operation (Wave 3A). |
@@ -167,7 +172,7 @@ later without changes).
 | `OPERATION_NOT_RELEASABLE` | 409 | no | [DECIDED] (VC-006, 2026-11-02): only an operation in `needs_attention` can be force-released (`operation.force_release`); `details.state` names the state it is in. |
 | `OPERATION_CANCELLED` | 409 | no | |
 | `OUTCOME_UNKNOWN` | 409 | no | Operation in `needs_reconciliation`; do not retry, wait for reconciliation. |
-| `PRECONDITION_FAILED` | 412 | no | Inline-plan precondition token no longer matches (object changed). |
+| `PRECONDITION_FAILED` | 412 | no | Inline-plan precondition token no longer matches (object changed), or an installation precondition is missing; `details.reason` names it then (§4.2). |
 | `IDEMPOTENCY_KEY_REUSED` | 422 | no | Same key, different request. |
 
 ### Migrations
@@ -183,6 +188,7 @@ later without changes).
 | `MIGRATION_BUNDLE_INVALID` | 422 | no | Missing files, bad encoding, name/id mismatch; `details.reason`, `details.file` (reason codes in `packages/contracts`). |
 | `MIGRATION_LINT_BLOCKED` | 422 | no | Blocking lint findings in `details.findings[]`. |
 | `MIGRATION_ALREADY_APPLIED` | 409 | no | Same id and checksum already applied on this target. |
+| `MIGRATION_BUNDLE_NOT_DISCARDABLE` | 409 | no | A bundle discard is refused (maturation F-10): `details.reason` `applied` or `partially_applied` (`details.targetIds`), `in_use` (`details.planIds`) or `dependents` (`details.migrationIds`). |
 | `VERIFY_CONSTRUCT_UNSUPPORTED` | 422 | no | `verify.sql` uses a function, operator, cast, relation or output column the admission cannot classify (or is too large or does not parse); `details.construct`, `details.check`. Rewrite with allowlisted built-ins or declare a consumer check. A statement form is `MIGRATION_STATEMENT_FORBIDDEN` instead. |
 | `MIGRATION_STATEMENT_FORBIDDEN` | 422 | no | Statement class not allowed in this context (e.g. `COMMIT` in `up.sql`, `CREATE INDEX CONCURRENTLY` with `transactional: true`, and in `verify.sql` anything but a `SELECT` check: DML, `DO`, `CALL`, DDL, `SELECT … INTO`, a locking clause, a data-modifying CTE). For a verify plan `details.construct` and `details.check` name it ([`../04-migrations/verification.md` §4.2](../04-migrations/verification.md#42-admission-plan-time)). |
 | `MIGRATION_LOCK_TIMEOUT` | 409 | no | Advisory lock or `lock_timeout` hit; nothing applied; the plan is consumed, so retrying means re-planning. |
@@ -458,3 +464,28 @@ or another identity. At admission (before any lookup) the details are the
 same for an existing and an unknown path, so they reveal nothing the
 answer did not. A code-built `PERMISSION_DENIED` elsewhere (a use case's own
 `throw`) carries no details.
+
+### 4.2 Installation preconditions of `PRECONDITION_FAILED` (maturation DBX, 2026-12-05)
+
+**[DECIDED]** (maturation DBX, UXT-2 F2; unified with AGT's `failure` after
+REV-DBX P2-3) The catalog message of `PRECONDITION_FAILED` covers both of
+its meanings: an object changed since it was observed, or a setup step of
+the installation is missing. In the second case the error carries
+`details.reason`, and every reason has one fixed remediation
+(`packages/contracts/src/errors.ts`):
+
+| `reason` | Raised by | Remediation |
+|---|---|---|
+| `node_pki_not_initialized` | the `node.enroll` operation (the token record needs a job key) | an operator runs `exponetdb node-pki init` once (login `exdb_worker`), then plans the enrollment again |
+| `job_key_not_active` | job creation, job-key activation, a node configuration change | an operator activates a job-signing key (`node-pki job-key list`, `activate`) |
+
+A failing operation keeps the reason with its code: the operation kind
+returns `{outcome: 'not_applied', errorCode, detail}`, the driver writes the
+detail into the transition event, and the operation read carries it in the
+one failure object every interface reads (AGT's `failure`, also MCP's
+`operation_get`): `failure.reason` is the reason code and
+`failure.remediation` is that reason's fix instead of the code's general
+one. There is no second remediation field. The Web App names the reason in
+words, shows the remediation and links the Certificates page for the agent
+PKI. Neither field carries request data.
+

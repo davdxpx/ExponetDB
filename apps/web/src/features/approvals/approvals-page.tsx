@@ -1,5 +1,5 @@
 import type { ApprovalQueueItem } from '@exponetdb/sdk/operations'
-import { cn } from '@exponetdb/ui'
+import { Checkbox, cn } from '@exponetdb/ui'
 import {
   Admonition,
   ObservedTime,
@@ -16,13 +16,16 @@ import {
   useNavigate,
 } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
-import { type ReactNode, useEffect } from 'react'
+import { type ReactNode, useEffect, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { describeError, type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { operationOf } from '../../lib/navigation/links.ts'
 import { toReadable } from '../../lib/query/readable.ts'
+import { ApprovalGrantLine } from '../break-glass/plan-grant.tsx'
 import { approvalQueueQuery, operationQuery } from '../plans/keys.ts'
 import { planPath } from '../plans/plan-model.ts'
+import { AuthorizationWindows } from './authorization-windows.tsx'
+import { BatchApproval } from './batch-approve.tsx'
 import { useFragmentBinding } from './fragment-binding.ts'
 
 /**
@@ -51,6 +54,17 @@ export function ApprovalsPage(): ReactNode {
   })
   const planId = item?.planId ?? (askOperation ? operation.data?.planId : undefined)
   const destination = focus === undefined ? undefined : planPath(planId)
+  // Batch approval (D-9): the operations selected in the queue, in the order the person ticked them.
+  const [selected, setSelected] = useState<readonly string[]>([])
+  const [message, setMessage] = useState<{ kind: 'status' | 'alert'; text: string } | null>(null)
+  const listed = queue.data?.items ?? []
+  const stillListed = selected.filter((id) => listed.some((i) => i.operationId === id))
+  const toggle = (operationId: string, on: boolean) =>
+    setSelected((now) =>
+      on
+        ? [...now.filter((id) => id !== operationId), operationId]
+        : now.filter((id) => id !== operationId),
+    )
 
   useEffect(() => {
     if (destination !== undefined) navigate(destination, { replace: true })
@@ -87,6 +101,17 @@ export function ApprovalsPage(): ReactNode {
       </PageHeader>
       <PageContainer size="large" className="flex flex-col gap-4 py-6">
         {linkNote}
+        {message === null ? null : (
+          <p role={message.kind} className="text-sm">
+            {message.text}
+          </p>
+        )}
+        <BatchApproval
+          selected={stillListed}
+          items={listed}
+          onClear={() => setSelected([])}
+          onMessage={(kind, text) => setMessage({ kind, text })}
+        />
         <ReadableView
           readable={toReadable(queue)}
           what={t('approvals.read.what')}
@@ -113,11 +138,14 @@ export function ApprovalsPage(): ReactNode {
                   key={entry.operationId}
                   item={entry}
                   focused={entry.operationId === focus}
+                  selected={stillListed.includes(entry.operationId)}
+                  onSelect={(on) => toggle(entry.operationId, on)}
                 />
               ))}
             </ul>
           )}
         />
+        <AuthorizationWindows />
       </PageContainer>
     </>
   )
@@ -135,11 +163,16 @@ const CLIENTS: Readonly<Record<ApprovalQueueItem['actorClient'], MessageKey>> = 
 function QueueItem({
   item,
   focused,
+  selected,
+  onSelect,
 }: {
   readonly item: ApprovalQueueItem
   readonly focused: boolean
+  readonly selected: boolean
+  readonly onSelect: (on: boolean) => void
 }): ReactNode {
   const Link = useLinkComponent()
+  const selectId = useId()
   const href = planPath(item.planId)
   const targetPath = item.review?.plan.subject.targetPath ?? null
   const given = item.approvals.filter((approval) => approval.decision === 'approved').length
@@ -184,6 +217,15 @@ function QueueItem({
         </dd>
         <dt className="text-foreground-lighter">{t('approvals.item.approvals')}</dt>
         <dd className="m-0">{t('approvals.item.count', { given, required: item.required })}</dd>
+        {item.breakGlass === undefined ? null : (
+          // The grant the plan was made under: approvals are accepted only until it ends (UXT-4 N3).
+          <>
+            <dt className="text-foreground-lighter">{t('breakGlass.plan.check')}</dt>
+            <dd className="m-0">
+              <ApprovalGrantLine grant={item.breakGlass} />
+            </dd>
+          </>
+        )}
       </dl>
       {item.actorClient === 'mcp' ? (
         <p role="note" className="text-sm text-warning-600">
@@ -195,6 +237,19 @@ function QueueItem({
           {t('approvals.item.own')}
         </p>
       ) : null}
+      {item.breakGlass?.approvable === false ? null : item.class === 'critical' ? (
+        <p className="text-sm text-foreground-light">{t('approvals.batch.criticalAlone')}</p>
+      ) : (
+        <div className="flex items-start gap-2 text-sm">
+          <Checkbox
+            id={selectId}
+            checked={selected}
+            onCheckedChange={(value) => onSelect(value === true)}
+            className="mt-0.5"
+          />
+          <label htmlFor={selectId}>{t('approvals.batch.select')}</label>
+        </div>
+      )}
       <p className="text-sm">
         {href === undefined ? (
           t('approvals.item.noPlan')

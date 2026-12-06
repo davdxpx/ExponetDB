@@ -160,8 +160,15 @@ function ShellFrame({ children }: { readonly children: ReactNode }): ReactNode {
       className="h-svh flex-col overflow-hidden"
     >
       <CloseSheetOnNavigation pathname={pathname} />
+      {/* biome-ignore lint/a11y/useValidAnchor: a skip link keeps link semantics for assistive technology; it focuses the page without changing the address */}
       <a
         href="#content"
+        // Focus the page without changing the address (REV-DBX P3-6): a fragment change would
+        // reload a page bound to its fragment (/approvals#operation=…) and lose its subject.
+        onClick={(event) => {
+          event.preventDefault()
+          document.getElementById('content')?.focus()
+        }}
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-100 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus-ring"
       >
         {t('shell.skip')}

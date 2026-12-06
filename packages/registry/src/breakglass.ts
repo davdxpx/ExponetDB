@@ -189,7 +189,7 @@ export interface BreakGlassGrantRecord {
   readonly grantId: string
   readonly target: { readonly targetId: string; readonly path: string; readonly tier: string }
   readonly state: BreakGlassGrantState
-  readonly activatedBy: { readonly identityId: string }
+  readonly activatedBy: { readonly identityId: string; readonly label: string | null }
   readonly rules: readonly string[]
   readonly reason: string
   readonly createdAt: string
@@ -198,7 +198,7 @@ export interface BreakGlassGrantRecord {
   readonly uses: number
   readonly revokedAt: string | null
   readonly review: {
-    readonly reviewedBy: { readonly identityId: string }
+    readonly reviewedBy: { readonly identityId: string; readonly label: string | null }
     readonly reviewedAt: string
     readonly note: string
   } | null
@@ -213,7 +213,7 @@ export interface BreakGlassGrantRecord {
   readonly revocation: {
     readonly kind: BreakGlassRevocationKind
     readonly cause: BreakGlassRevocationCause
-    readonly revokedBy: { readonly identityId: string } | null
+    readonly revokedBy: { readonly identityId: string; readonly label: string | null } | null
     readonly recordedAt: string
     readonly reason: string | null
   } | null
@@ -245,8 +245,18 @@ const ENDED = `CASE WHEN g.revoked_at IS NOT NULL THEN LEAST(g.revoked_at, g.exp
                     END`
 
 /** The review track (break-glass.md §8.4): `$OVERDUE` is the number of days after the end. */
+/**
+ * Whether an operation accepted under grant `alias` has not finished (UXT-4 N12): waiting for an
+ * approval, queued, running or verifying. Its review is not due yet, even when the grant is used
+ * up or past its end: the review is of what was done.
+ */
+export const WORK_OPEN = (alias: string) => `EXISTS (
+    SELECT FROM breakglass.uses wu JOIN operations.operations wo ON wo.operation_id = wu.operation_id
+     WHERE wu.grant_id = ${alias}.grant_id
+       AND wo.state IN ('awaiting_approval', 'queued', 'running', 'verifying', 'needs_reconciliation'))`
+
 const REVIEW_STATE = (overdue: string) => `CASE WHEN g.reviewed_at IS NOT NULL THEN 'done'
-                    WHEN (${ENDED}) IS NULL THEN 'pending'
+                    WHEN (${ENDED}) IS NULL OR ${WORK_OPEN('g')} THEN 'pending'
                     WHEN (${ENDED}) + make_interval(days => ${overdue}) <= c.now THEN 'overdue'
                     ELSE 'due' END`
 
@@ -265,7 +275,17 @@ const RECORD_FROM = `breakglass.grants g
        LEFT JOIN breakglass.activations a ON a.activation_id = ga.activation_id
        LEFT JOIN breakglass.revocations r ON r.grant_id = g.grant_id`
 
+/**
+ * The display label of an identity (UXT-4 N6): `human #n` or `service #n`, the same rule as the
+ * audit attribution, never the person's address; NULL for an unknown identity.
+ */
+const LABEL = (column: string) =>
+  `(SELECT CASE WHEN li.kind IN ('human', 'service') THEN li.kind || ' #' || li.label_number END
+      FROM auth.identities li WHERE li.identity_id = ${column})`
+
 const RECORD_COLUMNS = (overdue: string) => `g.grant_id, g.identity_id, g.target_id,
+  ${LABEL('g.identity_id')} AS activated_label, ${LABEL('g.reviewed_by')} AS reviewed_label,
+  ${LABEL('r.revoked_by')} AS revoked_label,
   t.path AS target_path, t.tier AS target_tier,
   ${STATE} AS state, to_jsonb(g.rules) AS rules, g.reason,
   ${TS('g.created_at')} AS created_at, ${TS('g.expires_at')} AS expires_at,
@@ -295,7 +315,7 @@ function recordOf(row: Row): BreakGlassGrantRecord {
       tier: row.text('target_tier'),
     },
     state: row.text('state') as BreakGlassGrantState,
-    activatedBy: { identityId: row.text('identity_id') },
+    activatedBy: { identityId: row.text('identity_id'), label: row.textOrNull('activated_label') },
     rules: Array.isArray(rules) ? rules.filter((r): r is string => typeof r === 'string') : [],
     reason: row.text('reason'),
     createdAt: row.text('created_at'),
@@ -307,7 +327,11 @@ function recordOf(row: Row): BreakGlassGrantRecord {
     review:
       reviewedAt === null || reviewedBy === null || note === null
         ? null
-        : { reviewedBy: { identityId: reviewedBy }, reviewedAt, note },
+        : {
+            reviewedBy: { identityId: reviewedBy, label: row.textOrNull('reviewed_label') },
+            reviewedAt,
+            note,
+          },
     activation:
       activationId === null
         ? null
@@ -325,7 +349,10 @@ function recordOf(row: Row): BreakGlassGrantRecord {
         : {
             kind: revocationKind as BreakGlassRevocationKind,
             cause: row.text('revocation_cause') as BreakGlassRevocationCause,
-            revokedBy: revokedBy === null ? null : { identityId: revokedBy },
+            revokedBy:
+              revokedBy === null
+                ? null
+                : { identityId: revokedBy, label: row.textOrNull('revoked_label') },
             recordedAt: row.text('revocation_at'),
             reason: row.textOrNull('revocation_reason'),
           },
@@ -593,6 +620,64 @@ export async function countBreakGlassUse(
 }
 
 /**
+ * Locks break-glass grant rows in grant-id order (REV-BG R7-1): FOR SHARE by an approval, which
+ * then reads the grant's end truthfully (a revocation waits for it, or commits first and is seen),
+ * FOR UPDATE by a revoke-all or an acceptance before they write operations or the audit chain. One
+ * order for every path that touches a grant row: the identity (where one is locked), then grant
+ * rows, then plan and operation rows, then the audit chain.
+ */
+export async function lockBreakGlassGrants(
+  tx: Tx,
+  grantIds: readonly string[],
+  mode: 'share' | 'update',
+): Promise<void> {
+  const ids = [...new Set(grantIds)].sort()
+  if (ids.length === 0) return
+  await tx.query(
+    'registry.breakglass.lock_grants',
+    `SELECT 1 FROM breakglass.grants WHERE grant_id = ANY ($1::text[])
+      ORDER BY grant_id FOR ${mode === 'share' ? 'SHARE' : 'UPDATE'}`,
+    [ids],
+  )
+}
+
+/**
+ * The grant a plan was made under, as a plan or an approval shows it (UXT-4 N3): its state, its
+ * end and whether an approval can still be given, on the database clock. Not approvable once the
+ * grant was revoked or expired or its holder is no longer an active owner (as the dispatch
+ * admission judges it); a used-up grant still holds. Undefined for an unknown grant.
+ */
+export async function planGrantStatus(
+  q: Queryable,
+  grantId: string,
+): Promise<
+  | {
+      readonly grantId: string
+      readonly state: 'active' | 'expired' | 'revoked' | 'used_up'
+      readonly expiresAt: string
+      readonly approvable: boolean
+    }
+  | undefined
+> {
+  const { rows } = await q.query(
+    'registry.breakglass.plan_grant',
+    `SELECT ${STATE} AS state, ${TS('g.expires_at')} AS expires_at,
+            (g.revoked_at IS NULL AND g.expires_at > c.now AND ${HOLDER_ACTIVE('g')}) AS approvable
+       FROM breakglass.grants g, (SELECT clock_timestamp() AS now) c
+      WHERE g.grant_id = $1`,
+    [grantId],
+  )
+  const row = rows[0]
+  if (row === undefined) return undefined
+  return {
+    grantId,
+    state: row.text('state') as 'active' | 'expired' | 'revoked' | 'used_up',
+    expiresAt: row.text('expires_at'),
+    approvable: row.bool('approvable'),
+  }
+}
+
+/**
  * Whether the grant a plan was made under has ended by revocation or time at the database's
  * clock (the dispatch admission, break-glass.md §8.5); undefined while it holds. A used-up
  * grant still holds: its accepted operations counted their use.
@@ -644,9 +729,13 @@ export async function recordBreakGlassEvent(
   return rows.length === 1
 }
 
-/** The SQL test of a plan body made under grant `$1`. */
+/**
+ * The SQL test of a plan body made under grant `$1`. The body is text and may hold an escaped NUL
+ * (`\u0000`), which is not valid jsonb: the cast goes through the repository's guarded replace
+ * (VC-056), so one such body never makes the grant's end fail to stop the work under it.
+ */
 const UNDER_GRANT = `strpos(b.body, $1) > 0
-  AND b.body::jsonb -> 'content' -> 'breakGlass' ->> 'grantId' = $1`
+  AND (replace(b.body, '\\u0000', '\\ufffd')::jsonb -> 'content' -> 'breakGlass' ->> 'grantId') = $1`
 
 /**
  * Stops everything under an ended grant that has not started (break-glass.md §8.5): its active

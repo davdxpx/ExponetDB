@@ -8,6 +8,8 @@ import { secretExposure } from '../security/secret-scan.ts'
 import {
   BIDI,
   cacheText,
+  ENROLL_OP,
+  enrollOperation,
   enrollPlan,
   job,
   mountApp,
@@ -220,27 +222,43 @@ describe('the node page', () => {
     expect(screen.getByText('No heartbeat received')).toBeInTheDocument()
   })
 
-  it('needs the node id typed before it plans a revocation, on the production frame', async () => {
+  it('creates the revocation plan at once on the production frame; Apply asks for the node id', async () => {
     const user = userEvent.setup()
     const world = new World()
     world.servers = [server({ derivedTier: 'prod' })]
     const { router, container } = mountApp(DETAIL, world)
-    await user.click(await screen.findByRole('button', { name: 'Revoke node' }))
-    const dialog = await screen.findByRole('alertdialog', {
-      name: 'Plan the revocation of this node?',
-    })
+    const button = await screen.findByRole('button', { name: 'Plan revocation' })
     await waitFor(() => expect(container.querySelector('[data-production-frame]')).not.toBeNull())
-    const action = within(dialog).getByRole('button', { name: 'Plan revocation' })
-    expect(action).toHaveAttribute('aria-disabled', 'true')
-    await user.click(action)
+    expect(screen.getByText(/A revoked node does not come back/)).toBeVisible()
     expect(world.changes).toEqual([])
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: NODE } })
-    await waitFor(() => expect(action).not.toHaveAttribute('aria-disabled', 'true'))
-    await user.click(action)
+    await user.click(button)
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(world.changes).toEqual([
       { method: 'POST', path: `/api/v1/nodes/${NODE}/revoke`, body: {} },
     ])
+  })
+
+  it('shows a refused decommissioning below its button with the code', async () => {
+    const user = userEvent.setup()
+    const world = new World()
+    world.failures.set(`POST /api/v1/nodes/${NODE}/decommission`, {
+      status: 409,
+      code: 'REGISTRY_CONFLICT',
+      message: 'The node has open jobs.',
+    })
+    const { router } = mountApp(DETAIL, world)
+    const button = await screen.findByRole('button', { name: 'Plan decommissioning' })
+    await user.click(button)
+    const alert = await waitFor(() => {
+      const found = button.parentElement?.querySelector<HTMLElement>('[data-failure]')
+      if (found === null || found === undefined) throw new Error('no failure')
+      return found
+    })
+    expect(alert).toHaveAttribute('role', 'alert')
+    expect(alert).toHaveTextContent('The node has open jobs.')
+    expect(alert).toHaveTextContent('REGISTRY_CONFLICT')
+    expect(router.state.location.pathname).toBe(DETAIL)
   })
 
   it('plans a job key update and checks the key ids first', async () => {
@@ -280,7 +298,7 @@ describe('the node page', () => {
     expect(
       await screen.findByText('This node is no longer served; no operation is offered.'),
     ).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Revoke node' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Plan revocation' })).toBeNull()
   })
 })
 
@@ -297,7 +315,7 @@ describe('the enrollment token', () => {
       return found
     })
     expect(within(item).getByRole('link', { name: SERVER })).toBeInTheDocument()
-    await user.click(within(item).getByRole('button', { name: 'Reveal token' }))
+    await user.click(await within(item).findByRole('button', { name: 'Reveal token' }))
     await confirmWithCode(user)
 
     const shown = await screen.findByRole('region', { name: 'Enrollment token' })
@@ -332,11 +350,66 @@ describe('the enrollment token', () => {
       return found
     })
     expect(screen.queryByText(TOKEN)).toBeNull()
-    await user.click(within(again).getByRole('button', { name: 'Reveal token' }))
+    // The server lists the token as revealed: no second "Reveal" is offered (REV-DBX P3-4).
     await waitFor(() =>
-      expect(document.getElementById('node-enrollments')?.textContent).toContain('NOT_FOUND'),
+      expect(again.querySelector('[data-token-offer="revealed"]')).toHaveTextContent(
+        'Revealed. It is not shown again.',
+      ),
     )
-    expect(screen.queryByText(TOKEN)).toBeNull()
+    expect(within(again).queryByRole('button', { name: 'Reveal token' })).toBeNull()
+  })
+
+  it('explains a refused reveal when the list was older than the reveal elsewhere', async () => {
+    const user = userEvent.setup()
+    const world = new World()
+    world.enrollPlans = [enrollPlan()]
+    world.tokenState = 'revealable'
+    world.revealed = true
+    mountApp('/infrastructure/nodes', world)
+    const item = await waitFor(() => {
+      const found = document.querySelector(`[data-token="${TOKEN_ID}"]`)
+      if (!(found instanceof HTMLElement)) throw new Error('no token item')
+      return found
+    })
+    await user.click(await within(item).findByRole('button', { name: 'Reveal token' }))
+    await waitFor(() =>
+      expect(document.getElementById('node-enrollments')?.textContent).toContain(
+        'The server no longer reveals this token',
+      ),
+    )
+  })
+
+  it("offers the reveal only until the server's window and says only the applier may reveal (REV-DBX P3-4)", async () => {
+    const world = new World()
+    world.enrollPlans = [enrollPlan()]
+    mountApp(`/infrastructure/servers/${SERVER}`, world)
+    const offer = await waitFor(() => {
+      const found = document.querySelector('[data-token-offer="revealable"]')
+      if (!(found instanceof HTMLElement)) throw new Error('no offer yet')
+      return found
+    })
+    expect(offer).toHaveTextContent('Only you, who applied the plan, can reveal it, once.')
+    cleanup()
+    const over = new World()
+    over.enrollPlans = [enrollPlan()]
+    over.tokenRevealUntil = new Date(Date.now() - 1000).toISOString()
+    mountApp(`/infrastructure/servers/${SERVER}`, over)
+    await waitFor(() =>
+      expect(document.querySelector('[data-token-offer="window_over"]')).not.toBeNull(),
+    )
+    expect(screen.queryByRole('button', { name: 'Reveal token' })).toBeNull()
+  })
+
+  it('says a token applied by another person is not yours to reveal', async () => {
+    const world = new World()
+    world.enrollPlans = [enrollPlan()]
+    world.tokenState = 'none'
+    mountApp(`/infrastructure/servers/${SERVER}`, world)
+    await waitFor(() =>
+      expect(document.querySelector('[data-token-offer="not_yours"]')).toHaveTextContent(
+        'only the person who applied the plan can',
+      ),
+    )
   })
 
   it('is gone after navigating away and back', async () => {
@@ -349,7 +422,7 @@ describe('the enrollment token', () => {
       if (!(found instanceof HTMLElement)) throw new Error('no token item')
       return found
     })
-    await user.click(within(item).getByRole('button', { name: 'Reveal token' }))
+    await user.click(await within(item).findByRole('button', { name: 'Reveal token' }))
     expect(await screen.findByText(TOKEN)).toBeInTheDocument()
     await (router as unknown as { navigate: (o: { href: string }) => Promise<void> }).navigate({
       href: '/infrastructure/nodes',
@@ -361,6 +434,59 @@ describe('the enrollment token', () => {
     })
     await screen.findByRole('heading', { level: 1, name: 'acme-db-01' })
     expect(screen.queryByText(TOKEN)).toBeNull()
+  })
+
+  it('offers no reveal for a failed enrollment, names why and links the operation (UXT-2 F2)', async () => {
+    const world = new World()
+    world.enrollPlans = [enrollPlan()]
+    world.tokenState = 'none'
+    world.operations.set(
+      ENROLL_OP,
+      enrollOperation({
+        state: 'failed',
+        applyOutcome: 'not_applied',
+        verificationOutcome: 'not_applicable',
+        errorCode: 'PRECONDITION_FAILED',
+        failure: {
+          code: 'PRECONDITION_FAILED',
+          message: 'A precondition of this action is not met.',
+          reason: 'node_pki_not_initialized',
+        },
+      }),
+    )
+    mountApp(`/infrastructure/servers/${SERVER}`, world)
+    const offer = await waitFor(() => {
+      const found = document.querySelector('[data-token-offer="failed"]')
+      if (!(found instanceof HTMLElement)) throw new Error('no offer yet')
+      return found
+    })
+    expect(offer).toHaveTextContent('PRECONDITION_FAILED')
+    expect(offer).toHaveTextContent(/agent PKI of this installation is not initialized/)
+    expect(offer).toHaveTextContent('No token was created')
+    expect(within(offer).getByRole('link', { name: 'Open the operation' })).toHaveAttribute(
+      'href',
+      `/changes/operations/${ENROLL_OP}`,
+    )
+    expect(screen.queryByRole('button', { name: 'Reveal token' })).toBeNull()
+  })
+
+  it("offers no reveal while the enrollment runs, nor after the server's window", async () => {
+    const world = new World()
+    world.enrollPlans = [enrollPlan()]
+    world.tokenState = 'none'
+    world.operations.set(ENROLL_OP, enrollOperation({ state: 'running' }))
+    const first = mountApp(`/infrastructure/servers/${SERVER}`, world)
+    await waitFor(() =>
+      expect(document.querySelector('[data-token-offer="running"]')).not.toBeNull(),
+    )
+    expect(screen.queryByRole('button', { name: 'Reveal token' })).toBeNull()
+    first.unmount()
+    world.tokenState = 'reveal_window_over'
+    mountApp(`/infrastructure/servers/${SERVER}`, world)
+    await waitFor(() =>
+      expect(document.querySelector('[data-token-offer="window_over"]')).not.toBeNull(),
+    )
+    expect(screen.queryByRole('button', { name: 'Reveal token' })).toBeNull()
   })
 
   it('shows a failed read of the enrollment plans as failed, not as "no tokens"', async () => {

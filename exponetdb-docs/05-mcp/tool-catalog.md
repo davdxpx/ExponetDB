@@ -27,7 +27,14 @@ tools: §1 to §5, `sessions_list` and `locks_list` of §6, `nodes_list` and
 Phase 8 with the data-read path ([ADR-0028](../01-architecture/adr/0028-data-read-lane.md)).
 The Wave 9 tools (§6 `session_cancel`, `session_terminate`, §7, §8) stay
 unlisted.
-`node_plan` is not offered through MCP (OD-29, F9). The state of each tool on
+`node_plan` is not offered through MCP (OD-29, F9). **[DECIDED]** (maturation
+SEC-02, 2026-12-05, enforcing OD-29 (c)) This no longer rests on the tool list
+alone: the action catalog names no `mcp` client kind for `node.plan` or any
+`nodes.operate` kind (nor for `node.inspect`, a read job: **[OPEN: D-SEC-2]**, owner
+check pending), so the engine refuses an MCP caller planning, applying,
+withdrawing or canceling a node plan (`PERMISSION_DENIED`, deny reason
+`client_kind`), also for a plan in its own name and whatever scopes its grant
+holds. The state of each tool on
 the current commit is in the [G7 record](../14-roadmap/gates/7.md).
 
 **[OBSERVED]** (2026-10-13, `packages/contracts/src/mcp/tools.ts`) The
@@ -70,6 +77,11 @@ so `operation_get`, `operation_list`, `operation_cancel`, `plan_apply` and
 `migration_verify` are `openWorldHint: true` and say so in their descriptions;
 their definitions changed, so their `toolVersion` is raised (`migration_verify`
 3, the others 2) and the new digests are pinned.
+**[DECIDED]** (maturation F-09, 2026-12-05) The same five tools carry, for a
+failed statement, `migrations[].condition` and `nextSteps` (no server
+message text, review REV-MIG P1-2)
+([`failure-and-recovery.md` §1.1](../04-migrations/failure-and-recovery.md#11-a-failed-statement-explained-e1));
+`toolVersion` raised again (`migration_verify` 5, the others 4; review REV-MIG removed the server message and added `fix_forward`).
 `backups_list` is `served` as well (`backups.read` at the cluster; the backup catalog of `packages/application/src/backups.ts`, repository summaries without location or secret). The cancel and terminate actions are REST
 only (`POST /targets/{t}/sessions/{pid}/cancel` and `/terminate`); no MCP
 tool offers them.
@@ -167,7 +179,7 @@ cancels one by the `queryId` the agent chose. Every read is audited as
 | Tool | Scope | Ann. | Input | Output | REST | Wave |
 |---|---|---|---|---|---|---|
 | `plan_get` | the read scope of the plan's kind at a scope covering its subject (OD-26 (c); `plans.approve` admits only a Web App session, never an MCP token) | RO | `planId` | plan body, decision, state, requirements, approval status | `GET /plans/{id}` | 7, served |
-| `plan_apply` | depends on plan kind and tier: `migrations.apply:nonprod` / `migrations.apply:prod` for the plans of `migration_plan` and `migration_rollback_plan`, the only plans an MCP client creates (a plan is bound to its creator and client; no node plans, OD-29) | D, I | `planId` | operation handle: state (`queued`, `awaiting_approval` + `approvalUrl`, …) | `POST /plans/{id}/apply` | 7, served |
+| `plan_apply` | depends on plan kind and tier: `migrations.apply:nonprod` / `migrations.apply:prod` for the plans of `migration_plan` and `migration_rollback_plan`, the only plans an MCP client creates (a plan is bound to its creator and client; no node plans, OD-29: the engine refuses an MCP client every node kind, SEC-02) | D, I | `planId` | operation handle: state (`queued`, `awaiting_approval` + `approvalUrl`, …) | `POST /plans/{id}/apply` | 7, served |
 | `plan_withdraw` | the identity and client that created the plan, with the plan kind's permission | I | `planId` | withdrawn plan | `POST /plans/{id}/withdraw` | 7, served |
 | `operation_get` | read scope of the kind | RO | `operationId` | state, per-step outcomes (apply/verification), per-migration outcomes (with the L0 `gate` of a migration the pre-commit gate rolled back), events | `GET /operations/{id}` | 7, served |
 | `operation_list` | read scope | RO | filters: target, kind, state, actor (`self` or `any`; absent = any, as REST) | the operations this grant can see, each decided by the engine | `GET /operations` | 7, served |
@@ -286,8 +298,11 @@ blocking rules on its second line (`Blocked by: <rule ids>. Resolution
 fix_input: …`), and of a plan that requires something the requirements and
 their rules: a denied plan stays a result (it is stored for explanation), so
 an agent that checks only `isError` still reads the blockers first. A failed
-operation carries `failure` `{code, message, remediation, changedBindings}`
-(for a plan that went stale in the queue: what changed). Withdrawing a plan
+operation carries `failure` `{code, message, remediation, reason, changedBindings}`
+(for a plan that went stale in the queue: what changed; for a missing setup
+step, maturation DBX, the `reason` code and that reason's fix as
+`remediation`, error-model.md §4.2; `operation_get`, `operation_list`,
+`operation_cancel` and `plan_apply` 5, `migration_verify` 6). Withdrawing a plan
 its creator already withdrew returns the plan again instead of
 `PLAN_STALE`. `DATA_READ_NOT_PERMITTED` with `details.reason`
 `target_memory_unlimited` is `ask_admin` with the remediation to declare the

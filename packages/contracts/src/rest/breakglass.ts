@@ -88,6 +88,10 @@ export const BreakGlassRevokeAllResultSchema = z
     plansInvalidated: z.int().min(0),
     operationsStopped: z.int().min(0),
     observedAt: TimestampSchema,
+    replayed: z.boolean().optional().meta({
+      description:
+        'True when the Idempotency-Key was used before with the same body. An emergency stop always runs: a retry revokes what is open now and answers that, never the earlier answer (REV-BG R3-1).',
+    }),
   })
   .meta({ id: 'BreakGlassRevokeAllResult' })
 
@@ -124,9 +128,20 @@ export const BreakGlassTimelineEntrySchema = z
   .object({
     at: TimestampSchema,
     kind: z.enum(BREAK_GLASS_TIMELINE_KINDS),
-    actor: z.object({ identityId: IdentityIdSchema }).nullable().meta({
-      description: 'The person, or null for the system (the worker, a database trigger).',
-    }),
+    actor: z
+      .object({
+        identityId: IdentityIdSchema,
+        label: z
+          .string()
+          .regex(/^(human|service) #[0-9]+$/)
+          .nullable()
+          .optional()
+          .meta({ description: 'The person as the audit names them: human #n (UXT-4 N6).' }),
+      })
+      .nullable()
+      .meta({
+        description: 'The person, or null for the system (the worker, a database trigger).',
+      }),
     planId: PlanIdSchema.nullable(),
     operationId: OperationIdSchema.nullable(),
     detail: z
@@ -349,7 +364,17 @@ export const NotificationSchema = z
       tier: TierSchema.nullable(),
       rules: z.array(z.string().max(128)).max(32),
       expiresAt: TimestampSchema.nullable(),
-      activatedBy: z.object({ identityId: IdentityIdSchema }).nullable(),
+      activatedBy: z
+        .object({
+          identityId: IdentityIdSchema,
+          label: z
+            .string()
+            .regex(/^(human|service) #[0-9]+$/)
+            .nullable()
+            .optional()
+            .meta({ description: 'The person as the audit names them: human #n (UXT-4 N6).' }),
+        })
+        .nullable(),
       riskTier: BreakGlassRiskTierSchema.nullable(),
       notificationMode: BreakGlassNotificationModeSchema.nullable(),
     }),

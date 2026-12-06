@@ -3,6 +3,8 @@ import { AuthError } from '@exponetdb/auth'
 import {
   type AccessRole,
   type EnrollmentTokenReveal,
+  type EnrollmentTokenStatusList,
+  EnrollmentTokenStatusListSchema,
   type Node,
   type NodeCertificates,
   NodeCertificatesSchema,
@@ -402,6 +404,53 @@ export class NodeUseCases {
    * gateway's memory, and an external cluster's server certificate is never
    * probed.
    */
+  /**
+   * The caller's own enrollment tokens with the server's reveal window (maturation DBX, REV-DBX
+   * P3-4): only rows whose reveal belongs to the caller, so the answer says nothing about the
+   * tokens of others; never a redeem hash, a bind key or a secret.
+   */
+  async tokens(caller: CallerLike): Promise<EnrollmentTokenStatusList> {
+    await this.#h.authorize(this.#h.store, 'node.enrollment_token.list', caller, {
+      kind: 'installation',
+    })
+    const identityId = this.#h.planActor(caller).identityId
+    const { rows } = await this.#h.store.query(
+      'application.nodes.own_tokens',
+      `SELECT t.token_id, t.server_id, t.created_by_operation_id, t.state,
+              t.reveal_until > clock_timestamp() AS window_open,
+              to_char(t.reveal_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS reveal_until,
+              to_char(t.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires_at
+         FROM nodes.enrollment_tokens t
+        WHERE t.reveal_by = $1
+        ORDER BY t.reveal_until DESC, t.token_id DESC
+        LIMIT 51`,
+      [identityId],
+    )
+    const stateOf = (state: string, open: boolean) =>
+      state === 'created'
+        ? open
+          ? ('revealable' as const)
+          : ('reveal_window_over' as const)
+        : state === 'issued'
+          ? ('revealed' as const)
+          : state === 'used'
+            ? ('used' as const)
+            : ('expired' as const)
+    return EnrollmentTokenStatusListSchema.parse({
+      items: rows.slice(0, 50).map((r) => ({
+        tokenId: r.text('token_id'),
+        serverId: r.text('server_id'),
+        operationId: r.text('created_by_operation_id'),
+        state: stateOf(r.text('state'), r.bool('window_open')),
+        revealUntil: r.text('reveal_until'),
+        expiresAt: r.textOrNull('expires_at'),
+      })),
+      truncated: rows.length > 50,
+      source: 'live',
+      observedAt: new Date(this.#h.clock.nowMs()).toISOString(),
+    })
+  }
+
   async certificates(caller: CallerLike): Promise<NodeCertificates> {
     await this.#h.authorize(this.#h.store, 'node.certificate.list', caller, {
       kind: 'installation',

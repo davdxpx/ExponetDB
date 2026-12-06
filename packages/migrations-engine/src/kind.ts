@@ -30,6 +30,7 @@ import {
   type ResumeBinding,
 } from './content.ts'
 import { type MigrationKindDeps, projectRegistry } from './deps.ts'
+import { discardedBindings } from './discard.ts'
 import { MigrationError } from './errors.ts'
 import { evidenceTrust, readEvidenceTarget } from './evidence.ts'
 import { boundExceptionsHold, executionRolesFor } from './execution-roles.ts'
@@ -53,6 +54,7 @@ import {
   writeVerificationMirror,
 } from './records.ts'
 import { readBack, resumeLog } from './resume.ts'
+import { conditionOf } from './sqlstate.ts'
 import { appliedElsewhere, readRevision, type StoredRevision } from './store.ts'
 import { ledgerHashOf, readTargetState } from './target.ts'
 import { type VerificationRun, verifyMigration } from './verification.ts'
@@ -297,6 +299,9 @@ export class MigrationApplyKind implements OperationKind {
     }
     const registry = await this.#registryBindings(content)
     if (registry.changed.length > 0 || registry.target === undefined) return registry.changed
+    // Review REV-MIG P2-2: a revision discarded after planning is never applied.
+    const discarded = await discardedBindings(this.#deps.store, content)
+    if (discarded.length > 0) return discarded
     const live = await this.#liveBindings(content, registry.target, options.signal)
     if (live.length > 0) return live
     return this.#evidenceBindings(content)
@@ -648,7 +653,7 @@ export class MigrationApplyKind implements OperationKind {
             statementIndex: step.statementIndex,
             sqlstate: step.sqlstate,
             errorCode: step.errorCode,
-            gate: step.gate,
+            gate: withStatementFailure(step.gate, step),
           })
           await this.#audit(tx, ctx, content, 'migration.failed', [item], {
             status: 'failed',
@@ -1186,4 +1191,20 @@ export function aggregate(
   if (applied.some((p) => p.verificationOutcome === 'failed')) return 'failed'
   if (applied.length < planned) return 'partial'
   return 'passed'
+}
+
+/**
+ * The failed statement's explanation kept with the progress row (maturation F-09), in the row's
+ * `gate` document under `failure` (no schema change): the SQLSTATE's condition name only.
+ * PostgreSQL's message and hint are never read or kept: they can quote row values (an invalid
+ * cast of existing data, a RAISE of a query result), and the operation is readable with
+ * `targets.read`, which is not `data.read` (review REV-MIG P1-2).
+ */
+export function withStatementFailure(
+  gate: JsonObject | null,
+  step: { readonly sqlstate: string | null },
+): JsonObject | null {
+  const condition = conditionOf(step.sqlstate)
+  if (condition === null) return gate
+  return { ...(gate ?? {}), failure: { condition } }
 }
