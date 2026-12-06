@@ -152,6 +152,16 @@ export function ApprovalsPage(): ReactNode {
   )
 }
 
+/**
+ * Whether an agent proposed the plan: the server's `actor.agent` fact (maturation AGT) when the
+ * review carries it, else, for a server without the fact, a plan made through MCP.
+ */
+function agentProposed(item: ApprovalQueueItem): boolean {
+  const actor = item.review?.plan.actor
+  const agent = actor !== undefined && 'agent' in actor ? actor.agent : undefined
+  return agent ?? item.actorClient === 'mcp'
+}
+
 const CLIENTS: Readonly<Record<ApprovalQueueItem['actorClient'], MessageKey>> = {
   web: 'approvals.via.web',
   rest: 'approvals.via.rest',
@@ -245,8 +255,8 @@ function QueueItem({
         <dt className="text-foreground-lighter">{t('approvals.item.approvals')}</dt>
         <dd className="m-0">{t('approvals.item.count', { given, required: item.required })}</dd>
       </dl>
-      {/* TODO(maturation AGT): key this on the plan actor's `agent` once ActorSchema.agent is on main. */}
-      {item.actorClient === 'mcp' ? (
+      {/* Maturation AGT: the actor's `agent` fact (not a person in the Web App or the CLI). */}
+      {agentProposed(item) ? (
         <p role="note" className="text-sm text-warning-600">
           {t('approvals.item.agent')}
         </p>
