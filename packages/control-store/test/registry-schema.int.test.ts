@@ -908,6 +908,8 @@ describe('upgrade from the accepted G3B schema', () => {
         '01M93Y8Y45Z9G5RCGX6NM0VH4E',
         // The plan set of a window step-up (maturation review REV-APR P1-1).
         '01M9448J7KT2DYMG3G1RGW5ASH',
+        // Maturation initiative, UXT-3 F-2 (2026-12-05): time-bound role bindings.
+        '01M9426BME9AS2JV2C8Y5PZYD2',
         // Break-glass v2 (maturation BG, 2026-12): the lifecycle and the notification outbox.
         '01M93WN10PSR255YCCAVMG5VK7',
         '01M93WN1ZZDNKQ52TNYJ73X5JG',

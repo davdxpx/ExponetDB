@@ -2400,6 +2400,18 @@ History:
 
 - **Status.** OPEN (raised 2026-12-05 by the maturation workstream STAB, finding STB-05, kept
   open by the review REV-STAB F2). Pre-existing: these kinds never had a dispatch re-check.
+- **Provisional decision.** Option (a) is adopted provisionally by the orchestrating session's
+  [D-25](../14-roadmap/maturation/decisions.md) (2026-12-05, review REV-ACC R-1), because
+  time-bound and incident access make a lapsed applier routine: the access kinds re-check the
+  applier's live authority (`planAuthorityHolds`) and the approvals at dispatch, without the
+  registry policy re-check, and fail `GRANT_REVOKED` before anything runs. The exemption list is
+  empty. Stays open for the owner's confirmation. **Remainder** (REV-ACC R-11): the dispatch
+  re-check holds the kind's base permission (`access.manage`, `policy.manage`) only; the
+  access engine's owner-only and anti-escalation rules (`access.owner-only`,
+  `access.no-self-escalation`, `access.policy-safety`) run at plan and apply, not again at
+  dispatch, so an applier demoted from owner to admin between apply and dispatch still has an
+  owner-only change run. Closing it needs `reevaluateAccessPlan` for the recorded actor in the
+  dispatch transaction.
 - **Question.** The worker's dispatch admission re-checks authority, policy and approvals for
   every kind it runs except the five `access.*` kinds (`access.role_binding.create`,
   `access.role_binding.delete`, `access.identity.enable`, `access.identity.erase`,
@@ -2592,3 +2604,27 @@ the session. **[DECIDED]** 2026-10-13, source: the owner
 | # | Date | Topic | Decision |
 |---|---|---|---|
 | S11 | 2026-10-21 | Server providers with logos | "Real icons give an application a lot of quality; they are no dependency once copied into the project." The `provider` of a server becomes a long list of well-known providers, each shown with its logo to the left of its name. The selection of the providers and the source of the logos are the implementing session's choice: the list in [`../01-architecture/domain-model.md` §3.2](../01-architecture/domain-model.md#32-physical-layer) (additive; the four Wave 4 values keep their meaning; [OD-49](#od-49-the-server-provider-enum-and-apiv1-ga) for GA) |
+
+## OD-95. Time-bound access defaults
+
+**[OPEN]** (raised 2026-12-05 by the maturation workstream ACC, finding F-2 of
+the UXT-3 walkthrough.) Role bindings may now end
+([`../08-auth-and-security/authorization.md` §3.2](../08-auth-and-security/authorization.md#32-time-bound-bindings-and-incident-access)).
+The workstream took these defaults; each is reversible in code:
+
+1. A binding without an end that reaches production stays allowed (the
+   maturation order said so) and is flagged in the access review. Option: an
+   owner-only policy parameter that requires an end for production-reaching
+   bindings of non-owners.
+2. The incident preset grants `viewer`, `operator` or `developer` on one
+   target for at most 24 hours with a reason. A built-in **data reader** role
+   (`targets.read`, `schema.read`, `data.read`, nothing else) would make the
+   narrowest incident grant possible; it needs a new role, a new Control Store
+   bundle seeding it and a contract change of `RoleId`. Not built.
+3. Longest end of any binding: 365 days (the Control Store allows 366).
+4. The access review shows no last use of a binding: recording it would
+   write on every authorized request. Option: a throttled per-binding
+   last-use record like the API keys' (5 minutes).
+5. Incident access needs no second person; an approval rule for production
+   access grants (UXT-3 F-S4) is a separate question for the approvals work.
+

@@ -20,6 +20,7 @@ import {
 } from '@exponetdb/ui-patterns'
 import type { ReactNode } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
+import { accessFacts } from './access-facts.tsx'
 import { actorKindLabel, eventLinks, outcomeLabel, phaseLabel } from './event-model.ts'
 import type { AuditEvent } from './keys.ts'
 
@@ -217,6 +218,7 @@ export function EventDetails({
     ...(event.subject.nodeId === null
       ? []
       : [{ id: 'node', label: t('audit.details.node'), value: code(event.subject.nodeId) }]),
+    ...accessFacts(event),
     {
       id: 'reason',
       label: t('audit.details.reason'),

@@ -77,6 +77,9 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // descriptions (timestamps, entity ids, observation source) to keep tool-list headroom (REV-AGT P3-3).
 // Re-pinned 2026-12-05 (REV-AGT addendum): plan_list client filter, untrusted lint messages
 // (migration_lint, migration_validate open-world), nextAction values described again.
+// Re-pinned 2026-12-05 (maturation ACC, F-3 and REV-ACC R-4): audit_search at toolVersion 4, its
+// events carry `access` (who got what in an access change) and its description says access
+// completions name the applier as actor; every list holding audit_search changes.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
@@ -84,19 +87,19 @@ const PINNED: Record<string, { tools: number; digest: string }> = {
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:832d53f31d293bd7bf5dcb77cc83ff0787346a77a827171535cdbfbd51c12614',
+    digest: 'sha256:5644e49299727bc7c82691731cf0f3e9d0366a978b0459a956fdc932ff9e7c18',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:9ae40c8f0a2bc4a8b85e8fddca5fa1dc524a21747f3883b12363426c002d4b1c',
+    digest: 'sha256:d5296c935159bdfcb162e038d80dbb7fd111eab85af69a443dc9edc5e465d7c9',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:4b418ac8cb50c9f1a61ab8e35ff57863e49c395bacb742f083b49bb2e8d12353',
+    digest: 'sha256:3c539a02c6b2a2c8ec92b33b9c01a56df50dd28ef0bbdee0c724759a4df7bd12',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:fa23b1297f2e079b18e60ebcfcbf2053142e7b3fd701e53052d0f6a3535e8378',
+    digest: 'sha256:a1491e752c0260ab8c14ef149a072d20511a8ae2d8bdcd58230f9bfddd4e0bf7',
   },
 }
 
