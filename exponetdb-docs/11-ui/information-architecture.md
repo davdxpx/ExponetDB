@@ -514,6 +514,26 @@ else on this page still holds.
   `requires: ['capability:backup.list']`); the shell renders a named state
   (unreachable, suspended, node offline, not supported on this version) instead
   of a broken page.
+- **[DECIDED, UXT-3 round 2 F-9]** The navigation offers only what the person
+  can use: a fleet page whose `permission:` requirements the person holds at
+  no scope (`Me.effectivePermissions`) is left out of the section menu, the
+  phone sheet and the command menu, and a section without such a page is left
+  out of the rail (Audit needs `audit.read`; the Access pages other than the
+  person's own clients and "Connect a client" need `access.read`; Policies
+  `access.read`; Notifications `policy.manage`; Break-glass `policy.manage` or
+  `breakglass.activate`, since it also lists the person's own grants). A
+  section whose first page is left out goes to its first page that is not. It
+  is a reading aid: a page reached by its address still shows the server's
+  refusal. On the SQL page a person without `data.read` for the target gets
+  Run and Explain disabled with a note naming the permission and the tier, and
+  the saved queries and history say why they are not shown instead of reading
+  and failing; writing, saving and templates stay. The audit page shows its
+  filters only to someone holding `audit.read`, and the event details sit
+  beside the table only from 1536 px (below that, under it, brought into
+  view).
+- **[DECIDED, UXT-4 round 2]** A page-nav row (`PageNav`) that scrolls on a
+  narrow screen fades the edge past which links are hidden, so a phone at
+  390 px shows that the Migrations views (and every other such row) go on.
 
 **[OBSERVED]** (Wave 8, `apps/web/src/features/target/`) Target pages live
 under `/_app/t/$product/$project/$environment`. Each parameter must match the

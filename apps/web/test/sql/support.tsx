@@ -40,6 +40,8 @@ type Answer = { readonly status: number; readonly body: unknown }
 
 export class SqlWorld extends TargetWorld {
   readonly sent: Sent[] = []
+  // A person who may read data here: the page offers Run, Explain and the lists only then (F-9).
+  override permissions: TargetWorld['permissions'] = ['data.read']
   /** The classification of a text; the default classifies statement by statement. */
   classify: (sql: string) => Answer = (sql) => ({ status: 200, body: classifyText(sql) })
   run: (body: { sql: string; queryId: string; maxRows?: number }) => Answer = (body) => ({

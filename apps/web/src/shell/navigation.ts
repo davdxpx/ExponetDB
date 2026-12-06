@@ -167,6 +167,11 @@ export interface NavItem {
   /** A shortcut of the registry that goes to this page, when the page has its own. */
   readonly shortcut?: CommandShortcutId
   readonly requires: readonly Requirement[]
+  /**
+   * The permissions of which any one shows the page in the navigation, when that differs from
+   * its `permission:` requirements (a page that also serves the person's own records).
+   */
+  readonly shownWith?: readonly string[]
   readonly wave?: '9'
 }
 
@@ -317,14 +322,16 @@ export const GLOBAL_NAV: readonly NavItem[] = [
     label: 'Policies',
     path: '/settings/policies',
     section: 'settings',
-    requires: [],
+    // `GET /policy-settings` is an access read.
+    requires: ['permission:access.read'],
   },
   {
     id: 'notifications',
     label: 'Notifications',
     path: '/settings/notifications',
     section: 'settings',
-    requires: [],
+    // The inbox and the channels are both `policy.manage` reads.
+    requires: ['permission:policy.manage'],
   },
   {
     id: 'installation',
@@ -339,6 +346,8 @@ export const GLOBAL_NAV: readonly NavItem[] = [
     path: '/settings/break-glass',
     section: 'settings',
     requires: ['permission:policy.manage'],
+    // The page also lists the person's own grants, which `breakglass.activate` reads.
+    shownWith: ['policy.manage', 'breakglass.activate'],
   },
 ]
 
@@ -356,10 +365,39 @@ export function sectionOf(pathname: string): NavSection | undefined {
   )
 }
 
+/**
+ * Whether the navigation offers a page to a person holding `held` (UXT-3 round 2 F-9): every
+ * permission it requires, or any of its `shownWith`. `held` undefined offers every page. It is a
+ * reading aid like the page gates: the server decides every request, and a page reached by its
+ * address still shows its refusal.
+ */
+export function navItemShown(item: NavItem, held: ReadonlySet<string> | undefined): boolean {
+  if (held === undefined) return true
+  if (item.shownWith !== undefined) return item.shownWith.some((name) => held.has(name))
+  return item.requires.every(
+    (requirement) =>
+      !requirement.startsWith('permission:') || held.has(requirement.slice('permission:'.length)),
+  )
+}
+
 /** The pages of a section, its section menu; a section with one page has none. */
-export function sectionMenu(section: SectionId): readonly NavItem[] {
-  const pages = GLOBAL_NAV.filter((item) => item.section === section)
+export function sectionMenu(section: SectionId, held?: ReadonlySet<string>): readonly NavItem[] {
+  const pages = GLOBAL_NAV.filter((item) => item.section === section && navItemShown(item, held))
   return pages.length > 1 ? pages : []
+}
+
+/**
+ * The rail sections a person is offered: a section none of whose pages the person can use is
+ * left out, and a section whose first page is not offered goes to its first page that is.
+ */
+export function shownSections(held: ReadonlySet<string> | undefined): readonly NavSection[] {
+  return NAV_SECTIONS.flatMap((section) => {
+    const pages = GLOBAL_NAV.filter((item) => item.section === section.id)
+    const shown = pages.filter((item) => navItemShown(item, held))
+    if (pages.length === 0 || shown.some((item) => item.path === section.path)) return [section]
+    const first = shown[0]
+    return first === undefined ? [] : [{ ...section, path: first.path }]
+  })
 }
 
 export type TargetSection = (typeof TARGET_SECTIONS)[number] | 'overview'

@@ -71,7 +71,7 @@ export function EventTable({
               <UntrustedName name={event.actor.label} label={t('audit.column.actor')} />
             </TableCell>
             <TableCell>
-              <code className="font-mono text-xs">{event.action}</code>
+              <code className="font-mono text-xs break-all">{event.action}</code>
             </TableCell>
             <TableCell>
               {event.subject.targetPath === null ? (
