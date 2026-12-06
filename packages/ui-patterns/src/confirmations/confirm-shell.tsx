@@ -118,6 +118,12 @@ export interface ConfirmDialogBaseProps {
   readonly alternative?: ConfirmAlternative
   /** The tier the change applies to: production gets the reserved production frame and cue. */
   readonly tier?: PlanTier
+  /**
+   * Where focus goes when the dialog closes. By default it returns to the trigger; a caller whose
+   * trigger leaves with the action (a banner strip that a revocation removes) prevents that and
+   * moves focus itself, so it never falls to the document body.
+   */
+  readonly onCloseAutoFocus?: (event: Event) => void
 }
 
 type ContentSize = 'small' | 'medium' | 'large'
@@ -130,7 +136,11 @@ export function ConfirmRoot({
   trigger,
   size,
   children,
-}: Pick<ConfirmDialogBaseProps, 'open' | 'defaultOpen' | 'onOpenChange' | 'trigger'> & {
+  onCloseAutoFocus,
+}: Pick<
+  ConfirmDialogBaseProps,
+  'open' | 'defaultOpen' | 'onOpenChange' | 'trigger' | 'onCloseAutoFocus'
+> & {
   readonly size: ContentSize
   readonly children: ReactNode
 }): ReactNode {
@@ -141,6 +151,7 @@ export function ConfirmRoot({
       <AlertDialogContent
         ref={contentRef}
         size={size}
+        {...(onCloseAutoFocus === undefined ? {} : { onCloseAutoFocus })}
         onOpenAutoFocus={(event) => {
           // A typed confirmation starts in its field; every other dialog on Cancel
           // (the alert dialog's own default, the least destructive control).
