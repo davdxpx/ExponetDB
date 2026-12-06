@@ -586,6 +586,23 @@ describe('the migration draft', () => {
     })
   }
 
+  it('says a write in Draft mode becomes a plan, without the read-path refusal code (F13)', async () => {
+    const w = world()
+    mountSql(`${SQL}?mode=draft`, w)
+    const area = await editor()
+    type(area, 'ALTER TABLE public.orders ADD COLUMN note text')
+    await classified(w)
+    const panel = await waitFor(() => {
+      const found = document.querySelector('[data-block="sql-classification"] [data-read-path]')
+      if (found === null) throw new Error('no read-path line')
+      return found
+    })
+    expect(panel.textContent).toBe(
+      'This text changes the database: it becomes a migration plan and never runs from here.',
+    )
+    expect(document.body.textContent).not.toContain('QUERY_NOT_READ_ONLY')
+  })
+
   it('lints a bundle draft with a failing verify skeleton and creates a plan, never applying', async () => {
     const w = world()
     const { router } = mountSql(`${SQL}?mode=draft`, w)

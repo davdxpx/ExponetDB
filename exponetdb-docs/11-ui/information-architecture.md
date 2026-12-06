@@ -534,6 +534,11 @@ else on this page still holds.
 - **[DECIDED, UXT-4 round 2]** A page-nav row (`PageNav`) that scrolls on a
   narrow screen fades the edge past which links are hidden, so a phone at
   390 px shows that the Migrations views (and every other such row) go on.
+- **[DECIDED, UXT-4 round 2 F13, F8]** In Draft mode the SQL classification
+  says whether the text changes the database (it becomes a migration plan) or
+  only reads; it no longer prints the read path's refusal code, which belongs
+  to Query mode. The account's session list shows when each session ends if
+  unused (`idleExpiresAt`) beside when it ends at the latest.
 
 **[OBSERVED]** (Wave 8, `apps/web/src/features/target/`) Target pages live
 under `/_app/t/$product/$project/$environment`. Each parameter must match the
