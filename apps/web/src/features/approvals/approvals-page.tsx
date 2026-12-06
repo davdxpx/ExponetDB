@@ -17,13 +17,14 @@ import {
   useNavigate,
 } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
-import { Fragment, type ReactNode, useEffect, useId, useState } from 'react'
+import { type ReactNode, useEffect, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { describeError, type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { operationOf } from '../../lib/navigation/links.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { approvalQueueQuery, operationQuery } from '../plans/keys.ts'
 import { planPath } from '../plans/plan-model.ts'
+import { SummarySentence } from '../plans/summary-sentence.tsx'
 import { AuthorizationWindows } from './authorization-windows.tsx'
 import { BatchApproval } from './batch-approve.tsx'
 import { useFragmentBinding } from './fragment-binding.ts'
@@ -151,43 +152,6 @@ export function ApprovalsPage(): ReactNode {
   )
 }
 
-/**
- * What the plan changes in one sentence (UXT-5 N3): ExponetDB's own text with each `{fact}`
- * rendered inert (names, paths and migration names are data the server marks untrusted).
- */
-function SummarySentence({
-  summary,
-}: {
-  readonly summary: NonNullable<ApprovalQueueItem['summary']>
-}): ReactNode {
-  const byName = new Map(summary.facts.map((f) => [f.name, f]))
-  const parts = summary.sentence.split(/(\{[A-Za-z][A-Za-z0-9_]*\})/)
-  return (
-    <p className="m-0 text-sm" data-summary-sentence="">
-      {parts.map((part, i) => {
-        const match = /^\{(.+)\}$/.exec(part)
-        const fact = match === null ? undefined : byName.get(match[1] ?? '')
-        return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed sentence
-          <Fragment key={i}>
-            {fact === undefined ? (
-              match === null ? (
-                part
-              ) : (
-                '…'
-              )
-            ) : fact.data ? (
-              <UntrustedName name={fact.value} label={fact.label} maxCodePoints={200} />
-            ) : (
-              fact.value
-            )}
-          </Fragment>
-        )
-      })}
-    </p>
-  )
-}
-
 const CLIENTS: Readonly<Record<ApprovalQueueItem['actorClient'], MessageKey>> = {
   web: 'approvals.via.web',
   rest: 'approvals.via.rest',
@@ -285,6 +249,14 @@ function QueueItem({
       {item.actorClient === 'mcp' ? (
         <p role="note" className="text-sm text-warning-600">
           {t('approvals.item.agent')}
+        </p>
+      ) : null}
+      {/* UXT round 2 F11: a plan that overrides rules runs under break-glass; say so on the card. */}
+      {(item.review?.plan.overriddenRules.length ?? 0) > 0 ? (
+        <p role="note" className="text-sm text-warning-600" data-break-glass="">
+          {t('approvals.item.breakGlass', {
+            count: item.review?.plan.overriddenRules.length ?? 0,
+          })}
         </p>
       ) : null}
       {item.ownPlan ? (

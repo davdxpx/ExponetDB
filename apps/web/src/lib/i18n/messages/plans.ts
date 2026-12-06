@@ -197,6 +197,7 @@ export const plansMessages = {
   'plans.approve.done': 'Approved.',
   'plans.approve.doneCooling':
     'Approved. The plan can be applied from {time}, with a fresh confirmation.',
+  'plans.approve.whatItDoes': 'What it changes',
   'plans.reject.button': 'Reject',
   'plans.reject.title': 'Reject this plan?',
   'plans.reject.description':
@@ -332,6 +333,8 @@ export const plansMessages = {
   'approvals.item.clientName': 'Client name',
   'approvals.item.clientUnverified': ', its own name, not verified',
   'approvals.item.decideBy': 'Decide by',
+  'approvals.item.breakGlass':
+    'Runs under break-glass: it overrides policy rules ({count}); its plan page names them and the grant.',
   'approvals.item.approvals': 'Approvals',
   'approvals.item.count': '{given} of {required} given',
   'approvals.item.agent': 'An agent proposed this plan through MCP; it cannot approve it.',
