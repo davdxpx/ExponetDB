@@ -18,6 +18,10 @@ describe('meaningfulText in the Web App equals the contracts version', () => {
       '7',
       '…',
       '— —',
+      '\u3164',
+      '\u115F\u1160',
+      '\uFFA0 \u3164\u200B',
+      '\u3164x',
     ]) {
       expect(web(input), JSON.stringify(input)).toBe(server(input))
     }

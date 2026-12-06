@@ -8,7 +8,7 @@ export const accessLifecycleMessages = {
   // ----- time-bound bindings and incident access (binding form) -----
   'access.terms.ends': 'Access ends',
   'access.terms.ends.hint':
-    'The end is set on the server clock when the plan is created and named in the plan. Access stops at that moment.',
+    'The end is set on the server clock when the plan is created and named in the plan. Access stops at that moment, also if the plan waits for an approval: a long wait shortens the access, and a plan approved after its end is refused.',
   'access.terms.ends.never': 'No end (stays until removed)',
   'access.terms.ends.hours': 'After {hours} hours',
   'access.terms.ends.hour': 'After 1 hour',
