@@ -353,4 +353,5 @@ state: a `canceled` read whose deadline passed and for which no cancel was reque
 regression case "reports QUERY_TIMEOUT also when the worker stopped the read at its deadline
 before serve looked" (fails before, passes after); the existing assertions are unchanged.
 
-**Runs.** See below.
+**Runs.** `data-read-lane.int.test.ts` 30 of 30; `packages/diagnostics` integration 7 files, 527
+passed; `apps/server` integration 38 files, 480 passed.
