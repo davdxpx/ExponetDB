@@ -226,3 +226,110 @@ frozen bundles byte-identical); `packages/operations` unit 17 / integration 63 p
 `packages/audit` integration 50 passed; `packages/migrations-engine` integration 263 passed;
 `apps/server` unit 223 passed, `http-migrations`, `http-nodes`, `http-backups`, `node-operations`
 65 passed.
+
+## Flaky test: `http-performance` "serves the sampled statement statistics" (2026-12-05)
+
+**Symptom.** CI run 47576460470 (job 145850809296, head `21197fe`): after `work(1)`,
+`sampleStatements()`, `work(12)`, `sampleStatements()`, the `GET /query-stats` answer had no
+statement `public.accounts WHERE id = $1` (`expected undefined to match object { calls: 12 }`).
+
+**Root cause [OBSERVED].** `packages/diagnostics/test/performance.int.test.ts` tests the
+sampler's reset case with `SELECT pg_stat_statements_reset()`, which without arguments clears the
+statistics of the **whole cluster**, on the shared PostgreSQL 16, 17 and 18 test servers. CI runs
+two packages' integration suites at once (`turbo run test:integration --concurrency=2`), so the
+diagnostics suite can reset the PG 17 cluster between the two samples of `http-performance`. The
+second sample then sees a new `stats_reset` mark, records the `stats_reset` discontinuity and, as
+designed, no delta (a reset erases what happened before it); the statement has no delta to
+serve. The sampler behaves correctly; the tests interfered through shared state. The other
+candidates were not shown to cause it: the statement key is per database and user, the read's
+`limit=500` and `order=calls` do not cut a 12-call statement of a small test database, eviction
+needs the cluster's default 5 000 entries, and the sampler's top 200 by total time was not
+reproduced as a cause; the cluster-wide reset reproduces the exact failure.
+
+**Reproduction (deterministic).** A scratch copy of the test that runs a full reset from another
+database of the same cluster between the two samples fails with exactly the CI message; with the
+fix, the same scratch copy issuing the reset through the lock mid-window passes (the reset waits
+for the window). The scratch file was not committed: a test that resets the shared cluster's
+statistics is itself an interference source.
+
+**Fix.** `packages/testkit` `withStatementStatistics(server, 'sampling' | 'reset', fn)`: a shared
+advisory lock in the server's `postgres` database for a suite's sampling window, the exclusive
+form for a full reset. `http-performance` holds it shared from the first workload to the second
+sample; the diagnostics reset takes it exclusively. No assertion changed.
+
+**Runs.** `apps/server`: `npx vitest run --config vitest.integration.config.ts
+test/http-performance.int.test.ts` 30 times in a row while the `packages/diagnostics`
+integration suite ran three times concurrently on the same servers: **30 of 30 passed**; the
+diagnostics suite passed each time (6 files, 220 tests).
+
+**A second defect the loop exposed.** The first 30-run loop had the target case pass every time
+but failed 17 times in "refuses a cancel bound to another query as stale" (`binding` `session`
+instead of `query`). The test helper `activeBackend` matched `pg_stat_activity` by application
+name only; the stale case's `pg_sleep(30)` backend outlives its client's `end()` by up to 30 s,
+so a run started within that time took the previous run's backend in another database (`here`
+false, the `session` binding). It filters by the run's database and role now. A single CI run
+does not meet this (the file runs once); repeated or overlapping runs did.
+
+## Red `main` after #83: `observer_credential_missing` in the registry integration suite (2026-12-05)
+
+**Symptom.** Since #83 (`5a49f2b5`) the "PostgreSQL integration" job failed in
+`packages/registry`: on `main` (run 47576463319, job 145850820482)
+`test/database-retire.int.test.ts` at load (`RegistryError REGISTRY_CONFLICT`, reason
+`observer_credential_missing`, from `planClusterConfirm` in `readyCluster`); on #84 the same in
+`test/registry.int.test.ts` (PostgreSQL 16 cases).
+
+**Root cause [OBSERVED].** `test/bootstrap.int.test.ts`, case "the observer-only bootstrap SQL as a
+non-superuser administrator", proves that the script refuses an observer that is a member of a
+role other than `pg_monitor`. It did so by **committing** `GRANT pg_read_all_settings TO
+exponetdb_observer` on the shared test server, running the refused script, then revoking. The
+role is shared by every suite on that server, and the product's credential verification
+(`packages/registry/src/credentials.ts`, `EXPECTED_MEMBERSHIPS`) rightly fails an observer with
+any other membership. A suite that verified its observer credential inside that window (the
+registry files run in parallel, and turbo runs two packages at once) got `failed`, so the cluster
+could not be confirmed. Until `182e0b67` (in #83) the case failed before its body on a fresh
+server (`role "exponetdb_observer" does not exist`), so the window never opened; once the case
+provisioned the roles itself, it ran its full body and the race appeared. The `withRolesHeld`
+lock does not help: it serializes role provisioning, not the readers (credential verification is
+product code and takes no test lock). Proven by a probe: with that membership granted,
+`readyCluster` on PostgreSQL 17 fails with exactly `observer_credential_missing`. No product bug:
+the full script run as the administrator stops at its first statement (no `ADMIN` on
+`exponetdb_ledger_owner`) and commits nothing; the observer-only runs commit a valid state.
+
+**Fix.** The refusal case grants the membership in the **same psql session and transaction** as
+the refused script (`BEGIN; GRANT …; SET ROLE admin; <script>`): the script fails, the
+transaction is never committed, and no other session can see the membership. The case now also
+asserts that the shared observer has no `pg_read_all_settings` membership afterwards. No
+assertion was weakened.
+
+**Runs.** `packages/registry` integration, 5 runs, each on freshly recreated target containers:
+5 of 5 passed (6 files, 56 tests). Then the registry suite and the whole `apps/server`
+integration suite at the same time: 56 passed and 35 files / 432 passed. A local run of the
+previous code also passed (the window is short and timing-dependent), so the proof is by probe:
+with the membership committed, `readyCluster` fails with `observer_credential_missing`; with the
+new uncommitted grant held open for 6 s, a concurrent `readyCluster` on the same server confirms
+its cluster. The probes were scratch files and are not committed.
+
+## Flaky test: diagnostics "samples twice with a reset in between" on PostgreSQL 17 (2026-12-06)
+
+**Symptom.** #84's CI (job 145878465427, head `e92e72a8`): `expected 'SELECT set_config(<setting>,
+<redacte…' to be 'ALTER ROLE <name> PASSWORD <redacted>'`.
+
+**Root cause [OBSERVED].** Not a statistics reset. The case took "the first redacted statement" of
+the answer and expected it to be the password statement. Every sample runs ExponetDB's own
+`diagnosticLimits` (`set_config` of its timeouts, `packages/diagnostics/src/live.ts`) in the
+target database, so a second redacted statement (`SELECT set_config(<setting>, <redacted>, …)`)
+always has a delta too. Listing the redacted statements of three local runs shows both every time,
+ordered by total time (about 4 ms against 0.008 ms here); on the CI runner the order flipped. The
+selector, not the product, was ambiguous.
+
+**Fix.** The case finds the password statement by its fixed summary and asserts it is redacted,
+and now asserts that **no** redacted statement carries the secret (stricter than before). The
+case's own two sampling windows also hold the shared statistics lock (`withStatementStatistics`),
+and its reset stays exclusive between them. A repository-wide search
+(`pg_stat_statements_reset`, `pg_stat_reset*`, `pg_stat_clear_snapshot`, statement resets in any
+`.ts`, `.sql`, `.go` file) finds no other reset: no product code path and no other test resets
+statistics.
+
+**Runs.** The `packages/diagnostics` integration suite 10 times while `apps/server`
+`http-performance` ran 30 times at the same time: diagnostics 10 of 10 passed (220 tests each),
+`http-performance` 30 of 30 passed.
