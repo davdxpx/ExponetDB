@@ -1,0 +1,24 @@
+import { connectDeniedMessages } from '../messages/connect-denied.ts'
+import { connectSheetMessages } from '../messages/connect-sheet.ts'
+import { executionRolesMessages } from '../messages/execution-roles.ts'
+import { fleetMessages } from '../messages/fleet.ts'
+import { infrastructureMessages } from '../messages/infrastructure.ts'
+import { plansMessages } from '../messages/plans.ts'
+import { projectsMessages } from '../messages/projects.ts'
+import { refusalMessages } from '../messages/refusals.ts'
+import { targetMessages } from '../messages/target.ts'
+import { targetPageMessages } from '../messages/target-pages.ts'
+
+/** The `app` chunk of the message catalog (`../chunks.ts`), loaded beside the pages that use it. */
+export const messages = {
+  ...plansMessages,
+  ...connectDeniedMessages,
+  ...connectSheetMessages,
+  ...executionRolesMessages,
+  ...fleetMessages,
+  ...infrastructureMessages,
+  ...refusalMessages,
+  ...targetMessages,
+  ...targetPageMessages,
+  ...projectsMessages,
+} as const

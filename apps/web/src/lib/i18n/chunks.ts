@@ -1,0 +1,117 @@
+/**
+ * The message catalog outside the core, split into chunks by feature so that no single chunk
+ * grows past its bundle budget as features add copy (`scripts/budgets.ts`, one ceiling per
+ * chunk). The root route loads the chunks a path needs before the page renders (`loadCatalog`
+ * in `i18n.ts`), beside the page's own code. `test/i18n/catalog-chunks.test.ts` checks, for
+ * every route, that the chunks `chunksForPath` names hold every key the modules of that route
+ * can show; a feature that adds a messages part adds it to one chunk below and to `en.ts`.
+ *
+ * Each chunk module (`chunks/catalog-<name>.ts`) spreads its parts into one `messages` object;
+ * `CHUNK_PARTS` names the same parts (by their `CATALOG_PARTS` names) for the tests.
+ */
+
+export const CHUNK_NAMES = [
+  'auth',
+  'app',
+  'changes',
+  'data',
+  'ops',
+  'admin',
+  'break-glass',
+] as const
+export type ChunkName = (typeof CHUNK_NAMES)[number]
+
+/** The `CATALOG_PARTS` of each chunk (`en.ts`). A part lives in exactly one chunk. */
+export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
+  // Sign-in, enrollment, OAuth consent and the account: every page, signed in or not.
+  auth: ['account', 'oauth', 'sessionEnded'],
+  // The shell of a signed-in page: navigation, the command menu, the connect sheet, the target bar.
+  app: [
+    'plans',
+    'connectDenied',
+    'connectSheet',
+    'executionRoles',
+    'fleet',
+    'infrastructure',
+    'refusals',
+    'target',
+    'targetPages',
+    'projects',
+  ],
+  // Plans, operations and their failures: every signed-in page can open one.
+  changes: ['changes', 'errorCodes', 'sqlstate', 'migrationFailure', 'planLint', 'planLineage'],
+  // A database's own pages: schema, SQL, overview, connections, migrations.
+  data: [
+    'schema',
+    'sql',
+    'targetOverview',
+    'connections',
+    'draftExecution',
+    'migrationRecovery',
+    'migrationRevise',
+    'bundleDiscard',
+  ],
+  // Backups, restores, performance and the infrastructure administration plans.
+  ops: ['wave9', 'backupPrerequisites', 'nodeEnrollment', 'clusterAdmin', 'repositoryLifecycle'],
+  // Access, settings and audit.
+  admin: [
+    'access',
+    'accessAdmin',
+    'accessDetail',
+    'accessLifecycle',
+    'settings',
+    'resourceForms',
+    'audit',
+  ],
+  // The slot for the break-glass copy: its workstream adds its messages part here.
+  'break-glass': [],
+}
+
+type ChunkModule = { readonly messages: Readonly<Record<string, string>> }
+
+/** One `import()` per chunk, so the bundler emits each as its own file (`catalog-<name>`). */
+export const CHUNK_LOADERS: Readonly<Record<ChunkName, () => Promise<ChunkModule>>> = {
+  auth: () => import('./chunks/catalog-auth.ts'),
+  app: () => import('./chunks/catalog-app.ts'),
+  changes: () => import('./chunks/catalog-changes.ts'),
+  data: () => import('./chunks/catalog-data.ts'),
+  ops: () => import('./chunks/catalog-ops.ts'),
+  admin: () => import('./chunks/catalog-admin.ts'),
+  'break-glass': () => import('./chunks/catalog-break-glass.ts'),
+}
+
+/** The pages that work without a session: no shell, only the sign-in and enrollment words. */
+const SESSIONLESS = ['/login', '/setup', '/invite', '/recover', '/oauth/error']
+
+/** The pages with a session but no shell (a hand-off from the CLI or an OAuth client). */
+const HANDOFF = ['/oauth/consent', '/oauth/device', '/credentials', '/step-up']
+
+const under = (path: string, prefix: string): boolean =>
+  path === prefix || path.startsWith(`${prefix}/`)
+
+const anyUnder = (path: string, prefixes: readonly string[]): boolean =>
+  prefixes.some((prefix) => under(path, prefix))
+
+/**
+ * The chunks a path needs: `auth` always; for a page with a session the shell's `app`; for a
+ * signed-in page also `changes` and the chunks of its area. A path no rule names (a page not
+ * found) gets the shell's chunks. The rules follow what each route's modules use, which
+ * `test/i18n/catalog-chunks.test.ts` measures for every route.
+ */
+export function chunksForPath(pathname: string): readonly ChunkName[] {
+  const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
+  if (anyUnder(path, SESSIONLESS)) return ['auth']
+  if (anyUnder(path, HANDOFF)) return ['auth', 'app']
+  const chunks = new Set<ChunkName>(['auth', 'app', 'changes'])
+  if (anyUnder(path, ['/t', '/p', '/changes', '/backups'])) chunks.add('data')
+  if (path === '/' || anyUnder(path, ['/t', '/p', '/changes', '/backups', '/infrastructure'])) {
+    chunks.add('ops')
+  }
+  if (
+    anyUnder(path, ['/access', '/settings', '/admin', '/audit', '/projects', '/infrastructure'])
+  ) {
+    chunks.add('admin')
+  }
+  if (anyUnder(path, ['/settings/break-glass', '/approvals'])) chunks.add('break-glass')
+  return [...chunks]
+}

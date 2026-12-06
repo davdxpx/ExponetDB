@@ -15,8 +15,10 @@ import { NotFoundPage } from '../shell/not-found.tsx'
  * has one too, so a tree built without `createAppRouter` never shows it.
  */
 export const Route = createRootRoute({
-  // The message catalog outside the core loads here, beside the page's own chunk (`i18n.ts`).
-  loader: () => loadCatalog(),
+  // The catalog chunks a path needs load before its page renders, on every navigation and
+  // preload, beside the page's own code (`chunks.ts`, `i18n.ts`). `beforeLoad` runs before each
+  // match; a root `loader` could be served stale while a new page renders without its words.
+  beforeLoad: ({ location }) => loadCatalog(location.pathname),
   errorComponent: RouteErrorPage,
   component: () => (
     <>

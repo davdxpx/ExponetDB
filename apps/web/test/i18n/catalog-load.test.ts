@@ -34,12 +34,11 @@ describe('the catalog outside the entry', () => {
     }
   })
 
-  it('is the core plus every part, and loads once', async () => {
+  it('is the core plus every part, and loads by path or whole', async () => {
     for (const [key, text] of Object.entries(coreMessages))
       expect(en[key as keyof typeof en]).toBe(text)
-    const first = loadCatalog()
-    expect(loadCatalog()).toBe(first)
-    await first
+    // The chunks of a path and the whole catalog load side by side; each chunk loads once.
+    await Promise.all([loadCatalog('/login'), loadCatalog(), loadCatalog('/t/a/b/c/sql')])
     expect(t('page.notFound.title')).toBe('Page not found')
   })
 })
