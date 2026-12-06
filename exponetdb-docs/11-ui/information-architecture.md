@@ -210,7 +210,7 @@ distinct states (§6); a failed read is never an empty list.
 | `/findings` | `features/global-findings/` | Findings across every target the person may see (`GET /findings`), keyset paging, validated filters; under Overview (§2.4) |
 | `…/performance`, `…/advisors`, `…/backups` | `features/wave9/` | **[OBSERVED]** (Wave 9 Part B) performance: sampled statement statistics (window, order, limit; regressions with a time coincidence, never a cause; resets and gaps) and live table and index statistics; advisors: a run per chosen category, skipped rules listed as not a pass, open advisor findings; backups: protection (RPO with basis and uncertainty, RTO only from a passed drill, PITR window, WAL coverage), repositories (lock green only when proven), policy, paged backups, drills (offline ones labeled attestations), restores, runs and cluster findings, and the actions refresh and verify (inline), run, drill, recovery, discard and policy (plans), the runbook download checked against its sha256 and the offline drill record; a refused activation stays disabled with the server's reason |
 | `…/connections`, `…/locks` | `features/connections/` | Sessions grouped by role and application, blockers, endpoints with probe results; the lock graph as tree and table; cancel query (inline, bound to backend and query start) and terminate session (a plan with a condition) for a chosen pid, disabled for sessions of an ExponetDB operation and without `connections.operate` (Wave 9 Part B); the raw statement view is human only and re-authenticated |
-| `…/configuration` | `features/configuration/` | Registry facts with copy actions, the data-read policy that applies, PostgreSQL settings as a named state, the cluster's roles; for registry administrators a Connect panel without secrets and the target's lifecycle (suspend, resume, decommission) as plans (§2.4) |
+| `…/configuration` | `features/configuration/` | Registry facts with copy actions, the data-read policy that applies, the PostgreSQL settings and the cluster's roles read live as the observer (source and time shown, secrets withheld, filterable; maturation DBX), ExponetDB's own credentials on the cluster; for registry administrators a Connect panel without secrets and the target's lifecycle (suspend, resume, decommission) as plans (§2.4) |
 | `…/activity` | `features/activity/` | Operations and audit events of the target (`audit.read`) |
 | `/settings/*`, `/access/*`, `/audit`, `/account/*` | see the paragraphs above | Settings, access, audit and the account tabs |
 
@@ -654,6 +654,20 @@ needs a fresh re-authentication and never shows a password. The CLI opens
 it (`exponetdb cluster credential submit <cluster> <role>`) and watches the
 credential until the worker verified it. It survives a sign-in (a safe
 return target with the cluster and role only).
+**[DECIDED]** (maturation DBX, UXT-2 F6/F7) It works without a terminal:
+the cluster's name and a link back to its page, the ordered steps for a
+first password or a staged rotation, the observer-first rule before the
+confirmation, a state line that updates by itself, and after a rotation's
+submission the `ALTER ROLE … PASSWORD '<verifier>'` statement derived in the
+browser. **[OPEN]** It still renders in the interstitial layout without the
+app frame (a route outside `_app`, kept because the CLI and the sign-in
+return target link it); moving it into the frame is a WEB-2 pattern change.
+A fragment changed by an in-app link (router `pushState`, no `hashchange`)
+reloads the page like a typed one, so a role switch by link is never applied
+to the previous role's form; a removed fragment reloads too, and a
+navigation to another page does not (REV-DBX P3-6). The shell's skip link
+focuses `#content` without changing the address, so it never reloads a page
+bound to its fragment.
 
 ## 6. States every page must render
 

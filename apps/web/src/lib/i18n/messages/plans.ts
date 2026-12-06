@@ -425,5 +425,50 @@ export const plansMessages = {
   'credentials.mismatch': 'The two passwords differ. Nothing was sent.',
   'credentials.short': 'The password has fewer than 16 characters. Nothing was sent.',
   'credentials.done':
-    'Submitted version {version} of the {role} password: pending until the worker verifies it. Your terminal shows when it is active.',
+    'Submitted version {version} of the {role} password. The worker checks it every 30 seconds; the state above updates by itself.',
+  'credentials.state.waiting':
+    'Version {version} waits for the change on the cluster; version {active} stays active until then. Run the statement below on the cluster.',
+  'credentials.cluster.open': 'Open the cluster page',
+  'credentials.first.title': 'First password of this role',
+  'credentials.first.1':
+    'Set the password on the cluster first, at least {min} printable characters (psql: \\password {role}, as a superuser or a role with CREATEROLE).',
+  'credentials.first.2':
+    'Enter the same password here twice and save. ExponetDB stores it encrypted.',
+  'credentials.first.3':
+    'The worker signs in as {role} within 30 seconds and the state above turns active; a wrong password fails with its reason.',
+  'credentials.rotate.title': 'Rotate the password of this role without an outage',
+  'credentials.rotate.1':
+    'Enter the new password here first. The current one stays active, so nothing breaks while you continue.',
+  'credentials.rotate.2':
+    'Run the statement the page shows on the cluster. From then on PostgreSQL accepts only the new password for {role}.',
+  'credentials.rotate.3':
+    'Within about 30 seconds of the change the worker sees the old password refused, signs in with the new one, makes it active and retires the old one. Until then ExponetDB reads that need {role} can fail.',
+  'credentials.order':
+    'This cluster is not confirmed yet: hand over the observer password first, then confirm the cluster on its page. The other roles can be handed over after the confirmation.',
+  'credentials.role.afterConfirm': '{role} (after the cluster is confirmed)',
+  'credentials.refused.notConfirmed':
+    'Only the observer password can be handed over before the cluster is confirmed. Confirm the cluster on its page, then hand over this role. Nothing was stored.',
+  'credentials.refused.retired':
+    'This cluster is retired; it takes no passwords. Nothing was stored.',
+  'credentials.statement.title': 'Run this on the cluster',
+  'credentials.statement.rotate':
+    'It switches the role to the password of version {version} (as a SCRAM verifier derived in this browser). The old password stops working at that moment; the worker switches within the check interval. Run it only while this statement is shown: it is hidden as soon as version {version} is no longer waiting.',
+  'credentials.statement.deadline': 'Version waits for this change until',
+  'credentials.statement.gone':
+    'The statement of version {version} was hidden because that version is now {state}. Do not run a copy of it: the cluster would get a password ExponetDB no longer holds. Hand over a new password to rotate again.',
+  'credentials.node.title': 'This cluster is managed by a node agent',
+  'credentials.node.body':
+    'A new password for {role} is set through the node, not by hand: use "Rotate" on the cluster page. It plans credential.rotate; the node sets the password and the worker checks it, so nobody types or sees it.',
+  'credentials.node.link': "Open the cluster's credentials",
+  'credentials.offline.title': "Is the cluster's node agent offline? Hand a password over by hand",
+  'credentials.offline.1':
+    'Only while the node cannot rotate (node runbook, RB-13 and §6.1). Set the new password on the cluster first, at least {min} printable characters (psql: \\password {role}, as a superuser). From then on ExponetDB cannot log in as {role} until step 2.',
+  'credentials.offline.2':
+    'Enter the same password here and save at once. On a node-managed cluster it is not staged: a wrong password fails at once, and the old one stays the active version.',
+  'credentials.offline.3':
+    'When the node is back, rotate through the node ("Rotate" on the cluster page) so ExponetDB again generates the password.',
+  'credentials.offline.action': 'Hand over by hand',
+  'credentials.statement.copy': 'Copy statement',
+  'credentials.statement.copied': 'Statement copied',
+  'credentials.statement.hide': 'Hide statement',
 } as const satisfies Readonly<Record<string, string>>

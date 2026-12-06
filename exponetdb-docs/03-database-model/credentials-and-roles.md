@@ -447,6 +447,63 @@ active or failed. The client kinds of `registry.credential.submit` stay
 `web` only. Generation by ExponetDB, scheduled rotation and
 `credential.rotate` are **[PLANNED]** with the node agent.
 
+**[DECIDED]** (maturation DBX, UXT-2 F6/F7; default of [OD-100](../00-product/open-decisions.md#od-100-rotation-of-exponetdbs-own-password-on-an-external-cluster) (a))
+The credentials page guides both cases without a terminal and updates
+itself (the list is read again every 10 s while a version is pending; the
+worker verifies every 30 s):
+
+- *First password* (no active version): set it on the cluster first
+  (`\password`, at least 16 printable characters), then hand the same
+  password over; a wrong one fails with its reason. Before the cluster is
+  confirmed only `observer` can be handed over: the page and the cluster
+  page say so and offer the other roles only after the confirmation, and a
+  refused submission (`REGISTRY_CONFLICT`, `cluster_not_confirmed`) is
+  explained in words.
+- *Staged rotation* (an active version exists): hand the new password over
+  **first**. On an external cluster, while another version of the role is
+  active (an agent-managed cluster rotates through the node), a refused login
+  keeps the new one `pending` ("waits for the change on the cluster") for at
+  most a day instead of failing it, and the old one stays active. After the
+  submission the page shows `ALTER ROLE exponetdb_<role> PASSWORD
+  '<SCRAM-SHA-256 verifier>'`, derived in the browser from the password just
+  typed (printable ASCII; the password itself never enters a SQL client's
+  history or the server log). The first verification round after the person
+  ran it activates the new version and retires the old one, so ExponetDB's
+  logins as the role fail for at most one round. The cluster page labels the
+  link "Rotate the … password" for a role with an active version.
+
+**[DECIDED]** (REV-DBX P2-1, P2-2, P3-1) The rule is the server's, once:
+`handOverMode(management_mode)` in `packages/registry/src/credentials.ts`
+gives `staged` for an external cluster and `node` for an agent-managed one;
+the verification round uses it, and the credential list names it
+(`handOver: {mode, waitSeconds, fastCheckSeconds, slowCheckSeconds}`). The
+Web App never guesses: on `node` it shows no hand-over fields and sends the
+person to "Rotate" (`credential.rotate`) on the cluster page; without a
+`handOver` it offers no rotation. A pending staged version carries
+`waitUntil` (submission plus one day); when the wait ends unseen it fails
+with `cluster_change_not_seen` (no longer `authentication_failed`). The
+round tries a staged version at every round for its first 10 minutes, then
+once in each 5-minute window (about 300 tries a day instead of 2,880 known-
+wrong logins, which a fail2ban-style guard could punish). The shown
+statement is bound to its version: it carries the deadline, and the page
+hides it with a warning ("do not run a copy") as soon as that version is no
+longer pending (activated, superseded, expired).
+**[DECIDED]** (REV-DBX round 2, R2-2) Between backoff windows the round
+logs in with the role's **active** password (which the cluster accepts until
+the change, so no wrong login is tried); once it is refused, the waiting
+version is tried at once. A late `ALTER ROLE` therefore leaves ExponetDB
+unable to log in as the role for at most one round (30 s), whatever the
+backoff. (R2-3) On a node-managed cluster whose node is offline, the page
+offers a hand-over by hand in the first-password order
+([`node-runbook.md` §6.1](../12-operations/node-runbook.md)).
+**Hazard and recovery.** A copy of a statement run after its version was
+superseded or expired leaves the active version with a password the cluster
+no longer accepts. The frozen `registry` bundle does not let a failed
+version become active again, so ExponetDB does not revive it. The recourse
+always exists: hand over a **new** password; it is staged even while the
+active version is broken, and running its statement repairs the role at the
+next round (tested on PostgreSQL 17, `registry.int.test.ts`).
+
 Rotation interval rationale: the roles are reachable only over a private network
 with TLS and `pg_hba` source restrictions; the main risk is secret disclosure from
 the Control Store, which rotation limits in time. 90 days balances that against

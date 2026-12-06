@@ -5398,7 +5398,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.verify",
-        "cloud.exponet.db/toolVersion": 5
+        "cloud.exponet.db/toolVersion": 6
       },
       "annotations": {
         "destructiveHint": false,
@@ -5649,6 +5649,10 @@
                 "type": "string"
               },
               "message": {
+                "type": "string"
+              },
+              "reason": {
+                "description": "Maturation DBX, additive: the reason code the operation kind reported with the code (e.g. node_pki_not_initialized with PRECONDITION_FAILED, error-model.md §4.2); remediation is then the fix for that reason.",
                 "type": "string"
               },
               "remediation": {
@@ -6688,7 +6692,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "plan.apply",
-        "cloud.exponet.db/toolVersion": 4
+        "cloud.exponet.db/toolVersion": 5
       },
       "annotations": {
         "destructiveHint": true,
@@ -6913,6 +6917,10 @@
                 "type": "string"
               },
               "message": {
+                "type": "string"
+              },
+              "reason": {
+                "description": "Maturation DBX, additive: the reason code the operation kind reported with the code (e.g. node_pki_not_initialized with PRECONDITION_FAILED, error-model.md §4.2); remediation is then the fix for that reason.",
                 "type": "string"
               },
               "remediation": {
@@ -7952,7 +7960,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "operation.get",
-        "cloud.exponet.db/toolVersion": 4
+        "cloud.exponet.db/toolVersion": 5
       },
       "annotations": {
         "destructiveHint": false,
@@ -8183,6 +8191,10 @@
                 "type": "string"
               },
               "message": {
+                "type": "string"
+              },
+              "reason": {
+                "description": "Maturation DBX, additive: the reason code the operation kind reported with the code (e.g. node_pki_not_initialized with PRECONDITION_FAILED, error-model.md §4.2); remediation is then the fix for that reason.",
                 "type": "string"
               },
               "remediation": {
@@ -8709,7 +8721,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "operation.list",
-        "cloud.exponet.db/toolVersion": 4
+        "cloud.exponet.db/toolVersion": 5
       },
       "annotations": {
         "destructiveHint": false,
@@ -8992,6 +9004,10 @@
                       "type": "string"
                     },
                     "message": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "description": "Maturation DBX, additive: the reason code the operation kind reported with the code (e.g. node_pki_not_initialized with PRECONDITION_FAILED, error-model.md §4.2); remediation is then the fix for that reason.",
                       "type": "string"
                     },
                     "remediation": {
@@ -9442,7 +9458,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "operation.cancel",
-        "cloud.exponet.db/toolVersion": 4
+        "cloud.exponet.db/toolVersion": 5
       },
       "annotations": {
         "destructiveHint": false,
@@ -9667,6 +9683,10 @@
                 "type": "string"
               },
               "message": {
+                "type": "string"
+              },
+              "reason": {
+                "description": "Maturation DBX, additive: the reason code the operation kind reported with the code (e.g. node_pki_not_initialized with PRECONDITION_FAILED, error-model.md §4.2); remediation is then the fix for that reason.",
                 "type": "string"
               },
               "remediation": {

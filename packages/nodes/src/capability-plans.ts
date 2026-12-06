@@ -1085,7 +1085,7 @@ export async function planNodeConfigUpdate(
   )
   const active = rows.find((r) => r.text('state') === 'active')?.text('key_id')
   if (active === undefined) {
-    throw new NodeError('PRECONDITION_FAILED')
+    throw new NodeError('PRECONDITION_FAILED', { reason: 'job_key_not_active' })
   }
   const add = request.addJobKeys.map((keyId) => {
     const key = keys.get(keyId)

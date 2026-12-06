@@ -172,7 +172,7 @@ later without changes).
 | `OPERATION_NOT_RELEASABLE` | 409 | no | [DECIDED] (VC-006, 2026-11-02): only an operation in `needs_attention` can be force-released (`operation.force_release`); `details.state` names the state it is in. |
 | `OPERATION_CANCELLED` | 409 | no | |
 | `OUTCOME_UNKNOWN` | 409 | no | Operation in `needs_reconciliation`; do not retry, wait for reconciliation. |
-| `PRECONDITION_FAILED` | 412 | no | Inline-plan precondition token no longer matches (object changed). |
+| `PRECONDITION_FAILED` | 412 | no | Inline-plan precondition token no longer matches (object changed), or an installation precondition is missing; `details.reason` names it then (§4.2). |
 | `IDEMPOTENCY_KEY_REUSED` | 422 | no | Same key, different request. |
 
 ### Migrations
@@ -464,3 +464,28 @@ or another identity. At admission (before any lookup) the details are the
 same for an existing and an unknown path, so they reveal nothing the
 answer did not. A code-built `PERMISSION_DENIED` elsewhere (a use case's own
 `throw`) carries no details.
+
+### 4.2 Installation preconditions of `PRECONDITION_FAILED` (maturation DBX, 2026-12-05)
+
+**[DECIDED]** (maturation DBX, UXT-2 F2; unified with AGT's `failure` after
+REV-DBX P2-3) The catalog message of `PRECONDITION_FAILED` covers both of
+its meanings: an object changed since it was observed, or a setup step of
+the installation is missing. In the second case the error carries
+`details.reason`, and every reason has one fixed remediation
+(`packages/contracts/src/errors.ts`):
+
+| `reason` | Raised by | Remediation |
+|---|---|---|
+| `node_pki_not_initialized` | the `node.enroll` operation (the token record needs a job key) | an operator runs `exponetdb node-pki init` once (login `exdb_worker`), then plans the enrollment again |
+| `job_key_not_active` | job creation, job-key activation, a node configuration change | an operator activates a job-signing key (`node-pki job-key list`, `activate`) |
+
+A failing operation keeps the reason with its code: the operation kind
+returns `{outcome: 'not_applied', errorCode, detail}`, the driver writes the
+detail into the transition event, and the operation read carries it in the
+one failure object every interface reads (AGT's `failure`, also MCP's
+`operation_get`): `failure.reason` is the reason code and
+`failure.remediation` is that reason's fix instead of the code's general
+one. There is no second remediation field. The Web App names the reason in
+words, shows the remediation and links the Certificates page for the agent
+PKI. Neither field carries request data.
+

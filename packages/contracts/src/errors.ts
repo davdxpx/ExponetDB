@@ -149,6 +149,37 @@ const PermissionDeniedDetailsSchema = z
   })
 
 /**
+ * Installation preconditions a PRECONDITION_FAILED can name (maturation DBX,
+ * error-model.md §4.2). Each has one fixed remediation; neither carries data
+ * of the request.
+ */
+export const PRECONDITION_REASONS = ['node_pki_not_initialized', 'job_key_not_active'] as const
+export type PreconditionReason = (typeof PRECONDITION_REASONS)[number]
+
+/** The fixed remediation of each precondition reason (shown by every interface). */
+export const PRECONDITION_REMEDIATIONS: Readonly<Record<PreconditionReason, string>> = {
+  node_pki_not_initialized:
+    'The agent PKI of this installation is not initialized. An operator runs `exponetdb node-pki init --gateway-url <https://host:port> --server-name <dns name> --root-key-out <new file>` once (login exdb_worker), then plans the enrollment again.',
+  job_key_not_active:
+    'No job-signing key is active. An operator lists the keys with `exponetdb node-pki job-key list` and activates the staged one (`node-pki job-key activate <key id>`), then tries again.',
+}
+
+/** The fix of a precondition reason, or `undefined` for a reason this catalog does not know. */
+export function preconditionRemediation(reason: string | undefined): string | undefined {
+  return PRECONDITION_REASONS.some((r) => r === reason)
+    ? PRECONDITION_REMEDIATIONS[reason as PreconditionReason]
+    : undefined
+}
+
+const PreconditionFailedDetailsSchema = z
+  .strictObject({ reason: z.enum(PRECONDITION_REASONS) })
+  .meta({
+    id: 'PreconditionFailedDetails',
+    description:
+      'The installation setup step that is missing; an operation that fails with it names the fix in failure.remediation.',
+  })
+
+/**
  * The stable error catalog. Codes are never renamed or reused; deprecated codes
  * keep working (versioning.md).
  */
@@ -576,7 +607,10 @@ export const ERRORS = {
     status: 412,
     retryable: false,
     title: 'Precondition failed',
-    message: 'The object changed since it was observed; the inline precondition no longer matches.',
+    message:
+      'A precondition of this action is not met: the object changed since it was observed, or a setup step of the installation is missing.',
+    // Maturation DBX (error-model.md §4.2): which installation precondition is missing.
+    details: PreconditionFailedDetailsSchema.optional(),
   },
   IDEMPOTENCY_KEY_REUSED: {
     group: 'plans_and_operations',

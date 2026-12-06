@@ -193,6 +193,7 @@ import {
   ClusterMemoryLimitRequestSchema,
   ClusterRegisterRequestSchema,
   ClusterRetireRequestSchema,
+  CredentialHandOverSchema,
   CredentialSubmissionSchema,
   CredentialViewSchema,
   DatabaseRegisterRequestSchema,
@@ -231,6 +232,7 @@ import {
   DriftCheckSchema,
   DriftCheckSummarySchema,
   EnrollmentTokenRevealSchema,
+  EnrollmentTokenStatusListSchema,
   EnvironmentSchema,
   ExplainRequestSchema,
   ExplainResultSchema,
@@ -251,6 +253,8 @@ import {
   OperationReadSchema,
   OperationSchema,
   OperationStateSchema,
+  PgRoleListSchema,
+  PgSettingListSchema,
   PlanReadSchema,
   PlanStateSchema,
   PlanViewSchema,
@@ -976,6 +980,28 @@ export const ROUTES = [
     action: 'lock.list',
     pathParams: targetParams,
     response: { status: 200, schema: LockGraphSchema },
+    errors: LIVE_TARGET_ERRORS,
+  },
+  {
+    operationId: 'listTargetSettings',
+    method: 'get',
+    path: '/targets/{target}/settings',
+    summary:
+      'The PostgreSQL settings of the target cluster (pg_settings), read live as the observer; values that can carry a secret are withheld (maturation DBX).',
+    action: 'pg_setting.list',
+    pathParams: targetParams,
+    response: { status: 200, schema: PgSettingListSchema },
+    errors: LIVE_TARGET_ERRORS,
+  },
+  {
+    operationId: 'listTargetRoles',
+    method: 'get',
+    path: '/targets/{target}/roles',
+    summary:
+      'The roles of the target cluster (pg_roles): attributes and memberships, never a password (maturation DBX).',
+    action: 'pg_role.list',
+    pathParams: targetParams,
+    response: { status: 200, schema: PgRoleListSchema },
     errors: LIVE_TARGET_ERRORS,
   },
   {
@@ -2241,7 +2267,14 @@ export const REGISTRY_ROUTES = [
     pathParams: clusterParams,
     response: {
       status: 200,
-      schema: z.object({ items: z.array(CredentialViewSchema), truncated: z.boolean() }),
+      schema: z.object({
+        items: z.array(CredentialViewSchema),
+        truncated: z.boolean(),
+        handOver: CredentialHandOverSchema.optional().meta({
+          description:
+            'Maturation DBX, additive: how a new password reaches this cluster, from the same rule the verification round uses.',
+        }),
+      }),
     },
     errors: ['NOT_FOUND'],
   },
@@ -2340,6 +2373,17 @@ export const NODE_ROUTES = [
     body: z.strictObject({}),
     response: planned,
     errors: ['CSRF_FAILED', 'IDEMPOTENCY_KEY_REUSED', 'NOT_FOUND', 'NODE_ALREADY_ENROLLED'],
+  },
+  {
+    operationId: 'listEnrollmentTokens',
+    method: 'get',
+    path: '/enrollment-tokens',
+    summary:
+      "The caller's own enrollment tokens with the server's reveal window (maturation DBX): which one the caller may reveal now; never a secret.",
+    action: 'node.enrollment_token.list',
+    pathParams: noParams,
+    response: { status: 200, schema: EnrollmentTokenStatusListSchema },
+    errors: [],
   },
   {
     operationId: 'revealEnrollmentToken',

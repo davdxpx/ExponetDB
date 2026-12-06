@@ -31,7 +31,7 @@ import { useMe } from '../../lib/session/guard.tsx'
 import { targetHref } from '../../shell/navigation.ts'
 import { NotFoundPage } from '../../shell/not-found.tsx'
 import { holds } from '../access/fields.tsx'
-import { ACCESS_ROLES } from '../credentials/keys.ts'
+import { ACCESS_ROLES, credentialListQuery } from '../credentials/keys.ts'
 import { usePlanRequest } from './actions.ts'
 import { BootstrapSql } from './bootstrap-sql.tsx'
 import { DesiredRolesForm, ObservedRoles, RoleVerifierForm } from './cluster-roles.tsx'
@@ -758,16 +758,36 @@ function CredentialsHandOff({
   readonly tier: 'prod' | 'nonprod'
 }): ReactNode {
   const Link = useLinkComponent()
+  const { client } = useApi()
+  // Which roles already have an active password (maturation DBX, UXT-2 F6/F7): those are rotated,
+  // the others set for the first time, and before the confirmation only the observer.
+  const credentials = useQuery(credentialListQuery(client, cluster.id))
+  const activeRoles = new Set(
+    (credentials.data?.items ?? []).filter((c) => c.state === 'active').map((c) => c.accessRole),
+  )
+  const confirmed = cluster.state === 'active'
   return (
     <ul className="flex flex-col gap-1 text-sm">
+      {!confirmed && cluster.managementMode !== 'agent' ? (
+        <li className="text-foreground-light" data-credential-order="">
+          {t('infra.cluster.credentials.order')}
+        </li>
+      ) : null}
       {ACCESS_ROLES.map((role: AccessRole) => {
         const href = credentialsPath(cluster.id, role)
+        const waits = !confirmed && role !== 'observer'
         return (
-          <li key={role} className="flex flex-wrap items-center gap-2">
+          <li key={role} className="flex flex-wrap items-center gap-2" data-credential-role={role}>
             <code className="font-mono text-xs">{`exponetdb_${role}`}</code>
-            {href === undefined ? null : (
+            {href === undefined ? null : waits ? (
+              <span className="text-xs text-foreground-light">
+                {t('infra.cluster.credentials.afterConfirm')}
+              </span>
+            ) : activeRoles.has(role) && credentials.data?.handOver?.mode !== 'staged' ? null : (
               <Link href={href} className="text-primary underline focus-ring">
-                {t('infra.cluster.credentials.link', { role })}
+                {activeRoles.has(role)
+                  ? t('infra.cluster.credentials.rotateLink', { role })
+                  : t('infra.cluster.credentials.link', { role })}
               </Link>
             )}
             <RotateCredential cluster={cluster} role={role} tier={tier} />

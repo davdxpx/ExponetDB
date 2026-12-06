@@ -40,6 +40,20 @@ is refused with `QUERY_NOT_READ_ONLY` and the hint to use a migration.
   object names) treats that text as **hostile data**: it is returned as data,
   escaped for its display context, and never re-executed.
 
+
+**[DECIDED]** (maturation DBX, UXT-2 F9) The target's server settings and
+cluster roles are engine-authored diagnostics reads
+(`packages/diagnostics/src/cluster-config.ts`, `GET /targets/{id}/settings`
+and `/roles`, `diagnostics.read`), on the identity-checked observer session
+with the diagnostic limits, never on the data-read path. Settings that can
+carry a secret are not read at all: the SQL returns `NULL` for a dotted
+(custom or extension) name and for names matching `conninfo`, `_command`,
+`password`, `passphrase`, `secret`, `_key`, `_key_file`, `_keyfile` or `_token`, and the
+answer marks them `withheld`. Roles come from `pg_roles` without
+`rolpassword` and without `rolconfig` (role settings can hold application
+secrets). The data-read path's refusal of unqualified system views stays as
+it is.
+
 ## 2. Data queries (`data.read`)
 
 ### 2.1 Admission
