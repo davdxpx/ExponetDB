@@ -521,7 +521,12 @@ else on this page still holds.
   "Correct verify.sql" on the operation page needs `migrations.plan`, as in
   the ledger, and appears only for a run whose status is `failed` (R3-3); the
   sheet says what the bundle store answered, so an `unchanged` ingest never
-  reads as stored.
+  reads as stored. In verify mode the execution role alias, search path and
+  timeouts are not entered: they are read from the plan that applied the
+  migration (its migration item and its alias map) and shown read-only, and
+  the revision is stored with exactly those, so its apply checksum cannot
+  differ by what the form holds. When that plan does not name them
+  unambiguously, the sheet stores nothing and says to use the CLI.
   **[DECIDED, UXT-1 round 2 N-03]** The draft and Revise fill the execution
   role from the aliases the target resolves (`POST
   /targets/{target}/migrations/validate`, names only, `migrations.read` on the
