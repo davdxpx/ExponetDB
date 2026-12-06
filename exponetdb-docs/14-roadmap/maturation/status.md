@@ -18,7 +18,7 @@ reviews: [`reviews/`](./reviews/) (on the review branches until merged).
 | CI | Green CI on main (VC-056 cast, pgBackRest version, Go 1.26.11, dependency advisories, quickstart memory limit) | session branch | done | orchestrator | **#79 merged** (`ba7e293b`) |
 | LAB | Browser walkthrough lab (`tooling/dev/walkthrough`) | `feat/maturation-walkthrough-lab` | done | orchestrator | in #79 |
 | REL | Release train with bundling (exponet-bot), PR checks, labels, issue forms, `ci-ok` | `feat/maturation-release-process` | done | REV-REL: **merge** (after re-review) | **#80 merged** (`05996307`); labels synced; train inert until the owner steps below |
-| REL-4 | Four-part version MAJOR.MAJORFEATURE.FEATURE.PATCH for `exponetdb` (owner, 2026-12-06); cli, node-agent, sdk SemVer; `Installation.version` stays SemVer, new `releaseVersion` | `feat/maturation-release-process` | done (`bca0a657`) | REV-REL: **merge** | verified here (tooling 286, contracts 233, application 106, cli 253; plan on a simulated merge as expected); **PR link with the owner**; after the merge `major-feature` on #89 → 0.10.5.0 (0.11.5.0 if the owner also marks #87) |
+| REL-4 | Four-part version MAJOR.MAJORFEATURE.FEATURE.PATCH for `exponetdb` (owner, 2026-12-06); cli, node-agent, sdk SemVer; `Installation.version` stays SemVer, new `releaseVersion` | `feat/maturation-release-process` | done (`bca0a657`) | REV-REL: **merge** | verified here (tooling 286, contracts 233, application 106, cli 253; plan on a simulated merge as expected); **PR link with the owner**; **#100** open; after the merge `major-feature` on #89 → 0.10.5.0. **Owner (2026-12-06 23:06 UTC): #87 is not a major feature** |
 | STAB | Stability findings STB-01..19 | `feat/maturation-stability` | done | REV-STAB: merge after fixes, no P0/P1; all resolved | **#83 merged** (`5a49f2b5`) |
 | SEC | Security findings SEC-01..10 | `feat/maturation-security` | done | REV-SEC: **merge** (after re-review) | **#84 merged** (`52b32b0d`; rule `node.prod-apply-approval` v4) |
 | AGT | Agent/MCP experience (resolution, guidance, 8 new tools, UXT-5 follow-ups) | `feat/maturation-agent-experience` | done | REV-AGT: **merge**; R-1..R-7 done | **#82 merged** (`4e672e0f`) |
@@ -55,6 +55,8 @@ summary instead of raw JSON (F10); a second walkthrough round on the merged
 product.
 
 **Release (owner, 2026-12-06 ~22:00 UTC):** when all maturation work has landed, the last pull request is merged with the label `release: now` (set by the orchestrating session before the merge), so the green CI of that push to `main` cuts every automatic component with a pending version at once (versioning.md §3; the SDK is cut only by hand). Until then no manual cut.
+
+**Hold (owner, 2026-12-06 23:06 UTC):** the repository variable `RELEASE_HOLD=true` is set, so the daily cut (04:17 UTC) waits until the four-part version and the remaining pull requests have landed. Before the last merge (label `release: now`) the owner sets it back to `false`.
 
 ## Owner actions (only the owner can do these)
 
