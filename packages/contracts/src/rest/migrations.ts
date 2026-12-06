@@ -1341,12 +1341,40 @@ export const BreakGlassGrantSchema = z
  * counted), else `active`. The frozen `breakglass` bundle records a grant at
  * its activation, so there is no requested or approved state to show.
  */
+/**
+ * The display label of a person on break-glass reads (UXT-4 N6): `human #n` (or `service #n`), the
+ * same rule as the audit attribution; optional for records written before it existed.
+ */
+const BREAK_GLASS_PERSON_LABEL = z
+  .string()
+  .regex(/^(human|service) #[0-9]+$/)
+  .nullable()
+  .optional()
+  .meta({ description: 'The person as the audit names them: human #n.' })
+
 export const BREAK_GLASS_GRANT_STATES = ['active', 'expired', 'revoked', 'used_up'] as const
 export const BreakGlassGrantStateSchema = z.enum(BREAK_GLASS_GRANT_STATES).meta({
   id: 'BreakGlassGrantState',
   description:
     'Derived from the stored grant and the database clock: revoked, else expired, else used_up, else active.',
 })
+
+/**
+ * The break-glass grant a plan was made under, as a plan or an approval shows it (UXT-4 N3): its
+ * state and end on the database clock at the read, so an approver sees that the grant ends (an
+ * approval is refused once it was revoked or expired).
+ */
+export const PlanBreakGlassSchema = z
+  .object({
+    grantId: BreakGlassGrantIdSchema,
+    state: BreakGlassGrantStateSchema,
+    expiresAt: TimestampSchema,
+    approvable: z.boolean().meta({
+      description:
+        'Whether an approval can still be given: false once the grant was revoked or expired (a used-up grant still holds; the plan counted its use when it was applied).',
+    }),
+  })
+  .meta({ id: 'PlanBreakGlass' })
 
 /** The longest review note in characters (the frozen bundle's CHECK on `review_note`). */
 export const BREAK_GLASS_REVIEW_NOTE_MAX = 2000
@@ -1390,7 +1418,7 @@ export const BreakGlassGrantRecordSchema = z
     grantId: BreakGlassGrantIdSchema,
     target: z.object({ targetId: TargetIdSchema, path: TargetPathSchema, tier: TierSchema }),
     state: BreakGlassGrantStateSchema,
-    activatedBy: z.object({ identityId: IdentityIdSchema }).meta({
+    activatedBy: z.object({ identityId: IdentityIdSchema, label: BREAK_GLASS_PERSON_LABEL }).meta({
       description:
         'The person who activated the grant (the only one who may use it); there is no separate requester or approver.',
     }),
@@ -1406,7 +1434,7 @@ export const BreakGlassGrantRecordSchema = z
     revokedAt: TimestampSchema.nullable(),
     review: z
       .object({
-        reviewedBy: z.object({ identityId: IdentityIdSchema }),
+        reviewedBy: z.object({ identityId: IdentityIdSchema, label: BREAK_GLASS_PERSON_LABEL }),
         reviewedAt: TimestampSchema,
         note: untrustedText(
           BREAK_GLASS_REVIEW_NOTE_MAX,
@@ -1441,7 +1469,9 @@ export const BreakGlassGrantRecordSchema = z
           'role_removed',
           'sessions_revoked',
         ]),
-        revokedBy: z.object({ identityId: IdentityIdSchema }).nullable(),
+        revokedBy: z
+          .object({ identityId: IdentityIdSchema, label: BREAK_GLASS_PERSON_LABEL })
+          .nullable(),
         recordedAt: TimestampSchema,
         reason: untrustedText(
           500,

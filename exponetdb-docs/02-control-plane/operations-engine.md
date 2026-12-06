@@ -907,6 +907,17 @@ Wave 6 notification rule above ("refused without a channel"):
   the whole transaction back and is answered `CONTROL_PLANE_DEGRADED`
   (retryable) over HTTP; the operator command reports the store error with
   nothing changed.
+- **Round-2 walkthrough fixes (UXT-4, 2026-12-06).** An approval of a plan
+  under a grant that was revoked or expired is refused at the approval itself
+  (`BREAK_GLASS_GRANT_ENDED`, audited as `authz.denied`), not only later at
+  dispatch; a used-up grant still holds, because the waiting plan counted its
+  use at acceptance. Plan and approval reads carry the grant's state and end
+  (`breakGlass`). Break-glass reads name people by their display label
+  (`human #n`, the audit's rule) next to the identity id: the activator, the
+  reviewer, the revoker, the notification subject and the timeline. A grant's
+  review is not due while an operation accepted under it still waits, runs
+  or verifies (it stays `pending`; the worker announces it once that work is
+  over).
 - **Role-binding changes (REV-BG N-7, 2026-12-06).** The worker's role-binding
   create and delete (owner removal among them) lock the identity the binding
   concerns `FOR UPDATE` before they write the binding. The frozen revision

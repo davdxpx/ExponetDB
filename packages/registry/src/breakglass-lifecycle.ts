@@ -8,6 +8,7 @@ import {
   readBreakGlassRecord,
   recordBreakGlassEvent,
   stopWorkUnderGrant,
+  WORK_OPEN,
 } from './breakglass.ts'
 import {
   ESCALATION_MINUTES,
@@ -269,7 +270,7 @@ export async function runBreakGlassLifecycle(
         'registry.breakglass.lifecycle.review_due',
         `SELECT g.grant_id AS id FROM breakglass.grants g
          JOIN breakglass.grant_activation ga ON ga.grant_id = g.grant_id
-        WHERE g.reviewed_at IS NULL AND ${ended}
+        WHERE g.reviewed_at IS NULL AND ${ended} AND NOT ${WORK_OPEN('g')}
           AND NOT EXISTS (SELECT FROM breakglass.events e WHERE e.grant_id = g.grant_id AND e.kind = 'review_due')
         ORDER BY g.grant_id LIMIT $1`,
         [BATCH],
