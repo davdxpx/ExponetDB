@@ -334,11 +334,15 @@ function optional<T>(source: unknown, key: string, parse: (v: unknown) => T): T 
   return v === undefined ? undefined : parse(v)
 }
 
-function limitOf(query: unknown): number {
+function limitOf(query: unknown, bounds: { max: number; fallback: number } = DEFAULT_PAGE): number {
   const raw = field(query, 'limit')
-  const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : 50
-  return Number.isInteger(n) && n >= 1 && n <= 200 ? n : 50
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : bounds.fallback
+  return Number.isInteger(n) && n >= 1 && n <= bounds.max ? n : bounds.fallback
 }
+
+const DEFAULT_PAGE = { max: 200, fallback: 50 }
+/** REV-ACC R-2: the access review's own bounds, the contract's `page(500, 200)`. */
+const ACCESS_REVIEW_PAGE = { max: 500, fallback: 200 }
 
 /** The handlers, by contract operation id. A route without a handler is not served (test: all Wave 3A routes have one). */
 function revisionOf(raw: unknown): number {
@@ -633,6 +637,16 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         identity: identity === undefined ? undefined : IdentityIdSchema.parse(identity),
         state: state === 'active' || state === 'revoked' ? state : undefined,
         limit: limitOf(call.query),
+      }),
+    )
+  },
+  listAccessReview: async (app, call) => {
+    const reach = field(call.query, 'reach')
+    return value(
+      await app.accessReview(caller(call), {
+        reach: reach === 'production' || reach === 'all' ? reach : undefined,
+        limit: limitOf(call.query, ACCESS_REVIEW_PAGE),
+        cursor: optionalText(call.query, 'cursor'),
       }),
     )
   },

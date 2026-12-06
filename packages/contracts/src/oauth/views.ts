@@ -185,6 +185,18 @@ export const ApiKeyViewSchema = z
     lastUsedAt: TimestampSchema.nullable(),
     revokedAt: TimestampSchema.nullable(),
     state: z.enum(['active', 'revoked', 'expired']),
+    lastUse: z
+      .object({
+        precisionSeconds: z.int().min(1).meta({
+          description:
+            'lastUsedAt is written at most once in this many seconds: the key may have been used since.',
+        }),
+        clientRecorded: z.literal(false).meta({
+          description: 'Which client used the key (address, agent) is not recorded.',
+        }),
+      })
+      .optional()
+      .meta({ description: 'Maturation F-14, additive: what the last-use record says and not.' }),
   })
   .meta({ id: 'ApiKey' })
 export type ApiKeyView = z.infer<typeof ApiKeyViewSchema>

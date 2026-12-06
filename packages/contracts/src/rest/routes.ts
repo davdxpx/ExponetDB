@@ -61,6 +61,7 @@ import {
 } from '../oauth/views.ts'
 import { RoleIdSchema, RoleViewSchema } from '../roles.ts'
 import {
+  AccessReviewSchema,
   ApplyPlanRequestSchema,
   ApprovalDecisionRequestSchema,
   ApprovalQueueItemSchema,
@@ -1399,6 +1400,21 @@ export const ROUTES = [
       ...page(200, 50),
     }),
     response: { status: 200, schema: pageSchema(RoleBindingViewSchema) },
+    errors: [],
+  },
+  {
+    operationId: 'listAccessReview',
+    method: 'get',
+    path: '/access-review',
+    summary:
+      'Live role bindings that reach production: who, which role where, granted by whom, since and until when (maturation F-2).',
+    action: 'access_review.list',
+    pathParams: noParams,
+    query: z.strictObject({
+      reach: z.enum(['production', 'all']).optional(),
+      ...page(500, 200),
+    }),
+    response: { status: 200, schema: AccessReviewSchema },
     errors: [],
   },
   {

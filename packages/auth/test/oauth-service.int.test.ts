@@ -576,6 +576,28 @@ describe('API keys (identity.md §5)', () => {
     )
     expect(audit.rows.length).toBe(3)
     expect(audit.rows.map((r) => r.e).join()).not.toMatch(/exak_/)
+    // Maturation F-3, F-14: a key without a label gets a readable one; the events name
+    // the key, the account, the label and the scopes, never the secret.
+    const generated = (
+      await oauth.listApiKeys(h.deps.store, { identityId: serviceId, limit: 10 })
+    ).find((k) => k.id === second.keyId)
+    expect(generated?.label).toMatch(
+      new RegExp(` key \\d{4}-\\d{2}-\\d{2} ${second.keyId.slice(-4).toLowerCase()}$`),
+    )
+    const events = audit.rows.map((r) => JSON.parse(r.e))
+    const created = events.find(
+      (e) => e.action === 'api_key.created' && e.changes.apiKeyId === second.keyId,
+    )
+    expect(created.changes).toMatchObject({
+      apiKeyId: second.keyId,
+      serviceAccountId: serviceId,
+      serviceAccountLabel: expect.stringMatching(/^service #\d+$/),
+      label: generated?.label,
+      scopes: ['targets.read'],
+      tiers: ['nonprod'],
+    })
+    const revoked = events.find((e) => e.action === 'api_key.revoked')
+    expect(revoked.changes).toMatchObject({ apiKeyId: keyId, label: 'deploy' })
   })
 
   it('disabling the service account ends its keys, its client and its grants', async () => {

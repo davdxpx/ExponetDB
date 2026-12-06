@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   authOperatorConfig,
   ConfigError,
+  controlStoreTransportFinding,
   gatewayConfig,
   serveConfig,
   storeCommandConfig,
@@ -12,7 +13,7 @@ import {
 const SECRET_URL = [
   'postgres://exdb_serve:',
   's3cr3t-password-value',
-  '@control-store:5432/exponetdb_control',
+  '@control-store:5432/exponetdb_control?sslmode=verify-full',
 ].join('')
 const KEYRING = '{"format":"exponetdb.keyring/v1","keys":[]}'
 const base = {
@@ -36,6 +37,129 @@ function problems(fn: () => unknown): { variable: string; reason: string }[] {
   }
   throw new Error('expected a configuration error')
 }
+
+describe('the transport to the Control Store (SEC-07, staged)', () => {
+  const at = (rest: string) =>
+    ['postgres://exdb_serve:', 's3cr3t-password-value', `@${rest}`].join('')
+  // Classified as the `pg` driver reads the URL (REV-SEC R-03).
+  const UNVERIFIED = [
+    ['control-store:5432/exponetdb_control', 'tls_required', 'plaintext'],
+    ['10.8.2.2:5432/exponetdb_control?sslmode=disable', 'tls_required', 'plaintext'],
+    ['db.internal:5432/exponetdb_control?ssl=0', 'tls_required', 'plaintext'],
+    // The driver takes the last of a repeated parameter.
+    [
+      'db.internal:5432/exponetdb_control?sslmode=verify-full&sslmode=disable',
+      'tls_required',
+      'plaintext',
+    ],
+    // A host query parameter overrides the loopback authority in the driver.
+    ['127.0.0.1:5432/exponetdb_control?host=db.example', 'tls_required', 'plaintext'],
+    // A name that starts with 127. is a name, not a loopback address.
+    ['127.evil.example:5432/exponetdb_control', 'tls_required', 'plaintext'],
+    [
+      'db.internal:5432/exponetdb_control?sslmode=require&uselibpqcompat=true',
+      'tls_verify_full_required',
+      'unverified',
+    ],
+    [
+      'db.internal:5432/exponetdb_control?sslmode=no-verify',
+      'tls_verify_full_required',
+      'unverified',
+    ],
+  ] as const
+
+  it('starts a plaintext or unverified URL to another host by default, marked for a warning', () => {
+    for (const [rest, , transport] of UNVERIFIED) {
+      expect(
+        serveConfig({ ...serveBase, EXPONETDB_CONTROL_STORE_URL: at(rest) }),
+        rest,
+      ).toMatchObject({ controlStoreUrl: at(rest), controlStoreTransport: transport })
+      expect(
+        storeCommandConfig({ EXPONETDB_CONTROL_STORE_URL: at(rest) }, 'migrate')
+          .controlStoreTransport,
+        rest,
+      ).toBe(transport)
+    }
+    expect(controlStoreTransportFinding('plaintext')).toBe('control_store_plaintext')
+    expect(controlStoreTransportFinding('unverified')).toBe('control_store_unverified')
+  })
+
+  it('refuses them with EXPONETDB_CONTROL_STORE_TLS=require', () => {
+    for (const [rest, reason] of UNVERIFIED) {
+      for (const config of [
+        () =>
+          serveConfig({
+            ...serveBase,
+            EXPONETDB_CONTROL_STORE_URL: at(rest),
+            EXPONETDB_CONTROL_STORE_TLS: 'require',
+          }),
+        () =>
+          workerConfig({
+            ...base,
+            EXPONETDB_CONTROL_STORE_URL: at(rest),
+            EXPONETDB_CONTROL_STORE_TLS: 'require',
+          }),
+        () =>
+          storeCommandConfig(
+            { EXPONETDB_CONTROL_STORE_URL: at(rest), EXPONETDB_CONTROL_STORE_TLS: 'require' },
+            'migrate',
+          ),
+      ]) {
+        expect(problems(config), rest).toEqual([
+          { variable: 'EXPONETDB_CONTROL_STORE_URL', reason },
+        ])
+      }
+    }
+  })
+
+  it('acknowledges plaintext with disable: no warning', () => {
+    const optOut = {
+      ...serveBase,
+      EXPONETDB_CONTROL_STORE_URL: at('control-store:5432/exponetdb_control'),
+      EXPONETDB_CONTROL_STORE_TLS: 'disable',
+    }
+    expect(serveConfig(optOut).controlStoreTransport).toBe('acknowledged')
+    expect(controlStoreTransportFinding('acknowledged')).toBeUndefined()
+    expect(
+      storeCommandConfig(
+        {
+          EXPONETDB_CONTROL_STORE_URL: at('control-store:5432/exponetdb_control'),
+          EXPONETDB_CONTROL_STORE_TLS: 'disable',
+        },
+        'migrate',
+      ).controlStoreTransport,
+    ).toBe('acknowledged')
+    // The variable has two values only.
+    expect(problems(() => serveConfig({ ...optOut, EXPONETDB_CONTROL_STORE_TLS: 'off' }))).toEqual([
+      { variable: 'EXPONETDB_CONTROL_STORE_TLS', reason: 'invalid' },
+    ])
+  })
+
+  it('leaves this machine and verify-full alone, whatever the setting', () => {
+    for (const mode of [undefined, 'require', 'disable'] as const) {
+      const tls = mode === undefined ? {} : { EXPONETDB_CONTROL_STORE_TLS: mode }
+      for (const [rest, transport] of [
+        [
+          'db.internal:5432/exponetdb_control?sslmode=verify-full&sslrootcert=/run/ca.pem',
+          'verified',
+        ],
+        // In this driver require, prefer and verify-ca verify like verify-full, and ssl=true too.
+        ['db.internal:5432/exponetdb_control?sslmode=require', 'verified'],
+        ['db.internal:5432/exponetdb_control?sslmode=verify-ca', 'verified'],
+        ['db.internal:5432/exponetdb_control?ssl=true', 'verified'],
+        ['127.10.0.3:5432/exponetdb_control', 'local'],
+        ['127.0.0.1:5432/exponetdb_control', 'local'],
+        ['localhost:5432/exponetdb_control', 'local'],
+        ['[::1]:5432/exponetdb_control', 'local'],
+        ['ignored:5432/exponetdb_control?host=/var/run/postgresql', 'local'],
+      ] as const) {
+        const config = serveConfig({ ...serveBase, ...tls, EXPONETDB_CONTROL_STORE_URL: at(rest) })
+        expect(config.controlStoreTransport, `${rest} ${mode}`).toBe(transport)
+        expect(controlStoreTransportFinding(config.controlStoreTransport)).toBeUndefined()
+      }
+    }
+  })
+})
 
 describe('Wave 3A authentication configuration', () => {
   it('serve needs the public origin; the RP id is its host or a parent, never another host', () => {

@@ -119,8 +119,19 @@ export function scopeColumns(scope: BindingScope): { kind: string; id: string | 
 /**
  * The live grants of an identity: its active bindings joined with the
  * stored role matrix, read fresh for every decision (nothing is cached in
- * a session). An inactive identity has none.
+ * a session). An inactive identity has none. A binding past its end
+ * (`expires_at`, database clock) grants nothing from that instant on, before
+ * the worker's expiry sweep marks it (authorization.md §3.2).
  */
+/**
+ * The SQL predicate of a binding that grants now: active and not past its end
+ * (database clock). Every reader of authority uses it; the owner role never
+ * has an end (Control Store constraint), so owner checks are unaffected.
+ */
+export function liveBinding(alias: string): string {
+  return `${alias}.state = 'active' AND (${alias}.expires_at IS NULL OR ${alias}.expires_at > clock_timestamp())`
+}
+
 export async function loadGrants(q: Queryable, identityId: IdentityId): Promise<Grant[]> {
   const { rows } = await q.query(
     'auth.grants.load',
@@ -128,7 +139,7 @@ export async function loadGrants(q: Queryable, identityId: IdentityId): Promise<
        FROM auth.role_bindings b
        JOIN auth.role_permissions rp ON rp.role_id = b.role_id
        JOIN auth.identities i ON i.identity_id = b.identity_id
-      WHERE b.identity_id = $1 AND b.state = 'active' AND i.state = 'active'
+      WHERE b.identity_id = $1 AND ${liveBinding('b')} AND i.state = 'active'
       ORDER BY b.binding_id, rp.permission`,
     [identityId],
   )
