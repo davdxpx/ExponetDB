@@ -85,12 +85,45 @@ export const SecretSourceSchema = z.enum(['host_config', 'sealed']).meta({
     'host_config: the engine reads the keys and credentials the operator provisioned on the host (pgBackRest configuration, or files under /etc/exponetdb-node/repositories/<id>/); ExponetDB never sees them. sealed: delivered by the Control Plane sealed to the node (ns1); not available in this wave and refused.',
 })
 
+/**
+ * Reserved and special-use name suffixes a storage endpoint never has (RFC 2606, RFC 6761,
+ * RFC 6762): such a name never reaches a real object store, so a repository there is refused.
+ * Maturation DBX (UXT-2 round 2 F-N3): the contract and the planner refuse them alike.
+ */
+export const STORAGE_RESERVED_HOST_SUFFIXES = [
+  '.local',
+  '.localhost',
+  '.internal',
+  '.invalid',
+  '.test',
+  '.example',
+] as const
+
+/** Why a storage host is refused: the reserved suffix it ends in, shown by every interface. */
+export function reservedStorageHostMessage(suffix: string): string {
+  return `The endpoint host ends in the reserved name ${suffix}, which never reaches a real object store (RFC 2606/6761). Use the host name of the store itself, for example s3.eu-central-1.amazonaws.com; a lab using ${suffix} names adopts a posix repository instead.`
+}
+
+/** The reserved suffix a host ends in, or `undefined`. */
+export function reservedStorageHostSuffix(host: string): string | undefined {
+  return STORAGE_RESERVED_HOST_SUFFIXES.find((s) => host.endsWith(s))
+}
+
 /** A storage endpoint host: a lowercase DNS name; never an address with a path or credentials. */
 export const StorageHostSchema = z
   .string()
   .max(253)
   .regex(/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/)
-  .meta({ description: 'Endpoint host name (no scheme, port, path or user info).' })
+  .superRefine((host, ctx) => {
+    const suffix = reservedStorageHostSuffix(host)
+    if (suffix !== undefined) {
+      ctx.addIssue({ code: 'custom', message: reservedStorageHostMessage(suffix) })
+    }
+  })
+  .meta({
+    description:
+      'Endpoint host name (no scheme, port, path or user info). Reserved suffixes (.local, .localhost, .internal, .invalid, .test, .example) are refused.',
+  })
 const BucketSchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/)

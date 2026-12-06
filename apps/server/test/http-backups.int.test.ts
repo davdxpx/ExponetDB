@@ -627,6 +627,25 @@ describe('backups through REST, the worker and a simulated node', () => {
     await node.stop()
   })
 
+  it('refuses a reserved endpoint host by its field and why, and adopts nothing (UXT-2 round 2 F-N3)', async () => {
+    const { w, node } = await setup('nonprod')
+    for (const host of ['s3.walk.exdb-lab.test', 'minio.local', 'store.example']) {
+      const refused = await owner.browser.call(
+        'POST',
+        `/api/v1/clusters/${w.clusterId}/backup-repositories`,
+        { ...ADOPT, location: { ...ADOPT.location, endpointHost: host } },
+      )
+      expect([refused.status, refused.body?.code], host).toEqual([422, 'VALIDATION_FAILED'])
+      const [issue] = refused.body.details.errors as { path: string; message: string }[]
+      expect(issue?.path, host).toBe('/location/endpointHost')
+      expect(issue?.message, host).toMatch(/ends in the reserved name \.(test|local|example)/)
+      expect(issue?.message, host).toMatch(/posix repository/)
+    }
+    const listed = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+    expect(listed.body.repositories).toEqual([])
+    await node.stop()
+  })
+
   it('refuses a run on an observed repository, then takes incremental runs only after the ownership change', async () => {
     const { w, node, host } = await setup('nonprod')
     const repositoryId = await adopt(w)
