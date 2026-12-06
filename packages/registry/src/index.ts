@@ -115,6 +115,7 @@ export {
   projectDefaultRoles,
   projectExecutionRoles,
 } from './execution-roles.ts'
+export { holdRows, RowHold } from './holds.ts'
 export { inspectDatabase, type ObservedDatabase } from './inspect.ts'
 export {
   type RegistrationSnapshots,

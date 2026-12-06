@@ -13,6 +13,7 @@ import {
   transitionOperation,
 } from '@exponetdb/operations'
 import type { BreakGlass } from '@exponetdb/policy'
+import type { RowHold } from './holds.ts'
 
 /**
  * Break-glass grants ([operations-engine.md §8](../../../exponetdb-docs/02-control-plane/operations-engine.md#8-break-glass)):
@@ -537,6 +538,7 @@ export type BreakGlassRevokeOutcome = 'revoked' | 'not_found' | 'ended'
  */
 export async function revokeBreakGlassGrant(
   tx: Tx,
+  hold: RowHold,
   input: {
     readonly grantId: string
     readonly revokedBy: string | null
@@ -545,6 +547,8 @@ export async function revokeBreakGlassGrant(
     readonly reason: string | null
   },
 ): Promise<BreakGlassRevokeOutcome> {
+  hold.requireGrant(input.grantId, 'revocation')
+  hold.requireIdentity(input.revokedBy, 'revocation')
   const { rows } = await tx.query(
     'registry.breakglass.revoke_lock',
     `SELECT revoked_at IS NULL AND expires_at > clock_timestamp() AS open
@@ -714,10 +718,12 @@ export type BreakGlassEventKind =
 /** Records a lifecycle event; once-only kinds answer false when already recorded. */
 export async function recordBreakGlassEvent(
   tx: Tx,
+  hold: RowHold,
   grantId: string,
   kind: BreakGlassEventKind,
   detail: JsonObject = {},
 ): Promise<boolean> {
+  hold.requireGrant(grantId, 'grant event')
   const { rows } = await tx.query(
     'registry.breakglass.event',
     `INSERT INTO breakglass.events (grant_id, kind, detail) VALUES ($1, $2, $3::jsonb)
