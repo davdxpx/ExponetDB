@@ -11,12 +11,7 @@ import {
   SelectValue,
   toast,
 } from '@exponetdb/ui'
-import {
-  DeadlineTime,
-  formatUtc,
-  KeyValueList,
-  useLinkComponent,
-} from '@exponetdb/ui-patterns'
+import { DeadlineTime, formatUtc, KeyValueList, useLinkComponent } from '@exponetdb/ui-patterns'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { InterstitialLayout } from '../../layouts/interstitial-layout.tsx'
@@ -309,7 +304,11 @@ function CredentialForm({
         <section aria-labelledby="credential-steps-title" className="flex flex-col gap-1 text-sm">
           <h2 id="credential-steps-title" className="font-medium">
             {staged
-              ? t('credentials.rotate.title')
+              ? // UXT-2 round 2 F-N5: right after the first observer password the next step is the
+                // confirmation, not a rotation; the rotation is offered as optional.
+                unconfirmed
+                ? t('credentials.rotate.titleOptional')
+                : t('credentials.rotate.title')
               : throughNode
                 ? t('credentials.node.title')
                 : rotating
@@ -370,7 +369,7 @@ function CredentialForm({
           )}
           {unconfirmed ? (
             <p className="text-foreground-light" data-credential-order="">
-              {t('credentials.order')}
+              {rotating ? t('credentials.order.next') : t('credentials.order')}
             </p>
           ) : null}
         </section>

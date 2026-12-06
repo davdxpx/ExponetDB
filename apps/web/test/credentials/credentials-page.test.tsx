@@ -339,6 +339,23 @@ describe('the credentials hand-off', () => {
     )
   })
 
+  it('after the first observer password points to the confirmation, the rotation only optional (UXT-2 round 2 F-N5)', async () => {
+    const w = world([credential({ accessRole: 'observer', roleName: 'exponetdb_observer' })])
+    w.clusters.set(CLUSTER, { id: CLUSTER, displayName: 'lab staging', state: 'pending' })
+    await open(w, `#cluster=${CLUSTER}&role=observer`)
+    await waitFor(() =>
+      expect(document.querySelector('[data-credential-order]')).toHaveTextContent(
+        /^The observer password is active\. Next, confirm the cluster on its page/,
+      ),
+    )
+    expect(document.querySelector('[data-credential-order]')).not.toHaveTextContent(
+      /hand over the observer password first/,
+    )
+    expect(
+      screen.queryByRole('heading', { name: 'Rotate the password of this role without an outage' }),
+    ).toBeNull()
+  })
+
   it('asks for a fresh proof and sends the same password once more, with the fields still empty', async () => {
     const user = userEvent.setup()
     const w = world()
