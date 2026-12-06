@@ -122,6 +122,8 @@ export interface BundleSpec {
   readonly transactional?: boolean
   /** A reviewed, safe rollback script (`down.sql`). */
   readonly down?: string
+  /** `execution.searchPath` of the manifest (default: the project defaults). */
+  readonly searchPath?: readonly string[]
 }
 
 export async function migrationWorld(
@@ -219,6 +221,9 @@ export async function migrationWorld(
         `dependsOn: ${JSON.stringify(spec.dependsOn ?? [])}`,
         'execution:',
         `  transactional: ${spec.transactional ?? true}`,
+        ...(spec.searchPath === undefined
+          ? []
+          : [`  searchPath: ${JSON.stringify(spec.searchPath)}`]),
         'compatibility:',
         `  declared: ${spec.declared ?? 'additive'}`,
         ...(spec.declared !== undefined && spec.declared !== 'additive'
