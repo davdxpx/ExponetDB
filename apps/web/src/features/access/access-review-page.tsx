@@ -145,6 +145,24 @@ export function AccessReviewPage(): ReactNode {
   )
 }
 
+/**
+ * Who granted a binding: the granter's display name (text a person typed, so
+ * through the untrusted-name pattern) with the audit label beside it, the label
+ * alone without a name, or "bootstrap" for the first owner (round 2, UXT-3 N-7).
+ */
+function GrantedBy({ grantedBy }: { readonly grantedBy: Item['grantedBy'] }): ReactNode {
+  const { label } = grantedBy
+  const name = grantedBy.displayName ?? null
+  if (label === null) return t('access.review.grantedBy.bootstrap')
+  if (name === null || name === '') return <span className="font-mono">{label}</span>
+  return (
+    <span className="inline-flex flex-wrap items-baseline gap-1" data-slot="granted-by">
+      <UntrustedName name={name} label={t('access.review.column.grantedBy')} />
+      <span className="font-mono text-xs text-foreground-lighter">{label}</span>
+    </span>
+  )
+}
+
 function ReviewCard({ item }: { readonly item: Item }): ReactNode {
   const who = item.identity.displayName ?? item.identity.label
   const facts: KeyValueItem[] = [
@@ -161,7 +179,7 @@ function ReviewCard({ item }: { readonly item: Item }): ReactNode {
     {
       id: 'granted-by',
       label: t('access.review.column.grantedBy'),
-      value: item.grantedBy.label ?? t('access.review.grantedBy.bootstrap'),
+      value: <GrantedBy grantedBy={item.grantedBy} />,
     },
     {
       id: 'since',

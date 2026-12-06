@@ -2,6 +2,12 @@
 export const targetMessages = {
   'target.notFound.hint':
     'If you expected a database at this address, you may not have access to its environment. Ask an owner or administrator of this installation to check your role.',
+  'target.accessEnded.title': 'Your access ended',
+  'target.accessEnded.expired': 'Your role {role} that covered this database reached its end at',
+  'target.accessEnded.removed': 'Your role {role} that covered this database was removed at',
+  'target.accessEnded.hint':
+    'ExponetDB no longer shows this database to you. If you still need it, ask an owner or administrator of this installation for access again.',
+  'target.accessEnded.account': 'See your access',
   'target.read.what': 'Target',
   'target.health.what': 'Target health',
   'target.feature.default': 'This page',

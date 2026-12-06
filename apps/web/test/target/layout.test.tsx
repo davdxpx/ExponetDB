@@ -236,6 +236,106 @@ describe('a target read that does not succeed', () => {
     expect(screen.getByText(/you may not have access to its environment/)).toBeInTheDocument()
   })
 
+  describe('access that ended (round 2, UXT-3 N-4)', () => {
+    const ENDED_AT = '2026-12-05T10:00:00.000000Z'
+    function ended(over: Record<string, unknown>) {
+      return {
+        id: 'rlb_00000000000000000000000009',
+        identityId: 'idn_00000000000000000000000001',
+        roleId: 'developer',
+        scope: { kind: 'target', targetId: 'tgt_00000000000000000000000009' },
+        state: 'revoked',
+        createdAt: '2026-12-05T06:00:00.000000Z',
+        createdByOperationId: null,
+        revokedAt: ENDED_AT,
+        expiresAt: ENDED_AT,
+        scopeName: 'shop/platform/nowhere',
+        endReason: 'expired',
+        ...over,
+      }
+    }
+
+    it('says "your access ended" for a path the person held a binding on that reached its end', async () => {
+      const world = worldWithProject()
+      world.recentlyEnded = [ended({})]
+      mountApp('/t/shop/platform/nowhere', world)
+      expect(
+        await screen.findByRole('heading', { level: 1, name: 'Your access ended' }),
+      ).toBeInTheDocument()
+      expect(document.body.textContent).toContain(
+        'Your role developer that covered this database reached its end at',
+      )
+      expect(
+        document.querySelector('[data-slot="access-ended"] time')?.getAttribute('datetime'),
+      ).toBe('2026-12-05T10:00:00.000Z')
+      expect(screen.getByRole('link', { name: 'See your access' })).toHaveAttribute(
+        'href',
+        '/account',
+      )
+      expect(screen.queryByRole('heading', { name: 'Page not found' })).not.toBeInTheDocument()
+    })
+
+    it('names a removal and a covering environment, product or project scope too', async () => {
+      for (const scope of [
+        {
+          scope: { kind: 'environment', environmentId: 'env_00000000000000000000000009' },
+          scopeName: 'shop/nowhere',
+        },
+        {
+          scope: { kind: 'project', projectId: 'prj_00000000000000000000000009' },
+          scopeName: 'shop/platform',
+        },
+        {
+          scope: { kind: 'product', productId: 'prd_00000000000000000000000009' },
+          scopeName: 'shop',
+        },
+      ]) {
+        const world = worldWithProject()
+        world.recentlyEnded = [ended({ ...scope, endReason: 'operation', expiresAt: null })]
+        mountApp('/t/shop/platform/nowhere', world)
+        expect(
+          await screen.findByRole('heading', { level: 1, name: 'Your access ended' }),
+        ).toBeInTheDocument()
+        expect(document.body.textContent).toContain('was removed at')
+        cleanup()
+      }
+    })
+
+    it('keeps "page not found" when the ended binding named another path, or a live binding still covers it', async () => {
+      const other = worldWithProject()
+      other.recentlyEnded = [ended({ scopeName: 'shop/platform/elsewhere' })]
+      mountApp('/t/shop/platform/nowhere', other)
+      expect(await pageNotFound()).toBeInTheDocument()
+      expect(screen.queryByText('Your access ended')).not.toBeInTheDocument()
+      cleanup()
+
+      const live = worldWithProject()
+      live.recentlyEnded = [ended({})]
+      live.bindings = [
+        {
+          ...ended({}),
+          id: 'rlb_00000000000000000000000001',
+          state: 'active',
+          revokedAt: null,
+          endReason: null,
+          expiresAt: null,
+          scope: { kind: 'product', productId: 'prd_00000000000000000000000001' },
+          scopeName: 'shop',
+        },
+      ]
+      mountApp('/t/shop/platform/nowhere', live)
+      expect(await pageNotFound()).toBeInTheDocument()
+      expect(screen.queryByText('Your access ended')).not.toBeInTheDocument()
+    })
+
+    it('keeps "page not found" for a server that sends no recent ends', async () => {
+      const world = worldWithProject()
+      mountApp('/t/shop/platform/nowhere', world)
+      expect(await pageNotFound()).toBeInTheDocument()
+      expect(screen.queryByText('Your access ended')).not.toBeInTheDocument()
+    })
+  })
+
   it('keeps the activity of a suspended or decommissioned target readable, under a notice', async () => {
     const world = worldWithProject()
     world.update('shop/platform/staging', { state: 'suspended' })
