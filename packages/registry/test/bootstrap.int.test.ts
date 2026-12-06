@@ -254,24 +254,33 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         // An observer that is a member of another role is refused, and nothing is granted.
         const other = await createDatabase(s, 'bsobs2')
         created.push({ server: s, database: other })
+        // The membership that makes the script refuse is granted in the same psql session and
+        // transaction as the refused script, so it is never committed: the test servers' observer
+        // role is shared, and every suite that verifies an observer credential on this server
+        // meanwhile would see the membership and fail it (observer_credential_missing; the CI
+        // failure of database-retire and registry after this test began to run its body).
+        await runAsSuperuser(s, 'postgres', [`ALTER DATABASE "${other}" OWNER TO ${ADMIN}`])
         await withRolesHeld(s, async () => {
-          await runAsSuperuser(s, 'postgres', [
-            `ALTER DATABASE "${other}" OWNER TO ${ADMIN}`,
-            'GRANT pg_read_all_settings TO exponetdb_observer',
-          ])
-          try {
-            const refused = await runPsql(
-              s,
+          const refused = await runPsql(
+            s,
+            [
+              'BEGIN;',
+              'GRANT pg_read_all_settings TO exponetdb_observer;',
               asAdmin(shared(bootstrapScript([other], { roles: 'observer' }))),
-            )
-            expect(refused.status).not.toBe(0)
-            expect(refused.stderr).toContain('is a member of a role other than pg_monitor')
-          } finally {
-            await runAsSuperuser(s, 'postgres', [
-              'REVOKE pg_read_all_settings FROM exponetdb_observer',
-            ])
-          }
+            ].join('\n'),
+          )
+          expect(refused.status).not.toBe(0)
+          expect(refused.stderr).toContain('is a member of a role other than pg_monitor')
         })
+        // Nothing of it stayed: the shared observer has no other membership.
+        const memberships = await withSuperuser(s, 'postgres', (c) =>
+          c.query(
+            `SELECT count(*)::int AS n FROM pg_catalog.pg_auth_members a
+              WHERE a.member = 'exponetdb_observer'::regrole
+                AND a.roleid = 'pg_read_all_settings'::regrole`,
+          ),
+        )
+        expect(memberships.rows[0]?.n).toBe(0)
         const untouched = await withSuperuser(s, 'postgres', (c) =>
           c.query('SELECT datacl::text AS acl FROM pg_catalog.pg_database WHERE datname = $1', [
             other,

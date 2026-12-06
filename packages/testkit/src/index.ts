@@ -60,6 +60,7 @@ export {
   testTls,
   uniqueDatabaseName,
   withClusterTurn,
+  withStatementStatistics,
   withSuperuser,
 } from './servers.ts'
 export { databaseFromFixture, ensureTemplate, type Fixture } from './templates.ts'
