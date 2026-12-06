@@ -127,7 +127,19 @@ expected `<search path>.<name>` to exist), it needs no `GRANT` and no
 `verify.sql` coverage, and an unqualified name of it never makes locks on
 the persistent table of that name "new" (review REV-MIG round 2, P1-1b;
 tested on PostgreSQL 16, 17 and 18). Temporary tables stay allowed in
-bundles (data backfills, legacy replays use them). The
+bundles (data backfills, legacy replays use them).
+Newness is tracked **statement by statement** (review REV-MIG round 3,
+R3-1): a name is new from its unconditional `CREATE TABLE` on, and stops
+being new after a `DROP` of it, after it is renamed or moved away (`RENAME
+TO`, `SET SCHEMA`), when an existing table is renamed or moved onto it, and
+after any procedural statement (a `DO` block or function call can rename or
+move what the analysis cannot see). Renaming the new table carries its
+newness to the new name. The size-gated rules use the same walk.
+`ALTER TABLE … SET SCHEMA` is recorded with its `ACCESS EXCLUSIVE` lock
+(R3-2). A bundle whose `execution.searchPath` names `pg_temp` (or
+`pg_temp_N`) is refused by the fixed rule `search_path_temporary_schema`:
+unqualified creates would make session-private tables and resolution would
+depend on the session (a quoted `"PG_TEMP"` is an ordinary schema). The
 statement keeps its lock in the analysis, marked `lock.onNewTable: true`. A
 table created by an **earlier** bundle of the same plan counts in full (that
 bundle committed; other sessions see it), and so does every lock of a
@@ -187,6 +199,7 @@ blocker.
 | `nontransactional_statement_in_transactional` | error | yes | `CONCURRENTLY`, `VACUUM` etc. with `transactional: true` |
 | `needless_nontransactional` | error | yes | `transactional: false` without a statement that needs it |
 | `forbidden_statement` | error | yes | transaction control, roles, `ALTER SYSTEM`, psql meta-commands, `exponetdb` schema; **[DECIDED]** (VC-146) calls of `pg_read_file`, `pg_read_binary_file`, `pg_ls_dir`, `pg_stat_file`, the other `pg_ls_*` and `pg_file_*` functions, `lo_import` and `lo_export` (found lexically, also inside `DO` and function bodies and in Unicode-escaped names; a comment, a string or a longer name does not count) and functions in any language but `sql`, `plpgsql`, `plperl`, `pltcl` and `plv8` (`CREATE FUNCTION`, `DO`), refused at plan time and audited. This is a guard for honest authors: a string handed to `EXECUTE`, `EXECUTE format(…)` and a third level of bodies are not scanned, and the barrier remains the migrator role's missing privileges, not left to the migrator role's missing privileges |
+| `search_path_temporary_schema` | error | yes (fixed) | `execution.searchPath` names `pg_temp`/`pg_temp_N` (REV-MIG round 3) |
 | `unknown_dependency` / `dependency_cycle` | error | yes | DAG errors |
 | `parallel_object_overlap` | warn | yes | two unordered migrations touch the same object |
 | `create_index_without_concurrently` | warn | no (yes above size threshold) | blocking index build on a non-trivial table |

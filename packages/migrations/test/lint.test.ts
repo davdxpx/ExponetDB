@@ -1060,3 +1060,96 @@ describe('a temporary table is never a new table (review REV-MIG round 2, P1-1b)
     expect(['high', 'critical']).not.toContain(r.bundles[0]?.lockSeverity)
   })
 })
+
+describe('newness ends with a drop, a move or a table moved in (review REV-MIG round 3, R3-1, R3-2)', () => {
+  const create = 'CREATE TABLE public.big (id bigint, c int);\nGRANT SELECT ON public.big TO app;\n'
+  const index = 'CREATE INDEX big_c ON public.big (c);\n'
+  const cases: [string, string][] = [
+    [
+      'dropped, then a live table moved in by SET SCHEMA',
+      `${create}DROP TABLE public.big;\nALTER TABLE archive.big SET SCHEMA public;\n${index}`,
+    ],
+    [
+      'dropped, then a live table renamed onto the name',
+      `${create}DROP TABLE public.big;\nALTER TABLE public.old_big RENAME TO big;\n${index}`,
+    ],
+    [
+      'renamed away, then a live table renamed onto the name',
+      `${create}ALTER TABLE public.big RENAME TO big_new;\nALTER TABLE public.old_big RENAME TO big;\n${index}`,
+    ],
+    [
+      'moved away by SET SCHEMA, then a live table moved in',
+      `${create}ALTER TABLE public.big SET SCHEMA scratch;\nALTER TABLE archive.big SET SCHEMA public;\n${index}`,
+    ],
+    ['a DO block in between', `${create}DO $$ BEGIN PERFORM 1; END $$;\n${index}`],
+  ]
+  for (const major of [16, 17, 18] as const) {
+    for (const [name, up] of cases) {
+      it(`counts the index build on ${name} (PostgreSQL ${major})`, () => {
+        const r = lint([bundle({ up, declared: 'destructive' })], { major })
+        expect(['high', 'critical']).toContain(r.bundles[0]?.lockSeverity)
+        expect(finding(r, 'create_index_without_concurrently')).toMatchObject({ blocking: true })
+      })
+    }
+
+    it(`carries newness with a rename of the new table (PostgreSQL ${major})`, () => {
+      const up = `${create}ALTER TABLE public.big RENAME TO big2;\nCREATE INDEX big2_c ON public.big2 (c);\n`
+      const r = lint([bundle({ up, declared: 'potentially_breaking' })], { major })
+      expect(finding(r, 'create_index_without_concurrently')?.blocking ?? false).toBe(false)
+    })
+
+    it(`records ALTER TABLE … SET SCHEMA with an ACCESS EXCLUSIVE lock (PostgreSQL ${major})`, () => {
+      const r = lint(
+        [
+          bundle({
+            up: 'ALTER TABLE archive.big SET SCHEMA public;\n',
+            declared: 'potentially_breaking',
+          }),
+        ],
+        { major },
+      )
+      const s = r.bundles[0]?.statements[0]
+      expect(s?.kind).toBe('ALTER TABLE SET SCHEMA')
+      expect(s?.locks).toEqual([
+        expect.objectContaining({ mode: 'ACCESS EXCLUSIVE', on: 'archive.big', severity: 'high' }),
+      ])
+      expect(['high', 'critical']).toContain(r.bundles[0]?.lockSeverity)
+    })
+  }
+})
+
+describe('pg_temp in the search path (review REV-MIG round 3)', () => {
+  it('blocks a bundle whose execution.searchPath names pg_temp or pg_temp_N, on every tier', () => {
+    for (const entry of ['pg_temp', 'pg_temp_3']) {
+      for (const tier of ['prod', 'nonprod'] as const) {
+        const b = bundle({ up: 'CREATE TABLE big (id int);\nGRANT SELECT ON big TO app;\n' })
+        const yaml = new TextDecoder()
+          .decode(b.files.get('migration.yaml'))
+          .replace(
+            '  transactional: true',
+            `  transactional: true\n  searchPath: ["${entry}", "public"]`,
+          )
+        const files = new Map(b.files)
+        files.set('migration.yaml', new TextEncoder().encode(yaml))
+        expect(
+          finding(lint([{ ...b, files }], { tier }), 'search_path_temporary_schema'),
+          entry,
+        ).toMatchObject({
+          level: 'error',
+          blocking: true,
+        })
+      }
+    }
+  })
+
+  it('accepts a quoted "PG_TEMP" schema, which is an ordinary schema', () => {
+    const b = bundle({
+      up: 'CREATE TABLE "PG_TEMP".big (id int);\nGRANT SELECT ON "PG_TEMP".big TO app;\n',
+    })
+    expect(finding(lint([b]), 'search_path_temporary_schema')).toBeUndefined()
+    expect(lint([b]).bundles[0]?.statements[0]?.details.createdTable).toEqual({
+      schema: 'PG_TEMP',
+      name: 'big',
+    })
+  })
+})

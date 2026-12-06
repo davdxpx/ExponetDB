@@ -385,7 +385,7 @@ function isLarge(
   searchPath: readonly string[],
   createdHere: ReadonlySet<string>,
 ): boolean | null {
-  if (createdHere.has(key(ref.schema, ref.name)) || createdHere.has(ref.name)) return false
+  if (createdHere.has(key(ref.schema ?? searchPath[0] ?? null, ref.name))) return false
   const facts = relationFacts(ctx.catalog, ref, searchPath)
   if (facts === undefined) return null
   const bytes = ctx.project?.lint?.sizeThreshold?.bytes ?? DEFAULT_THRESHOLD.bytes
@@ -492,6 +492,13 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       execution?: { searchPath?: string[]; lockTimeout?: number }
     }
     const searchPath = canonical.execution?.searchPath ?? []
+    // pg_temp (pg_temp_N) in the search path makes creates and resolution session-private.
+    const tempEntry = searchPath.find((p) => /^pg_temp(_\d+)?$/.test(p))
+    if (tempEntry !== undefined) {
+      emit('search_path_temporary_schema', `execution.searchPath names ${tempEntry}.`, {
+        file: 'migration.yaml',
+      })
+    }
     const up = normalizeSqlSource(input.files.get('up.sql') ?? new Uint8Array())
     const upText = up.ok ? up.value : ''
     // The bundles of a request share one parse budget (VC-014): each analysis is kept in the report.
@@ -564,17 +571,19 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
     }
 
     // ----- statements of up.sql -----
-    const created = new Set<string>(createdInRequest)
-    for (const s of statements) {
-      // Only an unconditional CREATE TABLE proves a new table: IF NOT EXISTS may meet an existing
-      // (and large) one (review REV-MIG P1-1).
-      if (s.details.createdTable !== undefined && !createsNewTable(s)) continue
-      if (s.details.createdTable !== undefined) {
-        created.add(key(s.details.createdTable.schema, s.details.createdTable.name))
-        created.add(s.details.createdTable.name)
-      }
-    }
-    for (const c of created) createdInRequest.add(c)
+    // Tables new as each statement runs (REV-MIG P1-1, round 3 R3-1): only an unconditional
+    // CREATE TABLE makes a name new; a DROP, a rename or move away, a table moved in and a
+    // procedural statement end it. `created` is replaced per statement in the loop below.
+    const requestCreated = [...createdInRequest]
+    let created: ReadonlySet<string> = new Set(requestCreated)
+    const finalCreated = newTablesAt(
+      statements,
+      searchPath,
+      Number.MAX_SAFE_INTEGER,
+      requestCreated,
+    )
+    createdInRequest.clear()
+    for (const c of finalCreated) createdInRequest.add(c)
     const transactional = m.execution.transactional
     const autocommit = statements.filter((s) => s.autocommitOnly)
     // Tables whose ACCESS EXCLUSIVE or SHARE ROW EXCLUSIVE lock an earlier statement of this
@@ -593,6 +602,7 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
           { statement: s },
         )
       }
+      created = newTablesAt(statements, searchPath, s.index, requestCreated)
       const table = tableOf(s)
       const large = table === null ? null : isLarge(ctx, table, searchPath, created)
       // Columns of this statement's SET NOT NULL that nothing proves (also used by unsafe_not_null).
@@ -702,7 +712,7 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       if (
         s.details.constraintValidated === true &&
         table !== null &&
-        !created.has(key(table.schema, table.name)) &&
+        !created.has(key(table.schema ?? searchPath[0] ?? null, table.name)) &&
         large !== false
       ) {
         emit(
@@ -1218,16 +1228,51 @@ export function onNewTable(
   index: number,
   on: string,
 ): boolean {
-  const norm = (schema: string | null, name: string) => key(schema ?? searchPath[0] ?? null, name)
   const [a, b] = on.includes('.') ? (on.split('.', 2) as [string, string]) : [null, on]
-  const target = norm(a, b)
-  return statements.some(
-    (s) =>
-      s.index <= index &&
-      s.details.createdTable !== undefined &&
-      createsNewTable(s) &&
-      norm(s.details.createdTable.schema, s.details.createdTable.name) === target,
-  )
+  return newTablesAt(statements, searchPath, index).has(key(a ?? searchPath[0] ?? null, b))
+}
+
+/**
+ * The tables (normalized `schema.name`) that are new as statement `index` runs (review REV-MIG
+ * round 3, R3-1), walking the bundle in order from `initial` (tables earlier bundles of the
+ * request created): an unconditional, persistent CREATE TABLE makes its name new, also for its
+ * own statement; after a statement, a DROP of the name or a rename or move away (RENAME TO, SET
+ * SCHEMA) ends it, a rename or move onto a name carries the moved table's newness there (an
+ * existing table moved in is not new), and a procedural statement (a DO block, a function call)
+ * ends every newness, because it can rename or move anything the analysis cannot see.
+ */
+export function newTablesAt(
+  statements: readonly StatementFacts[],
+  searchPath: readonly string[],
+  index: number,
+  initial: Iterable<string> = [],
+): Set<string> {
+  const norm = (schema: string | null, name: string) => key(schema ?? searchPath[0] ?? null, name)
+  const fresh = new Set<string>(initial)
+  for (const s of statements) {
+    if (s.index > index) break
+    const c = s.details.createdTable
+    if (c !== undefined && createsNewTable(s)) fresh.add(norm(c.schema, c.name))
+    if (s.index === index) break
+    if (s.procedural) {
+      fresh.clear()
+      continue
+    }
+    const moved = s.details.renamedTo
+    let carried = false
+    for (const o of s.objects) {
+      if (o.table !== undefined || (o.kind !== 'table' && o.kind !== 'relation')) continue
+      if (o.action !== 'drop' && o.action !== 'rename') continue
+      const was = fresh.delete(norm(o.schema, o.name))
+      if (o.action === 'rename') carried = carried || was
+    }
+    if (moved !== undefined) {
+      const to = norm(moved.schema, moved.name)
+      if (carried) fresh.add(to)
+      else fresh.delete(to)
+    }
+  }
+  return fresh
 }
 
 /**

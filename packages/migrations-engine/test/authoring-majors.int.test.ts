@@ -65,6 +65,102 @@ for (const major of [16, 17, 18] as const) {
       expect(p.decision).not.toBe('allow')
     })
 
+    it('keeps the lock-risk approval when a live table is renamed onto a dropped new name (REV-MIG round 3, R3-1)', async () => {
+      const stg = await w.registerTarget('mv-stg', 'nonprod')
+      const prd = await w.registerTarget('mv-prd', 'prod', 'mv-stg')
+      const baseId = w.ulid()
+      const base = w.bundle({
+        id: baseId,
+        name: 'old-big',
+        up: 'CREATE TABLE public.old_big (id bigint PRIMARY KEY, c int);\nGRANT SELECT ON public.old_big TO PUBLIC;\n',
+        verify: verify('old_big'),
+      })
+      expect(await w.apply(await w.plan(stg, { bundles: [base] }))).toMatchObject({
+        state: 'succeeded',
+      })
+      expect(await w.apply(await w.plan(prd, { migrationIds: [baseId] }))).toMatchObject({
+        state: 'succeeded',
+      })
+      const nextId = w.ulid()
+      const next = w.bundle({
+        id: nextId,
+        name: 'big-renamed',
+        up: 'CREATE TABLE public.big (id bigint, c int);\nGRANT SELECT ON public.big TO PUBLIC;\nDROP TABLE public.big;\nALTER TABLE public.old_big RENAME TO big;\nCREATE INDEX big_c ON public.big (c);\n',
+        verify: verify('big'),
+        declared: 'destructive',
+        dependsOn: [baseId],
+      })
+      expect(await w.apply(await w.plan(stg, { bundles: [next] }))).toMatchObject({
+        state: 'succeeded',
+      })
+      const p = await w.plan(prd, { migrationIds: [nextId] })
+      expect(['high', 'critical']).toContain(severity(p))
+      expect(lockRisk(p)?.result).toBe('fail')
+      expect(p.decision).not.toBe('allow')
+    })
+
+    for (const [label, form, searchPath] of [
+      ['pg_temp_N', 'CREATE TABLE pg_temp_3.big (id bigint, c int);', undefined],
+      [
+        '"PG_TEMP" (a persistent schema)',
+        'CREATE SCHEMA "PG_TEMP";\nCREATE TABLE "PG_TEMP".big (id bigint, c int);\nGRANT SELECT ON "PG_TEMP".big TO PUBLIC;',
+        undefined,
+      ],
+      [
+        'search path [pg_temp, public]',
+        'CREATE TABLE big (id bigint, c int);',
+        ['pg_temp', 'public'],
+      ],
+    ] as const) {
+      it(`keeps the lock-risk approval after ${label} (REV-MIG round 3)`, async () => {
+        const slug = label
+          .replace(/[^a-z0-9]+/gi, '-')
+          .toLowerCase()
+          .replace(/^-|-$/g, '')
+          .slice(0, 12)
+        const stg = await w.registerTarget(`t-${slug}-s`, 'nonprod')
+        const prd = await w.registerTarget(`t-${slug}-p`, 'prod', `t-${slug}-s`)
+        const baseId = w.ulid()
+        const base = w.bundle({
+          id: baseId,
+          name: 'big-live',
+          up: 'CREATE TABLE public.big (id bigint PRIMARY KEY, c int);\nGRANT SELECT ON public.big TO PUBLIC;\n',
+          verify: verify('big'),
+        })
+        expect(await w.apply(await w.plan(stg, { bundles: [base] }))).toMatchObject({
+          state: 'succeeded',
+        })
+        expect(await w.apply(await w.plan(prd, { migrationIds: [baseId] }))).toMatchObject({
+          state: 'succeeded',
+        })
+        const nextId = w.ulid()
+        const next = w.bundle({
+          id: nextId,
+          name: 'big-temp-form',
+          up: `${form}\nALTER TABLE public.big ADD COLUMN d int;\nCREATE INDEX big_c ON public.big (c);\n`,
+          verify: verify('big'),
+          declared: 'potentially_breaking',
+          dependsOn: [baseId],
+          ...(searchPath === undefined ? {} : { searchPath }),
+        })
+        // Staging may refuse the form at apply (pg_temp_N is another session's schema: 3F000,
+        // nothing applied); either way the production plan's lock facts must keep the approval.
+        const stagingPlan = await w.plan(stg, { bundles: [next] })
+        if (searchPath !== undefined) {
+          // pg_temp in the search path is refused by the lint on every tier.
+          expect(stagingPlan.decision, label).toBe('deny')
+        } else {
+          const onStaging = await w.apply(stagingPlan)
+          expect(['succeeded', 'failed'], label).toContain(onStaging.state)
+          expect(onStaging.applyOutcome, label).not.toBe('partially_applied')
+        }
+        const plan = await w.plan(prd, { migrationIds: [nextId] })
+        expect(['high', 'critical'], label).toContain(severity(plan))
+        expect(lockRisk(plan)?.result, label).toBe('fail')
+        expect(plan.decision, label).not.toBe('allow')
+      })
+    }
+
     it('keeps the lock-risk approval after a temporary table of the same name (REV-MIG round 2, P1-1b)', async () => {
       const stg = await w.registerTarget('tmp-stg', 'nonprod')
       const prd = await w.registerTarget('tmp-prd', 'prod', 'tmp-stg')

@@ -52,6 +52,14 @@ export const LINT_RULES = {
     'Remove the statement; cluster-level changes are node operations (postgres.roles.apply, postgres.extensions.apply, postgres.config.apply).',
     true,
   ),
+  search_path_temporary_schema: rule(
+    'search_path_temporary_schema',
+    'error',
+    'always',
+    'execution.searchPath names pg_temp: unqualified names then resolve to, and CREATE makes, session-private temporary objects that vanish after the apply (review REV-MIG round 3).',
+    'Remove pg_temp from execution.searchPath; qualify a temporary table you need (CREATE TEMP TABLE name …).',
+    true,
+  ),
   parse_error: rule(
     'parse_error',
     'error',
