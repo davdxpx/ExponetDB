@@ -209,7 +209,9 @@ verdict "merge after fixes", no P0/P1. Each finding with its commit:
 |---|---|---|
 | R2-2 a late `ALTER ROLE` waits for the backoff | Between windows the round logs in with the **active** password; once refused, the waiting version is tried at once (at most one round, 30 s); tested on PostgreSQL 17 twelve minutes after the hand-over; step text updated | `a399e679` |
 | R2-3 node-managed cluster, node offline | Credentials page: "hand over by hand" in the first-password order; node runbook §6.1 | `a399e679` |
-| R2-1 MCP pin collision with MIG | Pending: after MIG merges, `main` is merged again and the changed tools re-pinned above MIG's versions | — |
+| R2-1 MCP pin collision with MIG | `main` (MIG #88, ACC #87, BG #89, `df3215e6`) merged; main's pins untouched; DBX's changed tools at the next free versions (`operation_get`, `operation_list`, `operation_cancel`, `plan_apply` 5; `migration_verify` 6); tool-list digests re-pinned from the test's output; replay transcripts re-recorded (diff vs main: `failure.reason`, versions, catalog digest) and replayed without recording | `198b2080` |
 
 Merged `main` at `0a453454` (#86); typecheck, contracts (231), golden history (intact, 5 new pins), server unit (227) and web (2585) pass on the merge.
+
+Checks after merging `df3215e6` (2026-12-06): typecheck (29 tasks), check, boundaries, verify:generated, secrets pass; `golden:history origin/main` intact (86 MCP tool versions unchanged, 5 newly pinned); contracts 232, `apps/server` unit 237; integration: registry 64, auth 161, control-store 119, postgres 498, `apps/server` 535 (39 files, including the MCP catalog and replay).
 
