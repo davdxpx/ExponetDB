@@ -263,7 +263,14 @@ export async function connect(ctx: RunContext): Promise<Remote> {
     server,
     profile,
     installationId,
-    installation: { version: installation.value.version, features: installation.value.features },
+    installation: {
+      version: installation.value.version,
+      // The exact four-part product version where the server reports it (versioning.md §3a).
+      ...(installation.value.releaseVersion === undefined
+        ? {}
+        : { releaseVersion: installation.value.releaseVersion }),
+      features: installation.value.features,
+    },
     sdk,
     context: {
       server,

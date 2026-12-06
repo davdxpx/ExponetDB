@@ -2417,10 +2417,18 @@ export const InstallationSchema = z
     }),
     version: z
       .string()
-      .regex(/^(?:\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?|(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){3})$/)
+      .regex(/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/)
       .meta({
         description:
-          "The server's product version: four parts MAJOR.MAJORFEATURE.FEATURE.PATCH since the owner decision of 2026-12-06 (additive widening; earlier servers reported SemVer, a development build reports 0.0.0-dev). It counts on another scale than the CLI's SemVer and is never compared with it.",
+          'The server version as SemVer, the shape every released client reads. Since the four-part product version (owner decision of 2026-12-06) it is the projection MAJOR.MAJORFEATURE.FEATURE of `releaseVersion`; a development build reports 0.0.0-dev.',
+      }),
+    releaseVersion: z
+      .string()
+      .regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/)
+      .optional()
+      .meta({
+        description:
+          "The exact product version MAJOR.MAJORFEATURE.FEATURE.PATCH (additive, 2026-12-06; absent on older servers and development builds). Shown instead of `version` where present; it counts on another scale than the CLI's SemVer and is never compared with it.",
       }),
     minCliVersion: z
       .string()

@@ -200,18 +200,31 @@ titles). The draft release of the old SemVer prediction (`exponetdb@0.3.0`)
 is renamed to the four-part version by the next drafts run: drafts are found
 by tag name, and a draft whose tag exists is never touched (§4).
 
-**Consumers of the version.** The server reports it as `version` in
-`GET /api/v1/installation`, in heartbeats, logs, `exponetdb version` and
-the policy code version (`<version>+<commit>`); the Web App shows it on the
-installation page; the image label `org.opencontainers.image.version`
-carries it; `publish-image` accepts only `exponetdb@<four parts>` and checks
-it against `version.json`. The REST contract's `Installation.version`
-accepts four parts since this change (an additive widening). A CLI release
-from before it validates the old shape and refuses the answer of a
-four-part server with `RESPONSE_INVALID`: **update the CLI together with the
-server** (the next CLI release reads both shapes). The CLI never compares
-its SemVer with the server's four parts; for a four-part server it names
-both versions and asks for the CLI release published with that server.
+**Consumers of the version.** The server knows the four-part value
+(`BUILD.version`: heartbeats, logs, `exponetdb version`, the policy code
+version `<version>+<commit>`); the image label
+`org.opencontainers.image.version` carries it; `publish-image` accepts only
+`exponetdb@<four parts>` and checks it against `version.json`.
+
+**`GET /api/v1/installation` stays compatible [DECIDED, REL].** Every
+released client validates `version` as SemVer (`^\d+\.\d+\.\d+(-…)?$`), so
+`version` stays SemVer: the projection **MAJOR.MAJORFEATURE.FEATURE** of the
+four-part value (`0.10.4.0` → `0.10.4`), computed in
+`packages/application` (`installationVersions`). The projection never
+decreases from one release to the next and starts above the last SemVer
+server version (0.2.0); releases that differ only in PATCH share it, which is
+why the exact value is the **new optional field `releaseVersion`**
+(`0.10.4.0`; absent on older servers and development builds, whose `version`
+is unchanged). SemVer has no slot for a fourth number that orders correctly:
+build metadata (`+1`) is refused by the released clients' pattern and a
+pre-release (`-1`) would order below the release. A test runs the response
+validation of CLI 0.6.0 (its contracts at `05996307`, its rule "valid, or
+only unknown keys") on the new answer and proves it is accepted
+(`packages/application/test/installation-version.test.ts`). The Web App's
+installation page and the CLI (`auth status`, `doctor`, error hints) show
+`releaseVersion` when present; `auth status -o json` keeps `version` and adds
+`releaseVersion`. The CLI never compares its own SemVer with the server's
+four parts; for a four-part server its hint names both versions.
 
 ## 4. Pending releases and cuts **[DECIDED]** (D-15)
 

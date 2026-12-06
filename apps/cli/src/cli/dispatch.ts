@@ -325,7 +325,7 @@ export async function dispatch(
   // A contract mismatch against a server newer than this CLI is the CLI being behind (TC-040).
   // A four-part server version (MAJOR.MAJORFEATURE.FEATURE.PATCH, versioning.md §3a) counts on
   // another scale than the CLI's SemVer: the two cannot be compared, so the hint names both.
-  const newer = remote?.installation.version
+  const newer = remote?.installation.releaseVersion ?? remote?.installation.version
   if (
     r.error?.code === 'RESPONSE_INVALID' &&
     newer !== undefined &&

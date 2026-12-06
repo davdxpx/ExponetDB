@@ -153,7 +153,13 @@ export interface Remote {
   readonly profile: Profile | undefined
   readonly installationId: string | undefined
   /** The installation's answer, read (authenticated) when connecting. */
-  readonly installation: { readonly version: string; readonly features: readonly string[] }
+  readonly installation: {
+    /** SemVer (for a four-part server its MAJOR.MAJORFEATURE.FEATURE projection). */
+    readonly version: string
+    /** The exact four-part product version, when the server reports it. */
+    readonly releaseVersion?: string
+    readonly features: readonly string[]
+  }
   readonly sdk: ExponetDB
   readonly context: OutputContext
 }
