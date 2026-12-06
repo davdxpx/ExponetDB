@@ -392,7 +392,7 @@ export class BreakGlassUseCases {
           const notificationMode: 'external' | 'degraded_acknowledged' =
             external > 0 ? 'external' : 'degraded_acknowledged'
           const activationId = newId('bga', this.#h.clock.nowMs())
-          await recordBreakGlassActivation(tx, {
+          await recordBreakGlassActivation(tx, hold, {
             activationId,
             identityId,
             incidentRef,
@@ -416,7 +416,7 @@ export class BreakGlassUseCases {
           let inProduct = 0
           const pending: PendingDelivery[] = []
           for (const target of targets) {
-            const grant = await recordBreakGlassGrant(tx, {
+            const grant = await recordBreakGlassGrant(tx, hold, {
               grantId: newId('bgl', this.#h.clock.nowMs()),
               identityId,
               targetId: target.targetId,
@@ -427,7 +427,6 @@ export class BreakGlassUseCases {
               activationId,
             })
             grants.push(grant)
-            hold.adoptGrant(grant.grantId)
             inProduct += await recordInProduct(tx, hold, this.#h.clock, {
               kind: 'breakglass.activated',
               recipients,
@@ -1326,6 +1325,9 @@ export class BreakGlassUseCases {
     const reviewerId = this.#h.identityOf(caller)
     return this.#h.store.transaction('application.breakglass.review', async (tx) => {
       await this.#h.authorize(tx, 'breakglass.review', caller, INSTALLATION)
+      // The reviewer's identity row before the grant row the review updates (REV-BG R10-1): a
+      // sign-out of the reviewer holds it for update and then revokes that person's grants.
+      const reviewHold = await holdRows(tx, { identities: [reviewerId] })
       const before = await readBreakGlassRecord(tx, grantId)
       if (before === undefined) throw new AuthError('NOT_FOUND')
       if (before.independentReviewRequired && before.activatedBy.identityId === reviewerId) {
@@ -1334,7 +1336,7 @@ export class BreakGlassUseCases {
       if ((await usesOfGrant(tx, grantId)).some((u) => !TERMINAL.has(u.operation.state))) {
         throw new AuthError('CONFLICT')
       }
-      const outcome = await reviewBreakGlassGrant(tx, {
+      const outcome = await reviewBreakGlassGrant(tx, reviewHold, {
         grantId,
         reviewerId,
         note: request.note,

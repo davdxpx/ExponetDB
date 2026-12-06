@@ -3,6 +3,7 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cruise, type IViolation } from 'dependency-cruiser'
 import { z } from 'zod'
+import { repositoryInput, rowHoldProblems } from '../checks/row-holds.ts'
 import { allowedComponents, forbidden, graph, options } from './rules.mjs'
 
 /**
@@ -13,7 +14,9 @@ import { allowedComponents, forbidden, graph, options } from './rules.mjs'
  *    no product → tooling, no node builtins in browser-safe code);
  * 2. manifest-level rules over every package.json, the lockfile and go.mod;
  * 3. repository layout rules (no submodules, no vendor copies);
- * 4. the package graph, rendered from the manifests and committed
+ * 4. writes referencing identity or grant rows take a RowHold first, or are
+ *    allowed by their order (tooling/checks/row-holds.ts, REV-BG R10-1);
+ * 5. the package graph, rendered from the manifests and committed
  *    (tooling/boundaries/package-graph.md); `--write` updates it.
  */
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -237,6 +240,8 @@ async function main(): Promise<void> {
   const rendered = manifestChecks()
   layoutChecks()
   workflowChecks()
+  // Writes referencing identities or grants hold their rows before the audit chain (REV-BG R10-1).
+  problems.push(...rowHoldProblems(repositoryInput(root)))
   const graphFile = join(root, 'tooling', 'boundaries', 'package-graph.md')
   if (write) {
     writeFileSync(graphFile, rendered)

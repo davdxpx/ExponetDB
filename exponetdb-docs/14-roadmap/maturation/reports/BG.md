@@ -234,3 +234,32 @@ R9-1 (P3, failed closed): a notification inserted after an audit event takes the
 
 **Evidence.** The new `http-breakglass.int.test.ts` test "R9-1: holds every person it tells before its audit event" holds the grant holder's identity for update, lets an admin revoke the grant, then takes the audit chain. Before the fix the revocation failed with a detected deadlock; after it, both succeed, the revocation is audited once and the holder is told once. The R8-1 test still passes.
 
+### 7.4 Review round 10 (REV-BG §14, `2ea1f140`): verdict MERGE; R10-1 taken
+
+R10-1 (P3): the `RowHold` check covered only the four TypeScript writers, so a later raw insert referencing an identity or a grant after an audit event would not be caught.
+
+**Repository check.** `tooling/checks/row-holds.ts` runs in `bun run boundaries`, which CI runs.
+- **Guarded tables.** They are read from the migrations: every table of the `breakglass` and `notify` schemas with a column referencing `auth.identities` or `breakglass.grants`, plus any table that references `breakglass.grants`. A table created later is covered from its first bundle.
+- **Writes it finds.** Every `INSERT` that writes such a column (all columns when there is no column list) and every `UPDATE` that sets one, in the product TypeScript sources and in the migrations' function bodies.
+- **Passes.** A write passes when its enclosing function calls `hold.requireIdentity` or `hold.requireGrant` before it, or when it is named in `ALLOWED` with its reason.
+- **Fails.** Every other write, and an `ALLOWED` entry that no longer matches a write.
+
+| Allowed write | Why it is safe by its order |
+|---|---|
+| `revokeOtherSessions` → `breakglass.revocations` | the person is locked for update first; the grants are theirs; before the audit |
+| `#boundReauth` → `breakglass.activation_proofs` | its own transaction, no audit event |
+| `acknowledgeNotification` → `notify.acknowledgements` | the acknowledging person only, no audit event |
+| `countBreakGlassUse` → `breakglass.uses` | the acceptance locked the grant for update before the operation and the audit (R7-1) |
+| `revoke_for_identity` → `breakglass.revocations` (SQL) | runs after the person is locked for update (`end_for_identity`, sign-out, disable, binding change) and before their audit |
+| `bump_signout_epoch`, `lock_active_owner` → `breakglass.signout_epochs` (SQL) | after the person is locked for update, or for share a statement earlier |
+
+**Writers changed with it.** The sweep found three more writers that reference an identity: the grant insert (`identity_id`), the activation insert (`identity_id`) and the review (`reviewed_by`). They now take a `RowHold` too. The grant insert adopts its own new grant into the hold. A review now holds the reviewer's identity before the grant row it updates. Before, an update of the grant row came first, so a self-review of a used-up grant racing the reviewer's own sign-out could close a cycle.
+
+**Evidence.** `tooling/test/row-holds.test.ts` (8 tests) checks that:
+- the repository passes, and the guarded tables and columns are derived from the migrations;
+- each planted violation fails: a raw insert after an audit event in a function, an insert without a column list in a class method, an update setting `reviewed_by` (an update setting `uses` does not count), and two SQL functions in a new bundle, one of them on a new table that references a grant;
+- a writer checking its hold passes;
+- a stale allowed entry fails.
+
+The heuristics have limits. A writer counts as held when any `hold.require…` call precedes the write in its function, not one per referenced column; the runtime `RowHold` check covers the columns. SQL built from fragments that never spell `INSERT INTO <table>` would not be seen. Neither form exists today.
+

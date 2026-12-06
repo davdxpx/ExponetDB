@@ -967,7 +967,16 @@ Wave 6 notification rule above ("refused without a channel"):
   grants after an audit event: a notification, a delivery, a grant event and
   a revocation take a `RowHold` (`holdRows`, `packages/registry`) and throw
   an invariant error when a referenced row was not held, so a new path
-  cannot skip the hold silently.
+  cannot skip the hold silently. The grant and activation inserts and the
+  review (which sets `reviewed_by`) take one as well, and a review holds
+  its reviewer before the grant row it updates. A repository check
+  (`tooling/checks/row-holds.ts`, run by `bun run boundaries`, REV-BG R10-1)
+  finds every SQL write, in TypeScript and in the migrations' functions,
+  that sets a column referencing an identity or a grant in a break-glass or
+  notification table (or any table referencing a grant; the tables and
+  columns are read from the migrations). Each must follow a
+  `hold.require…` call in its function or be allowed by name with the
+  reason it is safe by its order.
 - **Role-binding changes (REV-BG N-7, 2026-12-06).** The worker's role-binding
   create and delete (owner removal among them) lock the identity the binding
   concerns `FOR UPDATE` before they write the binding. The frozen revision
