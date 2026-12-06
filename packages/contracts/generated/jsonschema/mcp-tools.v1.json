@@ -4006,7 +4006,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.plan",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": false,
@@ -4255,6 +4255,42 @@
             "required": [
               "required",
               "given"
+            ],
+            "type": "object"
+          },
+          "breakGlass": {
+            "additionalProperties": false,
+            "description": "The break-glass grant the plan was made under, with its state and end.",
+            "properties": {
+              "approvable": {
+                "description": "Whether an approval can still be given: false once the grant was revoked or expired (a used-up grant still holds; the plan counted its use when it was applied).",
+                "type": "boolean"
+              },
+              "expiresAt": {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "type": "string"
+              },
+              "grantId": {
+                "description": "bgl_ id (ULID).",
+                "type": "string"
+              },
+              "state": {
+                "description": "Derived from the stored grant and the database clock: revoked, else expired, else used_up, else active.",
+                "enum": [
+                  "active",
+                  "expired",
+                  "revoked",
+                  "used_up"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "grantId",
+              "state",
+              "expiresAt",
+              "approvable"
             ],
             "type": "object"
           },
@@ -4765,7 +4801,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.rollback.plan",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": false,
@@ -4891,6 +4927,42 @@
             "required": [
               "required",
               "given"
+            ],
+            "type": "object"
+          },
+          "breakGlass": {
+            "additionalProperties": false,
+            "description": "The break-glass grant the plan was made under, with its state and end.",
+            "properties": {
+              "approvable": {
+                "description": "Whether an approval can still be given: false once the grant was revoked or expired (a used-up grant still holds; the plan counted its use when it was applied).",
+                "type": "boolean"
+              },
+              "expiresAt": {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "type": "string"
+              },
+              "grantId": {
+                "description": "bgl_ id (ULID).",
+                "type": "string"
+              },
+              "state": {
+                "description": "Derived from the stored grant and the database clock: revoked, else expired, else used_up, else active.",
+                "enum": [
+                  "active",
+                  "expired",
+                  "revoked",
+                  "used_up"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "grantId",
+              "state",
+              "expiresAt",
+              "approvable"
             ],
             "type": "object"
           },
@@ -6080,7 +6152,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "plan.get",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": false,
@@ -6185,6 +6257,42 @@
             "required": [
               "required",
               "given"
+            ],
+            "type": "object"
+          },
+          "breakGlass": {
+            "additionalProperties": false,
+            "description": "The break-glass grant the plan was made under, with its state and end.",
+            "properties": {
+              "approvable": {
+                "description": "Whether an approval can still be given: false once the grant was revoked or expired (a used-up grant still holds; the plan counted its use when it was applied).",
+                "type": "boolean"
+              },
+              "expiresAt": {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "type": "string"
+              },
+              "grantId": {
+                "description": "bgl_ id (ULID).",
+                "type": "string"
+              },
+              "state": {
+                "description": "Derived from the stored grant and the database clock: revoked, else expired, else used_up, else active.",
+                "enum": [
+                  "active",
+                  "expired",
+                  "revoked",
+                  "used_up"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "grantId",
+              "state",
+              "expiresAt",
+              "approvable"
             ],
             "type": "object"
           },
@@ -7348,7 +7456,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "plan.withdraw",
-        "cloud.exponet.db/toolVersion": 2
+        "cloud.exponet.db/toolVersion": 3
       },
       "annotations": {
         "destructiveHint": false,
@@ -7453,6 +7561,42 @@
             "required": [
               "required",
               "given"
+            ],
+            "type": "object"
+          },
+          "breakGlass": {
+            "additionalProperties": false,
+            "description": "The break-glass grant the plan was made under, with its state and end.",
+            "properties": {
+              "approvable": {
+                "description": "Whether an approval can still be given: false once the grant was revoked or expired (a used-up grant still holds; the plan counted its use when it was applied).",
+                "type": "boolean"
+              },
+              "expiresAt": {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "type": "string"
+              },
+              "grantId": {
+                "description": "bgl_ id (ULID).",
+                "type": "string"
+              },
+              "state": {
+                "description": "Derived from the stored grant and the database clock: revoked, else expired, else used_up, else active.",
+                "enum": [
+                  "active",
+                  "expired",
+                  "revoked",
+                  "used_up"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "grantId",
+              "state",
+              "expiresAt",
+              "approvable"
             ],
             "type": "object"
           },
@@ -14891,7 +15035,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.resume.plan",
-        "cloud.exponet.db/toolVersion": 1
+        "cloud.exponet.db/toolVersion": 2
       },
       "annotations": {
         "destructiveHint": false,
@@ -15020,6 +15164,42 @@
             "required": [
               "required",
               "given"
+            ],
+            "type": "object"
+          },
+          "breakGlass": {
+            "additionalProperties": false,
+            "description": "The break-glass grant the plan was made under, with its state and end.",
+            "properties": {
+              "approvable": {
+                "description": "Whether an approval can still be given: false once the grant was revoked or expired (a used-up grant still holds; the plan counted its use when it was applied).",
+                "type": "boolean"
+              },
+              "expiresAt": {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "type": "string"
+              },
+              "grantId": {
+                "description": "bgl_ id (ULID).",
+                "type": "string"
+              },
+              "state": {
+                "description": "Derived from the stored grant and the database clock: revoked, else expired, else used_up, else active.",
+                "enum": [
+                  "active",
+                  "expired",
+                  "revoked",
+                  "used_up"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "grantId",
+              "state",
+              "expiresAt",
+              "approvable"
             ],
             "type": "object"
           },

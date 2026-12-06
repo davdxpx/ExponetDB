@@ -31,6 +31,7 @@ export {
   listBreakGlassGrants,
   openBreakGlassGrants,
   planBreakGlass,
+  planGrantStatus,
   plansUnderGrant,
   proofFreshNow,
   REVIEW_OVERDUE_DAYS,

@@ -347,7 +347,8 @@ describe('listing break-glass grants', () => {
     expect(byId.get(revoked)).toMatchObject({ state: 'revoked' })
     expect(byId.get(active)).toMatchObject({
       target: { targetId: prodTarget, path: `${world.slug}/platform/production`, tier: 'prod' },
-      activatedBy: { identityId: owner.identityId },
+      // UXT-4 N6: a display label (the audit's human #n), not only the raw id.
+      activatedBy: { identityId: owner.identityId, label: expect.stringMatching(/^human #\d+$/) },
       rules: ['migration.staging-evidence'],
       revokedAt: null,
     })
@@ -449,7 +450,10 @@ describe('reviewing a break-glass grant', () => {
     expect(r.body).toMatchObject({
       grantId,
       state: 'expired',
-      review: { reviewedBy: { identityId: owner.identityId }, note: NOTE },
+      review: {
+        reviewedBy: { identityId: owner.identityId, label: expect.stringMatching(/^human #\d+$/) },
+        note: NOTE,
+      },
     })
     expect(Math.abs(Date.parse(r.body.review.reviewedAt) - Date.now())).toBeLessThan(60_000)
     const stored = await storedGrant(grantId)
@@ -828,7 +832,7 @@ describe('activation without an external channel (decision D-2)', () => {
         tier: 'prod',
         rules: ['migration.staging-verify-digest'],
         notificationMode: 'degraded_acknowledged',
-        activatedBy: { identityId: owner.identityId },
+        activatedBy: { identityId: owner.identityId, label: expect.stringMatching(/^human #\d+$/) },
       },
     })
     expect(JSON.stringify(inbox.body)).not.toContain('hotfix cannot wait')
@@ -1198,7 +1202,7 @@ describe('revocation', () => {
       revocation: {
         kind: 'admin',
         cause: 'manual',
-        revokedBy: { identityId: admin.identityId },
+        revokedBy: { identityId: admin.identityId, label: expect.stringMatching(/^human #\d+$/) },
         reason: 'Not needed any more.',
       },
       reviewState: 'due',
@@ -1232,6 +1236,9 @@ describe('revocation', () => {
       expect.arrayContaining(['activated', 'notified', 'revoked']),
     )
     expect(JSON.stringify(detail.body.timeline)).not.toContain('hotfix cannot wait')
+    expect(
+      detail.body.timeline.find((e: { kind: string }) => e.kind === 'activated')?.actor,
+    ).toEqual({ identityId: owner.identityId, label: expect.stringMatching(/^human #\d+$/) })
     // Others cannot revoke, an agent-like bearer cannot either.
     for (const p of [operator, auditor]) {
       const denied = await p.browser.call(
