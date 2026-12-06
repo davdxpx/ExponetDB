@@ -693,3 +693,85 @@ from `migration.compatibility` (`unknown`). Fix it in the parser's lock table.
 Note: the session's Docker daemon and the test containers had stopped. I
 restarted them with `tooling/dev/cloud-session.sh` and `docker start`. No real
 host was contacted.
+
+## Round 4: R3-1 and R3-2 fixes (`f3c7ec2`)
+
+| | |
+|---|---|
+| Reviewed | `feat/maturation-migration-authoring` at `f3c7ec2` (`12cee90` and the merge of `main` `b7a3355`) |
+| Method | Code read of `newTablesAt`, the `SET SCHEMA` and rename parser changes, and the `search_path_temporary_schema` rule; scratch integration tests on PostgreSQL 17, not committed; suites below |
+
+### Verdict, round 4
+
+**Merge.** R3-1 and R3-2 are fixed for every form I tried (drop, rename and
+`SET SCHEMA` away; a table moved onto the name; rename and create again; DO
+blocks). The new rule cannot be bypassed through `set_config`, a function
+body, or `ALTER ROLE`/`ALTER DATABASE … SET`. One P2 remains, with the same
+effect as R3-1 but a different cause (R4-1, mostly pre-existing). On
+production it still needs an approval, so it does not block the merge.
+
+| Id | Sev | Status | Short |
+|---|---|---|---|
+| R3-1 | — | FIXED, verified | Newness ends at DROP, rename or move away, and at any procedural statement; a moved-in table is not new |
+| R3-2 | — | FIXED, verified | `SET SCHEMA` records ACCESS EXCLUSIVE (high) |
+| R4-1 | P2 | CONFIRMED end to end | `ALTER TABLE <new parent> ATTACH PARTITION <live table>` records its lock only on the parent: a live table is attached (ACCESS EXCLUSIVE plus a validation scan) while the production plan shows lock severity `none` |
+
+### Forms tried (production plan, evidence from staging, `public.big` live on both)
+
+| Form | Result |
+|---|---|
+| `CREATE TABLE n1; RENAME n1 TO n2; CREATE TABLE n1; ALTER n2 …; ALTER n1 …` | both correctly new (the rename carries newness, the second CREATE makes `n1` new again) |
+| `SELECT set_config('search_path','pg_temp, public', true)` (also as `SELECT FROM set_config(…)`), then an unqualified `CREATE TABLE big`, then `ALTER TABLE public.big …` | refused: `forbidden_statement` (blocking; `set_config` of an engine setting). The newness facts in that denied plan are wrong (`onNewTable: true` on `public.big`), but the plan cannot be applied |
+| `SET search_path` inside a function body | function bodies are not parsed; calling the function is procedural and ends all newness, and the executor checks its pinned settings after every statement |
+| `ALTER ROLE … SET`, `ALTER DATABASE … SET` | forbidden (`role_management`, `database`) |
+| `execution.searchPath: ['$user', 'public']`, unqualified `CREATE TABLE big` and `ALTER TABLE big` | the plan marks `big` new (`$user.big`), but the CREATE fails at run time on the existing `public.big`: not exploitable |
+| a foreign key from a new table to the live table | `SHARE ROW EXCLUSIVE` on `public.child,public.big`, severity `high`: correct |
+| `ALTER TABLE public.big INHERIT <new table>` | lock on `public.big`, severity `unknown`: correct |
+| a view or materialized view renamed onto a created name | handled (`kind: relation` renames end and carry newness like tables) |
+| **`ALTER TABLE <new partitioned parent> ATTACH PARTITION public.big …`** | **R4-1** |
+
+### R4-1 `ATTACH PARTITION` of a live table onto a new parent (P2, CONFIRMED)
+
+**Where.** In `packages/postgres/src/parser/migration.ts` (`alterTable`,
+`AT_AttachPartition`, around line 1193), the statement records one lock,
+`SHARE UPDATE EXCLUSIVE` on the parent. It records none on the table being
+attached, which PostgreSQL locks ACCESS EXCLUSIVE and scans to validate the
+partition constraint unless a matching CHECK constraint exists. When the
+parent was created in the same bundle, `newTablesAt` marks it new, so the
+statement contributes nothing.
+
+**Evidence** (PostgreSQL 17, `declared: potentially_breaking`, `verify.sql`
+covering the attach):
+
+```
+staging plan:  {"d":"allow","sev":"none","notPass":[]}  -> applied, verification passed
+prod plan:     {"d":"require","sev":"none","notPass":[["migration.compatibility","fail","require"]]}
+```
+
+**Impact.** No production path without a person: `migration.compatibility`
+(potentially breaking) requires an approval. But the approval page says
+"lock severity none" for a statement that takes ACCESS EXCLUSIVE on a live
+table and may scan it in full. The missing lock on the attached table is
+pre-existing (Wave 6). With an existing parent the parent's own lock still
+shows `high`, so the gap shows up only together with a new parent.
+
+**Fix.** Record a second lock for `AT_AttachPartition`: ACCESS EXCLUSIVE on
+the partition (`body.def.name`), duration `scan`, severity `high`. Add the
+scenario as a lint unit test. The same should be checked for
+`DETACH PARTITION` (without CONCURRENTLY: ACCESS EXCLUSIVE on both).
+
+### Commands, round 4 (2026-12-06, on `f3c7ec2`)
+
+| Command | Result |
+|---|---|
+| `bun run typecheck` / `check` / `boundaries` | pass / 2 539 files, no fixes / hold |
+| `bun run golden:check` | 16 files, all locked |
+| `bun run golden:history origin/main` | intact against `b7a3355`; 453 vectors unchanged; 21 frozen bundles byte-identical; 80 MCP tool versions unchanged, 5 newly pinned |
+| `bun run verify:generated` / `secrets` | 10 files up to date / no secrets in 3 617 tracked files |
+| unit `packages/postgres` / `migrations` / `migrations-engine` | 1 449 / 453 / 91 passed |
+| `packages/migrations-engine` integration (all files) | 24 files, 292 passed |
+| `apps/server` integration `http-migrations`, `http-migration-authoring`, `mcp`, `mcp-plans` | 4 files, 58 passed |
+| Scratch reproductions (PostgreSQL 17, not committed) | 9 forms; R4-1 reproduced from staging apply to production plan |
+
+The Docker daemon had stopped again; I restarted it and the test containers.
+No real host was contacted.
