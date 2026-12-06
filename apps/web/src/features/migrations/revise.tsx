@@ -211,7 +211,10 @@ function ReviseForm(props: {
   readonly stored: Partial<Record<StoredFile, string>>
 }): ReactNode {
   const verifyOnly = props.mode === 'verify'
-  const [storedAs, setStoredAs] = useState<number | undefined>(undefined)
+  // What the bundle store answered: a verify revision, or nothing new (REV-WEB1 round 3).
+  const [storedAs, setStoredAs] = useState<
+    { readonly revision: number; readonly status: string } | undefined
+  >(undefined)
   const { client, confirmIdentity } = useApi()
   const navigate = useNavigate()
   const id = useId()
@@ -290,7 +293,10 @@ function ReviseForm(props: {
             body: { bundles, defaults },
           }),
         )
-        setStoredAs(result.items[0]?.revision)
+        const item = result.items[0]
+        setStoredAs(
+          item === undefined ? undefined : { revision: item.revision, status: item.status },
+        )
         return
       }
       const plan = await withReauth(client, confirmIdentity, () =>
@@ -407,8 +413,20 @@ function ReviseForm(props: {
         {problem ?? (verifyOnly ? t('migrationRevise.verify.ready') : t('migrationRevise.ready'))}
       </p>
       {storedAs === undefined ? null : (
-        <p className="m-0 text-sm" role="status" data-verify-revision-stored={storedAs}>
-          {t('migrationRevise.verify.stored', { revision: storedAs })}
+        <p
+          className="m-0 text-sm"
+          role="status"
+          data-verify-revision-stored={storedAs.revision}
+          data-ingest-status={storedAs.status}
+        >
+          {storedAs.status === 'verify_revision'
+            ? t('migrationRevise.verify.stored', { revision: storedAs.revision })
+            : storedAs.status === 'unchanged'
+              ? t('migrationRevise.verify.sameContent', { revision: storedAs.revision })
+              : t('migrationRevise.verify.otherStatus', {
+                  revision: storedAs.revision,
+                  status: storedAs.status,
+                })}
         </p>
       )}
       {failure === undefined ? null : <FailureReport failure={failure} />}

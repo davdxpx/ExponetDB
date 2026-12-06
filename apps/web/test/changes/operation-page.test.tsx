@@ -5,7 +5,6 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import { operationPolling } from '../../src/features/changes/model.ts'
-import { retryKind } from '../../src/features/changes/operation-page.tsx'
 import {
   BIDI,
   ChangesWorld,
@@ -768,6 +767,63 @@ describe('the operation page', () => {
     expect(within(next).getAllByRole('link').length).toBeGreaterThan(0)
   })
 
+  it('offers "Correct verify.sql" only with migrations.plan and only for a failed run (REV-WEB1 R3-3)', async () => {
+    const layer = (status: string, checks: number, failed: number) => ({
+      status,
+      checks,
+      failed,
+      firstFailure: null,
+    })
+    const run = (id: string, migrationId: string, status: string) => ({
+      verificationId: id,
+      migrationId,
+      status,
+      structural: { ...layer('passed', 1, 0), excused: 0 },
+      runtime: layer(status === 'failed' ? 'failed' : 'error', 1, status === 'failed' ? 1 : 0),
+      engine: layer('skipped', 0, 0),
+    })
+    const migration = (migrationId: string, name: string) => ({
+      migrationId,
+      name,
+      applyOutcome: 'applied',
+      verificationOutcome: 'failed',
+      errorCode: null,
+      sqlstate: null,
+      statementIndex: null,
+    })
+    const over = {
+      state: 'verification_failed',
+      applyOutcome: 'applied',
+      verificationOutcome: 'failed',
+      migrations: [
+        migration('01M4S9000000000000000000AB', 'wrong_check'),
+        migration('01M4S9000000000000000000AC', 'timed_out'),
+      ],
+      verifications: [
+        run('vrf_01JZ00000000000000000000V1', '01M4S9000000000000000000AB', 'failed'),
+        run('vrf_01JZ00000000000000000000V2', '01M4S9000000000000000000AC', 'error'),
+      ],
+    } as never
+    const denied = await openOperation(worldWith(over))
+    await waitFor(() =>
+      expect(denied.frame.querySelector('[data-operation-block="verification"]')).not.toBeNull(),
+    )
+    expect(denied.frame.querySelector('[data-revise-mode="verify"]')).toBeNull()
+    cleanup()
+
+    const world = worldWith(over)
+    world.permissions = ['migrations.plan']
+    const { frame } = await openOperation(world)
+    const buttons = await waitFor(() => {
+      const found = frame.querySelectorAll('[data-revise-mode="verify"]')
+      if (found.length === 0) throw new Error('no verify revision')
+      return [...found]
+    })
+    expect(buttons.map((b) => b.getAttribute('data-revise'))).toEqual([
+      '01M4S9000000000000000000AB',
+    ])
+  })
+
   it('renders a hostile client name as marked text with "name not verified", and a hostile path unlinked', async () => {
     const world = worldWith({
       state: 'awaiting_approval',
@@ -834,20 +890,5 @@ describe('the operation page', () => {
     await openOperation(world)
     await act(async () => {})
     expect(await axeViolations(document.body)).toEqual([])
-  })
-})
-
-describe('the wording of a retry (UXT-1 round 2 N-02)', () => {
-  it('calls only a transient failure transient, and an environment one a server problem', () => {
-    const kind = (sqlstate: string | null, errorCode = 'MIGRATION_EXECUTION_FAILED') =>
-      retryKind({ errorCode, sqlstate })
-    expect(kind('40P01')).toBe('transient')
-    expect(kind('55P03')).toBe('transient')
-    expect(kind(null, 'MIGRATION_LOCK_TIMEOUT')).toBe('transient')
-    expect(kind('53100')).toBe('environment')
-    expect(kind('58030')).toBe('environment')
-    expect(kind('42P01')).toBe('other')
-    expect(kind('XX000')).toBe('other')
-    expect(kind('bad')).toBe('other')
   })
 })

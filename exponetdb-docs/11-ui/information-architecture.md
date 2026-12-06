@@ -513,9 +513,15 @@ else on this page still holds.
   `verify_revision`) and then points to "Verify again". A wrong change is
   fixed with a follow-up migration, which the page says too.
   **[DECIDED, UXT-1 round 2 N-02]** A retry the server offers is worded by
-  the SQLSTATE's kind as failure-and-recovery.md §1.1 sorts it: transient (a
-  lock, deadlock, serialization failure or canceled statement), environment
-  (fix the database server first), otherwise neutral.
+  the SQLSTATE's kind as the server sorts it: transient (a
+  lock timeout, SQLSTATE class 40, `55P03`: exactly the server's current
+  rule, which `test/changes/retry-kind.test.ts` reads from
+  `packages/application/src/views.ts` and compares; REV-WEB1 R3-2), otherwise
+  neutral. The table goes once the server sends the failure kind.
+  "Correct verify.sql" on the operation page needs `migrations.plan`, as in
+  the ledger, and appears only for a run whose status is `failed` (R3-3); the
+  sheet says what the bundle store answered, so an `unchanged` ingest never
+  reads as stored.
   **[DECIDED, UXT-1 round 2 N-03]** The draft and Revise fill the execution
   role from the aliases the target resolves (`POST
   /targets/{target}/migrations/validate`, names only, `migrations.read` on the
@@ -552,7 +558,7 @@ else on this page still holds.
   can use: a fleet page whose `permission:` requirements the person holds at
   no scope (`Me.effectivePermissions`) is left out of the section menu, the
   phone sheet and the command menu, and a section without such a page is left
-  out of the rail (Audit needs `audit.read`; the Access pages other than the
+  out of the rail (Infrastructure needs `nodes.read`; Audit needs `audit.read`; the Access pages other than the
   person's own clients and "Connect a client" need `access.read`; Policies
   `access.read`; Notifications `policy.manage`; Break-glass `policy.manage` or
   `breakglass.activate`, since it also lists the person's own grants). A

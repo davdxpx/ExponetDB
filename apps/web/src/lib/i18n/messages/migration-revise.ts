@@ -33,6 +33,10 @@ export const migrationReviseMessages = {
     'Change verify.sql or the rollback to store a verify revision.',
   'migrationRevise.verify.store': 'Store the verify revision',
   'migrationRevise.verify.ready': 'Nothing runs: the revision is stored and checked by the server.',
+  'migrationRevise.verify.sameContent':
+    'The bundle store already holds exactly these files (revision {revision}): nothing new was stored. "Verify again" checks with that revision.',
+  'migrationRevise.verify.otherStatus':
+    'The bundle store answered "{status}" for revision {revision}, not a verify revision. Open the migration history before you verify again.',
   'migrationRevise.verify.stored':
     'Stored as revision {revision}. Run "Verify again" on this migration in the migration history to check with it.',
 } as const satisfies Readonly<Record<string, string>>
