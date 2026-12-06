@@ -601,3 +601,46 @@ and the re-versioned MCP plan tools. Same method: code reading and the suites ru
   `break_glass_grant_ended`. A refused late approval is therefore not guaranteed to appear in the
   audit if the store is degraded at that instant. It is acceptable for a refusal (nothing
   happened), but say so in the operations-engine text that calls it audited.
+
+## 12. Round 8 (`a30d909..86cc914`, 2026-12-06)
+
+**Verdict: merge.** R7-1 is fixed (the approval holds its grant row `FOR SHARE` before the
+ended read; BG's test serializes an approval and a revocation on the row). R7-2 is documented.
+The new grant-row order holds on every request path I traced. One residual cycle in the lifecycle
+worker (R8-1, P3, fails closed).
+
+| Item | Result |
+|---|---|
+| Approval (`grantEndedFor`) | grant `FOR SHARE` → ended read (new statement, so it sees a revocation that committed while it waited) → approval and operation rows → audit chain |
+| Single revoke | grant `FOR UPDATE` first → `stopWorkUnderGrant` (plans and operations `SKIP LOCKED`, never waits) → audit |
+| Revoke-all | all open grants `FOR UPDATE` in grant-id order before any work is stopped or audit written |
+| Acceptance under a grant | grant `FOR UPDATE` right after the fresh-proof check, before `acceptPlan` writes the operation and the audit chain; the use is counted under that lock |
+| Batch approval | the grants of all named plans `FOR SHARE` in id order up front; the ended check per plan after its authorization. The up-front step reads plans of operation ids the caller may not decide but returns nothing about them (only lock waits are observable). It can hold share locks on grants of foreign plans for the length of one batch transaction, which delays a revocation of those grants by at most that long. Acceptable. |
+| Identity paths (disable, erase, recoveries, sign-out everywhere, owner removal) | identity → (bindings, epoch) → grant via the revocation trigger → audit after; no audit is written before the trigger in any of them (binding create appends audit for lapsed **non-owner** bindings first, but touches no grant row: owner bindings never expire and the revoke trigger acts on owner bindings only) |
+| Activation | identity → bindings → epoch → credential → new grant rows (inserts) → audit; no existing grant row locked |
+| Review | grant row `UPDATE` → audit |
+| Dispatch admission, notification outbox | plain reads; no grant locks |
+| Statement timeout | lock waits are bounded by the 30 s statement timeout (`control_store_timeout`); a detected deadlock is `control_store_serialization_failure`; both roll the whole transaction back |
+| Suites on `86cc914` | `typecheck`, `check`, `boundaries`, `golden:check`, `verify:generated`, `secrets` pass; **whole `apps/server` integration 39 files, 537 passed** (incl. the new R7-1 test); `apps/server` unit 239; registry 19 + 64; auth 137 + 161; operations 17 + 63; control-store 28 + 119; `golden:history origin/main`: 21 frozen bundles byte-identical |
+
+### R8-1 (P3, lock cycle CONFIRMED in isolation, trigger PLAUSIBLE) The lifecycle worker can deadlock with an acceptance or revoke-all
+
+`runBreakGlassLifecycle` steps 1 (expiry) and 2 (system revocations) process up to 100 grants in
+**one** transaction. Per grant they insert into `breakglass.events` and then append audit, so from
+the second grant on the worker **holds the audit chain** (a transaction-level advisory lock) and
+then inserts an event whose foreign key takes `FOR KEY SHARE` on the next grant row. `KEY SHARE`
+conflicts with `FOR UPDATE`. An acceptance (which now locks its grant `FOR UPDATE` before it writes
+the audit chain) or a revoke-all on that grant closes the cycle: grant → chain against chain →
+grant.
+
+Reproduced with the two lock steps alone: A holds a grant `FOR UPDATE` and then asks for the chain
+lock; B holds the chain lock and inserts a `breakglass.events` row for that grant. Result:
+`["A ok", "B 40P01"]`.
+
+In practice it needs a competitor on a grant the worker is processing, i.e. one that has just
+expired or was revoked by a trigger. Examples: an acceptance under it (the grant is locked before
+its end is judged) or a revoke-all at the expiry boundary. It fails closed: one side rolls back,
+the worker retries on its next run, and the acceptance answers `CONTROL_PLANE_DEGRADED`.
+
+**Fix:** lock the batch's grant rows `FOR UPDATE` in id order at the start of each lifecycle step
+(as revoke-all does), or process each grant in its own transaction.
