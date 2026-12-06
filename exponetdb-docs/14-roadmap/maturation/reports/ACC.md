@@ -55,7 +55,7 @@ Labels as in the initiative's [README](../README.md): **IMPLEMENTED**, **TESTED 
   `name`); `api_key.created` the key id (never the secret), account, label, scopes, tiers,
   targets, lifetime; `api_key.revoked` the key, account and label.
 - REST/MCP read view: additive member `access` (`AuditAccessDetail`), null for other events;
-  the rest of `changes` stays out of the view. `audit_search` raised to **toolVersion 3** with its
+  the rest of `changes` stays out of the view. `audit_search` raised to **toolVersion 4** (on top of AGT's 3 after `main` was merged) with its
   new pin (mechanical, the output schema changed; AGT informed through this report).
 - `exponetdb.audit/v1` and `ac1` unchanged (values of existing members only); golden vectors
   untouched (453 unchanged, 0 new); the chain verifies in the tests.
@@ -152,7 +152,7 @@ re-pinned (toolVersion 3, with a dated note), and the served-routes test admits 
 - **Integration notes**: the new bundle depends on `offline-key-attestation`; another branch
   adding a bundle on the same parent needs its `dependsOn` adjusted at integration, and the bundle
   list in `packages/control-store/test/registry-schema.int.test.ts` gets one line per bundle.
-  `audit_search` toolVersion 3 is pinned in `packages/contracts/mcp-tool-versions.json`; another
+  `audit_search` toolVersion 4 is pinned in `packages/contracts/mcp-tool-versions.json`; another
   change of that tool's output on another branch needs version 4 after merging.
 - **NOT EXECUTED**: the browser walkthrough lab (`tooling/dev/walkthrough`) was not run; the UI is
   covered by the web unit tests and the build only.
@@ -170,7 +170,7 @@ bundle `operation-expired-lease-cancel`) was merged in; the new bundle now depen
 | R-1 P1: a queued access operation of an applier whose binding lapsed still ran | **Fixed** (D-25, OD-85 option (a) provisionally): the dispatch admission re-checks the five access kinds for the applier's live authority (`planAuthorityHolds`) and the approvals, without the registry policy re-check that cannot evaluate access plans; refusal `GRANT_REVOKED`, `not_started`, no completion event. `DISPATCH_EXEMPT_KINDS` is empty. | `apps/server/test/http-auth.int.test.ts` "access operations at dispatch": lapse between apply and dispatch; lapse before an approval arrives; the normal path through the same admission (the suite's worker now runs with the production admission). `dispatch-coverage.test.ts` pins the empty list. |
 | R-2 P1: the review cut silently (limit > 200 became 50, `nextCursor` always null) | **Fixed**: the handler takes the contract's bounds (1 to 500, default 200) through a per-route maximum of `limitOf`; `limit + 1` rows are read and `nextCursor` is a keyset cursor (no end first, then binding id) set exactly when more exist; a foreign cursor is `VALIDATION_FAILED`. The Web App loads pages ("Load more bindings") and shows "Showing part of …" while more exist; the truthful-state exemption "partial" is removed. | `packages/auth/test/access-review.int.test.ts` (520 extra bindings: two pages of at most 500, nothing lost or repeated; `limit: 2` paging; bad cursor); `apps/web/test/access/access-lifecycle.test.tsx` (partial, load more, the `limit` sent). |
 | R-3 P2: the review was two statements, not one instant | **Fixed**: one statement per page, the binding views built from its rows, `observedAt` from the same snapshot; documented "per page". | same tests; `authorization.md` §3.3 |
-| R-4 P2: the actor change was not stated on the read surface | **Fixed**: `audit_search` description (toolVersion 3, unreleased on this branch, so its pin was updated, not a version 4) says the applier is the actor and the worker `access.executor`; `audit.md` §2 states the before and after. | contracts tests (pins, token budget); MCP catalog digests re-pinned |
+| R-4 P2: the actor change was not stated on the read surface | **Fixed**: `audit_search` description (after merging `main`, where AGT took version 3, it is version 4) says the applier is the actor and the worker `access.executor`; `audit.md` §2 states the before and after. | contracts tests (pins, token budget); MCP catalog digests re-pinned |
 | R-5 P3: a reason of zero-width characters passed | **Fixed**: `meaningfulText` in `packages/contracts` (format characters and white space removed, a letter or digit required), used by the server's incident check and the Web App form. Other reason fields belong to other workstreams and were not changed (follow-up: use the same helper there). | `binding-expiry.int.test.ts` (zero-width reason refused); web test |
 | R-6 P3: the form could block silently | **Fixed**: choosing `owner` resets the terms; a terms problem the reason field does not hold is shown next to the submit button (`role=alert`). | web test "never blocks silently" |
 | R-7 P3: the minimum end equalled the plan lifetime | **Fixed**: minimum 30 minutes (the access plan lives 15), so an end is always at least 15 minutes after the latest possible apply; contract, server message and docs updated. | `binding-expiry.int.test.ts` refuses 14, 15 and 29 |
@@ -191,3 +191,33 @@ Runs on `8fd1e48` (this container, PostgreSQL test containers):
 | `bun run test:e2e` | 52 passed (10 files) |
 | `bun run --cwd apps/web build` | pass; entry 298.0 of 308.0 kB |
 | typecheck, `check`, `verify:generated`, `golden:history origin/main` | pass |
+
+## 6. Review REV-ACC round 2 and the merge of `main` after #81
+
+`origin/main` at `b7a33556` (#81 WEB-2, #82 AGT) was merged, so the diff against `main` is ACC
+only.
+
+| Finding | Resolution |
+|---|---|
+| R-9 P1: `audit_search` v3 collided with AGT's v3 on `main` | **Fixed**: AGT's v3 kept; the `access` member and the actor-change description are layered on it as **toolVersion 4** (append-only pin); the four MCP catalog digests re-pinned; the replay `plan-staging.modern` re-recorded (only `subject.targetPath` differs from `main`); `golden:history origin/main` passes. |
+| R-10 P2: `bun run boundaries` failed (the Web App imported runtime from contracts) | **Fixed**: the Web App has its own copy in `apps/web/src/lib/text/meaningful.ts` (the boundary admits only types from contracts); `apps/web/test/text/meaningful.test.ts` asserts both copies give the same answer on the same inputs. |
+| R-12 P3: Hangul fillers passed as a reason | **Fixed**: U+115F, U+1160, U+3164 and U+FFA0 are removed with the format characters before the letter-or-digit test, in both copies; tests in `binding-expiry.int.test.ts` and the parity test. |
+| R-13 P3: the minimum end and an approval wait | **Explained**: the end counts from planning also while an approval is awaited; the form's hint and `authorization.md` §3.2 say a long wait shortens the access and a release after the end creates nothing. |
+| R-8 P3 | Done in round 1 (§5). |
+
+**Follow-ups (not done here):**
+
+- **R-11**: the dispatch re-check of the access kinds holds the base permission only; the
+  owner-only, anti-escalation and policy-safety rules are not evaluated again at dispatch (an
+  owner demoted to admin between apply and dispatch). Recorded as OD-85's remainder; the fix is
+  `reevaluateAccessPlan` for the recorded actor in the dispatch transaction.
+- **Reason fields of other workstreams** (break-glass, session cancel and terminate, drift
+  acceptance, retirement, operation actions) still use `trim()`; they should use the same
+  `meaningfulText` normalization.
+
+Results after the merge and round 2 (this container): typecheck, `check`, `boundaries`,
+`golden:history origin/main` (b7a33556: frozen bundles identical, 1 newly pinned tool version)
+and `verify:generated` pass; `packages/contracts` 231, `packages/auth` integration 156 (plus the
+re-run of `binding-expiry` 7 after R-12), `apps/server` unit 227 and integration 454, `apps/web`
+2553 (the parity test re-run after R-12), `bun run test:e2e` 52, web build entry 298.0 of 308.0 kB.
+

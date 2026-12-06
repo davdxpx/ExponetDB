@@ -1,7 +1,6 @@
 import {
   type EntityId,
   type IdPrefix,
-  idPattern,
   isId,
   isMigrationId,
   type JsonValue,
@@ -61,7 +60,7 @@ export function entityId<P extends IdPrefix>(prefix: P) {
     })
     .register(z.globalRegistry, {
       exponetdbIdPrefix: prefix,
-      description: `Entity id \`${idPattern(prefix)}\`.`,
+      description: `${prefix}_ id (ULID).`,
     })
 }
 
@@ -137,9 +136,7 @@ export function openEnum<const V extends readonly [string, ...string[]]>(
 }
 
 /** RFC 3339 UTC timestamp with `Z` (fractional seconds allowed). */
-export const TimestampSchema = z.iso
-  .datetime()
-  .meta({ description: 'RFC 3339 UTC timestamp ending in Z.' })
+export const TimestampSchema = z.iso.datetime().meta({ description: 'RFC 3339, UTC (Z).' })
 
 /** Authorization tier (C-24). Closed: a third tier is a major change. */
 export const TierSchema = z
@@ -164,7 +161,7 @@ export const TargetRefSchema = z
 /** Where an observed state comes from (C-28). */
 export const ObservationSourceSchema = openEnum(
   ['live', 'sampled', 'cached', 'agent_reported', 'inferred'],
-  'Source of an observed state: live (read in this request), sampled (periodic sampler), cached (an earlier read served again), agent_reported (node agent), inferred (derived from other observations).',
+  'Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.',
 )
 
 /** Every observed state carries its source and time (C-28). */
@@ -255,12 +252,13 @@ export function hasControlCharacter(value: string): boolean {
 /**
  * A caller-supplied reason with its surrounding white space and every format
  * character (`\p{Cf}`: zero-width space and joiner, direction marks, soft
- * hyphen) removed; `undefined` when what is left holds no letter or digit
+ * hyphen) and the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0: letters
+ * that render as blank; REV-ACC R-12) removed; `undefined` when what is left holds no letter or digit
  * (REV-ACC R-5). Server and Web App check required reasons with this one
  * normalization.
  */
 export function meaningfulText(text: string | undefined): string | undefined {
   if (text === undefined) return undefined
-  const cleaned = text.replace(/\p{Cf}/gu, '').trim()
+  const cleaned = text.replace(/[\p{Cf}\u115F\u1160\u3164\uFFA0]/gu, '').trim()
   return /[\p{L}\p{N}]/u.test(cleaned) ? cleaned : undefined
 }

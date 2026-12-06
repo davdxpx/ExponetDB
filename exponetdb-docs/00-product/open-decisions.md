@@ -2210,7 +2210,13 @@ History:
   time-bound and incident access make a lapsed applier routine: the access kinds re-check the
   applier's live authority (`planAuthorityHolds`) and the approvals at dispatch, without the
   registry policy re-check, and fail `GRANT_REVOKED` before anything runs. The exemption list is
-  empty. Stays open for the owner's confirmation.
+  empty. Stays open for the owner's confirmation. **Remainder** (REV-ACC R-11): the dispatch
+  re-check holds the kind's base permission (`access.manage`, `policy.manage`) only; the
+  access engine's owner-only and anti-escalation rules (`access.owner-only`,
+  `access.no-self-escalation`, `access.policy-safety`) run at plan and apply, not again at
+  dispatch, so an applier demoted from owner to admin between apply and dispatch still has an
+  owner-only change run. Closing it needs `reevaluateAccessPlan` for the recorded actor in the
+  dispatch transaction.
 - **Question.** The worker's dispatch admission re-checks authority, policy and approvals for
   every kind it runs except the five `access.*` kinds (`access.role_binding.create`,
   `access.role_binding.delete`, `access.identity.enable`, `access.identity.erase`,

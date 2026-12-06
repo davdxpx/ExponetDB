@@ -325,7 +325,11 @@ A role binding may carry an **end** (`expiresAt`):
   never changes; the reason `expired` is admitted only once the end has
   passed (trigger `role_bindings_expiry_guard`, `EXU06`).
 - **A plan that outlives its end** (applied after it) is stale: the binding
-  check `expiresAt` fails and apply answers `PLAN_STALE`.
+  check `expiresAt` fails and apply answers `PLAN_STALE`. The end counts from
+  planning, also while the operation waits for an approval (REV-ACC R-13): a
+  long wait shortens the access, and an operation released after the end does
+  not create the binding (the binding check fails at dispatch, and the
+  Control Store refuses a past end). The Web App's hint says so.
 - **Incident preset** (`purpose: incident`, server-enforced): one target, the
   role `viewer`, `operator` or `developer` (the only built-in roles below
   `admin`; `developer` is the one that reads rows), an end within 24 hours and
