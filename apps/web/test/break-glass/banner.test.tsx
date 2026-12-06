@@ -51,8 +51,13 @@ describe('the break-glass banner', () => {
     expect(await axeViolations(container)).toEqual([])
     await user.click(within(banner).getByRole('button', { name: 'Revoke' }))
     const dialog = await screen.findByRole('alertdialog', { name: `Revoke the grant on ${PATH}` })
+    // The grant ends: the next read has no active grant, so the strip and its trigger go.
+    w.on('GET', MINE, grantList([]))
     await user.click(within(dialog).getByRole('button', { name: 'Revoke grant' }))
     await waitFor(() => expect(w.changes.map((r) => r.path)).toEqual([`${MINE}/${GRANT}/revoke`]))
+    await waitFor(() => expect(document.querySelector('[data-banner="mine"]')).toBeNull())
+    // Focus lands on the page, not on the document body after the trigger left (R2-1).
+    await waitFor(() => expect(document.activeElement).toBe(document.getElementById('content')))
   })
 
   it('tells every owner and admin about an activation until they acknowledge it', async () => {

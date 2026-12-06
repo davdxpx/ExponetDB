@@ -132,7 +132,7 @@ function OwnGrants(): ReactNode {
             target={grant.target.path}
             own
             label={t('breakGlass.banner.revoke')}
-            onDone={focusPage}
+            focusAfterRevoke={focusPage}
           />
         </div>
       ))}

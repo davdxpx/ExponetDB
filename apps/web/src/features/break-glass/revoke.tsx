@@ -1,7 +1,7 @@
 import { Button, Textarea } from '@exponetdb/ui'
 import { ConfirmDialog } from '@exponetdb/ui-patterns'
 import { useQueryClient } from '@tanstack/react-query'
-import { type ReactNode, useId, useState } from 'react'
+import { type ReactNode, useId, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { actionFailed } from '../access/status.tsx'
@@ -21,6 +21,7 @@ export function RevokeGrantButton({
   target,
   own,
   onDone,
+  focusAfterRevoke,
   label,
 }: {
   readonly grantId: string
@@ -28,6 +29,11 @@ export function RevokeGrantButton({
   /** The person's own grant (`revoke_own`) or any grant (owner or admin). */
   readonly own: boolean
   readonly onDone?: (() => void) | undefined
+  /**
+   * Where focus goes after a successful revocation whose trigger leaves the page with it (a
+   * banner strip): the dialog does not return focus to the removed trigger, this runs instead.
+   */
+  readonly focusAfterRevoke?: (() => void) | undefined
   readonly label?: string | undefined
 }): ReactNode {
   const { client } = useApi()
@@ -35,6 +41,7 @@ export function RevokeGrantButton({
   const id = useId()
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
+  const revoked = useRef(false)
   const long = reason.length > REVOKE_REASON_MAX
   return (
     <ConfirmDialog
@@ -48,6 +55,15 @@ export function RevokeGrantButton({
           {label ?? t('breakGlass.list.revoke')}
         </Button>
       }
+      onCloseAutoFocus={(event) => {
+        // A canceled dialog returns focus to its trigger; after a revocation whose trigger is gone
+        // (the banner strip ends with the grant), focus moves where the caller says, not to body.
+        if (revoked.current && focusAfterRevoke !== undefined) {
+          event.preventDefault()
+          focusAfterRevoke()
+        }
+        revoked.current = false
+      }}
       title={t('breakGlass.revoke.title', { target })}
       description={t('breakGlass.banner.revoke.body')}
       actionLabel={t('breakGlass.revoke.action')}
@@ -75,6 +91,7 @@ export function RevokeGrantButton({
         } finally {
           void queryClient.invalidateQueries({ queryKey: breakGlassKeys.all })
         }
+        revoked.current = true
         onDone?.()
       }}
     >
