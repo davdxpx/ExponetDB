@@ -83,12 +83,28 @@ export function breakGlassGrantCheck(
   return {
     ...base,
     state: 'blocked',
-    line: t(grant.state === 'revoked' ? 'breakGlass.plan.revoked' : 'breakGlass.plan.ended', {
-      grant: grant.grantId,
-      until: until(grant),
-    }),
+    line: t(endedKey(grant, now), { grant: grant.grantId, until: until(grant) }),
     children: <p className="m-0">{t('breakGlass.plan.endedFix')}</p>,
   }
+}
+
+/**
+ * Why an approval under the grant is refused: revoked; ended at its time box; or, while the time
+ * box still runs, the server no longer lets it be used (its holder lost the owner role, REV-BGUI
+ * R3-2), which is not an end and is not worded as one.
+ */
+function endedKey(
+  grant: PlanBreakGlass,
+  now: number,
+): 'breakGlass.plan.revoked' | 'breakGlass.plan.ended' | 'breakGlass.plan.unusable' {
+  if (grant.state === 'revoked') return 'breakGlass.plan.revoked'
+  return stillRunning(grant, now) ? 'breakGlass.plan.unusable' : 'breakGlass.plan.ended'
+}
+
+/** The grant's time box has not ended on this clock, although no approval is accepted. */
+function stillRunning(grant: PlanBreakGlass, now: number): boolean {
+  const end = Date.parse(grant.expiresAt)
+  return grant.state !== 'revoked' && grant.state !== 'expired' && Number.isFinite(end) && end > now
 }
 
 /** `breakGlassGrantCheck` on a clock that ticks until the grant's end (the time left). */
@@ -102,16 +118,26 @@ export function useBreakGlassGrantCheck(
 }
 
 /** The approvals row's line for a plan made under a grant (UXT-4 N3, F11). */
-export function ApprovalGrantLine({ grant }: { readonly grant: PlanBreakGlass }): ReactNode {
-  const open = useGrantApprovable(grant)
+export function ApprovalGrantLine({
+  grant,
+  open,
+}: {
+  readonly grant: PlanBreakGlass
+  /** Whether it can still be approved (`grantApprovable` on the queue's clock). */
+  readonly open: boolean
+}): ReactNode {
+  // Only the server's word can make a grant unusable before its end; the row follows the server.
+  const unusable = !open && grant.approvable === false && stillRunning(grant, Date.now())
   return (
     <span
       className={open ? 'text-warning-600' : 'text-destructive'}
-      data-approval-grant={open ? 'open' : 'ended'}
+      data-approval-grant={open ? 'open' : unusable ? 'unusable' : 'ended'}
     >
       {open
         ? t('breakGlass.approvals.until', { until: until(grant) })
-        : t('breakGlass.approvals.ended')}
+        : unusable
+          ? t('breakGlass.approvals.unusable')
+          : t('breakGlass.approvals.ended')}
     </span>
   )
 }
