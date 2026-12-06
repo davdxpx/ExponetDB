@@ -273,3 +273,81 @@ skipped; history traversal still reloads through `hashchange`).
   `gateway.<lab>.exdb-lab.test:7443`, not published on the host.
 
 Developed by `@davdxpx`
+
+---
+
+## Round 2 (2026-12-06): DBX head `f00a1fa6` (main `b7a33556` merged in)
+
+### Verdict, round 2
+
+**Merge** after one coordination step: the MCP tool-version pins collide
+with MIG's branch (R2-1). Whichever of DBX and MIG lands second must re-pin
+the five tools to the next free versions, based on the merged schemas. All
+round-1 P2 findings are resolved. No new P0, P1 or P2.
+
+### Resolution checked
+
+| Round-1 finding | Verdict | How it was checked |
+|---|---|---|
+| P2-1 staged steps on agent-managed clusters | **resolved** | `handOverMode(management_mode)` is the single rule for the round (`hasOtherActive` now reads the mode and applies it) and for the list (`handOver.mode`); the page offers the staged steps only for `staged`; for `node` it hides the hand-over fields and links the node rotation; with no answer it offers neither. Web tests cover all three modes; `node-credential-rotation.int` passes |
+| P2-2 statement outlives its version | **resolved** | The statement is bound to its credential id; it is hidden with "do not run a copy" once the version is not pending; `waitUntil` comes from the server; an expired wait fails as `cluster_change_not_seen` (the frozen `registry` bundle only checks the code's pattern, so the code is accepted). Attempt to strand a role (below): **no permanent strand found** |
+| P2-3 merge and one remediation | **resolved** | Merges cleanly onto `origin/main` (`git merge-tree`). `errorReason`/`errorRemediation` are gone; `failure.reason` comes from the same event as the code; the remediation is the reason's own fix for `PRECONDITION_FAILED`, otherwise the code's guidance; the catalog text names no constant; the message covers both meanings. `golden:history origin/main` is intact: 80 versions unchanged, 5 newly pinned |
+| P3-1 retrying a wrong password | resolved, with R2-2 | Fast for 10 min, then one 30-s window every 5 min |
+| P3-2 `database user` source | resolved | In `OWN_SESSION_SOURCES`; tested |
+| P3-3 "changed only" | resolved | read-session rows stay, with their note |
+| P3-4 reveal offer | resolved | `GET /enrollment-tokens`: `registry.manage` at production authority, people only, `WHERE reveal_by = caller`, no hash, bind key or secret selected; the page offers Reveal only for `revealable`, until `revealUntil` |
+| P3-5 message | resolved | |
+| P3-6 fragment traps | resolved | Any fragment change on the same pathname reloads; the skip link calls `preventDefault` and focuses `#content`, which is focusable (`tabIndex={0}`), so skipping still works |
+| P3-7 smaller items | resolved | `roleName` from the server; `_keyfile` withheld; lab: a PKI in the store without a key file is detected through `job-key list` |
+
+**Attempt to strand a role.** Each path leaves at least one way back:
+- **Stale copy run after hiding:** the active version breaks. A new staged hand-over waits (another version is still `active`), and its statement repairs the role. DBX tests this on PostgreSQL 17 (`registry.int`, 30/30 here).
+- **Two tabs:** A's statement is superseded by B's hand-over, and A runs it within the 10-s poll. B's version waits and B's statement repairs the role.
+- **Expired wait:** this is the same situation as a stale copy.
+- **Observer role:** the observer can always be handed over, even on an unconfirmed cluster.
+- **Agent-managed cluster:** see R2-3, which is UI-only.
+
+### New findings, round 2
+
+**R2-1 (P2, CONFIRMED, coordination): MCP tool-version pins collide with MIG**
+- **What.** Both branches pin the same version numbers with different digests. Compared against `origin/main` with `origin/feat/maturation-migration-authoring`:
+
+  | Tool | DBX | MIG |
+  |---|---|---|
+  | `operation_get` v4 | `fb0a9d4126f7…` | `4a494a03bd08…` |
+  | `operation_list` v4 | `9f8548601725…` | `f79c4ad6251c…` |
+  | `operation_cancel` v4 | `649165022782…` | `0b9d646fc02a…` |
+  | `plan_apply` v4 | `177660c59473…` | `5acd73332c7b…` |
+  | `migration_verify` v5 | `8cfc725e5a98…` | `a1da682ba616…` |
+
+- **Effect.** Each branch is green alone. The second to land conflicts in `mcp-tool-versions.json`. A resolution that keeps either digest under the shared version number would either break the append-only history or pin a digest that matches neither combined schema.
+- **Fix.** The second to land keeps the first one's pins, and pins its merged output schemas as v5 (and v6 for `migration_verify`). It then re-pins the tool lists and re-records the MCP replay transcripts. Name the order in the merge plan.
+
+**R2-2 (P3, PLAUSIBLE): after the backoff, a rotation's window without a working login is minutes, but the title still says "without an outage"**
+- **What.** After the first 10 minutes, a staged version is tried only when `age % 300 s < 30 s`. The task runs 30 s after the previous run finished (`finishTask` with `next = 30`), plus the duration of the run, plus up to 5 s of loop polling. With a spacing between 30 and about 36 s, a 30-s window is sometimes missed (about 1 in 7 at 35 s), and the next chance is 5 min later.
+- **Effect.** A person who runs the statement 15 minutes after the hand-over leaves ExponetDB's logins as that role failing for about 0 to 5 minutes, sometimes up to 10. `credentials.rotate.3` says so ("later within about 5 minutes"), but `credentials.rotate.title` still reads "Rotate the password of this role without an outage".
+- **Fix.**
+  - Retitle, for example "Rotate the password of this role" with "a short gap" in the text.
+  - Or check a staged version at once when a login with the active version fails with `authentication_failed`. That is the moment the statement ran, so the gap returns to one round without retrying a wrong password.
+  - Make the slow window at least as long as the longest spacing (for example 40 s), so no window is missed.
+
+**R2-3 (P3, traced): an agent-managed cluster whose node is down has no manual recovery in the Web App**
+- **What.** For `node` mode the page hides the hand-over fields once a version is active. If the node is unreachable and the active password stops working, the Web App offers no way to hand over a password set by hand.
+- **Recovery that exists.** The REST and CLI submission still works: set the password on the cluster first, then submit. It takes effect at the next round, because a login that succeeds is never staged.
+- **Fix.** A "the node is unavailable" note that names this break-glass path, or a documented runbook step in credentials-and-roles §5.
+
+### Checks run, round 2 (this container, `f00a1fa6`)
+
+| Check | Result |
+|---|---|
+| `typecheck`, `check`, `boundaries`, `golden:check`, `secrets`, `verify:generated` | pass |
+| `golden:history origin/main` | intact (453 vectors, 21 frozen bundles, 80 versions unchanged, 5 newly pinned) |
+| `git merge-tree origin/main HEAD` | clean |
+| `packages/registry` integration (`registry.int`) | pass, 30 tests |
+| `packages/diagnostics` integration | pass, 222 tests |
+| `apps/server` integration: `http-nodes`, `http-registry`, `node-credential-rotation`, `mcp-replay` | pass, 29 tests |
+| `apps/server` unit, `apps/web` unit | running when this section was first committed; result in the next commit |
+| MIG pin comparison | collision (R2-1) |
+| Lab walk | NOT EXECUTED (image build); the PKI retrofit was read in code |
+
+Note: the test containers had exited midway through. `cloud-session.sh` started dockerd but not the stopped containers, so I started them with `docker start`. The first integration attempt failed with `ECONNREFUSED`, which was the environment, not the code; the re-run above passed.
