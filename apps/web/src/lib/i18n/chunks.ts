@@ -61,6 +61,7 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
     'draftExecution',
     'migrationRecovery',
     'migrationRevise',
+    'rollbackDraft',
     'bundleDiscard',
   ],
   // Backups, restores, performance and the infrastructure administration plans.

@@ -40,6 +40,7 @@ import { projectsMessages } from './messages/projects.ts'
 import { refusalMessages } from './messages/refusals.ts'
 import { repositoryLifecycleMessages } from './messages/repository-lifecycle.ts'
 import { resourceFormMessages } from './messages/resource-forms.ts'
+import { rollbackDraftMessages } from './messages/rollback-draft.ts'
 import { schemaMessages } from './messages/schema.ts'
 import { sessionEndedMessages } from './messages/session-ended.ts'
 import { settingsMessages } from './messages/settings.ts'
@@ -95,6 +96,7 @@ export const CATALOG_PARTS = {
   migrationFailure: migrationFailureMessages,
   migrationRecovery: migrationRecoveryMessages,
   migrationRevise: migrationReviseMessages,
+  rollbackDraft: rollbackDraftMessages,
   nodeEnrollment: nodeEnrollmentMessages,
   planLineage: planLineageMessages,
   planLint: planLintMessages,
@@ -142,6 +144,7 @@ export const en = {
   ...migrationFailureMessages,
   ...migrationRecoveryMessages,
   ...migrationReviseMessages,
+  ...rollbackDraftMessages,
   ...nodeEnrollmentMessages,
   ...planLineageMessages,
   ...planLintMessages,

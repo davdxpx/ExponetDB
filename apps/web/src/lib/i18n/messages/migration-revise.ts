@@ -16,6 +16,8 @@ export const migrationReviseMessages = {
   'migrationRevise.revision': 'Revision {current} is stored. The plan stores revision {next}.',
   'migrationRevise.unchanged': 'Change up.sql or verify.sql to make a new revision.',
   'migrationRevise.upEmpty': 'The up.sql file cannot be empty.',
+  'migrationRevise.rollbackIncomplete':
+    'The rollback needs its statements and what it does to data, or leave it out.',
   'migrationRevise.roleMissing': 'Choose or enter the execution role alias.',
   'migrationRevise.roleHint':
     'The execution role and search path the revision is planned with, as in the project file.',

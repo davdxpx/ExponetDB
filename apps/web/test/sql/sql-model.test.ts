@@ -1,20 +1,24 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { validateBundle } from '../../../../packages/migrations/src/format/bundle.ts'
 import { completionItems, sqlIdentifier } from '../../src/features/sql/completion.ts'
 import {
   addTab,
   classificationDiagnostics,
   closeTab,
+  draftDefaults,
   hiddenCharacterCount,
   LINK_MAX_CHARS,
   lineColumnAt,
   MAX_TABS,
   manifestText,
+  manifestWithRollback,
   newTab,
   newUlid,
   parseDependencies,
   parseSqlLink,
   postgresMajorOf,
   queryVerdict,
+  rollbackOf,
   suggestedCompatibility,
   type TabsState,
   verifySkeleton,
@@ -243,6 +247,61 @@ describe('the bundle draft', () => {
     expect(text).toContain('dependsOn:\n  - "01M4V2CT4N8PJ6GZ3YQ1RWK7HD"')
     expect(text).toContain('  transactional: false')
     expect(text).toContain('  declared: destructive\n  notes: |\n    Drops nothing in use')
+  })
+
+  describe('a rollback in the manifest (UXT-1 round 2 N-04)', () => {
+    const ID = '01M4V3RV9F5XM2TB8KC6QZJ0NS'
+    const base = {
+      id: ID,
+      name: 'add-notes',
+      description: 'Adds the notes table.',
+      dependsOn: [],
+      transactional: true,
+      compatibility: 'additive' as const,
+      notes: '',
+    }
+    const encode = (text: string) => new TextEncoder().encode(text)
+    const valid = (manifest: string, down?: string) =>
+      validateBundle({
+        directory: `${ID}_add-notes`,
+        projectDefaults: draftDefaults('migrator', ['public']),
+        files: new Map([
+          ['migration.yaml', encode(manifest)],
+          ['up.sql', encode('CREATE TABLE public.notes (id bigint);\n')],
+          ['verify.sql', encode("SELECT to_regclass('public.notes') IS NOT NULL AS ok;\n")],
+          ...(down === undefined ? [] : [['down.sql', encode(down)] as const]),
+        ]),
+      })
+
+    it('writes a rollback block the server accepts, and none without a down.sql', () => {
+      const withDown = manifestText({
+        ...base,
+        rollback: { safety: 'lossy', notes: 'Rows written to notes are lost.' },
+      })
+      expect(withDown).toContain(
+        'rollback:\n  script: down.sql\n  safety: lossy\n  notes: |\n    Rows written to notes are lost.\n',
+      )
+      expect(valid(withDown, 'DROP TABLE public.notes;\n').ok).toBe(true)
+      expect(manifestText(base)).not.toContain('rollback:')
+      expect(valid(manifestText(base)).ok).toBe(true)
+    })
+
+    it('replaces only the rollback block of a stored manifest and reads it back', () => {
+      const stored = manifestText({ ...base, rollback: { safety: 'safe', notes: '' } })
+      expect(rollbackOf(stored)).toEqual({ safety: 'safe', notes: '' })
+      const changed = manifestWithRollback(stored, { safety: 'unsafe', notes: 'Cannot restore.' })
+      expect(changed.match(/^rollback:/gm)).toHaveLength(1)
+      expect(rollbackOf(changed)).toEqual({ safety: 'unsafe', notes: 'Cannot restore.' })
+      expect(changed.replace(/rollback:[\s\S]*$/, '')).toBe(stored.replace(/rollback:[\s\S]*$/, ''))
+      const removed = manifestWithRollback(stored, undefined)
+      expect(removed).not.toContain('rollback:')
+      expect(rollbackOf(removed)).toBeUndefined()
+      expect(valid(removed).ok).toBe(true)
+      expect(valid(changed, 'DROP TABLE public.notes;\n').ok).toBe(true)
+      // A key after the block survives.
+      const middle = `${stored}source:\n  ticket: T-1\n`
+      expect(manifestWithRollback(middle, undefined)).toContain('source:\n  ticket: T-1')
+    })
   })
 
   it('generates a verify skeleton whose checks fail until replaced', () => {

@@ -502,6 +502,8 @@ export interface BundleDraftInput {
   readonly transactional: boolean
   readonly compatibility: DeclaredCompatibility
   readonly notes: string
+  /** With a `down.sql`: its declared safety and notes (UXT-1 round 2 N-04). */
+  readonly rollback?: RollbackDraft
 }
 
 /** The suggestion for the declared compatibility, from the classes; the person decides. */
@@ -542,6 +544,75 @@ function blockScalar(text: string, indent: string): string {
   return lines.map((line) => (line.length === 0 ? '' : `${indent}${line}`)).join('\n')
 }
 
+/** The declared safety of a `down.sql` (failure-and-recovery.md §3). */
+export const ROLLBACK_SAFETIES = ['safe', 'lossy', 'unsafe'] as const
+export type RollbackSafety = (typeof ROLLBACK_SAFETIES)[number]
+
+/** A draft's rollback: its `down.sql` is sent as its own file; this is its manifest part. */
+export interface RollbackDraft {
+  readonly safety: RollbackSafety
+  readonly notes: string
+}
+
+/** The `rollback:` block of `migration.yaml` for a bundle that carries a `down.sql`. */
+export function rollbackLines(rollback: RollbackDraft): readonly string[] {
+  const lines = ['rollback:', '  script: down.sql', `  safety: ${rollback.safety}`]
+  if (rollback.notes.trim().length > 0) {
+    lines.push('  notes: |', blockScalar(rollback.notes.trim(), '    '))
+  }
+  return lines
+}
+
+/** Where the top-level `rollback:` block of a manifest starts and ends (lines), if it has one. */
+function rollbackBlock(lines: readonly string[]): { from: number; to: number } | undefined {
+  const from = lines.findIndex((line) => /^rollback:\s*(#.*)?$/.test(line))
+  if (from < 0) return undefined
+  let to = from + 1
+  // The block runs until the next top-level key: a line that starts with neither a space nor
+  // nothing (a blank line inside a block scalar stays in the block).
+  while (to < lines.length && !/^[^\s#]/.test(lines[to] ?? '')) to += 1
+  return { from, to }
+}
+
+/**
+ * The stored manifest with its rollback replaced (UXT-1 round 2 N-04): the `rollback:` block
+ * is taken out and, with a `down.sql`, written again at the end. Every other line stays as it
+ * was, so the server sees the same manifest apart from that block. The server validates it.
+ */
+export function manifestWithRollback(
+  manifest: string,
+  rollback: RollbackDraft | undefined,
+): string {
+  const lines = normalizeBreaks(manifest).replace(/\n+$/, '').split('\n')
+  const block = rollbackBlock(lines)
+  const kept =
+    block === undefined ? lines : [...lines.slice(0, block.from), ...lines.slice(block.to)]
+  const out = rollback === undefined ? kept : [...kept, ...rollbackLines(rollback)]
+  return `${out.join('\n')}\n`
+}
+
+/** The declared rollback of a stored manifest, as far as the form can show it. */
+export function rollbackOf(manifest: string): RollbackDraft | undefined {
+  const lines = normalizeBreaks(manifest).split('\n')
+  const block = rollbackBlock(lines)
+  if (block === undefined) return undefined
+  const body = lines.slice(block.from + 1, block.to)
+  if (!body.some((line) => /^\s+script:\s*down\.sql\s*$/.test(line))) return undefined
+  const safety = body
+    .map((line) => /^\s+safety:\s*(safe|lossy|unsafe)\s*$/.exec(line)?.[1])
+    .find((value) => value !== undefined)
+  const notesAt = body.findIndex((line) => /^\s+notes:\s*\|\s*$/.test(line))
+  const notes =
+    notesAt < 0
+      ? ''
+      : body
+          .slice(notesAt + 1)
+          .map((line) => line.replace(/^ {4}/, ''))
+          .join('\n')
+          .trim()
+  return { safety: (safety as RollbackSafety | undefined) ?? 'unsafe', notes }
+}
+
 /** `migration.yaml` of a draft (migration-bundles.md §2). The server validates it again. */
 export function manifestText(input: BundleDraftInput): string {
   const lines = [
@@ -562,6 +633,7 @@ export function manifestText(input: BundleDraftInput): string {
     lines.push('  notes: |', blockScalar(input.notes, '    '))
   }
   lines.push('verification:', '  expectations: auto', '  runtimeChecks: verify.sql')
+  if (input.rollback !== undefined) lines.push(...rollbackLines(input.rollback))
   return `${lines.join('\n')}\n`
 }
 

@@ -29,7 +29,15 @@ import { toReadable } from '../../lib/query/readable.ts'
 import { failureOf } from '../plans/failure.ts'
 import { planPath } from '../plans/plan-model.ts'
 import { executionRolesQuery } from '../projects/execution-roles-page.tsx'
-import { defaultAlias, draftDefaults, EXECUTION_ALIAS, parseSearchPath } from '../sql/sql-model.ts'
+import { RollbackFields, rollbackOutcome, useRollbackState } from '../sql/rollback-fields.tsx'
+import {
+  defaultAlias,
+  draftDefaults,
+  EXECUTION_ALIAS,
+  manifestWithRollback,
+  parseSearchPath,
+  rollbackOf,
+} from '../sql/sql-model.ts'
 import { nounPhrase } from '../target/phrases.ts'
 import { isProjectId } from '../target-ops/ids.ts'
 import { bundleQuery } from './bundle-keys.ts'
@@ -186,6 +194,15 @@ function ReviseForm(props: {
   const id = useId()
   const [up, setUp] = useState(props.stored['up.sql'] ?? '')
   const [verify, setVerify] = useState(props.stored['verify.sql'] ?? '')
+  // The stored down.sql and its declared rollback start the form; changing either is a change
+  // of the bundle like up.sql (UXT-1 round 2 N-04).
+  const storedManifest = props.stored['migration.yaml']
+  const storedRollback = storedManifest === undefined ? undefined : rollbackOf(storedManifest)
+  const storedDown = props.stored['down.sql']
+  const [rollbackState, changeRollback] = useRollbackState(
+    storedDown === undefined ? undefined : { downSql: storedDown, rollback: storedRollback },
+  )
+  const rollback = rollbackOutcome(rollbackState)
   const roles = useQuery(executionRolesQuery(client, props.projectId))
   const aliases = Object.keys(roles.data?.defaults ?? {}).sort()
   const [chosenAlias, setAlias] = useState<string | undefined>(undefined)
@@ -194,9 +211,23 @@ function ReviseForm(props: {
   const schemas = parseSearchPath(searchPath)
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<ActionFailure | undefined>(undefined)
-  const manifest = props.stored['migration.yaml']
+  const rollbackChanged =
+    rollback.kind === 'ready'
+      ? rollback.downSql !== storedDown ||
+        rollback.rollback.safety !== storedRollback?.safety ||
+        rollback.rollback.notes !== (storedRollback?.notes ?? '')
+      : rollback.kind === 'incomplete' || storedDown !== undefined
+  const manifest =
+    storedManifest === undefined || !rollbackChanged
+      ? storedManifest
+      : manifestWithRollback(
+          storedManifest,
+          rollback.kind === 'ready' ? rollback.rollback : undefined,
+        )
   const changed =
-    up !== (props.stored['up.sql'] ?? '') || verify !== (props.stored['verify.sql'] ?? '')
+    up !== (props.stored['up.sql'] ?? '') ||
+    verify !== (props.stored['verify.sql'] ?? '') ||
+    rollbackChanged
   const problem =
     manifest === undefined
       ? t('migrationRevise.noManifest')
@@ -204,18 +235,20 @@ function ReviseForm(props: {
         ? t('migrationRevise.unchanged')
         : up.trim().length === 0
           ? t('migrationRevise.upEmpty')
-          : !EXECUTION_ALIAS.test(alias)
-            ? t('migrationRevise.roleMissing')
-            : schemas === undefined
-              ? t('sql.draft.searchPath.invalid')
-              : undefined
+          : rollback.kind === 'incomplete'
+            ? t('migrationRevise.rollbackIncomplete')
+            : !EXECUTION_ALIAS.test(alias)
+              ? t('migrationRevise.roleMissing')
+              : schemas === undefined
+                ? t('sql.draft.searchPath.invalid')
+                : undefined
 
   const submit = async (): Promise<void> => {
     if (pending || problem !== undefined || manifest === undefined) return
     setPending(true)
     setFailure(undefined)
     try {
-      const down = props.stored['down.sql']
+      const down = rollback.kind === 'ready' ? rollback.downSql : undefined
       const files = {
         'migration.yaml': manifest,
         'up.sql': up,
@@ -270,6 +303,7 @@ function ReviseForm(props: {
           onChange={(event) => setVerify(event.target.value)}
         />
       </div>
+      <RollbackFields state={rollbackState} onChange={changeRollback} />
       <div className="grid gap-4 md:grid-cols-2">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor={`${id}-role`}>{t('sql.draft.role')}</Label>
