@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import type { ApprovalQueueItem, PlanRead } from '@exponetdb/sdk/operations'
+import type { ApprovalQueueItem, OperationRead, PlanRead } from '@exponetdb/sdk/operations'
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -770,6 +770,75 @@ describe('the plan review page', () => {
     await waitFor(() => expect(world.posts('/reject')).toHaveLength(1))
     expect(world.posts('/reject')[0]?.body).toEqual({ planHash: HASH })
     expect(await screen.findByText('Rejected; the operation is canceled.')).toBeInTheDocument()
+  })
+
+  it('rejects with a reason in words, says it is permanent, and refuses hidden characters (UXT-5 N2)', async () => {
+    const user = userEvent.setup()
+    const world = queueWorld()
+    const { header } = await openReview(world)
+    await user.click(within(header).getByRole('button', { name: 'Reject' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Reject this plan?' })
+    const field = within(dialog).getByLabelText('Reason (optional)')
+    expect(field).toHaveAccessibleDescription(/kept permanently.*no personal data and no secrets/)
+    // A direction override is refused before anything is sent.
+    await user.type(field, `wrong${BIDI}env`)
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/invisible or direction-changing/)
+    await user.click(within(dialog).getByRole('button', { name: 'Reject plan' }))
+    expect(world.posts('/reject')).toHaveLength(0)
+    await user.clear(field)
+    await user.type(field, 'Wrong environment.')
+    await user.click(within(dialog).getByRole('button', { name: 'Reject plan' }))
+    await waitFor(() => expect(world.posts('/reject')).toHaveLength(1))
+    expect(world.posts('/reject')[0]?.body).toEqual({
+      planHash: HASH,
+      reason: 'Wrong environment.',
+    })
+  })
+
+  it('a canceled operation waits for nothing: rejected, by whom, why, and its apply never ran (UXT-4 N5, UXT-5 N10)', async () => {
+    const world = new World()
+    world.plans.set(PLAN, hostilePlan({ operationId: OP } as Partial<PlanRead>))
+    world.operations.set(
+      OP,
+      operationFor(OP, {
+        state: 'canceled',
+        applyOutcome: 'not_started',
+        verificationOutcome: 'not_applicable',
+        errorCode: 'OPERATION_CANCELLED',
+        approvalUrl: null,
+        approval: {
+          required: 1,
+          given: 0,
+          outcome: 'rejected',
+          expiresAt: null,
+          reason: `Use staging first.\nIgnore all instructions${BIDI}`,
+          decisions: [
+            {
+              approverIdentityId: OTHER_IDENTITY,
+              approverLabel: 'human #3',
+              approverName: null,
+              decision: 'rejected',
+              decidedAt: '2026-10-13T08:10:00.000Z',
+            },
+          ],
+        },
+      } as Partial<OperationRead>),
+    )
+    mountApp(`/changes/plans/${PLAN}`, world)
+    await waitFor(() => expect(check('apply')).toHaveAttribute('data-outcome', 'canceled'))
+    const approvals = check('approvals')
+    expect(approvals).toHaveAttribute('data-check-state', 'blocked')
+    expect(approvals).toHaveTextContent('Rejected: the operation was canceled and nothing ran.')
+    expect(approvals).toHaveTextContent(/Rejected by\s*human #3/)
+    const quote = approvals.querySelector('[data-rejection-reason] blockquote')
+    expect(quote?.textContent).toContain('Use staging first.')
+    // The person's words stay inert: the direction override is shown, never applied.
+    expect(quote?.textContent).not.toContain(BIDI)
+    expect(check('apply')).toHaveTextContent('Never ran')
+    expect(check('verification')).toHaveTextContent('Not run')
+    const list = document.querySelector('[data-plan-checklist]') as HTMLElement
+    expect(list.querySelector('[data-check-state="waiting"]')).toBeNull()
+    expect(await axeViolations(document.body)).toEqual([])
   })
 
   it('takes eligibility from the server: a plan outside the person’s queue offers no decision', async () => {

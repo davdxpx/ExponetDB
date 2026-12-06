@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest'
+import type { ApprovalQueueItem } from '@exponetdb/sdk/operations'
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -9,6 +10,7 @@ import {
   HASH,
   hostileItem,
   hostilePlan,
+  IDENTITY,
   mountApp,
   OP,
   operationFor,
@@ -45,6 +47,49 @@ describe('the approvals queue', () => {
     expect(within(first).getByText(/An agent proposed this plan through MCP/)).toBeInTheDocument()
     expect(within(cards[1] as HTMLElement).getByText(/Your own plan/)).toBeInTheDocument()
     expect(within(first).getByText('0 of 1 given')).toBeInTheDocument()
+  })
+
+  it('tells two waiting changes apart: what changes, who asked, through which client, until when (UXT-5 N3)', async () => {
+    const world = new World()
+    world.queue = [
+      {
+        ...hostileItem(),
+        summary: {
+          sentence: 'Apply migrations: {migrations} on {target}.',
+          facts: [
+            { name: 'migrations', label: 'Migrations', value: `add-order-note${BIDI}`, data: true },
+            { name: 'target', label: 'Target', value: 'shop/platform/production', data: true },
+          ],
+        },
+        targetPath: 'shop/platform/production',
+        requester: {
+          identityId: IDENTITY,
+          label: 'human #7',
+          name: null,
+          via: 'mcp',
+          clientId: 'cli_01M4S9000000000000000000CL',
+          clientName: 'Release <b>bot</b>',
+        },
+        expiresAt: '2026-10-13T12:00:00.000Z',
+      } as ApprovalQueueItem,
+    ]
+    mountApp('/approvals', world)
+    const list = await screen.findByRole('list', { name: 'Operations waiting for approval' })
+    const card = list.querySelector(`li.card[data-operation="${OP}"]`) as HTMLElement
+    const sentence = card.querySelector('[data-summary-sentence]')
+    expect(sentence?.textContent).toMatch(
+      /^Apply migrations: add-order-note.* on shop\/platform\/production\.$/,
+    )
+    expect(sentence?.textContent).not.toContain(BIDI)
+    // No display name served: the pseudonym, never an email.
+    expect(within(card).getByText('Requested by').nextElementSibling?.textContent).toBe('human #7')
+    const through = within(card).getByText('Through').nextElementSibling as HTMLElement
+    expect(through.textContent).toMatch(/Release <b>bot<\/b>/)
+    expect(through.querySelector('b')).toBeNull()
+    expect(within(card).getByText('Decide by').nextElementSibling?.textContent).toMatch(
+      /2026-10-13 12:00/,
+    )
+    expect(await axeViolations(document.body)).toEqual([])
   })
 
   it('says nothing waits only after a successful read, and a failed read is never empty', async () => {

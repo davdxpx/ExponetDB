@@ -87,6 +87,7 @@ function policyCheck(
   approvalsMet: boolean,
   progressed: boolean,
   rulesHeadingId: string,
+  ended = false,
 ): PlanCheck {
   const rules = rulesOf(plan) ?? []
   const requirements = requirementsOf(plan)
@@ -112,6 +113,8 @@ function policyCheck(
       return { ...base, state: 'blocked', line: t('plans.check.policy.deny') }
     case 'require': {
       if (progressed) return { ...base, state: 'passed', line: t('plans.check.policy.met') }
+      // UXT-4 N5: the operation was canceled before it ran; its requirements wait for nothing.
+      if (ended) return { ...base, state: 'neutral', line: t('plans.check.policy.ended') }
       if (requirements.every((requirement) => requirement.kind === 'approval')) {
         return {
           ...base,
@@ -162,11 +165,81 @@ function EligibilityText({ decision }: { readonly decision: DecisionState }): Re
   )
 }
 
+type OperationApprovalRound = NonNullable<OperationRead['approval']>
+
+/**
+ * Who decided and when (UXT-5 N10), as the server serves it: the display name only where the
+ * caller may see people, otherwise the audit's pseudonym (`human #n`); both are untrusted text.
+ */
+function DecidedBy({
+  decisions,
+}: {
+  readonly decisions: NonNullable<OperationApprovalRound['decisions']>
+}): ReactNode {
+  return (
+    <ul
+      className="m-0 flex list-none flex-col gap-1 p-0"
+      aria-label={t('plans.check.approvals.decidedBy')}
+    >
+      {decisions.map((d) => (
+        <li key={`${d.approverIdentityId}-${d.decidedAt}`} data-decision={d.decision}>
+          {d.decision === 'approved'
+            ? t('plans.check.approvals.approvedBy')
+            : t('plans.check.approvals.rejectedBy')}{' '}
+          <UntrustedText text={d.approverName ?? d.approverLabel} />{' '}
+          <time dateTime={d.decidedAt}>{formatUtc(d.decidedAt) ?? d.decidedAt}</time>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** A rejection's reason, quoted as text a person wrote (UXT-5 N2). */
+function RejectionReason({ reason }: { readonly reason: string | null | undefined }): ReactNode {
+  if (reason === undefined || reason === null) {
+    return <p className="m-0 text-foreground-light">{t('plans.check.approvals.noReason')}</p>
+  }
+  return (
+    <figure className="m-0 flex flex-col gap-1" data-rejection-reason="">
+      <figcaption className="text-foreground-lighter">
+        {t('plans.check.approvals.reason')}
+      </figcaption>
+      <blockquote className="m-0 whitespace-pre-wrap border-l-2 border-default pl-3">
+        <UntrustedText text={reason} />
+      </blockquote>
+    </figure>
+  )
+}
+
 function approvalsCheck(
   plan: PlanSource,
   item: ApprovalQueueItem | undefined,
   decision: DecisionState,
+  round?: OperationApprovalRound,
 ): PlanCheck {
+  // UXT-4 N5: once the operation's round ended without approval, nothing waits any more.
+  if (round !== undefined && round.outcome !== 'pending' && round.outcome !== 'approved') {
+    const ended = {
+      id: 'approvals',
+      title: t('plans.check.approvals'),
+      children: (
+        <>
+          {round.decisions === undefined || round.decisions.length === 0 ? null : (
+            <DecidedBy decisions={round.decisions} />
+          )}
+          {round.outcome === 'rejected' ? <RejectionReason reason={round.reason} /> : null}
+        </>
+      ),
+    } as const
+    switch (round.outcome) {
+      case 'rejected':
+        return { ...ended, state: 'blocked', line: t('plans.check.approvals.rejected') }
+      case 'expired':
+        return { ...ended, state: 'blocked', line: t('plans.check.approvals.expired') }
+      default:
+        return { ...ended, state: 'neutral', line: t('plans.check.approvals.canceled') }
+    }
+  }
   const required = item?.required ?? plan.approvals.required
   const given =
     item === undefined
@@ -181,6 +254,9 @@ function approvalsCheck(
           <AgentProposedNote id={operationId === null ? undefined : `agent-note-${operationId}`} />
         ) : null}
         {entries.length === 0 ? null : <ApprovalDecisionList approvals={entries} />}
+        {entries.length === 0 && round?.decisions !== undefined && round.decisions.length > 0 ? (
+          <DecidedBy decisions={round.decisions} />
+        ) : null}
         {decision.pending ? <EligibilityText decision={decision} /> : null}
         {decision.offered && decision.acknowledgement !== null ? (
           <SelfApprovalAcknowledgement
@@ -335,10 +411,16 @@ export function PlanChecks({
   const expiry = useExpiryCheck(plan)
   const operationValue = readableValue(operation.read)
   const progressed = operationValue !== undefined && PROGRESSED.has(operationValue.state)
-  const approvals = approvalsCheck(plan, item, decision)
+  const approvals = approvalsCheck(plan, item, decision, operationValue?.approval)
   const evidence = evidenceCheck(plan, production)
   const checks: PlanCheck[] = [
-    policyCheck(plan, approvals.state === 'passed', progressed, rulesHeadingId),
+    policyCheck(
+      plan,
+      approvals.state === 'passed',
+      progressed,
+      rulesHeadingId,
+      operationValue?.state === 'canceled',
+    ),
     approvals,
     ...(evidence === undefined ? [] : [evidence]),
     expiry,
