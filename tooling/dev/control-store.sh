@@ -20,8 +20,11 @@ docker info >/dev/null 2>&1 || { echo "control-store.sh: the Docker daemon is no
 
 if ! docker inspect "$pg_name" >/dev/null 2>&1; then
   random > ".exdb-dev-superuser"
+  # max_connections: the parallel test installations share this server and its roles get a
+  # test-only connection limit (packages/control-store src/testing TEST_CONNECTION_LIMITS); the
+  # server leaves room for their sum.
   docker run -d --name "$pg_name" -e POSTGRES_PASSWORD="$(cat .exdb-dev-superuser)" \
-    -p "127.0.0.1:${pg_port}:5432" "$pg_image" >/dev/null
+    -p "127.0.0.1:${pg_port}:5432" "$pg_image" -c max_connections=400 >/dev/null
   echo "started $pg_name on 127.0.0.1:${pg_port}; superuser password in ./.exdb-dev-superuser (git-ignored)" >&2
 fi
 if ! docker inspect "$s3_name" >/dev/null 2>&1; then

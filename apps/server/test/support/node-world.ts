@@ -476,7 +476,7 @@ export async function simulatedNode(
       operationId,
     }),
   )
-  const revealed = await db.store('exdb_serve').transaction('test.reveal', (tx) =>
+  const revealed = await storeOf(db, 'exdb_serve').transaction('test.reveal', (tx) =>
     revealEnrollmentToken(tx, keyring, clock, {
       tokenId,
       identityId,

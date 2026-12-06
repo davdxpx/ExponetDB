@@ -21,6 +21,8 @@ export interface Recorded {
   readonly path: string
   readonly query: URLSearchParams
   readonly body: unknown
+  /** Request headers, lower-cased names. */
+  readonly headers: Readonly<Record<string, string>>
 }
 
 export type Answer = readonly [status: number, body: unknown]
@@ -85,6 +87,7 @@ export class FakeApi {
       path,
       query: url.searchParams,
       body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+      headers: Object.fromEntries(new Headers(init?.headers).entries()),
     })
     const handler = this.#handlers.get(`${method} ${path}`)
     if (handler === undefined) return Response.json(refusal(404, 'NOT_FOUND')[1], { status: 404 })

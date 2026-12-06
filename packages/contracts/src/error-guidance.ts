@@ -133,7 +133,9 @@ export const ERROR_GUIDANCE = {
   },
   PRECONDITION_FAILED: {
     resolution: 'fix_input',
-    remediation: 'Read the object again and repeat the request with its current state.',
+    // Maturation DBX: a missing setup step is named by details.reason, its fix by failure.remediation.
+    remediation:
+      'When details.reason names a missing setup step of the installation, complete that step (a failed operation names the fix in failure.remediation); otherwise read the object again and repeat the request with its current state.',
   },
   IDEMPOTENCY_KEY_REUSED: {
     resolution: 'fix_input',

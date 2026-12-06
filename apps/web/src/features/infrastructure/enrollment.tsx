@@ -1,25 +1,25 @@
 import type { EnrollmentTokenReveal } from '@exponetdb/sdk/operations'
 import { Button, copyToClipboard, toast } from '@exponetdb/ui'
-import {
-  type ActionFailure,
-  Admonition,
-  FailureReport,
-  ObservedTime,
-  ReadableView,
-} from '@exponetdb/ui-patterns'
+import { Admonition, ObservedTime, ReadableView, useLinkComponent } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
-import { type ReactNode, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { withReauth } from '../../lib/api/reauth.ts'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
+import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
-import { errorTextKey, operationPath, STATE_TEXT } from '../changes/model.ts'
-import { failureOf } from '../plans/failure.ts'
-import { operationQuery } from '../plans/keys.ts'
-import { isOperationId } from '../plans/plan-model.ts'
+import { operationDetailQuery } from '../changes/keys.ts'
+import { errorReasonTextKey, operationPath } from '../changes/model.ts'
 import { usePlanRequest } from './actions.ts'
-import { enrollmentPlansQuery } from './keys.ts'
-import { ENROLL_COMMANDS, type EnrollmentToken, enrollmentTokensOf, serverPath } from './model.ts'
+import { enrollmentPlansQuery, enrollmentTokensQuery } from './keys.ts'
+import {
+  ENROLL_COMMANDS,
+  type EnrollmentToken,
+  enrollmentTokensOf,
+  serverPath,
+  type TokenOffer,
+  tokenOffer,
+} from './model.ts'
 import { ObjectLink } from './parts.tsx'
 
 /**
@@ -40,13 +40,13 @@ import { ObjectLink } from './parts.tsx'
 export function EnrollNodeButton({ serverId }: { readonly serverId: string }): ReactNode {
   const request = usePlanRequest()
   const [busy, setBusy] = useState(false)
-  const [failure, setFailure] = useState<ActionFailure | undefined>(undefined)
+  const [alert, setAlert] = useState('')
   const plan = (): void => {
     if (busy) return
     setBusy(true)
-    setFailure(undefined)
+    setAlert('')
     request((client) => client.operation('planNodeEnrollment', { params: { serverId }, body: {} }))
-      .catch((error: unknown) => setFailure(failureOf(error)))
+      .catch((error: unknown) => setAlert(describeError(error)))
       .finally(() => setBusy(false))
   }
   return (
@@ -62,7 +62,9 @@ export function EnrollNodeButton({ serverId }: { readonly serverId: string }): R
       >
         {t('infra.enroll.plan')}
       </Button>
-      {failure === undefined ? null : <FailureReport failure={failure} />}
+      <p className="alert text-sm text-destructive" role="alert">
+        {alert}
+      </p>
     </div>
   )
 }
@@ -82,7 +84,7 @@ export function EnrollmentTokens({ serverId }: { readonly serverId?: string }): 
   const [revealed, setRevealed] = useState<Revealed | null>(null)
   // Ids of tokens revealed in this page (an id is not a secret); the server refuses a second reveal anyway.
   const [shown, setShown] = useState<readonly string[]>([])
-  const [failure, setFailure] = useState<ActionFailure | undefined>(undefined)
+  const [alert, setAlert] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const inFlight = useRef(false)
 
@@ -90,7 +92,7 @@ export function EnrollmentTokens({ serverId }: { readonly serverId?: string }): 
     if (inFlight.current) return
     inFlight.current = true
     setBusy(token.tokenId)
-    setFailure(undefined)
+    setAlert('')
     withReauth(client, confirmIdentity, () =>
       client.operation('revealEnrollmentToken', { params: { tokenId: token.tokenId }, body: {} }),
     )
@@ -99,7 +101,14 @@ export function EnrollmentTokens({ serverId }: { readonly serverId?: string }): 
           setRevealed({ tokenId: token.tokenId, reveal: answer })
           setShown((earlier) => [...earlier, token.tokenId])
         },
-        (error: unknown) => setFailure(failureOf(error)),
+        (error: unknown) =>
+          setAlert(
+            // The server answers NOT_FOUND for every token it will not reveal (it says nothing about
+            // tokens of others); say what that can mean instead of "no such resource".
+            classifyFailure(error).kind === 'not_found'
+              ? t('infra.enroll.tokens.gone')
+              : describeError(error),
+          ),
       )
       .finally(() => {
         inFlight.current = false
@@ -153,139 +162,153 @@ export function EnrollmentTokens({ serverId }: { readonly serverId?: string }): 
                       <ObservedTime observedAt={token.createdAt} withDate />
                     </span>
                   </span>
-                  <TokenOutcome
-                    token={token}
-                    shown={shown.includes(token.tokenId)}
-                    busy={busy === token.tokenId}
-                    onReveal={() => reveal(token)}
-                  />
+                  {shown.includes(token.tokenId) ? (
+                    <span className="text-xs text-foreground-light">
+                      {t('infra.enroll.tokens.revealed')}
+                    </span>
+                  ) : (
+                    <TokenAction
+                      token={token}
+                      busy={busy === token.tokenId}
+                      onReveal={() => reveal(token)}
+                    />
+                  )}
                 </li>
               ))}
           </ul>
         )}
       />
       <p className="text-xs text-foreground-light">{t('infra.enroll.tokens.window')}</p>
-      {failure === undefined ? null : <FailureReport failure={failure} />}
+      <p className="alert text-sm text-destructive" role="alert">
+        {alert}
+      </p>
     </div>
   )
 }
 
-/** A reveal is possible this long after the enrollment was applied (the server's window). */
-const REVEAL_WINDOW_MS = 30 * 60 * 1000
-
-const AT_WORK: ReadonlySet<string> = new Set([
-  'awaiting_approval',
-  'queued',
-  'running',
-  'verifying',
-])
-
 /**
- * What can be done with one applied enrollment (UXT-2 F2): the plan being
- * consumed does not mean a token exists. Its operation is read; "Reveal token"
- * is offered only when the operation succeeded and the 30 minutes have not
- * passed. A failed enrollment shows its error code and catalog text instead,
- * with a link to the operation; an unreadable outcome offers nothing but a
- * new read.
+ * "Reveal token" only where a token can be revealed (maturation DBX, UXT-2 F2): the plan's operation
+ * succeeded and its 30 minutes have not passed. A failed enrollment names its cause and links the
+ * operation; a running one says so; an unreadable one offers nothing it cannot back up.
  */
-function TokenOutcome(props: {
+function TokenAction({
+  token,
+  busy,
+  onReveal,
+}: {
   readonly token: EnrollmentToken
-  readonly shown: boolean
   readonly busy: boolean
   readonly onReveal: () => void
 }): ReactNode {
   const { client } = useApi()
-  const operationId = props.token.operationId ?? ''
-  const read = useQuery(operationQuery(client, operationId))
-  if (props.shown) {
-    return (
-      <span className="text-xs text-foreground-light">{t('infra.enroll.tokens.revealed')}</span>
-    )
-  }
-  const revealButton = (
-    <Button
-      type="button"
-      variant="default"
-      size="small"
-      loading={props.busy}
-      onClick={props.onReveal}
-    >
-      {t('infra.enroll.reveal')}
-    </Button>
+  const Link = useLinkComponent()
+  const tokens = useQuery(enrollmentTokensQuery(client))
+  const status = tokens.data?.items.find((item) => item.tokenId === token.tokenId)
+  const operation = useQuery({
+    ...operationDetailQuery(client, token.operationId ?? ''),
+    enabled: token.operationId !== null && status === undefined && tokens.isSuccess,
+  })
+  // Re-render when the server's window ends, so the button never outlives it (REV-DBX P3-7).
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (status?.state !== 'revealable') return
+    const left = Date.parse(status.revealUntil) - Date.now()
+    if (!(left > 0)) return
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(left + 50, 2_147_000_000))
+    return () => clearTimeout(timer)
+  }, [status])
+  const offer: TokenOffer = tokenOffer(
+    status,
+    tokens.isSuccess ? 'ok' : tokens.isError ? 'failed' : 'reading',
+    operation.data,
+    operation.isError || token.operationId === null,
+    now,
   )
-  // A plan without an operation id: nothing to read, the server decides.
-  if (!isOperationId(operationId)) return revealButton
-  const operationLink = (
-    <span className="text-xs">
-      {t('nodeEnrollment.outcome.operation')}{' '}
-      <ObjectLink
-        href={operationPath(operationId)}
-        text={operationId}
-        label={t('nodeEnrollment.outcome.operation')}
-      />
-    </span>
-  )
-  if (read.isError) {
-    return (
-      <span className="flex flex-col items-start gap-1" data-enrollment-outcome="unknown">
-        <span className="text-xs text-foreground-light">
-          {t('nodeEnrollment.outcome.readFailed', { reason: describeError(read.error) })}
-        </span>
-        <Button type="button" variant="default" size="tiny" onClick={() => void read.refetch()}>
-          {t('nodeEnrollment.outcome.retry')}
-        </Button>
-      </span>
+  const href = token.operationId === null ? undefined : operationPath(token.operationId)
+  const opLink =
+    href === undefined ? null : (
+      <Link href={href} className="text-primary underline focus-ring">
+        {t('infra.enroll.tokens.openOperation')}
+      </Link>
     )
-  }
-  const operation = read.data
-  if (operation === undefined) {
-    return (
-      <span className="text-xs text-foreground-light" data-enrollment-outcome="reading">
-        {t('nodeEnrollment.outcome.reading')}
-      </span>
-    )
-  }
-  const state = t(STATE_TEXT[operation.state] ?? 'changes.state.failed')
-  if (AT_WORK.has(operation.state)) {
-    return (
-      <span className="flex flex-col items-start gap-1" data-enrollment-outcome="running">
-        <span className="text-xs text-foreground-light">
-          {t('nodeEnrollment.outcome.running', { state })}
-        </span>
-        {operationLink}
-      </span>
-    )
-  }
-  if (operation.state !== 'succeeded') {
-    const code = operation.errorCode
-    const key = code === null ? undefined : errorTextKey(code)
-    return (
-      <span className="flex w-full flex-col items-start gap-2" data-enrollment-outcome="failed">
-        <span className="text-xs text-foreground-light">
-          {t('nodeEnrollment.outcome.failed', { state })}
-        </span>
-        {/* A past outcome read on load, not a refusal just now: plain text, never an alert per
-            row, so a list of failed enrollments is not announced all at once (REV-WEB1 R2-4). */}
-        <span className="flex flex-col gap-0.5 text-sm" data-failure={code ?? 'UNKNOWN'}>
-          <span>{key === undefined ? t('nodeEnrollment.outcome.unknownCode') : t(key)}</span>
+  switch (offer.kind) {
+    case 'revealable':
+      return (
+        <span className="flex flex-wrap items-center gap-2" data-token-offer="revealable">
+          <Button type="button" variant="default" size="small" loading={busy} onClick={onReveal}>
+            {t('infra.enroll.reveal')}
+          </Button>
           <span className="text-xs text-foreground-light">
-            {t('nodeEnrollment.outcome.code')}{' '}
-            <code className="font-mono">{code ?? 'UNKNOWN'}</code>
+            {t('infra.enroll.tokens.until')} <ObservedTime observedAt={offer.until} />.{' '}
+            {t('infra.enroll.tokens.onlyYou')}
           </span>
         </span>
-        {operationLink}
-      </span>
-    )
+      )
+    case 'revealed':
+      return (
+        <span className="text-xs text-foreground-light" data-token-offer="revealed">
+          {t('infra.enroll.tokens.revealed')}
+        </span>
+      )
+    case 'used':
+      return (
+        <span className="text-xs text-foreground-light" data-token-offer="used">
+          {t('infra.enroll.tokens.used')}
+        </span>
+      )
+    case 'expired':
+      return (
+        <span className="text-xs text-foreground-light" data-token-offer="expired">
+          {t('infra.enroll.tokens.expired')}
+        </span>
+      )
+    case 'not_yours':
+      return (
+        <span className="text-xs text-foreground-light" data-token-offer="not_yours">
+          {t('infra.enroll.tokens.notYours')} {opLink}
+        </span>
+      )
+    case 'failed': {
+      const reasonKey = offer.reason === undefined ? undefined : errorReasonTextKey(offer.reason)
+      return (
+        <span className="flex flex-col gap-0.5 text-xs" data-token-offer="failed">
+          <span className="text-destructive">
+            {t('infra.enroll.tokens.failed', {
+              code: offer.code ?? t('infra.enroll.tokens.noCode'),
+            })}
+          </span>
+          {reasonKey === undefined ? null : <span>{t(reasonKey)}</span>}
+          <span>
+            {t('infra.enroll.tokens.noToken')} {opLink}
+          </span>
+        </span>
+      )
+    }
+    case 'running':
+      return (
+        <span className="text-xs text-foreground-light" data-token-offer="running">
+          {t('infra.enroll.tokens.running')} {opLink}
+        </span>
+      )
+    case 'window_over':
+      return (
+        <span className="text-xs text-foreground-light" data-token-offer="window_over">
+          {t('infra.enroll.tokens.windowOver')}
+        </span>
+      )
+    case 'unreadable':
+      return (
+        <span className="text-xs text-foreground-light" data-token-offer="unreadable">
+          {t('infra.enroll.tokens.unreadable')} {opLink}
+        </span>
+      )
+    default:
+      return (
+        <span className="text-xs text-foreground-light" data-token-offer="reading">
+          {t('infra.enroll.tokens.reading')}
+        </span>
+      )
   }
-  const closesAt = Date.parse(operation.createdAt) + REVEAL_WINDOW_MS
-  if (Number.isFinite(closesAt) && Date.now() > closesAt) {
-    return (
-      <span className="text-xs text-foreground-light" data-enrollment-outcome="closed">
-        {t('nodeEnrollment.outcome.closed')}
-      </span>
-    )
-  }
-  return revealButton
 }
 
 function RevealedToken({

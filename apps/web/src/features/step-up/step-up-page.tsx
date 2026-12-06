@@ -51,6 +51,7 @@ export function StepUpPage(): ReactNode {
 const ACTIONS: Readonly<Record<string, MessageKey>> = {
   'plan.apply': 'stepUp.action.planApply',
   'node.enrollment_token.reveal': 'stepUp.action.enrollmentReveal',
+  'breakglass.activate': 'stepUp.action.breakGlass',
   'authorization_window.create': 'stepUp.action.window',
 }
 
@@ -226,6 +227,41 @@ function PendingStepUp({
               </span>
             ),
           },
+          // A break-glass activation names what the receipt is bound to (never the reason).
+          ...(view.activation === undefined || view.activation === null
+            ? []
+            : [
+                {
+                  id: 'break-glass',
+                  label: t('stepUp.breakGlass'),
+                  value: (
+                    <span id="step-up-break-glass" className="flex flex-col gap-0.5">
+                      <span className="font-mono text-xs break-all">
+                        {view.activation.targets
+                          .map((target) => `${target.path} (${target.tier})`)
+                          .join(', ')}
+                      </span>
+                      <span className="font-mono text-xs">{view.activation.rules.join(', ')}</span>
+                      <span>
+                        {t('stepUp.breakGlass.limits', {
+                          minutes: view.activation.durationMinutes,
+                          uses: view.activation.maxUses,
+                        })}
+                      </span>
+                      {view.activation.degraded ? (
+                        <span>{t('stepUp.breakGlass.degraded')}</span>
+                      ) : null}
+                      {view.activation.incidentRef === null ? null : (
+                        <UntrustedName
+                          name={view.activation.incidentRef}
+                          mono
+                          label={t('breakGlass.incident')}
+                        />
+                      )}
+                    </span>
+                  ),
+                },
+              ]),
           ...(view.planHash === null
             ? []
             : [

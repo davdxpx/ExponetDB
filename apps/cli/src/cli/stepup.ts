@@ -12,9 +12,18 @@ import type { Remote, RunContext } from './types.ts'
  * with exit 3 instead of opening a browser.
  */
 export interface StepUpTarget {
-  readonly action: 'plan.apply' | 'node.enrollment_token.reveal' | 'authorization_window.create'
+  readonly action:
+    | 'plan.apply'
+    | 'node.enrollment_token.reveal'
+    | 'breakglass.activate'
+    | 'authorization_window.create'
   readonly planId?: string
   readonly tokenId?: string
+  /** `breakglass.activate`: the exact activation confirmed (the receipt is bound to it). */
+  readonly activation?: {
+    readonly targets: readonly string[]
+    readonly request: Record<string, unknown>
+  }
   /** Maturation D-8: the plan set of an authorization window (step-up binding v2). */
   readonly plans?: readonly { readonly planId: string; readonly planHash: string }[]
 }
@@ -39,6 +48,7 @@ export async function stepUpHeader(
         action: target.action,
         ...(target.planId === undefined ? {} : { planId: target.planId }),
         ...(target.tokenId === undefined ? {} : { tokenId: target.tokenId }),
+        ...(target.activation === undefined ? {} : { activation: target.activation as never }),
         ...(target.plans === undefined ? {} : { plans: [...target.plans] }),
       },
     }),

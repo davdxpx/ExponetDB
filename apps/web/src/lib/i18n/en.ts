@@ -13,6 +13,7 @@ import { accountMessages } from './messages/account.ts'
 import { auditMessages } from './messages/audit.ts'
 import { backupPrerequisitesMessages } from './messages/backup-prerequisites.ts'
 import { bundleDiscardMessages } from './messages/bundle-discard.ts'
+import { breakGlassMessages } from './messages/break-glass.ts'
 import { changesMessages } from './messages/changes.ts'
 import { clusterAdminMessages } from './messages/cluster-admin.ts'
 import { connectDeniedMessages } from './messages/connect-denied.ts'
@@ -73,6 +74,7 @@ export const CATALOG_PARTS = {
   infrastructure: infrastructureMessages,
   accessAdmin: accessAdminMessages,
   audit: auditMessages,
+  breakGlass: breakGlassMessages,
   settings: settingsMessages,
   resourceForms: resourceFormMessages,
   accessDetail: accessDetailMessages,
@@ -116,6 +118,7 @@ export const en = {
   ...infrastructureMessages,
   ...accessAdminMessages,
   ...auditMessages,
+  ...breakGlassMessages,
   ...settingsMessages,
   ...resourceFormMessages,
   ...accessDetailMessages,

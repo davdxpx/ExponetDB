@@ -109,6 +109,14 @@ export const containerName = (labId: string, role: Role): string => `exdb-lab-${
  */
 export const targetHost = (labId: string, role: 'staging' | 'production'): string =>
   `${role}.${labId}.exdb-lab.test`
+/**
+ * The gateway's DNS name on the lab network (maturation DBX, UXT-2 F2): the
+ * agent PKI is initialized for it, so a node container on the lab network can
+ * enroll against `https://<gatewayHost>:<GATEWAY_PORT>`.
+ */
+export const gatewayHost = (labId: string): string => `gateway.${labId}.exdb-lab.test`
+/** The gateway's agent listener inside the lab network (never published on the host). */
+export const GATEWAY_PORT = 7443
 export const volumeName = (labId: string, role: DatabaseRole): string =>
   `exdb-lab-${labId}-${role}-data`
 export const networkName = (labId: string): string => `exdb-lab-${labId}`

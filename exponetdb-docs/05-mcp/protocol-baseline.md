@@ -158,6 +158,8 @@ no other data and no cause. **[OBSERVED]** A long-lived modern stream
 | Body over its tier | 413 | `-32600` | JSON-RPC error without `id` |
 | Body arrives slower than its deadline (30 s) | 408 | `-32600` | JSON-RPC error without `id` |
 | Role matrix not verified yet | 503 | `-32603` | `Retry-After`; `data.code` `CONTROL_PLANE_DEGRADED` |
+| The Control Store away, slow or out of connections outside a tool's use case (authentication, `tools/list`, the endpoint's own reads; `53300` included) | 503 | `-32603` | `Retry-After: 5`; `data.code` `CONTROL_PLANE_DEGRADED` (2026-12-06; before, an unhandled 500). A failure that is not the Control Store being degraded stays a 500 `Internal error.` |
+| The Control Store degraded inside a tool's use case (`tools/call`) | 200 | none | `isError: true`, code `CONTROL_PLANE_DEGRADED`; the tool host turns it into a tool error, no `Retry-After` header (2026-12-06, [OBSERVED]) |
 | Whole request over 90 s | 504 | `-32603` | with the request's `id`; the request is canceled: a read ends with it, an accepted operation continues |
 | No or invalid token, wrong audience, revoked grant, disabled client | 401 | `-32600` | `WWW-Authenticate: Bearer error="invalid_token", resource_metadata=…`; without a token no `error` but `scope` = the baseline scopes; JSON-RPC error without `id`, `data.code` `UNAUTHENTICATED` |
 | Scope missing for the called tool | 403 | `-32600` | `WWW-Authenticate: Bearer error="insufficient_scope", resource_metadata=…, scope="<held ∪ needed>"`; JSON-RPC error without `id`, `data` = the `INSUFFICIENT_SCOPE` tool error (required scope, remediation) |

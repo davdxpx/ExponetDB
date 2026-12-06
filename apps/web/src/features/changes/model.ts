@@ -266,6 +266,19 @@ export function errorTextKey(code: string): MessageKey | undefined {
   return Object.hasOwn(errorCodeMessages, key) ? (key as MessageKey) : undefined
 }
 
+/** Reason codes an operation kind reports with its error (maturation DBX); others are shown as their code. */
+export const OPERATION_ERROR_REASON_TEXT: Readonly<Record<string, MessageKey>> = {
+  node_pki_not_initialized: 'changes.reason.node_pki_not_initialized',
+  job_key_not_active: 'changes.reason.job_key_not_active',
+  server_retired: 'changes.reason.server_retired',
+}
+
+export function errorReasonTextKey(reason: string): MessageKey | undefined {
+  return Object.hasOwn(OPERATION_ERROR_REASON_TEXT, reason)
+    ? OPERATION_ERROR_REASON_TEXT[reason]
+    : undefined
+}
+
 /** The labels of operation states (`OperationState`); an unknown one is shown as its own text. */
 export const STATE_TEXT: Readonly<Record<string, MessageKey>> = {
   awaiting_approval: 'changes.state.awaiting_approval',

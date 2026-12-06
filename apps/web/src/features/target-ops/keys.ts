@@ -22,6 +22,8 @@ export const opsKeys = {
   audit: (targetId: string) => ['target-ops', 'audit', targetId] as const,
   policy: () => ['target-ops', 'policy'] as const,
   credentials: (clusterId: string) => ['target-ops', 'credentials', clusterId] as const,
+  pgSettings: (path: string) => ['target-ops', 'pg-settings', path] as const,
+  pgRoles: (path: string) => ['target-ops', 'pg-roles', path] as const,
 }
 
 /** How often an open page asks again. */
@@ -195,6 +197,28 @@ export function clusterCredentialsQuery(client: ApiClient, clusterId: string) {
     queryFn: ({ signal }) =>
       client.operation('listClusterCredentials', { params: { clusterId }, signal }),
     enabled: isClusterId(clusterId),
+    refetchInterval: OPS_POLL_MS,
+  })
+}
+
+/**
+ * The cluster's settings and roles as the target's database sees them (maturation DBX, UXT-2 F9):
+ * read live by the observer through the diagnostics path, on request and every 30 s while open.
+ */
+export function targetSettingsQuery(client: ApiClient, path: string) {
+  return queryOptions({
+    queryKey: opsKeys.pgSettings(path),
+    queryFn: ({ signal }) =>
+      client.operation('listTargetSettings', { params: { target: path }, signal }),
+    refetchInterval: OPS_POLL_MS,
+  })
+}
+
+export function targetRolesQuery(client: ApiClient, path: string) {
+  return queryOptions({
+    queryKey: opsKeys.pgRoles(path),
+    queryFn: ({ signal }) =>
+      client.operation('listTargetRoles', { params: { target: path }, signal }),
     refetchInterval: OPS_POLL_MS,
   })
 }

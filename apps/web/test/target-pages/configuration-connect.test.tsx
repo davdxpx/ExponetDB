@@ -119,7 +119,10 @@ describe('the connect panel of the configuration page', () => {
     expect(
       within(section).getByText('Only registry administrators can see endpoint addresses'),
     ).toBeVisible()
-    await screen.findByRole('heading', { level: 2, name: 'Cluster roles' })
+    await screen.findByRole('heading', {
+      level: 2,
+      name: "ExponetDB's credentials on this cluster",
+    })
     expect(w.callsTo('GET', ENDPOINTS)).toHaveLength(0)
     expect(w.callsTo('GET', DATABASES)).toHaveLength(0)
   })
