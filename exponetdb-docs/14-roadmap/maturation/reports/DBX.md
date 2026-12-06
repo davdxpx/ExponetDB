@@ -188,5 +188,18 @@ verdict "merge after fixes", no P0/P1. Each finding with its commit:
 | P3-6 fragment traps | A removed fragment reloads (same page only); the skip link focuses `#content` without changing the address (no reload of `/approvals#operation=…`); tests for both | `b4d9adaf` |
 | P3-7 smaller items | Statement uses the server's `roleName` (fixture corrected to `exponetdb_reader`); lab retrofit detects a PKI in the store when the key file is missing (verified on the lab); `krb_server_keyfile` withheld (`_keyfile`); Reveal re-renders when the server's window ends | `48b843c3`, `6dbee03e`, `d4c4fb0b`, `66aed902` |
 
-Checks after the fixes (this container): see §6.
+## 6. Checks after the REV-DBX fixes (branch merged with `main` at `b7a33556`, 2026-12-06)
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` | pass (29 tasks) |
+| `bun run check`, `boundaries`, `golden:check`, `verify:generated`, `secrets` | pass |
+| `bun run golden:history origin/main` | intact: 453 vectors, 21 frozen bundles, 80 MCP tool versions unchanged, 5 newly pinned |
+| contracts, auth, policy unit | pass (231, 125, 124) |
+| `apps/server` unit | pass (227; tool-list pins re-pinned with their reason) |
+| `apps/web` unit | pass (170 files, 2568 tests) |
+| `bun run test:integration` | **12 of 12 tasks pass**. On the way: the three MCP replay transcripts re-recorded (`EXDB_RECORD_TRANSCRIPTS=1`; diff = `failure.reason`, tool versions, catalog digest only) and the settings test moved to the target's own database (it passed alone, failed in the full run) |
+| `bun run test:e2e` | **52 of 52 pass**, visual baselines unchanged |
+| lab | PKI retrofit with the key file removed: detected, gateway healthy, enrollment works |
+| `bun run go:test` | not run: `agent/node` not changed |
 
