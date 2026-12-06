@@ -392,3 +392,30 @@ inside a tool's use case, which the tool host answers as a tool error (HTTP 200,
 | P3-2 | The 503 carries no JSON-RPC `id` and ignores an SSE-only `Accept` (as the earlier 500 did). |
 | P3-3 | A batch during an outage gets 503 before the batch check, 400 once the store is back. |
 | P3-4 | [ASSUMPTION] The `toolCalls` metric outcome falls back to `INTERNAL` for an edge-level degraded failure. |
+
+## Flaky test: node agent `TestAParkedStatementIsSettled` (2026-12-06)
+
+**Symptom.** CI of #95 (run 47691931543, job 146216261827, Go job, `go test -race -count=1 ./...`):
+`agent/node/internal/agent/statement_test.go:732` "timed out waiting for the re-delivery" after
+10 s, with `http: TLS handshake error … use of closed network connection` around it. First in the
+last 60 CI runs.
+
+**Root cause [OBSERVED], the test harness.** The test stops the agent, launches a new one and enqueues
+the same envelope again at the fake gateway. `stop()` cancels the agent, waits for its loop and calls
+`DrainClaims(stopped)`, which waits only for claims that *began before* the stop. A long poll the
+stopped agent had already written could reach the gateway's handler after that, on the stopped agent's
+connection, before the server saw the cancellation. The handler's context was still live, so it
+handed the re-enqueued job to the dead agent, and the new agent never saw it. Instrumented failure:
+claim 1 from `127.0.0.1:41340` (the old agent's connection, the same as claim 0) began 7 ms after the
+drain and took the job. The agent behaves correctly. A real gateway's lease would re-deliver such a
+job.
+
+**Fix.** `testgateway` tracks open client connections (`ConnState`). `DrainClaims` retires every
+connection open at the stop, and a claim on a retired connection is answered without a job. The next
+agent dials its own connections. An address freed by a closed connection is no longer retired. No
+timeout changed.
+
+**Runs.** Before the fix: `go test -race -count=50 -run TestAParkedStatementIsSettled` 50/50 green
+unloaded. Under CPU load (four busy loops, `GOMAXPROCS=1`, the `-race` test binary) it failed 11 of 100,
+and 13 of 60 in the instrumented run. After the fix: the same loaded run passed 100 of 100, and 50 of 50
+unloaded.

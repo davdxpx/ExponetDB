@@ -295,6 +295,11 @@ active ──policy deny at plan time──▶ denied    (terminal, plan exists 
 active ──actor withdraws──▶ withdrawn          (terminal)
 ```
 
+**[DECIDED]** (maturation AGT, UXT-5 N11, 2026-12-06) A read never shows an
+`active` plan whose `expiresAt` has passed at the database clock: the plan view
+reports it `expired` (and a `state` filter of a plan list matches it as
+`expired`) even before the worker has stored the transition.
+
 A plan is created even when the policy decision is `deny`: the caller gets the
 full explanation and the denial is auditable. A denied plan can never be applied.
 **[OBSERVED]** (2026-10-13, `packages/operations/src/accept.ts`) Applying one
@@ -1198,3 +1203,20 @@ cancel stays `none`. The list of operations filters by `planId` (REST
 apply, the plan's operation is found without guessing (the plan read also
 names it, `operationId`). Tested in
 `apps/server/test/mcp-lifecycle.int.test.ts` against PostgreSQL 17.
+
+**[DECIDED]** (maturation AGT, UXT-5 round 2, 2026-12-06) Additive fields and texts
+on the plan and operation reads:
+
+- `actor.agent` (UXT-5 F8): `false` only for a person through the Web App or the
+  CLI, `true` otherwise (an MCP client, a service, a REST API key). It is the
+  policy fact `agent` as the read can state it from stored facts; an approver
+  sees whether a person or an agent asked.
+- `operation_list` items carry no per-migration detail (`migrations`,
+  `verifications`); `operation_get` has it (UXT-5 F16). REST `GET /operations`
+  is unchanged.
+- An operation its requester canceled before it started names that in
+  `failure.remediation` ("Canceled by its requester before it started; nothing
+  ran and the plan is consumed"), not the approval rejection text (UXT-5 N6).
+- `OPERATION_NOT_CANCELABLE` guides by the state it found (`details.state`):
+  already canceled, succeeded, failed or verification-failed each say
+  "nothing to cancel" with resolution `none` (UXT-5 N5).
