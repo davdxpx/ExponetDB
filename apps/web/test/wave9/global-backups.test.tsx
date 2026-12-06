@@ -193,4 +193,12 @@ describe('the overview slot and the target fact', () => {
     mountWave9('/t/shop/platform/staging', w)
     expect(await screen.findByText('Could not read (NOT_FOUND)')).toBeInTheDocument()
   })
+
+  it('says quietly that the fact needs backups.read, never a failure (UXT-1 round 2 F-14)', async () => {
+    const w = placedWorld()
+    w.failures.set('/backups', { status: 403, code: 'PERMISSION_DENIED' })
+    mountWave9('/t/shop/platform/staging', w)
+    expect(await screen.findByText('Not shown to you (needs backups.read)')).toBeInTheDocument()
+    expect(screen.queryByText(/Could not read \(PERMISSION_DENIED\)/)).toBeNull()
+  })
 })

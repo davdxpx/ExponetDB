@@ -138,7 +138,9 @@ describe('the targets list', () => {
   })
 
   it('says the list is empty only after a successful read, and offers to register', async () => {
-    mountApp('/targets', new World())
+    const world = new World()
+    world.permissions = ['registry.manage']
+    mountApp('/targets', world)
     expect(await screen.findByText('No target is registered')).toBeInTheDocument()
     const links = screen.getAllByRole('link', { name: 'Register target' })
     expect(links.length).toBeGreaterThan(0)
@@ -156,8 +158,17 @@ describe('the targets list', () => {
     expect(await screen.findByRole('table', { name: 'Targets' })).toBeInTheDocument()
   })
 
-  it('links the infrastructure pages where servers, clusters and nodes are registered, with no note that they are missing', async () => {
+  it('offers a person without registry.manage no registration (UXT-1 round 2 F-16)', async () => {
     mountApp('/targets', seeded())
+    await screen.findByRole('table', { name: 'Targets' })
+    expect(screen.queryByRole('link', { name: 'Register target' })).toBeNull()
+    expect(screen.queryByRole('navigation', { name: 'Register' })).toBeNull()
+  })
+
+  it('links the infrastructure pages where servers, clusters and nodes are registered, with no note that they are missing', async () => {
+    const world = seeded()
+    world.permissions = ['registry.manage']
+    mountApp('/targets', world)
     await screen.findByRole('table', { name: 'Targets' })
     const nav = screen.getByRole('navigation', { name: 'Register' })
     expect(within(nav).getByRole('link', { name: 'Add server' })).toHaveAttribute(
