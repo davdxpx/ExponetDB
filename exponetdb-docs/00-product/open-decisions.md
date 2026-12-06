@@ -92,6 +92,10 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-71 | Wave 11: from an observed target to a managed one | **open** (reviews of ADR-0039, 2026-11-04); nothing is built | (a) a one-way adoption `observed → managed` of the same target onto a new placement: the marker is stamped and the generation raised, so the path and the target id stay (C-4); (b) reuse of the path only when every earlier target at it is observed and decommissioned | Wave 11 (entry condition) | yes, (a) recommended |
 | OD-72 | A production baseline that covers bundles applied outside ExponetDB | **resolved 2026-11-04** (owner, REOSA production session) | build it: the baseline of a target can name stored bundles whose effect the imported history already holds; they become ledger rows of their own, checked by the baseline's verification | REOSA production as a managed target (P2 below) | decided |
 | OD-73 | The worker's own catalog refresh | **resolved 2026-11-09** (owner) | the worker plans and accepts `backup.catalog.refresh` as the system every 5 minutes per cluster with an observed repository, one open refresh at a time | the protection state of REOSA production (no longer `unknown` for want of a refresh); `BACKUP_REQUIRED` at production approvals | decided |
+| OD-74 | Break-glass without an external notification channel (maturation BG) | **open**; provisional decision D-2 built | (a) allow an acknowledged degraded mode: only in-product notification, capped at 30 minutes and 3 uses whatever the tier, independent review; an owner may require an external channel by policy parameter; (b) require an enabled external channel (webhook, later e-mail, OD-21) for every activation | nothing blocked; default (a) is built | yes, (a) recommended |
+| OD-75 | Co-sign or veto window for `critical` break-glass grants with two or more owners (maturation BG) | **open**; provisional decision D-3 (none) built | (a) none: activation proceeds, independent review after; (b) a veto window: the other owners are told, any may approve at once or veto, without a veto the activation proceeds after 10 minutes; (c) a required second owner's approval | nothing blocked; default (a) is built | yes, (b) recommended for `critical` |
+| OD-76 | The set of rules break-glass may override (maturation BG) | **open**; provisional decision D-4 built | (a) the code's set (five tagged rules), never an approval requirement, never the critical cooling period, the documents corrected to the code; within it D-19: no grant for connection plans, the terminate statement never ends replication or backup sessions; (b) a wider set | nothing blocked; default (a) is built | yes, (a) recommended |
+| OD-77 | Numeric defaults of break-glass (maturation BG) | **open**; provisional decision D-5 built as policy parameters | (a) as built: risk tiers elevated 120 min / 10 uses, high 60 / 5, critical 30 / 3, degraded 30 / 3; default 1 use (D-17); one active grant per person and target; 4 activations and 360 grant-minutes per day; review due at the end, overdue after 7 days; escalation after 15 minutes; (b) other values (owner-only parameter changes) | nothing blocked; default (a) is built | yes |
 | OD-70 | Control Store disk and bundle ingest | **decided** 2026-11-02, see the section (verification campaign VC-001, S6-D2, C1-D2) | built for confirmation: every ingest audited, 64 MiB per identity per 24 h; open: the quota value, disk thresholds and a disk component in installation health, restart policy and a WAL volume, an audited purge of never-planned revisions despite the append-only rule, a general REST rate limit, P0 or P1 | confirm the built part; warn at 80 % and refuse ingest at 90 % from a configured volume size; purge only revisions no plan references, human-only with re-authentication; P1 |
 | OD-90 | Class of declaring a **non-production** cluster tier (maturation APR, walkthrough UXT-2 F5) | **open**, proposal | `registry.cluster.declare_tier` is `high` (typed confirmation of the cluster, 15-minute plan) whatever tier is declared; proposal: `standard` when declaring `nonprod` on a cluster without a live production target, `high` otherwise. Lowers a requirement: owner only, not done | nothing blocked | yes |
 | OD-91 | Class of decommissioning a **non-production** target (UXT-2 F5) | **open**, proposal | `target.decommission` is `critical` (two typed strings, human only) on every tier although its page says it changes nothing in the database; proposal: `high` for a nonprod target, `critical` stays for production. Lowers a requirement: owner only, not done | nothing blocked | yes |
@@ -2189,6 +2193,71 @@ History:
   protection state of a cluster whose repositories are read without errors is no longer
   `unknown` for want of a refresh; its ceiling stays `at_risk` until a lock probe and the
   sub-key check exist ([`protection.ts`](../../packages/backups/src/protection.ts)).
+
+## OD-74. Break-glass without an external notification channel
+
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream BG; discovery report
+  [`break-glass.md` §8.2 (e)](../14-roadmap/maturation/discovery/break-glass.md)). The
+  provisional decision [D-2](../14-roadmap/maturation/decisions.md) is built; OD-21 (the e-mail
+  provider) is independent of break-glass once this is decided.
+- **Question.** May a person activate break-glass when no external channel (webhook, e-mail) is
+  enabled, so that only the in-product notification, the banner and the audit chain record it?
+- **Options.** (a) Yes, in an acknowledged degraded mode: the person acknowledges that only the
+  in-product notification exists, the grant is capped at 30 minutes and 3 uses whatever its
+  tier, and its review must be done by another owner or admin when one exists; an owner can
+  require an external channel with the parameter `degradedAllowed` of rule
+  `breakglass.notification-minimum`. (b) No: every activation needs an enabled external channel.
+- **Default if undecided.** (a), as built (D-2): refusing break-glass because a webhook is not
+  configured would recreate the circular dependency it exists to break.
+- **Owner check.** Confirm (a) or switch to (b) by the policy parameter (owner-only).
+
+## OD-75. Co-sign or veto window for critical break-glass grants
+
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream BG; discovery report
+  [`break-glass.md` §8.4](../14-roadmap/maturation/discovery/break-glass.md)). The provisional
+  decision [D-3](../14-roadmap/maturation/decisions.md) (none) is built.
+- **Question.** Where two or more owners exist, should a `critical` grant need a second owner
+  before it takes effect?
+- **Options.** (a) None: the activation proceeds; the review afterwards must be independent.
+  (b) A veto window: the other owners are told, any of them may approve at once or veto; without
+  a veto the activation proceeds after 10 minutes. (c) A required approval of a second owner.
+- **Default if undecided.** (a), as built (D-3): break-glass is the path for when others are
+  unreachable. (b) is the recommended later option for `critical` grants; it is not built.
+- **Owner check.** Choose (a), (b) or (c); (b) and (c) need new work.
+
+## OD-76. The set of rules break-glass may override
+
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream BG; discovery report
+  [`break-glass.md` §5](../14-roadmap/maturation/discovery/break-glass.md)). The provisional
+  decision [D-4](../14-roadmap/maturation/decisions.md) is built and the documents were corrected
+  to the code; [D-19](../14-roadmap/maturation/decisions.md) is an owner question within it.
+- **Question.** Which policy rules may a break-glass grant override?
+- **Options.** (a) The code's set: the five rules tagged with a risk tier
+  (`migration.staging-evidence`, `migration.staging-verify-digest`,
+  `migration.dependencies-verified`, `migration.destructive-backup`,
+  `connections.replication-protect`); never an approval requirement, never the critical cooling
+  period. Within it (D-19): connection plans take no grant, because the terminate statement never
+  ends replication or backup sessions, so overriding `connections.replication-protect` could not
+  take effect; whether a person may ever end such a session under break-glass is part of this
+  question. (b) A wider set.
+- **Default if undecided.** (a), as built (D-4, D-19).
+- **Owner check.** Confirm (a), and decide the connection-plan part of D-19.
+
+## OD-77. Numeric defaults of break-glass
+
+- **Status.** OPEN (raised 2026-12-05 by the maturation workstream BG; discovery report
+  [`break-glass.md` §8.6 and §8.7](../14-roadmap/maturation/discovery/break-glass.md)). The
+  provisional decisions [D-5](../14-roadmap/maturation/decisions.md) and
+  [D-17](../14-roadmap/maturation/decisions.md) are built as policy parameters.
+- **Question.** Are the built numeric defaults right?
+- **Options.** (a) As built: risk tiers elevated 120 minutes / 10 uses, high 60 / 5, critical
+  30 / 3, the degraded mode 30 / 3 whatever the tier; a grant's default is 1 use; one active
+  grant per person and target; at most 4 activations and 360 grant-minutes per person and target
+  a day; review due when the grant ends and overdue after 7 days, which refuses new activations
+  of that person; escalation to every owner and admin after 15 minutes without an
+  acknowledgement. (b) Other values, set by the owner as policy parameters.
+- **Default if undecided.** (a), as built (D-5, D-17).
+- **Owner check.** Confirm (a) or name other values; a change that lowers safety is owner-only.
 
 ## OD-83. Worker concurrency lanes
 
