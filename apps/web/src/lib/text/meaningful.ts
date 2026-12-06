@@ -6,6 +6,6 @@
  */
 export function meaningfulText(text: string | undefined): string | undefined {
   if (text === undefined) return undefined
-  const cleaned = text.replace(/\p{Cf}/gu, '').trim()
+  const cleaned = text.replace(/[\p{Cf}\u115F\u1160\u3164\uFFA0]/gu, '').trim()
   return /[\p{L}\p{N}]/u.test(cleaned) ? cleaned : undefined
 }

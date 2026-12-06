@@ -191,3 +191,33 @@ Runs on `8fd1e48` (this container, PostgreSQL test containers):
 | `bun run test:e2e` | 52 passed (10 files) |
 | `bun run --cwd apps/web build` | pass; entry 298.0 of 308.0 kB |
 | typecheck, `check`, `verify:generated`, `golden:history origin/main` | pass |
+
+## 6. Review REV-ACC round 2 and the merge of `main` after #81
+
+`origin/main` at `b7a33556` (#81 WEB-2, #82 AGT) was merged, so the diff against `main` is ACC
+only.
+
+| Finding | Resolution |
+|---|---|
+| R-9 P1: `audit_search` v3 collided with AGT's v3 on `main` | **Fixed**: AGT's v3 kept; the `access` member and the actor-change description are layered on it as **toolVersion 4** (append-only pin); the four MCP catalog digests re-pinned; the replay `plan-staging.modern` re-recorded (only `subject.targetPath` differs from `main`); `golden:history origin/main` passes. |
+| R-10 P2: `bun run boundaries` failed (the Web App imported runtime from contracts) | **Fixed**: the Web App has its own copy in `apps/web/src/lib/text/meaningful.ts` (the boundary admits only types from contracts); `apps/web/test/text/meaningful.test.ts` asserts both copies give the same answer on the same inputs. |
+| R-12 P3: Hangul fillers passed as a reason | **Fixed**: U+115F, U+1160, U+3164 and U+FFA0 are removed with the format characters before the letter-or-digit test, in both copies; tests in `binding-expiry.int.test.ts` and the parity test. |
+| R-13 P3: the minimum end and an approval wait | **Explained**: the end counts from planning also while an approval is awaited; the form's hint and `authorization.md` §3.2 say a long wait shortens the access and a release after the end creates nothing. |
+| R-8 P3 | Done in round 1 (§5). |
+
+**Follow-ups (not done here):**
+
+- **R-11**: the dispatch re-check of the access kinds holds the base permission only; the
+  owner-only, anti-escalation and policy-safety rules are not evaluated again at dispatch (an
+  owner demoted to admin between apply and dispatch). Recorded as OD-85's remainder; the fix is
+  `reevaluateAccessPlan` for the recorded actor in the dispatch transaction.
+- **Reason fields of other workstreams** (break-glass, session cancel and terminate, drift
+  acceptance, retirement, operation actions) still use `trim()`; they should use the same
+  `meaningfulText` normalization.
+
+Results after the merge and round 2 (this container): typecheck, `check`, `boundaries`,
+`golden:history origin/main` (b7a33556: frozen bundles identical, 1 newly pinned tool version)
+and `verify:generated` pass; `packages/contracts` 231, `packages/auth` integration 156 (plus the
+re-run of `binding-expiry` 7 after R-12), `apps/server` unit 227 and integration 454, `apps/web`
+2553 (the parity test re-run after R-12), `bun run test:e2e` 52, web build entry 298.0 of 308.0 kB.
+

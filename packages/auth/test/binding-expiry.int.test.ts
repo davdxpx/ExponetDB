@@ -252,6 +252,8 @@ describe('time-bound role bindings', () => {
       { ...base, reason: '   ' },
       // REV-ACC R-5: format characters alone are no reason.
       { ...base, reason: '\u200B\u200D\u2060 \u200E' },
+      // REV-ACC R-12: Hangul fillers render blank.
+      { ...base, reason: '\u3164\u115F \uFFA0\u1160' },
       { ...base, reason: undefined },
     ]
     for (const input of refusals) {
