@@ -463,3 +463,50 @@ held every attack I tried. Two P3 notes follow (§7.3); neither blocks.
 | `packages/registry` unit, integration | 19, 56 passed (the bootstrap interference no longer occurs) |
 | `packages/policy`, `packages/application` | 133, 90 passed |
 | Throwaway round-3 tests W1 to W7 | as in §7.2 |
+
+## 8. Round 4 (`c5179de`, head `96a5085`, 2026-12-06)
+
+Scope: BG's `c5179de` only (R3-1, R3-2); `96a5085` merges main (#81, Web only).
+
+### 8.1 Verdict
+
+**Merge.** R3-1 and R3-2 are fixed. Nothing above P3 is open. Three P3 notes (§8.3), all fail
+closed or leave no one but the grant's own holder able to use a grant.
+
+### 8.2 Checked
+
+| Item | Result |
+|---|---|
+| **R3-1** revoke-all on a replayed key | Fixed: the key is still checked (another body under it is `IDEMPOTENCY_KEY_REUSED`), but a replay always runs, revokes what is open now, answers `replayed: true`, and does not overwrite the stored first answer. A different principal's key is a different key. |
+| **R3-2** sign-out epoch | Fixed: `breakglass.signout_epochs` (insert/update only through `bump_signout_epoch`, `SECURITY DEFINER`, `search_path = ''`, `EXECUTE` to serve only; serve has `SELECT` only); the activation reads the epoch before anything else in the request, and `lock_active_owner` locks the row `FOR SHARE` after the identity and before the credential and refuses on any change. Sign-out everywhere raises it unconditionally (also with no other session) after locking the identity first. |
+| Lock order against **sign-out everywhere**, **disable**, **recovery-code login**, **owner removal** | No cycle: these take the identity row (or only a binding) before any session or epoch row; the identity serializes them with the activation. |
+| Lock order against **erase**, **out-of-band and operator recovery** | Cycles exist (N-5 below). |
+| Paths that revoke sessions without raising the epoch | `factors_changed` (passkey, password, TOTP changes), `identity_disabled`, `identity_erased`, `operation`: by design not sign-outs, and disable/erase end grants through the identity state. Recoveries raise the epoch only through the per-row trigger, so a recovery that revokes **no** web session raises nothing (N-6). |
+| `golden:history origin/main` and `golden:history a5b3e34` | intact: 453 vectors unchanged, 21 frozen bundles byte-identical, 0 newly frozen, 80 MCP tool versions unchanged |
+| `typecheck`, `check`, `boundaries`, `verify:generated`, `secrets` | pass (secrets: 3621 files) |
+| `apps/server` integration `http-breakglass` + `http-stepup` + `http-auth`; `control-store` and `auth` integration | 91, 119, 145 passed |
+
+### 8.3 P3 notes
+
+- **N-5 (P3, CONFIRMED for erase, PLAUSIBLE for recovery) Lock cycles with the activation.**
+  `lock_active_owner` locks bindings → identity → epoch → credential. Erase updates web sessions,
+  then bindings, then the identity; out-of-band recovery (`enrollment.ts`) and operator recovery
+  (`operator.ts`) revoke web sessions (the trigger then takes the epoch row) and OAuth grants
+  before they update the identity. Reproduced for erase with two connections running the erase
+  statements and `lock_active_owner` with its real triggers: `40P01 deadlock detected` (PostgreSQL
+  aborted the activation; it may as well abort the erase). Fail closed either way: no grant
+  without its locks, but an erase operation or a recovery can fail and must be repeated, and the
+  activation answers an internal error. Fix: in erase and both recoveries lock the identity
+  `FOR UPDATE` first (as sign-out everywhere now does); map `40P01` in the activation to a
+  retryable answer.
+- **N-6 (P3, CONFIRMED by code) A recovery that ends no web session neither raises the epoch nor
+  revokes grants.** `on_sessions_revoked` runs per revoked session row; the recovery-code login,
+  out-of-band and operator recovery have no explicit `bump_signout_epoch` or grant revocation as
+  sign-out everywhere has. With no other web session open (e.g. an attacker holding only a CLI
+  token), a recovery leaves the person's open break-glass grants open (and the operator recovery
+  revokes the OAuth grants, so the attacker loses the CLI, but the grants stay usable by the
+  holder). This predates round 4 (the trigger was the mechanism since round 1). Fix: call
+  `bump_signout_epoch` and `revoke_for_identity(…, 'sessions_revoked')` explicitly in each recovery
+  path.
+- **Note.** A replayed revoke-all returns a fresh result that differs from the stored first one; a
+  client that compares answers by key should rely on `replayed`.
