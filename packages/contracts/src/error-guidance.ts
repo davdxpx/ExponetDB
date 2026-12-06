@@ -425,7 +425,7 @@ export const ERROR_GUIDANCE = {
       stamp_failed: {
         resolution: 'fix_input',
         remediation:
-          'Writing the identity marker and the ledger failed and was rolled back; nothing in the database changed. Fix the cause on the database, then plan the registration of the same database again: it resumes the target that is registered but not yet active.',
+          'Writing the identity marker and the ledger failed before it was committed and was rolled back; nothing in the database changed. The target and its placement stay recorded as registered (not active) on purpose, so the registration can resume: fix the cause on the database, then plan the registration of the same database with the same product, project and environment (the same target path) again. Another path for this database is refused while it is placed there.',
       },
     },
   },

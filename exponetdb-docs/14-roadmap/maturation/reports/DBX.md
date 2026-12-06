@@ -233,3 +233,10 @@ The branch was fast-forwarded to `origin/main` `53eceba3` first.
 | F-N6 (P3) PEM in words | Not DBX code (plan "in words" rendering); left to its owner | — |
 
 Checks on `1b408532`+ (2026-12-06): typecheck (29 tasks), check, boundaries, verify:generated, secrets pass; `golden:history origin/main` intact (453 vectors, 21 frozen bundles, 91 MCP tool versions unchanged, none newly pinned: no MCP output changed); unit `bun run test -- --continue --env-mode=loose` 29/29 (web 2768, server 239, contracts 233, application 100; under turbo's strict env the tokens browser tests cannot find the pre-installed Chromium, an environment matter); integration: `apps/server` 535 (39 files), registry 66, postgres 498.
+
+### REV-DBX round 3 (on `98e9cacf`: merge, two P3s)
+
+| Finding | Resolution |
+|---|---|
+| R3-2 a lock-release failure after a pre-`COMMIT` failure replaced `stamp_failed` with unknown | `underLock` (register.ts): a failure in flight is never replaced by a release failure, which is only recorded (`schema_lock_release_failed`); without another failure a release failure still throws. Unit tests simulate a throwing release (and a throwing reporter); an integration test terminates the stamp's own session inside the transaction (an event trigger calling `pg_terminate_backend`) and gets `stamp_failed`, the target `registered`, then resumes it |
+| R3-1 after `stamp_failed` the target stays registered by design | The remediation says the target and its placement stay registered (not active) on purpose and names the way back: plan the same database with the same product, project and environment (the same path); another path is refused. registry.md and error-model.md say the same |

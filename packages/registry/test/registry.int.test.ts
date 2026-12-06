@@ -725,6 +725,45 @@ describe('target.register (the only data-plane write)', () => {
     expect((await findTarget(h.worker, path))?.state).toBe('active')
   })
 
+  it('keeps stamp_failed when the connection drops before COMMIT (REV-DBX R3-2)', async () => {
+    const env = await run(h, a, (tx) =>
+      planEnvironmentCreate(tx, h.context, a, ids.product, {
+        slug: 'dropped',
+        displayName: 'Dropped',
+        tier: 'nonprod',
+      }),
+    )
+    const environmentId = (await content(env.plan.planId))['environmentId'] as string
+    const name = await targetDatabase(pg17, 'dropped')
+    const dbId = await registerDatabase(ids.cluster, name)
+    const input = {
+      projectId: ids.project as never,
+      environmentId: environmentId as never,
+      databaseId: dbId as never,
+    }
+    // The stamp's own session is terminated inside the transaction: the socket drops before COMMIT,
+    // so the rollback and the advisory-lock release after it cannot reach the server either.
+    await runAsSuperuser(pg17, name, [
+      `CREATE FUNCTION public.drop_session() RETURNS event_trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); END $$`,
+      'CREATE EVENT TRIGGER drop_session ON ddl_command_start EXECUTE FUNCTION public.drop_session()',
+    ])
+    const first = await run(h, a, (tx) => planTargetRegister(tx, h.context, a, input))
+    expect(first.operation).toMatchObject({ state: 'failed', applyOutcome: 'not_applied' })
+    expect(await operationError(h, first.operation.operationId)).toEqual({
+      code: 'TARGET_REGISTRATION_REFUSED',
+      reason: 'stamp_failed',
+    })
+    const path = `${slug}/platform/dropped`
+    expect((await findTarget(h.worker, path))?.state).toBe('registered')
+    await runAsSuperuser(pg17, name, [
+      'DROP EVENT TRIGGER drop_session',
+      'DROP FUNCTION public.drop_session()',
+    ])
+    const second = await run(h, a, (tx) => planTargetRegister(tx, h.context, a, input))
+    expect(second.operation).toMatchObject({ state: 'succeeded', verificationOutcome: 'passed' })
+    expect((await findTarget(h.worker, path))?.state).toBe('active')
+  })
+
   it('requires approval and re-authentication for a production target', async () => {
     const name = await targetDatabase(pg17, 'prod')
     const dbId = await registerDatabase(ids.cluster, name)
