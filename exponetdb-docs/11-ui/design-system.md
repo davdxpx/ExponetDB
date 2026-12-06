@@ -236,7 +236,15 @@ component with a demo page and states.
   required scope, the rule or the blocker whenever the server sends it. A
   target path the server does not show is "Page not found" with the same hint
   for every such path ("you may not have access to its environment; ask an
-  owner or administrator"): it says what to do, never whether it exists.
+  owner or administrator"): it says what to do, never whether it exists. **[DECIDED, UXT-4 round 2 N4]** For
+  every code, known or not, the refusal also shows the server's structured
+  next step (`Problem.resolution`) as a "Next step" fact: its kind in words
+  (`refusal.next.*`; an unknown kind reads as one for a person), the wait
+  it names and its reason. A failed operation shows the server's message
+  when the code is not in the catalog, the failure's remediation whenever
+  present, and the operation's `nextAction` in words. The catalog of known
+  codes (`messages/error-codes.ts`) holds every code of the contract's error
+  catalog; `test/i18n/error-codes.test.ts` compares the two lists.
 - **No Supabase vocabulary** where ExponetDB has its own terms: "target", not
   "project"; "plan" and "operation", not "run"; "environment" and "tier", not
   "branch".

@@ -32,6 +32,7 @@ import { migrationRecoveryMessages } from './messages/migration-recovery.ts'
 import { migrationReviseMessages } from './messages/migration-revise.ts'
 import { nodeEnrollmentMessages } from './messages/node-enrollment.ts'
 import { oauthMessages } from './messages/oauth.ts'
+import { operationFailureMessages } from './messages/operation-failure.ts'
 import { planLineageMessages } from './messages/plan-lineage.ts'
 import { planLintMessages } from './messages/plan-lint.ts'
 import { plansMessages } from './messages/plans.ts'
@@ -79,6 +80,7 @@ export const CATALOG_PARTS = {
   breakGlass: breakGlassMessages,
   breakGlassShell: breakGlassShellMessages,
   dialogs: dialogMessages,
+  operationFailure: operationFailureMessages,
   settings: settingsMessages,
   resourceForms: resourceFormMessages,
   accessDetail: accessDetailMessages,
@@ -125,6 +127,7 @@ export const en = {
   ...breakGlassMessages,
   ...breakGlassShellMessages,
   ...dialogMessages,
+  ...operationFailureMessages,
   ...settingsMessages,
   ...resourceFormMessages,
   ...accessDetailMessages,

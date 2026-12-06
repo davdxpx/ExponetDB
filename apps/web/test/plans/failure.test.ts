@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { actionError, ExplainedApiError, refusalFacts } from '../../src/features/plans/failure.ts'
+import {
+  actionError,
+  ExplainedApiError,
+  refusalFacts,
+  resolutionFacts,
+} from '../../src/features/plans/failure.ts'
 import { problemOf } from '../../src/lib/api/errors.ts'
 
 describe('refusal details', () => {
@@ -69,5 +74,35 @@ describe('refusal details', () => {
     const error = problemOf(500, { code: 'bad code', remediation: 'x', details: { a: 1 } }, null)
     expect(error.details).toBeUndefined()
     expect(error.remediation).toBeUndefined()
+    expect(error.resolution).toBeUndefined()
+  })
+
+  it("shows the server's next step for any code, an unknown kind as one for a person (N4)", () => {
+    const error = problemOf(
+      409,
+      {
+        code: 'SOME_FUTURE_CODE',
+        message: 'Refused.',
+        resolution: { kind: 'wait', pollAfterSeconds: 30, reason: 'A backup is running.' },
+      },
+      null,
+    )
+    const shown = actionError(error) as ExplainedApiError
+    expect(shown.facts).toEqual([
+      {
+        label: 'Next step',
+        value: {
+          kind: 'text',
+          text: 'Wait and look again; do not repeat the request. (after 30 s) A backup is running.',
+        },
+      },
+    ])
+    expect(resolutionFacts({ kind: 'something_new' })[0]?.value).toEqual({
+      kind: 'text',
+      text: 'Only a person can continue from here.',
+    })
+    expect(resolutionFacts({ kind: 'none' })).toEqual([])
+    const bad = problemOf(409, { code: 'PLAN_STALE', resolution: { kind: 'Not A Kind' } }, null)
+    expect(bad.resolution).toBeUndefined()
   })
 })

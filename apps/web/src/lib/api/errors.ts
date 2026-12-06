@@ -21,6 +21,8 @@ export class ApiError extends Error {
   readonly details: unknown
   /** The catalog's next step for the code (`Problem.remediation`), when the server sent one. */
   readonly remediation: string | undefined
+  /** The server's machine-readable next step (`Problem.resolution`), when it sent one. */
+  readonly resolution: ApiResolution | undefined
 
   constructor(
     code: string,
@@ -29,6 +31,7 @@ export class ApiError extends Error {
     retryAfterSeconds?: number,
     details?: unknown,
     remediation?: string,
+    resolution?: ApiResolution,
   ) {
     super(message)
     this.code = code
@@ -36,6 +39,32 @@ export class ApiError extends Error {
     this.retryAfterSeconds = retryAfterSeconds
     this.details = details
     this.remediation = remediation
+    this.resolution = resolution
+  }
+}
+
+/** `Problem.resolution` (contracts `ResolutionSchema`): the next step, its kind an open set. */
+export interface ApiResolution {
+  readonly kind: string
+  readonly pollAfterSeconds?: number
+  /** Server text, at most 512 characters. */
+  readonly reason?: string
+}
+
+function resolutionOf(value: unknown): ApiResolution | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const r = value as Record<string, unknown>
+  if (typeof r['kind'] !== 'string' || !/^[a-z_]{1,32}$/.test(r['kind'])) return undefined
+  const seconds = r['pollAfterSeconds']
+  const reason = r['reason']
+  return {
+    kind: r['kind'],
+    ...(typeof seconds === 'number' && Number.isInteger(seconds) && seconds >= 1 && seconds <= 3600
+      ? { pollAfterSeconds: seconds }
+      : {}),
+    ...(typeof reason === 'string' && reason.trim() !== '' && reason.length <= 512
+      ? { reason }
+      : {}),
   }
 }
 
@@ -75,6 +104,9 @@ export function problemOf(status: number, body: unknown, retryAfter: string | nu
     Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined,
     'details' in record && code !== CLIENT_CODES.UNKNOWN ? record.details : undefined,
     remediation,
+    code !== CLIENT_CODES.UNKNOWN && 'resolution' in record
+      ? resolutionOf(record.resolution)
+      : undefined,
   )
 }
 
