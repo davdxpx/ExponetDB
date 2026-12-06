@@ -765,8 +765,7 @@ export const MigrationProgressSchema = z
       .regex(/^[A-Z][A-Z0-9_]{1,63}$/)
       .nullable(),
     gate: MigrationGateSchema.optional().meta({
-      description:
-        'Additive: what the pre-commit gate (L0) found when it rolled the migration back with VERIFICATION_FAILED. Absent when no L0 failure was recorded.',
+      description: 'What the pre-commit gate (L0) found when it rolled the migration back.',
     }),
   })
   .meta({ id: 'MigrationProgress' })
