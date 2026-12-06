@@ -44,6 +44,7 @@ import {
 import { scopeColumns } from '../authorization/scope.ts'
 import { AuthError } from '../errors.ts'
 import { readIdentity } from '../identities.ts'
+import { endBreakGlassOfIdentity } from '../sessions.ts'
 import { type AccessChange, accessFactProvider, computeAccessFacts } from './facts.ts'
 
 /**
@@ -939,6 +940,9 @@ export class IdentityEraseKind extends AccessKind {
       return 'not_applied' as const
     }
     return this.effect(async (tx) => {
+      // REV-BG N-5: the identity first (the common lock order), its break-glass grants ended and
+      // its sign-out epoch raised before its sessions, bindings and factors change.
+      await endBreakGlassOfIdentity(tx, identityId as IdentityId, 'identity_erased')
       const sessions = await tx.query(
         'auth.kind.identity_erase.sessions',
         `UPDATE auth.web_sessions SET revoked_at = clock_timestamp(), revoke_reason = 'identity_erased'

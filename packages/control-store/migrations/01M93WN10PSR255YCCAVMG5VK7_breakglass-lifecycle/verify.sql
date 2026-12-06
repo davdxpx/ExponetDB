@@ -25,8 +25,9 @@ SELECT count(*) = 10 AS ok
    ('auth.role_bindings', 'role_bindings_breakglass_revoke'),
    ('auth.web_sessions', 'web_sessions_breakglass_revoke'));
 
--- check: the CLI step-up admits a break-glass activation
-SELECT pg_get_constraintdef(c.oid) LIKE '%breakglass.activate%' AS ok
+-- check: the CLI step-up admits a break-glass activation and still an authorization window
+SELECT pg_get_constraintdef(c.oid) LIKE '%breakglass.activate%'
+       AND pg_get_constraintdef(c.oid) LIKE '%authorization_window.create%' AS ok
   FROM pg_catalog.pg_constraint c
  WHERE c.conrelid = 'stepup.step_ups'::regclass AND c.conname = 'step_ups_action_check';
 
@@ -39,3 +40,15 @@ SELECT has_table_privilege('exdb_serve', 'breakglass.activation_proofs', 'INSERT
        AND EXISTS (SELECT FROM pg_catalog.pg_trigger t
                     WHERE t.tgrelid = 'breakglass.activation_proofs'::regclass
                       AND t.tgname = 'activation_proofs_guard') AS ok;
+
+-- check: the sign-out epoch is read by serve and raised only through its function
+SELECT has_table_privilege('exdb_serve', 'breakglass.signout_epochs', 'SELECT')
+       AND NOT has_table_privilege('exdb_serve', 'breakglass.signout_epochs', 'UPDATE')
+       AND NOT has_table_privilege('exdb_serve', 'breakglass.signout_epochs', 'INSERT')
+       AND has_function_privilege('exdb_serve', 'breakglass.bump_signout_epoch(text)', 'EXECUTE')
+       AND has_function_privilege('exdb_serve', 'breakglass.lock_active_owner(text, text, text, bigint)', 'EXECUTE') AS ok;
+
+-- check: serve and the worker end a person's grants on recovery and erase through one function
+SELECT has_function_privilege('exdb_serve', 'breakglass.end_for_identity(text, text)', 'EXECUTE')
+       AND has_function_privilege('exdb_worker', 'breakglass.end_for_identity(text, text)', 'EXECUTE')
+       AND NOT has_function_privilege('exdb_gateway', 'breakglass.end_for_identity(text, text)', 'EXECUTE') AS ok;
