@@ -55,6 +55,8 @@ export const coreMessages = {
   'shell.home': 'Back to the fleet overview',
   'shell.connect': 'Connect',
   'shell.menu': 'Open the menu',
+  // The navigation progress bar of the root route: it shows while a page's words or code load.
+  'nav.loading': 'Loading the page',
   'crash.title': 'This page failed to render',
   'crash.body':
     'The page stopped while drawing. A page that fails to draw does not change plans, operations or data: the server keeps its state.',

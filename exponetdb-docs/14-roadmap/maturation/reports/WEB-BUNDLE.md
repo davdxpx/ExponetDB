@@ -167,3 +167,21 @@ The error-code messages (5.3 kB) are their own shared chunk: the operation page'
 | `ui-patterns` | 1161 tests |
 | Build with budgets | green |
 | `test:e2e` | **10 files, 52 tests**, the chunks loading per path in Chromium |
+
+## 7. Review REV-WEB-CATALOG-SPLIT (on `68f0784`): findings and fixes
+
+`reviews/REV-WEB-CATALOG-SPLIT.md` on `feat/maturation-review-web2` (`d2306a1`) gave the verdict "merge after fixes".
+
+| Finding | Fix | Commit |
+|---|---|---|
+| F-1 (P2) Mixed-case addresses (`/ACCESS/roles`, `/T/…/SQL`) loaded only the shell's chunks and showed raw keys | The root route's `beforeLoad` derives the path from the deepest matched route id (`catalogPathOf`), which is canonical. `chunksForPath` lowercases its input, the fallback for a page not found. Tests check every route under its lowercase, uppercase and mixed-case address and its route id. A second test matches five mixed-case addresses through the real route tree and resolves a key of each page. Both tests fail without the change. | `011aef8` |
+| F-2 (P3) A flat 89 kB ceiling per chunk | Each ceiling is the measured size plus 15 percent, rounded up, with its reason: auth 8, app 35, changes 10, data 23, ops 13, admin 20, and 1 kB for the empty break-glass slot. | `d7ad487` |
+| F-3 (P3) A preload overwrote the page `catalogLoaded()` answers for | Only a navigation (not a preload) sets it. A test checks that a failing preload leaves the shown page's answer true. | `011aef8` |
+| F-4 (P3) The analysis missed `main.tsx` and the providers, and accepted any `t()` argument | Modules mounted outside the route tree must use core keys only, and they do. Every `t()` argument is classified (literal, template, conditional, constant map, `…Key()` helper); the remaining 77 calls in 43 modules are listed in `test/i18n/dynamic-keys.ts` with their count and reason, so a new unclassifiable call fails the guard. No package imports the app's catalog. | `3e736cf` |
+| F-5 (P3) A slow chunk kept the previous page up with no sign | A thin progress bar at the top shows while the router loads the next page, after 150 ms, as `role="progressbar"` named "Loading the page" (a core key). It has a component test. | this commit |
+
+**Merge watch (for the merge after #92 DBX and #93 BG-UI):**
+
+- BG-UI's app-wide banner copy goes into a chunk every signed-in page loads (`app` or `changes`) or the core, not the break-glass slot. If the banner is mounted from the providers, the outside-the-routes check requires core keys.
+- DBX: the `/credentials` copy goes to `auth` or `app`; `/setup`, `/invite` and `/recover` to `auth`; the settings and roles pages to `admin`.
+- Each part stays in exactly one chunk. `catalog-chunks`, `module-scope-keys` and the build with budgets run again after the merge.
