@@ -4,15 +4,17 @@ import * as React from 'react'
 
 import { cn } from './lib/utils.ts'
 
+// ExponetDB: a quiet label (maturation 2026-12, design-system.md §4 "Badges"): 12 px sentence
+// case on a tinted surface, no hairline. The text colors are the ones the contrast sweep checks.
 const badgeVariants = cva(
-  'inline-flex items-center gap-1 justify-center rounded-full font-normal whitespace-nowrap tracking-[0.07em] uppercase font-medium text-[9px] leading-none px-[5.5px] py-[3px]',
+  'inline-flex items-center gap-1 justify-center rounded-full whitespace-nowrap font-medium text-xs leading-4 px-2 py-0.5',
   {
     variants: {
       variant: {
-        default: 'bg-surface-75 text-foreground-light border border-strong',
-        warning: 'bg-warning/10 text-warning-600 border border-warning-500',
-        success: 'bg-success/10 text-success-600 border border-success-500',
-        destructive: 'bg-destructive/10 text-destructive border border-border-destructive',
+        default: 'bg-surface-200 text-foreground-light',
+        warning: 'bg-warning/10 text-warning-600',
+        success: 'bg-success/10 text-success-600',
+        destructive: 'bg-destructive/10 text-destructive',
         // Secondary is invisible
         secondary:
           'bg-secondary/50 hover:bg-secondary/80 border-transparent text-secondary-foreground',

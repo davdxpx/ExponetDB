@@ -791,23 +791,33 @@ describe('the lab serves /mcp (Wave 7)', () => {
     const registered = data(await ok(['dev', 'mcp-client', '--lab', LAB, '--json']))
     expect(registered).toMatchObject({ state: 'active', mcpUrl: `${origin}/mcp` })
     clientId = registered.clientId
-    // Known and active (open registration): a malformed request is answered at the client's
-    // registered redirect, no longer on ExponetDB's own error page.
+    // Known and active, but approved automatically (open registration): nobody reviewed its
+    // redirect URI, so a malformed request ends on ExponetDB's own error page and never at
+    // that URI (SEC-05, RFC 9700 §4.11.2; oauth.md).
     const early = await fetch(
       `${origin}/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent('http://127.0.0.1:9/callback')}&code_challenge=${'a'.repeat(43)}&code_challenge_method=S256`,
       { redirect: 'manual' },
     )
     expect(early.status).toBe(302)
-    expect(early.headers.get('location')).toMatch(
-      /^http:\/\/127\.0\.0\.1:9\/callback\?error=invalid_request/,
-    )
-    // The owner sees it listed, its name marked as not verified, with no approval to give.
+    const errorAt = new URL(early.headers.get('location') ?? '', origin)
+    expect(errorAt.origin).toBe(origin)
+    expect(errorAt.pathname).toBe('/oauth/error')
+    expect(errorAt.searchParams.get('reason')).toBe('request_invalid')
+    // The owner sees it listed by its client_id, its name marked as not verified, and on its
+    // page with no approval to give.
     await page.goto(registered.clientsAt)
-    const card = page.locator('li.card', { hasText: clientId })
-    await card.waitFor()
-    expect(await card.locator('h2 [data-untrusted="name"]').textContent()).toContain(
+    const row = page.locator('#client-list tr[data-client]', { hasText: clientId })
+    await row.waitFor()
+    expect(await row.getByRole('link').locator('[data-untrusted="name"]').textContent()).toContain(
       'name not verified',
     )
+    await row.getByRole('link').click()
+    const card = page.locator('article[data-client].state-active', { hasText: clientId })
+    await card.waitFor()
+    expect(await page.locator('h1 [data-untrusted="name"]').textContent()).toContain(
+      'name not verified',
+    )
+    expect(await card.getByRole('button', { name: /^Approve/ }).count()).toBe(0)
   })
 
   it('issues a token for /mcp through consent with PKCE; the 401 names the metadata of the lab', async () => {
@@ -1114,8 +1124,12 @@ describe('the lab serves /mcp (Wave 7)', () => {
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
       })
     expect((await post(renewed)).status).toBe(200)
+    // The old address still leads to the list; the client is disabled from its own page.
     await page.goto(`${origin}/admin/clients`)
-    const card = page.locator('li.card', { hasText: clientId })
+    const row = page.locator('#client-list tr[data-client]', { hasText: clientId })
+    await row.waitFor()
+    await row.getByRole('link').click()
+    const card = page.locator('article[data-client]', { hasText: clientId })
     await card.waitFor()
     await card.getByRole('button', { name: 'Disable', exact: true }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: 'Disable client' }).click()

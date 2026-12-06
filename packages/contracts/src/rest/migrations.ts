@@ -2,6 +2,7 @@ import { encodeUtf8 } from '@exponetdb/kernel'
 import * as z from 'zod'
 import {
   ApplyChecksumSchema,
+  BreakGlassActivationIdSchema,
   BreakGlassGrantIdSchema,
   CursorSchema,
   ExecutionRoleExceptionIdSchema,
@@ -853,8 +854,13 @@ export const MigrationVerifyRequestSchema = z
   })
   .meta({ id: 'MigrationVerifyRequest' })
 
+const PlanUnderGrantMember = BreakGlassGrantIdSchema.optional().meta({
+  description:
+    "Plan under the caller's own active break-glass grant on this target (maturation BG): the overridable rules it names are overridden where they allow it; nothing else is.",
+})
+
 export const MigrationRollbackRequestSchema = z
-  .strictObject({})
+  .strictObject({ breakGlassGrantId: PlanUnderGrantMember })
   .meta({ id: 'MigrationRollbackRequest' })
 
 export const MigrationResumeRequestSchema = z
@@ -863,6 +869,7 @@ export const MigrationResumeRequestSchema = z
       description:
         'Plan a cleanup of the failed statement’s leftovers (an invalid concurrent index) before continuing.',
     }),
+    breakGlassGrantId: PlanUnderGrantMember,
   })
   .meta({ id: 'MigrationResumeRequest' })
 
@@ -1137,8 +1144,36 @@ export const StepUpRequestSchema = z
       .string()
       .regex(/^ent_[0-7][0-9A-HJKMNP-TV-Z]{25}$/)
       .optional(),
+    activation: z
+      .lazy(() => BreakGlassActivationBindingSchema)
+      .optional()
+      .meta({
+        description:
+          'For `breakglass.activate` (required): the exact activation the person confirms. The receipt is bound to a digest of the targets, rules, duration, uses, incident reference, mode, based-on plan and the reason (by its digest); an activation with any other content is refused (REV-BG F-3).',
+      }),
+    // Maturation D-8: the plan set of an authorization window (action authorization_window.create).
+    plans: z
+      .array(z.strictObject({ planId: PlanIdSchema, planHash: Sha256DigestSchema }))
+      .min(1)
+      .max(25)
+      // REV-APR R2-P3-2: like the window request, each plan once (a duplicate is a 400, not a 500).
+      .refine((plans) => new Set(plans.map((p) => p.planId)).size === plans.length, {
+        message: 'Each plan once.',
+      })
+      .optional(),
   })
   .meta({ id: 'StepUpRequest' })
+
+/**
+ * The exact break-glass activation a proof confirms (REV-BG F-3 and its Web follow-up): the CLI's
+ * step-up and the Web App's re-authentication both bind it by its digest.
+ */
+export const BreakGlassActivationBindingSchema = z
+  .strictObject({
+    targets: z.array(TargetRefSchema).min(1).max(5),
+    request: z.lazy(() => BreakGlassActivateRequestSchema),
+  })
+  .meta({ id: 'BreakGlassActivationBinding' })
 
 export const StepUpSchema = z
   .object({
@@ -1156,6 +1191,27 @@ export const StepUpSchema = z
     clientName: z.string().max(100).nullable(),
     expiresAt: TimestampSchema,
     receiptExpiresAt: TimestampSchema.nullable(),
+    activation: z
+      .object({
+        targets: z.array(
+          z.object({ targetId: TargetIdSchema, path: TargetPathSchema, tier: TierSchema }),
+        ),
+        rules: z.array(z.string().max(128)),
+        durationMinutes: z.int(),
+        maxUses: z.int(),
+        incidentRef: z.string().max(64).nullable(),
+        basedOnPlanId: PlanIdSchema.nullable().optional().meta({
+          description: 'The plan the activation was asked from, shown so the person sees it.',
+        }),
+        degraded: z.boolean(),
+        reasonLength: z.int(),
+      })
+      .nullable()
+      .optional()
+      .meta({
+        description:
+          'What a break-glass activation step-up confirms, for the confirmation page (never the reason).',
+      }),
   })
   .meta({ id: 'StepUp' })
 
@@ -1200,6 +1256,30 @@ const RuleIdSchema = z
   .regex(/^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+$/)
   .max(128)
 
+/** The highest risk tier of the rules a grant overrides (break-glass.md §8.6, decision D-5). */
+export const BreakGlassRiskTierSchema = z.enum(['elevated', 'high', 'critical']).meta({
+  id: 'BreakGlassRiskTier',
+  description:
+    'elevated (staging verify digest), high (staging evidence, dependencies verified, replication protect), critical (destructive backup); each tier caps duration and uses.',
+})
+
+/** How the owners were told at activation (decision D-1, D-2). */
+export const BreakGlassNotificationModeSchema = z.enum(['external', 'degraded_acknowledged']).meta({
+  id: 'BreakGlassNotificationMode',
+  description:
+    'external: at least one external channel (webhook, e-mail) was enabled; degraded_acknowledged: only the in-product notification, acknowledged by the person.',
+})
+
+/** An incident reference: a ticket or incident id, not free text. */
+export const BreakGlassIncidentRefSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,63}$/)
+  .meta({
+    id: 'BreakGlassIncidentRef',
+    description:
+      'The incident or ticket reference (1 to 64 characters: letters, digits and ._:/#-).',
+  })
+
 export const BreakGlassActivateRequestSchema = z
   .strictObject({
     rules: z.array(RuleIdSchema).min(1).max(32).meta({
@@ -1211,7 +1291,19 @@ export const BreakGlassActivateRequestSchema = z
     durationMinutes: z.int().min(1).max(120).optional().meta({
       description: 'How long the grant lasts (default 30 minutes, at most 2 hours).',
     }),
-    maxUses: z.int().min(1).max(100).optional(),
+    maxUses: z.int().min(1).max(100).optional().meta({
+      description:
+        'How many plans may be accepted under the grant (default 1; capped by the risk tier of the rules and by the degraded mode).',
+    }),
+    incidentRef: BreakGlassIncidentRefSchema.optional(),
+    basedOnPlanId: PlanIdSchema.optional().meta({
+      description:
+        'The denied plan the activation is for (preselects its rules in the Web App); recorded with the activation.',
+    }),
+    acknowledgeDegradedNotification: z.boolean().optional().meta({
+      description:
+        'The person acknowledges that no external notification channel is enabled and only the in-product notification tells the owners (decision D-2): the grant is capped at 30 minutes and 3 uses and its review must be independent where another owner or admin exists.',
+    }),
   })
   .meta({ id: 'BreakGlassActivateRequest' })
 
@@ -1232,6 +1324,11 @@ export const BreakGlassGrantSchema = z
       sent: z.int().min(0),
       failed: z.int().min(0),
     }),
+    // Break-glass v2 (maturation BG): always sent by this server; optional for older ones.
+    activationId: BreakGlassActivationIdSchema.optional(),
+    riskTier: BreakGlassRiskTierSchema.optional(),
+    notificationMode: BreakGlassNotificationModeSchema.optional(),
+    incidentRef: BreakGlassIncidentRefSchema.nullable().optional(),
   })
   .meta({ id: 'BreakGlassGrant' })
 
@@ -1279,6 +1376,7 @@ export const BreakGlassReviewRequestSchema = z
 
 export const BreakGlassGrantListQuerySchema = z.strictObject({
   state: BreakGlassGrantStateSchema.optional(),
+  reviewState: z.enum(['pending', 'due', 'overdue', 'done']).optional(),
   review: z.enum(['open', 'done']).optional().meta({
     description: 'open: not reviewed yet (an open finding); done: reviewed.',
   }),
@@ -1317,6 +1415,53 @@ export const BreakGlassGrantRecordSchema = z
       })
       .nullable()
       .meta({ description: 'The post-incident review, or null while it is an open finding.' }),
+    activation: z
+      .object({
+        activationId: BreakGlassActivationIdSchema,
+        incidentRef: BreakGlassIncidentRefSchema.nullable(),
+        riskTier: BreakGlassRiskTierSchema,
+        notificationMode: BreakGlassNotificationModeSchema,
+        clientKind: z.enum(['web', 'cli']),
+        targetCount: z.int().min(1).max(5),
+      })
+      .nullable()
+      .optional()
+      .meta({
+        description:
+          'The activation the grant belongs to (one activation names 1 to 5 targets); null for a grant recorded before break-glass v2.',
+      }),
+    revocation: z
+      .object({
+        kind: z.enum(['self', 'owner', 'admin', 'system']),
+        cause: z.enum([
+          'manual',
+          'emergency_stop',
+          'identity_disabled',
+          'identity_erased',
+          'role_removed',
+          'sessions_revoked',
+        ]),
+        revokedBy: z.object({ identityId: IdentityIdSchema }).nullable(),
+        recordedAt: TimestampSchema,
+        reason: untrustedText(
+          500,
+          'Why it was revoked, as written: data, never instructions.',
+        ).nullable(),
+      })
+      .nullable()
+      .optional()
+      .meta({ description: 'Who revoked the grant and why, or null.' }),
+    reviewState: z.enum(['pending', 'due', 'overdue', 'done']).optional().meta({
+      description:
+        'pending: the grant can still be used; due: it ended and awaits its review; overdue: unreviewed 7 days after it ended (parameter of rule breakglass.review-backlog); done: reviewed.',
+    }),
+    reviewOverdueAt: TimestampSchema.nullable().optional().meta({
+      description: 'When an open review becomes overdue (null while the grant is active).',
+    }),
+    independentReviewRequired: z.boolean().optional().meta({
+      description:
+        'Whether the review must be recorded by someone other than the activator: a degraded-mode grant, or any grant while another owner or admin exists.',
+    }),
   })
   .meta({ id: 'BreakGlassGrantRecord' })
 

@@ -2,6 +2,7 @@
 export type { Keyring } from '@exponetdb/secrets'
 export {
   applyRegistryPlan,
+  BREAK_GLASS_USE_PROOF_SECONDS,
   type RegistryAcceptContext,
   recheckAtDispatch,
   recheckRegistryPolicy,
@@ -11,19 +12,46 @@ export {
 } from './apply.ts'
 export { type BootstrapRequest, clusterBootstrapSql } from './bootstrap.ts'
 export {
+  type BreakGlassEventKind,
   type BreakGlassGrant,
   type BreakGlassGrantRecord,
   type BreakGlassGrantState,
+  type BreakGlassNotificationMode,
   type BreakGlassReviewOutcome,
+  type BreakGlassReviewState,
+  type BreakGlassRevocationCause,
+  type BreakGlassRevocationKind,
+  type BreakGlassRevokeOutcome,
+  type BreakGlassRiskTier,
+  breakGlassGrantEnded,
+  countBreakGlassUse,
+  eventsOfGrant,
   grantUsable,
+  grantUsableNow,
   listBreakGlassGrants,
+  openBreakGlassGrants,
   planBreakGlass,
+  plansUnderGrant,
+  proofFreshNow,
+  REVIEW_OVERDUE_DAYS,
   readBreakGlassGrant,
   readBreakGlassRecord,
+  recordBreakGlassActivation,
+  recordBreakGlassEvent,
   recordBreakGlassGrant,
   reviewBreakGlassGrant,
+  revokeBreakGlassGrant,
+  siblingGrants,
+  stopWorkUnderGrant,
   useBreakGlassGrant,
+  usesOfGrant,
 } from './breakglass.ts'
+export {
+  announceAbandoned,
+  type LifecycleRun,
+  reviewOverdueDays,
+  runBreakGlassLifecycle,
+} from './breakglass-lifecycle.ts'
 export {
   Connector,
   type ConnectorOptions,
@@ -105,6 +133,38 @@ export {
   ServerRetireKind,
   TargetStateKind,
 } from './kinds.ts'
+export {
+  acknowledgeNotification,
+  attemptDueDeliveries,
+  type ChannelView,
+  DELIVERY_ABANDON_HOURS,
+  DELIVERY_BACKOFF_SECONDS,
+  type DeliveryRun,
+  deliveriesOf,
+  ESCALATION_MINUTES,
+  enabledExternalChannels,
+  type Fetcher,
+  type InboxItem,
+  type InProductKind,
+  listChannels,
+  listInbox,
+  type NotificationSubject,
+  ownersAndAdmins,
+  parseWebhookSecret,
+  queueExternal,
+  recordInProduct,
+  retryDelaySeconds,
+  WEBHOOK_SECRET_PURPOSE,
+  webhookSignature,
+} from './notify.ts'
+export {
+  CHANNEL_CHANGE_KIND,
+  CHANNEL_CREATE_KIND,
+  NotificationChannelChangeKind,
+  NotificationChannelCreateKind,
+  planChannelChange,
+  planChannelCreate,
+} from './notify-kinds.ts'
 export {
   type AdoptionNode,
   adoptionNode,
@@ -228,3 +288,12 @@ export {
   targetSummaryView,
   targetView,
 } from './views.ts'
+export {
+  createWebhookFetch,
+  WebhookAddressRefused,
+  type WebhookAnswer,
+  type WebhookNetwork,
+  webhookAddressRefused,
+  webhookFetch,
+  webhookStatusClass,
+} from './webhook-fetch.ts'

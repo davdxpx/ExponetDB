@@ -554,10 +554,11 @@ ever deletes or rewrites applied history.
   whose revision is discarded after all is refused at accept and at the
   start of execution (`PLAN_STALE`, binding `content`, actual `discarded`)
   (review REV-MIG P2-2). Who may discard (decided, review REV-MIG P3-4):
-  `migrations.plan` on the project or on any one of its targets, also when
-  the bundle is pending only for production; this is accepted because the
-  bundle reached no database, the discard is audited, and a new revision
-  undoes it.
+  `migrations.plan` on the project itself. A first version also allowed it
+  on any one of the project's targets; it was narrowed on 2026-12-06 (PR #88
+  review) because the refusal reasons (`applied`, `partially_applied`,
+  `in_use`) speak of every target of the project, which a person bound to
+  one target may not see.
 
 ## 4. `up.sql`, `verify.sql`, `down.sql`
 

@@ -203,6 +203,13 @@ function credential(credentials: string, login: string): string {
   return line.slice(login.length + 1).trim()
 }
 
+/**
+ * The lab's Control Store is a container on the lab's private Docker network,
+ * reached by its container name without TLS: the lab acknowledges plaintext
+ * explicitly, as a deployment must (SEC-07, deployment.md §2).
+ */
+const LAB_STORE_PLAINTEXT = 'EXPONETDB_CONTROL_STORE_TLS=disable'
+
 function storeUrl(labId: string, login: string, password: string): string {
   return controlStoreUrl(containerName(labId, 'control'), login, password)
 }
@@ -412,6 +419,7 @@ async function writeProcessEnv(env: LabEnv, lab: LabRecord, installationId: stri
   const keyring = JSON.stringify(JSON.parse(await readSecret(env.paths, 'keyring.json')))
   const common = (login: string) => [
     `EXPONETDB_CONTROL_STORE_URL=${storeUrl(env.labId, login, credential(credentials, login))}`,
+    LAB_STORE_PLAINTEXT,
     `EXPONETDB_INSTALLATION_ID=${installationId}`,
     `EXPONETDB_KEYRING=${keyring}`,
     'EXPONETDB_LOG_LEVEL=info',
@@ -433,6 +441,7 @@ async function writeProcessEnv(env: LabEnv, lab: LabRecord, installationId: stri
     'operator.env',
     [
       `EXPONETDB_CONTROL_STORE_URL=${storeUrl(env.labId, 'exdb_serve', credential(credentials, 'exdb_serve'))}`,
+      LAB_STORE_PLAINTEXT,
       `EXPONETDB_PUBLIC_URL=http://localhost:${lab.port}`,
       'EXPONETDB_LOG_LEVEL=warn',
       '',
@@ -584,7 +593,7 @@ export async function createLab(env: LabEnv, options: CreateOptions): Promise<La
   await writeSecret(
     env.paths,
     'migrate.env',
-    `EXPONETDB_CONTROL_STORE_URL=${storeUrl(env.labId, 'exdb_migrate', credential(credentials, 'exdb_migrate'))}\nEXPONETDB_LOG_LEVEL=warn\n`,
+    `EXPONETDB_CONTROL_STORE_URL=${storeUrl(env.labId, 'exdb_migrate', credential(credentials, 'exdb_migrate'))}\n${LAB_STORE_PLAINTEXT}\nEXPONETDB_LOG_LEVEL=warn\n`,
   )
   const installationId = await migrateStore(env, lab)
   lab = { ...lab, installationId }

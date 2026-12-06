@@ -48,7 +48,11 @@ the tier declaration): the CLI prints the address and a code and waits;
 confirm only commands you started. A change the CLI sees as production (on
 an undeclared cluster, everything is) also asks for a confirmation on the
 terminal, which `--yes` gives; `--yes` never replaces the browser
-confirmation.
+confirmation. **[DECIDED]** (maturation D-12, 2026-12-05) every apply the
+server sees as production (a production tier, or a target, cluster, node or
+server of unknown tier) asks for that browser confirmation when it comes
+from the CLI, or is covered by an authorization window the person created
+for it; several plans can share one confirmation through a window.
 
 ## 1. The server and the cluster
 

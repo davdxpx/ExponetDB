@@ -48,7 +48,21 @@ describe('the clusters page', () => {
     ]
     const { container } = mountApp('/infrastructure/clusters', world)
     const table = await screen.findByRole('table', { name: 'Clusters' })
-    expect(within(table).getByText('Undeclared, treated as production')).toBeInTheDocument()
+    expect(within(table).getByText('Declared: none, treated as production')).toBeInTheDocument()
+    // One tier column: the derived tier is the one chip, the declared tier is words beneath it.
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent),
+    ).not.toContain('Declared tier')
+    const first = table.querySelector(`[data-cluster="${CLUSTER}"]`) as HTMLElement
+    expect(first.querySelector('[data-declared]')?.textContent).toMatch(/^Declared: /)
+    // The derived tier is labeled too, so the two facts never read as one contradicting another.
+    expect(first.textContent).toContain('Targets:')
+    // The name is the row's link to the cluster page; the server stays its own link above it.
+    const links = within(first).getAllByRole('link')
+    expect(links[0]).toHaveAttribute('href', DETAIL)
+    expect(links[0]).toHaveAttribute('data-slot', 'row-link')
     expect(table.textContent).toContain('<script>alert(1)</script>')
     expect(table.textContent).toContain('⟨U+202E⟩')
     expect(table.textContent).not.toContain(BIDI)
@@ -81,8 +95,8 @@ describe('the clusters page', () => {
     world.hang.add('GET /api/v1/clusters')
     mountApp('/infrastructure/clusters', world, (queryClient) =>
       queryClient.setQueryData(
-        infraKeys.clusters(),
-        { items: [cluster()], nextCursor: null },
+        [...infraKeys.clusters(), 'pages'],
+        { pages: [{ items: [cluster()], nextCursor: null }], pageParams: [undefined] },
         { updatedAt: Date.now() - 5 * 60_000 },
       ),
     )
@@ -101,6 +115,28 @@ describe('the clusters page', () => {
     mountApp('/infrastructure/clusters', world)
     expect(await screen.findByText('Items after the first 200')).toBeInTheDocument()
     expect(screen.queryByText('No clusters yet')).toBeNull()
+  })
+
+  it('reads the next page with "Load more"', async () => {
+    const world = new World()
+    world.clustersNextCursor = 'next'
+    world.clustersNextPage = [cluster({ id: 'cls_01M4S9000000000000000000C2', displayName: 'two' })]
+    mountApp('/infrastructure/clusters', world)
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Load more clusters' }))
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-cluster="cls_01M4S9000000000000000000C2"]'),
+      ).not.toBeNull(),
+    )
+    expect(screen.queryByRole('button', { name: 'Load more clusters' })).toBeNull()
+  })
+
+  it('offers "Register cluster" in the empty list too', async () => {
+    const world = new World()
+    world.clusters = []
+    mountApp('/infrastructure/clusters', world)
+    expect(await screen.findByText('No clusters yet')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Register cluster' })).toHaveLength(2)
   })
 })
 

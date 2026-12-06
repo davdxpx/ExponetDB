@@ -45,7 +45,8 @@ export function TierChip({ tier, name, className }: TierChipProps): ReactNode {
         'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs leading-4 font-medium whitespace-nowrap',
         production
           ? 'border-production bg-production text-production-foreground'
-          : 'border-strong bg-surface-75 text-foreground-light',
+          : // Quiet: a tint without a hairline; production alone carries a strong mark.
+            'border-transparent bg-surface-200 text-foreground-light',
         className,
       )}
     >

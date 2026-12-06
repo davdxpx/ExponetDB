@@ -71,6 +71,11 @@ export const ERROR_GUIDANCE = {
     resolution: 'fix_input',
     remediation: 'Confirm in the request that you approve your own plan, then send it again.',
   },
+  // Maturation APR (D-7, D-9, D-8): the catalog carries the remediation; each is
+  // fixed by changing the request (apply alone, leave a plan out of the set).
+  SELF_APPROVAL_TWO_STEP: { resolution: 'fix_input' },
+  APPROVAL_BATCH_REFUSED: { resolution: 'fix_input' },
+  AUTHORIZATION_WINDOW_REFUSED: { resolution: 'fix_input' },
   APPROVAL_NOT_PENDING: {
     resolution: 'none',
     remediation:
@@ -88,6 +93,15 @@ export const ERROR_GUIDANCE = {
       'Only a person with a break-glass grant can override the listed rules (an agent never can). Report the rules to your human, or change the plan so the rules pass.',
   },
   BREAK_GLASS_UNAVAILABLE: { resolution: HUMAN },
+  // Break-glass v2 (maturation BG): only a person activates, revokes or reviews; an agent that
+  // meets one of these hands over. The catalog entries carry the remediation.
+  BREAK_GLASS_GRANT_ENDED: { resolution: HUMAN },
+  BREAK_GLASS_ALREADY_ACTIVE: { resolution: HUMAN },
+  BREAK_GLASS_LIMIT_REACHED: { resolution: HUMAN },
+  BREAK_GLASS_REVIEW_OVERDUE: { resolution: HUMAN },
+  BREAK_GLASS_NOTIFICATION_DEGRADED: { resolution: HUMAN },
+  BREAK_GLASS_REVIEW_NOT_INDEPENDENT: { resolution: HUMAN },
+  BREAK_GLASS_RULE_NOT_APPLICABLE: { resolution: 'fix_input' },
   OPERATION_NOT_FOUND: { resolution: 'fix_input' },
   OPERATION_CONFLICT: {
     resolution: 'retry',

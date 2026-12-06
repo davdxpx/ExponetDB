@@ -18,6 +18,8 @@ import {
   limitSchema,
   MigrationIdSchema,
   NodeIdSchema,
+  NotificationChannelIdSchema,
+  NotificationIdSchema,
   OAuthClientIdSchema,
   OperationIdSchema,
   PlanIdSchema,
@@ -61,6 +63,8 @@ import {
 } from '../oauth/views.ts'
 import { RoleIdSchema, RoleViewSchema } from '../roles.ts'
 import {
+  AccessReviewSchema,
+  ApplyPlanRequestSchema,
   ApprovalDecisionRequestSchema,
   ApprovalQueueItemSchema,
   ApprovalViewSchema,
@@ -92,6 +96,17 @@ import {
   MigrationValidationSchema,
 } from './agent.ts'
 import {
+  ApprovalBatchRequestSchema,
+  ApprovalBatchResultSchema,
+  ApprovalImpactQuerySchema,
+  AuthorizationWindowIdSchema,
+  AuthorizationWindowPreviewQuerySchema,
+  AuthorizationWindowRequestSchema,
+  AuthorizationWindowViewSchema,
+  PlanSetImpactSchema,
+  StepUpViewSchema,
+} from './approval-ux.ts'
+import {
   BackupOverviewSchema,
   BackupPolicyBodySchema,
   BackupPolicyViewSchema,
@@ -110,6 +125,23 @@ import {
   RestorePlanRequestSchema,
   RestoreRunbookSchema,
 } from './backups.ts'
+import {
+  BreakGlassActivationRequestSchema,
+  BreakGlassActivationSchema,
+  BreakGlassAvailabilityQuerySchema,
+  BreakGlassAvailabilitySchema,
+  BreakGlassGrantDetailSchema,
+  BreakGlassRevokeAllRequestSchema,
+  BreakGlassRevokeAllResultSchema,
+  BreakGlassRevokeRequestSchema,
+  MyBreakGlassGrantListQuerySchema,
+  NotificationChannelChangeRequestSchema,
+  NotificationChannelCreateRequestSchema,
+  NotificationChannelListSchema,
+  NotificationListQuerySchema,
+  NotificationListSchema,
+  NotificationSchema,
+} from './breakglass.ts'
 import {
   BaselinePlanRequestSchema,
   BreakGlassActivateRequestSchema,
@@ -139,7 +171,6 @@ import {
   ScratchCheckSchema,
   StepUpConfirmRequestSchema,
   StepUpRequestSchema,
-  StepUpSchema,
 } from './migrations.ts'
 import {
   NodeCertificatesSchema,
@@ -1391,6 +1422,21 @@ export const ROUTES = [
     errors: [],
   },
   {
+    operationId: 'listAccessReview',
+    method: 'get',
+    path: '/access-review',
+    summary:
+      'Live role bindings that reach production: who, which role where, granted by whom, since and until when (maturation F-2).',
+    action: 'access_review.list',
+    pathParams: noParams,
+    query: z.strictObject({
+      reach: z.enum(['production', 'all']).optional(),
+      ...page(500, 200),
+    }),
+    response: { status: 200, schema: AccessReviewSchema },
+    errors: [],
+  },
+  {
     operationId: 'planRoleBinding',
     method: 'post',
     path: '/role-bindings',
@@ -1446,6 +1492,96 @@ export const ROUTES = [
     errors: [],
   },
   {
+    operationId: 'approvalImpact',
+    method: 'get',
+    path: '/approvals/impact',
+    summary:
+      'The combined impact of operations awaiting approval (P7): objects, classes, tiers, lock severities, destructive changes, evidence, actors and hashes, from the stored plans only.',
+    action: 'approval.impact',
+    pathParams: noParams,
+    query: ApprovalImpactQuerySchema,
+    response: { status: 200, schema: PlanSetImpactSchema },
+    errors: ['VALIDATION_FAILED', 'NOT_FOUND'],
+  },
+  {
+    operationId: 'approveOperationBatch',
+    method: 'post',
+    path: '/approvals/batch-approve',
+    summary:
+      'Approve up to 25 alike operations awaiting approval in one decision (D-9): all or nothing, never a critical plan; each is checked as a single approval.',
+    action: 'approval.approve_batch',
+    pathParams: noParams,
+    body: ApprovalBatchRequestSchema,
+    response: { status: 200, schema: ApprovalBatchResultSchema },
+    errors: [
+      'REAUTH_REQUIRED',
+      'CSRF_FAILED',
+      'VALIDATION_FAILED',
+      'NOT_FOUND',
+      'PLAN_STALE',
+      'POLICY_DENIED',
+      'SELF_APPROVAL_UNACKNOWLEDGED',
+      'APPROVAL_BATCH_REFUSED',
+    ],
+  },
+  {
+    operationId: 'listAuthorizationWindows',
+    method: 'get',
+    path: '/authorization-windows',
+    summary:
+      'Own authorization windows (maturation D-8): the live ones and those that ended in the last day.',
+    action: 'authorization_window.list',
+    pathParams: noParams,
+    response: {
+      status: 200,
+      schema: z.object({ items: z.array(AuthorizationWindowViewSchema) }),
+    },
+    errors: [],
+  },
+  {
+    operationId: 'previewAuthorizationWindow',
+    method: 'get',
+    path: '/authorization-windows/preview',
+    summary:
+      'The combined impact of a set of own active plans (P7) and the digest a window over exactly that set names.',
+    action: 'authorization_window.preview',
+    pathParams: noParams,
+    query: AuthorizationWindowPreviewQuerySchema,
+    response: { status: 200, schema: PlanSetImpactSchema },
+    errors: ['VALIDATION_FAILED', 'PLAN_NOT_FOUND'],
+  },
+  {
+    operationId: 'createAuthorizationWindow',
+    method: 'post',
+    path: '/authorization-windows',
+    summary:
+      'Authorize the apply of up to 25 own active plans, each by id and hash, for at most 15 minutes with one fresh proof (Web App re-authentication, or a CLI step-up bound to exactly this set). Never for a critical plan.',
+    action: 'authorization_window.create',
+    pathParams: noParams,
+    body: AuthorizationWindowRequestSchema,
+    response: { status: 201, schema: AuthorizationWindowViewSchema },
+    errors: [
+      'REAUTH_REQUIRED',
+      'CSRF_FAILED',
+      'VALIDATION_FAILED',
+      'PLAN_NOT_FOUND',
+      'PLAN_STALE',
+      'POLICY_DENIED',
+      'AUTHORIZATION_WINDOW_REFUSED',
+    ],
+  },
+  {
+    operationId: 'revokeAuthorizationWindow',
+    method: 'post',
+    path: '/authorization-windows/{windowId}/revoke',
+    summary: 'Revoke an own authorization window at once.',
+    action: 'authorization_window.revoke',
+    pathParams: z.strictObject({ windowId: AuthorizationWindowIdSchema }),
+    body: z.strictObject({}),
+    response: { status: 200, schema: AuthorizationWindowViewSchema },
+    errors: ['CSRF_FAILED', 'NOT_FOUND'],
+  },
+  {
     operationId: 'approveOperation',
     method: 'post',
     path: '/approvals/{operationId}/approve',
@@ -1484,7 +1620,7 @@ export const ROUTES = [
       "Apply a plan (idempotent). Repeating it after a critical self-approval's cooling period, with a fresh re-authentication, releases the waiting operation.",
     action: 'plan.apply',
     pathParams: z.strictObject({ planId: PlanIdSchema }),
-    body: z.strictObject({}),
+    body: ApplyPlanRequestSchema,
     response: { status: 202, schema: OperationSchema },
     errors: [
       'CSRF_FAILED',
@@ -1499,6 +1635,9 @@ export const ROUTES = [
       'REAUTH_REQUIRED',
       'APPROVAL_COOLING_PERIOD',
       'OWNER_INVARIANT',
+      'SELF_APPROVAL_TWO_STEP',
+      'SELF_APPROVAL_UNACKNOWLEDGED',
+      'POLICY_DENIED',
     ],
   },
   {
@@ -2367,6 +2506,19 @@ const migrationRefParams = z.strictObject({
   migrationId: DependencyRefSchema,
 })
 const projectParams = z.strictObject({ projectId: ProjectIdSchema })
+const BREAK_GLASS_ACTIVATION_ERRORS: readonly ErrorCode[] = [
+  ...TARGET_ERRORS,
+  'CSRF_FAILED',
+  'IDEMPOTENCY_KEY_REUSED',
+  'VALIDATION_FAILED',
+  'REAUTH_REQUIRED',
+  'BREAK_GLASS_UNAVAILABLE',
+  'BREAK_GLASS_ALREADY_ACTIVE',
+  'BREAK_GLASS_LIMIT_REACHED',
+  'BREAK_GLASS_REVIEW_OVERDUE',
+  'BREAK_GLASS_NOTIFICATION_DEGRADED',
+  'BREAK_GLASS_RULE_NOT_APPLICABLE',
+]
 const MIGRATION_PLAN_ERRORS: readonly ErrorCode[] = [
   ...LIVE_TARGET_ERRORS,
   'CSRF_FAILED',
@@ -2563,14 +2715,7 @@ export const MIGRATION_ROUTES = [
     pathParams: z.strictObject({ target: TargetRefSchema }),
     body: BreakGlassActivateRequestSchema,
     response: { status: 201, schema: BreakGlassGrantSchema },
-    errors: [
-      ...TARGET_ERRORS,
-      'CSRF_FAILED',
-      'IDEMPOTENCY_KEY_REUSED',
-      'VALIDATION_FAILED',
-      'REAUTH_REQUIRED',
-      'BREAK_GLASS_UNAVAILABLE',
-    ],
+    errors: BREAK_GLASS_ACTIVATION_ERRORS,
   },
   {
     operationId: 'listBreakGlassGrants',
@@ -2594,7 +2739,162 @@ export const MIGRATION_ROUTES = [
     pathParams: z.strictObject({ grant: BreakGlassGrantIdSchema }),
     body: BreakGlassReviewRequestSchema,
     response: { status: 200, schema: BreakGlassGrantRecordSchema },
-    errors: ['NOT_FOUND', 'CONFLICT', 'CSRF_FAILED', 'VALIDATION_FAILED', 'REAUTH_REQUIRED'],
+    errors: [
+      'NOT_FOUND',
+      'CONFLICT',
+      'CSRF_FAILED',
+      'VALIDATION_FAILED',
+      'REAUTH_REQUIRED',
+      'BREAK_GLASS_REVIEW_NOT_INDEPENDENT',
+    ],
+  },
+  // Break-glass v2 (maturation BG, 2026-12; break-glass.md §8.9). No MCP tool (decision D-6).
+  {
+    operationId: 'activateBreakGlassOnTargets',
+    method: 'post',
+    path: '/break-glass-activations',
+    summary:
+      'Activate break-glass on 1 to 5 named targets at once: one grant per target, linked by the activation; the same checks, caps and notifications as the single-target activation (Idempotency-Key honored).',
+    action: 'breakglass.activate',
+    pathParams: noParams,
+    body: BreakGlassActivationRequestSchema,
+    response: { status: 201, schema: BreakGlassActivationSchema },
+    errors: BREAK_GLASS_ACTIVATION_ERRORS,
+  },
+  {
+    operationId: 'getBreakGlassGrant',
+    method: 'get',
+    path: '/break-glass-grants/{grant}',
+    summary:
+      'One grant with its activation, revocation, review state and timeline: the plans made under it, its uses with their operations and outcomes, the external deliveries and acknowledgements of its notifications.',
+    action: 'breakglass.read',
+    pathParams: z.strictObject({ grant: BreakGlassGrantIdSchema }),
+    response: { status: 200, schema: BreakGlassGrantDetailSchema },
+    errors: ['NOT_FOUND'],
+  },
+  {
+    operationId: 'revokeBreakGlassGrant',
+    method: 'post',
+    path: '/break-glass-grants/{grant}/revoke',
+    summary:
+      'Revoke a grant (an owner or admin, no re-authentication: reducing privilege is never blocked): its active plans are invalidated and its operations that have not started are canceled in the same transaction; a running multi-migration operation starts no further migration.',
+    action: 'breakglass.revoke',
+    pathParams: z.strictObject({ grant: BreakGlassGrantIdSchema }),
+    body: BreakGlassRevokeRequestSchema,
+    response: { status: 200, schema: BreakGlassGrantRecordSchema },
+    errors: ['NOT_FOUND', 'CONFLICT', 'CSRF_FAILED', 'IDEMPOTENCY_KEY_REUSED', 'VALIDATION_FAILED'],
+  },
+  {
+    operationId: 'revokeAllBreakGlassGrants',
+    method: 'post',
+    path: '/break-glass-grants/revoke-all',
+    summary:
+      'Emergency stop: revoke every grant that has not ended (optionally on one target), with everything under them that has not started.',
+    action: 'breakglass.revoke',
+    pathParams: noParams,
+    body: BreakGlassRevokeAllRequestSchema,
+    response: { status: 200, schema: BreakGlassRevokeAllResultSchema },
+    errors: ['TARGET_NOT_FOUND', 'CSRF_FAILED', 'IDEMPOTENCY_KEY_REUSED', 'VALIDATION_FAILED'],
+  },
+  {
+    operationId: 'listMyBreakGlassGrants',
+    method: 'get',
+    path: '/me/break-glass-grants',
+    summary: "The caller's own grants, newest first, with their state, review state and caps.",
+    action: 'me.breakglass.list',
+    pathParams: noParams,
+    query: MyBreakGlassGrantListQuerySchema,
+    response: { status: 200, schema: BreakGlassGrantListSchema },
+    errors: ['SESSION_EXPIRED', 'VALIDATION_FAILED'],
+  },
+  {
+    operationId: 'getMyBreakGlassAvailability',
+    method: 'get',
+    path: '/me/break-glass-availability',
+    summary:
+      "Whether the caller could activate break-glass on a target (or for a denied plan) right now, and why not: permission, rules overridable and applicable, the notification channels, and the refusals the activation's policy rules would return with and without the degraded acknowledgement; for a denied migration plan also the re-plan request. Reads only.",
+    action: 'me.breakglass.availability',
+    pathParams: noParams,
+    query: BreakGlassAvailabilityQuerySchema,
+    response: { status: 200, schema: BreakGlassAvailabilitySchema },
+    errors: ['TARGET_NOT_FOUND', 'PLAN_NOT_FOUND', 'VALIDATION_FAILED'],
+  },
+  {
+    operationId: 'revokeMyBreakGlassGrant',
+    method: 'post',
+    path: '/me/break-glass-grants/{grant}/revoke',
+    summary:
+      "Revoke your own grant (no re-authentication): the same effect as an owner's revocation, recorded as self.",
+    action: 'breakglass.revoke_own',
+    pathParams: z.strictObject({ grant: BreakGlassGrantIdSchema }),
+    body: BreakGlassRevokeRequestSchema,
+    response: { status: 200, schema: BreakGlassGrantRecordSchema },
+    errors: ['NOT_FOUND', 'CONFLICT', 'CSRF_FAILED', 'IDEMPOTENCY_KEY_REUSED', 'VALIDATION_FAILED'],
+  },
+  {
+    operationId: 'listMyNotifications',
+    method: 'get',
+    path: '/me/notifications',
+    summary:
+      "The caller's in-product notifications (break-glass activations, escalations, revocations, reviews due and overdue, abandoned deliveries), unacknowledged first by default.",
+    action: 'me.notifications.list',
+    pathParams: noParams,
+    query: NotificationListQuerySchema,
+    response: { status: 200, schema: NotificationListSchema },
+    errors: ['SESSION_EXPIRED', 'VALIDATION_FAILED'],
+  },
+  {
+    operationId: 'acknowledgeMyNotification',
+    method: 'post',
+    path: '/me/notifications/{notification}/acknowledge',
+    summary:
+      'Acknowledge one of your notifications (once; a second acknowledgement answers the first): ends its escalation and its banner for you.',
+    action: 'me.notifications.acknowledge',
+    pathParams: z.strictObject({ notification: NotificationIdSchema }),
+    response: { status: 200, schema: NotificationSchema },
+    errors: ['NOT_FOUND', 'SESSION_EXPIRED', 'CSRF_FAILED'],
+  },
+  {
+    operationId: 'listNotificationChannels',
+    method: 'get',
+    path: '/notification-channels',
+    summary:
+      'The external channels of the notification outbox with their state and last delivery; never a URL path or a secret.',
+    action: 'notify.channel.list',
+    pathParams: noParams,
+    response: { status: 200, schema: NotificationChannelListSchema },
+    errors: [],
+  },
+  {
+    operationId: 'planNotificationChannel',
+    method: 'post',
+    path: '/notification-channels',
+    summary:
+      'Plan a new webhook channel (notify.channel.create): the signing secret is sealed into the secrets store at planning, the plan holds only its id.',
+    action: 'notify.channel.create.plan',
+    pathParams: noParams,
+    body: NotificationChannelCreateRequestSchema,
+    response: { status: 201, schema: PlanViewSchema },
+    errors: ['CSRF_FAILED', 'IDEMPOTENCY_KEY_REUSED', 'VALIDATION_FAILED', 'REAUTH_REQUIRED'],
+  },
+  {
+    operationId: 'planNotificationChannelChange',
+    method: 'post',
+    path: '/notification-channels/{channel}/change-plans',
+    summary:
+      'Plan a change of a channel (notify.channel.change): enable or disable it, re-point it or rotate its secret.',
+    action: 'notify.channel.change.plan',
+    pathParams: z.strictObject({ channel: NotificationChannelIdSchema }),
+    body: NotificationChannelChangeRequestSchema,
+    response: { status: 201, schema: PlanViewSchema },
+    errors: [
+      'NOT_FOUND',
+      'CONFLICT',
+      'CSRF_FAILED',
+      'IDEMPOTENCY_KEY_REUSED',
+      'VALIDATION_FAILED',
+      'REAUTH_REQUIRED',
+    ],
   },
   {
     operationId: 'planImportAnalysis',
@@ -2676,7 +2976,7 @@ export const STEP_UP_ROUTES = [
     action: 'step_up.request',
     pathParams: noParams,
     body: StepUpRequestSchema,
-    response: { status: 201, schema: StepUpSchema },
+    response: { status: 201, schema: StepUpViewSchema },
     errors: ['NOT_FOUND', 'CONFLICT'],
   },
   {
@@ -2686,7 +2986,7 @@ export const STEP_UP_ROUTES = [
     summary: 'A step-up of your own: its binding, state and expiry.',
     action: 'step_up.get',
     pathParams: z.strictObject({ stepUpId: StepUpIdSchema }),
-    response: { status: 200, schema: StepUpSchema },
+    response: { status: 200, schema: StepUpViewSchema },
     errors: ['NOT_FOUND'],
   },
   {
@@ -2698,7 +2998,7 @@ export const STEP_UP_ROUTES = [
     action: 'step_up.confirm',
     pathParams: z.strictObject({ stepUpId: StepUpIdSchema }),
     body: StepUpConfirmRequestSchema,
-    response: { status: 200, schema: StepUpSchema },
+    response: { status: 200, schema: StepUpViewSchema },
     errors: ['CSRF_FAILED', 'NOT_FOUND', 'REAUTH_REQUIRED', 'CONFLICT'],
   },
   {
@@ -2709,7 +3009,7 @@ export const STEP_UP_ROUTES = [
     action: 'step_up.cancel',
     pathParams: z.strictObject({ stepUpId: StepUpIdSchema }),
     body: z.strictObject({}),
-    response: { status: 200, schema: StepUpSchema },
+    response: { status: 200, schema: StepUpViewSchema },
     errors: ['CSRF_FAILED', 'NOT_FOUND'],
   },
 ] as const satisfies readonly RouteContract[]

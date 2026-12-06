@@ -185,9 +185,73 @@ export const RoleBindingViewSchema = z
     state: z.enum(['active', 'revoked']),
     createdAt: TimestampSchema,
     createdByOperationId: OperationIdSchema.nullable(),
-    revokedAt: TimestampSchema.nullable(),
+    revokedAt: TimestampSchema.nullable().meta({
+      description:
+        'When the binding stopped granting: the revocation time, or for an expired binding its end (`expiresAt`).',
+    }),
+    expiresAt: TimestampSchema.nullable().optional().meta({
+      description:
+        'The end of a time-bound binding (database clock; maturation F-2, additive). Null: no end. A binding past its end grants nothing and reads as `revoked` with `endReason` `expired`, also before the worker marks it.',
+    }),
+    endReason: z.enum(['operation', 'identity_erased', 'expired']).nullable().optional().meta({
+      description:
+        'Why a revoked binding ended (additive): removed by an operation, its identity erased, or its end passed. Null while active.',
+    }),
   })
   .meta({ id: 'RoleBinding' })
+
+/**
+ * One row of the access review (maturation F-2, authorization.md §3.3): a live
+ * role binding that reaches production, who holds it, who granted it, since
+ * and until when, and which production targets it covers now. Per-binding use
+ * is not recorded: `lastUsedAt` is null and `lastUseRecorded` false, truthfully.
+ */
+export const AccessReviewItemSchema = z
+  .object({
+    binding: RoleBindingViewSchema,
+    identity: z.object({
+      id: IdentityIdSchema,
+      kind: z.enum(['human', 'service']),
+      label: z.string().regex(/^(?:human|service) #[1-9][0-9]{0,9}$/),
+      displayName: untrustedText(128, 'Display name; null when unset or erased.').nullable(),
+      state: z.enum(['invited', 'active']),
+    }),
+    scopeName: z
+      .string()
+      .max(160)
+      .nullable()
+      .meta({ description: 'The registry name of the scope (a path or slugs); null for global.' }),
+    grantedBy: z.object({
+      identityId: IdentityIdSchema.nullable(),
+      label: z
+        .string()
+        .regex(/^(?:human|service) #[1-9][0-9]{0,9}$/)
+        .nullable(),
+    }),
+    productionTargets: z.object({
+      count: z.int().min(0),
+      paths: z.array(z.string().max(160)).max(50),
+    }),
+    lastUsedAt: z.null(),
+    lastUseRecorded: z.literal(false),
+    flags: z.array(z.enum(['no_end', 'global_scope', 'owner_role', 'service_account'])).meta({
+      description:
+        'Why a reviewer should look: no end, the global scope, the owner role, a machine identity.',
+    }),
+  })
+  .meta({ id: 'AccessReviewItem' })
+
+export const AccessReviewSchema = z
+  .object({
+    items: z.array(AccessReviewItemSchema),
+    observedAt: TimestampSchema.meta({
+      description: 'The database instant this page was read at (one statement per page).',
+    }),
+    nextCursor: z.string().max(512).nullable().meta({
+      description: 'More bindings exist when set: pass it as `cursor` for the next page.',
+    }),
+  })
+  .meta({ id: 'AccessReview' })
 
 export const SessionViewSchema = z
   .object({
@@ -284,8 +348,62 @@ export const PolicyRuleViewSchema = z
   })
   .meta({ id: 'PolicyRule' })
 
+/**
+ * The approval rules in effect at the installation (maturation F-10, additive;
+ * policy-engine.md): who may approve, whether a person may approve their own
+ * plan, which changes need an approval, and who may change these settings.
+ * Read from the rule registry and the stored settings at one instant;
+ * target-level overrides are counted, not resolved per target.
+ */
+export const ApprovalRulesViewSchema = z
+  .object({
+    approvers: z.object({
+      permission: z.literal('plans.approve'),
+      roles: z.array(RoleIdSchema),
+      humanOnly: z.literal(true),
+    }),
+    selfApproval: z.object({
+      ruleId: z.literal('approval.self-approval'),
+      allowed: z.boolean(),
+      criticalCoolingSeconds: z.int().min(0),
+      source: z.enum(['default', 'setting']),
+      revision: z.int().min(1).nullable(),
+    }),
+    requirements: z.array(
+      z.object({
+        ruleId: z.string().max(128),
+        description: z.string().max(512),
+        appliesTo: z.array(z.string().max(64)),
+        approvals: z.int().min(0).meta({
+          description: 'Approvals the rule requires at the installation (0: the rule asks none).',
+        }),
+        source: z.enum(['default', 'setting']),
+        targetOverrides: z.int().min(0).meta({
+          description: 'Targets with their own setting of this rule (may require more or fewer).',
+        }),
+      }),
+    ),
+    changeBy: z.object({
+      planKind: z.literal('access.policy_settings.update'),
+      tighten: z.literal('policy.manage').meta({
+        description: 'Any holder of policy.manage (owner, admin) may tighten.',
+      }),
+      loosen: z.literal('owner').meta({
+        description:
+          'Lowering safety, or a change whose effect is unknown, needs an owner (rule access.policy-safety).',
+      }),
+      callerIsOwner: z.boolean(),
+    }),
+  })
+  .meta({ id: 'ApprovalRules' })
+
 export const PolicySettingsViewSchema = z
-  .object({ rules: z.array(PolicyRuleViewSchema) })
+  .object({
+    rules: z.array(PolicyRuleViewSchema),
+    approvals: ApprovalRulesViewSchema.optional().meta({
+      description: 'Maturation F-10, additive: the approval rules in effect.',
+    }),
+  })
   .meta({ id: 'PolicySettings' })
 
 export const ApprovalViewSchema = z
@@ -413,10 +531,43 @@ export const DisableIdentityRequestSchema = z.strictObject({
   reason: untrustedText(1000, 'Why; recorded in the audit, permanent.').optional(),
 })
 
+/** Bounds of a time-bound role binding (authorization.md §3.2; maturation F-2). */
+export const ROLE_BINDING_EXPIRY = {
+  /**
+   * The shortest end ahead of planning: strictly longer than the 15 minutes an access plan
+   * lives (REV-ACC R-7), so a binding applied at the last moment of its plan still has at least
+   * 15 minutes; a plan applied after its end is PLAN_STALE in any case.
+   */
+  minMinutes: 30,
+  /** The longest end of any binding (the Control Store refuses more than 366 days). */
+  maxMinutes: 365 * 24 * 60,
+  /** The incident preset: one target, a reason, at most this long. */
+  incidentMaxMinutes: 24 * 60,
+  /** Roles the incident preset may grant: reads, on-call operation, data reads (developer). */
+  incidentRoles: ['viewer', 'operator', 'developer'] as const,
+} as const
+
 export const RoleBindingPlanRequestSchema = z.strictObject({
   identityId: IdentityIdSchema,
   roleId: RoleIdSchema,
   scope: BindingScopeSchema,
+  validForMinutes: z
+    .int()
+    .min(ROLE_BINDING_EXPIRY.minMinutes)
+    .max(ROLE_BINDING_EXPIRY.maxMinutes)
+    .optional()
+    .meta({
+      description:
+        'Time-bound binding (additive): 30 minutes to 365 days; the binding ends this many minutes after planning, on the database clock; the plan names the exact end (`expiresAt` in its content). Absent: no end. Never for the owner role.',
+    }),
+  purpose: z.enum(['incident']).optional().meta({
+    description:
+      'The incident preset (additive): one target, role viewer, operator or developer, `validForMinutes` at most 1440 and a `reason`; the server refuses anything else with VALIDATION_FAILED.',
+  }),
+  reason: untrustedText(
+    500,
+    'Why the access is needed (required with `purpose` incident): stored in the plan and its audit, never interpreted.',
+  ).optional(),
 })
 
 export const PolicySettingsPlanRequestSchema = z.strictObject({
@@ -435,6 +586,29 @@ export const ApprovalDecisionRequestSchema = z.strictObject({
   }),
 })
 
+/**
+ * The body of `POST /plans/{planId}/apply` (D-7 of the 2026-12 maturation
+ * initiative): an optional self-approval given with the apply, in the same
+ * transaction and with the same proof, for an own non-critical plan that
+ * needs exactly one approval. Without it the apply is unchanged.
+ */
+export const ApplyPlanRequestSchema = z.strictObject({
+  selfApprove: z
+    .strictObject({
+      planHash: Sha256DigestSchema.meta({
+        description: 'The plan hash the person reviewed; a different current hash refuses.',
+      }),
+      acknowledgeSelfApproval: z.literal(true).meta({
+        description: 'The person acknowledges approving their own plan (OD-9).',
+      }),
+    })
+    .optional()
+    .meta({
+      description:
+        'Apply and approve as myself in one step (Web App session only; never for critical plans or plans needing more than one approval).',
+    }),
+})
+
 export const SessionRevokeResultSchema = z
   .object({ revoked: z.int().min(0) })
   .meta({ id: 'SessionRevokeResult' })
@@ -442,13 +616,17 @@ export const SessionRevokeResultSchema = z
 export type FactorSummaryView = z.infer<typeof FactorSummarySchema>
 export type IdentityView = z.infer<typeof IdentityViewSchema>
 export type RoleBindingView = z.infer<typeof RoleBindingViewSchema>
+export type AccessReviewItem = z.infer<typeof AccessReviewItemSchema>
+export type AccessReview = z.infer<typeof AccessReviewSchema>
 export type SessionView = z.infer<typeof SessionViewSchema>
 export type FactorView = z.infer<typeof FactorViewSchema>
 export type EffectivePermission = z.infer<typeof EffectivePermissionSchema>
 export type Me = z.infer<typeof MeSchema>
 export type PolicySettingsView = z.infer<typeof PolicySettingsViewSchema>
+export type ApprovalRulesView = z.infer<typeof ApprovalRulesViewSchema>
 export type ApprovalView = z.infer<typeof ApprovalViewSchema>
 export type ApprovalQueueItem = z.infer<typeof ApprovalQueueItemSchema>
 export type AccessChangeView = z.infer<typeof AccessChangeViewSchema>
 export type InvitationDelivery = z.infer<typeof InvitationDeliverySchema>
 export type InvitationResponse = z.infer<typeof InvitationResponseSchema>
+export type ApplyPlanRequest = z.infer<typeof ApplyPlanRequestSchema>

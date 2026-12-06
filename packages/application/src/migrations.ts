@@ -123,21 +123,18 @@ export class MigrationUseCases {
   }
 
   /**
-   * A project-level migration read (lint, stream, stored bundles and their files) for a caller
-   * whose bindings cover the project, or at least one of its targets with `migration.status.get`
-   * (the same `migrations.read` permission, maturation F-07/F-08): a developer bound to staging
-   * may check and read the project's bundles, which are project source, not production state.
-   * The stream stays filtered per target. Without either, the refusal is the project's own
-   * (NOT_FOUND where the project is concealed), so existence is not revealed. A delegation
-   * restricted to tiers or targets gets no fallback (it never addresses a project).
+   * The project's own source reads (lint of submitted bundles, a stored bundle and its files)
+   * for a caller whose bindings cover the project, or at least one of its targets with
+   * `migration.status.get` (the same `migrations.read` permission, maturation F-07/F-08): a
+   * developer bound to staging may check and read the project's bundles, which are project
+   * source, never the state of a target. Nothing that shows other targets or tiers of the
+   * project (the promotion stream, a discard whose refusal names where a bundle is applied)
+   * uses this: those stay on `#project`, so a person who reads one target only gets the
+   * project's refusal. Without either, the refusal is the project's own (NOT_FOUND where the
+   * project is concealed), so existence is not revealed. A delegation restricted to tiers or
+   * targets gets no fallback (it never addresses a project).
    */
-  async #projectRead(
-    action: string,
-    caller: CallerLike,
-    projectId: string,
-    /** The target-level action that stands in for the project (the same permission). */
-    targetAction = 'migration.status.get',
-  ): Promise<void> {
+  async #projectRead(action: string, caller: CallerLike, projectId: string): Promise<void> {
     await this.#h.admit(this.#h.store, action, caller)
     if ((await getProject(this.#h.store, projectId)) === undefined) {
       throw new RegistryError('NOT_FOUND')
@@ -152,7 +149,7 @@ export class MigrationUseCases {
       (restricted.targetIds !== undefined || (restricted.tiers?.length ?? 0) < 2)
     for (const targetId of narrowed ? [] : await targetIdsOf(this.#h.store, projectId)) {
       if (
-        await this.#h.allowed(this.#h.store, targetAction, caller, {
+        await this.#h.allowed(this.#h.store, 'migration.status.get', caller, {
           kind: 'target',
           targetId,
         })
@@ -465,6 +462,7 @@ export class MigrationUseCases {
     ref: string,
     migrationId: string,
     idem?: Idempotency,
+    request: { readonly breakGlassGrantId?: string | undefined } = {},
   ): Promise<PlanView> {
     const target = await this.#target('migration.rollback.plan', caller, ref)
     return this.#h.plan(
@@ -473,7 +471,7 @@ export class MigrationUseCases {
       idem,
       async () => ({ kind: 'target', targetId: target.targetId }),
       (tx, actor) =>
-        planMigrationRollback(tx, this.#context(), actor, target.targetId, migrationId),
+        planMigrationRollback(tx, this.#context(), actor, target.targetId, migrationId, request),
     )
   }
 
@@ -486,7 +484,10 @@ export class MigrationUseCases {
     caller: CallerLike,
     ref: string,
     migrationId: string,
-    request: { readonly cleanup?: boolean | undefined },
+    request: {
+      readonly cleanup?: boolean | undefined
+      readonly breakGlassGrantId?: string | undefined
+    },
     idem?: Idempotency,
   ): Promise<PlanView> {
     const target = await this.#target('migration.resume.plan', caller, ref)
@@ -692,7 +693,7 @@ export class MigrationUseCases {
    * left out with no count (a count would say what the caller may not see).
    */
   async stream(caller: CallerLike, projectId: string): Promise<MigrationStream> {
-    await this.#projectRead('migration.stream.get', caller, projectId)
+    await this.#project('migration.stream.get', caller, projectId)
     return this.#h.store.transaction(
       'application.migrations.stream',
       (tx) =>
@@ -706,8 +707,9 @@ export class MigrationUseCases {
   /**
    * `migration.bundle.discard` (maturation F-10): a pending bundle that was applied nowhere and
    * will never be applied leaves the pending list, by an append-only record written with its
-   * audit event. `migrations.plan` on the project, or on one of its targets (checked as
-   * `migration.plan`): the bundle reached no database, so no tier's authority is bypassed.
+   * audit event. `migrations.plan` on the project itself: its refusal reasons (applied,
+   * partially applied, in use) speak of every target of the project, so a person bound to one
+   * target only gets the project's refusal (NOT_FOUND where the project is concealed).
    */
   async discard(
     caller: CallerLike,
@@ -715,7 +717,7 @@ export class MigrationUseCases {
     migrationId: string,
     request: BundleDiscardRequest,
   ): Promise<BundleDiscardResult> {
-    await this.#projectRead('migration.bundle.discard', caller, projectId, 'migration.plan')
+    await this.#project('migration.bundle.discard', caller, projectId)
     return this.#h.store.transaction('application.migrations.discard', async (tx) => {
       const result = await discardBundle(tx, {
         projectId,

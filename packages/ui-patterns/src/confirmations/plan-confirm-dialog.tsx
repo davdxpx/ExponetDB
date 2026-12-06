@@ -39,6 +39,21 @@ export interface PlanConfirmFacts {
    * Required for `critical`: without it the plan cannot be confirmed here.
    */
   readonly effect?: string
+  /**
+   * What the server says is typed (`PlanRead.confirmation.typed`, maturation
+   * P4). It can only add to what the class asks: the stricter of the two
+   * applies, so a missing or lighter value never lowers the ladder.
+   */
+  readonly typed?: 'none' | 'path' | 'path_and_effect'
+  /**
+   * The real subject as the server names it (maturation UXT findings): the row label
+   * ("Target", "Person", "Server") and what the typed text is ("the target path", "the
+   * person's name"). A plan without them keeps "Target" and "the target path".
+   */
+  readonly subjectLabel?: string
+  readonly typedName?: string
+  /** The sentence beside the production cue, in terms of the real subject. */
+  readonly productionCue?: string
 }
 
 export interface PlanConfirmDialogProps extends Omit<ConfirmDialogBaseProps, 'tier'> {
@@ -91,6 +106,10 @@ function factsOf(plan: PlanConfirmFacts): PlanConfirmFacts {
     planClass: plan.planClass,
     targetPath: plan.targetPath,
     ...(plan.effect === undefined ? {} : { effect: plan.effect }),
+    ...(plan.typed === undefined ? {} : { typed: plan.typed }),
+    ...(plan.subjectLabel === undefined ? {} : { subjectLabel: plan.subjectLabel }),
+    ...(plan.typedName === undefined ? {} : { typedName: plan.typedName }),
+    ...(plan.productionCue === undefined ? {} : { productionCue: plan.productionCue }),
   }
 }
 
@@ -107,8 +126,10 @@ function PlanConfirmBody({
   const shown = confirmed ?? factsOf(plan)
   // A plan always has a tier; a missing or unknown one is production (fails closed).
   const tier: PlanTier = shown.tier === 'nonprod' ? 'nonprod' : 'prod'
-  const typedNeeded = shown.planClass !== 'low' && shown.planClass !== 'standard'
-  const critical = shown.planClass === 'critical'
+  const typedNeeded =
+    (shown.planClass !== 'low' && shown.planClass !== 'standard') ||
+    (shown.typed !== undefined && shown.typed !== 'none')
+  const critical = shown.planClass === 'critical' || shown.typed === 'path_and_effect'
   const effect = shown.effect ?? ''
   const effectMissing = critical && effect.trim() === ''
   const bindingKey = JSON.stringify([shown.planHash, shown.tier, shown.planClass, effect])
@@ -123,7 +144,7 @@ function PlanConfirmBody({
     : critical
       ? {
           ready: typedPath.matches && typedEffect.matches,
-          reason: 'Type the target path and the effect exactly as shown to continue.',
+          reason: `Type ${shown.typedName ?? 'the target path'} and the effect exactly as shown to continue.`,
           onBlockedAttempt: () => {
             typedPath.markTried()
             typedEffect.markTried()
@@ -132,7 +153,7 @@ function PlanConfirmBody({
       : typedNeeded
         ? {
             ready: typedPath.matches,
-            reason: 'Type the target path exactly as shown to continue.',
+            reason: `Type ${shown.typedName ?? 'the target path'} exactly as shown to continue.`,
             onBlockedAttempt: typedPath.markTried,
           }
         : { ready: true, reason: '' }
@@ -151,6 +172,7 @@ function PlanConfirmBody({
     <ConfirmLayout
       {...layout}
       tier={tier}
+      {...(shown.productionCue === undefined ? {} : { productionCue: shown.productionCue })}
       action={action}
       onConfirm={confirm}
       gate={gate}
@@ -158,7 +180,7 @@ function PlanConfirmBody({
     >
       {children}
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
-        <dt className="text-foreground-light">Target</dt>
+        <dt className="text-foreground-light">{shown.subjectLabel ?? 'Target'}</dt>
         <dd>
           <MarkedCode text={shown.targetPath} />
         </dd>
@@ -190,7 +212,7 @@ function PlanConfirmBody({
       {typedNeeded && !effectMissing ? (
         <TypedConfirmationField
           expectedText={shown.targetPath}
-          expectedTextName="the target path"
+          expectedTextName={shown.typedName ?? 'the target path'}
           typed={typedPath}
           busy={action.locked}
           actionRef={actionRef}

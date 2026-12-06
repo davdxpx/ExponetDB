@@ -97,6 +97,11 @@ export interface ConfirmDialogBaseProps {
   readonly alternative?: ConfirmAlternative
   /** The tier the change applies to: production gets the reserved production frame and cue. */
   readonly tier?: PlanTier
+  /**
+   * The sentence beside the production cue, in the server's terms of the real subject
+   * (maturation UXT findings); "This changes a production target." when left out.
+   */
+  readonly productionCue?: string
 }
 
 type ContentSize = 'small' | 'medium' | 'large'
@@ -263,6 +268,7 @@ export function ConfirmLayout({
   destructive = false,
   alternative,
   tier,
+  productionCue,
   action,
   onConfirm,
   gate = READY,
@@ -308,7 +314,7 @@ export function ConfirmLayout({
                 <span className="rounded-full bg-production px-2 py-0.5 text-xs font-medium text-production-foreground">
                   Production
                 </span>{' '}
-                <span>This changes a production target.</span>
+                <span>{productionCue ?? 'This changes a production target.'}</span>
               </p>
             ) : null}
             <div>{description}</div>

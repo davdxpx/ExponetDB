@@ -110,7 +110,9 @@ class, so it reveals nothing the caller could not do otherwise).
 - `/oauth/authorize` redirects errors to the matched redirect URI with
   `error`, `state` and `iss`; until the client and its exact redirect URI
   are established it never redirects there and sends the browser to
-  `/oauth/error?reason=<fixed reason>` (no open redirector).
+  `/oauth/error?reason=<fixed reason>` (no open redirector). For a client
+  approved automatically under open registration it never redirects errors
+  at all (`reason=request_invalid`; maturation SEC-05, [oauth.md §4](../05-mcp/oauth.md)).
 - At `/api/v1` a bearer credential that is unknown, expired, revoked, of a
   disabled client or identity, or for the other resource is one answer:
   `UNAUTHENTICATED` (401) with `WWW-Authenticate: Bearer
@@ -148,11 +150,21 @@ later without changes).
 | `REAUTH_REQUIRED` | 401 | no | Fresh passkey/TOTP proof needed. |
 | `APPROVAL_COOLING_PERIOD` | 409 | yes | A `critical` self-approval is in its cooling period ([OD-9](../00-product/open-decisions.md#od-9-approval-model-for-a-one-person-organization)); apply again after `details.notBefore` with a fresh re-authentication (Wave 3A). |
 | `SELF_APPROVAL_UNACKNOWLEDGED` | 422 | no | An approval of one's own plan must carry the explicit acknowledgement (Wave 3A). |
+| `AUTHORIZATION_WINDOW_REFUSED` | 409 | no | No authorization window was created; details name the first plan (or none for the set) and the reason (`digest_mismatch`, `critical_plan`, `not_own_plan`, `not_active`, `other_client`, `plan_stale`, `policy_change`) (maturation D-8). |
+| `APPROVAL_BATCH_REFUSED` | 409 | no | A batch approval was refused as a whole, nothing approved; details name the first operation (or none for the set) and the reason (`digest_mismatch`, `critical_plan`, `kind_families_differ`, `classes_differ`, `tiers_differ`, `actors_unacknowledged`, `not_awaiting_approval`, `approval_expired`, `plan_stale`, `permission_denied`, `policy_denied`, `self_approval_unacknowledged`, `duplicate`, `not_found`) (maturation D-9). |
+| `SELF_APPROVAL_TWO_STEP` | 409 | no | An apply with `selfApprove` for a plan that cannot be self-approved in one step (details `reason`: `not_own_plan`, `no_approval_required`, `several_approvals_required`, `critical_plan`, `web_session_required`); nothing was applied (maturation D-7). |
 | `APPROVAL_EXPIRED` | 409 | no | [DECIDED] (VC-057, OD-64, 2026-11-02): the operation waited for an approval longer than the approval window (4 hours from the apply request); it is canceled by the worker and an approval is refused. |
 | `APPROVAL_NOT_PENDING` | 409 | no | Approving or rejecting an operation that does not await approval (Wave 3A). |
 | `APPROVAL_DUPLICATE` | 409 | no | The same person decides twice on one operation (Wave 3A). |
 | `BREAK_GLASS_REQUIRED` | 403 | no | Only a break-glass grant can override `details.rules`. |
 | `BREAK_GLASS_UNAVAILABLE` | 409 | no | `details.reason`: `notification_channel_not_configured` (an activation needs a channel that tells the owners; OD-21), `grant_not_usable` (the plan names a grant that is not the caller's, not on this target, expired, revoked or used up), `rule_not_overridable` (an activation names a rule break-glass cannot override). |
+| `BREAK_GLASS_GRANT_ENDED` | 409 | no | The grant a plan was made under was revoked or expired: an operation awaiting approval or queued is canceled or fails before it starts, the next migration of a running multi-migration operation does not start; `details.grantId`, `details.state` (maturation BG, 2026-12). |
+| `BREAK_GLASS_ALREADY_ACTIVE` | 409 | no | Rule `breakglass.one-active`: the person holds an active grant on a named target; `details.grantIds`. |
+| `BREAK_GLASS_LIMIT_REACHED` | 409 | no | Rules `breakglass.rate` and `breakglass.scope`: `details.limit` (`activations_per_day`, `grant_minutes_per_target`, `tier_duration`, `tier_uses`, `degraded_duration`, `degraded_uses`), `details.max`, `details.riskTier`. |
+| `BREAK_GLASS_REVIEW_OVERDUE` | 409 | no | Rule `breakglass.review-backlog`: reviews of the person's earlier grants are overdue; `details.grantIds`. |
+| `BREAK_GLASS_NOTIFICATION_DEGRADED` | 409 | no | Rule `breakglass.notification-minimum`: no external channel is enabled and the request did not acknowledge the degraded mode, or the policy requires a channel; `details.enabledChannels`, `details.degradedAllowed` (decision D-2). |
+| `BREAK_GLASS_REVIEW_NOT_INDEPENDENT` | 409 | no | A grant activated in degraded mode, or any grant while another owner or admin exists, is reviewed by someone other than its activator. |
+| `BREAK_GLASS_RULE_NOT_APPLICABLE` | 409 | no | An activation names a rule that cannot apply to the target (a production-only rule on a nonprod target); `details.rules`. |
 | `OPERATION_NOT_FOUND` | 404 | no | |
 | `OPERATION_CONFLICT` | 409 | yes | Exclusivity domain held by `details.blockingOperationId` and the request asked not to wait (`wait: false`, used by inline-plan actions); by default an accepted operation waits in `queued` with `waitingFor` instead. |
 | `OPERATION_NOT_CANCELABLE` | 409 | no | Wave 6: only an operation that has not started (`awaiting_approval`, `queued`) can be canceled; `details.state` names the state it is in. A running operation is never interrupted. |

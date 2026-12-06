@@ -45,7 +45,7 @@ docker exec -i "$run_id-pg" psql -q -U postgres -v ON_ERROR_STOP=1 -d postgres <
 url() { echo "postgres://$1:$(sed -n "s/^$1=//p" "$work/credentials")@$run_id-pg:5432/exponetdb_control"; }
 
 echo "== migrate (one-shot, exdb_migrate)"
-docker run --rm --network "$net" -e EXPONETDB_CONTROL_STORE_URL="$(url exdb_migrate)" -e EXPONETDB_LOG_LEVEL=warn \
+docker run --rm --network "$net" -e EXPONETDB_CONTROL_STORE_TLS=disable -e EXPONETDB_CONTROL_STORE_URL="$(url exdb_migrate)" -e EXPONETDB_LOG_LEVEL=warn \
   "$image" control-store migrate > "$work/migrate.json"
 installation="$(sed -n 's/.*"installationId": "\(ins_[0-9A-Z]*\)".*/\1/p' "$work/migrate.json" | head -1)"
 grep -q '"status": "current"' "$work/migrate.json"
@@ -59,7 +59,7 @@ start_role() {
   local role="$1" login="$2"
   shift 2
   docker run -d --name "$run_id-$role" --network "$net" \
-    -e EXPONETDB_CONTROL_STORE_URL="$(url "$login")" \
+    -e EXPONETDB_CONTROL_STORE_TLS=disable -e EXPONETDB_CONTROL_STORE_URL="$(url "$login")" \
     -e EXPONETDB_INSTALLATION_ID="$installation" \
     -e EXPONETDB_KEYRING="$keyring" \
     "$@" "$image" "$role" >/dev/null
@@ -132,7 +132,7 @@ done
 [ "$code" = 401 ] || { echo "/api/v1/me without a session answered $code" >&2; exit 1; }
 
 echo "== first-owner setup link from the image (standard output only)"
-docker run --rm --network "$net" -e EXPONETDB_CONTROL_STORE_URL="$(url exdb_serve)" \
+docker run --rm --network "$net" -e EXPONETDB_CONTROL_STORE_TLS=disable -e EXPONETDB_CONTROL_STORE_URL="$(url exdb_serve)" \
   -e EXPONETDB_PUBLIC_URL=http://localhost:18080 -e EXPONETDB_LOG_LEVEL=warn \
   "$image" bootstrap owner --email owner@example.test > "$work/owner.json"
 grep -q '"setupLink": "http://localhost:18080/setup#token=exsu_' "$work/owner.json" \

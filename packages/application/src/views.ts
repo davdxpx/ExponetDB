@@ -342,7 +342,7 @@ export async function operationView(
             o.actor_kind, o.actor_id, o.client_kind, o.client_id,
             to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
             to_char(o.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,
-            p.target_id, p.tier,
+            p.target_id, p.tier, t.path AS target_path,
             (SELECT e.detail->>'errorCode' FROM operations.operation_events e
               WHERE e.operation_id = o.operation_id AND e.detail ? 'errorCode'
               ORDER BY e.event_id DESC LIMIT 1) AS error_code,
@@ -368,6 +368,7 @@ export async function operationView(
                       'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
             END AS approval_expires_at
        FROM operations.operations o LEFT JOIN operations.plans p ON p.plan_id = o.plan_id
+       LEFT JOIN registry.targets t ON t.target_id = p.target_id
       WHERE o.operation_id = $1`,
     [operationId, APPROVAL_WINDOW_SECONDS],
   )
@@ -386,6 +387,8 @@ export async function operationView(
   const via = row.text('client_kind')
   const targetId = row.textOrNull('target_id')
   const tier = row.textOrNull('tier')
+  // Maturation F-16: the target's registry path (paths never change), so lists can show it.
+  const targetPath = row.textOrNull('target_path')
   const errorCode = row.textOrNull('error_code')
   const actor = actorOf(actorKind, actorId, via)
   const states = [
@@ -460,7 +463,10 @@ export async function operationView(
     verificationOutcome,
     subject: {
       targetId: isId('tgt', targetId) ? targetId : null,
-      targetPath: null,
+      targetPath:
+        isId('tgt', targetId) && targetPath !== null && TARGET_PATH.test(targetPath)
+          ? (targetPath as PlanView['subject']['targetPath'])
+          : null,
       clusterId: null,
       nodeId: null,
       tier: tier === 'prod' || tier === 'nonprod' ? tier : null,
@@ -941,8 +947,9 @@ export function resolutionOfOperation(o: {
       if (o.applyOutcome === 'not_applied' || o.applyOutcome === 'not_started') {
         return {
           kind: 'replan',
-          reason:
-            'Nothing was applied and the plan is consumed. Fix the cause (errorCode) and plan again.',
+          reason: o.kind.startsWith('migration.')
+            ? 'Nothing was applied and the plan is consumed. migrations[].condition names the cause and migrations[].nextSteps the way forward (revise: the same migration id with corrected files; discard: the bundle will never be applied; retry; fix_forward: a later bundle). Then plan again.'
+            : 'Nothing was applied and the plan is consumed. Fix the cause (errorCode) and plan again.',
         }
       }
       if (o.applyOutcome === 'partially_applied') {
