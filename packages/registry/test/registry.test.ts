@@ -11,6 +11,7 @@ import {
   sessionEndpoints,
 } from '../src/index.ts'
 import type { EndpointRecord } from '../src/records.ts'
+import { underLock } from '../src/register.ts'
 import { managedScope, parseCaBundle, tlsServerNameFor } from '../src/validate.ts'
 
 /** Pure registry rules: TLS names, CA bundles, managed scopes, endpoint order, plan content. */
@@ -182,5 +183,55 @@ describe('refused credential logins', () => {
       status: 'pending',
       reason: 'connection_lost',
     })
+  })
+})
+
+describe('underLock (REV-DBX R3-2)', () => {
+  const failingRelease = async () => {
+    throw new Error('connection terminated')
+  }
+  it('keeps the failure in flight when the release throws after it, and reports the release', async () => {
+    const reported: unknown[] = []
+    const stampFailed = new Error('stamp_failed')
+    await expect(
+      underLock(
+        failingRelease,
+        async () => {
+          throw stampFailed
+        },
+        async (e) => {
+          reported.push(e)
+        },
+      ),
+    ).rejects.toBe(stampFailed)
+    expect(reported).toHaveLength(1)
+    // A reporter that fails itself changes nothing.
+    await expect(
+      underLock(
+        failingRelease,
+        async () => {
+          throw stampFailed
+        },
+        async () => {
+          throw new Error('audit down')
+        },
+      ),
+    ).rejects.toBe(stampFailed)
+  })
+  it('throws a release failure when nothing else failed, and returns the result otherwise', async () => {
+    await expect(
+      underLock(
+        failingRelease,
+        async () => 'ok',
+        async () => undefined,
+      ),
+    ).rejects.toThrow('connection terminated')
+    await expect(
+      underLock(
+        async () => undefined,
+        async () => 'ok',
+        async () => undefined,
+      ),
+    ).resolves.toBe('ok')
   })
 })

@@ -258,9 +258,14 @@ the adoption is applied, node capabilities stay unavailable for it.
   registered database, so it is run again after a database is registered);
   nothing is recorded. A stamp transaction that fails before `COMMIT` was
   rolled back by the server, so the operation is `failed`/`not_applied` with
-  `stamp_failed` and the target stays `registered`; planning the same database
-  again with the same path resumes it. Only a failure of `COMMIT` itself leaves
-  the outcome to reconciliation. Each reason has its own remediation
+  `stamp_failed`, and the target and its placement stay `registered` on
+  purpose (the remediation says so): planning the same database again with
+  the same path (product, project, environment) resumes it, and another path
+  for that database is refused while it is placed there. Only a failure of
+  `COMMIT` itself leaves the outcome to reconciliation; a failure to release
+  the schema lock after a failed stamp never replaces `stamp_failed` (it is
+  recorded as the step `schema_lock_release_failed`; the server releases the
+  session's advisory lock when the session ends; REV-DBX R3-2). Each reason has its own remediation
   ([`error-model.md`](./error-model.md)). A database placed for a target that
   is still `registered` reports `placement.targetState: registered`; the Web
   App's register page offers it as "registration not finished" with the path

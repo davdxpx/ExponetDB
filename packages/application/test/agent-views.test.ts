@@ -200,6 +200,9 @@ describe('failureOf', () => {
     expect(own.failure?.remediation).toMatch(/bootstrap SQL again/)
     const stamp = failureOf('failed', 'TARGET_REGISTRATION_REFUSED', null, 'stamp_failed')
     expect(stamp.failure?.remediation).toMatch(/rolled back; nothing in the database changed/)
+    // REV-DBX R3-1: the target stays registered on purpose, and the way back is named.
+    expect(stamp.failure?.remediation).toMatch(/stay recorded as registered \(not active\) on purpose/)
+    expect(stamp.failure?.remediation).toMatch(/same database with the same .*same target path/)
     // A reason without its own fix keeps the code's remediation.
     expect(
       failureOf('failed', 'TARGET_REGISTRATION_REFUSED', null, 'other_target').failure?.remediation,
