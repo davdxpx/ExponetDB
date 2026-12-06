@@ -374,3 +374,71 @@ for, not a defect of the change.
 | `bun run ui-safety` | holds (1123 files, 1 documented exception) |
 | `bun run third-party` | holds (171 files) |
 | `bun run boundaries` | holds (44 components) |
+
+## Round 3: re-review at `506bde3a` (round-2 walkthrough fixes)
+
+| | |
+|---|---|
+| Reviewed | `feat/maturation-web-lifecycle` at `506bde3a`, fast-forwarded from `main` `53eceba3`. WEB-1's commits after `53eceba`: `5b30a34`, `d416227`, `310e63a`, `f5145e6`, `ad464c2`, `047f441`, `d063559`, `56e2db6`, `f3c3cf4`, `d74bdd4`, `8b156cd`, `a10e602`, `506bde3`, with `WEB-1.md` and `WEB-BUNDLE.md` |
+| Lab | Rebuilt with `up.sh --rebuild` (image `exponetdb-walkthrough:506bde3a23c3`). The disposable test servers had to be removed and recreated after the container restart, as in round 2. |
+| Date | 2026-12-06 |
+
+### Verdict (round 3)
+
+**Merge after fixes. One P1:** `bun run boundaries` is red because of this
+change (R3-1). Two P2s and some P3s can follow. Every round-1 and round-2
+finding is fixed except R2-2 (backup prerequisites) and P2-6 (repository
+lifecycle in a browser), which stay open.
+
+### Findings
+
+#### R3-1 (P1) `bun run boundaries` fails: a web test imports server package source — CONFIRMED
+
+- **Where.** `apps/web/test/sql/sql-model.test.ts:2`: `import { validateBundle } from '../../../../packages/migrations/src/format/bundle.ts'`, added in `8b156cd`. The import is absent at `53eceba`.
+- **Evidence.** `bun run boundaries` → `apps/web/test/sql/sql-model.test.ts → packages/migrations/src/format/bundle.ts: boundary:web`, exit 1. The other repository checks pass.
+- **Why P1.** A required repository check goes red on merge. The relative path also gets around the package boundary that keeps server code out of the Web App, even in tests.
+- **Fix.** Keep the cross-check, but put it where the boundary allows it: a test under `packages/migrations` (or `tooling/`) that imports the web's draft builder through an allowed path, or a contracts-level fixture both sides test against. An allowlist entry for this edge, with a reason, is the alternative; the boundary owner decides.
+
+#### R3-2 (P2) The Web App's SQLSTATE "transient" set is wider than the server's, and no test ties them — CONFIRMED
+
+- **Where.** Web: `features/changes/operation-page.tsx` (`RETRY_KIND_BY_CODE`, `retryKind`). Classes `08`, `40`, `57`, `72` and `55006`, `55P03` read as transient; `53`, `58`, `F0`, `57P04`, `53400` as environment. Server: `packages/application/src/views.ts:1187-1189`. Only `MIGRATION_LOCK_TIMEOUT`, class `40` and `55P03` are transient, and that decides whether `retry` comes before `fix_forward` in `nextSteps`.
+- **Scenario.** A migration fails with `57014` (`query_canceled`, also the code of a statement timeout) or `08006`. The server orders `fix_forward` first (not transient). The page words the retry as transient ("clears by itself"). For a statement timeout that is wrong: the same statement times out again. The commit says the table mirrors MIG's, but MIG's table is narrower, and `test/changes/operation-page.test.tsx:844-851` tests the web table alone.
+- **Fix.** Until the server sends the kind, take the transient wording only for the server's own set, or derive the wording from the order of `nextSteps` (`retry` first means transient). Add a test that imports nothing from the server but pins the same codes as `views.ts`, plus a contracts-level constant both sides use when MIG adds the field. Treat `57014` as "other".
+
+#### R3-3 (P2) "Correct verify.sql" on the operation page has no permission gate and appears for pending and errored runs — CONFIRMED (code)
+
+- **Where.** `features/changes/operation-page.tsx:1255-1270`. The ledger's offer checks `migrations.plan` (`ledger-section.tsx`, `mayPlan`); the operation page offers `ReviseButton mode="verify"` for every run with `status !== 'passed'` and no permission check.
+- **Scenario.** A viewer, or a developer without `migrations.plan` on the project, reading a failed operation is offered a sheet whose submit the server refuses (`ingestBundles` is `migration.bundle.ingest` → `migrations.plan`). A run that is still `pending` (being verified), or one that is `error` (the checks could not run, for example a lost connection), is also offered "correct verify.sql", although nothing shows that verify.sql is wrong.
+- **Fix.** Gate it like the ledger (`holdsAt(me, 'migrations.plan', …)`) and offer it only for `failed` and `partial`.
+
+#### R3-4 (P3) Polish and smaller risks
+
+- **Verify revision.** The page cannot change what the checksum covers. In verify mode up.sql is read-only, the stored `migration.yaml` is reused unless the rollback block changes (`revise.tsx:222-249`), and the server classifies the ingest (`verify_revision` only when the apply checksum is the same, `rest/migrations.ts:159-161`) and refuses a new apply checksum for an applied id. Two loose ends: the result's `status` is not checked (an `unchanged` ingest still reads "stored as revision N", `revise.tsx:290`), and verify mode still requires the execution-role alias and search path, which a verify revision does not use. PLAUSIBLE: if `defaults` filled a manifest field the stored manifest left out, the server would refuse with `MIGRATION_CHECKSUM_MISMATCH`, with no explanation for the person.
+- **Infrastructure pages for a developer.** The rail still offers Infrastructure (`requires: []`), and Clusters then shows a refusal for the developer. This is not a hidden-usable violation, just short of F-9's aim.
+- **Catalog chunk headroom.** `catalog-changes` is at 9.0 of 10.0 kB and `catalog-break-glass` at 4.2 of 5.0 kB. The next screens in those areas will need a ceiling decision.
+- **R2-2 still open.** The backup prerequisites panel still counts any live repository, including `adopted_observed`, as "in place" (`backup-prerequisites.tsx`).
+
+### Focus questions answered
+
+1. **Navigation hiding is defense in depth only — holds.** `heldPermissions(me)` is every permission in `Me.effectivePermissions` at any scope (`holds-at.ts`), and `navItemShown` hides a page only when a `permission:` requirement is held nowhere. The gated pages match their contract actions: Access pages → `access.read` (`identity.list`, `role.list`, `access_review.list`, `service_account.list`, `oauth.client.list`); Audit → `audit.read`; Policies → `access.read` (`policy_settings.get`); Notifications → `policy.manage` (`me.notifications.list`, `notify.channel.list`); Break-glass → `policy.manage` or `breakglass.activate` (`/me/break-glass-grants`). Against the six built-in roles (`contracts/src/roles.ts`), no role holds `policy.manage` without `access.read`, so nothing usable is hidden. Scoped bindings count at any scope. A time-bound binding appears once it is live in `effectivePermissions`. Direct URLs as developer and viewer (`/audit`, `/access/people`, `/settings/policies`, `/settings/notifications`, `/settings/break-glass`) each showed the refusal state (lab crawl).
+2. **"Correct verify.sql" cannot change up.sql or anything the apply checksum covers.** See R3-4; the server is the guard. The ledger offers it only for a failed verification with `migrations.plan`; the operation page does not gate it (R3-3).
+3. **down.sql authoring.** `rollback-draft.ts` matches failure-and-recovery §3: optional, never runs by itself (not on a failed apply, not afterwards), its own rollback plan with approval on production, forward fix preferred, the three safety classes worded as in the §3 table, and lossy or unsafe makes the plan critical. Nothing suggests an automatic rollback.
+4. **Mirrored SQLSTATE table.** It drifts already, and no test catches it (R3-2).
+5. **Accessibility, budgets and raw keys.** axe (WCAG 2 A/AA, 2.1 AA, 2.2 AA) found no violation on 14 pages × 3 roles at 1280 px, injected under `bypassCSP` in the test browser only: the app's strict CSP blocks inline scripts, as it should. No raw message keys were found; the dotted strings found were audit action names (data), a permission name in a "needs" sentence, and an example path. The PageNav fades are `aria-hidden`, and the Policies buttons have a named-button e2e axe test (`047f441`). Budgets: entry 228.3 of 260 kB, so R2-3 is resolved by WEB-BUNDLE's catalog split; every catalog chunk is under its ceiling. R2-1 (focus after "Verify again" from the row menu) is fixed: focus returns to "Actions for customers-and-orders".
+
+### Commands run (round 3, at `506bde3a`)
+
+| Command | Result |
+|---|---|
+| `bash tooling/dev/walkthrough/up.sh --rebuild` | lab from `506bde3a`, seeded |
+| Playwright crawl with axe: owner, developer, viewer, 14 pages, 1280 px | rail per role as expected; refusals on direct URLs; axe clean; no raw keys |
+| `bun run --cwd apps/web typecheck` | pass |
+| `bun run --cwd apps/web build` (budgets) | pass; entry 228.3/260 kB, catalog chunks within ceilings |
+| `vitest run`, full `apps/web` | 194 files, 2785 tests, pass |
+| `vitest run`, `packages/ui-patterns` | 95 files, 1164 tests, pass |
+| `vitest run`, `packages/ui-data` | 41 files, 778 tests, pass |
+| `bun run test:e2e` | 10 files, 53 tests, pass |
+| `bun run check` (Biome, 2674 files) | pass |
+| `bun run ui-safety` | holds (1183 files, 1 exception) |
+| `bun run third-party` | holds (171 files) |
+| `bun run boundaries` | **fails** (R3-1) |
