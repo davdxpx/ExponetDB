@@ -37,6 +37,10 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
     'target',
     'targetPages',
     'projects',
+    // The break-glass banner of every signed-in page and what it shows (BG-UI).
+    'breakGlassShell',
+    // The shared form dialog, opened on pages of several areas.
+    'dialogs',
   ],
   // Plans, operations and their failures: every signed-in page can open one.
   changes: ['changes', 'errorCodes', 'sqlstate', 'migrationFailure', 'planLint', 'planLineage'],
@@ -64,7 +68,7 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
     'audit',
   ],
   // The slot for the break-glass copy: its workstream adds its messages part here.
-  'break-glass': [],
+  'break-glass': ['breakGlass'],
 }
 
 type ChunkModule = { readonly messages: Readonly<Record<string, string>> }
@@ -115,7 +119,16 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
   ) {
     chunks.add('admin')
   }
-  if (anyUnder(path, ['/settings/break-glass', '/approvals'])) chunks.add('break-glass')
+  if (
+    anyUnder(path, [
+      '/settings/break-glass',
+      '/settings/notifications',
+      '/approvals',
+      '/changes/plans',
+    ])
+  ) {
+    chunks.add('break-glass')
+  }
   return [...chunks]
 }
 

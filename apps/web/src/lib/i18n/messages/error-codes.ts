@@ -169,7 +169,7 @@ export const errorCodeMessages = {
   'errorCode.PLAN_STALE': 'The plan no longer matches the target. Create a new plan.',
   'errorCode.POLICY_DENIED': 'A policy rule denies this change.',
   'errorCode.PRECONDITION_FAILED':
-    'The object changed since it was observed; the inline precondition no longer matches.',
+    'A precondition of this action is not met: the object changed since it was observed, or a setup step of the installation is missing.',
   'errorCode.PRODUCTION_CONFIRMATION_REQUIRED':
     'Production authority needs an explicit confirmation in the request.',
   'errorCode.QUERY_CANCELED': 'The query was canceled before it finished; no rows are returned.',

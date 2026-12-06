@@ -1,5 +1,7 @@
+import { breakGlassShellMessages } from '../messages/break-glass-shell.ts'
 import { connectDeniedMessages } from '../messages/connect-denied.ts'
 import { connectSheetMessages } from '../messages/connect-sheet.ts'
+import { dialogMessages } from '../messages/dialogs.ts'
 import { executionRolesMessages } from '../messages/execution-roles.ts'
 import { fleetMessages } from '../messages/fleet.ts'
 import { infrastructureMessages } from '../messages/infrastructure.ts'
@@ -21,4 +23,6 @@ export const messages = {
   ...targetMessages,
   ...targetPageMessages,
   ...projectsMessages,
+  ...breakGlassShellMessages,
+  ...dialogMessages,
 } as const
