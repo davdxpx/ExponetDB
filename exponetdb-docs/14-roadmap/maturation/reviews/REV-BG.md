@@ -644,3 +644,45 @@ the worker retries on its next run, and the acceptance answers `CONTROL_PLANE_DE
 
 **Fix:** lock the batch's grant rows `FOR UPDATE` in id order at the start of each lifecycle step
 (as revoke-all does), or process each grant in its own transaction.
+
+## 13. Round 9 (`86cc914..68b45bd`, 2026-12-06)
+
+**Verdict: merge.** R8-1 is fixed for grant rows. A residual of the same pattern on identity rows
+remains (R9-1, P3, fails closed).
+
+| Item | Result |
+|---|---|
+| `breakglass.hold_grants(text[])` (new bundle `01M96G9ST4PVC4CPVXT2PFJSH8_breakglass-worker-grant-hold`) | `SECURITY DEFINER`, `SET search_path = ''`, owner `exdb_migrate`, everything schema-qualified. It locks only rows of `breakglass.grants` whose id is in the argument, in id order, `FOR KEY SHARE` (the weakest row lock: it conflicts only with `FOR UPDATE`, key updates and deletes; a revocation's `UPDATE … revoked_at` and an approval's `FOR SHARE` are not blocked). It returns only the number of rows held, and the worker already has `SELECT` on the table, so nothing leaks. An unknown id is ignored. `EXECUTE` is revoked from `PUBLIC` and granted to `exdb_worker` only, which `verify.sql` checks (not serve, gateway or public; definer, owner and search path checked too). Abuse is bounded: the worker could already take the same lock through any foreign-key insert, and a waiter is cut off by the 30 s statement timeout. |
+| Additivity and `dependsOn` | One new function, no change to an earlier bundle; it depends on `notification-outbox` (`01M93WN1ZZDNKQ52TNYJ73X5JG`), the end of the break-glass chain. The bundle graph already has several heads (e.g. `bundle-discards`), so this is coherent. Whichever of this bundle and APR's lands second re-chains if the runner requires it. `golden:history` (against `53eceba`): 21 frozen bundles byte-identical, nothing newly frozen. |
+| Lifecycle steps | expiry, system revocations, reviews (due and overdue as one union), escalation (grants of all due activations collected first) and the F-9 sweep each call `hold_grants` with every grant they will touch before the first event insert, plan or operation lock or audit write. Each step is its own transaction. |
+| Suites on `68b45bd` | `typecheck`, `check`, `boundaries`, `golden:check`, `verify:generated`, `secrets` pass. **Whole `apps/server` integration 39 files, 538 passed** (incl. the new R8-1 test); `apps/server` unit 239; registry 19 + 64; auth 137 + 161; operations 17 + 63; control-store 28 + 119. |
+
+### R9-1 (P3, lock cycle CONFIRMED in isolation, trigger PLAUSIBLE) The same pattern on identity rows
+
+After a transaction has appended audit, it often inserts in-product notifications. The foreign key
+`notify.notifications.recipient_identity_id` takes `FOR KEY SHARE` on each recipient's
+`auth.identities` row, i.e. **audit chain → identity**. The identity-first paths take the opposite
+order: they lock the identity `FOR UPDATE` and then write audit (sign out everywhere,
+`end_for_identity` in every recovery and erase, `lockIdentityFirst` in a binding create or delete).
+Plain `UPDATE`s of an identity, such as disable, are `NO KEY UPDATE` and do not conflict.
+
+Reproduced with the two lock steps alone: A locks an admin's identity `FOR UPDATE` and then asks
+for the chain; B holds the chain and inserts a notification for that admin. Result:
+`["A ok", "B 40P01"]`.
+
+Paths that write audit and then notifications in the same transaction:
+- the worker's system-revocation, review-overdue and escalation steps (audit, then `tell`, for
+  each grant after the first);
+- `announceAbandoned` (per delivery);
+- serve's `#revokeOne` (audit, then the owners' and admins' notifications) and revoke-all;
+- an activation on several targets (the second target's notifications come after the first
+  target's audit).
+
+The competitor is an owner or admin recipient who signs out everywhere, recovers, or whose binding
+changes at that moment. It fails closed: one side rolls back and is retried, by the worker on its
+next run or by the caller after `CONTROL_PLANE_DEGRADED`.
+
+**Fix:** in those transactions take the recipients' identity rows `FOR KEY SHARE` in id order
+before the first audit append (identity first, as everywhere else), or write all notifications
+before any audit event. A test like BG's R8-1 test, with a recipient's sign-out everywhere,
+would pin it.
