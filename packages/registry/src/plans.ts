@@ -25,7 +25,13 @@ import {
   type StoredActionClass,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
-import { controlStoreSigns, readMarker, sql, TargetError } from '@exponetdb/postgres'
+import {
+  controlStoreSigns,
+  ledgerOwnerCanCreate,
+  readMarker,
+  sql,
+  TargetError,
+} from '@exponetdb/postgres'
 import { type Connector, sessionEndpoints } from './connect.ts'
 import { conflict, RegistryError, registrationRefused } from './errors.ts'
 import { inspectDatabase } from './inspect.ts'
@@ -1272,6 +1278,10 @@ async function inspectForRegistration(
     )
     if (schema[0]?.bool('present') === true) {
       throw registrationRefused('schema_exists_without_marker')
+    }
+    // UXT-2 round 2 F-N1: without the per-database grant the stamp cannot create the ledger.
+    if (!(await ledgerOwnerCanCreate(opened.session))) {
+      throw registrationRefused('ledger_owner_cannot_create')
     }
     return { markerBefore: 'absent', oid }
   } finally {
