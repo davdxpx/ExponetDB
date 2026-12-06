@@ -3,6 +3,7 @@ import {
   type ConfirmationRequirements,
   isActionId,
   isBuiltInRoleId,
+  PERMISSIONS,
   rolePermissions,
 } from '@exponetdb/contracts'
 import type { Queryable } from '@exponetdb/control-store'
@@ -102,10 +103,28 @@ async function scopeText(q: Queryable, scope: JsonValue | undefined): Promise<st
   return 'an unknown scope'
 }
 
-/** The permissions a built-in role carries, as one line (UXT-3 N-1). */
-function permissionsText(role: string | undefined): string {
+/**
+ * The permissions a built-in role carries, as one line (UXT-3 N-1). For a
+ * service account the human-only permissions are left out: the engine never
+ * grants them to a non-human principal (REV-ACC R-17).
+ */
+function permissionsText(role: string | undefined, service: boolean): string {
   if (role === undefined || !isBuiltInRoleId(role)) return 'not known'
-  return cut(rolePermissions(role).join(', '))
+  return cut(
+    rolePermissions(role)
+      .filter((p) => !service || !PERMISSIONS[p].humanOnly)
+      .join(', '),
+  )
+}
+
+async function isServiceIdentity(q: Queryable, identityId: string | undefined): Promise<boolean> {
+  if (identityId === undefined || !isId('idn', identityId)) return false
+  const { rows } = await q.query(
+    'application.plan_summary.identity_kind',
+    'SELECT kind FROM auth.identities WHERE identity_id = $1',
+    [identityId],
+  )
+  return rows[0]?.text('kind') === 'service'
 }
 
 /** A binding's role, scope and end, read from the Control Store (null end: none). */
@@ -204,7 +223,12 @@ export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summa
         fact('person', 'Person', identity === undefined ? 'not named' : await nameOf(q, identity)),
         fact('role', 'Role', role ?? 'not named'),
         fact('scope', 'Applies to', await scopeText(q, content['scope'])),
-        fact('allows', 'What the role allows there', permissionsText(role), false),
+        fact(
+          'allows',
+          'What the role allows there',
+          permissionsText(role, await isServiceIdentity(q, identity)),
+          false,
+        ),
         fact('ends', 'Access ends', ends === undefined ? 'no end (until removed)' : ends, false),
         ...(purpose === 'incident' ? [fact('purpose', 'Purpose', 'incident access', false)] : []),
         ...(reason === undefined ? [] : [fact('reason', 'Reason', reason)]),

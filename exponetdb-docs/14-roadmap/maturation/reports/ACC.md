@@ -262,3 +262,12 @@ Not done, with the reason:
   N-13.
 - **UXT-3 N-6, N-8, N-9, N-10, N-11**: refusal texts and break-glass wording (WEB, BG, AGT).
 
+## 9. Review REV-ACC round 5 (on `baba2ea0`: merge, no P0 to P2) and its P3s
+
+| Finding | Resolution | Proof |
+|---|---|---|
+| R-16: an empty environment could be re-tiered after a plan said "production: no" | An environment scope reports its tier only while it holds a live target; otherwise `unknown` (treated as production). | `access-review.int.test.ts`: an environment with a target is `false`, an empty one is `unknown` before and after re-tiering. |
+| R-17: a service account's "allows" list named human-only permissions | The list leaves out the human-only permissions for a service account. | `http-approval-ux.int.test.ts`: an operator binding for a service account lists `nodes.operate`, not `plans.approve`, `restore.execute` or `diagnostics.read_sensitive`. |
+| R-18: `/me` read the whole binding history | `recentlyEndedBindings`: the 7-day window on the database clock and `LIMIT 50` in SQL. | `binding-expiry.int.test.ts`: a binding ended 8 days ago is not listed. |
+| Pre-existing (Wave 3A): `GET /role-bindings` cut at `limit` with `nextCursor` always null | `pageRoleBindings`: state filter in SQL, `limit + 1`, keyset cursor `rb1_…`, foreign cursor `VALIDATION_FAILED`; the CLI `access bindings` follows it. | `access-review.int.test.ts` (more than 520 bindings over pages of 100), `http-auth.int.test.ts` (REST pages), `apps/cli/test/backups.test.ts` (`--all` reads both pages, `--limit 1` names `--cursor`). |
+

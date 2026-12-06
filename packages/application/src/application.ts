@@ -30,7 +30,6 @@ import {
   inviteIdentity,
   isStepUpAction,
   listIdentities,
-  listRoleBindings,
   listRoles,
   listWindows,
   loadSession,
@@ -46,6 +45,7 @@ import {
   type PlanActor,
   type PlanSetEntry,
   type Principal,
+  pageRoleBindings,
   passwordLogin,
   planIdentityChange,
   planPolicySettingsUpdate,
@@ -1602,15 +1602,17 @@ export class Application {
       readonly identity?: IdentityId | undefined
       readonly state?: 'active' | 'revoked' | undefined
       readonly limit: number
+      readonly cursor?: string | undefined
     },
-  ): Promise<{ items: RoleBindingView[]; nextCursor: null }> {
+  ): Promise<{ items: RoleBindingView[]; nextCursor: string | null }> {
     await this.#authorize(this.#d.auth.store, 'role_binding.list', caller, INSTALLATION)
-    const all = await listRoleBindings(this.#d.auth.store, {
-      ...(query.identity === undefined ? {} : { identityId: query.identity }),
-      includeRevoked: query.state === 'revoked',
+    // REV-ACC round 5: a real page (state filtered in SQL, limit + 1, a cursor), never a cut list.
+    return pageRoleBindings(this.#d.auth.store, {
+      identityId: query.identity,
+      state: query.state ?? 'active',
+      limit: query.limit,
+      cursor: query.cursor,
     })
-    const items = all.filter((b) => query.state === undefined || b.state === query.state)
-    return { items: items.slice(0, query.limit), nextCursor: null }
   }
 
   /** The access review (authorization.md §3.3): live bindings reaching production. */

@@ -351,13 +351,19 @@ A role binding may carry an **end** (`expiresAt`):
   names the person, role and scope, **what the role allows there** (the role's permissions
   from the catalog), the end ("no end (until removed)" without one), and for the incident
   preset its purpose and reason. A removal plan names the binding's role, scope and end (read
-  from the binding). Whether a narrower incident role should exist is
+  from the binding). For a service account the list leaves out the human-only
+  permissions the engine never grants it (REV-ACC R-17). Whether a narrower incident role should exist is
   [OD-96](../00-product/open-decisions.md#od-96-a-built-in-incident-role-that-reads-rows-and-nothing-more).
 - **What the person sees** (round 2, UXT-3 N-4, UXT-4 N2): `GET /me` lists the caller's own
   live bindings with `scopeName` and `expiresAt`, and `recentlyEnded`, their own bindings that
   ended in the last 7 days (expired, removed, ended by erasure), so a page can say "your access
   to X ended at T". It reveals nothing about bindings the caller never held. Every binding view
   (`GET /role-bindings`, `/me`) carries `scopeName`.
+- **The production frame of a binding plan** (`analysis.coversProduction`): a target scope by
+  its registry tier; an environment scope by its tier only while it holds a live target (its
+  tier is then fixed by the registry's guards), else `unknown`, which the frame treats as
+  production, because an empty environment may still be re-tiered (REV-ACC R-16); global,
+  product and project scopes `true`. Fail closed throughout.
 - **One minimum end, 30 minutes** (round 2, UXT-4 N1): the contract
   (`ROLE_BINDING_EXPIRY.minMinutes`), the server and the docs agree; the Web form offers 30
   minutes as its shortest end.

@@ -259,9 +259,12 @@ function sessionReauth(actor: PlanActor) {
 
 /**
  * Whether a binding scope reaches production, for the plan's frame: a target
- * by its registry tier, an environment by its declared tier; `'unknown'` when
- * the registry does not know the id; a global, product or project scope is
- * `true` (it may cover production targets now or later; fail closed).
+ * by its registry tier, an environment by its declared tier while it holds a
+ * live target (its tier is then fixed by the registry's guards); `'unknown'`
+ * for an environment without a live target (it may still be re-tiered, REV-ACC
+ * R-16) or an id the registry does not know, which the frame treats as
+ * production; a global, product or project scope is `true` (it may cover
+ * production targets now or later). Fail closed throughout.
  */
 async function scopeCoversProduction(
   q: Queryable,
@@ -273,10 +276,14 @@ async function scopeCoversProduction(
     'auth.binding.covers_production',
     scope.kind === 'target'
       ? 'SELECT tier FROM registry.targets WHERE target_id = $1'
-      : 'SELECT tier FROM registry.environments WHERE environment_id = $1',
+      : `SELECT CASE WHEN EXISTS (SELECT FROM registry.targets t
+                                   WHERE t.environment_id = e.environment_id
+                                     AND t.state <> 'decommissioned')
+                     THEN e.tier END AS tier
+           FROM registry.environments e WHERE e.environment_id = $1`,
     [scope.kind === 'target' ? scope.targetId : scope.environmentId],
   )
-  const tier = rows[0]?.text('tier')
+  const tier = rows[0]?.textOrNull('tier')
   return tier === 'prod' ? true : tier === 'nonprod' ? false : 'unknown'
 }
 
