@@ -1217,7 +1217,12 @@ describe('the authorized caller through node operations (F9)', () => {
       201,
       undefined,
     ])
-    expect(planned.body.actor).toEqual({ kind: 'service', identityId: account.id, via: 'ci' })
+    expect(planned.body.actor).toEqual({
+      kind: 'service',
+      identityId: account.id,
+      via: 'ci',
+      agent: true,
+    })
     const applied = await bearer(key.secret, `/api/v1/plans/${planned.body.id}/apply`, 'POST', {})
     expect(applied.body).toMatchObject({ state: 'awaiting_approval' })
     await drive()

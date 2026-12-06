@@ -2,32 +2,48 @@ import type { MigrationLintResult, SqlClassification } from '@exponetdb/sdk/oper
 import { Button, copyToClipboard, Input, Label, Textarea, toast } from '@exponetdb/ui'
 import type { SqlEditorProps } from '@exponetdb/ui-data'
 import {
-  ConfirmDialog,
+  type ActionFailure,
   FailedReadState,
+  FailureReport,
   LoadingState,
   MarkedCode,
   type ReadFailure,
   UntrustedText,
   useNavigate,
 } from '@exponetdb/ui-patterns'
-import { type ComponentType, type ReactNode, Suspense, useId, useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import {
+  type ComponentType,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { withReauth } from '../../lib/api/reauth.ts'
 import { t } from '../../lib/i18n/i18n.ts'
-import { actionError } from '../plans/failure.ts'
+import { actionError, failureOf as actionFailureOf } from '../plans/failure.ts'
 import { planPath } from '../plans/plan-model.ts'
+import { executionRolesQuery } from '../projects/execution-roles-page.tsx'
 import { nounPhrase } from '../target/phrases.ts'
 import {
   allClasses,
   type BundleDraftInput,
   bundleDirectory,
   type DeclaredCompatibility,
+  defaultAlias,
+  draftDefaults,
+  EXECUTION_ALIAS,
   MIGRATION_NAME,
   MIGRATION_NAME_MAX,
   manifestText,
   needsNonTransactional,
   newUlid,
   parseDependencies,
+  parseSearchPath,
   suggestedCompatibility,
   verifySkeleton,
 } from './sql-model.ts'
@@ -84,6 +100,24 @@ export function DraftPanel(props: {
   const [verify, setVerify] = useState(() => verifySkeleton(props.classification))
   const [lint, setLint] = useState<LintState>({ state: 'idle' })
   const [planning, setPlanning] = useState(false)
+  const [planFailure, setPlanFailure] = useState<ActionFailure | undefined>(undefined)
+  // The execution role and search path the migration runs with: the project defaults the CLI
+  // sends from exponetdb.project.yaml (they are part of the apply checksum). The aliases come
+  // from the project's execution roles; the server resolves the alias through that map only.
+  const roles = useQuery(executionRolesQuery(client, props.projectId))
+  const aliases = Object.keys(roles.data?.defaults ?? {}).sort()
+  const [chosenAlias, setAlias] = useState<string | undefined>(undefined)
+  const alias = chosenAlias ?? defaultAlias(aliases) ?? ''
+  const [searchPath, setSearchPath] = useState('public')
+  const schemas = parseSearchPath(searchPath)
+  const aliasOk = EXECUTION_ALIAS.test(alias)
+  const nameRef = useRef<HTMLInputElement>(null)
+  const sectionRef = useRef<HTMLElement>(null)
+  // The form opens below the editor: bring it into view and put the cursor in its first field.
+  useEffect(() => {
+    sectionRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+    nameRef.current?.focus({ preventScroll: true })
+  }, [])
 
   const nameOk = MIGRATION_NAME.test(name) && name.length <= MIGRATION_NAME_MAX
   const dependencies = parseDependencies(depends)
@@ -93,7 +127,10 @@ export function DraftPanel(props: {
     description.trim().length > 0 &&
     dependencies.invalid.length === 0 &&
     !notesNeeded &&
+    aliasOk &&
+    schemas !== undefined &&
     props.upSql.trim().length > 0
+  const defaults = draftDefaults(alias, schemas)
 
   const input: BundleDraftInput = {
     id: migrationId,
@@ -122,6 +159,7 @@ export function DraftPanel(props: {
         params: { projectId: props.projectId },
         body: {
           bundles: [bundle],
+          defaults,
           ...(props.postgresMajor === undefined ? {} : { postgresMajor: props.postgresMajor }),
         },
       })
@@ -131,20 +169,23 @@ export function DraftPanel(props: {
     }
   }
 
+  // Creating the plan changes nothing (approval-ux P5): no dialog; the review page confirms.
   const createPlan = async (): Promise<void> => {
+    if (planning || !ready) return
     setPlanning(true)
+    setPlanFailure(undefined)
     try {
       const plan = await withReauth(client, confirmIdentity, () =>
         client.operation('planMigrations', {
           params: { target: props.path },
-          body: { bundles: [bundle] },
+          body: { bundles: [bundle], defaults },
         }),
       )
       const to = planPath(plan.id)
       if (to === undefined) throw new Error('no plan')
       navigate(to)
     } catch (error) {
-      throw actionError(error)
+      setPlanFailure(actionFailureOf(error))
     } finally {
       setPlanning(false)
     }
@@ -159,8 +200,9 @@ export function DraftPanel(props: {
   const Editor = props.Editor
   return (
     <section
+      ref={sectionRef}
       aria-labelledby={`${id}-title`}
-      className="flex flex-col gap-4 rounded-md border border-default p-4"
+      className="flex scroll-mt-4 flex-col gap-4 rounded-md border border-default p-4"
       data-block="sql-bundle-draft"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -177,9 +219,13 @@ export function DraftPanel(props: {
 
       <div className="grid gap-4 md:grid-cols-2">
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor={`${id}-name`}>{t('sql.draft.name')}</Label>
+          <Label htmlFor={`${id}-name`}>
+            {t('sql.draft.name')} <Required />
+          </Label>
           <Input
+            ref={nameRef}
             id={`${id}-name`}
+            required
             value={name}
             onChange={(event) => setName(event.target.value)}
             aria-describedby={`${id}-name-hint`}
@@ -196,9 +242,12 @@ export function DraftPanel(props: {
           <p className="text-xs text-foreground-lighter">{t('sql.draft.idHint')}</p>
         </div>
         <div className="flex flex-col gap-1.5 md:col-span-2">
-          <Label htmlFor={`${id}-description`}>{t('sql.draft.description')}</Label>
+          <Label htmlFor={`${id}-description`}>
+            {t('sql.draft.description')} <Required />
+          </Label>
           <Textarea
             id={`${id}-description`}
+            required
             value={description}
             onChange={(event) => setDescription(event.target.value)}
             rows={3}
@@ -252,6 +301,68 @@ export function DraftPanel(props: {
           {needsNonTransactional(classes) && transactional ? (
             <p className="text-xs text-foreground-light">{t('sql.draft.nonTxHint')}</p>
           ) : null}
+        </div>
+        <div className="flex flex-col gap-1.5" data-field="execution-role">
+          <Label htmlFor={`${id}-role`}>
+            {t('sql.draft.role')} <Required />
+          </Label>
+          {aliases.length > 0 ? (
+            <select
+              id={`${id}-role`}
+              value={alias}
+              onChange={(event) => setAlias(event.target.value)}
+              aria-describedby={`${id}-role-hint`}
+              className="h-[30px] rounded-md border border-control bg-control px-2 font-mono text-sm"
+            >
+              {aliases.map((candidate) => (
+                <option key={candidate} value={candidate}>
+                  {candidate} → {roles.data?.defaults[candidate]}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <Input
+              id={`${id}-role`}
+              value={alias}
+              onChange={(event) => setAlias(event.target.value)}
+              aria-describedby={`${id}-role-hint`}
+              aria-invalid={(alias.length > 0 && !aliasOk) || undefined}
+              className="font-mono"
+              autoComplete="off"
+              spellCheck={false}
+              required
+            />
+          )}
+          <p id={`${id}-role-hint`} className="text-xs text-foreground-lighter">
+            {roles.isError
+              ? t('sql.draft.role.unread')
+              : roles.isPending
+                ? t('sql.draft.role.reading')
+                : aliases.length === 0
+                  ? t('sql.draft.role.none')
+                  : t('sql.draft.role.hint')}
+          </p>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={`${id}-search-path`}>
+            {t('sql.draft.searchPath')} <Required />
+          </Label>
+          <Input
+            id={`${id}-search-path`}
+            value={searchPath}
+            onChange={(event) => setSearchPath(event.target.value)}
+            aria-describedby={`${id}-search-path-hint`}
+            aria-invalid={schemas === undefined || undefined}
+            className="font-mono"
+            autoComplete="off"
+            spellCheck={false}
+            required
+          />
+          <p id={`${id}-search-path-hint`} className="text-xs text-foreground-lighter">
+            {schemas === undefined
+              ? t('sql.draft.searchPath.invalid')
+              : t('sql.draft.searchPath.hint')}
+          </p>
         </div>
         <div className="flex flex-col gap-1.5 md:col-span-2">
           <Label htmlFor={`${id}-notes`}>{t('sql.draft.notes')}</Label>
@@ -329,28 +440,35 @@ export function DraftPanel(props: {
         >
           {t('sql.draft.check')}
         </Button>
-        <ConfirmDialog
-          trigger={
-            <Button variant="primary" size="tiny" disabled={!ready || planning}>
-              {t('sql.draft.plan')}
-            </Button>
-          }
-          title={t('sql.draft.planTitle')}
-          description={
-            <span className="flex flex-col gap-2">
-              <span>{t('sql.draft.planBody')}</span>
-              <MarkedCode text={props.path} />
-            </span>
-          }
-          actionLabel={t('sql.draft.planAction')}
-          tier={props.tier}
-          onConfirm={createPlan}
-        />
+        <Button
+          variant="primary"
+          size="tiny"
+          disabled={!ready}
+          loading={planning}
+          onClick={() => void createPlan()}
+          aria-describedby={`${id}-plan-target`}
+        >
+          {t('sql.draft.plan')}
+        </Button>
+        <span
+          id={`${id}-plan-target`}
+          className="flex items-center gap-1 text-xs text-foreground-light"
+        >
+          {t('sql.draft.planOn')} <MarkedCode text={props.path} />
+        </span>
         {!ready ? (
           <p className="text-xs text-foreground-lighter">{t('sql.draft.incomplete')}</p>
         ) : null}
       </div>
+      {planFailure === undefined ? null : <FailureReport failure={planFailure} />}
     </section>
+  )
+}
+
+/** The marker of a required field: a word for everyone, not a color or an asterisk alone. */
+function Required(): ReactNode {
+  return (
+    <span className="text-xs font-normal text-foreground-lighter">{t('sql.draft.required')}</span>
   )
 }
 

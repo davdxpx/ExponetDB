@@ -23,6 +23,15 @@ export function afterSignIn(session: SessionKind, returnTo: string | null): stri
   return safeReturnTo(returnTo)
 }
 
+/**
+ * Whether signing in returns to the page named by `returnTo` (it passes the allowlist), so the
+ * session-ended note may say so (REV-WEB1 R2-4); otherwise the account page follows.
+ */
+export function returnsToPage(returnTo: string | null): boolean {
+  if (returnTo === null) return false
+  return returnTo === DEFAULT_RETURN || safeReturnTo(returnTo) !== DEFAULT_RETURN
+}
+
 /** The `returnTo` of the sign-in page's query string, as typed (still untrusted). */
 export function returnToOf(search: string): string | null {
   return new URLSearchParams(search).get('returnTo')

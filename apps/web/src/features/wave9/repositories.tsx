@@ -9,7 +9,7 @@ import {
   TableHeader,
   TableRow,
 } from '@exponetdb/ui'
-import { ObservedTime, UntrustedName } from '@exponetdb/ui-patterns'
+import { ObservedTime, UntrustedName, useLinkComponent } from '@exponetdb/ui-patterns'
 import { type ReactNode, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { withReauth } from '../../lib/api/reauth.ts'
@@ -36,6 +36,7 @@ import {
   SelectField,
   ToneBadge,
 } from './parts.tsx'
+import { RepositoryLifecycle } from './repository-lifecycle.tsx'
 
 /**
  * The backup repositories of a cluster as the registry records them: layer,
@@ -48,6 +49,69 @@ import {
  * as a file with its digest checked in the browser first.
  */
 export function RepositoriesTable(props: {
+  readonly clusterId: string
+  readonly repositories: readonly Repository[]
+  readonly refusals: Refusals
+  readonly onRunbook: (runbook: Runbook) => void
+  /** Retired records are listed too (`?repositories=all`); by default only live ones. */
+  readonly showRetired?: boolean
+  /** The page's address without and with retired records, for the filter links. */
+  readonly filterHrefs?: { readonly live: string; readonly all: string }
+}): ReactNode {
+  const retired = props.repositories.filter((r) => r.state === 'retired').length
+  const shown =
+    props.showRetired === true
+      ? props.repositories
+      : props.repositories.filter((r) => r.state !== 'retired')
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      {retired === 0 || props.filterHrefs === undefined ? null : (
+        <RetiredFilter
+          retired={retired}
+          showRetired={props.showRetired === true}
+          hrefs={props.filterHrefs}
+        />
+      )}
+      {shown.length === 0 ? (
+        <p className="m-0 text-sm text-foreground-light" data-empty="live-repositories">
+          {t('wave9.repositoryLifecycle.noneLive', { count: retired })}
+        </p>
+      ) : (
+        <RepositoryRows {...props} repositories={shown} />
+      )}
+    </div>
+  )
+}
+
+function RetiredFilter(props: {
+  readonly retired: number
+  readonly showRetired: boolean
+  readonly hrefs: { readonly live: string; readonly all: string }
+}): ReactNode {
+  const Link = useLinkComponent()
+  const current = 'font-medium'
+  const other = 'text-foreground-light underline focus-ring'
+  return (
+    <nav aria-label={t('wave9.repositoryLifecycle.filter')} className="flex gap-3 text-sm">
+      <Link
+        href={props.hrefs.live}
+        aria-current={props.showRetired ? undefined : 'page'}
+        className={props.showRetired ? other : current}
+      >
+        {t('wave9.repositoryLifecycle.filter.live')}
+      </Link>
+      <Link
+        href={props.hrefs.all}
+        aria-current={props.showRetired ? 'page' : undefined}
+        className={props.showRetired ? current : other}
+      >
+        {t('wave9.repositoryLifecycle.filter.all', { count: props.retired })}
+      </Link>
+    </nav>
+  )
+}
+
+function RepositoryRows(props: {
   readonly clusterId: string
   readonly repositories: readonly Repository[]
   readonly refusals: Refusals
@@ -65,11 +129,17 @@ export function RepositoriesTable(props: {
             <TableHead scope="col">{t('wave9.repositories.column.engine')}</TableHead>
             <TableHead scope="col">{t('wave9.repositories.column.reconciliation')}</TableHead>
             <TableHead scope="col">{t('wave9.repositories.column.runbook')}</TableHead>
+            <TableHead scope="col">{t('wave9.repositoryLifecycle.column')}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {props.repositories.map((repository) => (
-            <TableRow key={repository.id} data-repository={repository.id}>
+            <TableRow
+              key={repository.id}
+              data-repository={repository.id}
+              data-state={repository.state}
+              className={repository.state === 'retired' ? 'text-foreground-light' : undefined}
+            >
               <TableCell className="align-top text-sm">
                 <div>
                   {t(LAYER_KEYS[repository.layer])}{' '}
@@ -109,6 +179,12 @@ export function RepositoriesTable(props: {
                 <div className="text-foreground-light">
                   {t('wave9.repositories.state', { state: repository.state })}
                 </div>
+                {repository.retiredAt === null ? null : (
+                  <div className="text-foreground-light" data-retired-at="">
+                    {t('wave9.repositoryLifecycle.retiredAt')}{' '}
+                    <ObservedTime observedAt={repository.retiredAt} withDate />
+                  </div>
+                )}
               </TableCell>
               <TableCell className="align-top text-xs">
                 <LockBadge capability={repository.lock.capability} />
@@ -199,12 +275,17 @@ export function RepositoriesTable(props: {
                 )}
               </TableCell>
               <TableCell className="align-top">
-                <RunbookDownload
-                  clusterId={props.clusterId}
-                  repository={repository}
-                  refusals={props.refusals}
-                  onRunbook={props.onRunbook}
-                />
+                {repository.state === 'retired' ? null : (
+                  <RunbookDownload
+                    clusterId={props.clusterId}
+                    repository={repository}
+                    refusals={props.refusals}
+                    onRunbook={props.onRunbook}
+                  />
+                )}
+              </TableCell>
+              <TableCell className="align-top">
+                <RepositoryLifecycle repository={repository} refusals={props.refusals} />
               </TableCell>
             </TableRow>
           ))}

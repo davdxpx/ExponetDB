@@ -42,7 +42,10 @@ import { describeError, type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsAt } from '../../lib/session/holds-at.ts'
 import { NotFoundPage } from '../../shell/not-found.tsx'
+import { DiscardButton } from '../migrations/discard.tsx'
+import { ReviseButton } from '../migrations/revise.tsx'
 import type { PageMessage } from '../plans/decision-actions.tsx'
 import { approvalQueueQuery, planQuery } from '../plans/keys.ts'
 import {
@@ -54,7 +57,9 @@ import {
 } from '../plans/plan-heading.tsx'
 import { confirmFactsOf, isOperationId, isPlanId, planPath } from '../plans/plan-model.ts'
 import { migrationCountOf, serverIdOf } from '../plans/plan-title.ts'
-import { targetHrefOf } from '../targets/model.ts'
+import { sqlstateMeaning } from '../plans/sqlstate.ts'
+import { planBundlesOf } from '../plans/stored-files.tsx'
+import { targetHrefOf, targetPathParts } from '../targets/model.ts'
 import { operationDetailQuery } from './keys.ts'
 import {
   APPLY_TEXT,
@@ -490,7 +495,15 @@ function OperationView({
       ) : null}
       <PlanStepsBlock headingLevel={2} steps={stepsOf(operation)} />
       {operation.migrations === undefined || operation.migrations.length === 0 ? null : (
-        <MigrationProgressBlock migrations={operation.migrations} />
+        <>
+          <MigrationProgressBlock migrations={operation.migrations} />
+          <MigrationNextSteps
+            migrations={operation.migrations}
+            targetPath={operation.subject.targetPath}
+            targetId={operation.subject.targetId}
+            projectId={plan === undefined ? undefined : planBundlesOf(plan)?.projectId}
+          />
+        </>
       )}
       <VerificationFailuresBlock runs={operation.verifications ?? []} />
       <OperationFacts operation={operation} plan={plan} clientName={clientName} />
@@ -755,6 +768,32 @@ function MigrationProgressBlock({
                         <UntrustedName name={migration.sqlstate} mono label="SQLSTATE" />
                       </span>
                     )}
+                    {migration.sqlstate === null ||
+                    sqlstateMeaning(migration.sqlstate) === undefined ? null : (
+                      <span className="text-xs" data-sqlstate-meaning="">
+                        {t(sqlstateMeaning(migration.sqlstate) as MessageKey)}
+                      </span>
+                    )}
+                    {migration.condition === undefined ? null : (
+                      <span className="text-xs text-foreground-light" data-condition="">
+                        {t('migrationFailure.condition')}{' '}
+                        <UntrustedName
+                          name={migration.condition}
+                          mono
+                          label={t('migrationFailure.condition')}
+                        />
+                      </span>
+                    )}
+                    {/* PostgreSQL's message is never kept on any tier: it can quote row
+                        values (MIG D-MIG-4). The page says where to read it instead. */}
+                    {migration.sqlstate === null ? null : (
+                      <span
+                        className="text-xs text-foreground-light"
+                        data-server-message-withheld=""
+                      >
+                        {t('migrationFailure.withheld')}
+                      </span>
+                    )}
                   </span>
                 )}
               </TableCell>
@@ -762,6 +801,191 @@ function MigrationProgressBlock({
           ))}
         </TableBody>
       </Table>
+    </PlanBlock>
+  )
+}
+
+/**
+ * What to do after a migration failed (UXT-1 F-09): a failure that changed nothing is fixed with a
+ * new revision of the same migration ("Revise" in the pending list); one that stopped part-way is
+ * resumed from the history's warning. Only links to the target's own pages, built from its path.
+ */
+function MigrationNextSteps({
+  migrations,
+  targetPath,
+  targetId,
+  projectId,
+}: {
+  readonly migrations: readonly MigrationProgress[]
+  readonly targetPath: string | null
+  readonly targetId: string | null
+  /** The plan's project, when the plan was read: "Revise" starts here (UXT-4 (c)). */
+  readonly projectId: string | undefined
+}): ReactNode {
+  const Link = useLinkComponent()
+  const me = useMe()
+  const failed = migrations.filter((m) => m.errorCode !== null)
+  if (failed.length === 0) return null
+  // The server names the next steps per migration (MIG F-09); an older server does not.
+  if (failed.some((m) => m.nextSteps !== undefined)) {
+    const mayDiscard =
+      projectId !== undefined &&
+      holdsAt(me, 'migrations.plan', {
+        projectId,
+        ...(targetId === null ? {} : { targetId }),
+      })
+    return (
+      <ServerNextSteps
+        failed={failed}
+        targetPath={targetPath}
+        projectId={projectId}
+        mayDiscard={mayDiscard}
+      />
+    )
+  }
+  const partial = failed.some((m) => m.applyOutcome === 'partially_applied')
+  const notApplied = failed.some((m) => m.applyOutcome === 'not_applied')
+  if (!partial && !notApplied) return null
+  const pending =
+    targetPath === null ? undefined : targetHrefOf(targetPath, '/migrations?view=pending')
+  const history =
+    targetPath === null ? undefined : targetHrefOf(targetPath, '/migrations?view=history')
+  const environment = targetPath === null ? undefined : targetPathParts(targetPath)?.environment
+  return (
+    <PlanBlock title={t('sqlstate.next.title')} headingLevel={2} data-operation-block="next">
+      {notApplied ? (
+        <p className="text-sm">
+          {t('sqlstate.next.notApplied')}{' '}
+          {pending === undefined ? null : (
+            <Link href={pending} className="text-primary underline focus-ring">
+              {t('sqlstate.next.revise')}
+            </Link>
+          )}
+        </p>
+      ) : null}
+      {notApplied && projectId !== undefined && targetPath !== null && environment !== undefined ? (
+        <div className="flex flex-wrap gap-2" data-revise-from-operation="">
+          {failed
+            .filter((m) => m.applyOutcome === 'not_applied')
+            .map((m) => (
+              <ReviseButton
+                key={m.migrationId}
+                projectId={projectId}
+                migrationId={m.migrationId}
+                name={m.name}
+                targetPath={targetPath}
+                environment={environment}
+              />
+            ))}
+        </div>
+      ) : null}
+      {partial ? (
+        <p className="text-sm">
+          {t('sqlstate.next.partial')}{' '}
+          {history === undefined ? null : (
+            <Link href={history} className="text-primary underline focus-ring">
+              {t('sqlstate.next.history')}
+            </Link>
+          )}
+        </p>
+      ) : null}
+    </PlanBlock>
+  )
+}
+
+/** The server's next steps of each failed migration, each as the action or link that does it. */
+function ServerNextSteps({
+  failed,
+  targetPath,
+  projectId,
+  mayDiscard,
+}: {
+  readonly failed: readonly MigrationProgress[]
+  readonly targetPath: string | null
+  readonly projectId: string | undefined
+  readonly mayDiscard: boolean
+}): ReactNode {
+  const Link = useLinkComponent()
+  const [discarded, setDiscarded] = useState('')
+  const pending =
+    targetPath === null ? undefined : targetHrefOf(targetPath, '/migrations?view=pending')
+  const history =
+    targetPath === null ? undefined : targetHrefOf(targetPath, '/migrations?view=history')
+  const environment = targetPath === null ? undefined : targetPathParts(targetPath)?.environment
+  const sqlDraft = targetPath === null ? undefined : targetHrefOf(targetPath, '/sql')
+  const link = (href: string | undefined, key: MessageKey) =>
+    href === undefined ? null : (
+      <Link href={href} className="text-primary underline focus-ring">
+        {t(key)}
+      </Link>
+    )
+  return (
+    <PlanBlock title={t('sqlstate.next.title')} headingLevel={2} data-operation-block="next">
+      <p className="m-0 text-sm empty:hidden" role="status">
+        {discarded}
+      </p>
+      <ul className="m-0 flex list-none flex-col gap-4 p-0">
+        {failed.map((m) => {
+          const steps = m.nextSteps ?? []
+          return (
+            <li
+              key={m.migrationId}
+              className="flex flex-col gap-2 text-sm"
+              data-next-steps={m.migrationId}
+            >
+              <span className="font-medium">
+                {t('migrationFailure.steps.for')}{' '}
+                <UntrustedName name={m.name} label={t('changes.migrations.migration')} />
+              </span>
+              {steps.includes('retry') ? (
+                <p className="m-0" data-step="retry">
+                  {t('migrationFailure.step.retry')}{' '}
+                  {link(pending, 'migrationFailure.step.retryLink')}
+                </p>
+              ) : null}
+              {steps.includes('fix_forward') ? (
+                <p className="m-0" data-step="fix_forward">
+                  {t('migrationFailure.step.fixForward')}{' '}
+                  {link(sqlDraft, 'migrationFailure.step.fixForwardLink')}
+                </p>
+              ) : null}
+              {steps.includes('resume') ? (
+                <p className="m-0" data-step="resume">
+                  {t('migrationFailure.step.resume')}{' '}
+                  {link(history, 'migrationFailure.step.resumeLink')}
+                </p>
+              ) : null}
+              {steps.includes('revise') &&
+              projectId !== undefined &&
+              targetPath !== null &&
+              environment !== undefined ? (
+                <div className="flex flex-wrap items-center gap-2" data-step="revise">
+                  <span>{t('migrationFailure.step.revise')}</span>
+                  <ReviseButton
+                    projectId={projectId}
+                    migrationId={m.migrationId}
+                    name={m.name}
+                    targetPath={targetPath}
+                    environment={environment}
+                  />
+                </div>
+              ) : null}
+              {steps.includes('discard') && mayDiscard && projectId !== undefined ? (
+                <div className="flex flex-wrap items-center gap-2" data-step="discard">
+                  <span>{t('migrationFailure.step.discard')}</span>
+                  <DiscardButton
+                    projectId={projectId}
+                    migrationId={m.migrationId}
+                    name={m.name}
+                    notPermitted={undefined}
+                    onDone={setDiscarded}
+                  />
+                </div>
+              ) : null}
+            </li>
+          )
+        })}
+      </ul>
     </PlanBlock>
   )
 }

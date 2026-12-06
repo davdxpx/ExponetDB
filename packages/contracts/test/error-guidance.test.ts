@@ -164,7 +164,8 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
         const schema = (ERRORS[code] as ErrorDefinition).details
         const accepted =
           schema?.safeParse({ reason }).success === true ||
-          schema?.safeParse({ reason, action: 'plan.apply' }).success === true
+          schema?.safeParse({ reason, action: 'plan.apply' }).success === true ||
+          schema?.safeParse({ state: reason }).success === true
         expect(accepted, `${code}/${reason}`).toBe(true)
       }
     }
@@ -188,5 +189,15 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
       'Ask an administrator for a role with this permission at this scope.',
     ])
     expect(kind()[0]).toBe('ask_admin')
+  })
+
+  it('guides OPERATION_NOT_CANCELABLE by the state it found (UXT-5 N5)', () => {
+    const text = (state: string) => {
+      const built = buildToolError('OPERATION_NOT_CANCELABLE', { requestId, details: { state } })
+      return built.ok ? built.value.remediation : undefined
+    }
+    expect(text('canceled')).toMatch(/already canceled and never ran/)
+    expect(text('succeeded')).toMatch(/already finished/)
+    expect(text('running')).toMatch(/never interrupted/)
   })
 })

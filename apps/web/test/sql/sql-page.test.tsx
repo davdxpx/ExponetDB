@@ -553,41 +553,117 @@ describe('saved queries', () => {
 })
 
 describe('the migration draft', () => {
-  it('lints a bundle draft with a failing verify skeleton and creates a plan, never applying', async () => {
-    const w = world()
-    const { router } = mountSql(`${SQL}?mode=draft`, w)
+  async function openDraft(w: SqlWorld): Promise<HTMLElement> {
     const area = await editor()
     type(area, 'CREATE INDEX orders_user_idx ON public.orders (user_id)')
     await classified(w)
     await userEvent.click(screen.getByRole('button', { name: 'Create migration' }))
-    const draft = await waitFor(() => {
+    return waitFor(() => {
       const found = document.querySelector('[data-block="sql-bundle-draft"]')
       if (found === null) throw new Error('no draft')
       return found as HTMLElement
     })
-    await userEvent.type(within(draft).getByLabelText('Name'), 'add-orders-user-index')
-    await userEvent.type(within(draft).getByLabelText('Description'), 'Index for lookups by user.')
+  }
+
+  it('lints a bundle draft with a failing verify skeleton and creates a plan, never applying', async () => {
+    const w = world()
+    const { router } = mountSql(`${SQL}?mode=draft`, w)
+    const draft = await openDraft(w)
+    // The form opens below the editor: the cursor goes to its first field.
+    await waitFor(() => expect(within(draft).getByLabelText(/^Name/)).toHaveFocus())
+    await userEvent.type(within(draft).getByLabelText(/^Name/), 'add-orders-user-index')
+    await userEvent.type(within(draft).getByLabelText(/^Description/), 'Index for lookups by user.')
+    // The execution role comes from the project's map, migrator first; the search path defaults.
+    await waitFor(() =>
+      expect(within(draft).getByLabelText(/^Execution role/)).toHaveValue('migrator'),
+    )
+    expect(within(draft).getByLabelText(/^Search path/)).toHaveValue('public')
     await userEvent.click(within(draft).getByRole('button', { name: 'Check the bundle' }))
     await waitFor(() => expect(w.calls('POST', '/migrations/lint')).toHaveLength(1))
     const body = w.calls('POST', '/migrations/lint')[0]?.body as {
       bundles: { directory: string; files: Record<string, string> }[]
+      defaults: unknown
     }
     const bundle = body.bundles[0]
     expect(bundle?.directory).toMatch(/^[0-7][0-9A-HJKMNP-TV-Z]{25}_add-orders-user-index$/)
     expect(bundle?.files['up.sql']).toBe('CREATE INDEX orders_user_idx ON public.orders (user_id)')
     expect(bundle?.files['verify.sql']).toContain('SELECT false AS ok;')
+    expect(bundle?.files['verify.sql']).toContain('Example of a real check')
     expect(bundle?.files['migration.yaml']).toContain('schema: exponetdb.migration/v1')
+    expect(body.defaults).toEqual({ role: 'migrator', searchPath: ['public'] })
     expect(await screen.findByText('The lint found nothing.')).toBeInTheDocument()
+    // Creating the plan changes nothing (approval-ux P5): no dialog first.
     await userEvent.click(within(draft).getByRole('button', { name: 'Create plan' }))
-    const confirm = await screen.findByRole('alertdialog')
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Create plan' }))
     await waitFor(() => expect(w.calls('POST', '/migrations/plans')).toHaveLength(1))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    // The request shape the server resolves the role from (UXT-1 F-01): bundles and the defaults.
+    const planned = w.calls('POST', '/migrations/plans')[0]?.body as {
+      bundles: unknown[]
+      defaults: unknown
+    }
+    expect(planned.bundles).toHaveLength(1)
+    expect(planned.defaults).toEqual({ role: 'migrator', searchPath: ['public'] })
     await waitFor(() =>
       expect(router.state.location.pathname).toBe('/changes/plans/pln_01M4V3RV9F5XM2TB8KC6QZJ0NS'),
     )
     expect(w.sent.some((s) => /apply|verifications/.test(s.path) && s.method === 'POST')).toBe(
       false,
     )
+  })
+
+  it('sends the chosen role and search path, and shows the server problems of a refused draft', async () => {
+    const w = world()
+    w.plan = {
+      status: 422,
+      body: {
+        code: 'MIGRATION_MANIFEST_INVALID',
+        message: 'migration.yaml does not match the manifest schema.',
+        details: {
+          errors: [
+            {
+              path: '/execution',
+              code: 'unresolved_execution_role',
+              message: 'The value cannot be materialized.',
+            },
+          ],
+        },
+      },
+    }
+    const { router } = mountSql(`${SQL}?mode=draft`, w)
+    const draft = await openDraft(w)
+    await userEvent.type(within(draft).getByLabelText(/^Name/), 'add-orders-user-index')
+    await userEvent.type(within(draft).getByLabelText(/^Description/), 'Index.')
+    const role = await within(draft).findByLabelText(/^Execution role/)
+    await waitFor(() =>
+      expect(within(role).getByRole('option', { name: /reader/ })).toBeInTheDocument(),
+    )
+    await userEvent.selectOptions(role, 'reader')
+    const path = within(draft).getByLabelText(/^Search path/)
+    await userEvent.clear(path)
+    await userEvent.type(path, 'app, public')
+    await userEvent.click(within(draft).getByRole('button', { name: 'Create plan' }))
+    const alert = await within(draft).findByRole('alert')
+    expect(alert).toHaveTextContent('MIGRATION_MANIFEST_INVALID')
+    expect(alert).toHaveTextContent('/execution')
+    expect(alert).toHaveTextContent('unresolved_execution_role')
+    expect(alert).toHaveTextContent('The value cannot be materialized.')
+    const sent = w.calls('POST', '/migrations/plans')[0]?.body as { defaults?: unknown } | undefined
+    expect(sent?.defaults).toEqual({ role: 'reader', searchPath: ['app', 'public'] })
+    expect(router.state.location.pathname).toBe(SQL)
+  })
+
+  it('lets a person type the role when the execution roles could not be read (failed)', async () => {
+    const w = world()
+    w.executionRoles = { status: 500, body: { code: 'INTERNAL', message: 'Down.' } }
+    mountSql(`${SQL}?mode=draft`, w)
+    const draft = await openDraft(w)
+    expect(await within(draft).findByText(/could not be read/)).toBeInTheDocument()
+    await userEvent.type(within(draft).getByLabelText(/^Name/), 'add-orders-user-index')
+    await userEvent.type(within(draft).getByLabelText(/^Description/), 'Index.')
+    const plan = within(draft).getByRole('button', { name: 'Create plan' })
+    expect(plan).toBeDisabled()
+    await userEvent.type(within(draft).getByLabelText(/^Execution role/), 'migrator')
+    expect(plan).toBeEnabled()
   })
 })
 

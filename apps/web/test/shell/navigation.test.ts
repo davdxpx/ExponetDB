@@ -71,7 +71,7 @@ describe('the navigation model', () => {
   it('has no page waiting for Wave 9 or OD-21 any more', () => {
     expect(GLOBAL_NAV.filter((i) => i.wave === '9').map((i) => i.id)).toEqual([])
     expect(TARGET_NAV.filter((i) => i.wave === '9').map((i) => i.id)).toEqual([])
-    expect([...GLOBAL_NAV, ...TARGET_NAV].some((i) => i.requires.includes('wave9'))).toBe(false)
+    // A `wave9` requirement no longer exists: the `Requirement` type has no such word.
     // Advisors read the target live; backups and the sampled statement history do not.
     expect(TARGET_NAV.find((i) => i.id === 'advisors')?.requires).toEqual(['target.reachable'])
     expect(TARGET_NAV.find((i) => i.id === 'performance')?.requires).toEqual([])

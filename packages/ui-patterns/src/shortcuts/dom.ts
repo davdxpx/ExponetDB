@@ -8,6 +8,9 @@ const TEXT_ENTRY_TAGS: ReadonlySet<string> = new Set(['INPUT', 'TEXTAREA', 'SELE
 /** Elements whose own keyboard handling would clash with a letter shortcut. */
 const INTERACTIVE_WIDGET = [
   '[contenteditable]:not([contenteditable="false"])',
+  // A code editor mounted in a shadow root (the SQL editor): seen from the document, every key
+  // pressed in it targets its host element, never the contenteditable inside.
+  '[data-exdb-editor]',
   '[role="textbox"]',
   '[role="searchbox"]',
   '[role="combobox"]',
@@ -31,7 +34,11 @@ export const COMMAND_MENU_ATTRIBUTE = 'data-command-menu'
 export function isTextEntryTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false
   if (TEXT_ENTRY_TAGS.has(target.tagName)) return true
-  return target.closest(INTERACTIVE_WIDGET) !== null
+  if (target.closest(INTERACTIVE_WIDGET) !== null) return true
+  // A key event from inside an open shadow root is retargeted to its host: look at what has the
+  // focus inside it, as deep as the roots go.
+  const inner = target.shadowRoot?.activeElement ?? null
+  return inner !== null && inner !== target && isTextEntryTarget(inner)
 }
 
 /** True when a modal dialog is open. With `except`, dialogs that match it are not counted. */

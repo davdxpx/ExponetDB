@@ -1385,6 +1385,9 @@ export const ActorSchema = z
       via: z.enum(['web', 'rest', 'mcp', 'cli', 'ci']).meta({
         description: 'The client the identity acted through (ci: a service account).',
       }),
+      agent: z.boolean().optional().meta({
+        description: 'Not a person through the Web App or the CLI (the policy fact agent).',
+      }),
     }),
     z.object({
       identityId: z.null(),
@@ -1674,8 +1677,7 @@ export const OperationSchema = z
       }),
     ),
     migrations: z.array(MigrationProgressSchema).optional().meta({
-      description:
-        'Per-migration apply and verification outcomes of a migration operation (Wave 6), in plan order.',
+      description: 'Per-migration outcomes, in plan order.',
     }),
     observedAt: TimestampSchema.optional().meta({
       description: 'When the server read this state.',
