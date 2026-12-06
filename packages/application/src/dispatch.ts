@@ -5,7 +5,12 @@ import {
 } from '@exponetdb/auth'
 import type { Queryable } from '@exponetdb/control-store'
 import type { DispatchAdmission } from '@exponetdb/operations'
-import { type RegistryAcceptContext, recheckAtDispatch } from '@exponetdb/registry'
+import {
+  breakGlassGrantEnded,
+  planBreakGlass,
+  type RegistryAcceptContext,
+  recheckAtDispatch,
+} from '@exponetdb/registry'
 import { subjectOf } from './application.ts'
 
 /**
@@ -54,6 +59,17 @@ export function nodeDispatchAdmission(
       (plan.actor.kind !== 'human' || (plan.actor.client !== 'web' && plan.actor.client !== 'cli'))
     ) {
       return [{ binding: 'actor', actual: 'not_human' }]
+    }
+    // A plan made under a break-glass grant starts (and a migration operation starts each
+    // further migration) only while the grant is neither revoked nor expired at the database's
+    // clock (break-glass.md §8.5, BG-3): revocation and expiry stop everything not yet started,
+    // whatever the kind. A used-up grant still holds: its operations counted their use.
+    const breakGlass = planBreakGlass(plan)
+    if (breakGlass !== undefined) {
+      const ended = await breakGlassGrantEnded(tx, breakGlass.grantId)
+      if (ended !== undefined) {
+        return [{ binding: 'break_glass', expected: breakGlass.grantId, actual: ended.state }]
+      }
     }
     const access = accessKinds.has(plan.kind)
     if (!covered.has(plan.kind) && !access) {

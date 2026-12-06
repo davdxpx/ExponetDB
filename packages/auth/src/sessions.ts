@@ -337,6 +337,26 @@ export async function revokeIdentitySessions(
   return rowCount
 }
 
+/**
+ * Ends a person's break-glass standing on a compromise path (REV-BG N-5, N-6): the identity is
+ * locked FOR UPDATE first (the one lock order of every path that ends access, so no lock cycle
+ * with an activation in flight), the sign-out epoch is raised (an activation in flight refuses)
+ * and every open grant is revoked, whatever number of web sessions the path ends (an attacker
+ * may hold only a CLI token). Called first by every recovery path and by erase.
+ */
+export async function endBreakGlassOfIdentity(
+  tx: Tx,
+  identityId: IdentityId,
+  cause: 'sessions_revoked' | 'identity_erased',
+): Promise<number> {
+  const { rows } = await tx.query(
+    'auth.breakglass.end_for_identity',
+    'SELECT breakglass.end_for_identity($1, $2) AS revoked',
+    [identityId, cause],
+  )
+  return rows[0]?.int('revoked') ?? 0
+}
+
 /** Live sessions of an identity, newest first, as the person sees them. */
 export async function listSessions(
   q: Queryable,
