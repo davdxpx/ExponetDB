@@ -21,7 +21,7 @@ Labels as in the initiative's [README](../README.md): **IMPLEMENTED**, **TESTED 
   `role_bindings_owner_never_expires`, `role_bindings_expiry_after_creation`, partial index for
   the sweep, guard `auth.role_binding_expiry_guard()` (end fixed after insert, at most 366 days
   ahead, `expired` only after the end and without an operation).
-- **Planning**: `POST /role-bindings` takes `validForMinutes` (15 to 525,600), `purpose:
+- **Planning**: `POST /role-bindings` takes `validForMinutes` (30 to 525,600; 15 before REV-ACC R-7), `purpose:
   incident`, `reason`. The end is computed on the database clock and stored in the plan content
   (`expiresAt`), so the hash, the review and the audit name the instant. The owner role never
   ends. A plan applied after its end is `PLAN_STALE` (binding `expiresAt`).
@@ -231,4 +231,34 @@ bundle order is fixed and single-headed again. Results on the final tree: typech
 `packages/auth` integration 156, `packages/control-store` unit 28 and integration 119,
 `apps/server` unit 227 and integration 481, `apps/web` 2569, `packages/contracts` 231,
 `bun run test:e2e` 52, web build entry 299.7 of 308.0 kB.
+
+## 8. Round-2 walkthroughs (UXT-3, UXT-4 on `main` 694e65c9): server, contract and CLI part
+
+The branch was fast-forwarded to `origin/main` (`694e65c9`, after #87). The Web App part waits
+for WEB-1 (catalog split).
+
+| Finding | Server, contract and CLI resolution | Web part |
+|---|---|---|
+| UXT-3 N-1 (P2): the incident role that reads rows also plans and applies migrations, unsaid | The binding plan's summary carries "What the role allows there" (the role's permissions); [OD-96](../../../00-product/open-decisions.md#od-96-a-built-in-incident-role-that-reads-rows-and-nothing-more) opened (a rows-only role: options, default (b) disclosure). | the form names the permissions before planning |
+| UXT-3 N-2 (P2): plan and confirmation of a time-bound grant show no end, purpose or reason | Summary sentence "… until {ends} [as incident access]" or "… with no end", facts "Access ends", "Purpose", "Reason". | rendered from the summary |
+| UXT-3 N-3 (P2): "Remove the role not named … on an unknown scope" | The removal summary reads the binding's role, scope and end. | rendered from the summary |
+| UXT-3 N-4 (P2), UXT-4 N2 (P2): a person never sees their access end, and after it ends sees "Page not found" | `GET /me`: own bindings with `scopeName` and `expiresAt`, `recentlyEnded` (own bindings ended in the last 7 days); every binding view carries `scopeName`; CLI `access bindings` shows the scope name and an `ENDS` column. | account page and "your access to X ended at T" in place of "not found" when `recentlyEnded` names the target |
+| UXT-4 N1 (P2): three different minimum ends | One minimum, 30 minutes: contract, server and docs agree (the report said 15 before R-7). | the form's shortest end becomes 30 minutes |
+| UXT-3 N-13 (P3), UXT-4 N14 (P3): a staging grant framed as production | `coversProduction` is read from the registry for target and environment scopes (`false` for nonprod, so the frame says not production); global, product and project scopes stay `true` (fail closed); removal plans carry it too. | none needed |
+| UXT-3 N-7 (P3): the review shows only a pseudonym for the granter | `grantedBy.displayName` in the access review. | shown next to the label |
+
+Tests: `apps/server/test/http-approval-ux.int.test.ts` (summary facts of a plain, an incident
+and a removal plan; production flag of a production and a staging grant),
+`packages/auth/test/binding-expiry.int.test.ts` (`recentlyEnded` after the end),
+`packages/auth/test/access-review.int.test.ts` (own bindings with scope names, granter name),
+`apps/cli/test/backups.test.ts` (bindings list with scope name and `ENDS`).
+
+Not done, with the reason:
+
+- **UXT-3 N-12 and UXT-4 N14 (plan subject without the target)**: putting a target-scoped
+  binding's target into the plan subject would change which people may read the plan and which
+  policy rules apply to it (the access plans are judged at the installation). That is a
+  decision for the approvals and access owners, not a P3 fix. The frame itself is corrected by
+  N-13.
+- **UXT-3 N-6, N-8, N-9, N-10, N-11**: refusal texts and break-glass wording (WEB, BG, AGT).
 

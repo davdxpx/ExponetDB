@@ -1,4 +1,10 @@
-import { actionDefinition, type ConfirmationRequirements, isActionId } from '@exponetdb/contracts'
+import {
+  actionDefinition,
+  type ConfirmationRequirements,
+  isActionId,
+  isBuiltInRoleId,
+  rolePermissions,
+} from '@exponetdb/contracts'
 import type { Queryable } from '@exponetdb/control-store'
 import { isId, isJsonArray, isJsonObject, type JsonObject, type JsonValue } from '@exponetdb/kernel'
 import type { PlanRecord } from '@exponetdb/operations'
@@ -96,6 +102,46 @@ async function scopeText(q: Queryable, scope: JsonValue | undefined): Promise<st
   return 'an unknown scope'
 }
 
+/** The permissions a built-in role carries, as one line (UXT-3 N-1). */
+function permissionsText(role: string | undefined): string {
+  if (role === undefined || !isBuiltInRoleId(role)) return 'not known'
+  return cut(rolePermissions(role).join(', '))
+}
+
+/** A binding's role, scope and end, read from the Control Store (null end: none). */
+async function bindingOf(
+  q: Queryable,
+  bindingId: string | undefined,
+): Promise<{ role: string; scope: JsonObject; ends: string | null } | undefined> {
+  if (bindingId === undefined || !isId('rlb', bindingId)) return undefined
+  const { rows } = await q.query(
+    'application.plan_summary.binding',
+    `SELECT role_id, scope_kind, scope_id,
+            to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ends
+       FROM auth.role_bindings WHERE binding_id = $1`,
+    [bindingId],
+  )
+  const row = rows[0]
+  if (row === undefined) return undefined
+  const kind = row.text('scope_kind')
+  const id = row.textOrNull('scope_id')
+  const key =
+    kind === 'product'
+      ? 'productId'
+      : kind === 'project'
+        ? 'projectId'
+        : kind === 'environment'
+          ? 'environmentId'
+          : kind === 'target'
+            ? 'targetId'
+            : undefined
+  return {
+    role: row.text('role_id'),
+    scope: key === undefined || id === null ? { kind } : { kind, [key]: id },
+    ends: row.textOrNull('ends'),
+  }
+}
+
 /** One line of compact parameters (`mode=humans_only, approvals=1`). */
 function paramsText(params: JsonValue | undefined): string {
   if (!isJsonObject(params)) return ''
@@ -147,22 +193,50 @@ export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summa
     data: untrusted,
   })
   switch (plan.kind) {
-    case 'access.role_binding.create':
-    case 'access.role_binding.delete': {
+    case 'access.role_binding.create': {
+      // Maturation round 2 (UXT-3 N-1, N-2): what the role allows there, until when, and why.
       const identity = text(content['identityId'])
       const role = text(content['roleId'])
+      const ends = text(content['expiresAt'])
+      const purpose = text(content['purpose'])
+      const reason = text(content['reason'])
       const facts = [
         fact('person', 'Person', identity === undefined ? 'not named' : await nameOf(q, identity)),
         fact('role', 'Role', role ?? 'not named'),
         fact('scope', 'Applies to', await scopeText(q, content['scope'])),
+        fact('allows', 'What the role allows there', permissionsText(role), false),
+        fact('ends', 'Access ends', ends === undefined ? 'no end (until removed)' : ends, false),
+        ...(purpose === 'incident' ? [fact('purpose', 'Purpose', 'incident access', false)] : []),
+        ...(reason === undefined ? [] : [fact('reason', 'Reason', reason)]),
       ]
       return {
         sentence:
-          plan.kind === 'access.role_binding.create'
-            ? 'Give {person} the role {role} on {scope}.'
-            : 'Remove the role {role} of {person} on {scope}.',
+          ends === undefined
+            ? 'Give {person} the role {role} on {scope} with no end.'
+            : purpose === 'incident'
+              ? 'Give {person} the role {role} on {scope} until {ends} as incident access.'
+              : 'Give {person} the role {role} on {scope} until {ends}.',
         facts,
       }
+    }
+    case 'access.role_binding.delete': {
+      // UXT-3 N-3: the removal content names only the binding; its role, scope and end are read
+      // from the binding itself (they never change once written).
+      const identity = text(content['identityId'])
+      const binding = await bindingOf(q, text(content['bindingId']))
+      const facts = [
+        fact('person', 'Person', identity === undefined ? 'not named' : await nameOf(q, identity)),
+        fact('role', 'Role', binding?.role ?? 'not named'),
+        fact(
+          'scope',
+          'Applies to',
+          binding === undefined ? 'an unknown scope' : await scopeText(q, binding.scope),
+        ),
+        ...(binding?.ends === undefined || binding.ends === null
+          ? []
+          : [fact('ends', 'Would end', binding.ends, false)]),
+      ]
+      return { sentence: 'Remove the role {role} of {person} on {scope}.', facts }
     }
     case 'access.policy_settings.update': {
       const scopeKind = text(content['scopeKind']) ?? 'installation'

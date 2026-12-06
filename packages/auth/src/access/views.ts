@@ -55,7 +55,17 @@ export async function listRoleBindings(
             to_char(CASE WHEN b.revoke_reason = 'expired' OR (b.state = 'active' AND b.expires_at <= clock_timestamp())
                          THEN b.expires_at ELSE b.revoked_at END
                     AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS revoked_at,
-            to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS expires_at
+            to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS expires_at,
+            CASE b.scope_kind
+              WHEN 'target' THEN (SELECT t.path FROM registry.targets t WHERE t.target_id = b.scope_id)
+              WHEN 'product' THEN (SELECT pr.slug FROM registry.products pr WHERE pr.product_id = b.scope_id)
+              WHEN 'project' THEN (SELECT pr.slug || '/' || pj.slug FROM registry.projects pj
+                                     JOIN registry.products pr ON pr.product_id = pj.product_id
+                                    WHERE pj.project_id = b.scope_id)
+              WHEN 'environment' THEN (SELECT pr.slug || '/' || e.slug FROM registry.environments e
+                                         JOIN registry.products pr ON pr.product_id = e.product_id
+                                        WHERE e.environment_id = b.scope_id)
+            END AS scope_name
        FROM auth.role_bindings b
       WHERE ($1::text IS NULL OR identity_id = $1) AND ($2 OR ${liveBinding('b')})
       ORDER BY created_at, binding_id`,
@@ -94,6 +104,8 @@ export async function listRoleBindings(
       revokedAt: row.textOrNull('revoked_at'),
       expiresAt: row.textOrNull('expires_at'),
       endReason: state === 'active' ? null : endReason,
+      // Round 2 (UXT-3 N-4, N-5): the scope's registry name; null for global or an unknown id.
+      scopeName: row.textOrNull('scope_name'),
     }
   })
 }
@@ -117,10 +129,23 @@ export async function me(q: Queryable, session: SessionContext): Promise<Me> {
   if (identity === undefined) {
     throw new AuthError('SESSION_EXPIRED')
   }
+  const all = await listRoleBindings(q, { identityId: session.identityId, includeRevoked: true })
+  const { rows } = await q.query(
+    'auth.me.ended_since',
+    `SELECT to_char((clock_timestamp() - interval '7 days') AT TIME ZONE 'UTC',
+                    'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS since`,
+  )
+  const since = rows[0]?.text('since') ?? ''
   return {
     identity: await identityView(q, identity),
     session: sessionView(session, session.sessionId),
-    bindings: await listRoleBindings(q, { identityId: session.identityId }),
+    bindings: all.filter((b) => b.state === 'active'),
+    // UXT-3 N-4, UXT-4 N2: the caller's own access that ended in the last 7 days (UTC text
+    // compares in time order), so a page can say it ended instead of "not found".
+    recentlyEnded: all
+      .filter((b) => b.state === 'revoked' && b.revokedAt !== null && b.revokedAt >= since)
+      .sort((x, y) => ((x.revokedAt ?? '') < (y.revokedAt ?? '') ? 1 : -1))
+      .slice(0, 50),
     effectivePermissions: effectivePermissions(await loadGrants(q, session.identityId)),
   }
 }

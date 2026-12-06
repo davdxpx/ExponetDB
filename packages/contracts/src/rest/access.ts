@@ -193,6 +193,10 @@ export const RoleBindingViewSchema = z
       description:
         'The end of a time-bound binding (database clock; maturation F-2, additive). Null: no end. A binding past its end grants nothing and reads as `revoked` with `endReason` `expired`, also before the worker marks it.',
     }),
+    scopeName: z.string().max(160).nullable().optional().meta({
+      description:
+        'The registry name of the scope (a target path, a product slug, product/project or product/environment; maturation round 2, UXT-3 N-4); null for global or an id the registry no longer knows.',
+    }),
     endReason: z.enum(['operation', 'identity_erased', 'expired']).nullable().optional().meta({
       description:
         'Why a revoked binding ended (additive): removed by an operation, its identity erased, or its end passed. Null while active.',
@@ -227,6 +231,12 @@ export const AccessReviewItemSchema = z
         .string()
         .regex(/^(?:human|service) #[1-9][0-9]{0,9}$/)
         .nullable(),
+      displayName: untrustedText(
+        128,
+        "The granter's display name (round 2, UXT-3 N-7); null when unset or erased.",
+      )
+        .nullable()
+        .optional(),
     }),
     productionTargets: z.object({
       count: z.int().min(0),
@@ -311,6 +321,10 @@ export const MeSchema = z
     identity: IdentityViewSchema,
     session: SessionViewSchema,
     bindings: z.array(RoleBindingViewSchema),
+    recentlyEnded: z.array(RoleBindingViewSchema).max(50).optional().meta({
+      description:
+        'Maturation round 2 (UXT-3 N-4, UXT-4 N2, additive): the caller\'s own bindings that ended in the last 7 days (expired, removed or ended by erasure), newest first, with scope names, so a page can say "your access to X ended at T" instead of "not found". Only the caller\'s own bindings; nothing about anyone else.',
+    }),
     effectivePermissions: z.array(EffectivePermissionSchema).meta({
       description:
         'Projection of the live bindings at the time of the request: which permission holds at which scopes. Authorization is evaluated per request; this list is information, not a token.',

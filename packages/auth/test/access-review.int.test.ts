@@ -1,7 +1,13 @@
 import { newId } from '@exponetdb/kernel'
 import { ACCESS_RULES } from '@exponetdb/policy'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { accessReview, isAuthError, policySettingsView, type SessionContext } from '../src/index.ts'
+import {
+  accessReview,
+  isAuthError,
+  me,
+  policySettingsView,
+  type SessionContext,
+} from '../src/index.ts'
 import {
   type AccessHarness,
   accessHarness,
@@ -105,10 +111,15 @@ describe('the access review', () => {
       identity: { kind: 'human', state: 'active', label: expect.stringMatching(/^human #\d+$/) },
       binding: { roleId: 'viewer', scope: { kind: 'target', targetId: ids.prodTarget } },
       scopeName: 'demo/app/production',
-      grantedBy: { identityId: owner.identityId, label: 'human #1' },
+      grantedBy: {
+        identityId: owner.identityId,
+        label: 'human #1',
+      },
       productionTargets: { count: 1, paths: ['demo/app/production'] },
       flags: ['no_end'],
     })
+    // Round 2 (UXT-3 N-7): the granter's display name travels with the pseudonym.
+    expect(byIdentity.get(sam.identityId as never)?.grantedBy).toHaveProperty('displayName')
   })
 
   it('reach=all lists every live binding; a time-bound one carries its end and no no_end flag', async () => {
@@ -216,5 +227,24 @@ describe('the access review', () => {
       cursor: 'ar1_bm9wZQ',
     }).catch((e: unknown) => (isAuthError(e) ? e.code : 'other'))
     expect(refused).toBe('VALIDATION_FAILED')
+  })
+
+  it('a person reads their own bindings with scope names and the access that ended (round 2, UXT-3 N-4)', async () => {
+    const view = await me(h.deps.store, await signIn(h, sam))
+    expect(view.bindings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          roleId: 'viewer',
+          scope: { kind: 'target', targetId: ids.prodTarget },
+          scopeName: 'demo/app/production',
+          expiresAt: null,
+        }),
+      ]),
+    )
+    expect(view.recentlyEnded).toEqual([])
+    const dana2 = await me(h.deps.store, await signIn(h, dana))
+    expect(dana2.bindings.map((b) => b.scopeName)).toEqual(
+      expect.arrayContaining(['demo/staging', 'demo/production']),
+    )
   })
 })

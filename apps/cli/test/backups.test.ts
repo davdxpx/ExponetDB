@@ -1759,3 +1759,49 @@ describe('the import scratch helpers need a scratch target that exists (TC-032)'
     expect(out.stdout).toContain('pg_dump')
   })
 })
+
+describe('access bindings (maturation round 2, UXT-3 N-4)', () => {
+  it('names the scope and shows the end of a time-bound binding', async () => {
+    on(
+      'GET',
+      '/role-bindings',
+      ok('listRoleBindings', {
+        items: [
+          {
+            id: `rlb_${'0'.repeat(25)}1`,
+            identityId: `idn_${'0'.repeat(25)}2`,
+            roleId: 'developer',
+            scope: { kind: 'target', targetId: `tgt_${'0'.repeat(25)}3` },
+            state: 'active',
+            createdAt: '2026-10-26T11:00:00.000000Z',
+            createdByOperationId: null,
+            revokedAt: null,
+            expiresAt: '2026-10-26T13:00:00.000000Z',
+            endReason: null,
+            scopeName: 'demo/app/production',
+          },
+          {
+            id: `rlb_${'0'.repeat(25)}4`,
+            identityId: `idn_${'0'.repeat(25)}2`,
+            roleId: 'viewer',
+            scope: { kind: 'global' },
+            state: 'active',
+            createdAt: '2026-10-26T11:00:00.000000Z',
+            createdByOperationId: null,
+            revokedAt: null,
+            expiresAt: null,
+            endReason: null,
+          },
+        ],
+        nextCursor: null,
+      }),
+    )
+    const out = await cli(['access', 'bindings'])
+    expect(out.code, out.stderr).toBe(0)
+    expect(out.stdout).toContain('ENDS')
+    // The scope column shows the registry name (cut to the terminal width), not the JSON.
+    expect(out.stdout).toMatch(/developer\s+demo\/ap/)
+    expect(out.stdout).toContain('2026-10-26T13:00:00.000000Z')
+    expect(out.stdout).toMatch(/viewer\s+\S+\s+active\s+-\n/)
+  })
+})

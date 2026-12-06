@@ -67,6 +67,19 @@
           },
           "grantedBy": {
             "properties": {
+              "displayName": {
+                "anyOf": [
+                  {
+                    "description": "The granter's display name (round 2, UXT-3 N-7); null when unset or erased.",
+                    "maxLength": 128,
+                    "type": "string",
+                    "x-untrusted": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "identityId": {
                 "anyOf": [
                   {
@@ -12832,6 +12845,14 @@
             "minimum": 0,
             "type": "integer"
           },
+          "recentlyEnded": {
+            "description": "Maturation round 2 (UXT-3 N-4, UXT-4 N2, additive): the caller's own bindings that ended in the last 7 days (expired, removed or ended by erasure), newest first, with scope names, so a page can say \"your access to X ended at T\" instead of \"not found\". Only the caller's own bindings; nothing about anyone else.",
+            "items": {
+              "$ref": "#/components/schemas/RoleBinding"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
           "session": {
             "$ref": "#/components/schemas/WebSession"
           }
@@ -24658,6 +24679,18 @@
           },
           "scope": {
             "$ref": "#/components/schemas/BindingScope"
+          },
+          "scopeName": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The registry name of the scope (a target path, a product slug, product/project or product/environment; maturation round 2, UXT-3 N-4); null for global or an id the registry no longer knows."
           },
           "state": {
             "enum": [
