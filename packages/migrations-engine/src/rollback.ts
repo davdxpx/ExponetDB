@@ -24,9 +24,12 @@ import {
 import {
   analyzeMigrationSql,
   type CompatibilityClass,
+  type LockSeverity,
   loadParser,
   mostSevere,
   proceduralReasons,
+  SEVERITY_ORDER,
+  type StatementFacts,
   worstSeverity,
 } from '@exponetdb/postgres/parser'
 import {
@@ -38,6 +41,7 @@ import {
   type RegistryActor,
   type TargetRecord,
 } from '@exponetdb/registry'
+import { statementAnalysis } from './analysis.ts'
 import type { PlanContent, PlanItem } from './content.ts'
 import { type MigrationKindDeps, projectRegistry } from './deps.ts'
 import { MigrationError } from './errors.ts'
@@ -332,7 +336,12 @@ export async function planMigrationRollback(
         statements: analysis.statements.length,
         compatibility: observed,
         dependents: 0,
-      },
+        // Round-2 UXT-1 N-04: down.sql analyzed like up.sql, in the shape of an apply plan's
+        // analysis (one migration and a summary), so a rollback shows its statements, locks and
+        // drops. The rollback runs in one transaction on the existing schema: no lock is on a
+        // table it creates first.
+        ...rollbackAnalysis(migrationId, analysis.statements, observed, safety, forbidden),
+      } as unknown as JsonObject,
       policy,
     },
     { clock: ctx.policy.clock },
@@ -751,5 +760,75 @@ export class MigrationRollbackKind implements OperationKind {
     } catch {
       return 'unknown'
     }
+  }
+}
+
+/** The apply-plan shape of a rollback's analysis (round-2 UXT-1 N-04): `perMigration` and `summary`. */
+function rollbackAnalysis(
+  migrationId: string,
+  statements: readonly StatementFacts[],
+  observed: CompatibilityClass,
+  safety: 'safe' | 'lossy' | 'unsafe' | null,
+  forbidden: number,
+) {
+  const lockSeverity = worstSeverity(statements.flatMap((s) => s.locks.map((l) => l.severity)))
+  const destructive = statements
+    .flatMap((s) =>
+      s.objects
+        .filter((o) => o.action === 'drop')
+        .map((o) => `${o.kind} ${o.schema === null ? o.name : `${o.schema}.${o.name}`}`),
+    )
+    .map((d) => d.slice(0, 300))
+  let strongest: {
+    migrationId: string
+    statement: number
+    mode: string
+    severity: LockSeverity
+    on: string
+    onNewTable: boolean
+  } | null = null
+  for (const s of statements) {
+    for (const l of s.locks) {
+      if (
+        strongest !== null &&
+        SEVERITY_ORDER.indexOf(l.severity) <= SEVERITY_ORDER.indexOf(strongest.severity)
+      )
+        continue
+      strongest = {
+        migrationId,
+        statement: s.index + 1,
+        mode: l.mode.slice(0, 40),
+        severity: l.severity,
+        on: l.on.slice(0, 130),
+        onNewTable: false,
+      }
+    }
+  }
+  // A rollback declared lossy or unsafe loses data (destructive); otherwise its class is observed.
+  const declared: CompatibilityClass =
+    safety === 'lossy' || safety === 'unsafe' ? 'destructive' : observed
+  return {
+    perMigration: [
+      {
+        migrationId,
+        statements: statements.map((s) => statementAnalysis(s)),
+        compatibility: { declared, observed, agreement: observed !== 'unknown' },
+        destructive,
+        lockSeverity,
+        rewriteRisk: [],
+        conditionalDdl: statements.some((s) => s.conditional),
+        structuralExpectations: statements.reduce((n, s) => n + s.expectations.length, 0),
+        underivedStatements: statements.filter((s) => s.coverage === 'underived').length,
+      },
+    ],
+    summary: {
+      compatibility: observed,
+      lockSeverity,
+      destructive: destructive.length > 0 || safety === 'lossy' || safety === 'unsafe',
+      nontransactional: false,
+      consumerCodeChecks: 0,
+      blockingLints: forbidden,
+      strongestLock: strongest,
+    },
   }
 }

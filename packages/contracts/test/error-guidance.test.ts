@@ -171,7 +171,9 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
               ? schema?.safeParse({ errors: [{ path: '', code: reason, message: 'x' }] })
                   .success === true
               : schema?.safeParse({ reason }).success === true ||
-                schema?.safeParse({ reason, action: 'plan.apply' }).success === true
+                schema?.safeParse({ reason, action: 'plan.apply' }).success === true ||
+                schema?.safeParse({ reason, migrationId: '01JB2Z6G8M4Q7R9T1V3W5X7Y9Z' }).success ===
+                  true
         expect(accepted, `${code}/${reason}`).toBe(true)
       }
     }
@@ -236,5 +238,20 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
       details: issue('unresolved_execution_role'),
     })
     expect(built.ok && built.value.remediation).toBe(role)
+  })
+
+  it('gives each rollback refusal its own next step (round 2, UXT-1 N-09)', () => {
+    const of = (reason: string) => {
+      const built = buildToolError('MIGRATION_ROLLBACK_BLOCKED', {
+        requestId,
+        details: { migrationId: '01JB2Z6G8M4Q7R9T1V3W5X7Y9Z', reason },
+      })
+      return built.ok ? [built.value.resolution?.kind, built.value.remediation] : []
+    }
+    expect(of('no_down_sql')[0]).toBe('fix_input')
+    expect(of('no_down_sql')[1]).toMatch(/down\.sql/)
+    expect(of('no_down_sql')[1]).not.toMatch(/dependent migrations first/)
+    expect(of('not_latest')[1]).toMatch(/^Only the newest applied migration/)
+    expect(of('dependents_applied')[1]).toMatch(/depend on it are applied/)
   })
 })

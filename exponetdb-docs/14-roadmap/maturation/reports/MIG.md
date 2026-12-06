@@ -444,3 +444,15 @@ Not in this round: N6 and N11 (operation and plan state texts) were not assigned
 | N-05 (P2) the manifest error names only `/execution` | Covered by the F1 fix of round 2: `/execution/searchPath` or `/execution/role`, a message naming the value and the project default, and a remediation naming where it is set. | server `mcp-lifecycle.int.test.ts` with the walkthrough's request (role in the manifest, no search path anywhere; and no role). |
 
 Known limits recorded at REV-MIG round 5 (P3, not changed): an evidence target's bundles that are applied but not verified also order the plan and drop `parallel_object_overlap`; such a plan is refused by the evidence rule unless it is a break-glass or forward-fix plan. `plan_explain` lists the blocking findings of each migration, not the graph-level ones (a dependency cycle, an unknown dependency), which the rule still counts.
+
+### Round 2, server pieces for WEB-1 (2026-12-06)
+
+| Item | Change | Tests |
+|---|---|---|
+| failure kind on the wire | `MigrationProgress.failureKind` (`transient`, `environment`, `definition`, `data`, `unknown`; `FAILURE_KINDS` in contracts, the engine's `FailureKind` is that type), sent with every statement failure; the Web App stops mirroring the SQLSTATE table. `operation_get`, `operation_list`, `operation_cancel`, `plan_apply` at toolVersion 6, `migration_verify` at 7 (pinned; catalog digests re-pinned). | application unit test: the contract enum equals the kinds the engine can produce, the view sends the engine's kind, the result passes the contract. |
+| UXT-1 N-07 "Strongest lock: None" next to a `SHARE (High)` statement | Correct by F-12 (the `SHARE` is on a table the same transaction created), but unexplained: the plan summary gains `strongestLock` (with `onNewTable`) beside the counted `lockSeverity`. `SHARE` on an existing table is counted (`high`). | engine `round2.int.test.ts` (PG 17): new table plus index reads `none` with `strongestLock` `SHARE`/`onNewTable: true`; an index on the existing table reads `high`. |
+| UXT-1 N-04, second half: the rollback plan's analysis "not known" | The rollback plan's analysis gets the apply plan's shape (`perMigration` with the statements, locks and `destructive` objects of `down.sql`; `summary`), its earlier fields kept. | engine `round2.int.test.ts`: `DROP TABLE` reads `destructive: ['table public.scratch']`, `ACCESS EXCLUSIVE`, summary destructive. |
+| UXT-1 N-09 the rollback refusal's remediation | `MIGRATION_ROLLBACK_BLOCKED` guided per reason; `no_down_sql` is `fix_input`: a revision of the same id with a `down.sql` keeps the apply checksum and makes the rollback possible, or a forward migration. | `error-guidance.test.ts`. |
+| UXT-1 N-11 a re-verification shows an `execute` step | `OperationKind.executeStep`: `migration.verify` names it `prepare` (it records what it verifies; no `up.sql` runs); other kinds keep `execute`. | engine `round2.int.test.ts`: the operation's steps are `prepare`, `verify`. |
+
+The Web App's labels for `prepare`, `strongestLock` and `failureKind`, and the down.sql field of the draft form (N-04, first half), are WEB-1's.
