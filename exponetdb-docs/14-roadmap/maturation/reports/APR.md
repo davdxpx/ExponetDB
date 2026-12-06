@@ -231,3 +231,12 @@ The unreleased MCP versions of round 2 (`operation_*` and `plan_apply` 6, `migra
 | UXT-5 N10 | "Rejected by" / "Approved by" with the name or pseudonym as served, and the decision time | the same plan page test |
 | Agent warning keyed on `actor.agent` | Still keyed on `actorClient === 'mcp'`, with a TODO: AGT's `ActorSchema.agent` is not on `main` yet | — |
 
+
+### 9.3 WEB-1's round-2 hand-over (UXT-4 F9 to F11, authorization window time)
+
+| Item | Resolution | Proof |
+|---|---|---|
+| UXT-4 F10: the approver sees only a hash | The approve dialog shows "What it changes": the plan's summary sentence (from the queue item, else the plan read), with facts inert, above the hash | `plan-page.test.tsx` "shows the approver what the plan changes in words" |
+| UXT-4 F11: anonymous approval rows | Covered by N3 (the change in words, the requester, the client, the deadline). A plan that overrides rules also says on its card that it runs under break-glass. The grant's end time is not in the plan view, so the card points to the plan page, which names the grant. | `approvals-page.test.tsx` "tells two waiting changes apart", "runs under break-glass" |
+| UXT-4 F9: no "plan again" action | Stays owner question OD-94 (not decided) | — |
+| A window's expiry printed "dated in the future" | Waits for WEB-1's shared `formatUntil` / `DeadlineTime` (on `506bde3a`, not yet on `main`); done at the next merge of `main` | — |

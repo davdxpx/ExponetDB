@@ -464,6 +464,8 @@ function PlanHeaderActions({
             plan={plan}
             selfApproval={item?.ownPlan === true}
             release={release}
+            // UXT round 2 F10: the approver sees what the plan changes in words, not only a hash.
+            summary={item?.summary ?? plan.confirmation?.summary}
             onMessage={onMessage}
           />
         )}

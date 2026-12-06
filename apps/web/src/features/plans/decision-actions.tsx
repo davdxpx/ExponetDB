@@ -1,4 +1,4 @@
-import type { PlanRead, PlanView } from '@exponetdb/sdk/operations'
+import type { PlanRead, PlanSummary, PlanView } from '@exponetdb/sdk/operations'
 import { Button, Checkbox, Label, Textarea } from '@exponetdb/ui'
 import { type ApprovalBinding, ConfirmationRequirementsList } from '@exponetdb/ui-data'
 import { ConfirmDialog, formatUtc, PlanConfirmDialog } from '@exponetdb/ui-patterns'
@@ -10,6 +10,7 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { actionError } from './failure.ts'
 import { approvalKeys, operationKeys, planKeys } from './keys.ts'
 import { confirmFactsOf } from './plan-model.ts'
+import { SummarySentence } from './summary-sentence.tsx'
 
 /**
  * The actions of the plan review page. Every one goes through a dialog of
@@ -70,6 +71,8 @@ export interface DecisionActionsProps {
    * the plan is applied again by its actor from `notBefore`, with a fresh proof.
    */
   readonly release: { readonly notBefore: string } | undefined
+  /** What the plan changes in words (the queue's or the plan read's summary; UXT round 2 F10). */
+  readonly summary?: PlanSummary | undefined
   readonly onMessage: PageMessage
 }
 
@@ -79,6 +82,7 @@ export function DecisionActions({
   plan,
   selfApproval,
   release,
+  summary,
   onMessage,
 }: DecisionActionsProps): ReactNode {
   const { client, confirmIdentity } = useApi()
@@ -162,7 +166,14 @@ export function DecisionActions({
           actionLabel={t('plans.approve.action')}
           plan={facts}
           onConfirm={(shown) => approve(shown.planHash)}
-        />
+        >
+          {summary === undefined ? null : (
+            <div className="flex flex-col gap-1" data-approve-summary="">
+              <p className="m-0 text-xs text-foreground-lighter">{t('plans.approve.whatItDoes')}</p>
+              <SummarySentence summary={summary} />
+            </div>
+          )}
+        </PlanConfirmDialog>
         <ConfirmDialog
           trigger={
             <Button variant="default" size="small">

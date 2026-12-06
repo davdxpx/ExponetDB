@@ -92,6 +92,29 @@ describe('the approvals queue', () => {
     expect(await axeViolations(document.body)).toEqual([])
   })
 
+  it('says on the card that a plan runs under break-glass (UXT round 2 F11)', async () => {
+    const world = new World()
+    const item = hostileItem()
+    world.queue = [
+      {
+        ...item,
+        review: {
+          ...item.review,
+          plan: { ...item.review?.plan, overriddenRules: ['migration.evidence-required'] },
+        },
+      } as ApprovalQueueItem,
+      hostileItem({ operationId: OTHER_OP, planId: OTHER_PLAN }),
+    ]
+    mountApp('/approvals', world)
+    const list = await screen.findByRole('list', { name: 'Operations waiting for approval' })
+    const card = list.querySelector(`li.card[data-operation="${OP}"]`) as HTMLElement
+    expect(card.querySelector('[data-break-glass]')?.textContent).toMatch(
+      /Runs under break-glass: it overrides policy rules \(1\)/,
+    )
+    const other = list.querySelector(`li.card[data-operation="${OTHER_OP}"]`) as HTMLElement
+    expect(other.querySelector('[data-break-glass]')).toBeNull()
+  })
+
   it('says nothing waits only after a successful read, and a failed read is never empty', async () => {
     const world = new World()
     mountApp('/approvals', world)

@@ -520,6 +520,28 @@ describe('the plan review page', () => {
     expect(await screen.findByText('Approved.')).toHaveClass('status')
   })
 
+  it('shows the approver what the plan changes in words, not only its hash (UXT round 2 F10)', async () => {
+    const user = userEvent.setup()
+    const world = queueWorld({
+      ...hostileItem(),
+      summary: {
+        sentence: 'Apply migrations: {migrations} on {target}.',
+        facts: [
+          { name: 'migrations', label: 'Migrations', value: 'add-order-note', data: true },
+          { name: 'target', label: 'Target', value: 'shop/platform/production', data: true },
+        ],
+      },
+    } as ApprovalQueueItem)
+    const { header } = await openReview(world)
+    await user.click(within(header).getByRole('button', { name: 'Approve' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Approve this plan?' })
+    const summary = dialog.querySelector('[data-approve-summary] [data-summary-sentence]')
+    expect(summary?.textContent).toBe(
+      'Apply migrations: add-order-note on shop/platform/production.',
+    )
+    expect(within(dialog).getByText(HASH)).toBeInTheDocument()
+  })
+
   it('needs the own-plan acknowledgement in the approvals row before approving, then sends it', async () => {
     const user = userEvent.setup()
     const world = queueWorld(hostileItem({ ownPlan: true, actorClient: 'web' }))
