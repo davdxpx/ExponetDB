@@ -19,11 +19,11 @@ export * from './collapsible-card-section.tsx'
 export * from './command-menu/index.ts'
 export * from './confirmations/confirm-dialog.tsx'
 export type {
-  ActionFailure,
   ConfirmAlternative,
   ConfirmDialogBaseProps,
   PlanTier,
 } from './confirmations/confirm-shell.tsx'
+export * from './confirmations/failure-report.tsx'
 export { MarkedCode, type MarkedCodeProps, markedCount } from './confirmations/marked-code.tsx'
 export * from './confirmations/plan-confirm-dialog.tsx'
 export * from './confirmations/typed-confirm-dialog.tsx'

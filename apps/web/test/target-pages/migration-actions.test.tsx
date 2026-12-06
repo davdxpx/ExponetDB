@@ -6,6 +6,7 @@ import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import {
   AGO,
   BIDI,
+  ledgerStatus,
   mountOps,
   NOW,
   OpsWorld,
@@ -161,11 +162,9 @@ describe('plan a pending bundle on this target', () => {
     expect(within(block).getByText('Select the bundles to plan.')).toBeInTheDocument()
     await user.click(within(block).getByRole('checkbox', { name: `Select migration ${PENDING}` }))
     expect(within(block).getByText('1 selected.')).toBeInTheDocument()
-    await user.click(action)
-    const dialog = await screen.findByRole('alertdialog', { name: 'Plan on staging?' })
-    expect(within(dialog).getByText('add_invoices')).toBeInTheDocument()
     expect(w.callsTo('POST', plans(TARGET))).toHaveLength(0)
-    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
+    // Creating the plan changes nothing (approval-ux P5): no dialog; the plan page is the review.
+    await user.click(action)
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLANNED}`))
     const sent = w.callsTo('POST', plans(TARGET))
     expect(sent).toHaveLength(1)
@@ -188,8 +187,6 @@ describe('plan a pending bundle on this target', () => {
     const block = await pendingBlock()
     await user.click(within(block).getByRole('checkbox', { name: `Select migration ${PENDING}` }))
     await user.click(within(block).getByRole('button', { name: 'Plan on staging' }))
-    const dialog = await screen.findByRole('alertdialog', { name: 'Plan on staging?' })
-    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
     const reauth = await screen.findByRole('dialog', { name: 'Confirm it is you' })
     await user.type(
       within(reauth).getByLabelText('Or enter the code from your authenticator app'),
@@ -210,12 +207,9 @@ describe('plan a pending bundle on this target', () => {
     const block = await pendingBlock()
     await user.click(within(block).getByRole('checkbox', { name: 'Select all bundles' }))
     await user.click(within(block).getByRole('button', { name: 'Plan on staging' }))
-    const dialog = await screen.findByRole('alertdialog', { name: 'Plan on staging?' })
-    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
-    expect(
-      await within(dialog).findByText('MIGRATION_DEPENDENCY_MISSING happened.'),
-    ).toBeInTheDocument()
-    expect(within(dialog).getByText('MIGRATION_DEPENDENCY_MISSING')).toBeInTheDocument()
+    const alert = await within(block).findByRole('alert')
+    expect(within(alert).getByText('MIGRATION_DEPENDENCY_MISSING happened.')).toBeInTheDocument()
+    expect(within(alert).getByText('MIGRATION_DEPENDENCY_MISSING')).toBeInTheDocument()
     expect(router.state.location.pathname).toBe(`/t/${TARGET}/migrations`)
   })
 
@@ -257,14 +251,11 @@ describe('plan a pending bundle on this target', () => {
     // The server decides: the action is offered, with the production cue.
     expect(within(block).getByText('Production')).toBeInTheDocument()
     await user.click(within(block).getByRole('checkbox', { name: `Select migration ${PENDING}` }))
-    await user.click(within(block).getByRole('button', { name: 'Plan on production' }))
-    const dialog = await screen.findByRole('alertdialog', { name: 'Plan on production?' })
-    expect(dialog.querySelector('[data-slot="confirm-frame"]')).toHaveAttribute('data-tier', 'prod')
-    expect(dialog.querySelector('[data-evidence="not_verified"]')).not.toBeNull()
+    expect(block.querySelector('[data-evidence="not_verified"]')).not.toBeNull()
     expect(
-      within(dialog).getByText(/1 of these bundles have no verified evidence/),
+      within(block).getByText(/1 of these bundles have no verified evidence/),
     ).toBeInTheDocument()
-    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
+    await user.click(within(block).getByRole('button', { name: 'Plan on production' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLANNED}`))
     expect(w.callsTo('POST', plans(PROD_TARGET))[0]?.body).toEqual({ migrationIds: [PENDING] })
   })
@@ -298,6 +289,90 @@ describe('plan a pending bundle on this target', () => {
     mountOps(page(PROD_TARGET), w)
     const block = await pendingBlock()
     expect(await within(block).findByText('Verified on staging.')).toBeInTheDocument()
+  })
+})
+
+const DISCARD = new RegExp(`/api/v1/projects/${PROJECT}/bundles/${PENDING}/discard$`)
+
+describe('discard a pending bundle (MIG D-MIG-3)', () => {
+  it('is offered only with migrations.plan, sends the reason, and says what happened', async () => {
+    const user = userEvent.setup()
+    const hidden = world()
+    mountOps(page(), hidden)
+    const without = await pendingBlock()
+    expect(within(without).queryByRole('button', { name: 'Discard' })).toBeNull()
+    cleanup()
+
+    const w = world()
+    w.permissions = ['migrations.plan']
+    w.on('POST', DISCARD, {
+      migrationId: PENDING,
+      revision: 1,
+      status: 'discarded',
+      discardedAt: NOW(),
+    })
+    mountOps(page(), w)
+    const block = await pendingBlock()
+    await user.click(within(block).getByRole('button', { name: 'Discard' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Discard this migration' })
+    expect(dialog).toHaveTextContent('Nothing runs on a database')
+    await user.type(within(dialog).getByLabelText('Reason (optional)'), '  replaced by a fix  ')
+    await user.click(within(dialog).getByRole('button', { name: 'Discard migration' }))
+    await waitFor(() =>
+      expect(block.querySelector('[data-discard-status]')).toHaveTextContent(
+        'Discarded revision 1 of add_invoices.',
+      ),
+    )
+    const sent = w.callsTo('POST', DISCARD)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.body).toEqual({ reason: 'replaced by a fix' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('shows the refusal with its reason and the ids, and sends no empty reason', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    w.permissions = ['migrations.plan']
+    w.fail('POST', DISCARD, 409, 'MIGRATION_BUNDLE_NOT_DISCARDABLE', {
+      migrationId: PENDING,
+      reason: 'applied',
+      targetIds: ['tgt_00000000000000000000000002'],
+    })
+    mountOps(page(), w)
+    const block = await pendingBlock()
+    await user.click(within(block).getByRole('button', { name: 'Discard' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Discard this migration' })
+    await user.click(within(dialog).getByRole('button', { name: 'Discard migration' }))
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveTextContent('MIGRATION_BUNDLE_NOT_DISCARDABLE')
+    expect(alert).toHaveTextContent('It is applied on a target')
+    expect(alert).toHaveTextContent('tgt_00000000000000000000000002')
+    expect(w.callsTo('POST', DISCARD)[0]?.body).toEqual({})
+    expect(await axeViolations()).toEqual([])
+  })
+
+  it('lists the discarded bundles with their revision', async () => {
+    const w = world()
+    w.on(
+      'GET',
+      new RegExp(`/api/v1/targets/${enc(TARGET)}/migrations$`),
+      ledgerStatus({
+        discarded: [
+          { migrationId: ulid(8), name: `old${BIDI}_step`, revision: 2, discardedAt: AGO(60_000) },
+        ],
+      }),
+    )
+    mountOps(page(), w)
+    const pending = await section('Pending bundles')
+    const list = await waitFor(() => {
+      const found = pending.querySelector('[data-discarded-block]')
+      if (!(found instanceof HTMLElement)) throw new Error('no discarded list')
+      return found
+    })
+    expect(within(list).getByRole('heading', { name: 'Discarded migrations' })).toBeInTheDocument()
+    const row = list.querySelector(`[data-discarded="${ulid(8)}"]`) as HTMLElement
+    expect(row).toHaveTextContent('Revision 2')
+    expect(row.textContent).toContain('U+202E')
   })
 })
 
@@ -487,8 +562,6 @@ describe('plan bundles on another environment from the migrations page', () => {
     expect(within(table).getAllByText(/Not verified on staging/)).toHaveLength(2)
     await user.click(within(table).getByRole('checkbox', { name: `Select migration ${ulid(1)}` }))
     await user.click(within(promote).getByRole('button', { name: 'Plan on production' }))
-    const dialog = await screen.findByRole('alertdialog', { name: 'Plan on production?' })
-    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLANNED}`))
     expect(w.callsTo('POST', plans(PROD_TARGET))[0]?.body).toEqual({ migrationIds: [ulid(1)] })
     expect(w.callsTo('POST', plans(TARGET))).toHaveLength(0)

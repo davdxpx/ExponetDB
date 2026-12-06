@@ -162,7 +162,7 @@ component with a demo page and states.
 | Badges and status | ui-patterns | tier chip, state badge (with source and age on hover), classification badges (destructive, rewrite, non-transactional, security) |
 | Audit and event surfaces | ui-patterns | event row (actor with client, action, subject, outcome, time), chain verification indicator, links to plan/operation/ledger |
 | Tables and data grids | ui + ui-data | simple table (ui) for small lists; data grid (ui-data) for large or interactive data |
-| Command patterns | ui-patterns | command menu with registry from route metadata and capabilities; shortcut ids; `G` + key navigation; `E` + key environment switch. **[OBSERVED]** (Wave 8, `src/command-menu/`, `src/shortcuts/`): commands carry an app path (navigated through the seam) or an action and an `enabled` flag the app computes (the menu decides no permission); `Mod+K` opens it, `?` opens the shortcut help that lists the shortcuts active on the page; sequences start with `G` or `E` and time out after one second; a chord is `Mod` plus a letter or `Mod+Enter` (the SQL editor's run, Phase 11); letter shortcuts are ignored in text fields and open dialogs and can be switched off in the help dialog (WCAG 2.1.4); a binding used twice is an error at definition |
+| Command patterns | ui-patterns | command menu with registry from route metadata and capabilities; shortcut ids; `G` + key navigation; `E` + key environment switch. **[OBSERVED]** (Wave 8, `src/command-menu/`, `src/shortcuts/`): commands carry an app path (navigated through the seam) or an action and an `enabled` flag the app computes (the menu decides no permission); `Mod+K` opens it, `?` opens the shortcut help that lists the shortcuts active on the page; sequences start with `G` or `E` and time out after one second; a chord is `Mod` plus a letter or `Mod+Enter` (the SQL editor's run, Phase 11); letter shortcuts are ignored in text fields, in a code editor (a host marked `data-exdb-editor`, and whatever has the focus inside an open shadow root: the SQL editor's keys reach the document with its host as target; UXT-1 F-05, maturation WEB-1) and in open dialogs and can be switched off in the help dialog (WCAG 2.1.4); a binding used twice is an error at definition |
 | Loading, empty, error states | ui-patterns | see [`information-architecture.md` §6](./information-architecture.md#6-states-every-page-must-render) |
 | Whole-card links | ui-patterns | **[OBSERVED]** on `feat/studio-ux-overhaul` (UI/UX order 2026-10-26, ADR-0035, proposed; `src/link-card/`): `LinkCard` is one `<a>` through the link seam for an entire card (hover lifts it by one pixel and strengthens its edge, a press settles it, focus rings the whole card, all still under `prefers-reduced-motion`; a tone bar on its leading edge is never the only signal). A card holds no other control; untrusted names inside it use `expandable={false}` (cut with an ellipsis, no "Show all" button inside a link). A card with more than one action is a `Card` with real buttons; a card without a destination is a plain card with no pointer. |
 | Create and edit | ui-patterns | **[OBSERVED]** (maturation, 2026-12, `src/resource-sheet/`): one pattern for every resource. The page header carries the primary "New …" (or "Register …", "Invite …") button; the empty state of the list carries the same action; a row's "Edit" opens the same form. The form opens in `ResourceSheet`, a right sheet (656 px, or 800 px `wide`, the whole width on a phone) that owns the frame (title, description, a scrolling body, Cancel and the submit button in the footer) and the `noValidate` form; the caller owns the fields, their validation and the request. While a request is in flight nothing closes it; while its fields are dirty a close asks "Discard changes?" in-app first; focus returns to the control that opened it. Forms are no longer always-visible sections at the bottom of a list page. Dialogs stay for confirmations. |
@@ -219,7 +219,24 @@ component with a demo page and states.
 - **Copy**: professional, short, specific; buttons name the action ("Create
   plan", "Approve plan", "Apply to production"), never "Submit" or "OK".
   Error copy names what failed and what to do next, with the stable error code
-  available for support.
+  available for support. [DECIDED] A refused request is shown by one
+  component, `FailureReport` (`@exponetdb/ui-patterns`): the catalog message,
+  the refusal's schema-checked `details` as labeled facts (what blocks, which
+  binding changed, the required scope; at most 20 items per list, then "and
+  N more"), the catalog's remediation as "Next step" and the code. Every
+  value is server text drawn by `UntrustedName`/`UntrustedText`; a plan or an
+  operation id becomes a link only when it matches the contract's id grammar.
+  The Web App labels the fields (`features/plans/failure.ts`, keys
+  `refusal.field.*`); a field without a label is shown with its name spelled
+  out, never dropped. Every dialog of the confirmation ladder and every
+  `FormDialog` uses it. **[DECIDED, UXT-3 F-6, F-7]** A failed *read* is the
+  same refusal: `toReadable` carries the remediation and the labeled details
+  into `ReadFailure`, and `FailedReadState` (every `ReadableView`) shows them
+  under the catalog message ("Next step: …"), so a panel refusal names the
+  required scope, the rule or the blocker whenever the server sends it. A
+  target path the server does not show is "Page not found" with the same hint
+  for every such path ("you may not have access to its environment; ask an
+  owner or administrator"): it says what to do, never whether it exists.
 - **No Supabase vocabulary** where ExponetDB has its own terms: "target", not
   "project"; "plan" and "operation", not "run"; "environment" and "tier", not
   "branch".

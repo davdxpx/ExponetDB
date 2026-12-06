@@ -127,7 +127,18 @@ export function SqlEditor({
     })
     viewRef.current = view
     applied.current = { key: JSON.stringify(now.options), diagnostics: NO_DIAGNOSTICS }
+    // A press on the blank part of the editor (below the last line, outside CodeMirror's own
+    // element) would leave the focus on nothing typable, and the next letters would be read as page
+    // shortcuts: it puts the cursor at the end of the text instead.
+    const focusBlank = (event: MouseEvent): void => {
+      if (event.button !== 0 || event.target !== mount) return
+      event.preventDefault()
+      view.focus()
+      view.dispatch({ selection: { anchor: view.state.doc.length } })
+    }
+    mount.addEventListener('mousedown', focusBlank)
     return () => {
+      mount.removeEventListener('mousedown', focusBlank)
       viewRef.current = null
       view.destroy()
       mount.remove()

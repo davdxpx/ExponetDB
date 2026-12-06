@@ -136,6 +136,23 @@ describe('the sign-in page', () => {
     expect(await axeViolations()).toEqual([])
   })
 
+  it('says that the session ended, only when the page that left had one (UXT-4 e)', async () => {
+    mountApp(`${signInPath('/account')}&ended=1`, server())
+    expect(await screen.findByText(en['signIn.sessionEnded'])).toHaveAttribute('role', 'status')
+    cleanup()
+    mountApp('/login?ended=1', server())
+    expect(await screen.findByText(en['signIn.sessionEndedNoPage'])).toBeVisible()
+    cleanup()
+    // A returnTo that fails the allowlist leads to the account page: the note promises no return.
+    mountApp(`${signInPath('https://evil.example/x')}&ended=1`, server())
+    expect(await screen.findByText(en['signIn.sessionEndedNoPage'])).toBeVisible()
+    expect(screen.queryByText(en['signIn.sessionEnded'])).toBeNull()
+    cleanup()
+    mountApp('/login', server())
+    await screen.findByRole('heading', { level: 1, name: en['signIn.title'] })
+    expect(document.querySelector('[data-session-ended]')).toBeNull()
+  })
+
   it('says so when the browser has no passkeys, and keeps the password', async () => {
     webauthn.supported = false
     mountApp('/login', server())

@@ -13,7 +13,7 @@ import { initLetterShortcuts } from './lib/preferences/shortcuts.ts'
 import { initSidebarMode } from './lib/preferences/sidebar.ts'
 import { initTheme } from './lib/preferences/theme.ts'
 import { createQueryClient } from './lib/query/client.ts'
-import { leaveForSignIn } from './lib/session/session.ts'
+import { leaveForSignIn, SESSION_QUERY_KEY } from './lib/session/session.ts'
 import './styles/app.css'
 
 // A one-time link's token leaves the address bar and the history first, before the router,
@@ -28,7 +28,12 @@ const queryClient = createQueryClient()
 const client = new ApiClient({
   fetch: (input, init) => fetch(input, init),
   cookies: () => document.cookie,
-  onSessionGone: () => leaveForSignIn({ location, clearCache: () => queryClient.clear() }),
+  onSessionGone: () =>
+    leaveForSignIn({
+      location,
+      clearCache: () => queryClient.clear(),
+      hadSession: () => queryClient.getQueryData(SESSION_QUERY_KEY) !== undefined,
+    }),
 })
 const router = createAppRouter()
 
