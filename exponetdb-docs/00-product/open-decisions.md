@@ -60,7 +60,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-38 | License basis of copied Supabase UI files (Apache-2.0 repository vs MIT package declarations) | open | comply with the superset: Apache-2.0 text, retained copyright line, prominent change notice in every header, and the MIT notice text ([ADR-0030](../01-architecture/adr/0030-supabase-ui-source-adoption.md) §4) | release of the Wave 8 Web App (not its development) | yes |
 | OD-39 | Hosting of the design-system app | open | (a) not deployed: built and checked locally and in CI only, until a reader outside the repository needs it | publishing `apps/design-system`; not G8 | yes |
 | OD-40 | The SQL editor component under the Web App's CSP | **resolved 2026-10-13** | option (a): CodeMirror 6 mounted in a shadow root behind the editor interface, built to work and look like Supabase's SQL editor (tabs, completion, formatting, results grid, shortcuts); the CSP stays strict; Monaco is not used | (was the SQL section and the diff viewers) | decided |
-| OD-41 | Connection details for people without `registry.manage` | open | (a) keep endpoint addresses to registry administrators; the Connect panel (secret-free) is built for them; revisit with option (c) (non-production only) when a consumer team asks | a Connect panel for other readers | yes |
+| OD-41 | Connection details for people without `registry.manage` | open | (a) keep endpoint addresses to registry administrators; the Connect panel (secret-free) is built for them; revisit with option (c) (non-production only) when a consumer team asks. Maturation UXT-1 F-04 (2026-12-05) is that ask; MIG recommends (c) now | a Connect panel for other readers | yes |
 | OD-42 | How the read-only table browser reads rows | open | (a) one data-read path: the Web App sends a `SELECT` built from catalog identifiers (always quoted) and bind parameters through the existing query endpoint, which admits, masks, caps and audits it | nothing (built on (a)) | yes |
 | OD-43 | A read of a cluster's PostgreSQL roles and its permission | open | (b) `nodes.read`, the permission that already shows the cluster's desired roles; attributes, connection limits and memberships, never verifiers | the Roles page of the schema browser | yes |
 | OD-44 | Server-side DDL generated for display | open | (a) not in V1: definitions are shown as the catalog stores them; no generated `CREATE` text and no migration drafted from a schema diff | table definitions, ERD "copy as SQL", "draft from this diff" | yes |
@@ -96,6 +96,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-75 | Co-sign or veto window for `critical` break-glass grants with two or more owners (maturation BG) | **open**; provisional decision D-3 (none) built | (a) none: activation proceeds, independent review after; (b) a veto window: the other owners are told, any may approve at once or veto, without a veto the activation proceeds after 10 minutes; (c) a required second owner's approval | nothing blocked; default (a) is built | yes, (b) recommended for `critical` |
 | OD-76 | The set of rules break-glass may override (maturation BG) | **open**; provisional decision D-4 built | (a) the code's set (five tagged rules), never an approval requirement, never the critical cooling period, the documents corrected to the code; within it D-19: no grant for connection plans, the terminate statement never ends replication or backup sessions; (b) a wider set | nothing blocked; default (a) is built | yes, (a) recommended |
 | OD-77 | Numeric defaults of break-glass (maturation BG) | **open**; provisional decision D-5 built as policy parameters | (a) as built: risk tiers elevated 120 min / 10 uses, high 60 / 5, critical 30 / 3, degraded 30 / 3; default 1 use (D-17); one active grant per person and target; 4 activations and 360 grant-minutes per day; review due at the end, overdue after 7 days; escalation after 15 minutes; (b) other values (owner-only parameter changes) | nothing blocked; default (a) is built | yes |
+| OD-86 | Verify-check details are target data | **open** (provisional default taken 2026-12-05, D-MIG-5) | on production a failing check's `detail` only for a person who may read production rows (`data.read`, `humans_only` for agents, no sensitive columns on the target); a marker for everyone else; nonprod unchanged | nothing (the default is built) | yes |
 | OD-70 | Control Store disk and bundle ingest | **decided** 2026-11-02, see the section (verification campaign VC-001, S6-D2, C1-D2) | built for confirmation: every ingest audited, 64 MiB per identity per 24 h; open: the quota value, disk thresholds and a disk component in installation health, restart policy and a WAL volume, an audited purge of never-planned revisions despite the append-only rule, a general REST rate limit, P0 or P1 | confirm the built part; warn at 80 % and refuse ingest at 90 % from a configured volume size; purge only revisions no plan references, human-only with re-authentication; P1 |
 | OD-78 | Four eyes through one's own agent (maturation SEC-03) | open (2026-12-05); nothing is built | (a) with `approval.self-approval` set to `allowed: false`, the plan's person counts as self whatever client proposed the plan (a new `same_person` column in an additive bundle, rule version 2); the default `allowed: true` and OD-9 stay as they are | nothing (only an owner who sets `allowed: false` is affected) | yes |
 | OD-79 | Targeted lockout of a known account (maturation SEC-09) | open (2026-12-05); nothing is built | (b) a lockout bars only the password factor: an enrolled passkey still signs in during the 15 minutes; recheck with OD-21 | nothing | yes |
@@ -1386,6 +1387,29 @@ nothing is implemented. Line references are to commit `1966cf4`.
   `verify-full` needs ([OD-17](#od-17-ca-strategy-for-postgresql-server-certificates))
   to the operator's channel.
 - **Recommendation.** (a) until a consumer team asks, then (c).
+- **Evidence (maturation UXT-1 F-04, 2026-12-05).** In the walkthrough a
+  developer bound to staging could not find out how their application
+  connects to staging: the Connect sheet's "Direct connection" and
+  "Application" tabs were locked ("Only registry administrators can see
+  endpoint addresses"), with no definition of who that is (the roles
+  `owner` and `admin` hold `registry.manage`) and no way to ask. This is the
+  "consumer team asks" condition of the recommendation. The maturation
+  session MIG did not implement a change: this entry is still the owner's.
+- **Updated recommendation (MIG, 2026-12-05).** (c): a new read
+  `GET /targets/{id}/connection` (action `target.connection.get`,
+  `targets.read` at the target, **nonprod tier only**; production keeps
+  `registry.manage`) answering the non-secret facts of the target's live
+  placement: endpoint host and port per endpoint kind, database name, TLS
+  server name and the `sslmode` the product expects, pooler mode and login
+  suffix; never a credential, and never for an observed target's observer
+  login. The refusal on production (and for anyone without the read) names
+  the roles that can see it (`owner`, `admin`) and says to ask one of them;
+  the driver settings that need no address (TLS mode, pooler mode, the
+  `psql` and URI templates with placeholders) are shown to every reader
+  (Web App, WEB-1). Until the owner decides, the refusal text is the only
+  change, and it belongs to the Web App and to the structured refusal work
+  of the AGT session (`PERMISSION_DENIED` names no permission or role
+  today).
 - **Blocks.** A Connect panel for readers who are not registry administrators.
 - **Owner decision needed.** Yes.
 
@@ -2430,6 +2454,29 @@ History:
   acceptance criterion of (a) is an empty exemption list with an integration case that revokes
   `access.manage` between accept and dispatch.
 
+
+## OD-86. Verify-check details are target data
+
+- **Added.** 2026-12-05 (maturation initiative, review REV-MIG round 2 of the
+  MIG workstream; pre-existing since Wave 6).
+- **Question.** Who may read the `detail` of a failing `verify.sql` check?
+  It is a value read from the target's rows (the first failing row), and it
+  was returned to everyone with `targets.read` (the operation view, REST,
+  Web App, MCP `operation_get` and the other tools that return an
+  operation, `migration.get`) on every tier, production included: a viewer
+  or an agent could read production values that `sql_query` would refuse
+  them (OD-13 (a)) or mask.
+- **Options.** (a) on production, only to a caller who may read the
+  target's rows as `sql_query` would, and only when the target has no
+  sensitive columns; a marker for everyone else; nonprod unchanged;
+  (b) (a) on every tier; (c) never store a `detail` (only the check name and
+  outcome), on every tier.
+- **Provisional default (D-MIG-5, built).** (a), see
+  [`verification.md` §4.4](../04-migrations/verification.md#44-result-contract).
+- **Recommendation.** (a); revisit (b) if nonprod targets hold copies of
+  real data.
+- **Blocks.** Nothing.
+- **Owner decision needed.** Yes.
 ## Decisions of the verification campaign fixes (2026-11-02, under the owner's delegation)
 
 On 2026-11-02 the owner told the fix session of the verification campaign of 2026-10-28

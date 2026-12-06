@@ -97,6 +97,15 @@ in the same state staging was". **[DECIDED]** The plan therefore also reports
   **require approval** once environments are reconciled
   (**[DECIDED]** [OD-14](../00-product/open-decisions.md#od-14-strictness-of-fingerprint-lineage-for-production) (a), 2026-10-12; a mismatch never makes missing or wrong evidence valid).
 - `unknown`: no stored `fingerprint_before` on staging (legacy) → like mismatch.
+- **[DECIDED]** (maturation F-12, 2026-12-05) On a mismatch the plan names
+  the difference of the two ledgers: `facts.lineageDifference.missingHere`
+  (migrations the evidence target had applied before the plan's first
+  migration that production lacks; typically experiments or blocked
+  bundles that never reached production) and `onlyHere` (migrations only
+  production has, such as a hotfix). Rule `migration.fingerprint-lineage`
+  puts the ids in its message; when both lists are empty it says the
+  difference is outside the ledgers (drift). At most 32 ids per list.
+  The approval requirement is unchanged.
 
 **[OBSERVED]** REOSA's staging and production already differ structurally
 (2026-09-14: 286 vs 289 tables, 343 vs 345 policies; one production policy

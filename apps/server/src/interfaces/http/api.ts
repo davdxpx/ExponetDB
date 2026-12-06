@@ -54,6 +54,7 @@ import {
   BreakGlassReviewRequestSchema,
   BreakGlassRevokeAllRequestSchema,
   BreakGlassRevokeRequestSchema,
+  BundleDiscardRequestSchema,
   BundleIngestRequestSchema,
   CimdClientRequestSchema,
   CLIENT_STATES,
@@ -1559,6 +1560,15 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         MigrationIdSchema.parse(field(call.params, 'migrationId')),
         revisionOf(field(call.params, 'revision')),
         bundleFileOf(field(call.params, 'file')),
+      ),
+    ),
+  discardBundle: async (app, call) =>
+    value(
+      await app.migrations.discard(
+        caller(call),
+        ProjectIdSchema.parse(field(call.params, 'projectId')),
+        MigrationIdSchema.parse(field(call.params, 'migrationId')),
+        BundleDiscardRequestSchema.parse(call.body ?? {}),
       ),
     ),
   getTargetMigrations: async (app, call) =>

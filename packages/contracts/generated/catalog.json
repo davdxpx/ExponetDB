@@ -1669,6 +1669,39 @@
       "wave": "6"
     },
     {
+      "basis": "migration-bundles.md \"Discarding a pending bundle\"",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli",
+        "mcp",
+        "ci"
+      ],
+      "effect": "control_record",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "migration.bundle.discard",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "migrations.plan"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "migrations.plan"
+      },
+      "subject": "project",
+      "tierSemantics": "none",
+      "title": "Discard a pending bundle that was applied nowhere",
+      "verification": "none",
+      "wave": "M"
+    },
+    {
       "basis": "resources.md, tool-catalog.md",
       "class": {
         "class": "read",
@@ -11213,6 +11246,70 @@
       "status": 409,
       "title": "Rollback blocked",
       "type": "https://db.exponet.cloud/errors/migration-rollback-blocked"
+    },
+    {
+      "code": "MIGRATION_BUNDLE_NOT_DISCARDABLE",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/MIGRATION_BUNDLE_NOT_DISCARDABLE",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "migrationId": {
+            "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "migrationIds": {
+            "items": {
+              "description": "Migration ULID `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`.",
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "planIds": {
+            "items": {
+              "description": "pln_ id (ULID).",
+              "pattern": "^pln_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "reason": {
+            "enum": [
+              "applied",
+              "partially_applied",
+              "in_use",
+              "dependents"
+            ],
+            "type": "string"
+          },
+          "targetIds": {
+            "items": {
+              "description": "tgt_ id (ULID).",
+              "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          }
+        },
+        "required": [
+          "migrationId",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "group": "migrations",
+      "message": "The bundle is applied on a target, in use by a plan or operation, or needed by another bundle.",
+      "remediation": "applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or clean it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.",
+      "retryable": false,
+      "status": 409,
+      "title": "Bundle cannot be discarded",
+      "type": "https://db.exponet.cloud/errors/migration-bundle-not-discardable"
     },
     {
       "code": "VERIFICATION_FAILED",
