@@ -18533,7 +18533,7 @@
                 "approverName": {
                   "anyOf": [
                     {
-                      "description": "Only with access.read.",
+                      "description": "Web App with access.read only.",
                       "maxLength": 128,
                       "type": "string",
                       "x-untrusted": true

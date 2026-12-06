@@ -1762,13 +1762,13 @@ export class Application {
   }
 
   /**
-   * Whether the caller may see people's names (OD-8 (a), REV-APR round 3): a person (never an
-   * agent or a service account) acting through a human client (the Web App or the CLI) who holds
-   * `access.read`. Everyone else sees the pseudonymous label (`human #n`) the audit uses.
+   * Whether the caller may see people's names (OD-8 (a), REV-APR rounds 3 and 4): a person in a
+   * Web App session who holds `access.read`. Every delegated principal (an agent, a service
+   * account, and also the person's own CLI) sees the pseudonymous label (`human #n`) the audit uses.
    */
   async #peopleVisible(q: Queryable, caller: Caller): Promise<boolean> {
     const principal = principalOf(caller)
-    if (principal.kind !== 'human' || (principal.client !== 'web' && principal.client !== 'cli')) {
+    if (principal.kind !== 'human' || principal.client !== 'web') {
       return false
     }
     const decision = await this.#d.authorizer.authorize(
