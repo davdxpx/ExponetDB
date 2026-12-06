@@ -298,8 +298,11 @@ blocking rules on its second line (`Blocked by: <rule ids>. Resolution
 fix_input: …`), and of a plan that requires something the requirements and
 their rules: a denied plan stays a result (it is stored for explanation), so
 an agent that checks only `isError` still reads the blockers first. A failed
-operation carries `failure` `{code, message, remediation, changedBindings}`
-(for a plan that went stale in the queue: what changed). Withdrawing a plan
+operation carries `failure` `{code, message, remediation, reason, changedBindings}`
+(for a plan that went stale in the queue: what changed; for a missing setup
+step, maturation DBX, the `reason` code and that reason's fix as
+`remediation`, error-model.md §4.2; `operation_get`, `operation_list`,
+`operation_cancel` and `plan_apply` 5, `migration_verify` 6). Withdrawing a plan
 its creator already withdrew returns the plan again instead of
 `PLAN_STALE`. `DATA_READ_NOT_PERMITTED` with `details.reason`
 `target_memory_unlimited` is `ask_admin` with the remediation to declare the

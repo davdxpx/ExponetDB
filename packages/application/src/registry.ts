@@ -19,6 +19,7 @@ import type {
   ClusterMemoryLimitRequest,
   ClusterRegisterRequest,
   ClusterRetireRequest,
+  CredentialHandOver,
   CredentialView,
   DatabaseRegisterRequest,
   DatabaseView,
@@ -38,6 +39,8 @@ import type {
   FleetFinding,
   LockGraph,
   OperationView,
+  PgRoleList,
+  PgSettingList,
   PlanView,
   Product,
   ProductCreateRequest,
@@ -86,6 +89,8 @@ import {
   listFleetFindings,
   listSchemaObjectsView,
   listSessions,
+  listTargetRoles,
+  listTargetSettings,
   lockGraph,
   openFindingCount,
   planDriftAccept,
@@ -129,6 +134,7 @@ import {
   getProduct,
   getProject,
   getServer,
+  handOverMode,
   isObserved,
   listClusters,
   listCredentials,
@@ -172,8 +178,12 @@ import {
   type RegistryPlanContext,
   type Retirement,
   retirementClear,
+  STAGED_FAST_MS,
+  STAGED_SLOW_MS,
+  STAGED_WAIT_MS,
   serverRetirement,
   serverView,
+  stagedWaitUntil,
   submitCredential,
   type TargetFilter,
   type TargetRecord,
@@ -715,13 +725,31 @@ export class RegistryUseCases {
   async credentials(
     caller: CallerLike,
     clusterId: string,
-  ): Promise<{ items: CredentialView[]; truncated: boolean }> {
-    await this.#cluster('credential.list', caller, clusterId)
-    return bounded(
-      await listCredentials(this.#h.store, clusterId),
-      CREDENTIAL_LIST_LIMIT,
-      credentialView,
+  ): Promise<{ items: CredentialView[]; truncated: boolean; handOver: CredentialHandOver }> {
+    const cluster = await this.#cluster('credential.list', caller, clusterId)
+    const records = await listCredentials(this.#h.store, clusterId)
+    // The hand-over rule and the deadline come from the registry, the same rule the verification
+    // round uses (maturation DBX, REV-DBX P2-1, P2-2), so the Web App never guesses either.
+    const mode = handOverMode(cluster.managementMode)
+    const activeRoles = new Set(
+      records.filter((r) => r.state === 'active').map((r) => r.accessRole),
     )
+    const listed = bounded(records, CREDENTIAL_LIST_LIMIT, (record) => ({
+      ...credentialView(record),
+      waitUntil:
+        mode === 'staged' && record.state === 'pending' && activeRoles.has(record.accessRole)
+          ? stagedWaitUntil(record.submittedAt)
+          : null,
+    }))
+    return {
+      ...listed,
+      handOver: {
+        mode,
+        waitSeconds: STAGED_WAIT_MS / 1000,
+        fastCheckSeconds: STAGED_FAST_MS / 1000,
+        slowCheckSeconds: STAGED_SLOW_MS / 1000,
+      },
+    }
   }
 
   /**
@@ -1414,5 +1442,17 @@ export class RegistryUseCases {
   async locks(caller: CallerLike, ref: string): Promise<LockGraph> {
     const target = await this.#authorizedTarget('lock.list', caller, ref)
     return lockGraph(this.#services().observation, target)
+  }
+
+  // ----- the cluster's settings and roles (maturation DBX, UXT-2 F9) -----
+
+  async settings(caller: CallerLike, ref: string): Promise<PgSettingList> {
+    const target = await this.#authorizedTarget('pg_setting.list', caller, ref)
+    return listTargetSettings(this.#services().observation, target)
+  }
+
+  async clusterRoles(caller: CallerLike, ref: string): Promise<PgRoleList> {
+    const target = await this.#authorizedTarget('pg_role.list', caller, ref)
+    return listTargetRoles(this.#services().observation, target)
   }
 }

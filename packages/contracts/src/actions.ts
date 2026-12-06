@@ -689,6 +689,20 @@ export const ACTIONS = {
   ),
   'session.list': read('List sessions', 'target', 'diagnostics.read'),
   'lock.list': read('List locks', 'target', 'diagnostics.read'),
+  // Maturation DBX (UXT-2 F9): the cluster's settings and roles, through the diagnostics path.
+  'pg_setting.list': read(
+    'List the PostgreSQL settings of a target',
+    'target',
+    'diagnostics.read',
+    {
+      wave: 'M',
+      basis: 'sql-execution-security.md §1 (engine-authored introspection; maturation DBX)',
+    },
+  ),
+  'pg_role.list': read('List the roles of a target cluster', 'target', 'diagnostics.read', {
+    wave: 'M',
+    basis: 'sql-execution-security.md §1 (engine-authored introspection; maturation DBX)',
+  }),
   'query_stats.list': read('List statement statistics', 'target', 'diagnostics.read', {
     wave: '9',
   }),
@@ -1438,6 +1452,22 @@ export const ACTIONS = {
       wave: '5',
       basis:
         'control-plane.md §9.2: one read or plan capability as one signed job, planned and accepted in one call and run by the worker; its node-signed result is kept as an observation',
+    },
+  ),
+  // Maturation DBX (REV-DBX P3-4): the caller's own tokens and their reveal window, so a page
+  // offers "Reveal" only where the reveal would be answered.
+  'node.enrollment_token.list': read(
+    "List the caller's own enrollment tokens and their reveal window",
+    'installation',
+    'registry.manage',
+    {
+      wave: 'M',
+      clientKinds: HUMAN,
+      humanOnly: true,
+      scope: REGISTRY_SCOPE,
+      // Installation-wide like the reveal it serves: production registry authority (OD-22).
+      tierSemantics: 'production',
+      basis: 'control-plane.md §4 (maturation DBX): only tokens whose reveal belongs to the caller',
     },
   ),
   'node.enrollment_token.reveal': {

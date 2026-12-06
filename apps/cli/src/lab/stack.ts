@@ -15,6 +15,8 @@ import {
   type DatabaseRole,
   FIXTURE_VERSION,
   finishRun,
+  GATEWAY_PORT,
+  gatewayHost,
   IMAGES,
   LAB_SCHEMA,
   LABEL,
@@ -44,7 +46,9 @@ import {
  * roles of one ExponetDB image (`serve` on a loopback port, `worker`,
  * `gateway`). It is set up the way an operator sets up an installation:
  * the image's own bootstrap SQL, `control-store migrate` with the migration
- * login, a generated keyring, each role with its own login. Nothing else on
+ * login, a generated keyring, the agent PKI (`node-pki init` for the gateway's
+ * name on the lab network, whose listener is never published on the host),
+ * each role with its own login. Nothing else on
  * the machine is touched: only objects created here, recorded by ID and
  * carrying this lab's labels.
  */
@@ -365,6 +369,7 @@ async function startProcess(env: LabEnv, lab: LabRecord, role: ProcessRole): Pro
     '--env-file',
     join(env.paths.secrets, `${role}.env`),
     ...(role === 'serve' ? ['--publish', `127.0.0.1:${lab.port}:8080`] : []),
+    ...(role === 'gateway' ? ['--network-alias', gatewayHost(env.labId)] : []),
     lab.image.id,
     role,
   ]
@@ -435,7 +440,22 @@ async function writeProcessEnv(env: LabEnv, lab: LabRecord, installationId: stri
     ].join('\n'),
   )
   await writeSecret(env.paths, 'worker.env', [...common('exdb_worker'), ''].join('\n'))
-  await writeSecret(env.paths, 'gateway.env', [...common('exdb_gateway'), ''].join('\n'))
+  // node-pki init reads only the worker login and the keyring (its reader refuses anything else).
+  await writeSecret(
+    env.paths,
+    'node-pki.env',
+    [
+      `EXPONETDB_CONTROL_STORE_URL=${storeUrl(env.labId, 'exdb_worker', credential(credentials, 'exdb_worker'))}`,
+      `EXPONETDB_KEYRING=${keyring}`,
+      'EXPONETDB_LOG_LEVEL=warn',
+      '',
+    ].join('\n'),
+  )
+  await writeSecret(
+    env.paths,
+    'gateway.env',
+    [...common('exdb_gateway'), `EXPONETDB_GATEWAY_LISTEN=0.0.0.0:${GATEWAY_PORT}`, ''].join('\n'),
+  )
   await writeSecret(
     env.paths,
     'operator.env',
@@ -447,6 +467,74 @@ async function writeProcessEnv(env: LabEnv, lab: LabRecord, installationId: stri
       '',
     ].join('\n'),
   )
+}
+
+/** Where the lab keeps the agent PKI's root key: the lab's private secrets, like its other keys. */
+const NODE_ROOT_KEY = 'node-root.key'
+
+/**
+ * The agent PKI (maturation DBX, UXT-2 F2), set up the way an operator does:
+ * `node-pki init` with the worker login, for the gateway's name on the lab
+ * network. Without it every enrollment fails with `node_pki_not_initialized`.
+ * The root key is printed by the one-off container and kept with the lab's
+ * other secrets (0600); it never enters the Control Store.
+ */
+async function initAgentPki(env: LabEnv, lab: LabRecord): Promise<void> {
+  // REV-DBX P3-7: a PKI that exists in the store although the lab has no key file (init committed,
+  // writing the key file failed) is never initialized again, which `node-pki init` refuses; the lab
+  // records it and goes on without the root key, which only a re-issue of the PKI would need.
+  if (await pkiInStore(env, lab)) {
+    env.progress(
+      'agent PKI: already initialized in the Control Store; its root key file is missing',
+    )
+    await writeSecret(env.paths, NODE_PKI_MARKER, 'initialized; root key not kept by the lab\n')
+    return
+  }
+  env.progress('agent PKI: node-pki init (login exdb_worker) for the lab gateway')
+  const split = '--EXDB-LAB-SPLIT--'
+  const host = gatewayHost(env.labId)
+  const out = await imageCommand(
+    env,
+    lab,
+    'node-pki init',
+    `set -e; node /app/bin/exponetdb.mjs node-pki init --gateway-url https://${host}:${GATEWAY_PORT} --server-name ${host} --root-key-out /tmp/root.key; echo '${split}'; cat /tmp/root.key`,
+    { network: true, envFile: join(env.paths.secrets, 'node-pki.env') },
+  )
+  const at = out.indexOf(`${split}\n`)
+  if (at < 0 || !/"rootFingerprint"/.test(out.slice(0, at))) {
+    throw new CliError('lab_failed', 'node-pki init reported no root fingerprint.')
+  }
+  await writeSecret(env.paths, NODE_ROOT_KEY, out.slice(at + split.length + 1))
+}
+
+/** Marks a lab whose PKI exists in the store without a kept root key (REV-DBX P3-7). */
+const NODE_PKI_MARKER = 'node-pki.initialized'
+
+/** True when this lab's agent PKI is set up: its root key is kept, or the marker says it exists. */
+async function hasAgentPki(env: LabEnv): Promise<boolean> {
+  for (const name of [NODE_ROOT_KEY, NODE_PKI_MARKER]) {
+    if (
+      await readSecret(env.paths, name).then(
+        () => true,
+        () => false,
+      )
+    )
+      return true
+  }
+  return false
+}
+
+/** Whether the Control Store already holds job keys (`node-pki job-key list`, worker login). */
+async function pkiInStore(env: LabEnv, lab: LabRecord): Promise<boolean> {
+  const out = await imageCommand(
+    env,
+    lab,
+    'node-pki job-key list',
+    'exec node /app/bin/exponetdb.mjs node-pki job-key list',
+    { network: true, envFile: join(env.paths.secrets, 'node-pki.env') },
+  )
+  const keys = (JSON.parse(out) as { readonly keys?: readonly unknown[] }).keys
+  return Array.isArray(keys) && keys.length > 0
 }
 
 async function startProcesses(env: LabEnv, lab: LabRecord): Promise<LabRecord> {
@@ -607,6 +695,7 @@ export async function createLab(env: LabEnv, options: CreateOptions): Promise<La
   )
   await writeSecret(env.paths, 'keyring.json', keyring)
   await writeProcessEnv(env, lab, installationId)
+  await initAgentPki(env, lab)
   return startProcesses(env, lab)
 }
 
@@ -665,6 +754,14 @@ export async function resumeLab(
     const id = lab.containers[role] ?? ''
     await waitFor(env, role, 120, () => databaseReady(env, id))
   }
+  // A lab made before the agent PKI step (maturation DBX): initialize it now, with the gateway
+  // listener, and recreate the gateway container so it reads its new environment.
+  let freshGateway = false
+  if (!(await hasAgentPki(env)) && lab.installationId !== null) {
+    await writeProcessEnv(env, lab, lab.installationId)
+    await initAgentPki(env, lab)
+    freshGateway = true
+  }
   if (options.rebuild && lab.source !== null) {
     const built = await ensureImage(
       env.docker,
@@ -692,6 +789,13 @@ export async function resumeLab(
     return { lab: await startProcesses(env, current), stale: null }
   }
   for (const role of PROCESS_ROLES) {
+    if (role === 'gateway' && freshGateway) {
+      await must(env.docker, 'removing gateway', ['rm', '--force', lab.containers.gateway ?? ''])
+      const id = await startProcess(env, current, 'gateway')
+      current = { ...current, containers: { ...current.containers, gateway: id } }
+      await writeLab(env.paths, current)
+      continue
+    }
     await must(env.docker, `starting ${role}`, ['start', lab.containers[role] ?? ''])
   }
   await waitProcesses(env, current)

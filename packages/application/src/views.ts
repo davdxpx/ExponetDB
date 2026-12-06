@@ -10,6 +10,7 @@ import {
   type PlanRead,
   type PlanView,
   type PolicyRuleResult,
+  preconditionRemediation,
   remediationOf,
   type VerificationLayer,
 } from '@exponetdb/contracts'
@@ -349,6 +350,10 @@ export async function operationView(
             (SELECT e.detail->'changedBindings' FROM operations.operation_events e
               WHERE e.operation_id = o.operation_id AND e.detail ? 'errorCode'
               ORDER BY e.event_id DESC LIMIT 1) AS changed_bindings,
+            -- Maturation DBX: the reason the kind reported with the code, from the same event.
+            (SELECT e.detail->>'reason' FROM operations.operation_events e
+              WHERE e.operation_id = o.operation_id AND e.detail ? 'errorCode'
+              ORDER BY e.event_id DESC LIMIT 1) AS error_reason,
             -- Only a plan that required something can require approvals; its body is parsed then only.
             CASE WHEN p.decision = 'require' THEN
               (SELECT max((r->>'count')::int)
@@ -493,7 +498,12 @@ export async function operationView(
     clientId: isId('cli', row.textOrNull('client_id'))
       ? (row.textOrNull('client_id') as never)
       : null,
-    ...failureOf(operationState, errorCode, row.json('changed_bindings')),
+    ...failureOf(
+      operationState,
+      errorCode,
+      row.json('changed_bindings'),
+      row.textOrNull('error_reason'),
+    ),
     ...(approval === undefined ? {} : { approval }),
     ...(blockedBy === undefined ? {} : { blockedBy }),
     resolution: resolutionOfOperation(facts),
@@ -1119,6 +1129,7 @@ export function failureOf(
   state: OperationView['state'],
   errorCode: string | null,
   changed: unknown,
+  reported: string | null = null,
 ): { failure?: NonNullable<OperationView['failure']> } {
   if (
     errorCode === null ||
@@ -1128,7 +1139,12 @@ export function failureOf(
     return {}
   }
   const def = ERRORS[errorCode]
-  const remediation = remediationOf(errorCode)
+  // A reason the kind reported (maturation DBX, error-model.md §4.2): a snake_case token only, and
+  // for a known setup step its own fix instead of the code's general remediation.
+  const reason = reported !== null && /^[a-z][a-z0-9_]{0,63}$/.test(reported) ? reported : undefined
+  const remediation =
+    (errorCode === 'PRECONDITION_FAILED' ? preconditionRemediation(reason) : undefined) ??
+    remediationOf(errorCode)
   const bindings = Array.isArray(changed)
     ? changed
         .filter((b): b is string => typeof b === 'string' && /^[a-zA-Z][a-zA-Z0-9.]{0,63}$/.test(b))
@@ -1139,6 +1155,7 @@ export function failureOf(
       code: errorCode,
       message: def.message,
       ...(remediation === undefined ? {} : { remediation }),
+      ...(reason === undefined ? {} : { reason }),
       ...(bindings.length === 0 ? {} : { changedBindings: bindings }),
     },
   }

@@ -64,6 +64,8 @@ export class World {
   readonly stepUps = new Map<string, StepUp>()
   readonly credentials = new Map<string, CredentialView[]>()
   credentialsTruncated = false
+  /** The hand-over rule the credential list names (maturation DBX): staged unless a test says node. */
+  handOverMode: 'staged' | 'node' | undefined = 'staged'
   /** The cursor the plan list answers with (a longer list than one read returns). */
   plansNextCursor: string | null = null
   /** Pages of `GET /plans` by cursor (`''` is the first page); when empty, `plans` answers. */
@@ -323,7 +325,20 @@ export function answer(world: World, sent: Sent): Response {
     const items = world.credentials.get(decodeURIComponent(m[1] ?? ''))
     return items === undefined
       ? NOT_FOUND('CLUSTER_NOT_FOUND')
-      : json(200, { items, truncated: world.credentialsTruncated })
+      : json(200, {
+          items,
+          truncated: world.credentialsTruncated,
+          ...(world.handOverMode === undefined
+            ? {}
+            : {
+                handOver: {
+                  mode: world.handOverMode,
+                  waitSeconds: 86_400,
+                  fastCheckSeconds: 600,
+                  slowCheckSeconds: 300,
+                },
+              }),
+        })
   }
   m = /^\/api\/v1\/clusters\/([^/]+)\/credentials\/([^/]+)$/.exec(p)
   if (m !== null && method === 'POST') {

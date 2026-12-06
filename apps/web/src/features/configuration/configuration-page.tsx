@@ -1,5 +1,8 @@
-import type { CredentialView } from '@exponetdb/sdk/operations'
+import type { CredentialView, PgRole, PgSetting } from '@exponetdb/sdk/operations'
 import {
+  Checkbox,
+  Input,
+  Label,
   Table,
   TableBody,
   TableCaption,
@@ -9,21 +12,27 @@ import {
   TableRow,
 } from '@exponetdb/ui'
 import {
-  Admonition,
   KeyValueList,
   ObservedTime,
+  type ReadSource,
+  SourceLabel,
   TierChip,
   UntrustedName,
   useLinkComponent,
 } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { nounPhrase } from '../target/phrases.ts'
 import type { Target } from '../target/queries.ts'
 import { clusterPath } from '../target-ops/ids.ts'
-import { clusterCredentialsQuery, policySettingsQuery } from '../target-ops/keys.ts'
+import {
+  clusterCredentialsQuery,
+  policySettingsQuery,
+  targetRolesQuery,
+  targetSettingsQuery,
+} from '../target-ops/keys.ts'
 import { ReadSection } from '../target-ops/read-section.tsx'
 import { Section } from '../target-ops/section.tsx'
 import { TargetPage } from '../target-ops/target-page.tsx'
@@ -66,7 +75,8 @@ export function ConfigurationPage(): ReactNode {
           <TargetFacts target={target} />
           <ConnectSection target={target} />
           <DataReadPolicy target={target} />
-          <PostgresSettings />
+          <PostgresSettings target={target} />
+          <DatabaseRoles target={target} />
           <ClusterRoles target={target} />
           <LifecycleSection target={target} />
         </>
@@ -115,9 +125,22 @@ function TargetFacts({ target }: { readonly target: Target }): ReactNode {
             ),
           },
           {
+            // The environment is a name, the tier a class: one row each, so "staging" is never
+            // read as the tier (UXT-2 F11).
+            id: 'environment',
+            label: t('configuration.target.environment'),
+            value: (
+              <UntrustedName
+                name={target.environment.slug}
+                mono
+                label={t('configuration.target.environment')}
+              />
+            ),
+          },
+          {
             id: 'tier',
             label: t('configuration.target.tier'),
-            value: <TierChip tier={target.tier} name={target.environment.slug} />,
+            value: <TierChip tier={target.tier} />,
           },
           { id: 'state', label: t('configuration.target.state'), value: target.state },
           {
@@ -239,19 +262,313 @@ function DataReadPolicy({ target }: { readonly target: Target }): ReactNode {
   )
 }
 
-function PostgresSettings(): ReactNode {
+/**
+ * The cluster's PostgreSQL settings as the target's database sees them (maturation DBX, UXT-2 F9),
+ * read live by the observer; values that can carry a secret are withheld by the server and shown
+ * as such. Filter by name or category, or show only the settings that differ from the default.
+ */
+function PostgresSettings({ target }: { readonly target: Target }): ReactNode {
+  const { client } = useApi()
+  const query = useQuery(targetSettingsQuery(client, target.path))
+  const [filter, setFilter] = useState('')
+  const [changedOnly, setChangedOnly] = useState(true)
+  const filterId = useId()
+  const changedId = useId()
   return (
     <Section
       id="postgres"
       title={t('configuration.postgres.title')}
-      description={t('configuration.postgres.description')}
+      description={t('configuration.postgres.live')}
     >
-      <Admonition
-        type="info"
-        title={t('configuration.postgres.unavailable.title')}
-        description={t('configuration.postgres.unavailable.body')}
+      <div className="flex flex-wrap items-end gap-4">
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={filterId}>{t('configuration.postgres.filter')}</Label>
+          <Input
+            id={filterId}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="work_mem"
+            className="w-64 max-w-full"
+          />
+        </div>
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id={changedId}
+            checked={changedOnly}
+            onCheckedChange={(v) => setChangedOnly(v === true)}
+          />
+          <Label htmlFor={changedId}>{t('configuration.postgres.changedOnly')}</Label>
+        </div>
+      </div>
+      <ReadSection
+        query={query}
+        what={nounPhrase('configuration.postgres.what')}
+        permission="diagnostics.read"
+        missing={(value) => (value.truncated ? [t('configuration.postgres.more')] : undefined)}
+        empty={{ isEmpty: (value) => value.settings.length === 0 }}
+        ready={(value) => (
+          <SettingsTable
+            observed={<ReadFacts source={value.source} observedAt={value.observedAt} />}
+            settings={value.settings.filter(
+              (s) =>
+                (!changedOnly ||
+                  // A setting the read's session sets itself may still differ on the cluster:
+                  // it stays in the changed view with its "not visible" note (REV-DBX P3-3).
+                  (s.source !== 'default' && s.source !== 'override')) &&
+                (filter === '' ||
+                  s.name.toLowerCase().includes(filter.toLowerCase()) ||
+                  s.category.toLowerCase().includes(filter.toLowerCase())),
+            )}
+            total={value.settings.length}
+          />
+        )}
       />
     </Section>
+  )
+}
+
+/** Where a live read comes from and when it was made (C-28), above its table. */
+const READ_SOURCES: readonly ReadSource[] = [
+  'live',
+  'sampled',
+  'cached',
+  'agent_reported',
+  'inferred',
+]
+
+function ReadFacts({
+  source,
+  observedAt,
+}: {
+  readonly source: string
+  readonly observedAt: string
+}): ReactNode {
+  const known = READ_SOURCES.find((s) => s === source)
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2 text-xs" data-read-facts="">
+      {known === undefined ? <span>{source}</span> : <SourceLabel source={known} />}{' '}
+      <ObservedTime observedAt={observedAt} />
+    </span>
+  )
+}
+
+function SettingsTable({
+  settings,
+  total,
+  observed,
+}: {
+  readonly settings: readonly PgSetting[]
+  readonly total: number
+  readonly observed: ReactNode
+}): ReactNode {
+  return (
+    <div className="flex flex-col gap-2">
+      <p
+        className="m-0 flex flex-wrap items-center gap-2 text-xs text-foreground-light"
+        data-settings-count=""
+      >
+        {observed}
+        <span>{t('configuration.postgres.count', { shown: settings.length, total })}</span>
+      </p>
+      {/* Wide values scroll inside the table, never the page (UXT-2 F13). */}
+      <div className="max-w-full overflow-x-auto" data-table-scroll="">
+        <Table>
+          <TableCaption className="sr-only">{t('configuration.postgres.caption')}</TableCaption>
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">{t('configuration.postgres.column.name')}</TableHead>
+              <TableHead scope="col">{t('configuration.postgres.column.value')}</TableHead>
+              <TableHead scope="col">{t('configuration.postgres.column.source')}</TableHead>
+              <TableHead scope="col">{t('configuration.postgres.column.applies')}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {settings.map((s) => (
+              <TableRow key={s.name} data-setting={s.name}>
+                <TableCell>
+                  <UntrustedName
+                    name={s.name}
+                    mono
+                    label={t('configuration.postgres.column.name')}
+                  />
+                  <div className="text-xs text-foreground-light">
+                    <UntrustedName name={s.category} label={t('configuration.postgres.category')} />
+                  </div>
+                </TableCell>
+                <TableCell className="max-w-[24rem] break-all">
+                  {s.source === 'read_session' ? (
+                    <span className="text-foreground-light" data-read-session="">
+                      {t('configuration.postgres.readSession')}
+                    </span>
+                  ) : s.withheld ? (
+                    <span className="text-foreground-light" data-withheld="">
+                      {t('configuration.postgres.withheld')}
+                    </span>
+                  ) : s.value === null ? (
+                    <span className="text-foreground-light">
+                      {t('configuration.postgres.noValue')}
+                    </span>
+                  ) : (
+                    <>
+                      <UntrustedName
+                        name={s.value}
+                        mono
+                        label={t('configuration.postgres.column.value')}
+                      />
+                      {s.unit === null ? null : (
+                        <span className="text-xs text-foreground-light"> {s.unit}</span>
+                      )}
+                    </>
+                  )}
+                  {s.pendingRestart ? (
+                    <div className="text-xs text-warning" data-pending-restart="">
+                      {t('configuration.postgres.pendingRestart')}
+                    </div>
+                  ) : null}
+                </TableCell>
+                <TableCell className="text-xs">
+                  {s.source === 'read_session'
+                    ? t('configuration.postgres.sourceSession')
+                    : s.source}
+                </TableCell>
+                <TableCell className="text-xs">
+                  {t(CONTEXT_TEXT[s.context] ?? 'configuration.postgres.context.other', {
+                    context: s.context,
+                  })}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    </div>
+  )
+}
+
+const CONTEXT_TEXT: Readonly<Record<string, MessageKey>> = {
+  internal: 'configuration.postgres.context.internal',
+  postmaster: 'configuration.postgres.context.postmaster',
+  sighup: 'configuration.postgres.context.sighup',
+  'superuser-backend': 'configuration.postgres.context.backend',
+  backend: 'configuration.postgres.context.backend',
+  superuser: 'configuration.postgres.context.session',
+  user: 'configuration.postgres.context.session',
+}
+
+/**
+ * The roles of the target's cluster (maturation DBX, UXT-2 F9): attributes and memberships from
+ * `pg_roles`, read live by the observer; never a password. PostgreSQL's own `pg_` roles are hidden
+ * unless asked for.
+ */
+function DatabaseRoles({ target }: { readonly target: Target }): ReactNode {
+  const { client } = useApi()
+  const query = useQuery(targetRolesQuery(client, target.path))
+  const [predefined, setPredefined] = useState(false)
+  const predefinedId = useId()
+  return (
+    <Section
+      id="database-roles"
+      title={t('configuration.pgRoles.title')}
+      description={t('configuration.pgRoles.description')}
+    >
+      <div className="flex items-center gap-2">
+        <Checkbox
+          id={predefinedId}
+          checked={predefined}
+          onCheckedChange={(v) => setPredefined(v === true)}
+        />
+        <Label htmlFor={predefinedId}>{t('configuration.pgRoles.predefined')}</Label>
+      </div>
+      <ReadSection
+        query={query}
+        what={nounPhrase('configuration.pgRoles.what')}
+        permission="diagnostics.read"
+        missing={(value) => (value.truncated ? [t('configuration.pgRoles.more')] : undefined)}
+        empty={{ isEmpty: (value) => value.roles.length === 0 }}
+        ready={(value) => (
+          <div className="flex flex-col gap-2">
+            <ReadFacts source={value.source} observedAt={value.observedAt} />
+            <PgRoleTable roles={value.roles.filter((r) => predefined || !r.predefined)} />
+          </div>
+        )}
+      />
+    </Section>
+  )
+}
+
+function attributesOf(role: PgRole): string[] {
+  const out: string[] = []
+  if (role.superuser) out.push('SUPERUSER')
+  out.push(role.login ? 'LOGIN' : 'NOLOGIN')
+  if (role.createRole) out.push('CREATEROLE')
+  if (role.createDb) out.push('CREATEDB')
+  if (role.replication) out.push('REPLICATION')
+  if (role.bypassRls) out.push('BYPASSRLS')
+  if (!role.inherit) out.push('NOINHERIT')
+  return out
+}
+
+function PgRoleTable({ roles }: { readonly roles: readonly PgRole[] }): ReactNode {
+  return (
+    <div className="max-w-full overflow-x-auto" data-table-scroll="">
+      <Table>
+        <TableCaption className="sr-only">{t('configuration.pgRoles.caption')}</TableCaption>
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">{t('configuration.pgRoles.column.name')}</TableHead>
+            <TableHead scope="col">{t('configuration.pgRoles.column.attributes')}</TableHead>
+            <TableHead scope="col">{t('configuration.pgRoles.column.memberOf')}</TableHead>
+            <TableHead scope="col">{t('configuration.pgRoles.column.limits')}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {roles.map((role) => (
+            <TableRow key={role.name} data-pg-role={role.name}>
+              <TableCell>
+                <UntrustedName
+                  name={role.name}
+                  mono
+                  label={t('configuration.pgRoles.column.name')}
+                />
+              </TableCell>
+              <TableCell className="font-mono text-xs">
+                <span className={role.superuser ? 'text-destructive' : undefined}>
+                  {attributesOf(role).join(' ')}
+                </span>
+              </TableCell>
+              <TableCell className="text-xs">
+                {role.memberOf.length === 0
+                  ? t('configuration.pgRoles.none')
+                  : role.memberOf.map((m, i) => (
+                      <span key={m.role}>
+                        {i === 0 ? null : ', '}
+                        <UntrustedName
+                          name={m.role}
+                          mono
+                          label={t('configuration.pgRoles.column.memberOf')}
+                        />
+                        {m.admin ? ` ${t('configuration.pgRoles.admin')}` : null}
+                      </span>
+                    ))}
+              </TableCell>
+              <TableCell className="text-xs">
+                <div>
+                  {role.connectionLimit < 0
+                    ? t('configuration.pgRoles.noLimit')
+                    : t('configuration.pgRoles.limit', { n: role.connectionLimit })}
+                </div>
+                {role.validUntil === null ? null : (
+                  <div>
+                    {t('configuration.pgRoles.validUntil')}{' '}
+                    <ObservedTime observedAt={role.validUntil} withDate />
+                  </div>
+                )}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
   )
 }
 

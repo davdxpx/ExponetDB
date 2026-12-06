@@ -98,7 +98,7 @@ export async function createJob(
   const keyRow = key.rows[0]
   const secretId = keyRow?.text('secret_id')
   if (keyRow === undefined || secretId === undefined || !isId('sec', secretId)) {
-    throw new NodeError('PRECONDITION_FAILED')
+    throw new NodeError('PRECONDITION_FAILED', { reason: 'job_key_not_active' })
   }
   const now = clock.nowMs()
   const jobId = newId('job', now)
