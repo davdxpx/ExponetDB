@@ -5,7 +5,12 @@ import {
 } from '@exponetdb/auth'
 import type { Queryable } from '@exponetdb/control-store'
 import type { DispatchAdmission } from '@exponetdb/operations'
-import { type RegistryAcceptContext, recheckAtDispatch } from '@exponetdb/registry'
+import {
+  breakGlassGrantEnded,
+  planBreakGlass,
+  type RegistryAcceptContext,
+  recheckAtDispatch,
+} from '@exponetdb/registry'
 import { subjectOf } from './application.ts'
 
 /**
@@ -34,8 +39,17 @@ export function nodeDispatchAdmission(
   accept: RegistryAcceptContext,
   kinds: Iterable<string>,
   subjects: (q: Queryable) => AuthorizationSubjectResolver,
+  /**
+   * D-25 (maturation, OD-85 option (a) provisionally): the access kinds, whose
+   * policy only the access engine evaluates (at plan and apply). At dispatch
+   * the applier's live authority (`planAuthorityHolds`, so a lapsed or revoked
+   * binding counts as none) and the approvals are re-checked; the registry
+   * policy re-check is skipped, because it does not evaluate access plans.
+   */
+  authorityOnly: Iterable<string> = [],
 ): DispatchAdmission {
   const covered = new Set(kinds)
+  const accessKinds = new Set(authorityOnly)
   return async (tx, plan, operation) => {
     // A critical plan runs for a person only, on every tier, whatever its
     // kind (G6 finding A2): an operation accepted before that rule held for
@@ -46,7 +60,19 @@ export function nodeDispatchAdmission(
     ) {
       return [{ binding: 'actor', actual: 'not_human' }]
     }
-    if (!covered.has(plan.kind)) {
+    // A plan made under a break-glass grant starts (and a migration operation starts each
+    // further migration) only while the grant is neither revoked nor expired at the database's
+    // clock (break-glass.md §8.5, BG-3): revocation and expiry stop everything not yet started,
+    // whatever the kind. A used-up grant still holds: its operations counted their use.
+    const breakGlass = planBreakGlass(plan)
+    if (breakGlass !== undefined) {
+      const ended = await breakGlassGrantEnded(tx, breakGlass.grantId)
+      if (ended !== undefined) {
+        return [{ binding: 'break_glass', expected: breakGlass.grantId, actual: ended.state }]
+      }
+    }
+    const access = accessKinds.has(plan.kind)
+    if (!covered.has(plan.kind) && !access) {
       return []
     }
     // The worker's own plans have no identity to re-check.
@@ -59,9 +85,11 @@ export function nodeDispatchAdmission(
         return [{ binding: 'authorization', actual: 'revoked' }]
       }
     }
-    const recheck = await recheckAtDispatch(tx, accept, plan)
-    if (recheck.status === 'stale') {
-      return [{ binding: 'policy', actual: recheck.reason }]
+    if (!access) {
+      const recheck = await recheckAtDispatch(tx, accept, plan)
+      if (recheck.status === 'stale') {
+        return [{ binding: 'policy', actual: recheck.reason }]
+      }
     }
     const approval = await approvalsHold(tx, operation.operationId, plan)
     return approval === undefined ? [] : [approval]

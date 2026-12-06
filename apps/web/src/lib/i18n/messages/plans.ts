@@ -76,6 +76,8 @@ export const plansMessages = {
   'plans.title.access.policy_settings.update': 'Change the policy settings',
   'plans.title.access.identity.enable': 'Enable an identity',
   'plans.title.access.identity.erase': 'Erase an identity',
+  'plans.title.notify.channel.create': 'Add a notification channel',
+  'plans.title.notify.channel.change': 'Change a notification channel',
   'plans.title.registry.product.create': 'Create a product',
   'plans.title.registry.environment.create': 'Create an environment',
   'plans.title.registry.environment.update': 'Change an environment',

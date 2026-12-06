@@ -297,6 +297,84 @@ A test keeps this table, the code and the seeded rows equal.
 (the last is how "developer on all non-production environments of reosa" is
 expressed). Bindings are planned operations (`access.*`) with re-authentication.
 
+### 3.2 Time-bound bindings and incident access
+
+**[DECIDED]** (maturation initiative, 2026-12-05, finding F-2 of the
+[UXT-3 walkthrough](../14-roadmap/maturation/walkthroughs/UXT-3.md); bundle
+`role-binding-expiry`; default of [OD-95](../00-product/open-decisions.md#od-95-time-bound-access-defaults))
+A role binding may carry an **end** (`expiresAt`):
+
+- **Set at planning.** The binding plan (`POST /role-bindings`) takes
+  `validForMinutes` (30 minutes to 365 days: strictly longer than the
+  15 minutes an access plan lives, so a binding applied at the last moment
+  of its plan still lasts at least 15 minutes; REV-ACC R-7); the server computes the end on
+  the database clock at planning and stores it in the plan content, so the
+  plan hash, the reviewer and the audit name the exact instant. Absent: no
+  end. The owner role never ends (refused at planning and by a Control Store
+  constraint), because the last-owner invariant must not lapse on a clock.
+- **Ignored at once.** Every reader of authority (`loadGrants`, the
+  binding-exists check, the binding list) treats a binding whose end has
+  passed (`expires_at <= clock_timestamp()`) as ended from that instant; the
+  list shows it `revoked` with `endReason: expired` and `revokedAt` equal to
+  its end, also before it is marked.
+- **Marked and audited by the worker.** The maintenance task
+  `access.bindings_expire` (every minute, at most 500 per run) marks lapsed
+  bindings `revoked` with reason `expired` and writes one
+  `access.role_binding.expired` event per binding (`system:worker`; the
+  identity, its pseudonymous label, role, scope, end; the target as subject
+  for a target scope) in the same transaction. A new binding planned into the
+  slot of a lapsed one marks it first, in the creating transaction.
+- **Guarded by the Control Store.** The end is written once by the creating
+  operation, lies after the creation time and at most 366 days ahead, and
+  never changes; the reason `expired` is admitted only once the end has
+  passed (trigger `role_bindings_expiry_guard`, `EXU06`).
+- **A plan that outlives its end** (applied after it) is stale: the binding
+  check `expiresAt` fails and apply answers `PLAN_STALE`. The end counts from
+  planning, also while the operation waits for an approval (REV-ACC R-13): a
+  long wait shortens the access, and an operation released after the end does
+  not create the binding (the binding check fails at dispatch, and the
+  Control Store refuses a past end). The Web App's hint says so.
+- **Incident preset** (`purpose: incident`, server-enforced): one target, the
+  role `viewer`, `operator` or `developer` (the only built-in roles below
+  `admin`; `developer` is the one that reads rows), an end within 24 hours and
+  a `reason` (at most 500 characters, untrusted, stored in the plan and its
+  audit) that holds a letter or digit once white space and format characters
+  such as zero-width spaces are removed (`meaningfulText`, the same check in
+  the server and the Web App; REV-ACC R-5). Anything else is `VALIDATION_FAILED`. A narrower "read rows
+  only" role does not exist yet ([OD-95](../00-product/open-decisions.md#od-95-time-bound-access-defaults)).
+- **The applier at dispatch.** An access operation re-checks the live
+  authority of the person who applied it before it starts (D-25, OD-85
+  option (a) provisionally): an applier whose time-bound binding lapsed while
+  the operation waited (queued or awaiting an approval) gets `GRANT_REVOKED`
+  and nothing runs ([`operations-engine.md`](../02-control-plane/operations-engine.md)).
+- **Without an end** a binding that reaches production stays possible (owner
+  decision of the maturation order) and is flagged in the access review
+  ([§3.3](#33-access-review)).
+
+### 3.3 Access review
+
+**[DECIDED]** (maturation initiative, 2026-12-05, UXT-3 F-2) `GET
+/api/v1/access-review` (action `access_review.list`, permission
+`access.read`, people only) lists the **live** role bindings that reach
+production, each page read in one statement at one database instant
+(`observedAt`; REV-ACC R-3): who holds the
+binding (identity id, kind, pseudonymous label, display name, state), the
+role and scope with the scope's registry name, who granted it (the actor of
+the creating operation; none for the bootstrap owner), since (`createdAt`)
+and until (`expiresAt`, null without an end), the production targets it
+covers now (count and up to 50 paths) and flags for a reviewer: `no_end`,
+`global_scope`, `owner_role`, `service_account`. Bindings without an end come
+first. A binding reaches production when its scope is global, a product or
+project whose product has a production environment, a production
+environment, or a production target (live, not decommissioned).
+`reach=all` lists every live binding. Pages: `limit` 1 to 500 (default
+200); the server reads `limit + 1` rows, and `nextCursor` is set exactly when
+more exist (REV-ACC R-2; the Web App shows "more exist" and loads the next
+page). A later page is its own instant. **Use of a binding is not recorded**:
+`lastUsedAt` is always null and `lastUseRecorded` false, so the page says
+"not recorded" instead of inventing a time (a per-binding use record would be
+a write on every authorized request; not built, [OD-95](../00-product/open-decisions.md#od-95-time-bound-access-defaults)).
+
 ## 4. OAuth scopes
 
 **[DECIDED]** Scopes are what a **client** may do on the identity's behalf. They
@@ -444,7 +522,7 @@ global binding and a two-tier CLI grant).
 | Action | Allowed client kinds |
 |---|---|
 | Approve plans | Web App session (with re-auth) |
-| Activate break-glass, apply break-glass plans | Web App or first-party CLI with human session (re-auth) |
+| Activate break-glass, apply break-glass plans | Web App or first-party CLI with human session (re-auth within 120 s to activate; a re-authentication or CLI step-up within 300 s to accept a plan under a grant). **[IMPLEMENTED]** (maturation BG) the CLI activates through a browser-confirmed step-up (`POST /step-ups` with `action: breakglass.activate`, ADR-0026), bound to the person, the client and the grant and redeemed once; revocation (`breakglass.revoke_own`, `breakglass.revoke`) needs no re-authentication |
 | Force-release a lock domain (`operation.force_release`, permission `operations.recover`) | Web App or first-party CLI with human session (re-auth); never MCP, never a service account |
 | Apply `critical` plans (restore, decommission, placement move, and every plan whose kind decides its class by content and stored `critical`) | Web App or CLI, human |
 | Raw statement view | Web App |

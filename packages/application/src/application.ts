@@ -7,6 +7,7 @@ import {
   AuthError,
   type Authorization,
   type Authorizer,
+  accessReview,
   applyAccessPlan,
   approvalQueue,
   approve,
@@ -82,6 +83,7 @@ import {
 } from '@exponetdb/auth'
 import { EXECUTION_DISABLED, type ExecutionSettings } from '@exponetdb/backups'
 import {
+  type AccessReview,
   type ActionId,
   type ApiKeyView,
   type ApplyPlanRequest,
@@ -89,6 +91,7 @@ import {
   type ApprovalBatchResult,
   type ApprovalQueueItem,
   type ApprovalView,
+  AuditAccessDetailSchema,
   type AuditChain,
   AuditEventSchema,
   type AuthenticationCredential,
@@ -208,11 +211,12 @@ import {
   type RegistryActor,
   RegistryError,
   operationActor as registryOperationActor,
+  targetIdsOf,
 } from '@exponetdb/registry'
 import { AuditChainReader } from './audit-chain.ts'
 import { type AuditExportQuery, auditExportNdjson, readAuditExport } from './audit-export.ts'
 import { BackupUseCases } from './backups.ts'
-import { BreakGlassUseCases } from './breakglass.ts'
+import { activationDigest, activationSummary, BreakGlassUseCases } from './breakglass.ts'
 import { confirmationOf, productionWrite } from './confirmation.ts'
 import { explainedDenial } from './denials.ts'
 import { type InstallationHealthSources, readInstallationHealth } from './installation-health.ts'
@@ -234,6 +238,7 @@ import { SavedQueryUseCases } from './saved-queries.ts'
 import { classifySubmittedSql } from './sql-classification.ts'
 import {
   explainPlan,
+  hasCheckDetail,
   type OperationRead,
   type OperationView,
   operationRead,
@@ -244,6 +249,7 @@ import {
   planView,
   requirementsOf,
   verificationRetryable,
+  withholdCheckDetails,
 } from './views.ts'
 
 /**
@@ -590,6 +596,26 @@ function deciderOf(caller: Caller): oauth.Decider {
     : oauth.delegatedDecider(caller.principal)
 }
 
+/** The Web App session or a person's delegated OAuth grant behind a caller (REV-BG N-2). */
+function credentialOf(caller: Caller): { session: string | null; grant: string | null } {
+  if (caller.kind === 'session') {
+    return { session: caller.session.sessionId, grant: null }
+  }
+  const p = caller.principal
+  const credential = p.delegation.credential
+  return p.identityKind === 'human' &&
+    credential.type === 'access_token' &&
+    credential.grantKind === 'delegated'
+    ? { session: null, grant: credential.grantId }
+    : { session: null, grant: null }
+}
+
+/** The activation a Web App re-authentication confirms (`breakGlassActivation`). */
+export interface ActivationBinding {
+  readonly targets: readonly string[]
+  readonly request: Parameters<typeof activationDigest>[1]
+}
+
 function idempotencyPrincipal(caller: Caller): string {
   return `idn:${identityOf(caller)}`
 }
@@ -679,7 +705,11 @@ export class Application {
     this.backups = new BackupUseCases(host, {
       execution: deps.backupExecution ?? (() => EXECUTION_DISABLED),
     })
-    this.migrations = new MigrationUseCases(host, { volumeBytes: deps.controlStoreVolumeBytes })
+    this.migrations = new MigrationUseCases(host, {
+      volumeBytes: deps.controlStoreVolumeBytes,
+      // D-MIG-5: decided like a data read (this.queries is built right after).
+      rowsReadable: (caller, target) => this.queries.rowsReadable(caller as Caller, target),
+    })
     this.queries = new QueryUseCases({
       store: deps.auth.store,
       clock: deps.policy.clock,
@@ -687,6 +717,7 @@ export class Application {
       authorize: host.authorize,
       admit: host.admit,
       parties: (caller) => readParties(caller as Caller),
+      allowed: host.allowed,
       denied: (action, caller, subject, error) => {
         if (isActionId(action) && isHighRiskAction(action)) {
           this.#auditDenial(action, caller as Caller, subject, 'policy', error)
@@ -721,8 +752,13 @@ export class Application {
       parties: (caller) => readParties(caller as Caller),
     })
     this.breakGlass = new BreakGlassUseCases(host, {
-      channel: deps.auth.channel,
-      dispatch: (pending) => dispatchNotifications(deps.auth.store, deps.auth.channel, pending),
+      notifier: {
+        channel: deps.auth.channel,
+        dispatch: (pending) => dispatchNotifications(deps.auth.store, deps.auth.channel, pending),
+      },
+      principal: (caller) => idempotencyPrincipal(caller as Caller),
+      credential: (caller) => credentialOf(caller as Caller),
+      publicOrigin: deps.auth.config.publicOrigin,
     })
   }
 
@@ -1036,9 +1072,12 @@ export class Application {
     meta: RequestMeta,
     session: SessionContext,
     credential: AuthenticationCredential,
+    breakGlassActivation?: ActivationBinding,
   ): Promise<Outcome<ReauthResult>> {
-    return this.#ceremony('auth.reauth', session, () =>
-      finishPasskeyReauth(this.#d.auth, meta, session, credential),
+    return this.#boundReauth(session, breakGlassActivation, () =>
+      this.#ceremony('auth.reauth', session, () =>
+        finishPasskeyReauth(this.#d.auth, meta, session, credential),
+      ),
     )
   }
 
@@ -1046,10 +1085,54 @@ export class Application {
     meta: RequestMeta,
     session: SessionContext,
     code: string,
+    breakGlassActivation?: ActivationBinding,
   ): Promise<Outcome<ReauthResult>> {
-    return this.#ceremony('auth.reauth', session, () =>
-      totpReauth(this.#d.auth, meta, session, code),
+    return this.#boundReauth(session, breakGlassActivation, () =>
+      this.#ceremony('auth.reauth', session, () => totpReauth(this.#d.auth, meta, session, code)),
     )
+  }
+
+  /**
+   * A re-authentication that confirms one break-glass activation (REV-BG F-3, Web): the content
+   * is resolved first (an unknown target refuses before any proof is made), and a successful
+   * proof is recorded bound to the activation digest, the same digest the CLI's step-up binds.
+   * The Web App activation consumes exactly that proof (`breakglass.activation_proofs`).
+   */
+  async #boundReauth(
+    session: SessionContext,
+    binding: ActivationBinding | undefined,
+    run: () => Promise<Outcome<ReauthResult>>,
+  ): Promise<Outcome<ReauthResult>> {
+    if (binding === undefined) {
+      return run()
+    }
+    const digest = await this.#d.auth.store.transaction(
+      'application.breakglass.proof_content',
+      async (tx) => {
+        const targets: string[] = []
+        for (const ref of binding.targets) {
+          const target = await findTarget(tx, ref)
+          if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
+          if (!targets.includes(target.targetId)) targets.push(target.targetId)
+        }
+        return activationDigest(targets, binding.request)
+      },
+    )
+    const outcome = await run()
+    if (!outcome.ok) {
+      return outcome
+    }
+    await this.#d.auth.store.transaction('application.breakglass.proof', (tx) =>
+      tx.query(
+        'application.breakglass.proof',
+        `INSERT INTO breakglass.activation_proofs (reauth_event_id, session_id, identity_id, digest)
+         SELECT s.reauth_event_id, s.session_id, s.identity_id, $2
+           FROM auth.web_sessions s
+          WHERE s.session_id = $1 AND s.reauth_event_id IS NOT NULL`,
+        [session.sessionId, digest],
+      ),
+    )
+    return { ...outcome, value: { ...outcome.value, boundTo: 'breakglass.activate' } }
   }
 
   passkeyOptions(session: SessionContext): Promise<Outcome<CreationOptions>> {
@@ -1411,11 +1494,40 @@ export class Application {
   /**
    * Live statement classification (`sql.classify`, Wave 8): a pure parse of
    * submitted text with the migration analysis and the read-only admission.
-   * Installation-level `migrations.read`; no target is touched, nothing is
-   * stored, logged or audited, and the text is never echoed.
+   * Installation-level `migrations.read`, or `migrations.read` on at least
+   * one target (maturation F-07: Draft mode for a developer bound to
+   * staging); no target is touched, nothing is stored, logged or audited,
+   * and the text is never echoed.
    */
   async classifySql(caller: Caller, request: SqlClassificationRequest): Promise<SqlClassification> {
-    await this.#authorize(this.#d.auth.store, 'sql.classify', caller, INSTALLATION)
+    const store = this.#d.auth.store
+    const may = async (action: string, subject: SubjectRef) =>
+      (
+        await this.#d.authorizer.authorize(
+          store,
+          {
+            action,
+            principal: principalOf(caller),
+            ...(caller.kind === 'bearer' ? { resource: caller.resource } : {}),
+          },
+          subject,
+        )
+      ).allowed
+    let allowed = await may('sql.classify', INSTALLATION)
+    // A delegation restricted to tiers or targets keeps the installation decision (as for the
+    // project reads, D-MIG-2; review REV-MIG P3-3).
+    const r = restrictionsOf(caller)
+    const narrowed = r !== undefined && (r.targetIds !== undefined || (r.tiers?.length ?? 0) < 2)
+    if (!allowed && !narrowed) {
+      for (const targetId of await targetIdsOf(store, null)) {
+        if (await may('migration.status.get', { kind: 'target', targetId })) {
+          allowed = true
+          break
+        }
+      }
+    }
+    // Neither: the installation-level refusal, as before.
+    if (!allowed) await this.#authorize(store, 'sql.classify', caller, INSTALLATION)
     return classifySubmittedSql(request, this.#d.policy.clock)
   }
 
@@ -1501,9 +1613,28 @@ export class Application {
     return { items: items.slice(0, query.limit), nextCursor: null }
   }
 
+  /** The access review (authorization.md §3.3): live bindings reaching production. */
+  async accessReview(
+    caller: Caller,
+    query: {
+      readonly reach?: 'production' | 'all' | undefined
+      readonly limit: number
+      readonly cursor?: string | undefined
+    },
+  ): Promise<AccessReview> {
+    await this.#authorize(this.#d.auth.store, 'access_review.list', caller, INSTALLATION)
+    return accessReview(this.#d.auth.store, {
+      reach: query.reach ?? 'production',
+      limit: query.limit,
+      cursor: query.cursor,
+    })
+  }
+
   async policySettings(caller: Caller): Promise<PolicySettingsView> {
     await this.#authorize(this.#d.auth.store, 'policy_settings.get', caller, INSTALLATION)
-    return policySettingsView(this.#d.auth.store, this.#d.policy.registry, this.#d.ruleIds)
+    return policySettingsView(this.#d.auth.store, this.#d.policy.registry, this.#d.ruleIds, {
+      identityId: identityOf(caller),
+    })
   }
 
   async approvals(caller: Caller): Promise<{ items: ApprovalQueueItem[] }> {
@@ -1555,6 +1686,27 @@ export class Application {
    * central engine, `read_of_kind`). Anything else reads as not found:
    * an id grants nothing and reveals nothing.
    */
+  /**
+   * An operation as this caller reads it (D-MIG-5): on a target that is not known to be
+   * nonprod, a failing verify.sql check's detail (a value read from the target) is withheld
+   * unless the caller may read the target's rows as sql_query would.
+   */
+  async #operationFor(q: Queryable, caller: Caller, operationId: string): Promise<OperationView> {
+    const view = await operationView(q, operationId, this.publicOrigin)
+    const runs = view.verifications
+    if (runs === undefined || view.subject.tier === 'nonprod' || !hasCheckDetail(runs)) return view
+    return (await this.#rowsReadable(caller, view.subject.targetId))
+      ? view
+      : { ...view, verifications: withholdCheckDetails(runs) }
+  }
+
+  /** Whether the caller may read row values of a target (D-MIG-5); an unknown target: no. */
+  async #rowsReadable(caller: Caller, targetId: string | null): Promise<boolean> {
+    if (targetId === null) return false
+    const target = await findTarget(this.#d.auth.store, targetId)
+    return target === undefined ? false : this.queries.rowsReadable(caller, target)
+  }
+
   async #mayRead(
     q: Queryable,
     caller: Caller,
@@ -1627,7 +1779,7 @@ export class Application {
     if (!visible) {
       throw new AuthError('OPERATION_NOT_FOUND')
     }
-    return operationRead(await operationView(this.#d.auth.store, operationId, this.publicOrigin))
+    return operationRead(await this.#operationFor(this.#d.auth.store, caller, operationId))
   }
 
   /**
@@ -1716,7 +1868,7 @@ export class Application {
     })
     const items: OperationRead[] = []
     for (const id of visible) {
-      items.push(operationRead(await operationView(this.#d.auth.store, id, this.publicOrigin)))
+      items.push(operationRead(await this.#operationFor(this.#d.auth.store, caller, id)))
     }
     return { items, nextCursor: next }
   }
@@ -2228,6 +2380,12 @@ export class Application {
       readonly action: string
       readonly planId?: string | undefined
       readonly tokenId?: string | undefined
+      readonly activation?:
+        | {
+            readonly targets: readonly string[]
+            readonly request: Parameters<typeof activationDigest>[1]
+          }
+        | undefined
       readonly plans?: readonly { readonly planId: string; readonly planHash: string }[] | undefined
     },
   ): Promise<StepUpWithPlans> {
@@ -2251,6 +2409,7 @@ export class Application {
         tokenId: string | null
         planSetDigest?: string
       }
+      let summary: Record<string, unknown> | undefined
       if (body.action === 'authorization_window.create') {
         // Maturation D-8 (binding v2): own active CLI plans at their hashes, none critical.
         const plans = body.plans ?? []
@@ -2294,6 +2453,36 @@ export class Application {
           productionWrite(plan)
         if (!needsProof) throw new AuthError('CONFLICT')
         bound = { planId: plan.planId, planHash: plan.planHash, tokenId: null }
+      } else if (body.action === 'breakglass.activate') {
+        // Bound to the exact activation the person confirms (REV-BG F-3); the activation itself is
+        // authorized when the receipt is redeemed (break-glass.md §8.3).
+        const activation = body.activation
+        if (body.planId !== undefined || body.tokenId !== undefined || activation === undefined) {
+          throw new RegistryError('VALIDATION_FAILED', {
+            errors: [
+              {
+                path: '/activation',
+                code: 'required',
+                message: 'A break-glass step-up names the activation it confirms.',
+              },
+            ],
+          })
+        }
+        const targets: { targetId: string; path: string; tier: string }[] = []
+        for (const ref of activation.targets) {
+          const target = await findTarget(tx, ref)
+          if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
+          if (!targets.some((t) => t.targetId === target.targetId)) targets.push(target)
+        }
+        bound = {
+          planId: null,
+          planHash: activationDigest(
+            targets.map((t) => t.targetId),
+            activation.request,
+          ),
+          tokenId: null,
+        }
+        summary = activationSummary(targets, activation.request)
       } else {
         const tokenId = body.tokenId
         const { rows } =
@@ -2314,6 +2503,7 @@ export class Application {
         { installationId, ...grant, action: body.action, ...bound },
         caller.principal,
         this.publicOrigin,
+        summary,
       )
       if (body.action === 'authorization_window.create') {
         // REV-APR P1-1: the set is kept beside the step-up, so the person confirming in the
@@ -2583,7 +2773,7 @@ export class Application {
         { clock: this.#d.policy.clock },
       )
     })
-    return operationView(this.#d.auth.store, operationId, this.publicOrigin)
+    return this.#operationFor(this.#d.auth.store, caller, operationId)
   }
 
   /**
@@ -2659,7 +2849,7 @@ export class Application {
         { clock: this.#d.policy.clock },
       )
     })
-    return operationView(this.#d.auth.store, operationId, this.publicOrigin)
+    return this.#operationFor(this.#d.auth.store, caller, operationId)
   }
 
   /**
@@ -3031,7 +3221,7 @@ export class Application {
         Object.defineProperty(result.error, 'planId', { value: plan.planId, enumerable: false })
         return { error: result.error }
       }
-      const view = await operationView(tx, result.operation.operationId, this.publicOrigin)
+      const view = await this.#operationFor(tx, caller, result.operation.operationId)
       if (idempotency !== undefined) {
         await completeIdempotent(tx, {
           principal: idempotencyPrincipal(caller),
@@ -3053,6 +3243,9 @@ export class Application {
       readonly identityId: IdentityId
       readonly roleId: BuiltInRoleId
       readonly scope: BindingScope
+      readonly validForMinutes?: number | undefined
+      readonly purpose?: 'incident' | undefined
+      readonly reason?: string | undefined
     },
     idempotency?: { readonly key: string; readonly requestHash: string },
   ): Promise<PlanView> {
@@ -3313,7 +3506,7 @@ export class Application {
     if (typeof operationId !== 'string') {
       throw operationId
     }
-    return operationView(this.#d.auth.store, operationId, this.publicOrigin)
+    return this.#operationFor(this.#d.auth.store, requested, operationId)
   }
 
   async withdraw(caller: Caller, planId: string): Promise<PlanView> {
@@ -4078,6 +4271,65 @@ function decodeAuditCursor(cursor: string | undefined): string | null {
 
 type AuditEventView = ReturnType<typeof AuditEventSchema.parse>
 
+/** Events whose `changes` say who got what (maturation F-3): their projection carries `access`. */
+const ACCESS_DETAIL_ACTION = /^(?:access\.|api_key\.|service_account\.|oauth\.grant_created$)/
+
+/**
+ * The `access` member of an audit view: the known access fields of `changes`,
+ * each only when it has the expected shape (a stored event is data; anything
+ * else is left out, never guessed).
+ */
+function accessDetail(action: string | null, changes: Record<string, unknown>) {
+  if (action === null || !ACCESS_DETAIL_ACTION.test(action)) return null
+  const text = (key: string, max = 128) => {
+    const v = changes[key]
+    return typeof v === 'string' && v.length <= max ? { [key]: v } : {}
+  }
+  const int = (key: string) => {
+    const v = changes[key]
+    return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? { [key]: v } : {}
+  }
+  const list = (key: string) => {
+    const v = changes[key]
+    return Array.isArray(v) && v.length <= 64 && v.every((x) => typeof x === 'string')
+      ? { [key]: v as string[] }
+      : {}
+  }
+  const detail = {
+    ...text('executor'),
+    ...text('bindingId'),
+    ...text('identityId'),
+    ...text('identityLabel'),
+    ...text('roleId', 32),
+    ...text('scopeKind'),
+    ...text('scopeId', 64),
+    ...text('expiresAt', 40),
+    ...text('purpose'),
+    ...text('serviceAccountId'),
+    ...text('serviceAccountLabel'),
+    ...text('apiKeyId'),
+    // The key's label, or the name of a created service account.
+    ...(typeof changes['label'] === 'string'
+      ? text('label')
+      : typeof changes['name'] === 'string' && changes['name'].length <= 128
+        ? { label: changes['name'] }
+        : {}),
+    ...list('scopes'),
+    ...list('tiers'),
+    ...text('targets', 32),
+    ...int('lifetimeDays'),
+    ...text('ruleId'),
+    ...int('revision'),
+  }
+  // Keep only members whose shape the contract vouches for; a stored oddity is dropped.
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(detail)) {
+    const one = AuditAccessDetailSchema.safeParse({ [key]: value })
+    if (one.success) out[key] = value
+  }
+  return out
+}
+
 /**
  * The REST read projection of a stored audit event (pseudonymous actor; no
  * changes, request or decision, except a denial's action, reason and tool).
@@ -4135,6 +4387,7 @@ function auditView(e: Record<string, unknown>): AuditEventView {
             tool: str(changes['tool']),
           }
         : null,
+    access: accessDetail(str(e['action']), changes),
     result: {
       // An event without a result records a request; it read as succeeded so far.
       status: status ?? 'succeeded',

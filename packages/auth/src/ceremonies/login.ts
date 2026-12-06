@@ -40,7 +40,12 @@ import {
   refundAttempt,
 } from '../ratelimit.ts'
 import { totpFactor, useRecoveryCode, useTotp } from '../second-factors.ts'
-import { issueSession, revokeIdentitySessions, type SessionAssurance } from '../sessions.ts'
+import {
+  endBreakGlassOfIdentity,
+  issueSession,
+  revokeIdentitySessions,
+  type SessionAssurance,
+} from '../sessions.ts'
 import { newToken } from '../tokens.ts'
 import { requestOptionsView, toAuthenticationResponse } from './webauthn-json.ts'
 
@@ -415,6 +420,8 @@ function secondFactorStep(
         'UPDATE auth.identities SET recovery_required = true WHERE identity_id = $1',
         [identity.identityId],
       )
+      // REV-BG N-6: the break-glass grants end and the sign-out epoch rises, also with no session.
+      await endBreakGlassOfIdentity(tx, identity.identityId, 'sessions_revoked')
       await revokeIdentitySessions(tx, identity.identityId, 'recovery')
       deliveries.push(
         await recordNotification(tx, deps.channel, {
