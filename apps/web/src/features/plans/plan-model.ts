@@ -70,7 +70,12 @@ function lockOf(statement: Json): StatementLock {
   const lock = obj(statement['lock'])
   const mode = str(lock['mode'])
   if (mode === null) return null
-  return { mode, severity: str(lock['severity']) }
+  return {
+    mode,
+    severity: str(lock['severity']),
+    // MIG F-12: a lock on a table the same migration created does not count as a lock risk.
+    ...(lock['onNewTable'] === true ? { onNewTable: true } : {}),
+  }
 }
 
 function statementOf(raw: unknown): StatementAnalysisView {

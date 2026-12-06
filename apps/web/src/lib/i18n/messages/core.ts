@@ -1,7 +1,8 @@
 /**
- * The core messages of the Web App: the shell, sign-in, errors and the crash and not-found
- * pages. Kept in the entry chunk; every other part of the catalog (`en.ts`) loads with the
- * root route (`loadCatalog`, `i18n.ts`), so the crash page can always speak.
+ * The core messages of the Web App: what renders before a page's catalog chunks (the crash
+ * page, the re-authentication dialog, errors). Kept in the entry chunk; every other part of the
+ * catalog loads in feature chunks with the root route (`chunks.ts`, `loadCatalog` in `i18n.ts`),
+ * so the crash page can always speak.
  */
 export const coreMessages = {
   'app.name': 'ExponetDB',
@@ -57,6 +58,8 @@ export const coreMessages = {
   'shell.home': 'Back to the fleet overview',
   'shell.connect': 'Connect',
   'shell.menu': 'Open the menu',
+  // The navigation progress bar of the root route: it shows while a page's words or code load.
+  'nav.loading': 'Loading the page',
   'crash.title': 'This page failed to render',
   'crash.body':
     'The page stopped while drawing. A page that fails to draw does not change plans, operations or data: the server keeps its state.',

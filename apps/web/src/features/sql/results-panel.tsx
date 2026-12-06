@@ -152,7 +152,7 @@ function ResultBody(props: {
             what={
               run.what === 'query' ? nounPhrase('sql.result.what') : nounPhrase('sql.explain.what')
             }
-            error={{ code: run.failure.code, message: markHidden(run.failure.message) }}
+            error={{ ...run.failure, message: markHidden(run.failure.message) }}
             headingLevel={3}
           >
             <CancelNote cancel={run.cancel} />
