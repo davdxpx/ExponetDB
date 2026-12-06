@@ -196,5 +196,24 @@ because the test Control Store container was stopped (`ECONNREFUSED
 (the server refuses any other), the operation
 `op_01M94AV5HWQ9EZ89WS24HTTX5A` succeeded, applied, verification passed.
 
+
+## 8. After merging the backend head `a5b3e34` and `main` `b7a33556`
+
+Merge `e1d3a52`. The conflicts were additive only: the message catalog
+parts (`breakGlass` next to `resourceForms` and `accessDetail` of #81)
+and the generated route tree, which the build regenerates. Checks on the
+merged tree:
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` (root) | 29 of 29 tasks |
+| `bun run check`, `boundaries`, `verify:generated`, `ui-safety`, `third-party`, `secrets` | pass |
+| `bun run golden:history origin/main` | intact against `b7a33556`: 453 vectors unchanged, 21 frozen bundles byte-identical, 80 MCP tool versions unchanged |
+| Web App `bunx vitest run` | 175 files, 2592 tests passed |
+| CLI `bunx vitest run` | 249 tests passed |
+| `bun run --cwd apps/web build` | entry 302.7 of 308.0 kB (includes #81) |
+| `bun run test:e2e` | 10 of 10 files, 52 of 52 tests |
+| Lab `up.sh --rebuild` + `break-glass-e2e.ts` | exit 0; activation with the bound proof; `op_01M94BRZ8HP2H2QX57HQ1875T6` succeeded, applied, verification passed |
+
 Nothing was run against a real host; no ExponetDB, Coolify, Supabase or
 REOSA MCP or connector tool was used.
