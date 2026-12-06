@@ -15,8 +15,9 @@ import {
   StateBadge,
   TierChip,
   UntrustedName,
+  useLinkComponent,
 } from '@exponetdb/ui-patterns'
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
@@ -27,7 +28,7 @@ import { holds } from '../access/fields.tsx'
 import { ListView } from '../access/list-view.tsx'
 import { loadedPages } from '../access/paged-list.ts'
 import { LoadMore } from '../target-ops/paged.tsx'
-import { clusterPagesQuery, INFRA_PAGE_LIMIT } from './keys.ts'
+import { clusterPagesQuery, INFRA_PAGE_LIMIT, serversQuery } from './keys.ts'
 import { clusterPath, serverPath } from './model.ts'
 import { InfraPage, InfraSection, ObjectLink } from './parts.tsx'
 import { RegisterClusterSheet } from './register-cluster.tsx'
@@ -49,6 +50,12 @@ export function ClustersPage(): ReactNode {
   const canRegister = holds(me, 'registry.manage')
   const [registering, setRegistering] = useState(false)
   const list = useInfiniteQuery(clusterPagesQuery(client))
+  // The servers' names for the Server column (UXT-2 round 2 F-N7, F13); a server this read does
+  // not name (not read yet, not permitted, a later page) keeps its id.
+  const servers = useQuery(serversQuery(client))
+  const serverNames = new Map(
+    (servers.data?.items ?? []).map((server) => [server.id, server.displayName] as const),
+  )
   const register = canRegister ? (
     <CreateButton onClick={() => setRegistering(true)}>{t('infra.clusters.new')}</CreateButton>
   ) : undefined
@@ -84,7 +91,7 @@ export function ClustersPage(): ReactNode {
           {(value) =>
             value.items.length === 0 ? null : (
               <>
-                <ClusterTable clusters={value.items} />
+                <ClusterTable clusters={value.items} serverNames={serverNames} />
                 <LoadMore
                   more={value.nextCursor !== null}
                   loading={list.isFetchingNextPage}
@@ -186,7 +193,13 @@ function ClusterTier({ cluster }: { readonly cluster: Cluster }): ReactNode {
   )
 }
 
-function ClusterTable({ clusters }: { readonly clusters: readonly Cluster[] }): ReactNode {
+function ClusterTable({
+  clusters,
+  serverNames,
+}: {
+  readonly clusters: readonly Cluster[]
+  readonly serverNames: ReadonlyMap<string, string>
+}): ReactNode {
   return (
     <Table>
       <TableCaption className="sr-only">{t('infra.clusters.caption')}</TableCaption>
@@ -207,7 +220,9 @@ function ClusterTable({ clusters }: { readonly clusters: readonly Cluster[] }): 
             <TableCell>
               <span className="flex flex-col gap-0.5">
                 <ClusterName cluster={cluster} />
-                <code className="font-mono text-xs text-foreground-lighter">{cluster.id}</code>
+                <code className="font-mono text-xs break-all text-foreground-lighter">
+                  {cluster.id}
+                </code>
               </span>
             </TableCell>
             <TableCell>{t(`infra.cluster.mode.${cluster.managementMode}`)}</TableCell>
@@ -235,11 +250,7 @@ function ClusterTable({ clusters }: { readonly clusters: readonly Cluster[] }): 
               ) : (
                 // A second link in a whole-row link row stays above the row's hit area.
                 <span className={ROW_LINK_ABOVE}>
-                  <ObjectLink
-                    href={serverPath(cluster.serverId)}
-                    text={cluster.serverId}
-                    label={t('infra.clusters.column.server')}
-                  />
+                  <ServerCell id={cluster.serverId} name={serverNames.get(cluster.serverId)} />
                 </span>
               )}
             </TableCell>
@@ -253,5 +264,28 @@ function ClusterTable({ clusters }: { readonly clusters: readonly Cluster[] }): 
         ))}
       </TableBody>
     </Table>
+  )
+}
+
+/** The server of a cluster by its name, linked to its page; by its id while the name is unknown. */
+function ServerCell({
+  id,
+  name,
+}: {
+  readonly id: string
+  readonly name: string | undefined
+}): ReactNode {
+  const Link = useLinkComponent()
+  const href = serverPath(id)
+  if (name === undefined) {
+    return <ObjectLink href={href} text={id} label={t('infra.clusters.column.server')} />
+  }
+  const text = <UntrustedName name={name} label={t('infra.clusters.column.server')} />
+  return href === undefined ? (
+    text
+  ) : (
+    <Link href={href} className="text-primary underline focus-ring">
+      {text}
+    </Link>
   )
 }
