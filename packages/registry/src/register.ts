@@ -67,6 +67,33 @@ function observedPlan(c: Body): boolean {
 }
 
 /** A failure's class for an operation event: a catalog code and reason, never a message. */
+/**
+ * Runs `fn` under a lock and releases it afterwards (REV-DBX R3-2): a failure of `fn` (above all a
+ * known not-committed `stamp_failed`) is never replaced by a failure to release the lock. A
+ * dropped connection fails both, and the server releases a session-level advisory lock when the
+ * session ends anyway; the release failure is only reported. Without a failure of `fn`, a release
+ * failure is thrown as before.
+ */
+export async function underLock<T>(
+  release: () => Promise<void>,
+  fn: () => Promise<T>,
+  onReleaseFailure: (error: unknown) => Promise<void>,
+): Promise<T> {
+  let result: T
+  try {
+    result = await fn()
+  } catch (error) {
+    try {
+      await release()
+    } catch (releaseError) {
+      await onReleaseFailure(releaseError).catch(() => undefined)
+    }
+    throw error
+  }
+  await release()
+  return result
+}
+
 function failureClass(error: unknown): string {
   if (error instanceof TargetError) return `${error.code}:${error.reason}`
   if (error instanceof Error && 'code' in error && typeof error.code === 'string') return error.code
@@ -422,17 +449,25 @@ export class TargetRegisterKind extends RegistryKind {
         }
       }
       const release = await takeSchemaLock(opened.session, c.text('targetId'))
-      try {
-        await preflightStamp(opened.session, stamp, c.text('systemIdentifier'))
-        // Step 2: the registered target and its placement in the Control Store.
-        const recorded = await this.#record(ctx, c)
-        if (recorded !== 'ok') return recorded
-        // Step 3: stamp (the preflight runs again inside, under the same lock).
-        writing = true
-        stamped = (await stampTarget(opened.session, stamp, c.text('systemIdentifier'))).status
-      } finally {
-        await release()
-      }
+      const step = await underLock(
+        release,
+        async () => {
+          await preflightStamp(opened.session, stamp, c.text('systemIdentifier'))
+          // Step 2: the registered target and its placement in the Control Store.
+          const result = await this.#record(ctx, c)
+          if (result !== 'ok') return { refused: result } as const
+          // Step 3: stamp (the preflight runs again inside, under the same lock).
+          writing = true
+          const done = await stampTarget(opened.session, stamp, c.text('systemIdentifier'))
+          return { status: done.status } as const
+        },
+        (releaseError) =>
+          this.#event(ctx.operationId, 'schema_lock_release_failed', {
+            reason: failureClass(releaseError),
+          }),
+      )
+      if ('refused' in step) return step.refused
+      stamped = step.status
     } catch (error) {
       if (error instanceof StampRefused) {
         return {

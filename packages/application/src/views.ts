@@ -1225,12 +1225,13 @@ export function failureOf(
   }
   const def = ERRORS[errorCode]
   // A reason the kind reported (maturation DBX, error-model.md §4.2): a snake_case token only, and
-  // for a known setup step its own fix instead of the code's general remediation.
+  // for a known setup step or a reason the guidance names (byReason) its own fix instead of the
+  // code's general remediation.
   const reason = reported !== null && /^[a-z][a-z0-9_]{0,63}$/.test(reported) ? reported : undefined
   const remediation =
     (errorCode === 'PRECONDITION_FAILED' ? preconditionRemediation(reason) : undefined) ??
     (errorCode === 'OPERATION_CANCELLED' ? cancelRemediation(state, context) : undefined) ??
-    remediationOf(errorCode)
+    remediationOf(errorCode, reason === undefined ? undefined : { reason })
   const bindings = Array.isArray(changed)
     ? changed
         .filter((b): b is string => typeof b === 'string' && /^[a-zA-Z][a-zA-Z0-9.]{0,63}$/.test(b))

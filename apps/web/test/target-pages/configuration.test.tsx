@@ -179,7 +179,16 @@ describe('the configuration page', () => {
     const postgres = await section('PostgreSQL settings')
     await within(postgres).findByRole('table', { name: 'PostgreSQL settings of this database' })
     // Changed from the default only, by default: work_mem, shared_buffers, primary_conninfo.
-    expect(postgres.querySelector('[data-setting="work_mem"]')).toHaveTextContent('8192 kB')
+    expect(postgres.querySelector('[data-setting="work_mem"]')).toHaveTextContent('8 MB (8192 kB)')
+    // Units are readable, with the raw value beside them (UXT-2 round 2 F-N9).
+    expect(postgres.querySelector('[data-setting="shared_buffers"]')).toHaveTextContent(
+      '128 MB (16384 × 8kB)',
+    )
+    // The read session's own settings come after the real changes.
+    const rows = [...postgres.querySelectorAll('[data-setting]')].map((r) =>
+      r.getAttribute('data-setting'),
+    )
+    expect(rows.indexOf('lock_timeout')).toBe(rows.length - 1)
     expect(postgres.querySelector('[data-setting="max_connections"]')).toBeNull()
     expect(
       postgres.querySelector('[data-setting="shared_buffers"] [data-pending-restart]'),
