@@ -112,6 +112,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-92 | A plan for credential submissions (UXT-2 F5) | **open**, proposal | submitting a role password through the write-only endpoint needs no plan and no confirmation although a wrong value can cut the worker off; proposal: show what it replaces and confirm in the Web App (raising only; a plan would change the write-only flow, so it is asked first) | nothing blocked | yes |
 | OD-93 | Typing the same subject at apply and at approve (UXT-4 F10) | **open**, proposal | two persons each type the target path; the server binds the plan hash, the typed text is a misclick guard; proposal: the approver confirms with the checklist and the shown hash and types nothing when the approver is not the applier. Lowers a UI guard: owner only, not done | nothing blocked | yes |
 | OD-94 | Recovery after a failed or expired approved operation (UXT-4 task 3) | **open**, proposal | after a failure the whole ceremony repeats (new plan, new approval, new typed confirmation); the approval cannot carry over to a new plan hash (operations-engine.md §6). Proposal: a "Plan this again" action that re-plans the same content against the current state; the person may apply and self-approve in one step (D-7) and use one authorization window (D-8) for several re-plans; a second approver still decides anew | nothing blocked | yes |
+| OD-98 | Lock risk of a metadata-only `ADD COLUMN` on production | **open** (2026-12-06, maturation round 2, UXT-5 N8; D-MIG-7) | (a) keep `high` and the approval (default, built); (b) `medium` when the column is metadata-only and the bundle's `lockTimeout` is short; (c) `medium` for every metadata-only `ADD COLUMN` | nothing | yes |
 
 ---
 
@@ -2734,3 +2735,26 @@ The workstream took these defaults; each is reversible in code:
 5. Incident access needs no second person; an approval rule for production
    access grants (UXT-3 F-S4) is a separate question for the approvals work.
 
+## OD-98. Lock risk of a metadata-only `ADD COLUMN` on production
+
+- **Added.** 2026-12-06 (maturation round 2, walkthrough UXT-5 N8;
+  [D-MIG-7](../14-roadmap/maturation/decisions.md)).
+- **Context.** Every `ADD COLUMN` on production is lock severity `high` and
+  so needs an approval (`migration.lock-risk`). PostgreSQL 16 to 18 take
+  `ACCESS EXCLUSIVE` for every `ADD COLUMN` variant; a nullable column, or
+  one with a non-volatile default, is a catalog change only and holds the
+  lock briefly, but while it waits behind an open transaction every later
+  reader and writer of the table queues behind it, bounded by the bundle's
+  `lockTimeout`. The plan now names the statement, lock and duration
+  (`facts.lockDetail`), so the approver sees why; the requirement is
+  unchanged.
+- **Options.** (a) keep `high` and the approval for every `ADD COLUMN`;
+  (b) `medium` (no approval) when the column is metadata-only (no volatile
+  default, not serial or identity, no stored generated column) and the
+  bundle's `lockTimeout` is at most a set value (for example 5 s), so the
+  queue it can cause is bounded; (c) `medium` for every metadata-only
+  `ADD COLUMN`, whatever the lock timeout.
+- **Default.** (a), built: lowering an approval requirement is the owner's
+  decision (D-20).
+- **Blocks.** Nothing.
+- **Owner decision needed.** Yes.
