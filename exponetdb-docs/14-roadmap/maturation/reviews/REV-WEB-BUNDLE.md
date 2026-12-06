@@ -109,3 +109,23 @@ chunk runs before the catalog (F-1). The guard test would not catch it (F-2).
 | `bun run test:e2e` (web build, design-system build, CLI build, `apps/server` e2e) | 10 files, 52 tests, all pass. The first run was environment-only: Docker had stopped and the Playwright 1194 shell was not mapped; after `tooling/dev/cloud-session.sh` and restarting the test containers, all pass |
 | Module-scope `t()` check (review-only, not committed) | 12 calls with a missing key, all in `history-block.tsx` (F-1) |
 | Static `dist` in Chromium, `en` chunk aborted, then restored | crash page, then "Try again" shows the sign-in page (F-3) |
+
+## Confirmation of the fixes (`595c6bf`, 2026-12-06)
+
+Re-checked on `feat/maturation-web-bundle` at `595c6bf` (diff `d9bede0..595c6bf`, 6 files).
+
+| Finding | Fix | Check | Status |
+|---|---|---|---|
+| F-1 (P2) | `history-block.tsx` builds the labels while rendering (`historySeries()`, `historySegments()`) | the new module-scope test passes on `595c6bf` | **resolved** |
+| F-2 (P3) | `test/i18n/module-scope-keys.test.ts` evaluates every `src` module except `main.tsx` with a core-only catalog (a Proxy records every read of a key outside the core) | with the `d9bede0` `history-block.tsx` restored locally, the test fails and names the six `overview.history.series.*` keys; it passes with the fix | **resolved** (the core-only render of `RouteErrorPage`/`NotFoundPage` is still not a component test; the literal-key guard and the new test cover what they read) |
+| F-3 (P3) | `catalogLoaded()` and two new core keys; the crash page still never reads the error | static `dist` in Chromium with the `en` chunk aborted: "This page could not load its words … usually because the connection dropped. Nothing was changed …"; "Try again" then shows the sign-in page | **resolved** |
+| F-4 (P3) | `entryJs` 308 → 260 kB with a dated note | measured 218.3 kB; 260 kB is about 19 percent above the measurement, not the file's 15 percent rule (about 251 kB). The note says this leaves room for the web branches still to land. Accepted as stated; lower it to measurement plus 15 percent once they land. | **resolved, with that note** |
+| F-5 (nits) | not changed (the documented fallback that returns the key; the `useCatalog` alias kept for other branches) | — | open, P3, accepted |
+
+| Command | Result |
+|---|---|
+| `bun run --cwd apps/web build` | pass; entry 218.3 / 260 kB, `en` 78.6 / 89 kB |
+| `apps/web` `bunx vitest run` | 172 files, 2546 tests, all pass |
+| `module-scope-keys.test.ts` against the old `history-block.tsx` | fails with the six keys (the test works) |
+
+**Verdict after the fixes: merge.**
