@@ -51,7 +51,7 @@ export interface NotificationSubject {
   readonly tier: string | null
   readonly rules: readonly string[]
   readonly expiresAt: string | null
-  readonly activatedBy: { readonly identityId: string } | null
+  readonly activatedBy: { readonly identityId: string; readonly label?: string | null } | null
   readonly riskTier: string | null
   readonly notificationMode: string | null
 }
@@ -176,7 +176,14 @@ function subjectOf(value: unknown): NotificationSubject {
     expiresAt: text('expiresAt'),
     activatedBy:
       isJsonObject(by as never) && typeof (by as JsonObject)['identityId'] === 'string'
-        ? { identityId: (by as JsonObject)['identityId'] as string }
+        ? {
+            identityId: (by as JsonObject)['identityId'] as string,
+            // UXT-4 N6: the display label stored with the notification (null before it existed).
+            label:
+              typeof (by as JsonObject)['label'] === 'string'
+                ? ((by as JsonObject)['label'] as string)
+                : null,
+          }
         : null,
     riskTier: text('riskTier'),
     notificationMode: text('notificationMode'),
