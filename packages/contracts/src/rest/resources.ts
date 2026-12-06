@@ -1612,7 +1612,7 @@ export const OperationApprovalSchema = z
         z.object({
           approverIdentityId: IdentityIdSchema,
           approverLabel: z.string().regex(/^human #[1-9][0-9]{0,9}$/),
-          approverName: untrustedText(128, 'Only with access.read.').nullable(),
+          approverName: untrustedText(128, 'Web App with access.read only.').nullable(),
           decision: z.enum(['approved', 'rejected']),
           decidedAt: TimestampSchema,
         }),
