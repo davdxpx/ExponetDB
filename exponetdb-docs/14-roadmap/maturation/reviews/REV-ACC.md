@@ -404,3 +404,61 @@ No path locks several identities except the sweep, which sorts them.
 | `packages/auth` integration | 161 passed (12 files) |
 | `packages/control-store` integration | 119 passed (10 files) |
 | BG's new deadlock test against `72260235`'s `expiry.ts` | fails with `40P01`; file restored afterwards |
+
+## Round 5 (2026-12-06): ACC round 2 at `baba2ea0`
+
+Scope: `git diff 694e65c9 baba2ea0`, one commit on top of `main` `694e65c9`. It covers:
+
+- the plan summaries (`plan-summary.ts`)
+- `coversProduction` from the registry
+- `scopeName` on every binding view
+- `GET /me` with `recentlyEnded`
+- the access review's `grantedBy.displayName`
+- the CLI `access bindings` columns
+- the single 30-minute minimum
+- OD-96
+
+### Verdict
+
+**Merge.** No P0 to P2 finding. Four P3 items follow; one of them predates ACC.
+
+### Focus items
+
+1. **`GET /me` returns only the caller's own data.**
+   - `me.get` is a self-service action limited to the Web App (`clientKinds: ['web']`, `humanOnly`). `Application.me` requires a session caller (`sessionOf` refuses any other with `PERMISSION_DENIED`). So an OAuth client acting for a person, an MCP agent, a service key and the CLI bearer are all refused.
+   - The query takes no identity input: `listRoleBindings(q, { identityId: session.identityId, includeRevoked: true })`. No principal can read another identity's bindings through it.
+   - **Scope names:** every built-in role carries `targets.read` (checked against the catalog: owner, admin, operator, developer, viewer, auditor). A person holding a binding can therefore already read its scope's name. `recentlyEnded` shows names the person could read until at most 7 days ago, which is acceptable.
+   - On `GET /role-bindings`, `scopeName` is visible only with `access.read` at the installation. Only owner, admin and auditor hold it, and each of them holds global `targets.read`. No hidden name leaks.
+   - **`recentlyEnded`:** at most 50 items (in code and in the contract), 7 days on the database clock, newest first.
+2. **"What the role allows there"** is `rolePermissions(role)`, the same catalog that the stored role matrix (`auth.role_permissions`, read by `loadGrants`) is checked against at startup (`roleCatalogCheck`). Permissions are not tier-split (tiers are OAuth scopes and subject chains), so the list neither understates nor overstates for a person. For a service account it overstates: see R-17.
+3. **`coversProduction`** is a snapshot at planning, stored in the hash-bound plan `analysis`. It is not re-read.
+   - For a **target** scope it is truthful for the life of the binding. A target's tier equals its environment's tier and never changes (`registry` guard EXG10).
+   - For an **environment** scope it can go stale: see R-16.
+   - It drives only the summary's production label (`planSubject`). It does not affect the plan class (always `high`), the access policy or authority, which reads the registry live.
+4. **`grantedBy.displayName`** appears only in `GET /access-review`, which needs `access_review.list`: `access.read` at the installation, people only. Those callers can already read display names through the identities list. An erased granter's `display_name` is NULL: erase clears it, and the CHECK `state <> 'erased' OR display_name IS NULL` enforces that.
+5. **The 30-minute minimum** is enforced on the server: the contract has `validForMinutes.min(ROLE_BINDING_EXPIRY.minMinutes = 30)`, and `checkBindingTerms` refuses less than 30 (also on direct calls into the auth package). The plan content is built by the server and bound to the plan hash, so a tampered body cannot add a shorter end. The CLI has no flag for an end, and the Web App offers 60 minutes or more. No other minimum remains in the code: `grep` finds only the comment explaining 30 against the plan lifetime of 15 minutes.
+
+### Findings
+
+- **R-16 · P3 · CONFIRMED (code): an environment scope's "production: no" can go stale.**
+  - The registry lets an environment without live targets change its tier: the `environment_guard` refuses a tier change only while live targets exist, and `environments_execution_roles_keep_tier` only while execution-role bindings or exceptions exist.
+  - Scenario: a grant on an empty nonprod environment is planned, and its summary says production "no". The environment is later re-tiered to prod and given prod targets. The binding now covers production, while the plan and its audit said it did not.
+  - Before this change, an environment scope was always `true` (fail closed).
+  - Impact: what the approver saw, nothing more. Authority is live, and the access review reads the registry live and flags the binding once it reaches production.
+  - Fix: answer `'unknown'` for an environment without live targets, or word the fact as "production now: no".
+- **R-17 · P3 · CONFIRMED (code): the allows list overstates for service accounts.**
+  - The four `humanOnly` permissions (`plans.approve`, `restore.execute`, `breakglass.activate`, `diagnostics.read_sensitive`) are listed for a binding of a service identity.
+  - The engine never lets a service principal use them (`engine.ts`: `humanOnly` checks).
+  - This errs in the safe direction for a reviewer. Fix: drop them, or mark them "people only", when the identity is a service account.
+- **R-18 · P3 · CONFIRMED (code): `/me` reads the whole binding history.** `recentlyEnded` is computed by loading every binding the person ever had (`includeRevoked: true`, no time bound in SQL) and filtering in memory. The output is bounded at 50; the read is not. Fix: add `revoked_at >= now() - 7 days OR (expired in that window)` and `LIMIT 50` to the SQL.
+- **Pre-existing (Wave 3A, not ACC) · P3:** `GET /role-bindings` slices to `limit` and always answers `nextCursor: null`. This is the R-2 pattern, silent truncation. The CLI `access bindings` that ACC extended consumes it. It should get the keyset paging ACC built for the review.
+
+### Checks (round 5, `baba2ea0`, local containers)
+
+| Check | Result |
+|---|---|
+| `typecheck`, `check`, `boundaries`, `verify:generated`, `golden:check` | pass |
+| `golden:history origin/main` | pass |
+| `packages/auth` integration | 162 passed (12 files) |
+| `packages/control-store` integration | 119 passed (10 files) |
+| `apps/server` integration, full | 537 passed (39 files) |
