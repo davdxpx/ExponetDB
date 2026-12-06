@@ -59,7 +59,11 @@ times themselves.
   session on the database clock.
 - **Policy** runs last and can only take away: `deny` or an evaluation
   error denies, a `reauth` requirement is met by a fresh proof of the
-  session, anything else remains as `require` (an approval is then given
+  session (**[DECIDED]** maturation SEC-04, 2026-12-05: also when a
+  registry or node plan is accepted, the age of the person's
+  re-authentication is measured on the database clock, in the accept
+  transaction; before, the serve process's clock decided, so a serve host
+  lagging the Control Store stretched the window), anything else remains as `require` (an approval is then given
   through the approval flow). The result is structured `allow`,
   `require` or `deny` with a reason.
 - **Sessions and scopes.** A Web App session is no OAuth grant: it has no

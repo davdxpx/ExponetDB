@@ -1027,3 +1027,88 @@ describe('plans and operations are read by the read permission of their kind (OD
     expect((await read(store, webSession, 'plan.get', 'no.such_kind')).allowed).toBe(false)
   })
 })
+
+describe('no MCP client plans or applies a node change, whatever its grant holds (OD-29 (c), SEC-02)', () => {
+  // The kinds that run through the node agent (NODE_APPLY_KINDS of the policy catalog, the
+  // future package update and the node lifecycle) and the node planning actions.
+  const NODE_KINDS = ACTION_IDS.filter((id) => {
+    const a = actionDefinition(id)
+    return (
+      a.operationKind &&
+      a.permission.kind === 'fixed' &&
+      (a.permission.permission === 'nodes.operate' ||
+        a.permission.permission === 'nodes.plan' ||
+        id.startsWith('node.'))
+    )
+  })
+  const holds = grantsStore([
+    { permission: 'nodes.operate', scope: { kind: 'global' } },
+    { permission: 'nodes.plan', scope: { kind: 'global' } },
+    { permission: 'nodes.read', scope: { kind: 'global' } },
+    { permission: 'registry.manage', scope: { kind: 'global' } },
+  ])
+  const subject = { kind: 'target', targetId: T_NONPROD } as const
+  // The proof of the security discovery: an MCP grant with the node scopes it can be given.
+  const scopes: Scope[] = ['nodes.operate:nonprod', 'nodes.plan', 'nodes.read']
+
+  it('covers the kinds the discovery named', () => {
+    for (const kind of [
+      'postgres.restart',
+      'postgres.hba.apply',
+      'postgres.roles.apply',
+      'packages.apply_update',
+      'node.inspect',
+    ]) {
+      expect(NODE_KINDS, kind).toContain(kind)
+    }
+  })
+
+  it('refuses apply, withdraw and cancel of every node kind for an MCP client', async () => {
+    const who = delegated(MCP, scopes)
+    for (const planKind of NODE_KINDS) {
+      for (const action of ['plan.apply', 'plan.withdraw', 'operation.cancel'] as const) {
+        const d = await authorizer.authorize(
+          holds,
+          { action, principal: who, resource: 'mcp', planKind },
+          subject,
+        )
+        expect(d.allowed, `${action} ${planKind}`).toBe(false)
+        if (!d.allowed) {
+          expect(d.reason, `${action} ${planKind}`).toBe('client_kind')
+          expect(d.error.code).toBe('PERMISSION_DENIED')
+        }
+      }
+    }
+  })
+
+  it('refuses node planning to an MCP client', async () => {
+    const who = delegated(MCP, scopes)
+    for (const action of ['node.plan', 'node.inspect'] as const) {
+      const d = await authorizer.authorize(
+        holds,
+        { action, principal: who, resource: 'mcp' },
+        subject,
+      )
+      expect(d.allowed, action).toBe(false)
+      if (!d.allowed) expect(d.reason, action).toBe('client_kind')
+    }
+  })
+
+  it('still lets a person through the CLI apply a nonprod node change (the control case)', async () => {
+    const who = delegated(CLI, SCOPE_SETS.grantable('cli'))
+    for (const planKind of ['postgres.restart', 'postgres.hba.apply', 'packages.apply_update']) {
+      const d = await authorizer.authorize(
+        holds,
+        { action: 'plan.apply', principal: who, resource: 'api', planKind },
+        subject,
+      )
+      expect(d.allowed, planKind).toBe(true)
+    }
+  })
+
+  it('names no MCP client kind on any node kind or node planning action of the catalog', () => {
+    for (const id of [...NODE_KINDS, 'node.plan'] as const) {
+      expect(actionDefinition(id).clientKinds, id).not.toContain('mcp')
+    }
+  })
+})
