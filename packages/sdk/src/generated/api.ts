@@ -1206,6 +1206,7 @@ export type DatabaseView = {
   readonly placement: ({
     readonly generation: number
     readonly targetId: string
+    readonly targetState?: "registered" | "active" | "suspended" | "decommissioned"
   }) | null
   readonly state: "registered" | "retired"
 }

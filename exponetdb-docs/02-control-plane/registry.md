@@ -250,6 +250,21 @@ the adoption is applied, node capabilities stay unavailable for it.
   database through an observer session and refuses every case above before a
   plan exists; production registration requires an approval and
   re-authentication (`target.register-prod-approval`).
+- **[DECIDED]** (maturation DBX, UXT-2 round 2 F-N1) A registration that did
+  not happen is `failed` with its cause, never an unknown outcome. Planning
+  and the stamp's preflight (before step 1) refuse a database where the ledger
+  owner lacks `CREATE` (`TARGET_REGISTRATION_REFUSED`
+  `ledger_owner_cannot_create`: the cluster's bootstrap SQL grants it per
+  registered database, so it is run again after a database is registered);
+  nothing is recorded. A stamp transaction that fails before `COMMIT` was
+  rolled back by the server, so the operation is `failed`/`not_applied` with
+  `stamp_failed` and the target stays `registered`; planning the same database
+  again with the same path resumes it. Only a failure of `COMMIT` itself leaves
+  the outcome to reconciliation. Each reason has its own remediation
+  ([`error-model.md`](./error-model.md)). A database placed for a target that
+  is still `registered` reports `placement.targetState: registered`; the Web
+  App's register page offers it as "registration not finished" with the path
+  it resumes, never as a real target.
 - A target path names one logical target forever: a decommissioned target
   keeps it (the Control Store refuses a new target at that path).
   Decommissioning ends the placement and changes nothing in the database;
