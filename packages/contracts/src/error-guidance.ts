@@ -113,7 +113,29 @@ export const ERROR_GUIDANCE = {
     resolution: 'none',
     remediation:
       'A started operation is never interrupted. Observe it with operation_get until it finishes.',
+    // UXT-5 N5: an operation that already ended is not "started"; say what happened instead.
+    byReason: {
+      canceled: {
+        resolution: 'none',
+        remediation: 'It was already canceled and never ran; nothing to cancel.',
+      },
+      succeeded: {
+        resolution: 'none',
+        remediation: 'It already finished (applied and verified); nothing to cancel.',
+      },
+      failed: {
+        resolution: 'none',
+        remediation:
+          'It already finished (failed); nothing to cancel. Read its failure with operation_get.',
+      },
+      verification_failed: {
+        resolution: 'none',
+        remediation:
+          'It already finished (verification failed); nothing to cancel. Read its failure with operation_get.',
+      },
+    },
   },
+
   OPERATION_NOT_RETRYABLE: {
     resolution: 'none',
     remediation:
@@ -555,7 +577,8 @@ function reasonGuidance(
   code: ErrorCode,
   details: Readonly<Record<string, unknown>> | undefined,
 ): { readonly resolution: ResolutionKind; readonly remediation: string } | undefined {
-  const reason = details?.['reason']
+  // A code keys its guidance on details.reason, or else on details.state (OPERATION_NOT_CANCELABLE).
+  const reason = details?.['reason'] ?? details?.['state']
   const byReason = (ERROR_GUIDANCE[code] as ErrorGuidance).byReason
   return typeof reason === 'string' && byReason !== undefined && Object.hasOwn(byReason, reason)
     ? byReason[reason]
