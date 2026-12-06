@@ -308,3 +308,27 @@ previous code also passed (the window is short and timing-dependent), so the pro
 with the membership committed, `readyCluster` fails with `observer_credential_missing`; with the
 new uncommitted grant held open for 6 s, a concurrent `readyCluster` on the same server confirms
 its cluster. The probes were scratch files and are not committed.
+
+## Flaky test: diagnostics "samples twice with a reset in between" on PostgreSQL 17 (2026-12-06)
+
+**Symptom.** #84's CI (job 145878465427, head `e92e72a8`): `expected 'SELECT set_config(<setting>,
+<redacte…' to be 'ALTER ROLE <name> PASSWORD <redacted>'`.
+
+**Root cause [OBSERVED].** Not a statistics reset. The case took "the first redacted statement" of
+the answer and expected it to be the password statement. Every sample runs ExponetDB's own
+`diagnosticLimits` (`set_config` of its timeouts, `packages/diagnostics/src/live.ts`) in the
+target database, so a second redacted statement (`SELECT set_config(<setting>, <redacted>, …)`)
+always has a delta too. Listing the redacted statements of three local runs shows both every time,
+ordered by total time (about 4 ms against 0.008 ms here); on the CI runner the order flipped. The
+selector, not the product, was ambiguous.
+
+**Fix.** The case finds the password statement by its fixed summary and asserts it is redacted,
+and now asserts that **no** redacted statement carries the secret (stricter than before). The
+case's own two sampling windows also hold the shared statistics lock (`withStatementStatistics`),
+and its reset stays exclusive between them. A repository-wide search
+(`pg_stat_statements_reset`, `pg_stat_reset*`, `pg_stat_clear_snapshot`, statement resets in any
+`.ts`, `.sql`, `.go` file) finds no other reset: no product code path and no other test resets
+statistics.
+
+**Runs.** The `packages/diagnostics` integration suite 10 times while `apps/server`
+`http-performance` ran 30 times at the same time: see below.
