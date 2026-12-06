@@ -25,7 +25,13 @@ import {
   type StoredActionClass,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
-import { controlStoreSigns, readMarker, sql, TargetError } from '@exponetdb/postgres'
+import {
+  controlStoreSigns,
+  ledgerOwnerCanCreate,
+  readMarker,
+  sql,
+  TargetError,
+} from '@exponetdb/postgres'
 import { type Connector, sessionEndpoints } from './connect.ts'
 import { conflict, RegistryError, registrationRefused } from './errors.ts'
 import { inspectDatabase } from './inspect.ts'
@@ -689,10 +695,11 @@ export async function planClusterConfirm(
   if ((await clusterBySystemIdentifier(tx, observed.systemIdentifier)) !== undefined) {
     throw conflict('system_identifier_taken')
   }
+  const confirmTier = clusterRegistryTier(cluster)
   return store(tx, context, actor, {
     kind: 'registry.cluster.confirm',
     actionClass: 'standard',
-    subject: { clusterId },
+    subject: { clusterId, ...(confirmTier === undefined ? {} : { tier: confirmTier }) },
     content: {
       clusterId,
       systemIdentifier: observed.systemIdentifier,
@@ -894,13 +901,17 @@ export async function adoptionNode(
 }
 
 /**
- * The registry tier of a cluster for the adoption's approval rule
- * (`registry.cluster-adopt-agent-approval`): `nonprod` only when declared
- * `nonprod` and hosting no production target; `prod` when declared `prod` or
- * hosting one; none (unknown, which requires what production requires) while
- * undeclared otherwise. Authority is production whatever this says.
+ * The registry tier of a cluster (OD-22, registry.md §4.1), the subject tier
+ * of every plan on a cluster whose authority is the cluster's registry tier,
+ * and of the adoption's approval rule (`registry.cluster-adopt-agent-approval`):
+ * `nonprod` only when declared `nonprod` and hosting no production target;
+ * `prod` when declared `prod` or hosting one; none (unknown, which requires
+ * what production requires) while undeclared otherwise. The plan shows it
+ * (UXT-2 round 2 F-N4: a cluster declared non-production is not shown as
+ * production of an unknown tier); authority is resolved from the registry
+ * facts, never from this.
  */
-function adoptionTier(cluster: ClusterRecord): 'prod' | 'nonprod' | undefined {
+function clusterRegistryTier(cluster: ClusterRecord): 'prod' | 'nonprod' | undefined {
   if (cluster.derivedTier === 'prod' || cluster.declaredTier === 'prod') return 'prod'
   return cluster.declaredTier === 'nonprod' ? 'nonprod' : undefined
 }
@@ -945,7 +956,7 @@ export async function planClusterAdoptAgent(
     throw conflict('cluster_not_confirmed')
   }
   const node = await adoptionNode(tx, cluster, input.nodeId ?? null, now(context))
-  const tier = adoptionTier(cluster)
+  const tier = clusterRegistryTier(cluster)
   return store(tx, context, actor, {
     kind: 'registry.cluster.adopt_agent',
     actionClass: 'high',
@@ -998,7 +1009,7 @@ export async function planEndpointAdd(
   }
   const endpoint = await endpointContent(tx, context, input, '')
   const probe = await probeEndpoint(context, cluster, endpoint)
-  const tier = cluster.derivedTier ?? undefined
+  const tier = clusterRegistryTier(cluster)
   return store(tx, context, actor, {
     kind: 'registry.endpoint.add',
     actionClass: cluster.derivedTier === 'nonprod' ? 'standard' : 'high',
@@ -1079,7 +1090,7 @@ export async function planEndpointRetire(
     // The last path of a cluster that hosts live targets: add another one first.
     throw conflict('no_active_endpoint')
   }
-  const tier = cluster.derivedTier ?? undefined
+  const tier = clusterRegistryTier(cluster)
   return store(tx, context, actor, {
     kind: 'registry.endpoint.retire',
     actionClass: cluster.derivedTier === 'nonprod' ? 'standard' : 'high',
@@ -1114,7 +1125,7 @@ export async function planDatabaseRetire(
   if (database.state !== 'registered') throw conflict('database_retired')
   // Decommission the target first: a current placement keeps its database (EXG09).
   if (database.placedTargetId !== null) throw conflict('database_in_use')
-  const tier = cluster.derivedTier ?? undefined
+  const tier = clusterRegistryTier(cluster)
   return store(tx, context, actor, {
     kind: 'registry.database.retire',
     actionClass: cluster.derivedTier === 'nonprod' ? 'standard' : 'high',
@@ -1151,7 +1162,7 @@ export async function planClusterRetire(
   const retirement = await clusterRetirement(tx, clusterId, { backups })
   if (retirement === undefined) throw new RegistryError('NOT_FOUND')
   if (!retirementClear(retirement)) throw conflict('cluster_in_use')
-  const tier = cluster.derivedTier ?? undefined
+  const tier = clusterRegistryTier(cluster)
   const retiredWith = retirement.retiredWith.flatMap((group) =>
     group.items.map((item) => ({ kind: group.kind, id: item.id })),
   )
@@ -1196,7 +1207,7 @@ export async function planDatabaseRegister(
   }
   const observed = await inspectDatabase(context.connector, clusterId, input.name, 'observer')
   const databaseId = newId('dbs', now(context))
-  const tier = cluster.derivedTier ?? undefined
+  const tier = clusterRegistryTier(cluster)
   return store(tx, context, actor, {
     kind: 'registry.database.register',
     actionClass: 'standard',
@@ -1272,6 +1283,10 @@ async function inspectForRegistration(
     )
     if (schema[0]?.bool('present') === true) {
       throw registrationRefused('schema_exists_without_marker')
+    }
+    // UXT-2 round 2 F-N1: without the per-database grant the stamp cannot create the ledger.
+    if (!(await ledgerOwnerCanCreate(opened.session))) {
+      throw registrationRefused('ledger_owner_cannot_create')
     }
     return { markerBefore: 'absent', oid }
   } finally {

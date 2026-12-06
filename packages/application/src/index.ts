@@ -4,6 +4,7 @@ export {
   Application,
   type ApplicationDeps,
   type Caller,
+  installationVersions,
   isGrantId,
   sessionCaller,
 } from './application.ts'

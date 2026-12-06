@@ -389,9 +389,10 @@ export async function activeEndpointAt(
 
 const DATABASE_COLUMNS = `d.database_id, d.cluster_id, d.name, d.state, d.observed_oid::text AS observed_oid,
   d.observed_owner, d.observed_encoding, d.observed_collation, ${ts('d.observed_at')}, ${ts('d.created_at')},
-  pl.target_id AS placed_target_id, pl.generation AS placed_generation`
+  pl.target_id AS placed_target_id, pl.generation AS placed_generation, pt.state AS placed_target_state`
 const DATABASE_FROM = `registry.databases d
-  LEFT JOIN registry.placements pl ON pl.database_id = d.database_id AND pl.valid_to IS NULL`
+  LEFT JOIN registry.placements pl ON pl.database_id = d.database_id AND pl.valid_to IS NULL
+  LEFT JOIN registry.targets pt ON pt.target_id = pl.target_id`
 
 export async function listDatabases(q: Queryable, clusterId: string): Promise<DatabaseRecord[]> {
   const { rows } = await q.query(

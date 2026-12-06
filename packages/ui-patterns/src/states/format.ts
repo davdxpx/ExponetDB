@@ -49,18 +49,19 @@ export function formatAge(
 }
 
 /**
- * How long until a deadline, in the same short form ("in 29 min", "in 3 h", "in 2 d"), for a
- * time that lies ahead: an expiry, a deadline, an end (UXT-2 round 2 F-N2: a future time read
- * "dated in the future"). Within a minute either way it is "now"; a time that has passed reads as
- * an age ("4 min ago"). `undefined` when either time is not a date.
+ * How long until a deadline ("in 29 min", "in 3 h", "in 2 d"), for times that
+ * are meant to lie ahead (an expiry, a wait limit). A deadline that has passed
+ * says so ("passed 4 min ago"); within a minute either way it is "now".
+ * `undefined` when either time is not a date (maturation DBX, UXT-2 round 2
+ * F-N2: a future deadline is never shown as "dated in the future").
  */
-export function formatUntil(at: string, now: NowInput): string | undefined {
-  const target = Date.parse(at)
+export function formatUntil(deadline: string, now: NowInput): string | undefined {
+  const at = Date.parse(deadline)
   const current = toMillis(now)
-  if (Number.isNaN(target) || Number.isNaN(current)) return undefined
-  const ahead = target - current
-  if (ahead < -MINUTE) return formatAge(at, current)
-  if (ahead < MINUTE) return 'now'
+  if (Number.isNaN(at) || Number.isNaN(current)) return undefined
+  const ahead = at - current
+  if (Math.abs(ahead) < MINUTE) return 'now'
+  if (ahead < 0) return `passed ${formatAge(deadline, current)}`
   if (ahead < HOUR) return `in ${Math.floor(ahead / MINUTE)} min`
   if (ahead < DAY) return `in ${Math.floor(ahead / HOUR)} h`
   return `in ${Math.floor(ahead / DAY)} d`

@@ -15,6 +15,7 @@ import {
   declaredTierOf,
   freeDatabases,
   registrationTier,
+  unfinishedRegistration,
 } from '../../src/features/targets/register-model.ts'
 import { iso, targetFixture } from '../fleet/support.tsx'
 
@@ -229,6 +230,27 @@ describe('the registration cue', () => {
         },
       ]).map((d) => d.id),
     ).toEqual(['a'])
+  })
+  it('also offers a database whose registration is not finished, marked, never a real target (UXT-2 round 2 F-N1)', () => {
+    const base = { clusterId: 'c', createdAt: '', observed: null, state: 'registered' as const }
+    const placed = (id: string, targetState?: 'registered' | 'active' | 'suspended') => ({
+      ...base,
+      id,
+      name: id,
+      placement: {
+        generation: 1,
+        targetId: 't',
+        ...(targetState === undefined ? {} : { targetState }),
+      },
+    })
+    const all = [
+      placed('unfinished', 'registered'),
+      placed('active', 'active'),
+      placed('suspended', 'suspended'),
+      placed('unknown'),
+    ]
+    expect(freeDatabases(all).map((d) => d.id)).toEqual(['unfinished'])
+    expect(all.map(unfinishedRegistration)).toEqual([true, false, false, false])
   })
   it('links the credentials page only for a cluster id', () => {
     expect(credentialsPath('cls_01M4S9000000000000000000AF')).toBe(

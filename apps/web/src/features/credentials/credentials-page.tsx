@@ -304,7 +304,11 @@ function CredentialForm({
         <section aria-labelledby="credential-steps-title" className="flex flex-col gap-1 text-sm">
           <h2 id="credential-steps-title" className="font-medium">
             {staged
-              ? t('credentials.rotate.title')
+              ? // UXT-2 round 2 F-N5: right after the first observer password the next step is the
+                // confirmation, not a rotation; the rotation is offered as optional.
+                unconfirmed
+                ? t('credentials.rotate.titleOptional')
+                : t('credentials.rotate.title')
               : throughNode
                 ? t('credentials.node.title')
                 : rotating
@@ -365,7 +369,7 @@ function CredentialForm({
           )}
           {unconfirmed ? (
             <p className="text-foreground-light" data-credential-order="">
-              {t('credentials.order')}
+              {rotating ? t('credentials.order.next') : t('credentials.order')}
             </p>
           ) : null}
         </section>
@@ -447,7 +451,7 @@ function CredentialForm({
                   {bound?.waitUntil === null || bound?.waitUntil === undefined ? null : (
                     <p className="text-sm" data-statement-deadline="">
                       {t('credentials.statement.deadline', { version: statement.version })}{' '}
-                      <DeadlineTime at={bound.waitUntil} />
+                      <DeadlineTime at={bound.waitUntil} withDate />
                     </p>
                   )}
                   <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded bg-surface-200 p-2 font-mono text-xs">

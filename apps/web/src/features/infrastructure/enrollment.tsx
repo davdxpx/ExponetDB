@@ -245,7 +245,7 @@ function TokenAction({
             {t('infra.enroll.reveal')}
           </Button>
           <span className="text-xs text-foreground-light">
-            {t('infra.enroll.tokens.until')} <DeadlineTime at={offer.until} />.{' '}
+            {t('infra.enroll.tokens.until')} <DeadlineTime at={offer.until} withDate />.{' '}
             {t('infra.enroll.tokens.onlyYou')}
           </span>
         </span>
@@ -340,7 +340,7 @@ function RevealedToken({
         <p className="text-sm font-medium text-foreground">{t('infra.enroll.token.title')}</p>
         <p className="text-sm text-foreground-light">{t('infra.enroll.token.once')}</p>
         <p className="text-sm text-foreground-light">
-          {t('infra.enroll.token.expires')} <DeadlineTime at={revealed.expiresAt} />
+          {t('infra.enroll.token.expires')} <DeadlineTime at={revealed.expiresAt} withDate />
         </p>
       </div>
       <code
