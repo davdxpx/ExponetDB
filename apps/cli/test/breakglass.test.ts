@@ -141,7 +141,7 @@ describe('break-glass activate', () => {
     expect(opened).toEqual([STEP_UP.verificationUri])
     expect(out.stderr).toContain('Code: ABCD-EFGH')
     expect(out.stdout).toContain(GRANT)
-    expect(out.stdout).toContain('in-product only (degraded, acknowledged)')
+    expect(out.stdout).toContain('in-product only (degraded mode was accepted)')
     expect(out.stdout).toContain(`--break-glass ${GRANT}`)
   })
 
@@ -284,6 +284,59 @@ describe('break-glass revoke, list, show, availability', () => {
     expect(out.code, out.stderr).toBe(0)
     expect(out.stdout).toContain('activated')
     expect(out.stdout).toContain('shop/app/production (prod)')
+  })
+
+  it('names people by the audit label in list and show, and a grant not revoked as not revoked (UXT-4 N6, N12)', async () => {
+    const who = ulid('idn', 4)
+    const labeled = grant({
+      state: 'used_up',
+      activatedBy: { identityId: who, label: 'human #1' },
+      reviewState: 'due',
+      revocation: null,
+    })
+    api.on(
+      'GET',
+      '/break-glass-grants',
+      ok('listBreakGlassGrants', {
+        items: [labeled],
+        nextCursor: null,
+        source: 'live',
+        observedAt: T0,
+      }),
+    )
+    const list = await api.cli(['break-glass', 'list'])
+    expect(list.code, list.stderr).toBe(0)
+    expect(list.stdout).toContain('human #1')
+    expect(list.stdout).not.toContain(who)
+    api.on(
+      'GET',
+      `/break-glass-grants/${GRANT}`,
+      ok('getBreakGlassGrant', {
+        grant: labeled,
+        siblings: [],
+        plans: [],
+        uses: [],
+        deliveries: [],
+        acknowledgements: [],
+        timeline: [
+          {
+            at: T0,
+            kind: 'activated',
+            actor: { identityId: who, label: 'human #1' },
+            planId: null,
+            operationId: null,
+            detail: {},
+          },
+        ],
+        observedAt: T0,
+      }),
+    )
+    const show = await api.cli(['break-glass', 'show', GRANT])
+    expect(show.code, show.stderr).toBe(0)
+    expect(show.stdout).toMatch(/Activated by:\s+human #1 \(idn_/)
+    expect(show.stdout).toMatch(/Revoked:\s+no/)
+    expect(show.stdout).toMatch(/Reviewed by:\s+not yet/)
+    expect(show.stdout).not.toMatch(/Revoked:\s+unknown/)
   })
 
   it('reads the availability and says what to run next', async () => {
