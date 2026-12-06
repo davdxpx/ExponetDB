@@ -12089,7 +12089,13 @@
             ],
             "type": "string"
           },
+          "releaseVersion": {
+            "description": "The exact product version MAJOR.MAJORFEATURE.FEATURE.PATCH (additive, 2026-12-06; absent on older servers and development builds). Shown instead of `version` where present; it counts on another scale than the CLI's SemVer and is never compared with it.",
+            "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$",
+            "type": "string"
+          },
           "version": {
+            "description": "The server version as SemVer, the shape every released client reads. Since the four-part product version (owner decision of 2026-12-06) it is the projection MAJOR.MAJORFEATURE.FEATURE of `releaseVersion`; a development build reports 0.0.0-dev.",
             "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$",
             "type": "string"
           }
@@ -19770,7 +19776,7 @@
       "PlanBreakGlass": {
         "properties": {
           "approvable": {
-            "description": "Whether an approval can still be given: false once the grant was revoked or expired (a used-up grant still holds; the plan counted its use when it was applied).",
+            "description": "Whether an approval can still be given: false once the grant was revoked or expired, and also while the grant is still active when its holder is no longer an active owner (the dispatch admission would refuse it). A used-up grant still holds: the plan counted its use when it was applied.",
             "type": "boolean"
           },
           "expiresAt": {

@@ -278,3 +278,7 @@ The lock order is unchanged in this round. `tooling/test/row-holds.test.ts` has 
 
 AGT raised nearly every MCP tool by one version. It pinned `migration_plan`, `migration_rollback_plan`, `plan_get` and `plan_withdraw` at 3 and `migration_resume_plan` at 2, the same numbers this branch had pinned for its own definitions. Main's pins stay. This branch's five definitions are now one above them: 4, 4, 4, 4 and 3, appended to `mcp-tool-versions.json` (history append-only, 5 newly pinned). The catalog digests per grant shape and the replay transcripts are re-recorded on the merged catalog. The bundle chain is unchanged: `breakglass-row-holds` follows `notification-outbox`. AGT's agent flag and cancel texts merged without overlap in code.
 
+### 7.7 Merge of #98 and #100 (main `57e6f039`); `approvable` description (REV-BGUI round 3, R3-2)
+
+The contract description of `PlanBreakGlass.approvable` now names the holder condition: `approvable` is false once the grant was revoked or expired, and also while the grant is still active when its holder is no longer an active owner, as `planGrantStatus` computes it. The text is additive and nothing frozen changed. The field is part of five MCP tool definitions, so their pins are appended once more, never edited: `migration_plan`, `migration_rollback_plan`, `plan_get` and `plan_withdraw` at 5 and `migration_resume_plan` at 4. The catalog digests and replay transcripts are re-recorded. Main brought no Control Store bundle.
+

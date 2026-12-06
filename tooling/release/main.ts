@@ -14,7 +14,8 @@ import { isReleaseSubject } from './conventional.ts'
 import { prependChangelog, readVersion, writeVersion } from './files.ts'
 import { findBaseTag, Git } from './git.ts'
 import { GitHub, GitHubError, type Release } from './github.ts'
-import { compareVersions, mustParseVersion } from './semver.ts'
+import { compareFor, isVersionOf } from './scheme.ts'
+import { parseVersion } from './semver.ts'
 import {
   type Change,
   type CutDecision,
@@ -165,6 +166,11 @@ async function withPullRequests(ctx: Context, changes: readonly Change[]): Promi
   return out
 }
 
+/** A SemVer pre-release (`1.0.0-alpha.2`); four-part versions have none. */
+function isPrerelease(version: string): boolean {
+  return (parseVersion(version)?.pre.length ?? 0) > 0
+}
+
 function versionAt(ctx: Context, spec: ComponentSpec, commit: string): string {
   const versions = spec.versionFiles.map((f) => {
     const text = ctx.git.show(commit, f.path)
@@ -179,7 +185,13 @@ function versionAt(ctx: Context, spec: ComponentSpec, commit: string): string {
       `${spec.id}: the version files disagree at ${commit.slice(0, 12)} (${versions.map((v) => `${v.path} ${v.version}`).join(', ')}); they change together, only through the release train`,
     )
   }
-  return versions[0]?.version ?? ''
+  const version = versions[0]?.version ?? ''
+  if (!isVersionOf(spec, version)) {
+    throw new ReleaseError(
+      `${spec.id}: ${spec.versionFiles[0].path} says "${version}", not a ${spec.scheme === 'four-part' ? 'four-part version MAJOR.MAJORFEATURE.FEATURE.PATCH' : 'SemVer version'} (versioning.md §3)`,
+    )
+  }
+  return version
 }
 
 export interface Plan {
@@ -218,11 +230,7 @@ async function buildPlan(ctx: Context, head: string, only?: readonly ComponentId
           ])
           .trim()
         const [sha = '', subject = ''] = releaseCommit.split('\x1f')
-        const newer =
-          compareVersions(
-            mustParseVersion(atHead, spec.id),
-            mustParseVersion(base.base.version, spec.id),
-          ) > 0
+        const newer = compareFor(spec, atHead, base.base.version) > 0
         if (newer && isReleaseSubject(subject) && subject.includes(`${spec.id}@${atHead}`)) {
           interrupted.push({ component: spec.id, version: atHead, sha })
           continue
@@ -342,7 +350,7 @@ async function refreshDrafts(
       name: `${spec.title} ${p.next} (pending)`,
       body: draftBody(p, hold, ctx),
       draft: true,
-      prerelease: mustParseVersion(p.next, p.component).pre.length > 0,
+      prerelease: isPrerelease(p.next),
     }
     const [first, ...extra] = drafts
     if (first === undefined) {
@@ -374,7 +382,7 @@ async function publish(
     name: `${spec.title} ${version}`,
     body,
     draft: false,
-    prerelease: mustParseVersion(version, component).pre.length > 0,
+    prerelease: isPrerelease(version),
     make_latest: spec.latest ? ('true' as const) : ('false' as const),
   }
   const draft =

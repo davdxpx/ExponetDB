@@ -16,7 +16,15 @@ import {
 } from '../release/components.ts'
 import { isReleaseSubject, parseTitle } from '../release/conventional.ts'
 import { prependChangelog, readVersion, writeVersion } from '../release/files.ts'
+import {
+  applyStep,
+  applySteps,
+  compareFourPart,
+  formatFourPart,
+  parseFourPart,
+} from '../release/fourpart.ts'
 import { lockKeys } from '../release/git.ts'
+import { isVersionOf, tagVersion } from '../release/scheme.ts'
 import { bump, compareVersions, formatVersion, parseVersion } from '../release/semver.ts'
 import {
   type Change,
@@ -265,7 +273,7 @@ describe('components and their paths', () => {
         readVersion(f, readFileSync(`${ROOT}${f.path}`, 'utf8')),
       )
       expect(new Set(versions).size, c.id).toBe(1)
-      expect(parseVersion(versions[0] ?? ''), c.id).toBeDefined()
+      expect(isVersionOf(c, versions[0] ?? ''), c.id).toBe(true)
     }
   })
 })
@@ -337,7 +345,9 @@ describe('classifying merges', () => {
     expect(classify(ch, 'cli')).toMatchObject({ level: 'major', section: 'Breaking' })
     expect(classify(ch, 'exponetdb')).toMatchObject({ level: 'minor', section: 'Features' })
     const all = change('feat(contracts)!: drop a field (#21)', ['packages/contracts/src/a.ts'])
-    expect(classify(all, 'exponetdb')).toMatchObject({ level: 'major' })
+    expect(classify(all, 'cli')).toMatchObject({ level: 'major' })
+    // exponetdb counts four parts: a breaking change is a major feature (versioning.md §3a).
+    expect(classify(all, 'exponetdb')).toMatchObject({ step: 'major-feature', section: 'Breaking' })
   })
 
   it('takes title and number from the resolved pull request, whatever the merge subject says', () => {
@@ -391,8 +401,8 @@ describe('pending releases', () => {
       'docs: two (#11)',
       'chore(release): cli@0.6.1 [skip ci]',
     ])
-    const server = pendingFor('exponetdb', '0.2.0', changes, rules)
-    expect(server.next).toBe('0.3.0')
+    const server = pendingFor('exponetdb', '0.9.5.1', changes, rules)
+    expect(server.next).toBe('0.9.6.1')
     expect(server.counted.map((c) => c.title?.pr)).toEqual([12, 13])
     const node = pendingFor('node-agent', '0.7.1', changes, rules)
     expect(node.next).toBe('0.7.1')
@@ -419,7 +429,7 @@ describe('pending releases', () => {
   it('renders a grouped changelog with links, newest first per section', () => {
     const p = pendingFor(
       'exponetdb',
-      '0.2.0',
+      '0.9.5.1',
       [
         change('fix(server): a (#1)', ['apps/server/src/a.ts']),
         change('feat: b (#2)', ['apps/server/src/a.ts']),
@@ -432,7 +442,7 @@ describe('pending releases', () => {
     )
     const text = renderRelease(p, '2026-12-06', { repository: 'o/r' })
     expect(text).toMatchInlineSnapshot(`
-      "## 0.3.0 (2026-12-06)
+      "## 0.10.0.1 (2026-12-06)
 
       ### Breaking
 
@@ -540,5 +550,188 @@ describe('cut decisions', () => {
     expect(
       decideCut({ trigger: 'manual', requested: ['sdk'] }, all, COMPONENTS, free),
     ).toMatchObject({ kind: 'cut', components: ['sdk'] })
+  })
+})
+
+describe('four-part versions of exponetdb (owner decision of 2026-12-06)', () => {
+  const v = (t: string) => {
+    const p = parseFourPart(t)
+    if (p === undefined) throw new Error(t)
+    return p
+  }
+
+  it('parses exactly four parts without leading zeros and orders them', () => {
+    expect(formatFourPart(v('0.10.4.0'))).toBe('0.10.4.0')
+    for (const bad of ['0.10.4', '0.10.4.0.1', '0.01.4.0', '1.0.0.0-rc', '0.2.0', 'a.b.c.d']) {
+      expect(parseFourPart(bad), bad).toBeUndefined()
+    }
+    expect(compareFourPart(v('0.10.0.0'), v('0.9.9.9'))).toBeGreaterThan(0)
+  })
+
+  it('applies one step per merge', () => {
+    const at = (t: string, step: Parameters<typeof applyStep>[1]) =>
+      formatFourPart(applyStep(v(t), step))
+    expect(at('0.9.5.1', 'patch')).toBe('0.9.5.2')
+    expect(at('0.9.5.1', 'feature')).toBe('0.9.6.0')
+    expect(at('0.9.5.1', 'major-feature')).toBe('0.10.0.0')
+    expect(at('0.9.5.1', 'major')).toBe('1.0.0.0')
+    expect(at('0.9.5.1', 'none')).toBe('0.9.5.1')
+  })
+
+  it('counts per pull request in merge order, not the bundled maximum', () => {
+    expect(formatFourPart(applySteps(v('0.9.5.1'), ['feature', 'feature', 'patch']))).toBe(
+      '0.9.7.1',
+    )
+    const p = pendingFor(
+      'exponetdb',
+      '0.9.5.1',
+      [
+        change('feat(web): one (#1)', ['apps/web/src/a.ts']),
+        change('feat(web): two (#2)', ['apps/web/src/b.ts']),
+        change('fix(web): three (#3)', ['apps/web/src/c.ts']),
+      ],
+      rules,
+    )
+    expect(p.next).toBe('0.9.7.1')
+    // The CLI keeps SemVer: two features bundle into one minor step.
+    const cli = pendingFor(
+      'cli',
+      '0.6.0',
+      [
+        change('feat(cli): one (#1)', ['apps/cli/src/a.ts']),
+        change('feat(cli): two (#2)', ['apps/cli/src/b.ts']),
+        change('fix(cli): three (#3)', ['apps/cli/src/c.ts']),
+      ],
+      rules,
+    )
+    expect(cli.next).toBe('0.7.0')
+  })
+
+  it('maps the legacy base tag exponetdb@0.2.0 to 0.9.5.1 and counts #81 to #95 to 0.10.4.0', () => {
+    expect(tagVersion('exponetdb', '0.2.0')).toBe('0.9.5.1')
+    expect(tagVersion('exponetdb', '0.10.4.0')).toBe('0.10.4.0')
+    expect(tagVersion('exponetdb', '0.3.0')).toBeUndefined()
+    expect(tagVersion('cli', '0.6.0')).toBe('0.6.0')
+    // The merges after 05996307 in first-parent order, with their real titles (test-only
+    // merges #85 and #94 do not count); #89 carries the label major-feature.
+    const merges: [string, string[]][] = [
+      [
+        'fix(operations): a bad operation can no longer wedge the worker; audit and lock order hold (#83)',
+        [],
+      ],
+      [
+        'feat(mcp): next steps after every refusal, bundle authoring tools and operation state for agents (#82)',
+        [],
+      ],
+      [
+        'feat(web): one create pattern, access detail pages, typed erasure and quieter lists (#81)',
+        [],
+      ],
+      [
+        'feat(approvals): apply and self-approve in one step, authorization windows, batch approval (#86)',
+        [],
+      ],
+      [
+        'test(registry,diagnostics): no cross-suite interference on the shared test servers (#85)',
+        [],
+      ],
+      [
+        'fix(security): settings secrets stay out of data reads; node changes stay human; safer defaults (#84)',
+        [],
+      ],
+      ['perf(web): load the message catalog beside the page, not in the entry (#90)', []],
+      [
+        'feat(access): time-bound role bindings, incident access, access review and attributed audit (#87)',
+        [],
+      ],
+      [
+        'feat(break-glass): usable, loud and short-lived emergency access with revocation and review (#89)',
+        ['major-feature'],
+      ],
+      [
+        'feat(migrations): readable lint and lock facts, explained failures, bundle discard (#88)',
+        [],
+      ],
+      [
+        'fix(diagnostics,ci): a read past its deadline is QUERY_TIMEOUT; tests isolated on shared CI servers (#91)',
+        [],
+      ],
+      [
+        'feat(nodes,registry): enrollment reasons, credential rotation without outage, settings and roles (#92)',
+        [],
+      ],
+      ['feat(web,cli): break-glass activation, banner, grants, review and notifications (#93)', []],
+      [
+        'test(registry,diagnostics): hold the test-role lock while a test changes a shared role (#94)',
+        [],
+      ],
+      [
+        'feat(web): lifecycle actions, structured refusals, UXT-1/UXT-3 fixes and per-area message catalogs (#95)',
+        [],
+      ],
+    ]
+    const changes = merges.map(([subject, labels]) =>
+      change(subject, ['apps/server/src/a.ts'], labels),
+    )
+    const p = pendingFor('exponetdb', tagVersion('exponetdb', '0.2.0') ?? '', changes, rules)
+    expect(p.next).toBe('0.10.4.0')
+    expect(p.counted).toHaveLength(13)
+    expect(p.counted.map((c) => c.step)).toEqual([
+      'patch',
+      'feature',
+      'feature',
+      'feature',
+      'patch',
+      'patch',
+      'feature',
+      'major-feature',
+      'feature',
+      'patch',
+      'feature',
+      'feature',
+      'feature',
+    ])
+    // Labels are read at the cut: without major-feature on #89 the same merges give 0.9.14.0.
+    const unlabeled = changes.map((c) => ({ ...c, labels: [] }))
+    expect(pendingFor('exponetdb', '0.9.5.1', unlabeled, rules).next).toBe('0.9.14.0')
+    expect(renderRelease(p, '2026-12-06', { repository: undefined })).toContain(
+      '### Major features\n\n- **break-glass:** usable, loud and short-lived emergency access',
+    )
+  })
+
+  it('reads breaking, version: minor, major: exponetdb and major-feature per the decision', () => {
+    const step = (subject: string, labels: string[] = []) =>
+      classify(change(subject, ['apps/server/src/a.ts'], labels), 'exponetdb').step
+    expect(step('feat: a (#1)', ['major-feature'])).toBe('major-feature')
+    expect(step('fix: a (#1)', ['major-feature'])).toBe('patch')
+    expect(step('fix!: a (#1)')).toBe('major-feature')
+    expect(step('docs: a (#1)', ['breaking'])).toBe('major-feature')
+    expect(step('feat: a (#1)', ['breaking: cli'])).toBe('feature')
+    expect(step('refactor: a (#1)', ['version: minor'])).toBe('major-feature')
+    expect(step('chore: a (#1)', ['major: exponetdb'])).toBe('major')
+    expect(step('fix: a (#1)', ['security'])).toBe('patch')
+    expect(step('security: a (#1)')).toBe('patch')
+    expect(step('revert: a (#1)')).toBe('patch')
+    expect(step('feat: a (#1)', ['changelog: skip'])).toBe('none')
+    for (const t of ['docs', 'chore', 'test', 'ci', 'build', 'refactor', 'style']) {
+      expect(step(`${t}: a (#1)`), t).toBe('none')
+    }
+    expect(
+      pendingFor(
+        'exponetdb',
+        '0.10.4.0',
+        [change('chore: a (#1)', ['apps/server/src/a.ts'], ['major: exponetdb'])],
+        rules,
+      ).next,
+    ).toBe('1.0.0.0')
+  })
+
+  it('keeps the bun.lock workspace version in step', () => {
+    const lock =
+      '{\n  "workspaces": {\n    "apps/cli": {\n      "name": "@x/cli",\n      "version": "0.6.0",\n    },\n  },\n}\n'
+    const f = { kind: 'bun-lock-workspace', path: 'bun.lock', workspace: 'apps/cli' } as const
+    expect(readVersion(f, lock)).toBe('0.6.0')
+    expect(writeVersion(f, lock, '0.7.0')).toBe(lock.replace('0.6.0', '0.7.0'))
+    expect(() => readVersion({ ...f, workspace: 'apps/none' }, lock)).toThrow(/no version/)
   })
 })
