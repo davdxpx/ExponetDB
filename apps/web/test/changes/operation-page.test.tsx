@@ -726,6 +726,42 @@ describe('the operation page', () => {
     expect(block.querySelector('[data-error-next]')).not.toBeNull()
   })
 
+  it('counts a failed verify.sql check in its own layer and says what to do next (UXT-1 N-01)', async () => {
+    const layer = (status: string, checks: number, failed: number) => ({
+      status,
+      checks,
+      failed,
+      firstFailure: null,
+    })
+    const world = worldWith({
+      state: 'verification_failed',
+      applyOutcome: 'applied',
+      verificationOutcome: 'failed',
+      verifications: [
+        {
+          verificationId: 'vrf_01JZ00000000000000000000V1',
+          migrationId: '01M96F3AAAAAAAAAAAAAAAAAAA',
+          status: 'failed',
+          structural: { ...layer('passed', 4, 0), excused: 0 },
+          runtime: layer('failed', 1, 1),
+          engine: layer('skipped', 0, 0),
+        },
+      ],
+    } as never)
+    const { frame } = await openOperation(world)
+    const block = frame.querySelector('[data-operation-block="verification"]') as HTMLElement
+    expect(block.querySelector('[data-verification-layer="structural"]')).toHaveTextContent(
+      'Schema expectations: 0 of 4 failed',
+    )
+    expect(block.querySelector('[data-verification-layer="runtime"]')).toHaveTextContent(
+      'Checks of verify.sql: 1 of 1 failed.',
+    )
+    expect(block.querySelector('[data-verification-layer="engine"]')).toBeNull()
+    const next = block.querySelector('[data-verification-next]') as HTMLElement
+    expect(next).toHaveTextContent('The change is applied and stays applied')
+    expect(within(next).getAllByRole('link').length).toBeGreaterThan(0)
+  })
+
   it('renders a hostile client name as marked text with "name not verified", and a hostile path unlinked', async () => {
     const world = worldWith({
       state: 'awaiting_approval',

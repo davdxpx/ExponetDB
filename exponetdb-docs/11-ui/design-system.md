@@ -245,6 +245,18 @@ component with a demo page and states.
   present, and the operation's `nextAction` in words. The catalog of known
   codes (`messages/error-codes.ts`) holds every code of the contract's error
   catalog; `test/i18n/error-codes.test.ts` compares the two lists.
+- **Times** **[DECIDED, UXT-2 round 2 F-N2]**: a time in the past is shown
+  as its age with the UTC time (`ObservedTime`: "4 min ago (2026-12-06 19:56
+  UTC)"); a time that lies ahead (an expiry, a deadline, an end) as how long
+  until it (`DeadlineTime`, `formatUntil`: "in 29 min (2026-12-06 20:45 UTC)"),
+  never "dated in the future", which stays only for an observation stamped
+  ahead of the clock.
+- **Verification failures** **[DECIDED, UXT-1 round 2 N-01]**: the operation
+  page counts each verification layer on its own line (schema expectations,
+  the checks of `verify.sql`, engine checks), so a failed `verify.sql` check
+  never reads as "0 of 4 failed"; a failed run ends with what to do next (the
+  change stays applied; a follow-up migration, or a rollback where the bundle
+  has a `down.sql`) with links to the history and to a draft.
 - **No Supabase vocabulary** where ExponetDB has its own terms: "target", not
   "project"; "plan" and "operation", not "run"; "environment" and "tier", not
   "branch".

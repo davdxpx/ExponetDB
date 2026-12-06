@@ -232,7 +232,11 @@ describe('the credentials hand-off', () => {
     await waitFor(() =>
       expect(document.querySelector('[data-credential-statement] pre')).not.toBeNull(),
     )
-    expect(document.querySelector('[data-statement-deadline]')).toHaveTextContent('2026-10-14')
+    const deadline = document.querySelector('[data-statement-deadline]')
+    expect(deadline).toHaveTextContent('2026-10-14')
+    // A future time is how long until it, never "dated in the future" (UXT-2 round 2 F-N2).
+    expect(deadline).not.toHaveTextContent('dated in the future')
+    expect(deadline?.textContent).toMatch(/^Version \d+ waits for this change until/)
     // Superseded by another hand-over: the statement goes, with a warning.
     w.credentials.set(CLUSTER, [
       credential(),

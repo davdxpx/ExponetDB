@@ -49,6 +49,24 @@ export function formatAge(
 }
 
 /**
+ * How long until a deadline, in the same short form ("in 29 min", "in 3 h", "in 2 d"), for a
+ * time that lies ahead: an expiry, a deadline, an end (UXT-2 round 2 F-N2: a future time read
+ * "dated in the future"). Within a minute either way it is "now"; a time that has passed reads as
+ * an age ("4 min ago"). `undefined` when either time is not a date.
+ */
+export function formatUntil(at: string, now: NowInput): string | undefined {
+  const target = Date.parse(at)
+  const current = toMillis(now)
+  if (Number.isNaN(target) || Number.isNaN(current)) return undefined
+  const ahead = target - current
+  if (ahead < -MINUTE) return formatAge(at, current)
+  if (ahead < MINUTE) return 'now'
+  if (ahead < HOUR) return `in ${Math.floor(ahead / MINUTE)} min`
+  if (ahead < DAY) return `in ${Math.floor(ahead / HOUR)} h`
+  return `in ${Math.floor(ahead / DAY)} d`
+}
+
+/**
  * An absolute time in UTC, `2026-10-13 14:03 UTC`, or `undefined` when the text
  * is not a date in the years 0000 to 9999. UTC and a fixed shape keep the text
  * stable across locales and test runs.
