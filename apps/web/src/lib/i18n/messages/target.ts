@@ -8,6 +8,11 @@ export const targetMessages = {
   'target.accessEnded.hint':
     'ExponetDB no longer shows this database to you. If you still need it, ask an owner or administrator of this installation for access again.',
   'target.accessEnded.account': 'See your access',
+  'target.accessEnded.maybe.title': 'Your access here may have ended',
+  'target.accessEnded.maybe.expired':
+    'There is no database to show you at this address. Your role {role} on a {scope} that covered addresses like this one reached its end at',
+  'target.accessEnded.maybe.removed':
+    'There is no database to show you at this address. Your role {role} on a {scope} that covered addresses like this one was removed at',
   'target.read.what': 'Target',
   'target.health.what': 'Target health',
   'target.feature.default': 'This page',

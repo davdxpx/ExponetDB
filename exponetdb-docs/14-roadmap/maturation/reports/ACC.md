@@ -290,3 +290,9 @@ Checks on the merge plus this part: web 2771 tests (194 files, incl. `i18n/catal
 module-scope keys), the build with budgets (catalog-admin 16.7 of 20 kB, catalog-auth 6.4 of 8 kB,
 catalog-app 34.6 of 40 kB), typecheck, check, boundaries, `golden:history origin/main` (no MCP pin
 change), `verify:generated`.
+
+### 10.1 Review REV-ACC round 6 (on `c874edb3`: merge, no P0 to P2) and its P3
+
+| Finding | Resolution | Proof |
+|---|---|---|
+| R-19: an ended global or product binding made even a nonexistent path under it say "Your access ended" | Only an ended **target** binding proves the path named a database; it keeps "Your access ended". Under an ended global, product, project or environment binding the page says "Your access here may have ended": there is no database to show at this address, the role and scope kind that ended and when, and the same hint as "page not found". | `target/layout.test.tsx`: every broad scope hedges with the not-found hint; a path that never existed under an ended product binding hedges and never says "covered this database". |

@@ -99,25 +99,39 @@ function ValidTargetLayout({ target }: { readonly target: TargetRoute }): ReactN
   )
 }
 
-/** "Your access ended": the person's own role binding that covered this path ended recently. */
+/**
+ * "Your access ended": the person's own role binding that covered this path
+ * ended recently. Only a target binding proves this path named a database
+ * (REV-ACC R-19): under an ended global, product, project or environment
+ * binding the path may never have existed, so the page says the access here
+ * *may* have ended, names the binding that ended, and gives the same hint as
+ * "page not found".
+ */
 function AccessEndedPage({
   binding,
 }: {
   readonly binding: NonNullable<ReturnType<typeof endedAccessFor>>
 }): ReactNode {
+  const certain = binding.scope.kind === 'target'
   return (
-    <div className="mx-auto flex max-w-xl flex-col gap-3 p-6" data-slot="access-ended">
-      <h1 className="text-2xl font-semibold">{t('target.accessEnded.title')}</h1>
+    <div
+      className="mx-auto flex max-w-xl flex-col gap-3 p-6"
+      data-slot="access-ended"
+      data-certain={certain ? 'true' : 'false'}
+    >
+      <h1 className="text-2xl font-semibold">
+        {t(certain ? 'target.accessEnded.title' : 'target.accessEnded.maybe.title')}
+      </h1>
       <p>
-        {t(
-          binding.endReason === 'expired'
-            ? 'target.accessEnded.expired'
-            : 'target.accessEnded.removed',
-          { role: binding.roleId },
-        )}{' '}
+        {endedText(certain, binding.endReason === 'expired', {
+          role: binding.roleId,
+          scope: binding.scope.kind,
+        })}{' '}
         {binding.revokedAt === null ? null : <TimeText value={binding.revokedAt} />}
       </p>
-      <p className="text-foreground-light">{t('target.accessEnded.hint')}</p>
+      <p className="text-foreground-light">
+        {t(certain ? 'target.accessEnded.hint' : 'target.notFound.hint')}
+      </p>
       <p className="flex flex-wrap gap-4">
         <Link to="/account" className="text-primary underline">
           {t('target.accessEnded.account')}
@@ -128,4 +142,19 @@ function AccessEndedPage({
       </p>
     </div>
   )
+}
+
+function endedText(
+  certain: boolean,
+  expired: boolean,
+  values: { readonly role: string; readonly scope: string },
+): string {
+  if (certain) {
+    return expired
+      ? t('target.accessEnded.expired', values)
+      : t('target.accessEnded.removed', values)
+  }
+  return expired
+    ? t('target.accessEnded.maybe.expired', values)
+    : t('target.accessEnded.maybe.removed', values)
 }
