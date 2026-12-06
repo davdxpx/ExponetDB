@@ -18,6 +18,12 @@ export interface ErrorGuidance {
   readonly byReason?: Readonly<
     Record<string, { readonly resolution: ResolutionKind; readonly remediation: string }>
   >
+  /**
+   * Where the cause for `byReason` is read (maturation round 2): `details.reason` by default,
+   * `details.state` (the state that refused it), or `issue` (the first `details.errors[].code`
+   * that `byReason` names).
+   */
+  readonly reasonFrom?: 'state' | 'issue'
 }
 
 const ADMIN = 'ask_admin' as const
@@ -113,6 +119,39 @@ export const ERROR_GUIDANCE = {
     resolution: 'none',
     remediation:
       'A started operation is never interrupted. Observe it with operation_get until it finishes.',
+    // Round-2 UXT-5 N5: the text follows the state that refused the cancel.
+    reasonFrom: 'state',
+    byReason: {
+      canceled: {
+        resolution: 'none',
+        remediation: 'It is already canceled; nothing to cancel and nothing to do.',
+      },
+      succeeded: {
+        resolution: 'none',
+        remediation:
+          'It already finished (succeeded); nothing to cancel. operation_get shows its outcome.',
+      },
+      failed: {
+        resolution: 'none',
+        remediation:
+          'It already finished (failed); nothing to cancel. Read it with operation_get and follow its resolution.',
+      },
+      verification_failed: {
+        resolution: 'none',
+        remediation:
+          'It already finished (verification failed); nothing to cancel. Read it with operation_get and follow its resolution.',
+      },
+      needs_attention: {
+        resolution: 'none',
+        remediation:
+          'It already ran and needs attention; nothing to cancel. Read it with operation_get and follow its resolution.',
+      },
+      needs_reconciliation: {
+        resolution: 'none',
+        remediation:
+          'It already ran and needs reconciliation; nothing to cancel. Read it with operation_get and follow its resolution.',
+      },
+    },
   },
   OPERATION_NOT_RETRYABLE: {
     resolution: 'none',
@@ -166,6 +205,21 @@ export const ERROR_GUIDANCE = {
     resolution: 'fix_input',
     remediation:
       'Correct migration.yaml against the manifest schema (resource exponetdb://schemas/migration-manifest/v1) and send it again.',
+    // Round-2 UXT-4 F1: a missing execution value is set by the project defaults (a SQL draft has
+    // no migration.yaml of its own), so the remediation names them and where they are sent.
+    reasonFrom: 'issue',
+    byReason: {
+      unresolved_execution_role: {
+        resolution: 'fix_input',
+        remediation:
+          'Name an execution role alias: send the project defaults with the request (REST and MCP: defaults.role, an alias migration_validate lists for the target, with defaults.searchPath; CLI: the defaults block of exponetdb.project.yaml), or set execution.role in migration.yaml.',
+      },
+      unresolved_search_path: {
+        resolution: 'fix_input',
+        remediation:
+          'Give a search path: send the project defaults with the request (REST and MCP: defaults.searchPath, for example ["public"]; CLI: the defaults block of exponetdb.project.yaml), or set execution.searchPath in migration.yaml.',
+      },
+    },
   },
   MIGRATION_BUNDLE_INVALID: {
     resolution: 'fix_input',
@@ -555,11 +609,32 @@ function reasonGuidance(
   code: ErrorCode,
   details: Readonly<Record<string, unknown>> | undefined,
 ): { readonly resolution: ResolutionKind; readonly remediation: string } | undefined {
-  const reason = details?.['reason']
-  const byReason = (ERROR_GUIDANCE[code] as ErrorGuidance).byReason
+  const guidance = ERROR_GUIDANCE[code] as ErrorGuidance
+  const byReason = guidance.byReason
+  const reason =
+    guidance.reasonFrom === 'state'
+      ? details?.['state']
+      : guidance.reasonFrom === 'issue'
+        ? issueReason(details, byReason)
+        : details?.['reason']
   return typeof reason === 'string' && byReason !== undefined && Object.hasOwn(byReason, reason)
     ? byReason[reason]
     : undefined
+}
+
+/** The first `details.errors[].code` that has its own guidance. */
+function issueReason(
+  details: Readonly<Record<string, unknown>> | undefined,
+  byReason: ErrorGuidance['byReason'],
+): string | undefined {
+  const errors = details?.['errors']
+  if (!Array.isArray(errors) || byReason === undefined) return undefined
+  for (const e of errors) {
+    const c =
+      typeof e === 'object' && e !== null ? (e as Record<string, unknown>)['code'] : undefined
+    if (typeof c === 'string' && Object.hasOwn(byReason, c)) return c
+  }
+  return undefined
 }
 
 /**

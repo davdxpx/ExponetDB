@@ -160,11 +160,18 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
     // Every reason a code's details allow that has guidance is a reason its schema accepts.
     for (const code of ERROR_CODES) {
       const byReason = (ERROR_GUIDANCE[code] as ErrorGuidance).byReason ?? {}
+      const from = (ERROR_GUIDANCE[code] as ErrorGuidance).reasonFrom
       for (const reason of Object.keys(byReason)) {
         const schema = (ERRORS[code] as ErrorDefinition).details
+        // Round 2: the cause is read from details.state or a details.errors[].code for some codes.
         const accepted =
-          schema?.safeParse({ reason }).success === true ||
-          schema?.safeParse({ reason, action: 'plan.apply' }).success === true
+          from === 'state'
+            ? schema?.safeParse({ state: reason }).success === true
+            : from === 'issue'
+              ? schema?.safeParse({ errors: [{ path: '', code: reason, message: 'x' }] })
+                  .success === true
+              : schema?.safeParse({ reason }).success === true ||
+                schema?.safeParse({ reason, action: 'plan.apply' }).success === true
         expect(accepted, `${code}/${reason}`).toBe(true)
       }
     }
@@ -188,5 +195,46 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
       'Ask an administrator for a role with this permission at this scope.',
     ])
     expect(kind()[0]).toBe('ask_admin')
+  })
+
+  it('says why an operation cannot be canceled by the state that refused it (round 2, UXT-5 N5)', () => {
+    const text = (state: string) => remediationOf('OPERATION_NOT_CANCELABLE', { state })
+    expect(text('canceled')).toBe('It is already canceled; nothing to cancel and nothing to do.')
+    expect(text('succeeded')).toMatch(/^It already finished \(succeeded\); nothing to cancel/)
+    expect(text('failed')).toMatch(/already finished \(failed\)/)
+    // A started operation keeps the catalog text: it is never interrupted.
+    for (const state of ['running', 'verifying']) {
+      expect(text(state)).toBe(
+        'A started operation is never interrupted. Observe it with operation_get until it finishes.',
+      )
+    }
+    const built = buildToolError('OPERATION_NOT_CANCELABLE', {
+      requestId,
+      details: { state: 'canceled' },
+    })
+    expect(built.ok && built.value.remediation).toMatch(/already canceled/)
+    expect(built.ok && built.value.resolution).toEqual({ kind: 'none' })
+  })
+
+  it('names the missing execution default instead of migration.yaml (round 2, UXT-4 F1)', () => {
+    const issue = (code: string) => ({
+      errors: [{ path: '/execution/role', code, message: 'x' }],
+    })
+    const role = remediationOf('MIGRATION_MANIFEST_INVALID', issue('unresolved_execution_role'))
+    expect(role).toMatch(/defaults\.role/)
+    expect(role).toMatch(/migration_validate/)
+    expect(role).toMatch(/exponetdb\.project\.yaml/)
+    expect(remediationOf('MIGRATION_MANIFEST_INVALID', issue('unresolved_search_path'))).toMatch(
+      /defaults\.searchPath/,
+    )
+    // Any other manifest issue keeps the schema remediation.
+    expect(remediationOf('MIGRATION_MANIFEST_INVALID', issue('invalid_type'))).toMatch(
+      /^Correct migration\.yaml against the manifest schema/,
+    )
+    const built = buildProblem('MIGRATION_MANIFEST_INVALID', {
+      requestId,
+      details: issue('unresolved_execution_role'),
+    })
+    expect(built.ok && built.value.remediation).toBe(role)
   })
 })
