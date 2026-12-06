@@ -1,6 +1,13 @@
 // Derived from supabase/supabase packages/ui-patterns/src/PageNav/index.tsx @ 8b9af568. Apache-2.0 (Copyright 2024 Supabase); package declared MIT. Modified for ExponetDB.
 import { cn, NavMenu, NavMenuItem } from '@exponetdb/ui'
-import { type ComponentProps, type ReactNode, useEffect, useRef } from 'react'
+import {
+  type ComponentProps,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 
 import { PageContainer } from '../page-container/index.tsx'
 import { useLinkComponent } from '../seams/index.ts'
@@ -38,8 +45,35 @@ export type PageNavProps = Omit<ComponentProps<'div'>, 'children'> & {
 const PageNav = ({ label, items, className, ...props }: PageNavProps) => {
   const linkComponent = useLinkComponent()
   const scroller = useRef<HTMLDivElement>(null)
+  // Whether links are hidden past either edge of the row: a fade there says the row scrolls
+  // (a phone at 390 px shows only some of a long row; UXT-4 round 2).
+  const [hidden, setHidden] = useState({ start: false, end: false })
+  const measure = useCallback(() => {
+    const row = scroller.current
+    if (row === null) return
+    const start = row.scrollLeft > 1
+    const end = row.scrollLeft + row.clientWidth < row.scrollWidth - 1
+    setHidden((previous) =>
+      previous.start === start && previous.end === end ? previous : { start, end },
+    )
+  }, [])
+  useEffect(() => {
+    const row = scroller.current
+    if (row === null) return
+    row.addEventListener('scroll', measure, { passive: true })
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure)
+    observer?.observe(row)
+    // The links' own width changes too (a badge arrives), not only the row's.
+    if (row.firstElementChild !== null) observer?.observe(row.firstElementChild)
+    return () => {
+      row.removeEventListener('scroll', measure)
+      observer?.disconnect()
+    }
+  }, [measure])
   // On a narrow screen the row scrolls inside itself; the current link is brought into view
   // (only this row moves, never the page).
+  const currentHref = items.find((item) => item.active)?.href
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new current link is the trigger
   useEffect(() => {
     const row = scroller.current
     const current = row?.querySelector('[aria-current="page"]')
@@ -48,13 +82,30 @@ const PageNav = ({ label, items, className, ...props }: PageNavProps) => {
     const box = current.getBoundingClientRect()
     if (box.left < rowBox.left) row.scrollLeft += box.left - rowBox.left
     else if (box.right > rowBox.right) row.scrollLeft += box.right - rowBox.right
-  })
+    measure()
+  }, [currentHref, measure])
   return (
     <PageContainer
       data-slot="page-nav"
       size="full"
-      className={cn('flex min-h-12 items-center border-b', pageChromeClassName)}
+      className={cn('relative flex min-h-12 items-center border-b', pageChromeClassName)}
+      data-hidden-start={hidden.start ? 'true' : undefined}
+      data-hidden-end={hidden.end ? 'true' : undefined}
     >
+      {hidden.start ? (
+        <span
+          aria-hidden="true"
+          data-slot="page-nav-fade-start"
+          className="pointer-events-none absolute inset-y-0 left-0 z-10 w-10 bg-gradient-to-r from-background to-transparent"
+        />
+      ) : null}
+      {hidden.end ? (
+        <span
+          aria-hidden="true"
+          data-slot="page-nav-fade-end"
+          className="pointer-events-none absolute inset-y-0 right-0 z-10 w-10 bg-gradient-to-l from-background to-transparent"
+        />
+      ) : null}
       <div
         ref={scroller}
         data-slot="page-nav-menu"
