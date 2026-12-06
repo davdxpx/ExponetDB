@@ -49,6 +49,7 @@ import {
   type OriginFilter,
   VERIFICATION_FILTERS,
   type VerificationFilter,
+  verificationGroup,
 } from './history-model.ts'
 import { EvidenceNote, PlanBundlesAction } from './plan-bundles.tsx'
 import {
@@ -492,6 +493,7 @@ function LedgerTable({
   // A refused row action is shown above the rows, naming the row (REV-WEB1 P1-1), never in a cell.
   const [rowFailure, setRowFailure] = useState<RowFailure | undefined>(undefined)
   const note = useRecoveryNote()
+  const mayPlan = useNotPermitted()('migrations.plan') === undefined
   return (
     <>
       {note === undefined ? null : (
@@ -585,6 +587,22 @@ function LedgerTable({
                         onOpenChange={(open) =>
                           change({ migration: open ? entry.migrationId : undefined })
                         }
+                      />
+                    ) : null}
+                    {/* A failed verification of a change made here: correct its checks in a verify
+                        revision (UXT-1 round 2 N-01); storing one is a migrations.plan record. */}
+                    {mayPlan &&
+                    entry.origin === 'exponetdb' &&
+                    !entry.reverted &&
+                    isMigrationId(entry.migrationId) &&
+                    verificationGroup(entry) === 'failed' ? (
+                      <ReviseButton
+                        mode="verify"
+                        projectId={context.projectId}
+                        migrationId={entry.migrationId}
+                        name={entry.name}
+                        targetPath={context.path}
+                        environment={context.environment}
                       />
                     ) : null}
                     <LedgerRowActions

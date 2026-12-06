@@ -388,11 +388,10 @@ describe('revising a pending migration (UXT-1 F-10, F-13)', () => {
     w.on('GET', file('migration.yaml'), stored('migration.yaml', MANIFEST))
     w.on('GET', file('up.sql'), stored('up.sql', 'CREATE TABLE refunds_x (id int);'))
     w.on('GET', file('verify.sql'), stored('verify.sql', 'SELECT false AS ok;'))
-    w.on('GET', /\/api\/v1\/projects\/[^/]+\/execution-roles$/, {
-      projectId: PROJECT,
-      defaults: { migrator: 'app_migrator' },
-      environments: [],
-      exceptions: [],
+    w.on('POST', /\/migrations\/validate$/, {
+      targetId: 'tgt_01M4V3RV9F5XM2TB8KC6QZJ0NS',
+      executionRoleAliases: ['migrator'],
+      lint: null,
     })
     w.on('POST', /\/migrations\/plans$/, { id: PLANNED, kind: 'migration.apply' }, 201)
     return w
@@ -465,6 +464,67 @@ describe('revising a pending migration (UXT-1 F-10, F-13)', () => {
       `${MANIFEST.replace(/\n+$/, '')}\nrollback:\n  script: down.sql\n  safety: lossy\n`,
     )
     expect(files['up.sql']).toBe('CREATE TABLE refunds_x (id int);')
+  })
+
+  it('stores a verify revision of an applied migration whose checks failed, without a plan (UXT-1 round 2 N-01)', async () => {
+    const user = userEvent.setup()
+    const w = reviseWorld()
+    w.on(
+      'GET',
+      new RegExp(`/api/v1/targets/${enc}/migrations$`),
+      ledgerStatus({
+        applied: [
+          ledgerEntry(9, {
+            name: 'add_invoices',
+            verification: { status: 'failed', verifiedAt: null, verifyDigest: null },
+          }),
+        ],
+      }),
+    )
+    w.on('POST', new RegExp(`/api/v1/projects/${PROJECT}/bundles$`), {
+      items: [
+        {
+          migrationId: PENDING,
+          name: 'add_invoices',
+          checksum: `sha256:c1:${'c'.repeat(64)}`,
+          revision: 2,
+          status: 'verify_revision',
+        },
+      ],
+    })
+    mountOps(page('history'), w)
+    await user.click(
+      await screen.findByRole('button', { name: `Correct the verify.sql of migration ${PENDING}` }),
+    )
+    const sheet = await screen.findByRole('dialog', {
+      name: 'Correct the checks of this migration',
+    })
+    const up = await within(sheet).findByLabelText('up.sql')
+    expect(up).toHaveAttribute('readonly')
+    const store = within(sheet).getByRole('button', { name: 'Store the verify revision' })
+    expect(store).toBeDisabled()
+    const verify = within(sheet).getByLabelText('verify.sql')
+    fireEvent.change(verify, { target: { value: 'SELECT true AS ok;' } })
+    await waitFor(() => expect(store).toBeEnabled())
+    await user.click(store)
+    expect(await within(sheet).findByRole('status')).toHaveTextContent(
+      'Stored as revision 2. Run "Verify again"',
+    )
+    expect(w.callsTo('POST', /\/migrations\/plans$/)).toHaveLength(0)
+    expect(w.callsTo('POST', new RegExp(`/api/v1/projects/${PROJECT}/bundles$`))[0]?.body).toEqual({
+      bundles: [
+        {
+          directory: `${PENDING}_add_invoices`,
+          files: {
+            'migration.yaml': MANIFEST,
+            'up.sql': 'CREATE TABLE refunds_x (id int);',
+            'verify.sql': 'SELECT true AS ok;',
+          },
+        },
+      ],
+      defaults: { role: 'migrator', searchPath: ['public'] },
+    })
+    expect(await axeViolations()).toEqual([])
   })
 
   it('says when the bundle store holds no revision (none) instead of an empty form', async () => {

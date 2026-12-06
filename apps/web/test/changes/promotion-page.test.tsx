@@ -108,15 +108,31 @@ describe('the promotion view', () => {
     cleanup()
     const world = promotionWorld()
     world.failures.set(`/projects/${PROJECT}/migrations`, {
-      status: 403,
-      code: 'PERMISSION_DENIED',
-      message: 'You may not read the migrations of this project.',
+      status: 503,
+      code: 'STORE_UNAVAILABLE',
+      message: 'The migration stream cannot be read now.',
     })
     await openPromotion(world)
-    expect(
-      await screen.findByText('You may not read the migrations of this project.'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('The migration stream cannot be read now.')).toBeInTheDocument()
     expect(screen.queryByText('No migration bundles')).toBeNull()
+  })
+
+  it('tells a person refused the project stream who can promote, not "could not read" (UXT-1 round 2 N-03)', async () => {
+    for (const [status, code] of [
+      [403, 'PERMISSION_DENIED'],
+      [404, 'NOT_FOUND'],
+    ] as const) {
+      const world = promotionWorld()
+      world.failures.set(`/projects/${PROJECT}/migrations`, { status, code, message: 'Refused.' })
+      await openPromotion(world)
+      expect(
+        await screen.findByText(
+          /ask an owner, an administrator or someone with a project-wide role/,
+        ),
+      ).toBeInTheDocument()
+      expect(screen.queryByText('Refused.')).toBeNull()
+      cleanup()
+    }
   })
 
   it('says there are no bundles only after a successful read', async () => {

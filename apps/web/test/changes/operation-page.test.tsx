@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import { operationPolling } from '../../src/features/changes/model.ts'
+import { retryKind } from '../../src/features/changes/operation-page.tsx'
 import {
   BIDI,
   ChangesWorld,
@@ -658,6 +659,11 @@ describe('the operation page', () => {
         name: 'Open the pending migrations',
       }),
     ).toHaveAttribute('href', expect.stringMatching(/\/migrations\?view=pending$/))
+    // 55P03 is a lock that was not free: the retry is worded as transient (UXT-1 round 2 N-02).
+    expect(first.querySelector('[data-step="retry"]')).toHaveAttribute(
+      'data-failure-kind',
+      'transient',
+    )
     expect(first.querySelector('[data-step="discard"]')).toBeNull()
     expect(
       within(first.querySelector('[data-step="fix_forward"]') as HTMLElement).getByRole('link', {
@@ -828,5 +834,20 @@ describe('the operation page', () => {
     await openOperation(world)
     await act(async () => {})
     expect(await axeViolations(document.body)).toEqual([])
+  })
+})
+
+describe('the wording of a retry (UXT-1 round 2 N-02)', () => {
+  it('calls only a transient failure transient, and an environment one a server problem', () => {
+    const kind = (sqlstate: string | null, errorCode = 'MIGRATION_EXECUTION_FAILED') =>
+      retryKind({ errorCode, sqlstate })
+    expect(kind('40P01')).toBe('transient')
+    expect(kind('55P03')).toBe('transient')
+    expect(kind(null, 'MIGRATION_LOCK_TIMEOUT')).toBe('transient')
+    expect(kind('53100')).toBe('environment')
+    expect(kind('58030')).toBe('environment')
+    expect(kind('42P01')).toBe('other')
+    expect(kind('XX000')).toBe('other')
+    expect(kind('bad')).toBe('other')
   })
 })

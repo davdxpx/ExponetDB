@@ -505,6 +505,24 @@ else on this page still holds.
   (`reverted`) ledger row out of Applied, Verified and the failure counts and
   name it under Applied ("1 rolled back, not counted"), as the target overview
   does.
+  **[DECIDED, UXT-1 round 2 N-01]** A migration whose verification failed
+  offers "Correct verify.sql" (in its ledger row and on the operation page):
+  the Revise sheet in a verify mode, where `up.sql` is read-only and
+  `verify.sql` and the rollback script can change; it stores a verify revision
+  through `POST /projects/{id}/bundles` (no plan; the server answers
+  `verify_revision`) and then points to "Verify again". A wrong change is
+  fixed with a follow-up migration, which the page says too.
+  **[DECIDED, UXT-1 round 2 N-02]** A retry the server offers is worded by
+  the SQLSTATE's kind as failure-and-recovery.md §1.1 sorts it: transient (a
+  lock, deadlock, serialization failure or canceled statement), environment
+  (fix the database server first), otherwise neutral.
+  **[DECIDED, UXT-1 round 2 N-03]** The draft and Revise fill the execution
+  role from the aliases the target resolves (`POST
+  /targets/{target}/migrations/validate`, names only, `migrations.read` on the
+  target); the project's execution roles stay a project read. The Promotion
+  page tells a person refused the project's stream who can promote (an owner,
+  an administrator or a project-wide role) instead of "Could not read"
+  (OD-87).
 - **Servers and clusters** end with "Remove from ExponetDB"
   ([`registry.md` §4.4](../02-control-plane/registry.md#44-retiring-a-server-or-a-cluster)):
   what removal does and never does, what blocks it now bottom-up with links,

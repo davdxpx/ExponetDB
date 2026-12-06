@@ -23,4 +23,16 @@ export const migrationReviseMessages = {
     'The execution role and search path the revision is planned with, as in the project file.',
   'migrationRevise.plan': 'Plan revision on {environment}',
   'migrationRevise.ready': 'The plan opens for review; the server checks the revision again.',
+  'migrationRevise.verify.button': 'Correct verify.sql',
+  'migrationRevise.verify.button.label': 'Correct the verify.sql of migration {migration}',
+  'migrationRevise.verify.title': 'Correct the checks of this migration',
+  'migrationRevise.verify.intro':
+    'The change is applied; only its checks failed. If verify.sql is wrong, store a verify revision: the same id and up.sql with a corrected verify.sql (and, if you like, a rollback script). Then run "Verify again" on this migration in the migration history. If the change itself is wrong, write a follow-up migration instead.',
+  'migrationRevise.verify.upFixed': 'The applied up.sql stays as it is.',
+  'migrationRevise.verify.unchanged':
+    'Change verify.sql or the rollback to store a verify revision.',
+  'migrationRevise.verify.store': 'Store the verify revision',
+  'migrationRevise.verify.ready': 'Nothing runs: the revision is stored and checked by the server.',
+  'migrationRevise.verify.stored':
+    'Stored as revision {revision}. Run "Verify again" on this migration in the migration history to check with it.',
 } as const satisfies Readonly<Record<string, string>>
