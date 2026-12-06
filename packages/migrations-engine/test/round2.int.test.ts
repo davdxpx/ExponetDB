@@ -1,7 +1,12 @@
 import type { PlanRecord } from '@exponetdb/operations'
 import { serverFor, superuserClient } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { failureKindOf, lintProject } from '../src/index.ts'
+import {
+  failureKindOf,
+  lintProject,
+  planMigrationRollback,
+  planMigrationVerify,
+} from '../src/index.ts'
 import { DEFAULTS, migrationWorld, type Target, type World } from './world.ts'
 
 /**
@@ -230,5 +235,130 @@ describe('the failure kind of what PostgreSQL reports (UXT-1 N-02)', () => {
     )
     expect(cast).toBe('22P02')
     expect(failureKindOf(cast)).toBe('data')
+  })
+})
+
+describe('what a plan and an operation say about themselves (UXT-1 N-07, N-04, N-11)', () => {
+  const summary = (p: PlanRecord) =>
+    (p.body['analysis'] as { summary: Record<string, unknown> }).summary
+
+  it('names the strongest lock beside the counted severity, and counts SHARE on an existing table', async () => {
+    const t = await w.registerTarget('r2-locks', 'nonprod')
+    // A new table and an index on it: the SHARE lock waits for nobody and is not counted (F-12).
+    const tableId = w.ulid()
+    const fresh = await w.plan(t, {
+      bundles: [
+        w.bundle({
+          id: tableId,
+          name: 'add-notes',
+          up: 'CREATE TABLE public.notes (id bigint PRIMARY KEY, body text);\nCREATE INDEX notes_body ON public.notes (body);\nGRANT SELECT ON public.notes TO PUBLIC;\n',
+          verify: null,
+        }),
+      ],
+    })
+    expect(summary(fresh)).toMatchObject({
+      lockSeverity: 'none',
+      strongestLock: {
+        migrationId: tableId,
+        statement: 2,
+        mode: 'SHARE',
+        severity: 'high',
+        on: 'public.notes',
+        onNewTable: true,
+      },
+    })
+    expect(await w.apply(fresh)).toMatchObject({ state: 'succeeded' })
+    // The same lock on the table that now exists is counted.
+    const later = await w.plan(t, {
+      bundles: [
+        w.bundle({
+          name: 'index-notes',
+          up: 'CREATE INDEX notes_id_body ON public.notes (id, body);\n',
+          verify: null,
+          dependsOn: [tableId],
+        }),
+      ],
+    })
+    expect(summary(later)).toMatchObject({
+      lockSeverity: 'high',
+      strongestLock: { mode: 'SHARE', severity: 'high', onNewTable: false },
+    })
+  })
+
+  it('analyzes down.sql for a rollback plan like up.sql for an apply plan', async () => {
+    const t = await w.registerTarget('r2-rollback', 'nonprod')
+    const id = w.ulid()
+    expect(
+      await w.apply(
+        await w.plan(t, {
+          bundles: [
+            w.bundle({
+              id,
+              name: 'add-scratch',
+              up: 'CREATE TABLE public.scratch (id int);\nGRANT SELECT ON public.scratch TO PUBLIC;\n',
+              verify: null,
+              down: 'DROP TABLE public.scratch;\n',
+            }),
+          ],
+        }),
+      ),
+    ).toMatchObject({ state: 'succeeded' })
+    const p = await w.h.serve.transaction('test.round2.rollback', (tx) =>
+      planMigrationRollback(tx, w.ctx, w.a, t.record.targetId, id),
+    )
+    const a = p.body['analysis'] as {
+      perMigration: {
+        migrationId: string
+        statements: { kind: string; lock: unknown }[]
+        destructive: string[]
+      }[]
+      summary: Record<string, unknown>
+    }
+    expect(a.perMigration).toHaveLength(1)
+    expect(a.perMigration[0]).toMatchObject({
+      migrationId: id,
+      destructive: ['table public.scratch'],
+      lockSeverity: expect.any(String),
+    })
+    expect(a.perMigration[0]?.statements[0]).toMatchObject({
+      lock: { mode: 'ACCESS EXCLUSIVE', objects: ['public.scratch'] },
+    })
+    expect(a.summary).toMatchObject({
+      destructive: true,
+      nontransactional: false,
+      strongestLock: { mode: 'ACCESS EXCLUSIVE', on: 'public.scratch', onNewTable: false },
+    })
+  })
+
+  it('does not call the step of a re-verification execute: it runs no up.sql', async () => {
+    const t = await w.registerTarget('r2-reverify', 'nonprod')
+    const id = w.ulid()
+    expect(
+      await w.apply(
+        await w.plan(t, {
+          bundles: [
+            w.bundle({
+              id,
+              name: 'add-checked',
+              up: 'CREATE TABLE public.checked (id int);\nGRANT SELECT ON public.checked TO PUBLIC;\n',
+              verify: "SELECT to_regclass('public.checked') IS NOT NULL AS ok;\n",
+            }),
+          ],
+        }),
+      ),
+    ).toMatchObject({ state: 'succeeded' })
+    const op = await w.apply(
+      await w.h.serve.transaction('test.round2.reverify', (tx) =>
+        planMigrationVerify(tx, w.ctx, w.a, t.record.targetId, id, {}),
+      ),
+    )
+    expect(op).toMatchObject({ state: 'succeeded', verificationOutcome: 'passed' })
+    const { rows } = await w.h.worker.query(
+      'test.round2.steps',
+      `SELECT detail->>'step' AS step FROM operations.operation_events
+        WHERE operation_id = $1 AND kind = 'step_started' ORDER BY event_id`,
+      [op.operationId],
+    )
+    expect(rows.map((r) => r.text('step'))).toEqual(['prepare', 'verify'])
   })
 })

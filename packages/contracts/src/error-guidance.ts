@@ -250,7 +250,27 @@ export const ERROR_GUIDANCE = {
   },
   MIGRATION_INCOMPLETE: { resolution: 'replan' },
   MIGRATION_REVERTED: { resolution: 'fix_input' },
-  MIGRATION_ROLLBACK_BLOCKED: { resolution: HUMAN },
+  MIGRATION_ROLLBACK_BLOCKED: {
+    resolution: HUMAN,
+    // Round-2 UXT-1 N-09: the catalog text fits dependents_applied only; each reason its own.
+    byReason: {
+      dependents_applied: {
+        resolution: HUMAN,
+        remediation:
+          'Migrations that depend on it are applied: roll those back first (newest first), or write a forward migration.',
+      },
+      not_latest: {
+        resolution: HUMAN,
+        remediation:
+          'Only the newest applied migration can be rolled back: roll back the later ones first, or write a forward migration.',
+      },
+      no_down_sql: {
+        resolution: 'fix_input',
+        remediation:
+          'No stored revision with this applied checksum has a down.sql. Store one (the same id, up.sql and execution fields with a down.sql and rollback in migration.yaml: the apply checksum does not change) and plan the rollback again, or undo it with a forward migration.',
+      },
+    },
+  },
   // Maturation F-10: the catalog's remediation names the step per details.reason.
   MIGRATION_BUNDLE_NOT_DISCARDABLE: { resolution: HUMAN },
   VERIFICATION_FAILED: {

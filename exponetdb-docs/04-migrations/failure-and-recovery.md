@@ -80,6 +80,11 @@ MCP) explains a statement that failed with `MIGRATION_EXECUTION_FAILED` or
   | data | `21`, `22`, `23`, `27`, `44`, `P0` (a `RAISE` or `ASSERT` in the bundle) | not offered: it fails until the bundle handles the target's rows |
   | unknown | `XX` internal error, any other code | last |
 
+  The operation's `migrations[].failureKind` carries the kind (one of
+  `transient`, `environment`, `definition`, `data`, `unknown`; the contract's
+  `FAILURE_KINDS`), so a client shows the server's one classification
+  instead of keeping its own table (round 2, WEB-1).
+
   An applied bundle whose **verification** failed (state
   `verification_failed`) is never revised; its resolution names both ways
   out: if `verify.sql` is wrong, a **verify revision** (the same id and
@@ -192,11 +197,29 @@ For `transactional: false`:
   digest, the analysis of `down.sql` itself, and the migrations that depend on
   the one being rolled back), approval (always on prod tier, `critical` class if
   the rollback is `lossy` or `unsafe`), apply, verify.
+- **[DECIDED]** (maturation round 2, UXT-1 N-04, 2026-12-06) The rollback
+  plan's analysis has the shape of an apply plan's: `perMigration` (one entry:
+  the statements of `down.sql` with their locks, `destructive` objects such as
+  `table public.scratch` for a `DROP TABLE`, `compatibility`, `lockSeverity`)
+  and `summary` (`destructive`, `lockSeverity`, `strongestLock`, …), beside its
+  earlier fields (`safety`, a statement count, `dependents`). A rollback
+  declared `lossy` or `unsafe` is `destructive` whatever its statements.
 - A rollback is refused while any applied, non-reverted migration depends on the
   target migration (roll back dependants first, in reverse topological order,
-  each as its own plan or one plan listing them).
+  each as its own plan or one plan listing them). **[DECIDED]** (round 2,
+  UXT-1 N-09) The refusal `MIGRATION_ROLLBACK_BLOCKED` has a remediation per
+  `details.reason`: `dependents_applied` (roll the dependants back first),
+  `not_latest` (only the newest applied migration), `no_down_sql`
+  (`fix_input`: no stored revision with the applied checksum has a
+  `down.sql`; `down.sql` is not part of the apply checksum, so the same id
+  with a `down.sql` and its `rollback` section is stored as a new revision
+  and the rollback can be planned; or a forward migration).
 - Effect on the ledger: the migration's row receives `reverted_at` and
   `reverted_by_op` (the only permitted update); a `reverted` event is appended.
+- **[DECIDED]** (round 2, UXT-1 N-11) A re-verification (`migration.verify`)
+  runs no `up.sql`: its operation's first step is called `prepare` (it records
+  which migration it verifies), then `verify`. Other kinds keep `execute`
+  (`OperationKind.executeStep`).
   The migration id **cannot be applied again** on that target; the fix is a new
   migration with a new id.
 - Verification of a rollback: L1 derived from the parse of `down.sql`, L3 (in

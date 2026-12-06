@@ -366,6 +366,8 @@ export class MigrationVerifyKind implements OperationKind {
   readonly version = 1
   readonly actionClass = 'low' as const
   readonly verifies = true
+  /** Round-2 UXT-1 N-11: execute only records which migration is verified; up.sql never runs. */
+  readonly executeStep = 'prepare'
   readonly #deps: MigrationKindDeps
 
   constructor(deps: MigrationKindDeps) {
