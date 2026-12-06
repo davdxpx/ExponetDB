@@ -23,14 +23,15 @@ reviews: [`reviews/`](./reviews/) (on the review branches until merged).
 | AGT | Agent/MCP experience (resolution, guidance, 8 new tools, UXT-5 follow-ups) | `feat/maturation-agent-experience` | done | REV-AGT: **merge**; R-1..R-7 done | **#82 merged** (`4e672e0f`) |
 | WEB-2 | Web resource patterns, detail pages, typed erasure | `feat/maturation-web-patterns` | done | REV-WEB2: merge after fixes (done) | **#81 merged** (`b7a33556`) |
 | WEB-1 | Web lifecycle completeness + UXT-1/3/4 Web items | `feat/maturation-web-lifecycle` | done, follow-ups running | REV-WEB1 round 2: **merge**; small items done (`8ef2201`) | lands right after MIG (carries the MIG merge) |
-| BG | Break-glass v2 backend | `feat/maturation-break-glass` | done | REV-BG round 4: **merge** | N-5/N-6 (recovery revokes grants, lock order), plan titles, `main` merge; then PR link |
+| BG | Break-glass v2 backend | `feat/maturation-break-glass` | done | REV-BG round 5: **merge**; N-5..N-7 fixed (`970b190`) | **PR link with the owner** |
 | BG-UI | Break-glass Web App and CLI | `feat/maturation-break-glass-ui` (on BG) | done | REV-BGUI round 2: **merge** (`1aa5d53`) | merges BG's final head, then PR link right after BG |
-| MIG | Migration authoring, server side (UXT-1) | `feat/maturation-migration-authoring` | done | REV-MIG round 4: **merge**; R4-1 (ATTACH PARTITION lock) being fixed | PR link after the fix; lands before DBX and WEB-1 |
+| MIG | Migration authoring, server side (UXT-1) | `feat/maturation-migration-authoring` | done | REV-MIG round 4: **merge**; R4-1 fixed (`4cd2d21`, verified by the orchestrator) | **PR link with the owner**; lands before DBX and WEB-1 |
 | APR | Approval and confirmation UX | `feat/maturation-approvals` | done | REV-APR round 2: **merge**; small items done | **#86 merged** (`0a453454`) |
-| ACC | Time-bound role bindings, incident access, audit attribution, approvals visible (UXT-3) | `feat/maturation-access-lifecycle` (on WEB-2) | done | REV-ACC round 3: **merge** | merging `main`, then PR link |
+| ACC | Time-bound role bindings, incident access, audit attribution, approvals visible (UXT-3) | `feat/maturation-access-lifecycle` (on WEB-2) | done | REV-ACC round 3: **merge** | **PR link with the owner** (`b0a97997`) |
 | DBX | Database and node operations UX (UXT-2) | `feat/maturation-db-operations` | done | REV-DBX round 2: **merge** (`adaac810`) | after MIG: re-pins MCP tools above MIG's, then PR link |
 | WEB-BUNDLE | Entry bundle 293.5 → 216.8 kB (catalog loaded beside the page) | `feat/maturation-web-bundle` | done | orchestrator (budgets, web tests) | `main` with #81 merged in (`d9bede08`, budgets: entry 218.2 kB); link given to the owner |
-| FLAKY | Statistics test isolation; registry integration red on `main` since #83 | `feat/maturation-stability` | done: statistics lock (`ec66c3e`), bootstrap test never commits the extra observer membership (`0af9eae`) | orchestrator | **#85 merged** (`ee6f27f8`); `main` green again expected |
+| FLAKY | Statistics test isolation; registry integration red on `main` since #83 | `feat/maturation-stability` | done: statistics lock (`ec66c3e`), bootstrap test never commits the extra observer membership (`0af9eae`) | orchestrator | **#85 merged** (`ee6f27f8`); `main` green again (30 of 30 checks) |
+| FINAL | Final engineering report | `feat/maturation-final-report` | running | — | — |
 | UXT-1..5 | Persona walkthroughs (Sonnet) | `feat/maturation-uxt-*` | done ([walkthroughs](./walkthroughs/)) | — | in the docs PR |
 Numbering registry (avoids collisions between parallel sessions): open
 decisions OD-74..77 break-glass, OD-78..82 security, OD-83..85 stability,
