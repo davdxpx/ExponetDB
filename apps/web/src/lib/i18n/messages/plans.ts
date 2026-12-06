@@ -451,6 +451,10 @@ export const plansMessages = {
     'Within about 30 seconds of the change the worker sees the old password refused, signs in with the new one, makes it active and retires the old one. Until then ExponetDB reads that need {role} can fail.',
   'credentials.order':
     'This cluster is not confirmed yet: hand over the observer password first, then confirm the cluster on its page. The other roles can be handed over after the confirmation.',
+  'credentials.order.next':
+    'The observer password is active. Next, confirm the cluster on its page; the other roles can be handed over after the confirmation.',
+  'credentials.rotate.titleOptional':
+    'Only to change it: rotate this password without an outage',
   'credentials.role.afterConfirm': '{role} (after the cluster is confirmed)',
   'credentials.refused.notConfirmed':
     'Only the observer password can be handed over before the cluster is confirmed. Confirm the cluster on its page, then hand over this role. Nothing was stored.',
