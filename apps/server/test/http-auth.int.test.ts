@@ -12,7 +12,12 @@ import { generateKeyringText, type Keyring, parseKeyring } from '@exponetdb/secr
 import * as oauth4 from 'oauth4webapi'
 import { Secret } from 'otpauth'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { composeAccess, loadWebAssets, workerKinds } from '../src/composition/access.ts'
+import {
+  composeAccess,
+  loadWebAssets,
+  workerDispatchAdmission,
+  workerKinds,
+} from '../src/composition/access.ts'
 import type { ServeConfig } from '../src/config/env.ts'
 import { createPublicApp, httpMetrics } from '../src/interfaces/http/app.ts'
 
@@ -237,14 +242,20 @@ async function signIn(authenticator: SoftAuthenticator, browser = new Browser())
 }
 
 async function runWorker() {
-  const kinds = new KindRegistry(
-    workerKinds({ store: stores.worker, keyring }, { clock: systemClock }, db.installationId),
+  const list = workerKinds(
+    { store: stores.worker, keyring },
+    { clock: systemClock },
+    db.installationId,
   )
+  const kinds = new KindRegistry(list)
+  // The production dispatch admission (D-25: access kinds re-check the applier's authority).
+  const admit = workerDispatchAdmission(list, { clock: systemClock })
   for (let i = 0; i < 10; i++) {
     const result = await processNextOperation(stores.worker, {
       workerId: newId('prc', Date.now()),
       kinds,
       clock: systemClock,
+      admit,
     })
     if (result.status === 'idle') return
   }
@@ -670,6 +681,133 @@ describe('access management over HTTP', () => {
     expect(Date.parse(approved.body.notBefore) - Date.parse(approved.body.decidedAt)).toBe(600_000)
     const early = await owner.browser.call('POST', `/api/v1/plans/${plan.body.id}/apply`, {})
     expect(early.body.code).toBe('APPROVAL_COOLING_PERIOD')
+  })
+})
+
+describe('access operations at dispatch (D-25, REV-ACC R-1)', () => {
+  // An administrator whose time-bound binding lapses between apply and dispatch: the worker
+  // re-checks the applier's live authority, refuses with GRANT_REVOKED and applies nothing.
+  let ada: Awaited<ReturnType<typeof enroll>>
+  let adaBinding = ''
+
+  async function invite(email: string) {
+    await reauth(owner.browser, owner.authenticator)
+    const invited = await owner.browser.call('POST', '/api/v1/identities', { email })
+    expect(invited.status).toBe(201)
+    return invited.body.identity.id as string
+  }
+
+  async function lapse(bindingId: string) {
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE auth.role_bindings SET created_at = clock_timestamp() - interval '2 hours',
+                expires_at = clock_timestamp() - interval '1 second' WHERE binding_id = $1`,
+        [bindingId],
+      )
+      await c.query('SET session_replication_role = DEFAULT')
+    })
+  }
+
+  async function operation(id: string) {
+    return (await owner.browser.call('GET', `/api/v1/operations/${id}`)).body
+  }
+
+  async function completions(operationId: string) {
+    return db.asSuperuser(
+      async (c) =>
+        (
+          await c.query(
+            `SELECT action FROM audit.audit_events WHERE operation_id = $1 AND action LIKE 'access.%'`,
+            [operationId],
+          )
+        ).rows,
+    )
+  }
+
+  it('the normal path: an owner grants a time-bound admin role through the dispatch re-check', async () => {
+    await reauth(owner.browser, owner.authenticator)
+    const invited = await owner.browser.call('POST', '/api/v1/identities', {
+      email: 'ada@example.test',
+    })
+    ada = await enroll(invited.body.invitation.link, 'ada@example.test')
+    await reauth(owner.browser, owner.authenticator)
+    const plan = await owner.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: ada.identityId,
+      roleId: 'admin',
+      scope: { kind: 'global' },
+      validForMinutes: 60,
+    })
+    expect(plan.status).toBe(201)
+    const applied = await owner.browser.call('POST', `/api/v1/plans/${plan.body.id}/apply`, {})
+    expect(applied.status).toBe(202)
+    await runWorker()
+    expect(await operation(applied.body.id)).toMatchObject({ state: 'succeeded' })
+    adaBinding = plan.body.change.content.bindingId
+    expect(await completions(applied.body.id)).toEqual([{ action: 'access.role_binding.create' }])
+  })
+
+  it('a queued grant of an applier whose binding lapsed is GRANT_REVOKED; nothing is applied', async () => {
+    const target = await invite('ted@example.test')
+    await reauth(ada.browser, ada.authenticator)
+    const plan = await ada.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: target,
+      roleId: 'viewer',
+      scope: { kind: 'global' },
+    })
+    expect(plan.status).toBe(201)
+    const applied = await ada.browser.call('POST', `/api/v1/plans/${plan.body.id}/apply`, {})
+    expect([applied.status, applied.body.state]).toEqual([202, 'queued'])
+    await lapse(adaBinding)
+    await runWorker()
+    expect(await operation(applied.body.id)).toMatchObject({
+      state: 'failed',
+      // Refused before dispatch: the change never started.
+      applyOutcome: 'not_started',
+      errorCode: 'GRANT_REVOKED',
+    })
+    const bindings = await owner.browser.call('GET', `/api/v1/role-bindings?identity=${target}`)
+    expect(bindings.body.items).toEqual([])
+    // No completion event names the lapsed applier as having granted anything.
+    expect(await completions(applied.body.id)).toEqual([])
+  })
+
+  it('an approval that arrives after the applier lapsed does not let the change run', async () => {
+    // A fresh time-bound admin binding for Ada (the earlier one lapsed).
+    await reauth(owner.browser, owner.authenticator)
+    const grant = await owner.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: ada.identityId,
+      roleId: 'admin',
+      scope: { kind: 'global' },
+      validForMinutes: 60,
+    })
+    expect(grant.status).toBe(201)
+    await owner.browser.call('POST', `/api/v1/plans/${grant.body.id}/apply`, {})
+    await runWorker()
+    const victim = await invite('vera@example.test')
+    await reauth(ada.browser, ada.authenticator)
+    const plan = await ada.browser.call('POST', `/api/v1/identities/${victim}/erasure-plans`, {})
+    expect([plan.status, plan.body.class]).toEqual([201, 'critical'])
+    const applied = await ada.browser.call('POST', `/api/v1/plans/${plan.body.id}/apply`, {})
+    expect([applied.status, applied.body.state]).toEqual([202, 'awaiting_approval'])
+    await lapse(grant.body.change.content.bindingId)
+    await reauth(owner.browser, owner.authenticator)
+    const approved = await owner.browser.call(
+      'POST',
+      `/api/v1/approvals/${applied.body.id}/approve`,
+      { planHash: plan.body.planHash },
+    )
+    expect(approved.status).toBe(200)
+    expect((await operation(applied.body.id)).state).toBe('queued')
+    await runWorker()
+    expect(await operation(applied.body.id)).toMatchObject({
+      state: 'failed',
+      applyOutcome: 'not_started',
+      errorCode: 'GRANT_REVOKED',
+    })
+    const person = await owner.browser.call('GET', `/api/v1/identities/${victim}`)
+    expect(person.body.state).toBe('invited')
+    expect(await completions(applied.body.id)).toEqual([])
   })
 })
 

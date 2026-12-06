@@ -160,3 +160,25 @@ Later commits for REV-BG's re-review: `aabf5f6` (R-05 DB clock), `48c6aad` (merg
 |---|---|---|---|
 | N-6 a recovery that ends no web session (the attacker holds only a CLI token) neither raises the epoch nor revokes break-glass grants | P3 (compromise path) | **Fixed.** `breakglass.end_for_identity(identity, cause)` (lifecycle bundle; serve and worker) locks the identity `FOR UPDATE`, raises the sign-out epoch and revokes every open grant; every recovery path calls it first, independent of how many sessions it ends: recovery-code sign-in, completing a recovery, the out-of-band recovery link and the operator's `recover-owner` | `packages/auth/test/login.int.test.ts` (recovery code; completion with no other session left), `identities.int.test.ts` (operator recovery; link redemption with no web session left): each grant revoked as `sessions_revoked`, the epoch raised each time |
 | N-5 lock cycle between an activation and erase or a recovery (40P01) | P3 | **Fixed.** One lock order: identity, owner bindings, sign-out epoch, then sessions, OAuth grants and break-glass grants. `lock_active_owner` takes the identity first; erase and every recovery take it `FOR UPDATE` first through `end_for_identity`; sign-out everywhere already does. A 40P01 or 40001 on these paths rolls back the whole transaction and is answered `CONTROL_PLANE_DEGRADED` (retryable) over HTTP; the operator command reports it with nothing changed | `identities.int.test.ts` "a recovery that meets an activation in flight waits for it, with no lock cycle, then ends its grant": with the old order the test fails with 40P01 (verified); erase: `access.int.test.ts` (grant revoked as `identity_erased`, epoch raised) |
+
+### 6.5 Round 5 (REV-BG §9, `0b37154`): verdict MERGE; finding and resolution
+
+| Finding | Sev | Resolution | Evidence |
+|---|---|---|---|
+| N-7 a role-binding change takes binding → identity (the frozen `auth.role_binding_revision` trigger updates the identity after the binding) while an activation takes identity → bindings (40P01) | P3 (suspect-owner case of the emergency path) | **Fixed.** The worker's `access.role_binding.create` and `access.role_binding.delete` (owner removal among them) lock the identity `FOR UPDATE` before they write the binding, an application-level lock in the same transaction; the frozen trigger is unchanged. Erase and every recovery already lock the identity first (N-5); serve writes no binding | `http-breakglass.int.test.ts` "N-7: an owner removal racing an activation waits for it, with no lock cycle, and revokes its grant": the removal succeeds and the grant is revoked as `role_removed`; with the lock removed the removal fails with a deadlock (verified) |
+
+The notification-channel plan titles in the Web App (`plan-title.test.ts`) were committed to this branch by the orchestrating session (`dec3d4d`).
+
+### 6.6 CI on PR #89
+
+| Finding | Resolution | Evidence |
+|---|---|---|
+| VC-056: `stopWorkUnderGrant` cast a bare plan body to jsonb (`packages/registry/src/breakglass.ts`), so a stored body with an escaped NUL made a grant's end fail | The guarded cast of the repository, `replace(b.body, '\\u0000', '\\ufffd')::jsonb`; no other bare cast in this branch's files | `tooling/test/plan-body-jsonb.test.ts`; `http-migrations.int.test.ts` "invalidates a plan under an ended grant whose stored body holds an escaped NUL (VC-056)", which fails without the fix |
+| A losing concurrent acceptance under a grant with k uses answered 500 (`http-migrations` "accepts exactly k of N") | Root cause: when the loser checked the grant after the winner had committed, `acceptPlan` refused the unmet `break_glass` requirement with `BREAK_GLASS_REQUIRED` but without the `rules` details the catalog requires, so the interface downgraded it to INTERNAL; the later use-count path already set them. The acceptor now names the rules, as it names `newerThan` for `BACKUP_REQUIRED` (VC-066). The test is unchanged | `packages/operations/test/engine.int.test.ts` (an unmet break-glass requirement refuses with `details.rules`; fails without the fix) |
+
+### 6.7 Merge of the access lifecycle (#87)
+
+- The dispatch admission checks the break-glass grant first, then ACC's access-kind re-check.
+- The role-binding create and removal lock the identity first (N-7), then run ACC's lapsed-binding mark and its INSERT with the binding's end, and its removal query.
+- The breakglass-lifecycle bundle (not merged before) now depends on ACC's role-binding-expiry bundle, so the bundle chain stays linear; no frozen bundle changed.
+- ACC's expiry sweep marked a binding first and its identity only through the frozen revision trigger. That is a cycle with erase or a binding removal, which lock the identity first, and with an activation through the audit chain lock. The sweep now locks every candidate identity up front, in identity order and before any binding or audit append, and marks a binding only once its end has passed. Test: `packages/auth/test/binding-expiry.int.test.ts` "the sweep locks the identity before the binding …", which fails with 40P01 on the previous sweep.

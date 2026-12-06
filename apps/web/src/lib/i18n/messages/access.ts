@@ -135,7 +135,8 @@ export const accessMessages = {
   'access.services.create.description':
     'It starts with no role and no credential, and you are its responsible person. Give it a role through an access plan, then a key.',
   'access.services.create.name': 'Name',
-  'access.services.create.hint': 'Shown to administrators and in the audit log.',
+  'access.services.create.hint':
+    'Shown to administrators and kept permanently in the audit log. Do not enter personal data.',
   'access.services.create.invalid':
     'Enter a name of 1 to 128 characters without control characters.',
   'access.services.create.submit': 'Create service account',
@@ -301,7 +302,8 @@ export const accessMessages = {
     'Needed for a scope that can change something on production. It is listed as a standing finding.',
   'access.authority.days': 'Lifetime in days (at most {max})',
   'access.authority.label': 'Label (optional)',
-  'access.authority.label.description': 'Shown in this list instead of the key id.',
+  'access.authority.label.description':
+    'Shown in this list instead of the key id and kept permanently in the audit log. Do not enter personal data. Without a label the server names the key.',
   'access.restriction.tiers': 'Tiers: {tiers}.',
   'access.restriction.list.one': 'Targets: limited to 1 target ({ids}).',
   'access.restriction.list.many': 'Targets: limited to {count} targets ({ids}).',

@@ -1047,6 +1047,96 @@ describe('the authorized caller through node operations (F9)', () => {
     await node.stop()
   })
 
+  it('refuses an MCP client the apply of a node plan made in its own name (OD-29 (c), SEC-02)', async () => {
+    // No MCP tool plans a node change today; this plan stands for one a later tool or a bug
+    // would create. The engine must refuse its apply by the client kind, not because the plan
+    // belongs to another caller.
+    const { w, node } = await setup('nonprod')
+    const mcpClientId = newId('cli', Date.now()) as OAuthClientId
+    await asReplica(
+      `INSERT INTO oauth.clients (client_id, external_id, registration, kind, state, display_name, redirect_uris,
+                                    application_type, token_endpoint_auth_method, grant_types, metadata_fingerprint,
+                                    approved_fingerprint, approved_at, created_at, state_changed_at)
+         VALUES ($1, $2, 'dcr', 'mcp', 'active', 'Node Agent Probe', ARRAY['https://agent.example.test/cb'],
+                 'web', 'none', ARRAY['authorization_code', 'refresh_token'], $3, $3, now(), now(), now())`,
+      [mcpClientId, `exdb-dcr-${'s'.repeat(43)}`, `sha256:${'1'.repeat(64)}`],
+    )
+    const scopes = ['nodes.read', 'nodes.plan', 'nodes.operate:nonprod'] as const
+    const grantId = newId('grt', Date.now()) as GrantId
+    await asReplica(
+      `INSERT INTO oauth.grants (grant_id, kind, identity_id, client_id, client_kind, resource, scopes, tiers,
+                                 created_by_identity_id, created_at, consent_at, expires_at, state)
+       VALUES ($1, 'delegated', $2, $3, 'mcp', 'mcp', $4, ARRAY['nonprod'], $2,
+               clock_timestamp(), clock_timestamp(), clock_timestamp() + interval '1 day', 'active')`,
+      [grantId, owner.identityId, mcpClientId, scopes],
+    )
+    const { rows } = await db.asSuperuser((c) =>
+      c.query('SELECT label_number FROM auth.identities WHERE identity_id = $1', [
+        owner.identityId,
+      ]),
+    )
+    const label = `human #${rows[0]?.label_number}`
+    const mcp: Caller = {
+      kind: 'bearer',
+      principal: {
+        kind: 'delegated',
+        identityId: owner.identityId as IdentityId,
+        identityKind: 'human',
+        label,
+        client: 'mcp',
+        delegation: {
+          credential: {
+            type: 'access_token',
+            grantId,
+            clientId: mcpClientId,
+            grantKind: 'delegated',
+          },
+          resource: 'mcp',
+          scopes: new Set(scopes),
+          restrictions: { targets: { kind: 'all' }, tiers: ['nonprod'] },
+        },
+      },
+      resource: 'mcp',
+    }
+    // Planning itself is refused to the MCP client by the engine.
+    await expect(
+      application.nodes.planOperation(mcp, node.nodeId, {
+        clusterId: w.clusterId,
+        change: { kind: 'postgres.reload' },
+      }),
+    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' })
+    // A plan in the MCP client's name, written past the planner's authorization.
+    const policy = registryPolicy(POLICY_RULES, codeVersion(), systemClock)
+    const plan = await storeOf(db, 'exdb_serve').transaction('test.mcp_node_plan', (tx) =>
+      planNodeOperation(
+        tx,
+        { policy },
+        {
+          identityId: owner.identityId as never,
+          label,
+          reauthAt: null,
+          client: 'mcp',
+          clientId: mcpClientId,
+        },
+        node.nodeId,
+        { clusterId: w.clusterId, change: { kind: 'postgres.reload' } },
+      ),
+    )
+    await expect(application.apply(mcp, plan.planId)).rejects.toMatchObject({
+      code: 'PERMISSION_DENIED',
+    })
+    await expect(application.withdraw(mcp, plan.planId)).rejects.toMatchObject({
+      code: 'PERMISSION_DENIED',
+    })
+    const { rows: operations } = await db.asSuperuser((c) =>
+      c.query('SELECT count(*)::int AS n FROM operations.operations WHERE plan_id = $1', [
+        plan.planId,
+      ]),
+    )
+    expect(operations[0]?.n).toBe(0)
+    await node.stop()
+  })
+
   it('keeps a person acting through the first-party CLI a person with that client', async () => {
     const { w, node } = await setup('nonprod')
     const { rows } = await db.asSuperuser((c) =>

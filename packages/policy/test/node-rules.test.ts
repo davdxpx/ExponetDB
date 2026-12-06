@@ -87,7 +87,7 @@ describe('node.prod-apply-approval', () => {
     expect((await decide('node.enroll', 'prod')).decision).toBe('allow')
   })
 
-  it('covers the whole Wave 5 and Wave 8 mutation catalog of nodes and clusters', () => {
+  it('covers the whole Wave 5, Wave 8 and later mutation catalog of nodes and clusters', () => {
     // Every consequential Wave 5 or Wave 8 kind on a node or cluster above
     // `low` is either an apply under the rule or a lifecycle kind named above.
     const mutations = ACTION_IDS.filter((id) => {
@@ -96,7 +96,8 @@ describe('node.prod-apply-approval', () => {
         a.operationKind &&
         a.effect === 'consequential' &&
         (a.subject === 'node' || a.subject === 'cluster') &&
-        (a.wave.split('/').includes('5') || a.wave === '8') &&
+        // `after 9`: a kind without a planner yet (packages.apply_update, SEC-10).
+        (a.wave.split('/').includes('5') || a.wave === '8' || a.wave === 'after 9') &&
         !(a.class.kind === 'fixed' && a.class.class === 'low')
       )
     })
@@ -104,6 +105,29 @@ describe('node.prod-apply-approval', () => {
     // it always needs production authority and re-authentication (authorization.md §5.1).
     const REGISTRY = ['registry.cluster.declare_tier']
     expect([...mutations].sort()).toEqual([...NODE_APPLY_KINDS, ...LIFECYCLE, ...REGISTRY].sort())
+  })
+
+  it('covers every node operation of the catalog, whatever its wave (SEC-10)', () => {
+    // Every operation kind with permission `nodes.operate` (a change through the node agent)
+    // is under the rule, also one without a planner yet such as `packages.apply_update`.
+    const operate = ACTION_IDS.filter((id) => {
+      const a = actionDefinition(id)
+      return (
+        a.operationKind &&
+        a.permission.kind === 'fixed' &&
+        a.permission.permission === 'nodes.operate'
+      )
+    })
+    expect(operate).toContain('packages.apply_update')
+    for (const kind of operate) {
+      expect(NODE_APPLY_KINDS as readonly string[], kind).toContain(kind)
+    }
+  })
+
+  it('requires an approval for a production package update (SEC-10)', async () => {
+    const d = await decide('packages.apply_update', 'prod')
+    expect(d.decision).toBe('require')
+    expect(d.requirements).toEqual([{ kind: 'approval', count: 1, permission: 'plans.approve' }])
   })
 })
 

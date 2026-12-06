@@ -39,8 +39,17 @@ export function nodeDispatchAdmission(
   accept: RegistryAcceptContext,
   kinds: Iterable<string>,
   subjects: (q: Queryable) => AuthorizationSubjectResolver,
+  /**
+   * D-25 (maturation, OD-85 option (a) provisionally): the access kinds, whose
+   * policy only the access engine evaluates (at plan and apply). At dispatch
+   * the applier's live authority (`planAuthorityHolds`, so a lapsed or revoked
+   * binding counts as none) and the approvals are re-checked; the registry
+   * policy re-check is skipped, because it does not evaluate access plans.
+   */
+  authorityOnly: Iterable<string> = [],
 ): DispatchAdmission {
   const covered = new Set(kinds)
+  const accessKinds = new Set(authorityOnly)
   return async (tx, plan, operation) => {
     // A critical plan runs for a person only, on every tier, whatever its
     // kind (G6 finding A2): an operation accepted before that rule held for
@@ -62,7 +71,8 @@ export function nodeDispatchAdmission(
         return [{ binding: 'break_glass', expected: breakGlass.grantId, actual: ended.state }]
       }
     }
-    if (!covered.has(plan.kind)) {
+    const access = accessKinds.has(plan.kind)
+    if (!covered.has(plan.kind) && !access) {
       return []
     }
     // The worker's own plans have no identity to re-check.
@@ -75,9 +85,11 @@ export function nodeDispatchAdmission(
         return [{ binding: 'authorization', actual: 'revoked' }]
       }
     }
-    const recheck = await recheckAtDispatch(tx, accept, plan)
-    if (recheck.status === 'stale') {
-      return [{ binding: 'policy', actual: recheck.reason }]
+    if (!access) {
+      const recheck = await recheckAtDispatch(tx, accept, plan)
+      if (recheck.status === 'stale') {
+        return [{ binding: 'policy', actual: recheck.reason }]
+      }
     }
     const approval = await approvalsHold(tx, operation.operationId, plan)
     return approval === undefined ? [] : [approval]

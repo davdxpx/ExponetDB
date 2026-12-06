@@ -30,7 +30,10 @@ export const BUDGETS: Budgets = {
   // command pages, the crash page and the copy of every new screen in the eagerly loaded
   // message catalog, 62 kB of it); measured plus 15 percent. Splitting the catalog by area
   // is the next way to shrink the entry. Was 268 kB, set from 232.7 kB on 2026-10-13.
-  entryJs: 308_000,
+  // 2026-12-06 (WEB-BUNDLE, review REV-WEB-BUNDLE): the catalog beyond its core loads beside
+  // the page; 218.2 kB measured on main, lowered to 260 kB (measured plus about 15 percent and
+  // room for the web branches of the maturation initiative still to land), was 308 kB.
+  entryJs: 260_000,
   largestChunk: 190_000, // overview-page with the charts, 143.4 kB (was section-page, 165.1 kB)
   css: 35_000, // 29.8 kB
   lazyChunk: 51_000, // largest unnamed lazy chunk, app-*, 43.9 kB
@@ -45,6 +48,10 @@ export const BUDGETS: Budgets = {
     // `sql-editor` at 138.0 kB; the same library, 134.7 kB, so the ceiling is unchanged.
     'cm-untrusted': 159_000,
     'schema-erd': 85_000, // @xyflow/react and the schema diagram, 73.1 kB
+    // 2026-12-05: the message catalog beyond its core (`src/lib/i18n/en.ts`), moved out of
+    // the entry and loaded by the root route beside the page's own chunk; 77.2 kB measured,
+    // plus 15 percent. The entry went from 293.5 kB to 216.7 kB with it.
+    en: 89_000,
   },
 }
 
