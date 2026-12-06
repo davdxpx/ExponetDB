@@ -48,10 +48,17 @@ export const BUDGETS: Budgets = {
     // `sql-editor` at 138.0 kB; the same library, 134.7 kB, so the ceiling is unchanged.
     'cm-untrusted': 159_000,
     'schema-erd': 85_000, // @xyflow/react and the schema diagram, 73.1 kB
-    // 2026-12-05: the message catalog beyond its core (`src/lib/i18n/en.ts`), moved out of
-    // the entry and loaded by the root route beside the page's own chunk; 77.2 kB measured,
-    // plus 15 percent. The entry went from 293.5 kB to 216.7 kB with it.
-    en: 89_000,
+    // 2026-12-06: the message catalog beyond its core, split by feature (`src/lib/i18n/chunks.ts`)
+    // so no chunk grows past the 89 kB the single catalog chunk had (77.2 kB measured on
+    // 2026-12-05, plus 15 percent). The root route loads the chunks a path needs beside the page.
+    // A feature's copy goes into one of these; `catalog-break-glass` is the break-glass slot.
+    'catalog-auth': 89_000,
+    'catalog-app': 89_000,
+    'catalog-changes': 89_000,
+    'catalog-data': 89_000,
+    'catalog-ops': 89_000,
+    'catalog-admin': 89_000,
+    'catalog-break-glass': 89_000,
   },
 }
 

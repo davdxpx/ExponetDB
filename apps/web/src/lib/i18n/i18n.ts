@@ -1,4 +1,5 @@
 import { ApiError, CLIENT_CODES } from '../api/errors.ts'
+import { CHUNK_LOADERS, CHUNK_NAMES, type ChunkName, chunksForPath } from './chunks.ts'
 import type { Catalog, MessageKey } from './en.ts'
 import { coreMessages } from './messages/core.ts'
 
@@ -7,48 +8,64 @@ export type { MessageKey } from './en.ts'
 export type MessageParams = Readonly<Record<string, string | number>>
 
 /**
- * The active catalog. The entry chunk holds only the core messages (the crash and not-found
- * pages, errors); the whole catalog is its own chunk, which the root route loads before any page
- * renders (`loadCatalog`), in parallel with the page's own chunk. Keeping it out of the entry is
- * what keeps the entry within its bundle budget (`scripts/budgets.ts`).
+ * The active catalog. The entry chunk holds only the core messages (the crash page, the
+ * re-authentication dialog, errors); the rest of the catalog is split into chunks by feature
+ * (`chunks.ts`), and the root route loads the chunks a path needs before its page renders
+ * (`loadCatalog`), beside the page's own code. Keeping them out of the entry, and each under its
+ * own ceiling, is what keeps the bundle budgets (`scripts/budgets.ts`).
  */
 let catalog: Readonly<Partial<Record<MessageKey, string>>> = coreMessages
-let loading: Promise<void> | undefined
-let complete = false
+/** The chunks merged into `catalog`, and the loads in flight. */
+const loaded = new Set<ChunkName>()
+const inFlight = new Map<ChunkName, Promise<void>>()
+/** The chunks the page being shown needs (the last `loadCatalog`); `undefined` means all. */
+let needed: readonly ChunkName[] | undefined
+let installed = false
 
 /**
- * Whether the whole catalog is installed. Before it is (or when its chunk failed to load) only
- * the core messages exist; the crash page then says that the page's words could not be loaded
- * instead of claiming the page failed to draw (review REV-WEB-BUNDLE).
+ * Whether the words of the page are installed: every chunk its path needs (or, without a path,
+ * the whole catalog). Before they are, or when a chunk failed to load, only the core messages
+ * exist; the crash page then says that the page's words could not be loaded instead of claiming
+ * the page failed to draw (review REV-WEB-BUNDLE).
  */
 export function catalogLoaded(): boolean {
-  return complete
+  if (installed) return true
+  return (needed ?? CHUNK_NAMES).every((name) => loaded.has(name))
 }
 
 /** Replaces the active catalog (a later German catalog; tests). */
 export function installCatalog(next: Catalog): void {
   catalog = next
-  complete = true
-  loading = Promise.resolve()
+  installed = true
 }
 
 /** The earlier name of `installCatalog`, kept for callers on other branches. */
 export const useCatalog = installCatalog
 
-/** Loads the whole English catalog once; every later call answers the same promise. */
-export function loadCatalog(): Promise<void> {
-  loading ??= import('./en.ts').then(
-    (module) => {
-      catalog = module.en
-      complete = true
-    },
-    (error: unknown) => {
-      // A failed chunk read may succeed on the next navigation.
-      loading = undefined
-      throw error
-    },
-  )
-  return loading
+function loadChunk(name: ChunkName): Promise<void> {
+  if (installed || loaded.has(name)) return Promise.resolve()
+  let pending = inFlight.get(name)
+  if (pending === undefined) {
+    pending = CHUNK_LOADERS[name]()
+      .then((module) => {
+        catalog = { ...catalog, ...module.messages }
+        loaded.add(name)
+      })
+      .finally(() => inFlight.delete(name))
+    inFlight.set(name, pending)
+  }
+  return pending
+}
+
+/**
+ * Loads the chunks `pathname` needs (`chunksForPath`), or every chunk without a path. Each chunk
+ * loads once; a failed one rejects, so the root route shows the crash page with the truthful
+ * "words could not be loaded" text, and is tried again on the next navigation.
+ */
+export function loadCatalog(pathname?: string): Promise<void> {
+  const names = pathname === undefined ? CHUNK_NAMES : chunksForPath(pathname)
+  needed = pathname === undefined ? undefined : names
+  return Promise.all(names.map(loadChunk)).then(() => undefined)
 }
 
 const PLURAL_RULES = new Intl.PluralRules('en')

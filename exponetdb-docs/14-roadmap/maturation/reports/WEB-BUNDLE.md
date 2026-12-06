@@ -101,3 +101,55 @@ the same moment.
 | Web unit tests (`apps/web` vitest) | **170 files, 2515 tests, all pass** |
 | `bun run --cwd apps/web build` with budgets | passes; entry 216.7 kB of 308 |
 | `bun run test:e2e` (after `tooling/dev/cloud-session.sh`) | **10 files, 52 tests, all pass**, including the visual regression and browser-surface suites; no baseline changed |
+
+## 6. The catalog split by feature (2026-12-06, WEB-1 branch)
+
+After #87 to #90 merged, the single `en` chunk was 88.6 of its 89 kB ceiling on the WEB-1
+branch, and BG-UI's copy would push it over. On the orchestrator's order the catalog outside
+the core is split into feature chunks, each with its own ceiling of 89 kB. The entry budget
+(260 kB) and the core are unchanged.
+
+- **`src/lib/i18n/chunks.ts`** lists the chunks, the `CATALOG_PARTS` each holds (a part lives
+  in exactly one), one `import()` per chunk (`chunks/catalog-<name>.ts`), and
+  `chunksForPath(pathname)`. The rules: `auth` always. The hand-off pages with a session but
+  no shell (OAuth consent and device, credentials, step-up) add `app`. Signed-in pages add
+  `app` and `changes`, plus their area: `data` for `/t`, `/p`, `/changes` and `/backups`; `ops`
+  for `/`, `/t`, `/p`, `/changes`, `/backups` and `/infrastructure`; `admin` for `/access`,
+  `/settings`, `/admin`, `/audit`, `/projects` and `/infrastructure`; `break-glass` for
+  `/settings/break-glass` and `/approvals`.
+- **`i18n.ts`** keeps #90's API (`catalogLoaded`, `installCatalog`, `loadCatalog`).
+  `loadCatalog(pathname)` loads that path's chunks; without a path it loads every chunk. Each
+  chunk loads once and merges into the catalog. A failed chunk rejects and is tried again on
+  the next navigation. `catalogLoaded()` answers for the chunks of the page being loaded, so
+  the crash page tells the truth per chunk.
+- **`__root.tsx`** now uses `beforeLoad: ({ location }) => loadCatalog(location.pathname)`.
+  It runs before every navigation and preload. A root `loader` could be served stale while a
+  new area's page renders without its words.
+- **Break-glass slot.** `catalog-break-glass` exists with no parts and has its own budget
+  line. BG-UI adds its messages part there, in `CHUNK_PARTS['break-glass']` and in `en.ts`.
+
+**Guard (`test/i18n/catalog-chunks.test.ts`, analysis in `test/i18n/route-keys.ts`).** For
+every one of the 73 route files, the test collects the modules reachable from the route and
+from its layouts (`__root`, `_app`, `_session`, the target layout). It follows every relative
+`import`, `export … from` and `import()`, and collects every message key those modules use:
+string literals plus template prefixes such as `refusal.reason.${…}`. It then requires each
+key to be in the core or in a chunk `chunksForPath` names for the route's sample path. A key
+used by a shared component must therefore be held by the chunks of every route that renders
+it. The test also checks that every part is in exactly one chunk, that each chunk holds
+exactly its parts, and that the core shares no key with a chunk.
+`test/i18n/catalog-failure.test.ts` checks the failure path with one chunk made to fail. The
+module-scope test is unchanged and passes.
+
+| Chunk | gzip | Ceiling |
+|---|---:|---:|
+| `catalog-app` | 30.0 kB | 89 kB |
+| `catalog-data` | 19.6 kB | 89 kB |
+| `catalog-admin` | 17.0 kB | 89 kB |
+| `catalog-ops` | 11.0 kB | 89 kB |
+| `catalog-changes` | 8.3 kB | 89 kB |
+| `catalog-auth` | 6.2 kB | 89 kB |
+| `catalog-break-glass` | 0.1 kB | 89 kB |
+| (before: `en`) | 88.6 kB | 89 kB |
+
+The error-code messages (5.3 kB) are their own shared chunk: the operation page's
+`errorTextKey` also imports them. The entry is 226.7 of 260 kB, unchanged by the split.
