@@ -371,6 +371,27 @@ function stepUp(
   }
 }
 
+/**
+ * Maturation D-8: a person's own authorization windows, in the Web App or
+ * through their own first-party CLI grant (as step-ups are). Creating one
+ * needs a fresh proof: the session's, or a step-up confirmed for exactly
+ * that set of plans.
+ */
+function ownWindow(
+  title: string,
+  effect: 'read' | 'control_record',
+  reauthentication: boolean,
+): ActionDefinition {
+  return {
+    ...stepUp(title, effect, ['web', 'cli']),
+    reauthentication,
+    ...(reauthentication ? { reauthWithinSeconds: 300 } : {}),
+    // The approvals family (as approval.approve_batch); the maturation initiative is not a wave.
+    wave: '3A',
+    basis: 'maturation D-8 (2026-12-05): one fresh proof for an explicit set of own plans',
+  }
+}
+
 /** The authenticated human acting on their own identity, through the Web App only. */
 function selfService(
   title: string,
@@ -909,6 +930,21 @@ export const ACTIONS = {
       reauthWithinSeconds: 300,
       wave: '3A',
       basis: 'operations-engine.md §6, authorization.md §6',
+    },
+  ),
+  'approval.approve_batch': record(
+    'Approve several plans in one decision',
+    'plan',
+    perm('plans.approve'),
+    scopeOf('plans.approve'),
+    {
+      clientKinds: ['web'],
+      humanOnly: true,
+      reauthentication: true,
+      reauthWithinSeconds: 300,
+      wave: '3A',
+      basis:
+        'maturation D-9 (2026-12-05): all or nothing, never critical; each operation is authorized and checked by the approval guard as a single approval',
     },
   ),
   'breakglass.activate': record(
@@ -1495,6 +1531,33 @@ export const ACTIONS = {
     wave: '3A',
     basis: 'resources.md: the approval queue',
   }),
+  'approval.impact': read(
+    'Combined impact of operations awaiting approval',
+    'plan',
+    'plans.approve',
+    {
+      clientKinds: ['web'],
+      humanOnly: true,
+      wave: '3A',
+      basis: 'maturation D-9, P7: the union of what a set of stored plans affects',
+    },
+  ),
+  'authorization_window.create': ownWindow(
+    'Authorize the apply of a set of own plans for a short window',
+    'control_record',
+    true,
+  ),
+  'authorization_window.list': ownWindow('List own authorization windows', 'read', false),
+  'authorization_window.revoke': ownWindow(
+    'Revoke an own authorization window',
+    'control_record',
+    false,
+  ),
+  'authorization_window.preview': ownWindow(
+    'Combined impact of a set of own active plans',
+    'read',
+    false,
+  ),
   'access.identity.invite': inlineAccess('Invite a person (identity without roles)'),
   'access.invitation.reissue': inlineAccess(
     'Issue a new invitation link (the old one stops working)',

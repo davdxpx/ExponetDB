@@ -123,6 +123,7 @@ exit codes are in [`README.md`](./README.md).
 | [`plan list`](#plan-list) | remote | read | List plans you may read, newest first (filter by target, kind, state). |
 | [`plan export`](#plan-export) | remote | read | Write a plan as JSON (to stdout, or to a new private file with --file). |
 | [`plan apply`](#plan-apply) | remote | mutation | Apply a stored plan and wait until it is applied and verified. |
+| [`plan authorize`](#plan-authorize) | remote | mutation | Authorize the apply of several of your own active plans with one browser confirmation (at most 25 plans, 15 minutes). |
 | [`plan withdraw`](#plan-withdraw) | remote | mutation | Withdraw your own active plan (it can no longer be applied). |
 | [`operation list`](#operation-list) | remote | read | List operations you may read, newest first. |
 | [`operation show`](#operation-show) | remote | read | Show an operation: state, apply and verification outcomes, steps and migrations. |
@@ -2204,7 +2205,7 @@ Runs: against the server; effect: read; action: `plan.get`; scopes: `targets.rea
 
 Apply a stored plan and wait until it is applied and verified.
 
-Applies exactly the stored plan (its target, tier, content and bindings); the server re-checks every binding and refuses a stale plan. Waits by default; exit 0 only when the change is applied and verified. A production plan asks for confirmation on a terminal (or --yes, which never replaces an approval or a re-authentication).
+Applies exactly the stored plan (its target, tier, content and bindings); the server re-checks every binding and refuses a stale plan. Waits by default; exit 0 only when the change is applied and verified. A production plan asks for confirmation on a terminal (or --yes, which never replaces an approval or a re-authentication); the server then asks for a step-up in your browser, unless `plan authorize` covers the plan. It prints what applying needs as the server computed it.
 
 ```text
 exponetdb plan apply <plan> [flags]
@@ -2223,6 +2224,26 @@ Runs: against the server; effect: mutation; action: `plan.apply`; output: `Opera
 ```sh
 exponetdb plan apply pln_01… --wait
 exponetdb plan apply pln_01… --no-wait --json
+```
+
+### plan authorize
+
+Authorize the apply of several of your own active plans with one browser confirmation (at most 25 plans, 15 minutes).
+
+Shows the combined impact of the plans as the server computed it, asks for one step-up bound to exactly these plans and hashes, and creates an authorization window. While it holds, `plan apply` of each listed plan needs no further confirmation; any other or changed plan asks as before. Never a critical plan; approvals are still needed.
+
+```text
+exponetdb plan authorize <plans…>
+```
+
+Runs: against the server; effect: mutation; action: `authorization_window.create`; output: `AuthorizationWindow`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `plans` (required) | Your plan ids (pln_…). |
+
+```sh
+exponetdb plan authorize pln_01… pln_01…
 ```
 
 ### plan withdraw

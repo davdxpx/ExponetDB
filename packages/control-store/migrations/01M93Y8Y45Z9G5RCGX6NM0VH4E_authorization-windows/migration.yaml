@@ -1,0 +1,27 @@
+schema: exponetdb.migration/v1
+id: 01M93Y8Y45Z9G5RCGX6NM0VH4E
+name: authorization-windows
+description: |
+  Maturation D-8 (2026-12-05): an authorization window lets one fresh proof of
+  a person cover the apply of an explicit set of their own active plans, each
+  named by id and hash, for at most 15 minutes and 25 plans, up to a maximum
+  class (never critical) and for the plans' tiers. A window is created by the
+  person's live Web App session with a passkey or TOTP proof of at most 300
+  seconds (database clock), or by their first-party CLI grant through a
+  confirmed step-up bound to exactly that set (step-up binding v2, action
+  authorization_window.create). Its plan list is written in the creating
+  transaction only; afterwards a window only counts a use (once per listed
+  plan, never past max_uses, expiry or revocation, on the database clock) or
+  is revoked once. Nothing is deleted. Additive: two tables in the approvals
+  schema with guard triggers, and a wider action check on stepup.step_ups
+  (the earlier actions keep their checks); the earlier verify.sql files stay
+  true.
+dependsOn:
+  - 01M6VGR6HJW1C82CC3N1ADVWVK
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql

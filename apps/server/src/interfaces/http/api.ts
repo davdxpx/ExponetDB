@@ -22,13 +22,19 @@ import {
   AdvisorRunRequestSchema,
   ApiKeyCreateRequestSchema,
   ApiKeyIdSchema,
+  ApplyPlanRequestSchema,
+  ApprovalBatchRequestSchema,
   ApprovalDecisionRequestSchema,
+  ApprovalImpactQuerySchema,
   AUTH_BASE_PATH,
   AUTH_ROUTES,
   AuditExportQuerySchema,
   AuthenticationCredentialSchema,
   AuthFactorIdSchema,
   AuthorizationRequestHandleSchema,
+  AuthorizationWindowIdSchema,
+  AuthorizationWindowPreviewQuerySchema,
+  AuthorizationWindowRequestSchema,
   actionDefinition,
   BackupIdSchema,
   BackupPolicyBodySchema,
@@ -119,9 +125,11 @@ import {
   NotificationListQuerySchema,
   OAuthClientIdSchema,
   OfflineDrillRecordRequestSchema,
+  OperationIdListSchema,
   OperationIdSchema,
   OperationStateSchema,
   PasswordInputSchema,
+  PlanIdListSchema,
   PlanIdSchema,
   PlanStateSchema,
   PolicySettingsPlanRequestSchema,
@@ -681,6 +689,34 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
 
   // ----- /api/v1: approvals and plans -----
   listApprovals: async (app, call) => value(await app.approvals(caller(call))),
+  listAuthorizationWindows: async (app, call) =>
+    value(await app.authorizationWindows(caller(call))),
+  previewAuthorizationWindow: async (app, call) => {
+    const query = AuthorizationWindowPreviewQuerySchema.parse({ plans: field(call.query, 'plans') })
+    const ids = PlanIdListSchema.parse(query.plans.split(','))
+    return value(await app.authorizationWindowPreview(caller(call), ids))
+  },
+  createAuthorizationWindow: async (app, call) =>
+    value(
+      await app.createAuthorizationWindow(
+        caller(call),
+        AuthorizationWindowRequestSchema.parse(call.body),
+      ),
+    ),
+  revokeAuthorizationWindow: async (app, call) =>
+    value(
+      await app.revokeAuthorizationWindow(
+        caller(call),
+        AuthorizationWindowIdSchema.parse(field(call.params, 'windowId')),
+      ),
+    ),
+  approvalImpact: async (app, call) => {
+    const query = ApprovalImpactQuerySchema.parse({ operations: field(call.query, 'operations') })
+    const ids = OperationIdListSchema.parse(query.operations.split(','))
+    return value(await app.approvalImpact(caller(call), ids))
+  },
+  approveOperationBatch: async (app, call) =>
+    value(await app.approveBatch(caller(call), ApprovalBatchRequestSchema.parse(call.body))),
   approveOperation: async (app, call) =>
     value(
       await app.approve(
@@ -698,7 +734,13 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       ),
     ),
   applyPlan: async (app, call) =>
-    value(await app.apply(caller(call), PlanIdSchema.parse(field(call.params, 'planId')))),
+    value(
+      await app.apply(
+        caller(call),
+        PlanIdSchema.parse(field(call.params, 'planId')),
+        ApplyPlanRequestSchema.parse(call.body ?? {}),
+      ),
+    ),
   withdrawPlan: async (app, call) =>
     value(await app.withdraw(caller(call), PlanIdSchema.parse(field(call.params, 'planId')))),
 
@@ -763,6 +805,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         planId: body.planId,
         tokenId: body.tokenId,
         activation: body.activation,
+        plans: body.plans,
       }),
     )
   },

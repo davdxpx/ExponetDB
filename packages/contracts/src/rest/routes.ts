@@ -63,6 +63,7 @@ import {
 } from '../oauth/views.ts'
 import { RoleIdSchema, RoleViewSchema } from '../roles.ts'
 import {
+  ApplyPlanRequestSchema,
   ApprovalDecisionRequestSchema,
   ApprovalQueueItemSchema,
   ApprovalViewSchema,
@@ -93,6 +94,17 @@ import {
   MigrationValidateRequestSchema,
   MigrationValidationSchema,
 } from './agent.ts'
+import {
+  ApprovalBatchRequestSchema,
+  ApprovalBatchResultSchema,
+  ApprovalImpactQuerySchema,
+  AuthorizationWindowIdSchema,
+  AuthorizationWindowPreviewQuerySchema,
+  AuthorizationWindowRequestSchema,
+  AuthorizationWindowViewSchema,
+  PlanSetImpactSchema,
+  StepUpViewSchema,
+} from './approval-ux.ts'
 import {
   BackupOverviewSchema,
   BackupPolicyBodySchema,
@@ -156,7 +168,6 @@ import {
   ScratchCheckSchema,
   StepUpConfirmRequestSchema,
   StepUpRequestSchema,
-  StepUpSchema,
 } from './migrations.ts'
 import {
   NodeCertificatesSchema,
@@ -1463,6 +1474,96 @@ export const ROUTES = [
     errors: [],
   },
   {
+    operationId: 'approvalImpact',
+    method: 'get',
+    path: '/approvals/impact',
+    summary:
+      'The combined impact of operations awaiting approval (P7): objects, classes, tiers, lock severities, destructive changes, evidence, actors and hashes, from the stored plans only.',
+    action: 'approval.impact',
+    pathParams: noParams,
+    query: ApprovalImpactQuerySchema,
+    response: { status: 200, schema: PlanSetImpactSchema },
+    errors: ['VALIDATION_FAILED', 'NOT_FOUND'],
+  },
+  {
+    operationId: 'approveOperationBatch',
+    method: 'post',
+    path: '/approvals/batch-approve',
+    summary:
+      'Approve up to 25 alike operations awaiting approval in one decision (D-9): all or nothing, never a critical plan; each is checked as a single approval.',
+    action: 'approval.approve_batch',
+    pathParams: noParams,
+    body: ApprovalBatchRequestSchema,
+    response: { status: 200, schema: ApprovalBatchResultSchema },
+    errors: [
+      'REAUTH_REQUIRED',
+      'CSRF_FAILED',
+      'VALIDATION_FAILED',
+      'NOT_FOUND',
+      'PLAN_STALE',
+      'POLICY_DENIED',
+      'SELF_APPROVAL_UNACKNOWLEDGED',
+      'APPROVAL_BATCH_REFUSED',
+    ],
+  },
+  {
+    operationId: 'listAuthorizationWindows',
+    method: 'get',
+    path: '/authorization-windows',
+    summary:
+      'Own authorization windows (maturation D-8): the live ones and those that ended in the last day.',
+    action: 'authorization_window.list',
+    pathParams: noParams,
+    response: {
+      status: 200,
+      schema: z.object({ items: z.array(AuthorizationWindowViewSchema) }),
+    },
+    errors: [],
+  },
+  {
+    operationId: 'previewAuthorizationWindow',
+    method: 'get',
+    path: '/authorization-windows/preview',
+    summary:
+      'The combined impact of a set of own active plans (P7) and the digest a window over exactly that set names.',
+    action: 'authorization_window.preview',
+    pathParams: noParams,
+    query: AuthorizationWindowPreviewQuerySchema,
+    response: { status: 200, schema: PlanSetImpactSchema },
+    errors: ['VALIDATION_FAILED', 'PLAN_NOT_FOUND'],
+  },
+  {
+    operationId: 'createAuthorizationWindow',
+    method: 'post',
+    path: '/authorization-windows',
+    summary:
+      'Authorize the apply of up to 25 own active plans, each by id and hash, for at most 15 minutes with one fresh proof (Web App re-authentication, or a CLI step-up bound to exactly this set). Never for a critical plan.',
+    action: 'authorization_window.create',
+    pathParams: noParams,
+    body: AuthorizationWindowRequestSchema,
+    response: { status: 201, schema: AuthorizationWindowViewSchema },
+    errors: [
+      'REAUTH_REQUIRED',
+      'CSRF_FAILED',
+      'VALIDATION_FAILED',
+      'PLAN_NOT_FOUND',
+      'PLAN_STALE',
+      'POLICY_DENIED',
+      'AUTHORIZATION_WINDOW_REFUSED',
+    ],
+  },
+  {
+    operationId: 'revokeAuthorizationWindow',
+    method: 'post',
+    path: '/authorization-windows/{windowId}/revoke',
+    summary: 'Revoke an own authorization window at once.',
+    action: 'authorization_window.revoke',
+    pathParams: z.strictObject({ windowId: AuthorizationWindowIdSchema }),
+    body: z.strictObject({}),
+    response: { status: 200, schema: AuthorizationWindowViewSchema },
+    errors: ['CSRF_FAILED', 'NOT_FOUND'],
+  },
+  {
     operationId: 'approveOperation',
     method: 'post',
     path: '/approvals/{operationId}/approve',
@@ -1501,7 +1602,7 @@ export const ROUTES = [
       "Apply a plan (idempotent). Repeating it after a critical self-approval's cooling period, with a fresh re-authentication, releases the waiting operation.",
     action: 'plan.apply',
     pathParams: z.strictObject({ planId: PlanIdSchema }),
-    body: z.strictObject({}),
+    body: ApplyPlanRequestSchema,
     response: { status: 202, schema: OperationSchema },
     errors: [
       'CSRF_FAILED',
@@ -1516,6 +1617,9 @@ export const ROUTES = [
       'REAUTH_REQUIRED',
       'APPROVAL_COOLING_PERIOD',
       'OWNER_INVARIANT',
+      'SELF_APPROVAL_TWO_STEP',
+      'SELF_APPROVAL_UNACKNOWLEDGED',
+      'POLICY_DENIED',
     ],
   },
   {
@@ -2842,7 +2946,7 @@ export const STEP_UP_ROUTES = [
     action: 'step_up.request',
     pathParams: noParams,
     body: StepUpRequestSchema,
-    response: { status: 201, schema: StepUpSchema },
+    response: { status: 201, schema: StepUpViewSchema },
     errors: ['NOT_FOUND', 'CONFLICT'],
   },
   {
@@ -2852,7 +2956,7 @@ export const STEP_UP_ROUTES = [
     summary: 'A step-up of your own: its binding, state and expiry.',
     action: 'step_up.get',
     pathParams: z.strictObject({ stepUpId: StepUpIdSchema }),
-    response: { status: 200, schema: StepUpSchema },
+    response: { status: 200, schema: StepUpViewSchema },
     errors: ['NOT_FOUND'],
   },
   {
@@ -2864,7 +2968,7 @@ export const STEP_UP_ROUTES = [
     action: 'step_up.confirm',
     pathParams: z.strictObject({ stepUpId: StepUpIdSchema }),
     body: StepUpConfirmRequestSchema,
-    response: { status: 200, schema: StepUpSchema },
+    response: { status: 200, schema: StepUpViewSchema },
     errors: ['CSRF_FAILED', 'NOT_FOUND', 'REAUTH_REQUIRED', 'CONFLICT'],
   },
   {
@@ -2875,7 +2979,7 @@ export const STEP_UP_ROUTES = [
     action: 'step_up.cancel',
     pathParams: z.strictObject({ stepUpId: StepUpIdSchema }),
     body: z.strictObject({}),
-    response: { status: 200, schema: StepUpSchema },
+    response: { status: 200, schema: StepUpViewSchema },
     errors: ['CSRF_FAILED', 'NOT_FOUND'],
   },
 ] as const satisfies readonly RouteContract[]
