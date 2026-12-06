@@ -355,6 +355,77 @@ describe('authorization request (oauth.md §4)', () => {
   })
 })
 
+describe('no open redirect through an automatically approved client (SEC-05, RFC 9700 §4.11.2)', () => {
+  /** A DCR client as open registration leaves it: active, approved by no person. */
+  async function autoApprovedClient(): Promise<string> {
+    const externalId = `exdb-dcr-${randomBytes(32).toString('base64url')}`
+    const clientId = newId('cli', Date.now())
+    const fingerprint = oauth.clientFingerprint({
+      externalId,
+      redirectUris: [CALLBACK],
+      tokenEndpointAuthMethod: 'none',
+      applicationType: 'web',
+      grantTypes: ['authorization_code', 'refresh_token'],
+      jwks: [],
+    })
+    await h.deps.store.query(
+      'test.client.register',
+      `INSERT INTO oauth.clients (client_id, external_id, registration, kind, state, display_name, redirect_uris,
+                                  application_type, token_endpoint_auth_method, grant_types, metadata_fingerprint,
+                                  created_at, state_changed_at, pending_expires_at)
+       VALUES ($1, $2, 'dcr', 'mcp', 'pending', 'Self Registered', ARRAY[$3], 'web', 'none',
+               ARRAY['authorization_code', 'refresh_token'], $4, now(), now(), now() + interval '7 days')`,
+      [clientId, externalId, CALLBACK, fingerprint],
+    )
+    const pending = await oauth.readClient(h.deps.store, clientId as never)
+    if (pending === undefined) throw new Error('client')
+    const open = { ...h.deps, config: { ...h.deps.config, clientRegistration: 'open' as const } }
+    const active = await oauth.approveAutomatically(open, m(), pending)
+    expect(active).toMatchObject({ state: 'active', approvedBy: null })
+    return externalId
+  }
+
+  it('answers every request error with the local error page, never at the registered URI', async () => {
+    const clientId = await autoApprovedClient()
+    const cases: readonly AuthorizeInput[] = [
+      { clientId, extra: 'state=again' },
+      { clientId, resource: 'https://evil.example.test/api' },
+      { clientId, scope: 'plans.approve' },
+      { clientId, challenge: 'too-short' },
+      { clientId, extra: 'response_mode=fragment' },
+    ]
+    for (const input of cases) {
+      const { outcome } = await start(input)
+      expect(outcome, JSON.stringify(input)).toEqual({ kind: 'error', reason: 'request_invalid' })
+    }
+    const { challenge } = pkce()
+    const implicit = new URLSearchParams({
+      response_type: 'token',
+      client_id: clientId,
+      redirect_uri: CALLBACK,
+      scope: 'targets.read',
+      state: 's',
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      resource: MCP,
+    })
+    expect(await oauth.startAuthorization(h.deps, m(), implicit.toString(), undefined)).toEqual({
+      kind: 'error',
+      reason: 'request_invalid',
+    })
+  })
+
+  it('still sends a valid request of that client to consent', async () => {
+    const clientId = await autoApprovedClient()
+    expect((await start({ clientId })).outcome.kind).toBe('consent')
+  })
+
+  it('keeps redirecting errors for a client an administrator approved', async () => {
+    const { outcome } = await start({ scope: 'plans.approve' })
+    expect(outcome.kind).toBe('redirect')
+  })
+})
+
 describe('consent (oauth.md §4)', () => {
   it('shows the request only to the browser that started it', async () => {
     const { outcome } = await start()
