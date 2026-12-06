@@ -31,6 +31,12 @@ export const migrationReviseMessages = {
   'migrationRevise.verify.upFixed': 'The applied up.sql stays as it is.',
   'migrationRevise.verify.unchanged':
     'Change verify.sql or the rollback to store a verify revision.',
+  'migrationRevise.verify.executionReading':
+    'Reading the execution the migration was applied with.',
+  'migrationRevise.verify.executionUnknown':
+    'The plan that applied this migration does not name its execution role alias and search path unambiguously, so a verify revision cannot be stored here; store it with the CLI and the project file.',
+  'migrationRevise.verify.executionNote':
+    'As the plan that applied the migration ran it. A verify revision keeps them, so its apply checksum stays the applied one.',
   'migrationRevise.verify.store': 'Store the verify revision',
   'migrationRevise.verify.ready': 'Nothing runs: the revision is stored and checked by the server.',
   'migrationRevise.verify.sameContent':

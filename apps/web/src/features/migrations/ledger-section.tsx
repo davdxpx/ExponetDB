@@ -598,6 +598,7 @@ function LedgerTable({
                     verificationGroup(entry) === 'failed' ? (
                       <ReviseButton
                         mode="verify"
+                        appliedOperationId={entry.operationId}
                         projectId={context.projectId}
                         migrationId={entry.migrationId}
                         name={entry.name}

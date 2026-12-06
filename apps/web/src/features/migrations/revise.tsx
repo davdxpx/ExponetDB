@@ -27,6 +27,7 @@ import { withReauth } from '../../lib/api/reauth.ts'
 import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { failureOf } from '../plans/failure.ts'
+import { operationQuery, planQuery } from '../plans/keys.ts'
 import { planPath } from '../plans/plan-model.ts'
 import { targetAliasesQuery } from '../sql/keys.ts'
 import { RollbackFields, rollbackOutcome, useRollbackState } from '../sql/rollback-fields.tsx'
@@ -40,6 +41,7 @@ import {
 } from '../sql/sql-model.ts'
 import { nounPhrase } from '../target/phrases.ts'
 import { isProjectId } from '../target-ops/ids.ts'
+import { type AppliedExecutionRead, appliedExecutionOf } from './applied-execution.ts'
 import { bundleQuery } from './bundle-keys.ts'
 import { isMigrationId, pickRevision } from './bundle-model.ts'
 
@@ -64,6 +66,8 @@ export function ReviseButton(props: {
    * it a verify revision), and "Verify again" then checks with it.
    */
   readonly mode?: ReviseMode
+  /** In verify mode: the operation that applied the migration; its plan names the execution. */
+  readonly appliedOperationId?: string | null
 }): ReactNode {
   const [open, setOpen] = useState(false)
   const verify = props.mode === 'verify'
@@ -105,6 +109,8 @@ function ReviseBody(props: {
   readonly targetPath: string
   readonly environment: string
   readonly mode?: ReviseMode
+  /** In verify mode: the operation that applied the migration; its plan names the execution. */
+  readonly appliedOperationId?: string | null
 }): ReactNode {
   const { client } = useApi()
   const read = useQuery(bundleQuery(client, props.projectId, props.migrationId))
@@ -152,6 +158,8 @@ function ReviseFiles(props: {
   readonly targetPath: string
   readonly environment: string
   readonly mode?: ReviseMode
+  /** In verify mode: the operation that applied the migration; its plan names the execution. */
+  readonly appliedOperationId?: string | null
   readonly revision: MigrationBundleRevision
 }): ReactNode {
   const { client } = useApi()
@@ -207,6 +215,8 @@ function ReviseForm(props: {
   readonly targetPath: string
   readonly environment: string
   readonly mode?: ReviseMode
+  /** In verify mode: the operation that applied the migration; its plan names the execution. */
+  readonly appliedOperationId?: string | null
   readonly revision: MigrationBundleRevision
   readonly stored: Partial<Record<StoredFile, string>>
 }): ReactNode {
@@ -229,6 +239,24 @@ function ReviseForm(props: {
     storedDown === undefined ? undefined : { downSql: storedDown, rollback: storedRollback },
   )
   const rollback = rollbackOutcome(rollbackState)
+  // A verify revision reproduces the applied execution exactly: the alias, search path and
+  // timeouts come from the plan that applied the migration, read-only (REV-WEB1 round 4).
+  const appliedOperation = useQuery({
+    ...operationQuery(client, props.appliedOperationId ?? ''),
+    enabled: verifyOnly && typeof props.appliedOperationId === 'string',
+  })
+  const appliedPlanId = appliedOperation.data?.planId ?? ''
+  const appliedPlan = useQuery({
+    ...planQuery(client, appliedPlanId),
+    enabled: verifyOnly && appliedPlanId !== '',
+  })
+  const applied: AppliedExecutionRead | 'reading' | undefined = !verifyOnly
+    ? undefined
+    : appliedPlan.data !== undefined
+      ? appliedExecutionOf(appliedPlan.data, props.migrationId)
+      : appliedOperation.isError || appliedPlan.isError || !props.appliedOperationId
+        ? { kind: 'unknown' }
+        : 'reading'
   const roles = useQuery(targetAliasesQuery(client, props.targetPath))
   const aliases = roles.data ?? []
   const [chosenAlias, setAlias] = useState<string | undefined>(undefined)
@@ -265,11 +293,15 @@ function ReviseForm(props: {
           ? t('migrationRevise.upEmpty')
           : rollback.kind === 'incomplete'
             ? t('migrationRevise.rollbackIncomplete')
-            : !EXECUTION_ALIAS.test(alias)
-              ? t('migrationRevise.roleMissing')
-              : schemas === undefined
-                ? t('sql.draft.searchPath.invalid')
-                : undefined
+            : applied === 'reading'
+              ? t('migrationRevise.verify.executionReading')
+              : applied?.kind === 'unknown'
+                ? t('migrationRevise.verify.executionUnknown')
+                : applied === undefined && !EXECUTION_ALIAS.test(alias)
+                  ? t('migrationRevise.roleMissing')
+                  : applied === undefined && schemas === undefined
+                    ? t('sql.draft.searchPath.invalid')
+                    : undefined
 
   const submit = async (): Promise<void> => {
     if (pending || problem !== undefined || manifest === undefined) return
@@ -284,7 +316,13 @@ function ReviseForm(props: {
         ...(down === undefined ? {} : { 'down.sql': down }),
       }
       const bundles = [{ directory: `${props.migrationId}_${props.name}`, files }]
-      const defaults = draftDefaults(alias, schemas)
+      const defaults =
+        applied !== undefined && applied !== 'reading' && applied.kind === 'known'
+          ? {
+              ...applied.value.defaults,
+              searchPath: [...applied.value.defaults.searchPath],
+            }
+          : draftDefaults(alias, schemas)
       if (verifyOnly) {
         // Stored without a plan: the same id and up.sql with a new verify.sql or rollback.
         const result = await withReauth(client, confirmIdentity, () =>
@@ -352,46 +390,50 @@ function ReviseForm(props: {
         />
       </div>
       <RollbackFields state={rollbackState} onChange={changeRollback} />
-      <div className="grid gap-4 md:grid-cols-2">
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor={`${id}-role`}>{t('sql.draft.role')}</Label>
-          {aliases.length > 0 ? (
-            <select
-              id={`${id}-role`}
-              value={alias}
-              onChange={(event) => setAlias(event.target.value)}
-              className="h-[30px] rounded-md border border-control bg-control px-2 font-mono text-sm"
-            >
-              {aliases.map((candidate) => (
-                <option key={candidate} value={candidate}>
-                  {candidate}
-                </option>
-              ))}
-            </select>
-          ) : (
+      {applied !== undefined ? (
+        <AppliedExecutionFacts applied={applied} />
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor={`${id}-role`}>{t('sql.draft.role')}</Label>
+            {aliases.length > 0 ? (
+              <select
+                id={`${id}-role`}
+                value={alias}
+                onChange={(event) => setAlias(event.target.value)}
+                className="h-[30px] rounded-md border border-control bg-control px-2 font-mono text-sm"
+              >
+                {aliases.map((candidate) => (
+                  <option key={candidate} value={candidate}>
+                    {candidate}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <Input
+                id={`${id}-role`}
+                className="font-mono"
+                autoComplete="off"
+                spellCheck={false}
+                value={alias}
+                onChange={(event) => setAlias(event.target.value)}
+              />
+            )}
+            <p className="m-0 text-xs text-foreground-lighter">{t('migrationRevise.roleHint')}</p>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor={`${id}-search-path`}>{t('sql.draft.searchPath')}</Label>
             <Input
-              id={`${id}-role`}
+              id={`${id}-search-path`}
               className="font-mono"
               autoComplete="off"
               spellCheck={false}
-              value={alias}
-              onChange={(event) => setAlias(event.target.value)}
+              value={searchPath}
+              onChange={(event) => setSearchPath(event.target.value)}
             />
-          )}
-          <p className="m-0 text-xs text-foreground-lighter">{t('migrationRevise.roleHint')}</p>
+          </div>
         </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor={`${id}-search-path`}>{t('sql.draft.searchPath')}</Label>
-          <Input
-            id={`${id}-search-path`}
-            className="font-mono"
-            autoComplete="off"
-            spellCheck={false}
-            value={searchPath}
-            onChange={(event) => setSearchPath(event.target.value)}
-          />
-        </div>
-      </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="primary"
@@ -431,5 +473,33 @@ function ReviseForm(props: {
       )}
       {failure === undefined ? null : <FailureReport failure={failure} />}
     </div>
+  )
+}
+
+/** The execution a verify revision keeps, read-only, as the applying plan names it. */
+function AppliedExecutionFacts({
+  applied,
+}: {
+  readonly applied: AppliedExecutionRead | 'reading'
+}): ReactNode {
+  if (applied === 'reading' || applied.kind === 'unknown') return null
+  const { defaults } = applied.value
+  return (
+    <dl
+      className="m-0 grid gap-x-4 gap-y-1 text-sm md:grid-cols-[auto_1fr]"
+      data-applied-execution=""
+    >
+      <dt className="text-foreground-light">{t('sql.draft.role')}</dt>
+      <dd className="m-0">
+        <MarkedCode text={defaults.role} />
+      </dd>
+      <dt className="text-foreground-light">{t('sql.draft.searchPath')}</dt>
+      <dd className="m-0">
+        <MarkedCode text={defaults.searchPath.join(', ')} />
+      </dd>
+      <dd className="m-0 text-xs text-foreground-lighter md:col-span-2">
+        {t('migrationRevise.verify.executionNote')}
+      </dd>
+    </dl>
   )
 }

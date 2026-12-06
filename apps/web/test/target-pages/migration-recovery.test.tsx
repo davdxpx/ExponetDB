@@ -397,6 +397,35 @@ describe('revising a pending migration (UXT-1 F-10, F-13)', () => {
     return w
   }
 
+  /** The operation and plan that applied migration 9 (`ledgerEntry(9).operationId`). */
+  function appliedBy(w: OpsWorld, roles: Record<string, string> = {}): void {
+    w.on('GET', new RegExp(`/api/v1/operations/op_${PENDING}$`), {
+      id: `op_${PENDING}`,
+      kind: 'migration.apply',
+      planId: `pln_${PENDING}`,
+      state: 'verification_failed',
+    })
+    w.on('GET', new RegExp(`/api/v1/plans/pln_${PENDING}$`), {
+      id: `pln_${PENDING}`,
+      kind: 'migration.apply',
+      change: {
+        content: {
+          projectId: PROJECT,
+          migrations: [
+            {
+              migrationId: PENDING,
+              executionRole: 'app_migrator',
+              searchPath: ['app', 'public'],
+              lockTimeoutMs: 5000,
+              statementTimeoutMs: 600000,
+            },
+          ],
+          expectedState: { executionRoles: { migrator: 'app_migrator', ...roles } },
+        },
+      },
+    })
+  }
+
   it('plans a new revision of the same migration with the edited SQL and opens the plan', async () => {
     const user = userEvent.setup()
     const w = reviseWorld()
@@ -481,6 +510,7 @@ describe('revising a pending migration (UXT-1 F-10, F-13)', () => {
         ],
       }),
     )
+    appliedBy(w)
     w.on('POST', new RegExp(`/api/v1/projects/${PROJECT}/bundles$`), {
       items: [
         {
@@ -501,6 +531,16 @@ describe('revising a pending migration (UXT-1 F-10, F-13)', () => {
     })
     const up = await within(sheet).findByLabelText('up.sql')
     expect(up).toHaveAttribute('readonly')
+    // No role or search path to type: they are shown as the applying plan ran them.
+    const facts = await waitFor(() => {
+      const found = sheet.querySelector('[data-applied-execution]')
+      if (found === null) throw new Error('no applied execution')
+      return found
+    })
+    expect(facts).toHaveTextContent('migrator')
+    expect(facts).toHaveTextContent('app, public')
+    expect(within(sheet).queryByLabelText(/^Execution role/)).toBeNull()
+    expect(within(sheet).queryByLabelText(/^Search path/)).toBeNull()
     const store = within(sheet).getByRole('button', { name: 'Store the verify revision' })
     expect(store).toBeDisabled()
     const verify = within(sheet).getByLabelText('verify.sql')
@@ -522,7 +562,13 @@ describe('revising a pending migration (UXT-1 F-10, F-13)', () => {
           },
         },
       ],
-      defaults: { role: 'migrator', searchPath: ['public'] },
+      // The applied execution, read-only, from the plan that applied it (REV-WEB1 round 4).
+      defaults: {
+        role: 'migrator',
+        searchPath: ['app', 'public'],
+        lockTimeout: '5000ms',
+        statementTimeout: '600000ms',
+      },
     })
     expect(await axeViolations()).toEqual([])
     // The same files again: the store answers "unchanged", which never reads as stored.
@@ -544,6 +590,39 @@ describe('revising a pending migration (UXT-1 F-10, F-13)', () => {
       ),
     )
     expect(within(sheet).getByRole('status')).not.toHaveTextContent('Stored as revision')
+  })
+
+  it('stores no verify revision when the applying plan does not name the execution unambiguously', async () => {
+    const user = userEvent.setup()
+    const w = reviseWorld()
+    w.on(
+      'GET',
+      new RegExp(`/api/v1/targets/${enc}/migrations$`),
+      ledgerStatus({
+        applied: [
+          ledgerEntry(9, {
+            name: 'add_invoices',
+            verification: { status: 'failed', verifiedAt: null, verifyDigest: null },
+          }),
+        ],
+      }),
+    )
+    // Two aliases name the applied role.
+    appliedBy(w, { other: 'app_migrator' })
+    mountOps(page('history'), w)
+    await user.click(
+      await screen.findByRole('button', { name: `Correct the verify.sql of migration ${PENDING}` }),
+    )
+    const sheet = await screen.findByRole('dialog', {
+      name: 'Correct the checks of this migration',
+    })
+    fireEvent.change(await within(sheet).findByLabelText('verify.sql'), {
+      target: { value: 'SELECT true AS ok;' },
+    })
+    expect(
+      await within(sheet).findByText(/does not name its execution role alias and search path/),
+    ).toBeVisible()
+    expect(within(sheet).getByRole('button', { name: 'Store the verify revision' })).toBeDisabled()
   })
 
   it('says when the bundle store holds no revision (none) instead of an empty form', async () => {

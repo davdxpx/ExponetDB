@@ -513,6 +513,8 @@ function OperationView({
         runs={operation.verifications ?? []}
         targetPath={operation.subject.targetPath}
         targetId={operation.subject.targetId}
+        // The verify revision takes its execution from the plan that applied the migration.
+        appliedOperationId={operation.kind === 'migration.apply' ? operation.id : null}
         projectId={plan === undefined ? undefined : planBundlesOf(plan)?.projectId}
         names={new Map((operation.migrations ?? []).map((m) => [m.migrationId, m.name] as const))}
       />
@@ -1105,12 +1107,14 @@ function VerificationFailuresBlock({
   runs,
   targetPath,
   targetId,
+  appliedOperationId,
   projectId,
   names,
 }: {
   readonly runs: readonly VerificationRun[]
   readonly targetPath: string | null
   readonly targetId: string | null
+  readonly appliedOperationId: string | null
   /** The plan's project, when the plan was read: "Correct verify.sql" stores there. */
   readonly projectId: string | undefined
   /** The names of the operation's migrations, by id. */
@@ -1270,6 +1274,7 @@ function VerificationFailuresBlock({
               <ReviseButton
                 key={run.verificationId}
                 mode="verify"
+                appliedOperationId={appliedOperationId}
                 projectId={projectId}
                 migrationId={run.migrationId}
                 name={names.get(run.migrationId) ?? ''}
