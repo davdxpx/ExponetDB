@@ -218,8 +218,11 @@ why the exact value is the **new optional field `releaseVersion`**
 is unchanged). SemVer has no slot for a fourth number that orders correctly:
 build metadata (`+1`) is refused by the released clients' pattern and a
 pre-release (`-1`) would order below the release. A test runs the response
-validation of CLI 0.6.0 (its contracts at `05996307`, its rule "valid, or
-only unknown keys") on the new answer and proves it is accepted
+validation of CLI 0.6.0 (its `InstallationSchema` and its rule "valid, or
+only unknown keys", a frozen verbatim fixture from `05996307` in
+`packages/application/test/fixtures/`) on the new answer and proves it is
+accepted in every clone; where that commit is present, the test also checks
+the fixture byte for byte against the originals
 (`packages/application/test/installation-version.test.ts`). The Web App's
 installation page and the CLI (`auth status`, `doctor`, error hints) show
 `releaseVersion` when present; `auth status -o json` keeps `version` and adds

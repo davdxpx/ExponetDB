@@ -1,21 +1,23 @@
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { InstallationSchema } from '@exponetdb/contracts'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { installationVersions } from '../src/index.ts'
+import { matchesContract060 } from './fixtures/cli-0.6.0-installation.ts'
 
 /**
  * The four-part product version (versioning.md §3a) must not break a released
  * client. `version` stays SemVer (the projection MAJOR.MAJORFEATURE.FEATURE),
  * the exact value is the new optional `releaseVersion`. The proof runs the
- * response validation of CLI 0.6.0 (its contracts at the tag `cli@0.6.0` and
- * its acceptance rule: success, or only unknown keys) on the new answer.
+ * response validation of CLI 0.6.0 (a frozen verbatim fixture of its schema
+ * and acceptance rule from the commit of `cli@0.6.0`) on the new answer; it
+ * runs in every clone, shallow ones included.
  */
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url))
+/** The commit of the tag cli@0.6.0 (#80). */
+const SOURCE = '059963077a97c6acc0e95565b30d3e247ca371b6'
 
 const answer = (build: string) => ({
   installationId: 'ins_01JBZ8Q3W1M0Y3K2N5R7T9V0XA',
@@ -62,49 +64,38 @@ describe('installation versions', () => {
     ).toBe(false)
   })
 
-  describe('as CLI 0.6.0 reads it (contracts at the tag cli@0.6.0)', () => {
-    let dir = ''
-    let oldSchema: {
-      safeParse: (v: unknown) => { success: boolean; error?: { issues: { code: string }[] } }
-    }
-
-    beforeAll(async () => {
-      dir = mkdtempSync(join(tmpdir(), 'exdb-cli-0.6.0-'))
-      // The commit of the tag cli@0.6.0 (#80), named by hash so a clone without tags works too.
-      const archive = execFileSync(
-        'git',
-        ['archive', '059963077a97c6acc0e95565b30d3e247ca371b6', 'packages/contracts/src'],
-        { cwd: ROOT },
-      )
-      execFileSync('tar', ['-x', '-C', dir], { input: archive })
-      // The released contracts resolve their dependencies (zod, @exponetdb/kernel) from this checkout.
-      symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'))
-      symlinkSync(
-        join(ROOT, 'packages/contracts/node_modules'),
-        join(dir, 'packages/contracts/node_modules'),
-      )
-      const old = (await import(join(dir, 'packages/contracts/src/rest/resources.ts'))) as {
-        InstallationSchema: typeof oldSchema
-      }
-      oldSchema = old.InstallationSchema
-    })
-
-    afterAll(() => {
-      if (dir !== '') rmSync(dir, { recursive: true, force: true })
-    })
-
-    // apps/cli/src/cli/remote.ts `matchesContract` of 0.6.0: success, or only unknown keys.
-    const accepts = (body: unknown) => {
-      const r = oldSchema.safeParse(body)
-      return r.success || (r.error?.issues ?? []).every((i) => i.code === 'unrecognized_keys')
-    }
-
+  describe('as CLI 0.6.0 reads it (frozen fixture of its schema and acceptance rule)', () => {
     it('accepts the new answer of a four-part server', () => {
-      expect(accepts(answer('0.10.4.0'))).toBe(true)
+      expect(matchesContract060(answer('0.10.4.0'))).toBe(true)
     })
 
     it('would have refused the four-part value in `version` (why releaseVersion is a new field)', () => {
-      expect(accepts({ ...answer('0.10.4.0'), version: '0.10.4.0' })).toBe(false)
+      expect(matchesContract060({ ...answer('0.10.4.0'), version: '0.10.4.0' })).toBe(false)
+    })
+
+    // The fixture is a verbatim copy; where the source commit is in the clone (not in a
+    // shallow one), every copied block must equal its original byte for byte.
+    const available =
+      spawnSync('git', ['cat-file', '-e', `${SOURCE}^{commit}`], { cwd: ROOT }).status === 0
+    it.runIf(available)('is a verbatim copy of the files at the tag cli@0.6.0', () => {
+      const fixture = readFileSync(
+        fileURLToPath(new URL('./fixtures/cli-0.6.0-installation.ts', import.meta.url)),
+        'utf8',
+      )
+      const blocks = [
+        ...fixture.matchAll(/\/\/ <verbatim ([^>]+)>\n([\s\S]*?)\n *\/\/ <\/verbatim>/g),
+      ]
+      expect(blocks.map((b) => b[1])).toEqual([
+        'packages/contracts/src/rest/resources.ts',
+        'apps/cli/src/cli/remote.ts',
+      ])
+      for (const [, file = '', text = ''] of blocks) {
+        const original = execFileSync('git', ['show', `${SOURCE}:${file}`], {
+          cwd: ROOT,
+          encoding: 'utf8',
+        })
+        expect(original, file).toContain(text)
+      }
     })
   })
 })
