@@ -81,6 +81,7 @@ import {
   actionDefinition,
   type BindingScope,
   type BuiltInRoleId,
+  type CallerCredential,
   type ClientRegistrationResponse,
   type ConsentView,
   type CreationOptions,
@@ -101,6 +102,7 @@ import {
   type OAuthClientView,
   type OAuthResource,
   OperationSchema,
+  type PlanExplanation,
   type PlanView,
   PlanViewSchema,
   type PolicySettingsView,
@@ -166,12 +168,14 @@ import {
   releaseIdempotent,
   requestVerificationRetry,
   type StoredActionClass,
+  sameCaller,
   transitionOperation,
   withdrawPlan,
 } from '@exponetdb/operations'
-import { PolicyEngine } from '@exponetdb/policy'
+import { approvalSelfApproval, PolicyEngine, resolveParams } from '@exponetdb/policy'
 import {
   applyRegistryPlan,
+  findTarget,
   getProject,
   type RegistryAcceptContext,
   type RegistryActor,
@@ -182,6 +186,7 @@ import { AuditChainReader } from './audit-chain.ts'
 import { type AuditExportQuery, auditExportNdjson, readAuditExport } from './audit-export.ts'
 import { BackupUseCases } from './backups.ts'
 import { BreakGlassUseCases } from './breakglass.ts'
+import { explainedDenial } from './denials.ts'
 import { type InstallationHealthSources, readInstallationHealth } from './installation-health.ts'
 import { MigrationUseCases } from './migrations.ts'
 import { NodeUseCases } from './nodes.ts'
@@ -199,6 +204,7 @@ import {
 import { SavedQueryUseCases } from './saved-queries.ts'
 import { classifySubmittedSql } from './sql-classification.ts'
 import {
+  explainPlan,
   type OperationRead,
   type OperationView,
   operationRead,
@@ -731,7 +737,7 @@ export class Application {
       ) {
         this.#auditDenial(action, caller, subject, result.reason, result.error)
       }
-      throw result.error
+      throw explainedDenial(action, result.reason, result.error)
     }
     return result
   }
@@ -850,7 +856,7 @@ export class Application {
       if (isActionId(action) && isHighRiskAction(action) && AUDITED_DENIALS.has(result.reason)) {
         this.#auditDenial(action, caller, INSTALLATION, result.reason, result.error)
       }
-      throw result.error
+      throw explainedDenial(action, result.reason, result.error)
     }
     return result
   }
@@ -1178,6 +1184,98 @@ export class Application {
       lowerBound: capped,
       lowerBoundReason: capped ? 'scan_limit' : null,
     }
+  }
+
+  /**
+   * `credential.current.get` (maturation AGT, `whoami`): the calling
+   * credential as the server sees it, no secret. A person's Web App session
+   * answers with its own identity and no grant.
+   */
+  async currentCredential(caller: Caller): Promise<CallerCredential> {
+    // REV-AGT P1-1: the caller's own credential needs targets.read at any scope (the engine's
+    // admission phase), not installation-wide: a person bound at one project describes its grant.
+    await this.#admit(this.#d.auth.store, 'credential.current.get', caller)
+    const principal = principalOf(caller)
+    if (principal.kind === 'anonymous') throw new AuthError('UNAUTHENTICATED')
+    const delegated = principal.kind === 'delegated' ? principal : undefined
+    const credential = delegated?.delegation.credential
+    const clientId = credential?.type === 'access_token' ? credential.clientId : null
+    const { rows } = await this.#d.auth.store.query(
+      'application.credential.awaiting',
+      `SELECT count(*)::int AS n FROM operations.operations
+        WHERE state = 'awaiting_approval' AND actor_id = $1 AND client_kind = $2
+          AND client_id IS NOT DISTINCT FROM $3`,
+      [principal.identityId, principal.client, clientId],
+    )
+    const restrictions = delegated?.delegation.restrictions
+    return {
+      identity: {
+        identityId: principal.identityId,
+        kind: delegated === undefined ? 'human' : delegated.identityKind,
+      },
+      client: { kind: principal.client, clientId },
+      credential: {
+        type: credential === undefined ? 'session' : credential.type,
+        grantId: credential?.type === 'access_token' ? credential.grantId : null,
+      },
+      resource: delegated === undefined ? 'web' : delegated.delegation.resource,
+      scopes: delegated === undefined ? [] : [...delegated.delegation.scopes].sort(),
+      restrictions:
+        restrictions === undefined
+          ? { tiers: ['nonprod', 'prod'], targets: { kind: 'all' } }
+          : {
+              tiers: [...restrictions.tiers].sort(),
+              targets:
+                restrictions.targets.kind === 'list'
+                  ? { kind: 'list', targetIds: [...restrictions.targets.targetIds].slice(0, 200) }
+                  : { kind: 'all' },
+            },
+      awaitingApproval: rows[0]?.int('n') ?? 0,
+    } as CallerCredential
+  }
+
+  /**
+   * `plan_explain` (maturation AGT): the read of `plan.get`, explained from
+   * the plan's own stored policy evaluation; evaluates and stores nothing.
+   */
+  async planExplanation(caller: Caller, planId: string): Promise<PlanExplanation> {
+    return this.#d.auth.store.transaction('application.plan.explain', async (tx) => {
+      const plan = isId('pln', planId) ? await readPlan(tx, planId) : undefined
+      // The same rule as plan.get: readable with the read permission of its kind, never by id alone.
+      if (
+        plan === undefined ||
+        !(await this.#mayRead(tx, caller, 'plan.get', plan.kind, {
+          kind: 'plan',
+          subject: subjectOf(plan),
+        }))
+      ) {
+        throw new OperationError('PLAN_NOT_FOUND')
+      }
+      const operations = await operationsOfPlans(tx, [plan.planId])
+      const read = planRead(await planView(tx, plan), operations.get(plan.planId))
+      // UXT-5 F10: whether the person behind this plan may approve it themselves, from the
+      // effective parameter of approval.self-approval at the plan's target (null: not knowable).
+      let selfApproval: boolean | null = null
+      const target =
+        read.subject.targetId === null ? undefined : await findTarget(tx, read.subject.targetId)
+      if (target !== undefined) {
+        const scope = {
+          productId: target.productId,
+          projectId: target.projectId,
+          environmentId: target.environmentId,
+          targetId: target.targetId,
+        }
+        const params = resolveParams(
+          approvalSelfApproval,
+          await readPolicySettings(tx, scope),
+          scope,
+        )
+        if (params.ok && typeof params.value['allowed'] === 'boolean') {
+          selfApproval = params.value['allowed']
+        }
+      }
+      return explainPlan(read, plan.body, principalOf(caller).client, { selfApproval })
+    })
   }
 
   async installation(caller: Caller): Promise<Installation> {
@@ -1525,6 +1623,8 @@ export class Application {
       readonly kind?: string | undefined
       readonly state?: string | undefined
       readonly actor?: 'self' | 'any' | undefined
+      readonly planId?: string | undefined
+      readonly client?: string | undefined
       readonly limit?: number | undefined
       readonly cursor?: string | undefined
     },
@@ -1552,6 +1652,8 @@ export class Application {
             AND ($3::text IS NULL OR o.state = $3)
             AND ($4::text IS NULL OR o.actor_id = $4)
             AND ($5::text IS NULL OR o.operation_id < $5)
+            AND ($7::text IS NULL OR o.plan_id = $7)
+            AND ($8::text IS NULL OR o.client_id = $8)
           ORDER BY o.operation_id DESC
           LIMIT $6`,
         [
@@ -1561,6 +1663,8 @@ export class Application {
           query.actor === 'self' ? identity : null,
           after,
           SCAN_LIMIT + 1,
+          query.planId ?? null,
+          query.client ?? null,
         ],
       )
       let scanned = 0
@@ -1929,6 +2033,7 @@ export class Application {
       readonly kind?: string | undefined
       readonly state?: string | undefined
       readonly actor?: 'self' | 'any' | undefined
+      readonly client?: string | undefined
       readonly limit?: number | undefined
       readonly cursor?: string | undefined
     },
@@ -1950,6 +2055,7 @@ export class Application {
             AND ($3::text IS NULL OR state = $3)
             AND ($4::text IS NULL OR actor_id = $4)
             AND ($5::text IS NULL OR plan_id < $5)
+            AND ($7::text IS NULL OR client_id = $7)
           ORDER BY plan_id DESC
           LIMIT $6`,
         [
@@ -1959,6 +2065,7 @@ export class Application {
           query.actor === 'self' ? identity : null,
           after,
           SCAN_LIMIT + 1,
+          query.client ?? null,
         ],
       )
       const items: PlanView[] = []
@@ -2732,14 +2839,15 @@ export class Application {
         { kind: 'plan', subject: subjectOf(plan) },
         plan.kind,
       )
-      await withdrawPlan(
-        tx,
-        planId,
-        registryOperationActor(actorFor(caller, plan.kind, plan.actionClass)),
-        {
-          clock: this.#d.policy.clock,
-        },
-      )
+      const actor = registryOperationActor(actorFor(caller, plan.kind, plan.actionClass))
+      // Maturation AGT (UXT-5 F11): withdrawing again what its creator already withdrew is the
+      // same answer, not a refusal (a retry after a lost answer); nothing is written again.
+      if (plan.state === 'withdrawn' && sameCaller(plan.actor, actor)) {
+        return planView(tx, plan)
+      }
+      await withdrawPlan(tx, planId, actor, {
+        clock: this.#d.policy.clock,
+      })
       const after = await readPlan(tx, planId)
       if (after === undefined) {
         throw new OperationError('PLAN_NOT_FOUND')

@@ -1,7 +1,7 @@
-import { meaningfulText } from '@exponetdb/contracts'
 import { Checkbox, Label, Textarea } from '@exponetdb/ui'
 import type { ReactNode } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
+import { meaningfulText } from '../../lib/text/meaningful.ts'
 import { Field, NativeSelect } from './fields.tsx'
 import type { RoleId, ScopeKind } from './people-model.ts'
 

@@ -50,6 +50,7 @@ import {
   BundleSubmissionSchema,
   ProjectDefaultsSchema,
 } from '../manifest/index.ts'
+import { ResolutionSchema } from '../resolution.ts'
 import {
   BackupEntrySchema,
   BackupProtectionSchema,
@@ -1097,6 +1098,10 @@ const MigrationStatusCoreSchema = z.object({
       migrationId: MigrationIdSchema,
       name: name(64, 'Migration name.'),
       checksum: ApplyChecksumSchema,
+      planned: z.boolean().optional().meta({
+        description:
+          'UXT-5 F9: true when an active plan or an unfinished operation for this target names it; false: only known in the project.',
+      }),
     }),
   ),
   mirror: z.object({ inSync: z.boolean(), checkedAt: TimestampSchema }),
@@ -1127,6 +1132,10 @@ export const MigrationStatusSchema = z
         migrationId: MigrationIdSchema,
         name: name(64, 'Migration name.'),
         checksum: ApplyChecksumSchema,
+        planned: z.boolean().optional().meta({
+          description:
+            'UXT-5 F9: true when an active plan or an unfinished operation for this target names it; false: only known in the project.',
+        }),
       }),
     ),
     mirror: z.object({ inSync: z.boolean(), checkedAt: TimestampSchema }),
@@ -1274,7 +1283,8 @@ export const LintFindingSchema = z
     rule: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
     level: z.enum(['error', 'warn', 'info']),
     blocking: z.boolean(),
-    message: z.string().max(1024),
+    // REV-AGT R-7: a lint message can quote statement text and object names of the bundle.
+    message: z.string().max(1024).meta({ untrusted: true }),
     file: z.enum(['migration.yaml', 'up.sql', 'verify.sql', 'down.sql']).nullable(),
     statementIndex: z.int().min(0).nullable(),
     code: LintCodeSchema.optional(),
@@ -1353,16 +1363,14 @@ export const ActorSchema = z
       identityId: IdentityIdSchema,
       kind: z.enum(['human', 'service']),
       via: z.enum(['web', 'rest', 'mcp', 'cli', 'ci']).meta({
-        description:
-          'The client the identity acted through; a service account acts through `ci` (an API key or a machine grant).',
+        description: 'The client the identity acted through (ci: a service account).',
       }),
     }),
     z.object({
       identityId: z.null(),
       kind: z.literal('system'),
       via: z.literal('system').meta({
-        description:
-          'ExponetDB itself (a worker reconciliation, such as suspending writes to a target whose identity marker no longer matches); never a person or a service account.',
+        description: 'ExponetDB itself (a worker), no identity.',
       }),
     }),
   ])
@@ -1403,11 +1411,10 @@ export const PlanViewSchema = z
     approvals: z.object({ required: z.int().min(0), given: z.int().min(0) }),
     change: z.object({ content: JsonValueSchema, analysis: JsonValueSchema }).optional().meta({
       description:
-        'Content and analysis of the plan: the exact change and its analysis (access, registry, target and node kinds; Wave 6: the migration kinds, whose content names bundles by digest and never carries SQL text).',
+        'The exact change and its analysis; migration content names bundles by digest, never SQL.',
     }),
     policyRules: z.array(PolicyRuleResultSchema).max(128).optional().meta({
-      description:
-        'Wave 6: the rules that did not pass (fail, unknown, warn) with their message, remediation and whether break-glass may override them; why a plan is denied or what it requires.',
+      description: 'The rules that did not pass (fail, unknown, warn), with remediation.',
     }),
   })
   .meta({ id: 'PlanView' })
@@ -1438,8 +1445,40 @@ export const OperationNextActionSchema = z
   .meta({
     id: 'OperationNextAction',
     description:
-      'Wave 6, additive: what a person does next, derived from the state and the outcomes. `wait`: the server is still working (queued, running, verifying, reconciling); `approve`: an approval is pending; `inspect`: needs attention, a person decides; `resume`: a non-transactional migration stopped part-way (an explicit resume plan); `forward_fix`: applied but verification failed (never a rollback by default); `replan`: nothing was applied, fix the cause and plan again; `none`: finished.',
+      'What a person does next. wait: the server works; approve: a person approves; inspect: a person decides; resume: stopped part-way, plan a resume; forward_fix: applied, verification failed; replan: plan again (nothing applied, or the approval was rejected or expired); none: done.',
   })
+
+/** Maturation AGT, additive: the approval round of an operation, when its plan required one. */
+export const OperationApprovalSchema = z
+  .object({
+    required: z.int().min(0),
+    given: z.int().min(0),
+    outcome: z.enum(['pending', 'approved', 'rejected', 'expired', 'withdrawn']),
+    expiresAt: TimestampSchema.nullable(),
+  })
+  .meta({ id: 'OperationApproval', description: 'Rejected or expired: plan consumed.' })
+
+/** Maturation AGT (UXT-5 F5), additive: why an operation failed, as its refusal would have said. */
+export const OperationFailureSchema = z
+  .object({
+    code: z.string().regex(/^[A-Z][A-Z0-9_]{1,63}$/),
+    message: z.string().max(1024),
+    remediation: z.string().max(1024).optional(),
+    changedBindings: z
+      .array(z.string().regex(/^[a-zA-Z][a-zA-Z0-9.]{0,63}$/))
+      .max(32)
+      .optional(),
+  })
+  .meta({ id: 'OperationFailure' })
+
+/** Maturation AGT, additive: a queued operation waits behind one that only a person can move on. */
+export const OperationBlockedBySchema = z
+  .object({
+    operationId: OperationIdSchema,
+    state: z.enum(['needs_attention', 'needs_reconciliation']),
+    actor: z.enum(['person', 'operator']),
+  })
+  .meta({ id: 'OperationBlockedBy', description: 'Waits behind a stuck operation.' })
 
 export const OperationSchema = z
   .object({
@@ -1473,15 +1512,14 @@ export const OperationSchema = z
         'Per-migration apply and verification outcomes of a migration operation (Wave 6), in plan order.',
     }),
     observedAt: TimestampSchema.optional().meta({
-      description: 'Wave 6, additive: when the server read this state (the Control Store clock).',
+      description: 'When the server read this state.',
     }),
     lastEventId: z
       .string()
       .regex(/^(0|[1-9][0-9]{0,18})$/)
       .optional()
       .meta({
-        description:
-          'Wave 6, additive: the newest event of the operation (monotonic); a watcher that sees it unchanged knows nothing happened since.',
+        description: 'The newest event id; unchanged means nothing happened.',
       }),
     nextAction: OperationNextActionSchema.optional(),
     verifications: z
@@ -1492,6 +1530,11 @@ export const OperationSchema = z
         description:
           "Part A follow-up 3, additive: the verification runs of a migration operation (the Control Store's mirror of the target's history), newest last, each with its failing expectations, so a failed verification says what failed.",
       }),
+    clientId: OAuthClientIdSchema.nullable().optional(),
+    failure: OperationFailureSchema.optional(),
+    approval: OperationApprovalSchema.optional(),
+    blockedBy: OperationBlockedBySchema.optional(),
+    resolution: ResolutionSchema.optional(),
   })
   .meta({
     id: 'Operation',
@@ -2721,8 +2764,7 @@ export type RawStatement = z.infer<typeof RawStatementSchema>
  */
 export const PlanReadSchema = PlanViewSchema.extend({
   operationId: OperationIdSchema.nullable().optional().meta({
-    description:
-      'Wave 8, additive: the operation that applied the plan (at most one per plan); null while the plan was not applied.',
+    description: 'The operation that applied the plan; null before.',
   }),
 }).meta({ id: 'PlanRead' })
 

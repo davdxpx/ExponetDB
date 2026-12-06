@@ -63,29 +63,43 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // target_memory_unlimited; only the data reader's list holds it.
 // Re-pinned 2026-11-03 (ADR-0039): target_get at toolVersion 2, its result names the target's mode
 // (managed or observed) and its description the refusal TARGET_OBSERVED_ONLY; every list holds it.
-// Re-pinned 2026-12-05 (maturation F-3): audit_search at toolVersion 3, its events carry `access`
-// (who got what in an access change), and its description says the completions of access changes
-// name the applier as actor (REV-ACC R-4); every list holding audit_search changes.
+// Re-pinned 2026-12-05 (maturation AGT): the plan and operation tools carry operationId, approval,
+// blockedBy, resolution, operation_get bounded verification results, operation_list a planId filter.
+// Re-pinned 2026-12-05 (maturation AGT, wave M): whoami, plan_explain, findings_list, drift_checks_list
+// for every reader; bundles_list, bundle_ingest and migration_resume_plan where migrations scopes are held
+// (the project tools only for a grant covering both tiers: a restricted grant never covers a project).
+// Re-pinned 2026-12-05 (maturation AGT): migration_plan, plan_apply, operation_get and operation_list
+// describe the recovery path, idempotency keys, resolution and the own pending approvals.
+// Re-pinned 2026-12-05 (maturation AGT, UXT-5 follow-up): plan_list for every plan reader; operations
+// carry failure; shorter descriptions of the wave M tools.
+// Re-pinned 2026-12-05 (REV-AGT, UXT-5 rest): migration_validate, operations carry clientId and filter
+// by client, migration_status marks planned ids, plan_explain approval facts; shorter shared
+// descriptions (timestamps, entity ids, observation source) to keep tool-list headroom (REV-AGT P3-3).
+// Re-pinned 2026-12-05 (REV-AGT addendum): plan_list client filter, untrusted lint messages
+// (migration_lint, migration_validate open-world), nextAction values described again.
+// Re-pinned 2026-12-05 (maturation ACC, F-3 and REV-ACC R-4): audit_search at toolVersion 4, its
+// events carry `access` (who got what in an access change) and its description says access
+// completions name the applier as actor; every list holding audit_search changes.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
-    tools: 15,
-    digest: 'sha256:46d575f7544a053a5b993f9dcc56d855dde3affdbcd1911637c92361f53b95af',
+    tools: 20,
+    digest: 'sha256:2025d784b71acfdaf66989da8807ccc80a78aaef31e0ba71465af8f73db0f606',
   },
   'every read, nonprod': {
-    tools: 19,
-    digest: 'sha256:c2462684c42cd0667d507425981a1bd55137e2a6e493701971b3985d2ac5bef0',
+    tools: 25,
+    digest: 'sha256:5644e49299727bc7c82691731cf0f3e9d0366a978b0459a956fdc932ff9e7c18',
   },
   'agent, nonprod': {
-    tools: 25,
-    digest: 'sha256:124f1a7ab9b7709e26fbd7fe236c03cb9998830f070703971a7233663a5473e1',
+    tools: 32,
+    digest: 'sha256:d5296c935159bdfcb162e038d80dbb7fd111eab85af69a443dc9edc5e465d7c9',
   },
   'agent, both tiers': {
-    tools: 26,
-    digest: 'sha256:e3a9a2c2adcb7a2947271dea8b20a58f1e209abeabac9dcd65f90654d3e24fc2',
+    tools: 35,
+    digest: 'sha256:3c539a02c6b2a2c8ec92b33b9c01a56df50dd28ef0bbdee0c724759a4df7bd12',
   },
   'data reader, nonprod': {
-    tools: 22,
-    digest: 'sha256:3a97e9df755f25298f4131ddb150a6355ae8f88c1b06acadff7ecd01b6c71c0a',
+    tools: 28,
+    digest: 'sha256:a1491e752c0260ab8c14ef149a072d20511a8ae2d8bdcd58230f9bfddd4e0bf7',
   },
 }
 
