@@ -221,3 +221,26 @@ The keys did not change; only the files that hold them did.
 - `credentials-page.tsx`: an array of key literals.
 
 **Budgets.** These ceilings were re-measured plus 15 percent because new copy arrived: `catalog-app` 34.4 kB → 40 kB, and `catalog-break-glass` 4.2 kB → 5 kB. The others are unchanged: auth 6.2 of 8, changes 8.5 of 10, data 19.6 of 23, ops 10.9 of 13, admin 16.7 of 20. The entry is 227.9 of 260 kB.
+
+**Checks at `3cadb2be`:**
+
+| Check | Result |
+|---|---|
+| Root `typecheck` | 29 of 29 |
+| `check` | clean |
+| `boundaries` | hold |
+| `verify:generated` | up to date |
+| `golden:history origin/main` | intact against `694e65c` |
+| `apps/web` | **194 files, 2762 tests**, including `catalog-chunks`, `module-scope-keys`, `catalog-failure` and the budget tests |
+| `ui-patterns` | 1161 tests |
+| Build with budgets | green |
+| `test:e2e` | **10 files, 52 tests** |
+
+**Raw-key crawl.** A temporary e2e test, not committed, reused the tour's setup: a real Chromium, signed in as owner with a passkey. It opened 66 addresses:
+
+- every section of the shell;
+- the staging and production pages of a target;
+- a plan and a page not found;
+- 20 mixed-case variants, among them `/ACCESS/roles`, `/Settings/Projects`, `/Infrastructure/Clusters` and `/T/…/SQL`-style paths.
+
+It compared every word of the visible text and of `aria-label`, `title` and `placeholder` with the catalog keys. **No raw key was found.**
