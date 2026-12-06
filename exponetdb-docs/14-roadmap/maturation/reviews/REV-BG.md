@@ -553,3 +553,16 @@ The #86 merge is coherent and no frozen bundle changed.
 - **Fix:** the binding-change kinds (`binding_delete`, and creation and update when the role is
   `owner`) lock the identity `FOR UPDATE` before they touch the binding, which completes the single
   order the round-5 commit describes; and a lock-order test for owner removal next to the erase test.
+
+## 10. Round 6 (`dec3d4d..970b190`, 2026-12-06)
+
+**Verdict: merge.** N-7 is fixed. I found no remaining lock cycle between an activation and any
+path that writes a role binding.
+
+| Item | Result |
+|---|---|
+| The fix | `lockIdentityFirst` in `packages/auth/src/access/operations.ts` locks the identity `FOR UPDATE` before `access.role_binding.create` inserts and before `access.role_binding.delete` revokes (for the delete it resolves the binding's identity in the same statement). This completes the order identity → owner bindings → epoch → sessions and grants. |
+| Every binding-write path | In this tree: create (`operations.ts`, lock first), delete, i.e. owner removal through the access apply path (lock first), erase (`end_for_identity` locks the identity first). The only other write is the bootstrap function of the frozen `access-control` bundle, which updates the identity before it inserts the first owner binding. That is identity first, and no activation can exist before the first owner. No other `INSERT`/`UPDATE auth.role_bindings` in `packages/*/src`, `apps/*/src` or `tooling`. |
+| The test fails on the old order | With only the delete's `lockIdentityFirst` reverted: `N-7` fails (`expected 'failed' to be 'succeeded'`: the removal is the transaction PostgreSQL aborts), 49 others pass. Restored: 50 of 50. |
+| ACC (`feat/maturation-access-lifecycle`, `b0a9799`, not merged) | Its expiry sweep (`packages/auth/src/access/expiry.ts`) locks lapsed bindings `FOR UPDATE SKIP LOCKED` and revokes them, so the revision trigger then updates the identity: binding → identity. No cycle with an activation, because that branch's `role_bindings_owner_never_expires` CHECK keeps owner bindings out of the sweep, and the activation waits on owner bindings only. When ACC is merged, its own copies of the create, delete and erase paths (written before this fix) must keep `lockIdentityFirst` and `end_for_identity`. Any new binding-write path ACC adds for owners (e.g. an expiry extension or role change) must lock the identity first. Check this in the integration review. |
+| Checks on `970b190` | `http-breakglass` 50 passed; `packages/auth` integration 146 passed; `typecheck`, `check`, `secrets` pass; `golden:history origin/main`: 21 frozen bundles byte-identical, nothing newly frozen |
