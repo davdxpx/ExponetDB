@@ -56,7 +56,7 @@ function header(): HTMLElement {
 
 describe('a plan made under a break-glass grant (UXT-4 N3)', () => {
   it('says when the grant ends and that an approval is accepted only until then', async () => {
-    const { container } = mountApp(`/changes/plans/${PLAN}`, grantWorld(grant()))
+    mountApp(`/changes/plans/${PLAN}`, grantWorld(grant()))
     const row = await grantRow()
     expect(row).toHaveAttribute('data-grant-state', 'active')
     expect(row).toHaveTextContent(`Made under break-glass grant ${GRANT}, which ends`)
@@ -68,7 +68,7 @@ describe('a plan made under a break-glass grant (UXT-4 N3)', () => {
     await waitFor(() =>
       expect(within(header()).getByRole('button', { name: 'Approve' })).toBeInTheDocument(),
     )
-    expect(await axeViolations(container)).toEqual([])
+    expect(await axeViolations(document.body)).toEqual([])
   })
 
   it('offers no approval once the server says the grant ended, and says what to do instead', async () => {
