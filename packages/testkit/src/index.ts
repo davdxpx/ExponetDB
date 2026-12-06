@@ -59,6 +59,7 @@ export {
   testTargets,
   testTls,
   uniqueDatabaseName,
+  withClusterGlobalsFrozen,
   withClusterTurn,
   withStatementStatistics,
   withSuperuser,
