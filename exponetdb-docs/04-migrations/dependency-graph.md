@@ -60,6 +60,10 @@ other. That is detected, not prevented:
   when two migrations are mutually unordered (neither is an ancestor of the
   other) and their parsed statements touch the same object (same table, same
   function signature, same policy), the lint asks for an explicit edge.
+  **[DECIDED]** (maturation round 2, UXT-5 N4, 2026-12-06) except when their
+  order is already fixed by the evidence ledger (§5): an applied bundle's
+  manifest can never take the edge (its checksum is frozen), so the lint
+  accepts the order its evidence target applied them in.
 - **Staging order evidence**: the production gate checks that the *relative
   order in which unordered migrations were applied on staging* is either
   irrelevant (no overlap) or reproduced on production (the plan orders them the
@@ -113,6 +117,24 @@ Consequences:
   If overlap exists and no edge was added, the production plan mirrors staging's
   order and fails with `PLAN_STALE`-class error `ORDER_DIVERGES_FROM_EVIDENCE`
   if production's state makes that impossible.
+- **[DECIDED]** (maturation round 2, UXT-5 N4, 2026-12-06; built) The mirror
+  is built for a plan of two or more bundles on a target with an evidence
+  environment when **every** bundle of the plan is applied (unreverted) on the
+  evidence target with the **same checksum**, read from the Control Store's
+  mirror of that ledger at its current generation: the plan runs them in the
+  evidence target's `applied_seq` order (the order is checked against
+  `dependsOn` again and the graph order kept if it does not hold, which a
+  valid ledger cannot produce), and the lint gets that order (`orderedBy`), so
+  two of them touching one object raise no `parallel_object_overlap`. Why this
+  keeps the rules: no applied bundle changes (no checksum, manifest or file is
+  touched; the edge an author would have added is the order the evidence
+  target already proved), production runs exactly the sequence that was
+  applied there, and the evidence rule still requires each checksum applied
+  **and verified** on the evidence target, live, before the plan can pass.
+  When any bundle is not applied there (a new bundle, another revision, a
+  reverted row), nothing changes: the graph order and the overlap finding
+  stand, and the remedy is an explicit edge or one plan per bundle. The plan's
+  order is part of its content (`migrations`), so it is bound by the plan hash.
 - A target may lag behind (production usually does). The pending set is always
   computed per target.
 - A **hotfix applied to production** that never reached staging is a ledger entry
