@@ -127,6 +127,15 @@ behind open transactions and blocks every read and write of the table while
 it waits, up to the bundle's lockTimeout." A plan made before reads "Lock
 severity high." as before.
 
+**[DECIDED]** (maturation round 2, UXT-1 N-07, 2026-12-06) The plan summary
+carries `strongestLock` beside the counted `lockSeverity`: the strongest lock
+any statement takes (migration, statement, mode, severity, relation) and
+`onNewTable` when it is on a table the same transactional bundle created. A
+plan whose only strong lock is a `SHARE` from an index on its own new table
+reads `lockSeverity: none` with `strongestLock` `SHARE`, `high`,
+`onNewTable: true`; the same `CREATE INDEX` on an existing table counts
+(`high`).
+
 **[DECIDED]** (maturation F-12, 2026-12-05) A lock on a table that a statement
 of the **same transactional bundle** created at or before it does not count
 towards the bundle's lock severity (and so not towards the plan's

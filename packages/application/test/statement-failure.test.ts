@@ -1,4 +1,5 @@
-import { KIND_BY_CLASS } from '@exponetdb/migrations-engine'
+import { FAILURE_KINDS, MigrationProgressSchema } from '@exponetdb/contracts'
+import { failureKindOf, KIND_BY_CLASS } from '@exponetdb/migrations-engine'
 import { describe, expect, it } from 'vitest'
 import { statementFailure } from '../src/views.ts'
 
@@ -12,6 +13,7 @@ describe('statementFailure', () => {
       condition: 'undefined_table',
       // Round-2 UXT-1 N-02: a definition error fails the same way again: no retry.
       nextSteps: ['revise', 'discard'],
+      failureKind: 'definition',
     })
   })
 
@@ -19,6 +21,7 @@ describe('statementFailure', () => {
     expect(statementFailure('not_applied', 'MIGRATION_EXECUTION_FAILED', '22P02', true)).toEqual({
       condition: 'invalid_text_representation',
       nextSteps: ['fix_forward'],
+      failureKind: 'data',
     })
     expect(
       statementFailure('not_applied', 'MIGRATION_LOCK_TIMEOUT', '55P03', true)?.nextSteps,
@@ -48,7 +51,7 @@ describe('statementFailure', () => {
 
   it('has no field for message text at all', () => {
     const f = statementFailure('not_applied', 'MIGRATION_EXECUTION_FAILED', 'P0001', false)
-    expect(Object.keys(f ?? {}).sort()).toEqual(['condition', 'nextSteps'])
+    expect(Object.keys(f ?? {}).sort()).toEqual(['condition', 'failureKind', 'nextSteps'])
   })
 
   it('offers retry exactly where running the statement again can succeed, per SQLSTATE class (round 2, UXT-1 N-02)', () => {
@@ -116,5 +119,33 @@ describe('statementFailure', () => {
     // Every class of the table is covered by a case above.
     const covered = new Set(cases.map(([c]) => c.slice(0, 2)))
     for (const cls of Object.keys(KIND_BY_CLASS)) expect(covered.has(cls), cls).toBe(true)
+  })
+
+  it('keeps the failure kinds in one place: the contract enum, the engine classification and the view (round 2)', () => {
+    // Every kind the engine can produce is a contract kind, and every contract kind is produced.
+    const produced = new Set([...Object.values(KIND_BY_CLASS), failureKindOf('ZZ999')])
+    for (const code of ['55P03', '55006', '57P04', '53400']) produced.add(failureKindOf(code))
+    expect([...produced].sort()).toEqual([...FAILURE_KINDS].sort())
+    // The view sends the engine's kind, and it passes the contract.
+    for (const code of ['42P01', '40P01', '53100', '23505', 'XX000']) {
+      const f = statementFailure('not_applied', 'MIGRATION_EXECUTION_FAILED', code, false)
+      expect(f?.failureKind, code).toBe(failureKindOf(code))
+      expect(
+        MigrationProgressSchema.safeParse({
+          migrationId: '01JB2Z6G8M4Q7R9T1V3W5X7Y9Z',
+          name: 'change',
+          applyOutcome: 'not_applied',
+          verificationOutcome: 'not_applicable',
+          statementIndex: 0,
+          sqlstate: code,
+          errorCode: 'MIGRATION_EXECUTION_FAILED',
+          ...f,
+        }).success,
+        code,
+      ).toBe(true)
+    }
+    expect(
+      statementFailure('not_applied', 'MIGRATION_LOCK_TIMEOUT', null, false)?.failureKind,
+    ).toBe('transient')
   })
 })

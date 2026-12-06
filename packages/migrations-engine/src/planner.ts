@@ -33,6 +33,7 @@ import {
   type LockSeverity,
   mergeProceduralReasons,
   proceduralReasons,
+  SEVERITY_ORDER,
   worstSeverity,
 } from '@exponetdb/postgres/parser'
 import {
@@ -343,6 +344,41 @@ function lockBehind(
     }
   }
   return null
+}
+
+/**
+ * The strongest lock of the plan whether it counts or not (round-2 UXT-1 N-07): with
+ * `onNewTable` when it is on a table the same transaction created, so a reader sees why the
+ * counted severity can be lower than a statement's lock. The first of equal severity wins.
+ */
+function strongestLockOf(order: readonly StoredRevision[], report: LintReport) {
+  let best: {
+    migrationId: string
+    statement: number
+    mode: string
+    severity: LockSeverity
+    on: string
+    onNewTable: boolean
+  } | null = null
+  const rank = (s: LockSeverity) => SEVERITY_ORDER.indexOf(s)
+  for (const [i, r] of order.entries()) {
+    const statements = report.bundles[i]?.statements ?? []
+    const path = searchPathOf(r)
+    for (const s of statements) {
+      for (const l of s.locks) {
+        if (best !== null && rank(l.severity) <= rank(best.severity)) continue
+        best = {
+          migrationId: r.migrationId,
+          statement: s.index + 1,
+          mode: l.mode.slice(0, 40),
+          severity: l.severity,
+          on: l.on.slice(0, 130),
+          onNewTable: r.transactional && onNewTable(statements, path, s.index, l.on),
+        }
+      }
+    }
+  }
+  return best
 }
 
 function executionAlias(revision: StoredRevision): string {
@@ -1040,6 +1076,7 @@ export async function planMigrationApply(
   const compatibility = worstCompatibility(perMigration.map((a) => a.compatibility.observed))
   const lockSeverity: LockSeverity = worstSeverity(perMigration.map((a) => a.lockSeverity))
   const lockDetail = lockBehind(order, report, lockSeverity)
+  const strongestLock = strongestLockOf(order, report)
   const consumerCode = [...live.verify.values()].reduce(
     (n, v) => n + (v.resolution?.ok === true ? v.resolution.consumer.length : 0),
     0,
@@ -1190,6 +1227,7 @@ export async function planMigrationApply(
       consumerCodeChecks: consumerCode,
       blockingLints: blockingFindings,
       productionBlockingLints: productionBlockingFindings,
+      strongestLock,
     },
     evidence: [...evidence.items],
     executionRoleExceptions: exceptionsUsed.map((role) => {
