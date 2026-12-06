@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | OD-2, OD-3, OD-9 and OD-19 resolved on 2026-10-05; OD-5 resolved on 2026-10-06; OD-17, OD-18 and OD-20 resolved on 2026-10-07 (Wave 5 entry conditions); OD-23, OD-24 and OD-25 resolved on 2026-10-07 (Wave 5 design); OD-20 and OD-21 added on 2026-10-05; OD-22 added on 2026-10-07 (G4 acceptance); OD-23 to OD-25 added on 2026-10-07 (Wave 5 design); OD-26 added on 2026-10-07 and OD-27 on 2026-10-08 (Wave 5 Phases 5 and 6); OD-28 added on 2026-10-08 (Wave 5 correction F1); OD-6, OD-14, OD-15, OD-16, OD-22 and OD-26 resolved on 2026-10-12 by the owner's Wave 6 order (OD-22's declared-tier field on clusters was an open limit of the G6 acceptance until Wave 8 part 2 implemented it on 2026-10-13); OD-28 resolved on 2026-10-12 at the G5 acceptance (nothing to do on the owner's installation); OD-13 resolved and OD-29 (F9) added and resolved on 2026-10-12 by the owner's Wave 7 order, which also decided the points listed in ["Decisions of the Wave 7 order"](#decisions-of-the-wave-7-order-2026-10-12); OD-30 to OD-37 added on 2026-10-13 (Wave 7 follow-up, after an external test of the live endpoint; OD-30 and OD-31 are already built and wait for the owner's confirmation, the others are not implemented); OD-8: Wave 2 design settled on 2026-10-05, legal setting open; OD-1 and OD-11 resolved and OD-38 and OD-39 added on 2026-10-13 by the owner's Wave 8 order (which named them OD-30 and OD-31; renumbered because the Wave 7 follow-up took OD-30 to OD-37 the same day), which also decided the points listed in ["Decisions of the Wave 8 order"](#decisions-of-the-wave-8-order-2026-10-13); OD-40 added on 2026-10-13 from the Wave 8 CSP spike and resolved the same day by the owner, who also extended OD-22 and decided the points listed in ["Owner decisions in the Wave 8 session"](#owner-decisions-in-the-wave-8-session-2026-10-13); OD-41 to OD-48 added on 2026-10-20 by the Wave 8 completion's Studio parity audit ([`../11-ui/studio-parity.md`](../11-ui/studio-parity.md)); OD-49 added on 2026-10-21 with the owner's decision on the provider list (S11 in ["Owner decisions after the Wave 8 session"](#owner-decisions-after-the-wave-8-session)); OD-50 added on 2026-10-21 with the CLI's scope presets; on 2026-10-21 the owner's Wave 9 order ([`../14-roadmap/orders/wave-9-order.md`](../14-roadmap/orders/wave-9-order.md)) split OD-7 into OD-7a (staging: yes) and OD-7b (production: no applies before Wave 11), decided the engine part of OD-4 (pgBackRest; the storage stays open until the measured spike B0), and added OD-51 (a declared `BYPASSRLS` execution-role exception) and OD-52 (adopting a running pgBackRest setup), both decided by the order's defaults; OD-53 (fingerprint lineage across per-environment owner roles) added on 2026-10-21 by Part A (A5); OD-54 (how an external cluster gains the node agent) added on 2026-10-22 by Part A (A8); OD-55 (procedural code in a migration session can act as any role the migrator holds) added on 2026-10-22 by Part A's review round 3; OD-56 (an excused value outside the fingerprint that changes after the review) added on 2026-10-24 by the review of Part A follow-up 3; on 2026-10-26 the owner's Wave 9 Part B order decided OD-8 (technical default option (a); the legal review stays open as EXTERNAL LEGAL REVIEW), OD-53 (a), OD-54 (a), OD-55 (c) with (d) and OD-56 (a), and kept the storage part of OD-4 open (it blocks the full G9 acceptance; see ["Owner decisions of the Wave 9 Part B order"](#owner-decisions-of-the-wave-9-part-b-order-2026-10-26)); OD-57 (an advisor run's scope) added on 2026-10-27 by the Part B review F-4; OD-58 to OD-67 added on 2026-10-28 by the test campaign fixes; OD-68 to OD-70 added on 2026-11-02 by the verification campaign fixes and decided the same day under the owner's delegation to the fix session; OD-71 (the Wave 11 path from an observed target to a managed one) added on 2026-11-04 by the reviews of ADR-0039; OD-72 (a production baseline that covers bundles) added and resolved on 2026-11-04 with the owner's decisions of the REOSA production session (P1 amends OD-7b for REOSA production on `reos-db-01`); all other entries wait for the owner |
+| Status | OD-2, OD-3, OD-9 and OD-19 resolved on 2026-10-05; OD-5 resolved on 2026-10-06; OD-17, OD-18 and OD-20 resolved on 2026-10-07 (Wave 5 entry conditions); OD-23, OD-24 and OD-25 resolved on 2026-10-07 (Wave 5 design); OD-20 and OD-21 added on 2026-10-05; OD-22 added on 2026-10-07 (G4 acceptance); OD-23 to OD-25 added on 2026-10-07 (Wave 5 design); OD-26 added on 2026-10-07 and OD-27 on 2026-10-08 (Wave 5 Phases 5 and 6); OD-28 added on 2026-10-08 (Wave 5 correction F1); OD-6, OD-14, OD-15, OD-16, OD-22 and OD-26 resolved on 2026-10-12 by the owner's Wave 6 order (OD-22's declared-tier field on clusters was an open limit of the G6 acceptance until Wave 8 part 2 implemented it on 2026-10-13); OD-28 resolved on 2026-10-12 at the G5 acceptance (nothing to do on the owner's installation); OD-13 resolved and OD-29 (F9) added and resolved on 2026-10-12 by the owner's Wave 7 order, which also decided the points listed in ["Decisions of the Wave 7 order"](#decisions-of-the-wave-7-order-2026-10-12); OD-30 to OD-37 added on 2026-10-13 (Wave 7 follow-up, after an external test of the live endpoint; OD-30 and OD-31 are already built and wait for the owner's confirmation, the others are not implemented); OD-8: Wave 2 design settled on 2026-10-05, legal setting open; OD-1 and OD-11 resolved and OD-38 and OD-39 added on 2026-10-13 by the owner's Wave 8 order (which named them OD-30 and OD-31; renumbered because the Wave 7 follow-up took OD-30 to OD-37 the same day), which also decided the points listed in ["Decisions of the Wave 8 order"](#decisions-of-the-wave-8-order-2026-10-13); OD-40 added on 2026-10-13 from the Wave 8 CSP spike and resolved the same day by the owner, who also extended OD-22 and decided the points listed in ["Owner decisions in the Wave 8 session"](#owner-decisions-in-the-wave-8-session-2026-10-13); OD-41 to OD-48 added on 2026-10-20 by the Wave 8 completion's Studio parity audit ([`../11-ui/studio-parity.md`](../11-ui/studio-parity.md)); OD-49 added on 2026-10-21 with the owner's decision on the provider list (S11 in ["Owner decisions after the Wave 8 session"](#owner-decisions-after-the-wave-8-session)); OD-50 added on 2026-10-21 with the CLI's scope presets; on 2026-10-21 the owner's Wave 9 order ([`../14-roadmap/orders/wave-9-order.md`](../14-roadmap/orders/wave-9-order.md)) split OD-7 into OD-7a (staging: yes) and OD-7b (production: no applies before Wave 11), decided the engine part of OD-4 (pgBackRest; the storage stays open until the measured spike B0), and added OD-51 (a declared `BYPASSRLS` execution-role exception) and OD-52 (adopting a running pgBackRest setup), both decided by the order's defaults; OD-53 (fingerprint lineage across per-environment owner roles) added on 2026-10-21 by Part A (A5); OD-54 (how an external cluster gains the node agent) added on 2026-10-22 by Part A (A8); OD-55 (procedural code in a migration session can act as any role the migrator holds) added on 2026-10-22 by Part A's review round 3; OD-56 (an excused value outside the fingerprint that changes after the review) added on 2026-10-24 by the review of Part A follow-up 3; on 2026-10-26 the owner's Wave 9 Part B order decided OD-8 (technical default option (a); the legal review stays open as EXTERNAL LEGAL REVIEW), OD-53 (a), OD-54 (a), OD-55 (c) with (d) and OD-56 (a), and kept the storage part of OD-4 open (it blocks the full G9 acceptance; see ["Owner decisions of the Wave 9 Part B order"](#owner-decisions-of-the-wave-9-part-b-order-2026-10-26)); OD-57 (an advisor run's scope) added on 2026-10-27 by the Part B review F-4; OD-58 to OD-67 added on 2026-10-28 by the test campaign fixes; OD-68 to OD-70 added on 2026-11-02 by the verification campaign fixes and decided the same day under the owner's delegation to the fix session; OD-71 (the Wave 11 path from an observed target to a managed one) added on 2026-11-04 by the reviews of ADR-0039; OD-72 (a production baseline that covers bundles) added and resolved on 2026-11-04 with the owner's decisions of the REOSA production session (P1 amends OD-7b for REOSA production on `reos-db-01`); OD-78 to OD-82 added on 2026-12-05 by the security workstream (SEC) of the maturation initiative (OD-74 to OD-77 are left to the proposals of its break-glass report); all other entries wait for the owner |
 | Read before | [`../14-roadmap/implementation-waves.md`](../14-roadmap/implementation-waves.md) |
 
 Only real decisions are listed: questions where the answer changes the design,
@@ -97,6 +97,14 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-76 | The set of rules break-glass may override (maturation BG) | **open**; provisional decision D-4 built | (a) the code's set (five tagged rules), never an approval requirement, never the critical cooling period, the documents corrected to the code; within it D-19: no grant for connection plans, the terminate statement never ends replication or backup sessions; (b) a wider set | nothing blocked; default (a) is built | yes, (a) recommended |
 | OD-77 | Numeric defaults of break-glass (maturation BG) | **open**; provisional decision D-5 built as policy parameters | (a) as built: risk tiers elevated 120 min / 10 uses, high 60 / 5, critical 30 / 3, degraded 30 / 3; default 1 use (D-17); one active grant per person and target; 4 activations and 360 grant-minutes per day; review due at the end, overdue after 7 days; escalation after 15 minutes; (b) other values (owner-only parameter changes) | nothing blocked; default (a) is built | yes |
 | OD-70 | Control Store disk and bundle ingest | **decided** 2026-11-02, see the section (verification campaign VC-001, S6-D2, C1-D2) | built for confirmation: every ingest audited, 64 MiB per identity per 24 h; open: the quota value, disk thresholds and a disk component in installation health, restart policy and a WAL volume, an audited purge of never-planned revisions despite the append-only rule, a general REST rate limit, P0 or P1 | confirm the built part; warn at 80 % and refuse ingest at 90 % from a configured volume size; purge only revisions no plan references, human-only with re-authentication; P1 |
+| OD-78 | Four eyes through one's own agent (maturation SEC-03) | open (2026-12-05); nothing is built | (a) with `approval.self-approval` set to `allowed: false`, the plan's person counts as self whatever client proposed the plan (a new `same_person` column in an additive bundle, rule version 2); the default `allowed: true` and OD-9 stay as they are | nothing (only an owner who sets `allowed: false` is affected) | yes |
+| OD-79 | Targeted lockout of a known account (maturation SEC-09) | open (2026-12-05); nothing is built | (b) a lockout bars only the password factor: an enrolled passkey still signs in during the 15 minutes; recheck with OD-21 | nothing | yes |
+| OD-80 | Maximum lifetime of production-capable API keys and machine grants (maturation SEC-08) | open (2026-12-05); nothing is built | (b) 90 days at most for a key or machine grant holding any `:prod` scope, 365 days for the others; existing keys keep their expiry | nothing | yes |
+| OD-81 | Node scopes at MCP consent (maturation SEC-02) | open (2026-12-05); the engine part is built | (a) mark `nodes.plan` and `nodes.operate:*` not MCP-grantable, so consent no longer offers an MCP client scopes the engine refuses it anyway; scope names stay | nothing | yes |
+| OD-82 | Refusing an unverified Control Store connection by default (maturation SEC-07) | open (2026-12-05); the staged part is built | (a) refuse by default in the first release after every known installation set `EXPONETDB_CONTROL_STORE_TLS=disable` or `sslmode=verify-full`, announced in the release notes as a breaking change | nothing (a planned breaking change) | yes |
+| OD-83 | Worker concurrency lanes (maturation STB-07, ADR-0041) | open (2026-12-05); nothing is built | (c) one operation at a time, as today (default if undecided) | nothing | yes |
+| OD-84 | Retention of system refresh operations (maturation STB-10) | open (2026-12-05); nothing is built | (c) nothing is deleted (default if undecided) | nothing | yes |
+| OD-85 | A dispatch re-check for the access kinds (maturation STB-05) | open (2026-12-05); the exemption is pinned by a test | the exemption stays, pinned by `dispatch-coverage.test.ts` (default if undecided) | nothing | yes |
 | OD-90 | Class of declaring a **non-production** cluster tier (maturation APR, walkthrough UXT-2 F5) | **open**, proposal | `registry.cluster.declare_tier` is `high` (typed confirmation of the cluster, 15-minute plan) whatever tier is declared; proposal: `standard` when declaring `nonprod` on a cluster without a live production target, `high` otherwise. Lowers a requirement: owner only, not done | nothing blocked | yes |
 | OD-91 | Class of decommissioning a **non-production** target (UXT-2 F5) | **open**, proposal | `target.decommission` is `critical` (two typed strings, human only) on every tier although its page says it changes nothing in the database; proposal: `high` for a nonprod target, `critical` stays for production. Lowers a requirement: owner only, not done | nothing blocked | yes |
 | OD-92 | A plan for credential submissions (UXT-2 F5) | **open**, proposal | submitting a role password through the write-only endpoint needs no plan and no confirmation although a wrong value can cut the worker off; proposal: show what it replaces and confirm in the Web App (raising only; a plan would change the write-only flow, so it is asked first) | nothing blocked | yes |
@@ -2258,6 +2266,110 @@ History:
   acknowledgement. (b) Other values, set by the owner as policy parameters.
 - **Default if undecided.** (a), as built (D-5, D-17).
 - **Owner check.** Confirm (a) or name other values; a change that lowers safety is owner-only.
+
+## OD-78. Four eyes through one's own agent
+
+- **Status.** OPEN (2026-12-05, maturation initiative, security workstream SEC, finding SEC-03).
+  Nothing is built; the numbers OD-74 to OD-77 are left to the break-glass report's proposals.
+- **Question.** **[OBSERVED]** `self_approval` is computed only when the plan's actor client is
+  `web` or `cli` (bundle `plan-approvals`, `packages/auth/src/approvals.ts` `isSelfApproval`); a
+  plan an agent proposed is never a self-approval ([OD-9](#od-9-approval-model-for-a-one-person-organization)
+  makes "my agent proposed, I approve" legitimate, and `access.int.test.ts` pins it). With the
+  rule `approval.self-approval` set to `allowed: false` ("another human must approve"), admin A
+  can still approve their own production change by letting their own MCP client propose it:
+  the trigger records `self_approval = false` and the rule never fires. A `critical` plan is not
+  affected (dispatch refuses a critical plan whose actor is an agent). Should the stricter
+  setting also catch a plan of the same person's agent?
+- **Options.**
+  - (a) When `allowed` is `false`, "approver identity = plan actor identity" counts as self
+    whatever the client: a new trigger column `same_person` in an additive Control Store bundle
+    and the rule at version 2. The default (`allowed: true`) and OD-9 are unchanged.
+  - (b) Keep it as is and document that `allowed: false` covers plans made in the Web App and
+    the CLI only.
+  - (c) Make "same person" the rule for every setting, including the default: reverses OD-9.
+- **Recommendation.** (a): the owner who asks for four eyes gets four eyes; nobody else notices.
+- **Regression test once decided.** In `access.int.test.ts`, with `allowed: false`, a plan an MCP
+  client of person A proposed and A approves is refused.
+
+## OD-79. Targeted lockout of a known account
+
+- **Status.** OPEN (2026-12-05, maturation SEC-09). Nothing is built.
+- **Question.** **[OBSERVED]** Ten failed sign-ins within 15 minutes lock the account's `acct`
+  and `idn` buckets for 15 minutes (`packages/auth/src/ratelimit.ts`); the address bucket trips
+  only at 100. Anyone who knows the owner's address can keep the owner signed out from a few
+  addresses, and the lockout notification reaches no one while OD-21 is open
+  (`failures.ts` records it as `unavailable`). The trade-off is documented
+  ([`identity.md`](../08-auth-and-security/identity.md) §2). Should a lockout bar every factor?
+- **Options.**
+  - (a) As today: the whole account is locked.
+  - (b) A lockout bars only the password factor; an enrolled passkey (phishing-resistant, not
+    guessable) still signs in while the password is locked.
+  - (c) (b) plus a lockout counted per address and account pair, so a distant attacker locks
+    only their own attempts.
+- **Recommendation.** (b) now, recheck (c) once OD-21 gives the lockout notification a channel.
+- **Regression test once decided.** A locked account signs in with its passkey and is refused
+  with its password until the lock ends.
+
+## OD-80. Maximum lifetime of production-capable API keys and machine grants
+
+- **Status.** OPEN (2026-12-05, maturation SEC-08). Nothing is built.
+- **Question.** **[DECIDED]** today ([`identity.md`](../08-auth-and-security/identity.md) §5):
+  a machine grant and an API key live at most 365 days (default 90), whatever their scopes. A
+  key holding `migrations.apply:prod` or `nodes.operate:prod` is a one-year production
+  credential stored in a CI system. Production writes by a non-human still need an approval
+  (`migration.agent-production`, `node.prod-apply-approval`), but the low-class production
+  actions without approval (D-D1-2: `connections.cancel`, `backup.verify`,
+  `backup.catalog.refresh`, `node.inspect`) do not. Should a production-capable key live
+  shorter?
+- **Options.**
+  - (a) As today: 365 days at most for every key and machine grant.
+  - (b) 90 days at most for a key or machine grant holding any `:prod` scope; 365 for the
+    others. Keys that exist keep their expiry; the creation form explains the limit.
+  - (c) (b) with 30 days.
+- **Recommendation.** (b): a quarterly rotation of production credentials is common practice and
+  is the default already.
+- **Regression test once decided.** Creating a key with a `:prod` scope and an expiry beyond the
+  limit is refused with `VALIDATION_FAILED`; without a `:prod` scope it is accepted.
+
+## OD-81. Node scopes at MCP consent
+
+- **Status.** OPEN (2026-12-05, maturation SEC-02). Built in the same change: the engine
+  refuses an MCP client `node.plan` and every `nodes.operate` kind, also through `plan.apply`,
+  `plan.withdraw` and `operation.cancel` (**[DECIDED]** by
+  [OD-29](#od-29-node-changes-by-machine-callers-through-mcp-g5-follow-up-f9) (c), now enforced
+  by the engine), and `node.inspect`, a read job (**[OPEN: D-SEC-2]**, a provisional [decision](../14-roadmap/maturation/decisions.md): OD-29 (c) names plans and
+  applies; no MCP tool calls `node.inspect`, the owner confirms the tightening). Open is the
+  consent side.
+- **Question.** `nodes.plan` (`delegable`) and `nodes.operate:nonprod`/`:prod` (`tiered`) are
+  still MCP-grantable, so the consent page can offer an MCP client scopes that now grant it
+  nothing on a node. Should consent stop offering them?
+- **Options.**
+  - (a) Mark `nodes.plan` and `nodes.operate:*` `mcpGrantable: false`: consent no longer offers
+    them to an MCP client and existing MCP grants that list them keep a scope without effect.
+    Scope names stay stable.
+  - (b) Keep them grantable (a future wave may serve node reads through `nodes.plan`).
+- **Recommendation.** (a): a scope a person consents to should mean something; a later wave that
+  serves node work through MCP reopens OD-29 anyway.
+
+## OD-82. Refusing an unverified Control Store connection by default
+
+- **Status.** OPEN (2026-12-05, maturation SEC-07). **[OPEN: D-SEC-3]** for this release, built
+  (staged, taken by the orchestrating session after its review; owner check pending): a Control Store URL to another host that does not
+  verify the server starts with a startup warning and the readiness finding
+  `control_store_plaintext` or `control_store_unverified`; `EXPONETDB_CONTROL_STORE_TLS=require`
+  refuses it, `disable` acknowledges plaintext on a private network
+  ([deployment.md §2](../12-operations/deployment.md#2-configuration)).
+- **Question.** When does refusal become the default, given that it is a breaking change: an
+  installation that set neither `disable` nor `verify-full` stops starting?
+- **Options.**
+  - (a) In the first release after every known installation (today `reos-01`) set `disable`
+    or `verify-full` and its readiness no longer shows the finding; announced in the release
+    notes as a breaking change.
+  - (b) At a fixed date or wave (for example Wave 11), whatever the installations show.
+  - (c) Never: keep the warning as the default and `require` as an opt-in.
+- **Recommendation.** (a): the finding tells the owner when it is safe; nobody is surprised.
+- **Regression test once decided.** The default case of `config.test.ts` turns from "starts,
+  marked plaintext" into "refused with `tls_required`".
 
 ## OD-83. Worker concurrency lanes
 

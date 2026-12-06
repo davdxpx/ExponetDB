@@ -1960,7 +1960,6 @@
       "clientKinds": [
         "web",
         "cli",
-        "mcp",
         "ci"
       ],
       "effect": "control_record",
@@ -2948,7 +2947,6 @@
       "clientKinds": [
         "web",
         "cli",
-        "mcp",
         "ci"
       ],
       "effect": "consequential",
@@ -2984,7 +2982,6 @@
       "clientKinds": [
         "web",
         "cli",
-        "mcp",
         "ci"
       ],
       "effect": "consequential",
@@ -3020,7 +3017,6 @@
       "clientKinds": [
         "web",
         "cli",
-        "mcp",
         "ci"
       ],
       "effect": "consequential",
@@ -3056,7 +3052,6 @@
       "clientKinds": [
         "web",
         "cli",
-        "mcp",
         "ci"
       ],
       "effect": "consequential",
@@ -3095,7 +3090,6 @@
       "clientKinds": [
         "web",
         "cli",
-        "mcp",
         "ci"
       ],
       "effect": "consequential",
@@ -3130,7 +3124,6 @@
       "clientKinds": [
         "web",
         "cli",
-        "mcp",
         "ci"
       ],
       "effect": "consequential",
@@ -3165,7 +3158,6 @@
       "clientKinds": [
         "web",
         "cli",
-        "mcp",
         "ci"
       ],
       "effect": "consequential",
@@ -3200,7 +3192,6 @@
       "clientKinds": [
         "web",
         "cli",
-        "mcp",
         "ci"
       ],
       "effect": "consequential",
@@ -3593,7 +3584,6 @@
       "clientKinds": [
         "web",
         "cli",
-        "mcp",
         "ci"
       ],
       "effect": "consequential",
