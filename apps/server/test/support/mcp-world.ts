@@ -78,6 +78,8 @@ export interface WorldOptions {
   readonly pseudonymizer?: boolean
   /** What reading a target (the `registry.target` use case) does instead of the default. */
   readonly target?: (caller: unknown, id: string) => Promise<unknown>
+  /** What authenticating the bearer does instead of the default (a Control Store outage, say). */
+  readonly authenticate?: (token: string, resource: string) => Promise<unknown>
 }
 
 export function world(options: WorldOptions = {}) {
@@ -109,6 +111,7 @@ export function world(options: WorldOptions = {}) {
       },
     },
     authenticateBearer: async (token: string, resource: string) => {
+      if (options.authenticate !== undefined) return options.authenticate(token, resource)
       if (options.discard !== true) seen.push({ token, resource })
       if (token === TOKEN && resource === 'mcp') {
         return principal(options.scopes ?? MCP_BASELINE_SCOPES)
