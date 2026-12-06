@@ -7,6 +7,16 @@
 export const DYNAMIC_KEY_CALLS: Readonly<
   Record<string, { readonly calls: number; readonly reason: string }>
 > = {
+  'src/features/credentials/credentials-page.tsx': {
+    calls: 2,
+    reason:
+      'an array of key literals in this module mapped to list items (the offline hand-over steps)',
+  },
+  'src/features/break-glass/model.ts': {
+    calls: 1,
+    reason:
+      'a key looked up in a literal key map of this module (RULE_KEYS), with a key-literal fallback',
+  },
   'src/app/title.ts': {
     calls: 1,
     reason: 'the route titles: staticData.title key literals of the route files',
@@ -37,9 +47,9 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     reason: 'a key looked up in a literal key map of this module',
   },
   'src/features/changes/operation-page.tsx': {
-    calls: 7,
+    calls: 8,
     reason:
-      'a key looked up in a literal key map of this module (NEXT_ACTIONS, VIA), and sqlstateMeaning from plans/sqlstate.ts, which holds its key literals',
+      'a key looked up in a literal key map of this module (NEXT_ACTIONS, VIA), errorReasonTextKey (OPERATION_ERROR_REASON_TEXT in changes/model.ts) and sqlstateMeaning from plans/sqlstate.ts, which hold their key literals',
   },
   'src/features/changes/operations-page.tsx': {
     calls: 1,

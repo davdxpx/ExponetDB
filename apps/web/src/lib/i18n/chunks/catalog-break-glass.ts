@@ -1,5 +1,9 @@
+import { breakGlassMessages } from '../messages/break-glass.ts'
+
 /**
- * The `break-glass` chunk of the message catalog (`../chunks.ts`): the slot for the break-glass
- * settings and approval copy, empty until that workstream adds its messages part here.
+ * The `break-glass` chunk of the message catalog (`../chunks.ts`): the pages of break-glass
+ * settings, grants and their review.
  */
-export const messages = {} as const
+export const messages = {
+  ...breakGlassMessages,
+} as const

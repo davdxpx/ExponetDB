@@ -199,3 +199,25 @@ The error-code messages (5.3 kB) are their own shared chunk: the operation page'
 | `ui-patterns` | 1161 tests |
 | Build with budgets | green; entry 227.0 of 260 kB, every catalog chunk under its new ceiling |
 | `test:e2e` | **10 files, 52 tests** |
+
+## 8. After merging #92 (DBX) and #93 (BG-UI)
+
+**Break-glass copy.** BG-UI's `breakGlass` part (286 keys) is split by what the shell reaches:
+
+- The 95 keys used by the app-wide banner, its revoke dialog and the break-glass model they import are now the part `breakGlassShell` (`messages/break-glass-shell.ts`) in `catalog-app`, loaded on every signed-in page. `breakGlass.incident` joined them because the step-up page (which loads `app`) uses it.
+- The 190 page-only keys (activation dialog, plan panel, grants, review, inbox, channels) stay in `breakGlass` in `catalog-break-glass`.
+- `chunksForPath` loads `catalog-break-glass` for `/settings/break-glass`, `/settings/notifications` (the inbox), `/approvals` and `/changes/plans` (the plan panel and activation dialog).
+
+The keys did not change; only the files that hold them did.
+
+**Shared dialog.** `FormDialog` (its Cancel label `wave9.dialog.cancel`) is now opened by break-glass and settings pages too. That key moved to a small part `dialogs` in `catalog-app`.
+
+**DBX.** DBX's copy lives in existing parts: the credentials hand-over in `plans` (`app`, which `/credentials` loads), setup, invite and recover in `account` (`auth`), and the infrastructure pages in `infrastructure` (`app`). The guard needed no rule change for them.
+
+**Guard.** No route has a gap, and no real gap is allowlisted. Three modules gained `t()` calls with a non-literal argument; each is listed with its reason:
+
+- `break-glass/model.ts`: a key map with a key-literal fallback;
+- `operation-page.tsx`: `errorReasonTextKey`;
+- `credentials-page.tsx`: an array of key literals.
+
+**Budgets.** These ceilings were re-measured plus 15 percent because new copy arrived: `catalog-app` 34.4 kB → 40 kB, and `catalog-break-glass` 4.2 kB → 5 kB. The others are unchanged: auth 6.2 of 8, changes 8.5 of 10, data 19.6 of 23, ops 10.9 of 13, admin 16.7 of 20. The entry is 227.9 of 260 kB.

@@ -54,14 +54,16 @@ export const BUDGETS: Budgets = {
     // size plus 15 percent, rounded up to a whole kB (REV-WEB-CATALOG-SPLIT F-2); a feature's copy
     // goes into one chunk, and a ceiling moves only with that reason.
     'catalog-auth': 8_000, // sign-in, OAuth, the account: 6.2 kB
-    'catalog-app': 35_000, // the shell of a signed-in page: 30.0 kB
+    // The shell of a signed-in page: 30.0 kB, then 34.4 kB on 2026-12-06 with the break-glass
+    // banner copy (BG-UI, `breakGlassShell`) and the credentials hand-over copy (DBX).
+    'catalog-app': 40_000,
     'catalog-changes': 10_000, // plans, operations, error codes: 8.3 kB
     'catalog-data': 23_000, // schema, SQL, overview, connections, migrations: 19.6 kB
     'catalog-ops': 13_000, // backups, restores, infrastructure plans: 11.0 kB
     'catalog-admin': 20_000, // access, settings, audit: 17.0 kB
-    // The empty break-glass slot (0.1 kB): its workstream sets the ceiling from the measured
-    // size of its copy when it fills the slot.
-    'catalog-break-glass': 1_000,
+    // The break-glass pages: grants, activation, review, the inbox (BG-UI's page-only copy,
+    // `breakGlass`): 4.2 kB on 2026-12-06. Its banner copy is in `catalog-app`.
+    'catalog-break-glass': 5_000,
   },
 }
 

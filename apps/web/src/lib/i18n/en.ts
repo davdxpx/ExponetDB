@@ -12,14 +12,16 @@ import { accessLifecycleMessages } from './messages/access-lifecycle.ts'
 import { accountMessages } from './messages/account.ts'
 import { auditMessages } from './messages/audit.ts'
 import { backupPrerequisitesMessages } from './messages/backup-prerequisites.ts'
-import { bundleDiscardMessages } from './messages/bundle-discard.ts'
 import { breakGlassMessages } from './messages/break-glass.ts'
+import { breakGlassShellMessages } from './messages/break-glass-shell.ts'
+import { bundleDiscardMessages } from './messages/bundle-discard.ts'
 import { changesMessages } from './messages/changes.ts'
 import { clusterAdminMessages } from './messages/cluster-admin.ts'
 import { connectDeniedMessages } from './messages/connect-denied.ts'
 import { connectSheetMessages } from './messages/connect-sheet.ts'
 import { connectionsMessages } from './messages/connections.ts'
 import { coreMessages } from './messages/core.ts'
+import { dialogMessages } from './messages/dialogs.ts'
 import { draftExecutionMessages } from './messages/draft-execution.ts'
 import { errorCodeMessages } from './messages/error-codes.ts'
 import { executionRolesMessages } from './messages/execution-roles.ts'
@@ -75,6 +77,8 @@ export const CATALOG_PARTS = {
   accessAdmin: accessAdminMessages,
   audit: auditMessages,
   breakGlass: breakGlassMessages,
+  breakGlassShell: breakGlassShellMessages,
+  dialogs: dialogMessages,
   settings: settingsMessages,
   resourceForms: resourceFormMessages,
   accessDetail: accessDetailMessages,
@@ -119,6 +123,8 @@ export const en = {
   ...accessAdminMessages,
   ...auditMessages,
   ...breakGlassMessages,
+  ...breakGlassShellMessages,
+  ...dialogMessages,
   ...settingsMessages,
   ...resourceFormMessages,
   ...accessDetailMessages,
