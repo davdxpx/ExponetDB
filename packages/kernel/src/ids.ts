@@ -46,6 +46,7 @@ export const ID_PREFIXES = {
   rau: 'Re-authentication event',
   ent: 'Node enrollment token',
   stu: 'CLI step-up',
+  awn: 'Authorization window (one proof for the apply of a named set of own plans, maturation D-8)',
   imr: 'Legacy import report',
   vfy: 'Migration verification run',
   qry: 'Data read (one read-only query of an agent or a person)',

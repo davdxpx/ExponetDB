@@ -437,7 +437,17 @@ describe('production approval of node operations (F2)', () => {
         ],
       },
     })
-    const applied = await application.apply(cli, plan.id)
+    // Maturation D-12: a production apply from the CLI without a proof of presence is refused.
+    await expect(application.apply(cli, plan.id)).rejects.toMatchObject({ code: 'REAUTH_REQUIRED' })
+    // With the proof a redeemed step-up receipt gives the request (ADR-0026), it is accepted.
+    const attended: Caller = {
+      ...cli,
+      principal: {
+        ...cli.principal,
+        stepUp: { reauthAt: new Date().toISOString(), reauthAgeSeconds: 0 },
+      },
+    } as Caller
+    const applied = await application.apply(attended, plan.id)
     expect(applied.state).toBe('awaiting_approval')
     const approved = await approve(applied.id, plan.planHash)
     expect(approved.status, JSON.stringify(approved.body)).toBe(200)
@@ -533,6 +543,60 @@ describe('production approval of node operations (F2)', () => {
     expect(applied.body).toMatchObject({ state: 'awaiting_approval' })
     await drive()
     expect(await jobsOf(applied.body.id)).toEqual([])
+    await node.stop()
+  })
+
+  /** A declared cluster tier as the `registry.cluster.declare_tier` kind records it (test-only shortcut). */
+  async function declareTier(clusterId: string, tier: 'prod' | 'nonprod') {
+    await asReplica(
+      `UPDATE registry.clusters SET declared_tier = $2, declared_tier_at = clock_timestamp(),
+              declared_tier_by_operation_id = created_by_operation_id
+        WHERE cluster_id = $1`,
+      [clusterId, tier],
+    )
+  }
+
+  it('runs a reload on a declared nonprod cluster without a target without approval (D-10)', async () => {
+    const { w, node } = await setup('unknown')
+    await declareTier(w.clusterId, 'nonprod')
+    const plan = await planReload(w, node)
+    expect(plan.requirements).toEqual([])
+    const applied = await owner.browser.call('POST', `/api/v1/plans/${plan.id}/apply`, {})
+    expect(applied.body).toMatchObject({ state: 'queued' })
+    await drive()
+    expect((await view(applied.body.id)).state).toBe('succeeded')
+    // The server's only cluster is declared nonprod: a node-wide change is nonprod too.
+    expect(await nodePolicySubject(storeOf(db, 'exdb_worker'), { serverId: w.serverId })).toEqual({
+      tier: 'nonprod',
+    })
+    await node.stop()
+  })
+
+  it('takes the stricter of derived and declared tier (D-10)', async () => {
+    // Declared production over nonprod targets: production.
+    const { w, node } = await setup('nonprod')
+    await declareTier(w.clusterId, 'prod')
+    const plan = await planReload(w, node)
+    expect(plan.requirements).toEqual([{ kind: 'approval', count: 1, permission: 'plans.approve' }])
+    await node.stop()
+    // Declared nonprod with a production target: production.
+    const prod = await setup('prod')
+    await declareTier(prod.w.clusterId, 'nonprod')
+    const prodPlan = await planReload(prod.w, prod.node)
+    expect(prodPlan.requirements).toEqual([
+      { kind: 'approval', count: 1, permission: 'plans.approve' },
+    ])
+    await prod.node.stop()
+  })
+
+  it('makes a declared-nonprod plan stale once a production target is placed (D-10)', async () => {
+    const { w, node } = await setup('unknown')
+    await declareTier(w.clusterId, 'nonprod')
+    const plan = await planReload(w, node)
+    expect(plan.requirements).toEqual([])
+    await placeTarget(db, w, 'prod')
+    const applied = await owner.browser.call('POST', `/api/v1/plans/${plan.id}/apply`, {})
+    expect(applied.body?.code).toBe('PLAN_STALE')
     await node.stop()
   })
 

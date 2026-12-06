@@ -1137,6 +1137,16 @@ export const StepUpRequestSchema = z
       .string()
       .regex(/^ent_[0-7][0-9A-HJKMNP-TV-Z]{25}$/)
       .optional(),
+    // Maturation D-8: the plan set of an authorization window (action authorization_window.create).
+    plans: z
+      .array(z.strictObject({ planId: PlanIdSchema, planHash: Sha256DigestSchema }))
+      .min(1)
+      .max(25)
+      // REV-APR R2-P3-2: like the window request, each plan once (a duplicate is a 400, not a 500).
+      .refine((plans) => new Set(plans.map((p) => p.planId)).size === plans.length, {
+        message: 'Each plan once.',
+      })
+      .optional(),
   })
   .meta({ id: 'StepUpRequest' })
 
