@@ -207,3 +207,23 @@ Tests: `apps/server/test/mcp-agent-tools.int.test.ts` "UXT-5 round 2" (both prot
 Shared contract changes (additive): `ActorSchema.agent` (also read by APR's approval views) and
 `PlanExplanation.findings`. The served tool list is 213 322 of 220 000 characters (about 3 %
 headroom); further growth of operation schemas needs trimming or an owner decision on the cap.
+
+## 10. Review REV-AGT round 2 (2026-12-06)
+
+| Finding | Resolution |
+|---|---|
+| P2-1 requester-cancel text on executor aborts | the "Canceled by its requester … nothing ran" text is given only when the state is `canceled` and the cancel event names the requester (`canceledBy` = the operation's actor). `OPERATION_CANCELLED` written by the executor after a lost lease gets a text by its apply outcome: nothing applied (plan again), partially applied (resume with `migration_resume_plan` or reconcile; nothing was rolled back), applied (check with `migration_verify` or fix forward), unknown (a person inspects and reconciles). APR's `failure.reason` variant is kept apart; at APR's merge one implementation stays, and this one is right in every state |
+| P3-2 `sql_cancel` read-only | kept, and documented as a rule in `tool-catalog.md`: it ends only the caller's own read and changes no data or record |
+| P3-3 hints | `migration_verify` is no longer `idempotentHint` (a call without a key is a new operation); `operation_cancel` and `plan_withdraw` stay non-destructive by the documented rule (destructive = changes a target database) |
+| P3-5 `operation_list` row | updated |
+
+Follow-ups (not done here):
+
+- **P3-1** `recordsHistory` is set by hand on the tool contract; a future read that
+  records history without the flag would pass the annotation test. Proposal: an
+  action-level marker (`recordsHistory` on the action catalog) that the use case's
+  write path asserts, so the flag cannot drift from the code.
+- **P3-4** the Web App approvals page warns on `actorClient === 'mcp'`
+  (`apps/web/src/features/approvals/approvals-page.tsx`); it should key on
+  `actor.agent`, so a REST API-key or service request gets the same note. Web
+  workstream, after WEB-1; AGT does not edit `apps/web`.

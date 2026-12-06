@@ -629,7 +629,9 @@ export const MCP_TOOLS = [
     description: `Runs the verify.sql of an applied migration on a target again and returns the operation; observe it with operation_get. The checks run in a READ ONLY transaction that is always rolled back, and only allowlisted built-in functions are accepted, so it changes no data.${UNTRUSTED_NOTE}`,
     action: 'migration.verify',
     restOperationId: 'verifyMigration',
-    annotations: { ...SETTLES, openWorldHint: true },
+    // REV-AGT R2 P3-3: without an idempotencyKey every call is a new operation (and on production
+    // a new approval request), so it is not idempotent.
+    annotations: { ...RECORDS, openWorldHint: true },
     input: z.strictObject({
       target,
       migrationId,

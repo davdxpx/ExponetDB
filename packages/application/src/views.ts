@@ -352,6 +352,10 @@ export async function operationView(
             (SELECT e.detail->'changedBindings' FROM operations.operation_events e
               WHERE e.operation_id = o.operation_id AND e.detail ? 'errorCode'
               ORDER BY e.event_id DESC LIMIT 1) AS changed_bindings,
+            -- REV-AGT R2 P2-1: who canceled, from the same event (a requester's own cancel only).
+            (SELECT e.detail->>'canceledBy' FROM operations.operation_events e
+              WHERE e.operation_id = o.operation_id AND e.detail ? 'errorCode'
+              ORDER BY e.event_id DESC LIMIT 1) AS canceled_by,
             -- Maturation DBX: the reason the kind reported with the code, from the same event.
             (SELECT e.detail->>'reason' FROM operations.operation_events e
               WHERE e.operation_id = o.operation_id AND e.detail ? 'errorCode'
@@ -505,7 +509,14 @@ export async function operationView(
       errorCode,
       row.json('changed_bindings'),
       row.textOrNull('error_reason'),
-      approval?.outcome,
+      {
+        approvalOutcome: approval?.outcome,
+        applyOutcome,
+        canceledByRequester:
+          operationState === 'canceled' &&
+          actorId !== null &&
+          row.textOrNull('canceled_by') === actorId,
+      },
     ),
     ...(approval === undefined ? {} : { approval }),
     ...(blockedBy === undefined ? {} : { blockedBy }),
@@ -1157,12 +1168,53 @@ function blockingFindings(
  * plan the bindings that changed, so an agent learns what changed, not only
  * that it must plan again. Only catalog text, never stored exception text.
  */
+/**
+ * The next step after `OPERATION_CANCELLED`, which two different things write
+ * (REV-AGT R2 P2-1): a cancel before the operation started (its requester's own,
+ * or an approver's rejection: nothing ran), and the executor when its worker
+ * lost the lease while it ran (the state is then `failed`, `needs_attention` or
+ * `verification_failed`, and a non-transactional bundle may be partially
+ * applied). Each gets the text and the recovery its state needs; undefined
+ * leaves the catalog's remediation.
+ */
+function cancelRemediation(
+  state: OperationView['state'],
+  context: {
+    readonly approvalOutcome?: NonNullable<OperationView['approval']>['outcome'] | undefined
+    readonly applyOutcome?: OperationView['applyOutcome'] | undefined
+    readonly canceledByRequester?: boolean
+  },
+): string | undefined {
+  if (state === 'canceled') {
+    // UXT-5 N6: only the cancel event naming the requester is the requester's own.
+    return context.canceledByRequester === true && context.approvalOutcome !== 'rejected'
+      ? 'Canceled by its requester before it started; nothing ran and the plan is consumed. Plan again if the change is still wanted.'
+      : undefined
+  }
+  const lost = 'The worker lost its hold on the operation while it ran.'
+  switch (context.applyOutcome) {
+    case 'not_started':
+    case 'not_applied':
+      return `${lost} Nothing was applied and the plan is consumed. Plan again if the change is still wanted.`
+    case 'partially_applied':
+      return `${lost} Part of the change was applied and nothing was rolled back. Do not plan it again from the start: resume it (migration_resume_plan) or ask your human to reconcile it.`
+    case 'applied':
+      return `${lost} The change was applied; its verification did not finish. Check it with migration_verify, or fix forward; do not apply it again.`
+    default:
+      return `${lost} Whether the change was applied is unknown. Do not plan it again; ask your human to inspect and reconcile the target.`
+  }
+}
+
 export function failureOf(
   state: OperationView['state'],
   errorCode: string | null,
   changed: unknown,
   reported: string | null = null,
-  approvalOutcome?: NonNullable<OperationView['approval']>['outcome'],
+  context: {
+    readonly approvalOutcome?: NonNullable<OperationView['approval']>['outcome'] | undefined
+    readonly applyOutcome?: OperationView['applyOutcome'] | undefined
+    readonly canceledByRequester?: boolean
+  } = {},
 ): { failure?: NonNullable<OperationView['failure']> } {
   if (
     errorCode === null ||
@@ -1177,10 +1229,7 @@ export function failureOf(
   const reason = reported !== null && /^[a-z][a-z0-9_]{0,63}$/.test(reported) ? reported : undefined
   const remediation =
     (errorCode === 'PRECONDITION_FAILED' ? preconditionRemediation(reason) : undefined) ??
-    // UXT-5 N6: a cancel no approver decided was its requester's own; it is not a rejection.
-    (errorCode === 'OPERATION_CANCELLED' && approvalOutcome !== 'rejected'
-      ? 'Canceled by its requester before it started; nothing ran and the plan is consumed. Plan again if the change is still wanted.'
-      : undefined) ??
+    (errorCode === 'OPERATION_CANCELLED' ? cancelRemediation(state, context) : undefined) ??
     remediationOf(errorCode)
   const bindings = Array.isArray(changed)
     ? changed

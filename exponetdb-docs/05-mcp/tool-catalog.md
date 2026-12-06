@@ -172,7 +172,7 @@ cancels one by the `queryId` the agent chose. Every read is audited as
 | `migration_status` | `migrations.read` | RO | `target` | applied, pending, verification status, evidence, drift summary of the target | `GET /targets/{id}/migrations` | 7, served |
 | `migration_plan` | `migrations.plan` | — | `target`, `bundles[]` or `migrationIds[]`, optional `defaults`, `source` (claimed), `lockWaitSeconds`, `idempotencyKey`; no break-glass reference, no lint or invariant override | plan (see planning-and-apply.md §2) with decision and requirements | `POST /targets/{id}/migrations/plans` | 7, served |
 | `migration_rollback_plan` | `migrations.plan` | — | `target`, `migrationId`, optional `idempotencyKey` | rollback plan (rollback digest, analysis, dependants) | `POST /targets/{id}/migrations/{mid}/rollback-plans` | 7, served |
-| `migration_verify` | `migrations.apply:nonprod` / `migrations.apply:prod` | I | `target`, `migrationId`, optional `revision`, `idempotencyKey` | the verification operation; on production it waits for a person's approval (`migration.agent-production`: `verify.sql` reads production data), with the approval link | `POST /targets/{id}/migrations/{mid}/verifications` | 7, served |
+| `migration_verify` | `migrations.apply:nonprod` / `migrations.apply:prod` | — | `target`, `migrationId`, optional `revision`, `idempotencyKey` | the verification operation; on production it waits for a person's approval (`migration.agent-production`: `verify.sql` reads production data), with the approval link | `POST /targets/{id}/migrations/{mid}/verifications` | 7, served |
 
 ## 5. Plans and operations (generic)
 
@@ -182,7 +182,7 @@ cancels one by the `queryId` the agent chose. Every read is audited as
 | `plan_apply` | depends on plan kind and tier: `migrations.apply:nonprod` / `migrations.apply:prod` for the plans of `migration_plan` and `migration_rollback_plan`, the only plans an MCP client creates (a plan is bound to its creator and client; no node plans, OD-29: the engine refuses an MCP client every node kind, SEC-02) | D, I | `planId` | operation handle: state (`queued`, `awaiting_approval` + `approvalUrl`, …) | `POST /plans/{id}/apply` | 7, served |
 | `plan_withdraw` | the identity and client that created the plan, with the plan kind's permission | I | `planId` | withdrawn plan | `POST /plans/{id}/withdraw` | 7, served |
 | `operation_get` | read scope of the kind | RO | `operationId` | state, per-step outcomes (apply/verification), per-migration outcomes (with the L0 `gate` of a migration the pre-commit gate rolled back), events | `GET /operations/{id}` | 7, served |
-| `operation_list` | read scope | RO | filters: target, kind, state, actor (`self` or `any`; absent = any, as REST) | the operations this grant can see, each decided by the engine | `GET /operations` | 7, served |
+| `operation_list` | read scope | RO | filters: target, kind, state, actor (`self` or `any`; absent = any, as REST) | the operations this grant can see, each decided by the engine; items carry no per-migration detail (`migrations`, `verifications`; `operation_get` has it, UXT-5 F16) | `GET /operations` | 7, served |
 | `operation_cancel` | the identity that applied the plan, through the same client kind and the same registered client (another client of the same person is `PLAN_BINDING_ACTOR`), with the plan kind's apply permission (as REST) | I | `operationId` | canceled operation, or the refusal for one that started | `POST /operations/{id}/cancel` | 7, served |
 
 `plan_apply` is idempotent with respect to `planId`. It never accepts parameters
@@ -331,6 +331,22 @@ descriptions of timestamps, entity ids and the observation source were
 shortened so the served list keeps headroom under its bound (208 484 of
 220 000 characters; the Wave 7 subset 147 825, under its old 150 000); the
 tools whose definitions changed were re-versioned.
+
+**[DECIDED]** (maturation AGT, REV-AGT round 2 P3-2 and P3-3, 2026-12-06) The
+remaining hints, stated as rules:
+
+- **`destructiveHint`** is true only for a tool that changes a managed target
+  database: `plan_apply`. `operation_cancel` and `plan_withdraw` consume a plan
+  irreversibly, but they end an ExponetDB record before anything ran and change no
+  target; marking them destructive would make a client discourage the safe step of
+  stopping a change. They stay `destructiveHint: false`.
+- **`idempotentHint`** is true only when a repeat with the same arguments has no
+  further effect without an `idempotencyKey`. `migration_verify` creates a new
+  verification operation on every call without a key (on production also a new
+  approval request), so it is no longer marked idempotent (toolVersion raised).
+- **`sql_cancel`** stays `readOnlyHint: true`: its action is a read, it can only
+  end the caller's own running read-only query (same identity, client and grant),
+  and it changes no data, no record and no other session.
 
 **[DECIDED]** (UXT-5 round 2, 2026-12-06) `advisors_run` is no longer
 announced as read-only: it records its run and findings, like
