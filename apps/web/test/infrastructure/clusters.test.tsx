@@ -74,6 +74,28 @@ describe('the clusters page', () => {
     expect(await axeViolations(container)).toEqual([])
   })
 
+  it("names a cluster's server by its name, the id as a fallback (UXT-2 round 2 F-N7)", async () => {
+    const world = new World()
+    mountApp('/infrastructure/clusters', world)
+    const table = await screen.findByRole('table', { name: 'Clusters' })
+    const ref = await waitFor(() => {
+      const found = table.querySelector('[data-server-ref]')
+      if (!(found instanceof HTMLElement)) throw new Error('no server name yet')
+      return found
+    })
+    expect(ref).toHaveTextContent('acme-db-01')
+    expect(ref).not.toHaveTextContent(/srv_/)
+    expect(ref.getAttribute('title')).toMatch(/^srv_/)
+    cleanup()
+    // Without a readable server list the id stays, never a blank.
+    const unread = new World()
+    unread.failures.set('GET /api/v1/servers', { status: 403, code: 'PERMISSION_DENIED' })
+    mountApp('/infrastructure/clusters', unread)
+    const again = await screen.findByRole('table', { name: 'Clusters' })
+    await waitFor(() => expect(again).toHaveTextContent(/srv_/))
+    expect(again.querySelector('[data-server-ref]')).toBeNull()
+  })
+
   it('shows a failed read as failed, never as an empty list', async () => {
     const world = new World()
     world.failures.set('GET /api/v1/clusters', { status: 500, code: 'INTERNAL', message: 'Boom.' })

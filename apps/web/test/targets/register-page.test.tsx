@@ -2,7 +2,15 @@ import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
-import { BIDI, CLUSTER, mountApp, PLAN, World } from '../fleet/support.tsx'
+import {
+  BIDI,
+  CLUSTER,
+  mountApp,
+  PLAN,
+  targetDetailFixture,
+  targetFixture,
+  World,
+} from '../fleet/support.tsx'
 
 afterEach(cleanup)
 
@@ -125,6 +133,45 @@ describe('the register target page', () => {
     expect(
       await screen.findByText(/No database of this cluster is registered yet/),
     ).toBeInTheDocument()
+  })
+
+  it('offers a database whose registration is not finished, names the target it resumes and refuses another path (UXT-2 round 2 F-N1)', async () => {
+    const world = new World()
+    const unfinished = 'tgt_01M4S9000000000000000000AC'
+    world.databases = world.databases.map((d) =>
+      d.placement === null
+        ? { ...d, placement: { generation: 1, targetId: unfinished, targetState: 'registered' } }
+        : d,
+    )
+    world.targetDetails.set(
+      unfinished,
+      targetDetailFixture(targetFixture('shop/platform/production', { state: 'registered' })),
+    )
+    mountApp('/targets/register', world)
+    await choose('Product', PRODUCT)
+    await choose('Project', PROJECT)
+    await choose('Environment', STAGING)
+    await choose('Cluster', CLUSTER)
+    expect(
+      await screen.findByRole('option', { name: 'orders (registration not finished)' }),
+    ).toBeInTheDocument()
+    // The other database is a real target: not offered, and the page does not claim all are targets.
+    expect(screen.queryByRole('option', { name: /taken/ })).toBeNull()
+    expect(document.querySelector('[data-free-database-hint]')).toBeNull()
+    await choose('Database', DATABASE)
+    const note = await waitFor(() => {
+      const found = document.querySelector('[data-unfinished-registration]')
+      if (
+        !(found instanceof HTMLElement) ||
+        !found.textContent?.includes('shop/platform/production')
+      )
+        throw new Error('no note yet')
+      return found
+    })
+    expect(note).toHaveTextContent('the target shop/platform/production is registered, not active')
+    expect(note).toHaveTextContent('The target chosen above is not shop/platform/production')
+    await choose('Environment', PRODUCTION)
+    await waitFor(() => expect(note).not.toHaveTextContent('The target chosen above is not'))
   })
 
   it('says next to the summary why a non-production environment registers as production (UXT-2 F12)', async () => {
