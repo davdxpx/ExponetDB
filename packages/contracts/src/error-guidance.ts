@@ -71,6 +71,11 @@ export const ERROR_GUIDANCE = {
     resolution: 'fix_input',
     remediation: 'Confirm in the request that you approve your own plan, then send it again.',
   },
+  // Maturation APR (D-7, D-9, D-8): the catalog carries the remediation; each is
+  // fixed by changing the request (apply alone, leave a plan out of the set).
+  SELF_APPROVAL_TWO_STEP: { resolution: 'fix_input' },
+  APPROVAL_BATCH_REFUSED: { resolution: 'fix_input' },
+  AUTHORIZATION_WINDOW_REFUSED: { resolution: 'fix_input' },
   APPROVAL_NOT_PENDING: {
     resolution: 'none',
     remediation:

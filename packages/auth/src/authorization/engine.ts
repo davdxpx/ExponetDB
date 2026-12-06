@@ -68,6 +68,8 @@ export type Principal =
       readonly identityId: IdentityId
       readonly client: ClientKind
       readonly session: SessionContext
+      /** An authorization window the use case matched to this one request (maturation D-8). */
+      readonly window?: WindowProof
     }
   /**
    * A bearer credential: a person's OAuth grant (client `cli` or `mcp`), or a
@@ -89,7 +91,22 @@ export type Principal =
        * transaction; never derived from anything the client sent.
        */
       readonly stepUp?: { readonly reauthAt: string; readonly reauthAgeSeconds: number }
+      /** An authorization window the use case matched to this one request (maturation D-8). */
+      readonly window?: WindowProof
     }
+
+/**
+ * Maturation D-8: an authorization window that covers this one request.
+ * Set only by the use case that matched it (`plan.apply` of a listed plan at
+ * its listed hash, within the window's class, tier, uses and time on the
+ * database clock) inside the request's transaction, and counted there; never
+ * derived from anything the client sent. It stands for the fresh proof the
+ * person gave when creating the window.
+ */
+export interface WindowProof {
+  readonly windowId: string
+  readonly planId: string
+}
 
 /** The identity behind a principal and whether it is a person. */
 function isHumanIdentity(principal: Principal): boolean {
@@ -419,6 +436,18 @@ export function freshProof(
   windowSeconds: number,
   action?: ActionId,
 ): boolean {
+  // A window matched to this request by its use case stands for the proof given at its
+  // creation (maturation D-8); only for a person in the Web App or their own CLI.
+  if (
+    (principal.kind === 'human' ||
+      (principal.kind === 'delegated' &&
+        principal.identityKind === 'human' &&
+        principal.client === 'cli')) &&
+    principal.window !== undefined &&
+    action === 'plan.apply'
+  ) {
+    return true
+  }
   // A person's first-party CLI counts a proof only through a redeemed step-up
   // receipt of this request (ADR-0026); any other bearer credential never does.
   if (principal.kind === 'delegated') {

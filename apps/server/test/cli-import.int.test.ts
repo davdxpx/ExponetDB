@@ -70,7 +70,17 @@ interface Run {
   readonly stderr: string
 }
 
-async function cli(args: readonly string[], options: { drive?: boolean } = {}): Promise<Run> {
+async function cli(
+  args: readonly string[],
+  options: {
+    drive?: boolean
+    /**
+     * Maturation D-12: a production apply from the CLI needs a step-up; the person confirms the
+     * one the CLI prints (link and code on stderr) in the browser, as a person at the terminal.
+     */
+    confirmStepUp?: boolean
+  } = {},
+): Promise<Run> {
   const child = spawn(CLI_COMMAND[0], [...CLI_COMMAND[1], ...args], {
     cwd: repo,
     env: {
@@ -96,9 +106,21 @@ async function cli(args: readonly string[], options: { drive?: boolean } = {}): 
       resolve(code ?? -1)
     })
   })
-  if (options.drive === true) {
+  if (options.drive === true || options.confirmStepUp === true) {
+    let confirmed = false
     while (running) {
-      await w.drive()
+      const stepUp = /step-up#id=(stu_[0-9A-Z]{26})[\s\S]*?Code: ([A-Z0-9]{4}-[A-Z0-9]{4})/.exec(
+        stderr,
+      )
+      if (options.confirmStepUp === true && !confirmed && stepUp !== null) {
+        confirmed = true
+        await w.owner.reauth()
+        const answer = await w.owner.browser.call('POST', `/api/v1/step-ups/${stepUp[1]}/confirm`, {
+          userCode: stepUp[2],
+        })
+        expect(answer.status, answer.text).toBe(200)
+      }
+      if (options.drive === true) await w.drive()
       await new Promise((r) => setTimeout(r, 150))
     }
   }
@@ -264,10 +286,23 @@ describe('the CLI for an external cluster and a legacy import', () => {
 
     // Registered by the person with the CLI (the worker runs while the CLI waits).
     for (const database of [importedDb, scratchDb]) {
+      // The cluster hosts a production target: --yes alone is refused (maturation D-12)...
+      const unattended = await cli([
+        'cluster',
+        'database',
+        'register',
+        w.ids.cluster,
+        database,
+        '--apply',
+        '--yes',
+        '--no-input',
+        '--json',
+      ])
+      expect([unattended.code, json(unattended).error.code]).toEqual([3, 'REAUTH_REQUIRED'])
+      // ...and applies with the person's step-up confirmed in the browser.
       const registered = await cli(
-        // The cluster hosts a production target: the CLI's own confirmation, given with --yes.
         ['cluster', 'database', 'register', w.ids.cluster, database, '--apply', '--yes', '--json'],
-        { drive: true },
+        { drive: true, confirmStepUp: true },
       )
       expect(registered.code, registered.stdout + registered.stderr).toBe(0)
       expect(json(registered).data).toMatchObject({
