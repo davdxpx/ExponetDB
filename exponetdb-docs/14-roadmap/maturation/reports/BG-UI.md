@@ -114,11 +114,6 @@ the end, which the checklist shows truthfully), the webhook channel plans
 
 ## 5. Open items (NOT DONE)
 
-- **The contracts build of the backend branch fails** (`URL` without the
-  DOM lib in `packages/contracts/src/rest/breakglass.ts`, REV-BG fix
-  `0fdde92`): `bun run test:e2e` and every `turbo build` of the CLI stop
-  there. A fix for the BG session (`globalThis.URL` through a typed import,
-  or `lib` in the package's build tsconfig); not changed here (backend code).
 - **Merging `main`** conflicts in backend files
   (`packages/operations/src/driver.ts`, `apps/server/src/composition/access.ts`,
   `packages/control-store/test/registry-schema.int.test.ts`) between the BG
@@ -134,8 +129,6 @@ the end, which the checklist shows truthfully), the webhook channel plans
   target's grants only to `policy.manage`. A viewer or developer of the
   target sees the grant only through its effects. Needs the summary on the
   target read; the banner component is ready to use it.
-- **Idempotency-Key on revoke**: activation sends one (REV-BGUI F-8); the
-  revoke routes do not honor the header (for BG).
 - **Email channel**: the channel list shows `email` rows if they exist;
   creating one is not offered (OD-21, BG.md §3).
 - **Co-sign / veto window** (D-3, OD-75) and the **out-of-band
@@ -169,10 +162,39 @@ check.
 | F-3 (P2) a deep link with someone else's plan dead-ended on PLAN_NOT_FOUND | On PLAN_NOT_FOUND the dialog asks about the link's target and says the plan is not the person's. It preselects nothing, sends no `basedOnPlanId` and offers no re-plan | activation: fallback test |
 | F-4 (P3) result named targets by id | The result names targets by path (from the form) | activation: second-target test |
 | F-5 (P3) CLI hard-coded degraded caps | Numbers removed; text points to `break-glass availability`, which prints the server's caps | cli: degraded refusal has no number |
-| F-6 (P3) caps of the strictest offered tier | The duration hint says when the limit is the strictest offered rule's. **For BG:** the availability read answers caps for one tier only; caps per risk tier would let the dialog follow the chosen rules | — |
+| F-6 (P3) caps of the strictest offered tier | The duration hint says when the limit is the strictest offered rule's. Answered by the backend at `ba359c9` (§7) | — |
 | F-7 (P3) banner not announced, could lag, lost focus | Notification and own-grant sentences are polite live regions. A strip leaves at its grant's `expiresAt` (a timer at the end, not the 30 s poll). Focus moves to the page (`#content`) after a revoke or acknowledge | banner: live region, expired strip dropped |
-| F-8 (P3) no Idempotency-Key from the Web App | `ApiClient.operation` takes `idempotencyKey`. Activation sends one UUID per submission, kept across the proof repeat. **For BG:** the revoke routes do not honor the header (no `IDEMPOTENCY_KEY_REUSED` in their contract); a repeated revoke answers CONFLICT | activation: same key on the repeat |
+| F-8 (P3) no Idempotency-Key from the Web App | `ApiClient.operation` takes `idempotencyKey`. Activation sends one UUID per submission, kept across the proof repeat. Revocations: answered by the backend at `ba359c9` (§7) | activation: same key on the repeat |
 | F-9 (P3) channel names as plain text; wrong scope hint on `revoke --admin/--all` | Channel names render as `UntrustedName`. A scope refusal of `--admin`/`--all` that names no scope is told `policy.manage` | inbox: bidi name shown by code point; cli: `needsManage` |
+
+
+## 7. Adaptation to the backend at `ba359c9`
+
+The backend answered three items of §6 (Web proof bound to the
+activation, caps per risk tier, idempotent revocations); merged in
+`9dec8cd`, adapted in the commit after it.
+
+| Backend change | Web App / CLI |
+|---|---|
+| `POST /auth/reauth/passkey\|totp` take `breakGlassActivation { targets, request }`; a Web activation consumes one unused proof of the session with that digest (≤ 300 s), else `REAUTH_REQUIRED` | The dialog fixes its body once per submission and opens the re-authentication with `breakGlassActivation` set to exactly that body (`withReauth(…, binding)`; the re-authentication dialog sends the binding with the passkey or code and says what it confirms). The repeat after the proof sends the same object; an edited form is a new submission with a new proof. Test: the proof request carries the activation's targets and body, field for field |
+| availability `capsByRiskTier { elevated, high, critical, degraded }` | `capsFor(av, highestRisk(chosen), degraded)`: duration options and the uses maximum follow the chosen rules (lower of tier and degraded caps in degraded mode); a duration chosen under higher caps falls back when they drop; without the field the strictest offered caps as before. Test: elevated → 120 min / 10 uses, adding a critical rule → 30 / 3 |
+| revoke, revoke-own, revoke-all honor `Idempotency-Key` | Web App and CLI send a key on every revocation. Tests: Web (owner/admin revoke), CLI (own revoke) |
+
+The CLI's activation was already bound through its step-up and is
+unchanged.
+
+Checks after the adaptation (head `ea7b9a0` plus this report): root
+`bun run typecheck` 29 of 29; `check`, `boundaries`, `verify:generated`
+pass; Web App 174 files / 2562 tests; CLI 249 tests; entry bundle 299.8 of
+308.0 kB. **`bun run test:e2e`: 10 of 10 files, 52 of 52 tests pass**
+(web, web-browser-surface, web-cross-surface, web-hostile-content,
+web-axe, web-tour, web-review, csp-ui-surface, visual-regression,
+mcp-approval); the first attempt after a container restart failed only
+because the test Control Store container was stopped (`ECONNREFUSED
+127.0.0.1:55432`), started again with `docker start`. Lab rebuilt from
+`ea7b9a0`, walk exit 0: the activation passed with the proof bound to it
+(the server refuses any other), the operation
+`op_01M94AV5HWQ9EZ89WS24HTTX5A` succeeded, applied, verification passed.
 
 Nothing was run against a real host; no ExponetDB, Coolify, Supabase or
 REOSA MCP or connector tool was used.
