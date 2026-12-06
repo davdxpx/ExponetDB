@@ -392,3 +392,74 @@ contracts.
 | Throwaway re-review tests R1, R2, R3 (lock held as in §4) | R1, R3: refused, no grant (F-1 fixed); R2: N-2 |
 | Address classifier and `webhookFetch` against a local listener (Bun and Node) | as in F-5 row and N-3 |
 | Status replica against a local TLS listener answering 999 (Node) | `RangeError`, process exit 1 (N-1) |
+
+## 7. Round 3 (`0fdde92..a5b3e34`, 2026-12-06)
+
+Scope: BG's `942cb37` (N-1), `7615b6f` (N-2), `07d9d17` (records), `9325ff6`, `0bd96f3`
+(contracts without the global `URL`), `76345ea` (Web proof bound to the activation), `34749b0`
+(caps per risk tier, idempotent revocations), `ba359c9` (docs), and the merges `754583f` (#83)
+and `a5b3e34` (#82). Same method: code reading, throwaway attacks through the real public app on
+the local PostgreSQL 17 Control Store (not committed), suites and checks run myself.
+
+### 7.1 Verdict
+
+**Merge.** No P0, P1 or P2 is open. N-1, N-2, N-3 and N-4 are fixed; the new Web activation proof
+held every attack I tried. Two P3 notes follow (§7.3); neither blocks.
+
+### 7.2 What was attacked and the result
+
+| Attack | Result |
+|---|---|
+| **N-1** a receiver answering a status outside 200 to 599 | Fixed: `createWebhookFetch` resolves `{ status }` as a number, every callback settles inside the promise (`try`/`catch`), `webhookStatusClass` maps anything outside 100 to 599 to `http_invalid`; `webhook-fetch-answers.test.ts` covers it against a local listener |
+| **N-2** a stolen session activates while the victim signs out everywhere from **another** session (W6: second browser logged in with the same passkey; activation held on its advisory lock; the victim's `revoke-others` commits first, `{"revoked":1}`) | Fixed: activation `403 PERMISSION_DENIED`, no grant. `lock_active_owner(identity, session, grant)` now also locks the caller's own web session (live, unexpired, current `session_epoch`) or CLI OAuth grant (`delegated`, active, unexpired), exactly one of them; still `SECURITY DEFINER`, `search_path = ''`, `EXECUTE` to `exdb_serve` only; lock order bindings → identity → credential, no cycle with erase, disable, recovery or sign-out (they lock the identity before touching sessions) |
+| **N-3** `::ffff:0:0/96`, `fec0::/10` | Fixed (both refused in `v6Refused`) |
+| **N-4** summary lacks `basedOnPlanId` | Fixed per BG §6 (not re-tested) |
+| **Web proof for other content** (proof for `maxUses: 1`, POST `maxUses: 3`; W1, W7) | `401 REAUTH_REQUIRED` |
+| **Same content, different field order** in the proof body | `201` (the digest is JCS over the canonical fields, so order cannot matter); explicit defaults equal implicit ones (`durationMinutes: 30, maxUses: 1` ≡ omitted): `201`, same effective content, by design |
+| **Extra or unknown field** in `breakGlassActivation.request` | `422 VALIDATION_FAILED` (`strictObject` on both the binding and the activation request) |
+| **Target order, duplicates, path vs id** | resolved to ids, de-duplicated and sorted before digesting, on both sides; a path re-pointed between proof and POST changes the digest (refused) |
+| **Reuse** of a used proof (W7: a matching proof used, then the same POST again) | `401 REAUTH_REQUIRED`; proof rows `[unused (other content), used]`. W1's apparent reuse was two distinct proofs with the same digest (the first proof's content equaled the default), each used once |
+| **Concurrent activations with one proof** | the claim is `SELECT … FOR UPDATE` on the newest unused proof and the use is written in the same transaction; the second waits and then finds the row used (code reading; READ COMMITTED re-checks `used_at IS NULL`) |
+| **Cross-session**: a proof of session A consumed by session B | the claim filters `p.session_id = caller's session`; the insert takes the session's own `reauth_event_id`, and the guard requires that event to belong to that session and identity (code reading) |
+| **Stale proof** (created 301 s earlier, W3) | `401 REAUTH_REQUIRED` (database clock) |
+| **Revive or forge a proof as serve** (W2) | `UPDATE … SET used_at = NULL` → `55000` (guard); `UPDATE digest`, `UPDATE created_at`, `DELETE` → `42501` (no privilege) |
+| **Idempotency, other principal, same key** (W5) | treated as a new request of that principal (the key is per identity); no replay of someone else's answer |
+| **Idempotency, cross-route key reuse** (W5: revoke-all key reused on the activation route) | `422 IDEMPOTENCY_KEY_REUSED` (the hash binds method, path and body) |
+| **Idempotency, replay after revoke-all** | an activation replay returns the earlier answer and creates no grant; a revoke-all replay: see R3-1 |
+| **`capsByRiskTier`** | read from the effective `breakglass.scope` parameters on the server (`param('breakglass.scope', tier)`), display only; the activation still enforces the caps through the policy engine, so a client value is never trusted |
+| **Frozen bundles and contracts after the merges** | `golden:history origin/main` (`b7a33556dbef`): 453 vectors unchanged, **21 frozen bundles byte-identical**, 0 newly frozen, 80 MCP tool versions unchanged. Against `0fdde92`: the same, with 39 MCP tool versions newly pinned, which come from main (#82), not from break-glass |
+| **`dependsOn`** | `notification-outbox` → `breakglass-lifecycle` → `operation-expired-lease-cancel` (main, #83) → `01M6VGR6…`: a chain; the two break-glass bundles are still unfrozen, so moving the lifecycle bundle after #83's bundle is allowed and leaves no frozen file changed |
+
+### 7.3 P3 notes (no fix required for merge)
+
+- **R3-1 (P3, CONFIRMED) An emergency stop replayed with the same key revokes nothing new.**
+  W5: revoke-all with key *k* → `200`; a new grant is activated; revoke-all again with *k* and the
+  same body → `200` with the **earlier** `revoked` list and `observedAt`, and the new grant stays
+  open. This is correct idempotency, but for the emergency stop a script that reuses a fixed key
+  is told "done" while a grant is active. Suggest marking replays (an `Idempotency-Replayed: true`
+  header or a `replayed` member) and saying in the CLI and the Web App that a retried stop is a
+  replay; or let revoke-all ignore the key's earlier answer when open grants exist.
+- **R3-2 (P3, CONFIRMED) Sign out everywhere does not end a grant being activated from the session
+  it keeps.** W4: activation from session A held on its lock; A itself calls `revoke-others`
+  (`200`); the activation then succeeds and its grant is open (`cause: null`). A survives by
+  definition of revoke-others, so `lock_active_owner` sees a live credential. No other person or
+  session gains anything (W6 is the attack and is refused), but D-13's "sign out everywhere ends
+  the person's grants" holds only for grants committed before it. Document it, or have
+  revoke-others bump a revocation epoch the activation compares under the lock.
+- **Note.** The proof row is inserted in its own transaction after the ceremony and reads the
+  session's *current* `reauth_event_id`; two concurrent re-authentications of one session can bind
+  the first content to the second event (and fail the second insert on the primary key). The
+  content stays the one the person confirmed; harmless.
+
+### 7.4 Commands and results (on `a5b3e34`)
+
+| Command | Result |
+|---|---|
+| `bun run typecheck`, `check`, `boundaries`, `golden:check`, `verify:generated`, `secrets` | all pass (secrets: 3596 files) |
+| `bun run golden:history origin/main`, `bun run golden:history 0fdde92` | intact (§7.2) |
+| `apps/server` integration: `http-breakglass`, `http-migrations`, `http-stepup`, `mcp-adversarial` + `mcp-plans`, `http-auth` | 48, 29, 8, 39, 34 passed; `http-auth.test.ts` (unit) 21 |
+| `packages/control-store` unit, integration | 28, 119 passed |
+| `packages/auth` unit, integration | 125, 145 passed |
+| `packages/registry` unit, integration | 19, 56 passed (the bootstrap interference no longer occurs) |
+| `packages/policy`, `packages/application` | 133, 90 passed |
+| Throwaway round-3 tests W1 to W7 | as in §7.2 |
