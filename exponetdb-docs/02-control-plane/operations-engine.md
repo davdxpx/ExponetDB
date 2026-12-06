@@ -602,7 +602,9 @@ are specified in [`../07-node-agent/protocol.md`](../07-node-agent/protocol.md).
    releases its key in the transaction that stores it, as an inline refusal
    already did. The denied plan is kept; the corrected request may use the
    same key, and sending the denied request again with that key is decided
-   again (a new denied plan), not replayed.
+   again (a new denied plan with a new plan id), not replayed: a client that
+   retries after a denial gets a different `planId` each time (review REV-MIG
+   round 5).
 
 Node jobs are idempotent by job id; the agent keeps a local journal so that a
 restarted agent never executes a job twice (see protocol document).

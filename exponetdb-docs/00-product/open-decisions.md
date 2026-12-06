@@ -97,6 +97,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-76 | The set of rules break-glass may override (maturation BG) | **open**; provisional decision D-4 built | (a) the code's set (five tagged rules), never an approval requirement, never the critical cooling period, the documents corrected to the code; within it D-19: no grant for connection plans, the terminate statement never ends replication or backup sessions; (b) a wider set | nothing blocked; default (a) is built | yes, (a) recommended |
 | OD-77 | Numeric defaults of break-glass (maturation BG) | **open**; provisional decision D-5 built as policy parameters | (a) as built: risk tiers elevated 120 min / 10 uses, high 60 / 5, critical 30 / 3, degraded 30 / 3; default 1 use (D-17); one active grant per person and target; 4 activations and 360 grant-minutes per day; review due at the end, overdue after 7 days; escalation after 15 minutes; (b) other values (owner-only parameter changes) | nothing blocked; default (a) is built | yes |
 | OD-86 | Verify-check details are target data | **open** (provisional default taken 2026-12-05, D-MIG-5) | on production a failing check's `detail` only for a person who may read production rows (`data.read`, `humans_only` for agents, no sensitive columns on the target); a marker for everyone else; nonprod unchanged | nothing (the default is built) | yes |
+| OD-87 | The promotion stream for a person bound to one target | **open** (2026-12-06, maturation round 2, UXT-1 N-03) | (a) as built: a project read, NOT_FOUND without project access, the Web App explains; (b) the stream filtered to the targets the caller reads; (c) PERMISSION_DENIED with who may promote, for a caller who reads a target of the project | nothing | yes |
 | OD-70 | Control Store disk and bundle ingest | **decided** 2026-11-02, see the section (verification campaign VC-001, S6-D2, C1-D2) | built for confirmation: every ingest audited, 64 MiB per identity per 24 h; open: the quota value, disk thresholds and a disk component in installation health, restart policy and a WAL volume, an audited purge of never-planned revisions despite the append-only rule, a general REST rate limit, P0 or P1 | confirm the built part; warn at 80 % and refuse ingest at 90 % from a configured volume size; purge only revisions no plan references, human-only with re-authentication; P1 |
 | OD-78 | Four eyes through one's own agent (maturation SEC-03) | open (2026-12-05); nothing is built | (a) with `approval.self-approval` set to `allowed: false`, the plan's person counts as self whatever client proposed the plan (a new `same_person` column in an additive bundle, rule version 2); the default `allowed: true` and OD-9 stay as they are | nothing (only an owner who sets `allowed: false` is affected) | yes |
 | OD-79 | Targeted lockout of a known account (maturation SEC-09) | open (2026-12-05); nothing is built | (b) a lockout bars only the password factor: an enrolled passkey still signs in during the 15 minutes; recheck with OD-21 | nothing | yes |
@@ -2504,6 +2505,35 @@ History:
   [`verification.md` §4.4](../04-migrations/verification.md#44-result-contract).
 - **Recommendation.** (a); revisit (b) if nonprod targets hold copies of
   real data.
+- **Blocks.** Nothing.
+- **Owner decision needed.** Yes.
+
+## OD-87. The promotion stream for a person bound to one target
+
+- **Added.** 2026-12-06 (maturation round 2, walkthrough UXT-1 N-03).
+- **Question.** A developer bound to the staging target only gets
+  `NOT_FOUND` for the project's promotion stream
+  (`GET /projects/{id}/migrations`), so the Web App's Promotion page cannot
+  show what is ready for production or who can promote it. The rule is a
+  pinned spec (`http-wave8.int.test.ts`: a person who reads one target only
+  does not see the stream; restored on 2026-12-06 after PR #88): the stream
+  names every environment of the project and its migration state.
+- **Options.** (a) as built: the stream stays a read of the project; the Web
+  App says the page needs access to the whole project and names who can
+  promote from what it can read; (b) the stream for any caller who reads a
+  target of the project, filtered to those targets (the stream is already
+  filtered per target; environments without a visible target read as
+  having none, without a count); (c) (a), but `PERMISSION_DENIED` with a
+  hand-off for a caller who reads a target of the project (its existence is
+  no secret to them).
+- **Not part of it.** The draft form's execution role: the aliases a target
+  resolves are already readable on the target (`POST
+  /targets/{id}/migrations/validate`, `executionRoleAliases`, names only),
+  so the Web App can fill the field without the project's execution-roles
+  read, which shows every environment's bindings and exceptions and stays a
+  project read.
+- **Recommendation.** (b): it gives the staging developer their own column
+  and reveals nothing about environments they cannot read.
 - **Blocks.** Nothing.
 - **Owner decision needed.** Yes.
 ## Decisions of the verification campaign fixes (2026-11-02, under the owner's delegation)
