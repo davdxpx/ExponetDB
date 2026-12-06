@@ -7,14 +7,17 @@ import {
   AuthError,
   type Authorization,
   type Authorizer,
+  accessReview,
   applyAccessPlan,
   approvalQueue,
   approve,
+  approveBatch,
   auditRequest,
   cancelStepUp,
   confirmStepUp,
   coolingOperationOfPlan,
   createStepUp,
+  createWindow,
   deliveryStatus,
   disableIdentity,
   dispatchNotifications,
@@ -22,26 +25,34 @@ import {
   evaluateAccessPolicy,
   finishPasskeyLogin,
   finishPasskeyReauth,
+  freshProof,
   getIdentity,
   inviteIdentity,
   isStepUpAction,
   listIdentities,
   listRoleBindings,
   listRoles,
+  listWindows,
   loadSession,
   logout,
   matchingReceipt,
+  matchingWindow,
   me,
+  NOT_WINDOWABLE,
   type Outcome,
   oauth,
+  oneStepSelfApproval,
   ownCliGrant,
   type PlanActor,
+  type PlanSetEntry,
   type Principal,
   passwordLogin,
   planIdentityChange,
   planPolicySettingsUpdate,
   planRoleBindingCreate,
   planRoleBindingDelete,
+  planSetDigest,
+  planSetImpact,
   policySettingsView,
   type RequestMeta,
   readStepUp,
@@ -51,6 +62,7 @@ import {
   reissueInvitation,
   reject,
   releaseAfterCooling,
+  revokeWindow,
   roleView,
   type SessionContext,
   type StepUpAction,
@@ -63,18 +75,29 @@ import {
   totpReauth,
   touchSession,
   unrestricted,
+  useWindow,
+  type WindowClient,
+  type WindowProof,
+  windowCovering,
   withPolicy,
 } from '@exponetdb/auth'
 import { EXECUTION_DISABLED, type ExecutionSettings } from '@exponetdb/backups'
 import {
+  type AccessReview,
   type ActionId,
   type ApiKeyView,
+  type ApplyPlanRequest,
+  type ApprovalBatchRequest,
+  type ApprovalBatchResult,
   type ApprovalQueueItem,
   type ApprovalView,
+  AuditAccessDetailSchema,
   type AuditChain,
   AuditEventSchema,
   type AuthenticationCredential,
   type AuthorizationServerMetadata,
+  type AuthorizationWindowRequest,
+  type AuthorizationWindowView,
   actionDefinition,
   type BindingScope,
   type BuiltInRoleId,
@@ -100,6 +123,7 @@ import {
   type OAuthResource,
   OperationSchema,
   type PlanExplanation,
+  type PlanSetImpact,
   type PlanView,
   PlanViewSchema,
   type PolicySettingsView,
@@ -120,6 +144,7 @@ import {
   type SqlClassification,
   type SqlClassificationRequest,
   type StepUpView,
+  type StepUpWithPlans,
   type TargetRestriction,
   type Tier,
   type TokenResponse,
@@ -159,7 +184,9 @@ import {
   type KindRegistry,
   OperationError,
   type PlanRecord,
+  type PlanState,
   type PlanSubject,
+  readOperation,
   readPlan,
   readPolicySettings,
   releaseIdempotent,
@@ -169,7 +196,13 @@ import {
   transitionOperation,
   withdrawPlan,
 } from '@exponetdb/operations'
-import { approvalSelfApproval, PolicyEngine, resolveParams } from '@exponetdb/policy'
+import {
+  approvalSelfApproval,
+  authorizationWindowLimits,
+  PolicyEngine,
+  principalFacts,
+  resolveParams,
+} from '@exponetdb/policy'
 import {
   applyRegistryPlan,
   findTarget,
@@ -183,12 +216,14 @@ import {
 import { AuditChainReader } from './audit-chain.ts'
 import { type AuditExportQuery, auditExportNdjson, readAuditExport } from './audit-export.ts'
 import { BackupUseCases } from './backups.ts'
-import { BreakGlassUseCases } from './breakglass.ts'
+import { activationDigest, activationSummary, BreakGlassUseCases } from './breakglass.ts'
+import { confirmationOf, productionWrite } from './confirmation.ts'
 import { explainedDenial } from './denials.ts'
 import { type InstallationHealthSources, readInstallationHealth } from './installation-health.ts'
 import { MigrationUseCases } from './migrations.ts'
 import { NodeUseCases } from './nodes.ts'
 import { PerformanceUseCases } from './performance.ts'
+import { planSummary } from './plan-summary.ts'
 import { ProfileUseCases, profileView, readProfiles } from './profiles.ts'
 import { QueryUseCases, type ReadParties } from './queries.ts'
 import { RawStatementUseCases } from './raw-statements.ts'
@@ -432,6 +467,8 @@ export type Caller =
       readonly session: SessionContext
       /** The request the call came through: recorded in a denial's audit, never decided on. */
       readonly requestId?: RequestId
+      /** Maturation D-8: a window the apply use case matched to this one request. */
+      readonly window?: WindowProof
     }
   | {
       readonly kind: 'bearer'
@@ -463,6 +500,7 @@ function principalOf(caller: Caller | undefined): Principal {
         identityId: caller.session.identityId,
         client: 'web',
         session: caller.session,
+        ...(caller.window === undefined ? {} : { window: caller.window }),
       }
     : caller.principal
 }
@@ -556,6 +594,26 @@ function deciderOf(caller: Caller): oauth.Decider {
   return caller.kind === 'session'
     ? oauth.sessionDecider(caller.session)
     : oauth.delegatedDecider(caller.principal)
+}
+
+/** The Web App session or a person's delegated OAuth grant behind a caller (REV-BG N-2). */
+function credentialOf(caller: Caller): { session: string | null; grant: string | null } {
+  if (caller.kind === 'session') {
+    return { session: caller.session.sessionId, grant: null }
+  }
+  const p = caller.principal
+  const credential = p.delegation.credential
+  return p.identityKind === 'human' &&
+    credential.type === 'access_token' &&
+    credential.grantKind === 'delegated'
+    ? { session: null, grant: credential.grantId }
+    : { session: null, grant: null }
+}
+
+/** The activation a Web App re-authentication confirms (`breakGlassActivation`). */
+export interface ActivationBinding {
+  readonly targets: readonly string[]
+  readonly request: Parameters<typeof activationDigest>[1]
 }
 
 function idempotencyPrincipal(caller: Caller): string {
@@ -694,8 +752,13 @@ export class Application {
       parties: (caller) => readParties(caller as Caller),
     })
     this.breakGlass = new BreakGlassUseCases(host, {
-      channel: deps.auth.channel,
-      dispatch: (pending) => dispatchNotifications(deps.auth.store, deps.auth.channel, pending),
+      notifier: {
+        channel: deps.auth.channel,
+        dispatch: (pending) => dispatchNotifications(deps.auth.store, deps.auth.channel, pending),
+      },
+      principal: (caller) => idempotencyPrincipal(caller as Caller),
+      credential: (caller) => credentialOf(caller as Caller),
+      publicOrigin: deps.auth.config.publicOrigin,
     })
   }
 
@@ -1009,9 +1072,12 @@ export class Application {
     meta: RequestMeta,
     session: SessionContext,
     credential: AuthenticationCredential,
+    breakGlassActivation?: ActivationBinding,
   ): Promise<Outcome<ReauthResult>> {
-    return this.#ceremony('auth.reauth', session, () =>
-      finishPasskeyReauth(this.#d.auth, meta, session, credential),
+    return this.#boundReauth(session, breakGlassActivation, () =>
+      this.#ceremony('auth.reauth', session, () =>
+        finishPasskeyReauth(this.#d.auth, meta, session, credential),
+      ),
     )
   }
 
@@ -1019,10 +1085,54 @@ export class Application {
     meta: RequestMeta,
     session: SessionContext,
     code: string,
+    breakGlassActivation?: ActivationBinding,
   ): Promise<Outcome<ReauthResult>> {
-    return this.#ceremony('auth.reauth', session, () =>
-      totpReauth(this.#d.auth, meta, session, code),
+    return this.#boundReauth(session, breakGlassActivation, () =>
+      this.#ceremony('auth.reauth', session, () => totpReauth(this.#d.auth, meta, session, code)),
     )
+  }
+
+  /**
+   * A re-authentication that confirms one break-glass activation (REV-BG F-3, Web): the content
+   * is resolved first (an unknown target refuses before any proof is made), and a successful
+   * proof is recorded bound to the activation digest, the same digest the CLI's step-up binds.
+   * The Web App activation consumes exactly that proof (`breakglass.activation_proofs`).
+   */
+  async #boundReauth(
+    session: SessionContext,
+    binding: ActivationBinding | undefined,
+    run: () => Promise<Outcome<ReauthResult>>,
+  ): Promise<Outcome<ReauthResult>> {
+    if (binding === undefined) {
+      return run()
+    }
+    const digest = await this.#d.auth.store.transaction(
+      'application.breakglass.proof_content',
+      async (tx) => {
+        const targets: string[] = []
+        for (const ref of binding.targets) {
+          const target = await findTarget(tx, ref)
+          if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
+          if (!targets.includes(target.targetId)) targets.push(target.targetId)
+        }
+        return activationDigest(targets, binding.request)
+      },
+    )
+    const outcome = await run()
+    if (!outcome.ok) {
+      return outcome
+    }
+    await this.#d.auth.store.transaction('application.breakglass.proof', (tx) =>
+      tx.query(
+        'application.breakglass.proof',
+        `INSERT INTO breakglass.activation_proofs (reauth_event_id, session_id, identity_id, digest)
+         SELECT s.reauth_event_id, s.session_id, s.identity_id, $2
+           FROM auth.web_sessions s
+          WHERE s.session_id = $1 AND s.reauth_event_id IS NOT NULL`,
+        [session.sessionId, digest],
+      ),
+    )
+    return { ...outcome, value: { ...outcome.value, boundTo: 'breakglass.activate' } }
   }
 
   passkeyOptions(session: SessionContext): Promise<Outcome<CreationOptions>> {
@@ -1503,9 +1613,28 @@ export class Application {
     return { items: items.slice(0, query.limit), nextCursor: null }
   }
 
+  /** The access review (authorization.md §3.3): live bindings reaching production. */
+  async accessReview(
+    caller: Caller,
+    query: {
+      readonly reach?: 'production' | 'all' | undefined
+      readonly limit: number
+      readonly cursor?: string | undefined
+    },
+  ): Promise<AccessReview> {
+    await this.#authorize(this.#d.auth.store, 'access_review.list', caller, INSTALLATION)
+    return accessReview(this.#d.auth.store, {
+      reach: query.reach ?? 'production',
+      limit: query.limit,
+      cursor: query.cursor,
+    })
+  }
+
   async policySettings(caller: Caller): Promise<PolicySettingsView> {
     await this.#authorize(this.#d.auth.store, 'policy_settings.get', caller, INSTALLATION)
-    return policySettingsView(this.#d.auth.store, this.#d.policy.registry, this.#d.ruleIds)
+    return policySettingsView(this.#d.auth.store, this.#d.policy.registry, this.#d.ruleIds, {
+      identityId: identityOf(caller),
+    })
   }
 
   async approvals(caller: Caller): Promise<{ items: ApprovalQueueItem[] }> {
@@ -1612,7 +1741,15 @@ export class Application {
       }
       // The operation that applied the plan, if any: readable under the same rule as the plan.
       const operations = await operationsOfPlans(tx, [plan.planId])
-      return planRead(await planView(tx, plan), operations.get(plan.planId))
+      return {
+        ...planRead(await planView(tx, plan), operations.get(plan.planId)),
+        // maturation P4 (workstream APR): what applying it will require, computed by the server,
+        // naming a live window of this caller that covers it (REV-APR P3-2).
+        confirmation: {
+          ...(await confirmationOf(tx, plan)),
+          coveredByWindow: (await this.#coveringWindow(tx, caller, plan)) ?? null,
+        },
+      }
     })
   }
 
@@ -1900,6 +2037,291 @@ export class Application {
     })
   }
 
+  // ----- maturation D-8: authorization windows -----
+
+  /**
+   * Matches a live authorization window to the apply of this plan when the
+   * request carries no proof of its own: only for a plan whose apply needs a
+   * fresh proof, only for the person's Web App session or own first-party CLI
+   * grant, and only where the window lists the plan at its current hash,
+   * covers its class and tier and is neither used up, expired nor revoked
+   * (database clock). Anything else keeps the caller as it is, so the proof
+   * is asked for as before.
+   */
+  async #withWindow(
+    tx: Tx,
+    caller: Caller,
+    plan: PlanRecord,
+  ): Promise<{ readonly caller: Caller; readonly window: WindowProof | undefined }> {
+    const definition = isActionId(plan.kind) ? actionDefinition(plan.kind) : undefined
+    const reauth = requirementsOf(plan).flatMap((r) =>
+      r.kind === 'reauth' ? [r.withinSeconds] : [],
+    )
+    const windows = [
+      ...(definition?.reauthentication === true ? [definition.reauthWithinSeconds ?? 300] : []),
+      ...reauth,
+    ]
+    // D-12: a production apply through a person's CLI needs a proof too.
+    if (caller.kind === 'bearer' && productionWrite(plan)) windows.push(300)
+    if (windows.length === 0 || plan.actionClass === 'critical') {
+      return { caller, window: undefined }
+    }
+    if (freshProof(principalOf(caller), Math.min(...windows), 'plan.apply')) {
+      return { caller, window: undefined }
+    }
+    if (caller.kind === 'session') {
+      const window = await matchingWindow(
+        tx,
+        { kind: 'web', identityId: caller.session.identityId, sessionId: caller.session.sessionId },
+        plan,
+      )
+      return window === undefined
+        ? { caller, window: undefined }
+        : { caller: { ...caller, window }, window }
+    }
+    const grant = ownCliGrant(caller.principal)
+    if (grant === undefined) return { caller, window: undefined }
+    const window = await matchingWindow(
+      tx,
+      { kind: 'cli', identityId: grant.identityId, grantId: grant.grantId },
+      plan,
+    )
+    return window === undefined
+      ? { caller, window: undefined }
+      : { caller: { ...caller, principal: { ...caller.principal, window } }, window }
+  }
+
+  /** A live window of this caller that covers the plan's apply now (read-only, REV-APR P3-2). */
+  async #coveringWindow(
+    q: Queryable,
+    caller: Caller,
+    plan: PlanRecord,
+  ): Promise<{ readonly windowId: string; readonly expiresAt: string } | undefined> {
+    if (plan.state !== 'active' || plan.actionClass === 'critical') return undefined
+    if (caller.kind === 'session') {
+      return windowCovering(
+        q,
+        { kind: 'web', identityId: caller.session.identityId, sessionId: caller.session.sessionId },
+        plan,
+      )
+    }
+    const grant = ownCliGrant(caller.principal)
+    return grant === undefined
+      ? undefined
+      : windowCovering(
+          q,
+          { kind: 'cli', identityId: grant.identityId, grantId: grant.grantId },
+          plan,
+        )
+  }
+
+  /** The combined impact of a set of the caller's own active plans and the digest of a window over it. */
+  async authorizationWindowPreview(
+    caller: Caller,
+    planIds: readonly string[],
+  ): Promise<PlanSetImpact> {
+    const q = this.#d.auth.store
+    await this.#admit(q, 'authorization_window.preview', caller)
+    const entries: PlanSetEntry[] = []
+    for (const planId of planIds) {
+      const plan = isId('pln', planId) ? await readPlan(q, planId) : undefined
+      if (plan === undefined || !this.#ownPlanOf(caller, plan)) {
+        throw new OperationError('PLAN_NOT_FOUND')
+      }
+      entries.push({ plan, operationId: null, operationState: null })
+    }
+    return planSetImpact('exponetdb/authorization-window/v1', entries)
+  }
+
+  /** Whether the plan is the caller's own, made through the caller's own client kind. */
+  #ownPlanOf(caller: Caller, plan: PlanRecord): boolean {
+    return (
+      plan.actor.kind === 'human' &&
+      plan.actor.identityId === identityOf(caller) &&
+      plan.actor.client === (caller.kind === 'session' ? 'web' : 'cli')
+    )
+  }
+
+  /**
+   * Creates an authorization window over own active plans with one fresh
+   * proof: the session's re-authentication, or a CLI step-up confirmed for
+   * exactly this set (binding v2). All or nothing: a plan that is not the
+   * caller's own, not active, at another hash or critical refuses the window.
+   */
+  createAuthorizationWindow(
+    requested: Caller,
+    body: AuthorizationWindowRequest,
+  ): Promise<AuthorizationWindowView> {
+    return this.#d.auth.store.transaction('application.authorization_window.create', async (tx) => {
+      const refused = (planId: string | null, reason: string) =>
+        new AuthError('AUTHORIZATION_WINDOW_REFUSED', { details: { planId, reason } })
+      const digest = planSetDigest('exponetdb/authorization-window/v1', body.plans)
+      // A CLI proves presence with a step-up bound to exactly this set (step-up binding v2).
+      let caller = requested
+      let redeem: () => Promise<void> = async () => undefined
+      let stepUpId: string | undefined
+      if (requested.kind === 'bearer' && requested.stepUpId !== undefined) {
+        const grant = ownCliGrant(requested.principal)
+        const installationId = this.#d.installation.installationId
+        if (grant === undefined || installationId === undefined)
+          throw new AuthError('REAUTH_REQUIRED')
+        const binding: StepUpBinding = {
+          installationId,
+          ...grant,
+          action: 'authorization_window.create',
+          planId: null,
+          planHash: null,
+          tokenId: null,
+          planSetDigest: body.digest,
+        }
+        const receipt = await matchingReceipt(tx, requested.stepUpId, binding)
+        if (receipt === undefined) throw new AuthError('REAUTH_REQUIRED')
+        // The set the person saw in the browser is the stored one: it must be this request's.
+        const stored = await tx.query(
+          'application.step_up.stored_plans',
+          'SELECT plan_id, plan_hash FROM stepup.step_up_plans WHERE step_up_id = $1',
+          [receipt.stepUpId],
+        )
+        const storedDigest = planSetDigest(
+          'exponetdb/authorization-window/v1',
+          stored.rows.map((r) => ({ planId: r.text('plan_id'), planHash: r.text('plan_hash') })),
+        )
+        if (stored.rows.length === 0 || storedDigest !== body.digest) {
+          throw new AuthError('REAUTH_REQUIRED')
+        }
+        stepUpId = receipt.stepUpId
+        caller = {
+          ...requested,
+          principal: {
+            ...requested.principal,
+            stepUp: { reauthAt: receipt.reauthAt, reauthAgeSeconds: receipt.reauthAgeSeconds },
+          },
+        }
+        const principal = requested.principal
+        redeem = () =>
+          redeemReceipt(tx, { clock: this.#d.policy.clock }, receipt, binding, principal)
+      }
+      await this.#admit(tx, 'authorization_window.create', caller)
+      if (digest !== body.digest) throw refused(null, 'digest_mismatch')
+      const plans: PlanRecord[] = []
+      for (const item of body.plans) {
+        const plan = await readPlan(tx, item.planId)
+        if (plan === undefined) throw new OperationError('PLAN_NOT_FOUND')
+        if (plan.actor.kind !== 'human' || plan.actor.identityId !== identityOf(caller)) {
+          throw refused(plan.planId, 'not_own_plan')
+        }
+        if (plan.actor.client !== (caller.kind === 'session' ? 'web' : 'cli')) {
+          throw refused(plan.planId, 'other_client')
+        }
+        if (plan.state !== 'active') throw refused(plan.planId, 'not_active')
+        if (plan.planHash !== item.planHash) throw refused(plan.planId, 'plan_stale')
+        if (plan.actionClass === 'critical') throw refused(plan.planId, 'critical_plan')
+        if (NOT_WINDOWABLE.has(plan.kind)) throw refused(plan.planId, 'policy_change')
+        plans.push(plan)
+      }
+      const settings = await readPolicySettings(tx, {})
+      const limits = resolveParams(authorizationWindowLimits, settings, {})
+      const maxMinutes =
+        limits.ok && typeof limits.value['maxMinutes'] === 'number'
+          ? limits.value['maxMinutes']
+          : 15
+      const minutes = Math.min(body.minutes ?? maxMinutes, 15)
+      const decision = await new PolicyEngine({
+        registry: this.#d.policy.registry,
+        providers: [principalFacts],
+        codeVersion: this.#d.policy.codeVersion,
+        clock: this.#d.policy.clock,
+      }).evaluate({
+        request: {
+          kind: 'authorization_window.create',
+          principal: {
+            kind: 'human',
+            identityId: identityOf(caller),
+            client: caller.kind === 'session' ? 'web' : 'cli',
+          },
+          subject: {},
+          content: { plans: plans.length, minutes },
+        },
+        settings,
+      })
+      if (decision.decision !== 'allow') {
+        throw new AuthError('POLICY_DENIED', {
+          details: {
+            rules: decision.rules
+              .filter((r) => r.result === 'fail' || r.result === 'unknown')
+              .map((r) => ({
+                id: r.id,
+                result: r.result,
+                severity: r.severity,
+                message: r.message,
+                overridableByBreakGlass: r.overridableByBreakGlass,
+              })),
+          },
+        })
+      }
+      let client: WindowClient
+      if (caller.kind === 'session') {
+        const eventId = caller.session.reauthEventId
+        if (eventId === null) throw new AuthError('REAUTH_REQUIRED')
+        client = { kind: 'web', sessionId: caller.session.sessionId, reauthEventId: eventId }
+      } else {
+        const grant = ownCliGrant(caller.principal)
+        if (grant === undefined || stepUpId === undefined) throw new AuthError('REAUTH_REQUIRED')
+        client = { kind: 'cli', grantId: grant.grantId, stepUpId }
+      }
+      const created = await createWindow(
+        tx,
+        { clock: this.#d.policy.clock },
+        {
+          identityId: identityOf(caller),
+          client,
+          plans,
+          digest,
+          minutes,
+          policyVersion: decision.policyVersion,
+        },
+        {
+          session: caller.kind === 'session' ? caller.session : null,
+          label:
+            caller.kind === 'session'
+              ? `human #${caller.session.labelNumber}`
+              : caller.principal.label,
+          ...(caller.kind === 'bearer' && client.kind === 'cli'
+            ? {
+                cli: {
+                  clientId: ownCliGrant(caller.principal)?.clientId ?? '',
+                  grantId: client.grantId,
+                  reauthAt: caller.principal.stepUp?.reauthAt ?? '',
+                },
+              }
+            : {}),
+        },
+      )
+      await redeem()
+      return created
+    })
+  }
+
+  async authorizationWindows(caller: Caller): Promise<{ items: AuthorizationWindowView[] }> {
+    const q = this.#d.auth.store
+    await this.#admit(q, 'authorization_window.list', caller)
+    return { items: await listWindows(q, identityOf(caller)) }
+  }
+
+  revokeAuthorizationWindow(caller: Caller, windowId: string): Promise<AuthorizationWindowView> {
+    return this.#d.auth.store.transaction('application.authorization_window.revoke', async (tx) => {
+      await this.#admit(tx, 'authorization_window.revoke', caller)
+      return revokeWindow(tx, { clock: this.#d.policy.clock }, identityOf(caller), windowId, {
+        session: caller.kind === 'session' ? caller.session : null,
+        label:
+          caller.kind === 'session'
+            ? `human #${caller.session.labelNumber}`
+            : caller.principal.label,
+        client: caller.kind === 'session' ? 'web' : 'cli',
+      })
+    })
+  }
+
   // ----- CLI step-ups (ADR-0026) -----
 
   /**
@@ -1958,8 +2380,15 @@ export class Application {
       readonly action: string
       readonly planId?: string | undefined
       readonly tokenId?: string | undefined
+      readonly activation?:
+        | {
+            readonly targets: readonly string[]
+            readonly request: Parameters<typeof activationDigest>[1]
+          }
+        | undefined
+      readonly plans?: readonly { readonly planId: string; readonly planHash: string }[] | undefined
     },
-  ): Promise<StepUpView> {
+  ): Promise<StepUpWithPlans> {
     return this.#d.auth.store.transaction('application.step_up.request', async (tx) => {
       await this.#admit(tx, 'step_up.request', caller)
       if (caller.kind !== 'bearer') throw new AuthError('PERMISSION_DENIED')
@@ -1974,8 +2403,39 @@ export class Application {
           ],
         })
       }
-      let bound: { planId: string | null; planHash: string | null; tokenId: string | null }
-      if (body.action === 'plan.apply') {
+      let bound: {
+        planId: string | null
+        planHash: string | null
+        tokenId: string | null
+        planSetDigest?: string
+      }
+      let summary: Record<string, unknown> | undefined
+      if (body.action === 'authorization_window.create') {
+        // Maturation D-8 (binding v2): own active CLI plans at their hashes, none critical.
+        const plans = body.plans ?? []
+        if (plans.length === 0) throw new AuthError('NOT_FOUND')
+        for (const item of plans) {
+          const plan = await readPlan(tx, item.planId)
+          if (
+            plan === undefined ||
+            plan.state !== 'active' ||
+            plan.planHash !== item.planHash ||
+            plan.actionClass === 'critical' ||
+            NOT_WINDOWABLE.has(plan.kind) ||
+            plan.actor.kind !== 'human' ||
+            plan.actor.identityId !== grant.identityId ||
+            plan.actor.client !== 'cli'
+          ) {
+            throw new AuthError('NOT_FOUND')
+          }
+        }
+        bound = {
+          planId: null,
+          planHash: null,
+          tokenId: null,
+          planSetDigest: planSetDigest('exponetdb/authorization-window/v1', plans),
+        }
+      } else if (body.action === 'plan.apply') {
         const plan = body.planId === undefined ? undefined : await readPlan(tx, body.planId)
         if (
           plan === undefined ||
@@ -1988,9 +2448,41 @@ export class Application {
         const definition = isActionId(plan.kind) ? actionDefinition(plan.kind) : undefined
         const needsProof =
           definition?.reauthentication === true ||
-          requirementsOf(plan).some((r) => r.kind === 'reauth')
+          requirementsOf(plan).some((r) => r.kind === 'reauth') ||
+          // Maturation D-12: every production apply through a person's CLI.
+          productionWrite(plan)
         if (!needsProof) throw new AuthError('CONFLICT')
         bound = { planId: plan.planId, planHash: plan.planHash, tokenId: null }
+      } else if (body.action === 'breakglass.activate') {
+        // Bound to the exact activation the person confirms (REV-BG F-3); the activation itself is
+        // authorized when the receipt is redeemed (break-glass.md §8.3).
+        const activation = body.activation
+        if (body.planId !== undefined || body.tokenId !== undefined || activation === undefined) {
+          throw new RegistryError('VALIDATION_FAILED', {
+            errors: [
+              {
+                path: '/activation',
+                code: 'required',
+                message: 'A break-glass step-up names the activation it confirms.',
+              },
+            ],
+          })
+        }
+        const targets: { targetId: string; path: string; tier: string }[] = []
+        for (const ref of activation.targets) {
+          const target = await findTarget(tx, ref)
+          if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
+          if (!targets.some((t) => t.targetId === target.targetId)) targets.push(target)
+        }
+        bound = {
+          planId: null,
+          planHash: activationDigest(
+            targets.map((t) => t.targetId),
+            activation.request,
+          ),
+          tokenId: null,
+        }
+        summary = activationSummary(targets, activation.request)
       } else {
         const tokenId = body.tokenId
         const { rows } =
@@ -2005,19 +2497,82 @@ export class Application {
         if (rows.length !== 1 || tokenId === undefined) throw new AuthError('NOT_FOUND')
         bound = { planId: null, planHash: null, tokenId }
       }
-      return createStepUp(
+      const created = await createStepUp(
         tx,
         { clock: this.#d.policy.clock },
         { installationId, ...grant, action: body.action, ...bound },
         caller.principal,
         this.publicOrigin,
+        summary,
       )
+      if (body.action === 'authorization_window.create') {
+        // REV-APR P1-1: the set is kept beside the step-up, so the person confirming in the
+        // browser sees exactly these plans from the server's records.
+        for (const item of body.plans ?? []) {
+          await tx.query(
+            'application.step_up.plan',
+            'INSERT INTO stepup.step_up_plans (step_up_id, plan_id, plan_hash) VALUES ($1, $2, $3)',
+            [created.id, item.planId, item.planHash],
+          )
+        }
+      }
+      return this.#withPlans(tx, created)
     })
   }
 
-  async stepUp(caller: Caller, stepUpId: string): Promise<StepUpView> {
+  /**
+   * A step-up with the server's combined impact of the plans it is bound to, each with its
+   * summary (REV-APR P1-1, P2-1): the plan of a `plan.apply` step-up or the stored set of an
+   * `authorization_window.create` one; null for a step-up bound to no plan.
+   */
+  async #withPlans(q: Queryable, view: StepUpView): Promise<StepUpWithPlans> {
+    const { rows } = await q.query(
+      'application.step_up.plans',
+      `SELECT plan_id FROM stepup.step_up_plans WHERE step_up_id = $1
+       UNION SELECT plan_id FROM stepup.step_ups WHERE step_up_id = $1 AND plan_id IS NOT NULL
+       ORDER BY plan_id`,
+      [view.id],
+    )
+    const entries: PlanSetEntry[] = []
+    for (const row of rows) {
+      const plan = await readPlan(q, row.text('plan_id'))
+      if (plan === undefined) throw new AuthError('INTERNAL')
+      entries.push({ plan, operationId: null, operationState: null })
+    }
+    if (entries.length === 0) return { ...view, plans: null }
+    const impact = planSetImpact('exponetdb/authorization-window/v1', entries)
+    // REV-APR R2-P3-3: each plan's state now, so a page never lists a plan that can no longer
+    // be applied as if it could (an active plan past its expiry by the database clock is expired).
+    const states = await q.query(
+      'application.step_up.plan_states',
+      `SELECT plan_id, CASE WHEN state = 'active' AND expires_at <= clock_timestamp()
+                            THEN 'expired' ELSE state END AS state
+         FROM operations.plans WHERE plan_id = ANY ($1::text[])`,
+      [entries.map((e) => e.plan.planId)],
+    )
+    const stateOf = new Map(states.rows.map((r) => [r.text('plan_id'), r.text('state')]))
+    const items: PlanSetImpact['items'][number][] = []
+    for (const [i, item] of impact.items.entries()) {
+      const entry = entries[i]
+      const state = stateOf.get(item.planId)
+      items.push({
+        ...item,
+        ...(entry === undefined ? {} : { summary: await planSummary(q, entry.plan) }),
+        ...(state === undefined ? {} : { state: state as PlanState }),
+      })
+    }
+    return { ...view, plans: { ...impact, items } }
+  }
+
+  async stepUp(caller: Caller, stepUpId: string): Promise<StepUpWithPlans> {
     await this.#admit(this.#d.auth.store, 'step_up.get', caller)
-    return readStepUp(this.#d.auth.store, identityOf(caller), stepUpId, this.publicOrigin)
+    const view = await readStepUp(
+      this.#d.auth.store,
+      identityOf(caller),
+      stepUpId,
+      this.publicOrigin,
+    )
+    return this.#withPlans(this.#d.auth.store, view)
   }
 
   /**
@@ -2025,7 +2580,11 @@ export class Application {
    * fresh passkey or TOTP proof of this session first. A wrong code counts
    * as an attempt (kept), then answers VALIDATION_FAILED; five end it.
    */
-  async confirmStepUp(caller: Caller, stepUpId: string, userCode: string): Promise<StepUpView> {
+  async confirmStepUp(
+    caller: Caller,
+    stepUpId: string,
+    userCode: string,
+  ): Promise<StepUpWithPlans> {
     const outcome = await this.#d.auth.store.transaction(
       'application.step_up.confirm',
       async (tx) => {
@@ -2040,7 +2599,7 @@ export class Application {
         )
       },
     )
-    if (outcome.ok) return outcome.view
+    if (outcome.ok) return this.#withPlans(this.#d.auth.store, outcome.view)
     if (outcome.reason === 'code_mismatch') {
       throw new RegistryError('VALIDATION_FAILED', {
         errors: [{ path: '/userCode', code: 'invalid', message: 'The code does not match.' }],
@@ -2049,10 +2608,13 @@ export class Application {
     throw new AuthError('CONFLICT')
   }
 
-  async cancelStepUp(caller: Caller, stepUpId: string): Promise<StepUpView> {
+  async cancelStepUp(caller: Caller, stepUpId: string): Promise<StepUpWithPlans> {
     return this.#d.auth.store.transaction('application.step_up.cancel', async (tx) => {
       await this.#admit(tx, 'step_up.cancel', caller)
-      return cancelStepUp(tx, identityOf(caller), stepUpId, this.publicOrigin)
+      return this.#withPlans(
+        tx,
+        await cancelStepUp(tx, identityOf(caller), stepUpId, this.publicOrigin),
+      )
     })
   }
 
@@ -2681,6 +3243,9 @@ export class Application {
       readonly identityId: IdentityId
       readonly roleId: BuiltInRoleId
       readonly scope: BindingScope
+      readonly validForMinutes?: number | undefined
+      readonly purpose?: 'incident' | undefined
+      readonly reason?: string | undefined
     },
     idempotency?: { readonly key: string; readonly requestHash: string },
   ): Promise<PlanView> {
@@ -2776,11 +3341,32 @@ export class Application {
       : error
   }
 
-  async apply(requested: Caller, planId: string): Promise<OperationView> {
+  async apply(
+    requested: Caller,
+    planId: string,
+    body: ApplyPlanRequest = {},
+  ): Promise<OperationView> {
     const operationId = await this.#d.auth.store.transaction('application.apply', async (tx) => {
       const plan = await readPlan(tx, planId)
       if (plan === undefined) {
         throw new OperationError('PLAN_NOT_FOUND')
+      }
+      // D-7: apply and self-approve in one request, for an own non-critical plan that needs
+      // exactly one approval; refused before anything is accepted when the plan does not qualify.
+      const selfApprove = body.selfApprove
+      if (selfApprove !== undefined) {
+        const refused = oneStepSelfApproval(
+          plan,
+          requested.kind === 'session' ? requested.session : undefined,
+        )
+        if (refused !== undefined) {
+          throw new AuthError('SELF_APPROVAL_TWO_STEP', { details: { reason: refused } })
+        }
+        if (selfApprove.planHash !== plan.planHash) {
+          throw new AuthError('PLAN_STALE', {
+            details: { planId: plan.planId, changedBindings: [{ binding: 'planHash' }] },
+          })
+        }
       }
       // A step-up receipt counts only for this plan at its current hash (ADR-0026).
       const stepUp = await this.#withStepUp(tx, requested, {
@@ -2789,7 +3375,10 @@ export class Application {
         planHash: plan.planHash,
         tokenId: null,
       })
-      const caller = stepUp.caller as Caller
+      // Maturation D-8: without a receipt, a live window of this person and client that lists the
+      // plan at its hash, class and tier stands for the proof (counted below once it is accepted).
+      const windowed = await this.#withWindow(tx, stepUp.caller as Caller, plan)
+      const caller = windowed.caller
       try {
         await this.#authorize(
           tx,
@@ -2801,6 +3390,25 @@ export class Application {
         )
       } catch (error) {
         throw await this.#humanApply(tx, caller, plan, error)
+      }
+      // Maturation D-12: a person's CLI grant used without a proof of presence is unattended; a
+      // production apply through it needs a step-up receipt or a matching window, never `--yes`.
+      // A repeat of an accepted plan only answers its operation (it releases nothing for a bearer).
+      if (
+        caller.kind === 'bearer' &&
+        plan.state === 'active' &&
+        ownCliGrant(caller.principal) !== undefined &&
+        productionWrite(plan) &&
+        !freshProof(principalOf(caller), 300, 'plan.apply')
+      ) {
+        throw new AuthError('REAUTH_REQUIRED')
+      }
+      if (selfApprove !== undefined) {
+        // The person must be allowed to approve this plan as for a separate approval.
+        await this.#authorize(tx, 'approval.approve', caller, {
+          kind: 'plan',
+          subject: subjectOf(plan),
+        })
       }
       if (this.#d.kinds.get(plan.kind) === undefined) {
         // As the accept step does: PLAN_STALE names what changed, here the kind this release lacks.
@@ -2833,22 +3441,64 @@ export class Application {
           }
         }
       }
+      const window = windowed.window
       const result =
         plan.kind.startsWith('access.') || registry === undefined
-          ? // Every access kind needs a fresh re-authentication: only a session reaches here.
-            await applyAccessPlan(tx, this.#d.policy, this.#d.kinds, sessionOf(caller), planId)
+          ? // Every access kind needs a fresh re-authentication (or a window, D-8): only a session reaches here.
+            await applyAccessPlan(
+              tx,
+              this.#d.policy,
+              this.#d.kinds,
+              sessionOf(caller),
+              planId,
+              window,
+            )
           : await applyRegistryPlan(
               tx,
               registry.accept,
-              caller.kind === 'session'
-                ? registryActor(caller.session)
-                : actorFor(caller, plan.kind, plan.actionClass),
+              {
+                ...(caller.kind === 'session'
+                  ? registryActor(caller.session)
+                  : actorFor(caller, plan.kind, plan.actionClass)),
+                ...(window === undefined ? {} : { windowId: window.windowId }),
+              },
               planId,
             )
       if (result.status === 'refused') {
         // Invalidations are persisted by acceptPlan before it refuses: commit them.
         // A refused apply leaves the receipt unredeemed.
         return result.error
+      }
+      if (window !== undefined && !result.alreadyAccepted) {
+        await useWindow(
+          tx,
+          { clock: this.#d.policy.clock },
+          window,
+          { planHash: plan.planHash, operationId: result.operation.operationId },
+          {
+            identityId: identityOf(caller),
+            label:
+              caller.kind === 'session'
+                ? `human #${caller.session.labelNumber}`
+                : caller.principal.label,
+            client: caller.kind === 'session' ? 'web' : 'cli',
+            sessionId: caller.kind === 'session' ? caller.session.sessionId : null,
+            ...(caller.kind === 'bearer'
+              ? {
+                  clientId: ownCliGrant(caller.principal)?.clientId ?? null,
+                  grantId: ownCliGrant(caller.principal)?.grantId ?? null,
+                }
+              : {}),
+          },
+        )
+      }
+      if (selfApprove !== undefined && result.operation.state === 'awaiting_approval') {
+        // Same transaction, same proof: the approval guard checks it again (EXR01), and a
+        // refused approval undoes the acceptance with it.
+        await approve(tx, this.#d.policy, sessionOf(caller), result.operation.operationId, {
+          planHash: plan.planHash,
+          acknowledgeSelfApproval: true,
+        })
       }
       await stepUp.redeem()
       return result.operation.operationId
@@ -2929,6 +3579,70 @@ export class Application {
     return this.#decide(caller, operationId, 'approval.reject', (tx, session) =>
       reject(tx, this.#d.policy, session, operationId, body),
     )
+  }
+
+  // ----- maturation D-9 / P7: combined impact and batch approval -----
+
+  /**
+   * The combined impact of operations awaiting approval that the caller may
+   * decide (P7): from the stored plans only. An operation the caller may not
+   * decide answers like an unknown one.
+   */
+  async approvalImpact(caller: Caller, operationIds: readonly string[]): Promise<PlanSetImpact> {
+    const q = this.#d.auth.store
+    await this.#admit(q, 'approval.impact', caller)
+    const entries: PlanSetEntry[] = []
+    for (const operationId of operationIds) {
+      const operation = isId('op', operationId) ? await readOperation(q, operationId) : undefined
+      const plan =
+        operation?.planId === undefined || operation.planId === null
+          ? undefined
+          : await readPlan(q, operation.planId)
+      if (operation === undefined || plan === undefined) throw new AuthError('NOT_FOUND')
+      const decision = await this.#d.authorizer.authorize(
+        q,
+        { action: 'approval.impact', principal: principalOf(caller) },
+        { kind: 'plan', subject: subjectOf(plan) },
+      )
+      if (!decision.allowed) throw new AuthError('NOT_FOUND')
+      entries.push({ plan, operationId: operation.operationId, operationState: operation.state })
+    }
+    return planSetImpact('exponetdb/approval-batch/v1', entries)
+  }
+
+  /** Approves an alike set of operations in one decision, all or nothing (D-9). */
+  approveBatch(caller: Caller, body: ApprovalBatchRequest): Promise<ApprovalBatchResult> {
+    return this.#d.auth.store.transaction('application.approval.approve_batch', async (tx) => {
+      await this.#admit(tx, 'approval.approve_batch', caller)
+      const result = await approveBatch(
+        tx,
+        this.#d.policy,
+        sessionOf(caller),
+        {
+          items: body.items.map((i) => ({
+            operationId: i.operationId as OperationId,
+            planHash: i.planHash,
+          })),
+          digest: body.digest,
+          ...(body.acknowledgeSelfApproval === true ? { acknowledgeSelfApproval: true } : {}),
+          ...(body.acknowledgeActors === true ? { acknowledgeActors: true } : {}),
+        },
+        async (plan) => {
+          await this.#authorize(tx, 'approval.approve_batch', caller, {
+            kind: 'plan',
+            subject: subjectOf(plan),
+          })
+        },
+      )
+      return {
+        digest: result.digest,
+        items: result.items.map((i) => ({
+          operationId: i.operationId,
+          state: i.state as ApprovalBatchResult['items'][number]['state'],
+          approval: i.approval,
+        })),
+      }
+    })
   }
 
   // ----- OAuth: discovery and protocol endpoints (oauth.md §2, §4, §5) -----
@@ -3557,6 +4271,65 @@ function decodeAuditCursor(cursor: string | undefined): string | null {
 
 type AuditEventView = ReturnType<typeof AuditEventSchema.parse>
 
+/** Events whose `changes` say who got what (maturation F-3): their projection carries `access`. */
+const ACCESS_DETAIL_ACTION = /^(?:access\.|api_key\.|service_account\.|oauth\.grant_created$)/
+
+/**
+ * The `access` member of an audit view: the known access fields of `changes`,
+ * each only when it has the expected shape (a stored event is data; anything
+ * else is left out, never guessed).
+ */
+function accessDetail(action: string | null, changes: Record<string, unknown>) {
+  if (action === null || !ACCESS_DETAIL_ACTION.test(action)) return null
+  const text = (key: string, max = 128) => {
+    const v = changes[key]
+    return typeof v === 'string' && v.length <= max ? { [key]: v } : {}
+  }
+  const int = (key: string) => {
+    const v = changes[key]
+    return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? { [key]: v } : {}
+  }
+  const list = (key: string) => {
+    const v = changes[key]
+    return Array.isArray(v) && v.length <= 64 && v.every((x) => typeof x === 'string')
+      ? { [key]: v as string[] }
+      : {}
+  }
+  const detail = {
+    ...text('executor'),
+    ...text('bindingId'),
+    ...text('identityId'),
+    ...text('identityLabel'),
+    ...text('roleId', 32),
+    ...text('scopeKind'),
+    ...text('scopeId', 64),
+    ...text('expiresAt', 40),
+    ...text('purpose'),
+    ...text('serviceAccountId'),
+    ...text('serviceAccountLabel'),
+    ...text('apiKeyId'),
+    // The key's label, or the name of a created service account.
+    ...(typeof changes['label'] === 'string'
+      ? text('label')
+      : typeof changes['name'] === 'string' && changes['name'].length <= 128
+        ? { label: changes['name'] }
+        : {}),
+    ...list('scopes'),
+    ...list('tiers'),
+    ...text('targets', 32),
+    ...int('lifetimeDays'),
+    ...text('ruleId'),
+    ...int('revision'),
+  }
+  // Keep only members whose shape the contract vouches for; a stored oddity is dropped.
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(detail)) {
+    const one = AuditAccessDetailSchema.safeParse({ [key]: value })
+    if (one.success) out[key] = value
+  }
+  return out
+}
+
 /**
  * The REST read projection of a stored audit event (pseudonymous actor; no
  * changes, request or decision, except a denial's action, reason and tool).
@@ -3614,6 +4387,7 @@ function auditView(e: Record<string, unknown>): AuditEventView {
             tool: str(changes['tool']),
           }
         : null,
+    access: accessDetail(str(e['action']), changes),
     result: {
       // An event without a result records a request; it read as succeeded so far.
       status: status ?? 'succeeded',

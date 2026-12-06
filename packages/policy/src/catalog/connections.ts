@@ -38,6 +38,7 @@ export const connectionsReplicationProtect: Rule = {
   appliesTo: CONNECTION_KINDS,
   severity: 'deny',
   overridableByBreakGlass: true,
+  breakGlass: { risk: 'high', tiers: ['prod', 'nonprod'] },
   facts: [],
   defaults: {},
   requirements: () => [],

@@ -271,8 +271,12 @@ const McpOperationDetailSchema = McpOperationSchema.extend({
   description: 'Apply and verification outcomes are separate fields (C-13).',
 })
 
-/** A plan as MCP tools return it: with the operation that applied it (maturation AGT). */
-const McpPlanSchema = PlanReadSchema
+/**
+ * A plan as MCP tools return it: with the operation that applied it (maturation AGT),
+ * without the REST-only `confirmation` (maturation P4: what applying will require is
+ * for the person who applies; an agent learns it from the refusal or the operation).
+ */
+const McpPlanSchema = PlanReadSchema.omit({ confirmation: true })
 
 export const MCP_TOOLS = [
   {
@@ -896,10 +900,10 @@ export const MCP_TOOLS = [
   },
   {
     name: 'audit_search',
-    toolVersion: 3,
+    toolVersion: 4,
     title: 'Search audit',
     description:
-      'Audit events with pseudonymized actors, filtered by time, target, action, actor, result, client and grant; paged, no bulk export. Changes, data reads (sql_query, sql_explain) and refusals of high-risk actions are audited; other reads and refusals are not.' +
+      'Audit events with pseudonymized actors, filtered by time, target, action, actor, result, client and grant; paged, no bulk export. Changes, data reads (sql_query, sql_explain) and refusals of high-risk actions are audited; other reads and refusals are not. Access changes carry `access` (who got what); since v4 their actor is the applier, the worker is access.executor.' +
       UNTRUSTED_NOTE,
     action: 'audit.search',
     restOperationId: 'searchAuditEvents',

@@ -79,6 +79,10 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // (migration_lint, migration_validate open-world), nextAction values described again.
 // Re-pinned 2026-12-05 (maturation MIG after REV-MIG): the tools that return an operation carry a
 // failed statement's condition and next steps (fix_forward added), no server message; toolVersion raised.
+// Re-pinned 2026-12-05 (maturation ACC, F-3 and REV-ACC R-4): audit_search at toolVersion 4, its
+// events carry `access` (who got what in an access change) and its description says access
+// completions name the applier as actor; every list holding audit_search changes.
+// Re-pinned 2026-12-06 (merge of maturation ACC into MIG): both changes together; no toolVersion changes.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
@@ -86,19 +90,19 @@ const PINNED: Record<string, { tools: number; digest: string }> = {
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:357ac6b234c5e50f22b1fc20193d52b0f09dd2222232afd55851a1e8dc232a50',
+    digest: 'sha256:4882112cb754fb8bcfd5b99e119ce9b54fec1a7bcab60a91ebec2628100b84b4',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:ffc72e80e2e72a301035feaf65b278d653f8331a6eb8402da3a51df1be90c633',
+    digest: 'sha256:0714fe47b2357a8082ed99352681d504aaab5f400ed61efe461d9ff955c3f19b',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:4bd9c4ff1d0536c7466fa6d30c93bca4a369b343fa6c61169bccdcae1805a950',
+    digest: 'sha256:87af795c66c8fb93c2eb02100618ecd719a44ecc2c99eda8652bf2e303c75d03',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:22361d74a219b836455b46f081eefe5fc33a44ad8cccad91785d03c1f18b3f61',
+    digest: 'sha256:c53ba71368c9276bdcebf49e33fe09dd0c573c05a04a868747e8f94fb6fe35b2',
   },
 }
 

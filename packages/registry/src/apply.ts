@@ -21,11 +21,19 @@ import {
 } from '@exponetdb/operations'
 import { type Recheck, recheckDecision, type SubjectScope } from '@exponetdb/policy'
 import {
-  grantUsable,
+  countBreakGlassUse,
+  grantUsableNow,
   planBreakGlass,
+  proofFreshNow,
   readBreakGlassGrant,
-  useBreakGlassGrant,
 } from './breakglass.ts'
+
+/**
+ * How fresh the person's proof must be to accept a plan under a break-glass grant (break-glass.md
+ * §8.5): a Web App re-authentication or a CLI step-up within five minutes.
+ */
+export const BREAK_GLASS_USE_PROOF_SECONDS = 300
+
 import { Body } from './content.ts'
 import { planSystemSuspension } from './plans.ts'
 import {
@@ -149,11 +157,16 @@ export function registryAcceptDependencies(
           return false
         }
         const grant = await readBreakGlassGrant(tx, breakGlass.grantId)
+        // Using a grant needs a fresh proof of the person (break-glass.md §8.5, BG-4): a Web App
+        // re-authentication or a CLI step-up within BREAK_GLASS_USE_PROOF_SECONDS, so a stolen
+        // session inside the grant's window cannot spend it. Both the proof and the grant's end
+        // are judged at the database's clock (REV-SEC R-05).
         // Checked here; the use is counted once the plan is accepted (applyRegistryPlan).
         return (
           grant !== undefined &&
           requirement.rules.every((r) => grant.rules.includes(r)) &&
-          grantUsable(grant, actor.identityId, targetId, context.policy.clock.nowMs())
+          (await proofFreshNow(tx, actor.reauthAt, BREAK_GLASS_USE_PROOF_SECONDS)) &&
+          (await grantUsableNow(tx, grant.grantId, actor.identityId, targetId))
         )
       }
       if (requirement.kind === 'backup') {
@@ -164,11 +177,23 @@ export function registryAcceptDependencies(
             : null
         return (await context.backupMet?.(tx, clusterId, requirement.newerThan)) ?? false
       }
+      // Maturation D-8: a window matched to this apply stands for the proof given at its creation.
+      if (requirement.kind === 'reauth' && actor.windowId !== undefined) {
+        return true
+      }
       if (requirement.kind !== 'reauth' || actor.reauthAt === null) {
         return false
       }
-      const age = context.policy.clock.nowMs() - Date.parse(actor.reauthAt)
-      return Number.isFinite(age) && age >= 0 && age <= requirement.withinSeconds * 1000
+      // On the database clock, as freshProof and the approvals measure their windows (SEC-04):
+      // a serve host whose clock lags the Control Store must not stretch the window.
+      const { rows } = await tx.query(
+        'registry.reauth.fresh',
+        `SELECT $1::timestamptz <= now AND now - $1::timestamptz <= pg_catalog.make_interval(secs => $2)
+                  AS fresh
+           FROM (SELECT pg_catalog.clock_timestamp() AS now) c`,
+        [actor.reauthAt, requirement.withinSeconds],
+      )
+      return rows[0]?.boolOrNull('fresh') === true
     },
   }
 }
@@ -185,6 +210,19 @@ export async function applyRegistryPlan(
   actor: RegistryActor,
   planId: string,
 ): Promise<AcceptResult> {
+  // A plan under a grant asks for the fresh proof first, so the person is told what is missing
+  // (REAUTH_REQUIRED) rather than that break-glass is required.
+  const candidate = await readPlan(tx, planId)
+  if (
+    candidate !== undefined &&
+    candidate.state === 'active' &&
+    planBreakGlass(candidate) !== undefined &&
+    overridesRules(candidate)
+  ) {
+    if (!(await proofFreshNow(tx, actor.reauthAt, BREAK_GLASS_USE_PROOF_SECONDS))) {
+      throw new OperationError('REAUTH_REQUIRED')
+    }
+  }
   const result = await acceptPlan(
     tx,
     { planId: planId as PlanRecord['planId'], actor: operationActor(actor) },
@@ -195,11 +233,21 @@ export async function applyRegistryPlan(
   const breakGlass = plan === undefined ? undefined : planBreakGlass(plan)
   if (plan === undefined || breakGlass === undefined || !overridesRules(plan)) return result
   const targetId = subjectScope(plan).targetId
-  if (
-    targetId === undefined ||
-    !(await useBreakGlassGrant(tx, breakGlass.grantId, actor.identityId, targetId))
-  ) {
-    throw new OperationError('BREAK_GLASS_REQUIRED')
+  const useNo =
+    targetId === undefined
+      ? undefined
+      : await countBreakGlassUse(tx, {
+          grantId: breakGlass.grantId,
+          identityId: actor.identityId,
+          targetId,
+          planId: plan.planId,
+          operationId: result.operation.operationId,
+        })
+  if (targetId === undefined || useNo === undefined) {
+    // The details the catalog requires (an answer without them would be downgraded to INTERNAL).
+    throw new OperationError('BREAK_GLASS_REQUIRED', {
+      details: { rules: [...breakGlass.rules].slice(0, 32) },
+    })
   }
   // The operation carries the grant in its audit trail (operations-engine.md §8).
   await appendAuditEvent(
@@ -221,7 +269,7 @@ export async function applyRegistryPlan(
         planHash: plan.planHash,
         operationId: result.operation.operationId,
       },
-      changes: { grantId: breakGlass.grantId, rules: [...breakGlass.rules] },
+      changes: { grantId: breakGlass.grantId, rules: [...breakGlass.rules], useNo },
       result: { status: 'succeeded' },
     },
     { clock: context.policy.clock },

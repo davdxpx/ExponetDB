@@ -9,7 +9,7 @@ import {
   s3CheckpointExporter,
   verifyAuditChain,
 } from '@exponetdb/audit'
-import { oauth, pruneAuthState } from '@exponetdb/auth'
+import { expireRoleBindings, oauth, pruneAuthState } from '@exponetdb/auth'
 import { maintainDrillFindings } from '@exponetdb/backups'
 import {
   type ControlStore,
@@ -31,6 +31,7 @@ import {
   pruneIdempotencyKeys,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
+import { attemptDueDeliveries, runBreakGlassLifecycle, webhookFetch } from '@exponetdb/registry'
 import { type Keyring, rewrapBatch } from '@exponetdb/secrets'
 import type { AuditExportConfig } from '../config/env.ts'
 import { type OperationalCounts, operationalGauges, readOperationalCounts } from './ops-metrics.ts'
@@ -297,6 +298,16 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
     },
   },
   {
+    // Maturation F-2 (authorization.md §3.2): a lapsed binding already grants nothing;
+    // the sweep marks it revoked (reason expired) and audits it.
+    name: 'access.bindings_expire',
+    intervalSeconds: MINUTE,
+    run: async (ctx) => {
+      await expireRoleBindings(ctx.store, ctx.runtime.clock, { limit: 500 })
+      return undefined
+    },
+  },
+  {
     name: 'idempotency.prune',
     intervalSeconds: HOUR,
     run: async (ctx) => {
@@ -329,6 +340,37 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
     },
   },
   { name: 'secrets.rewrap', intervalSeconds: 10 * MINUTE, run: rewrap },
+  // ----- break-glass v2 (maturation BG; break-glass.md §8.5, §8.8) -----
+  {
+    name: 'breakglass.lifecycle',
+    intervalSeconds: MINUTE,
+    run: async (ctx) => {
+      const run = await runBreakGlassLifecycle(ctx.store, ctx.runtime.clock)
+      if (run.escalated > 0 || run.reviewsOverdue > 0) {
+        ctx.runtime.logger.warn('breakglass.lifecycle.attention', { ...run })
+      }
+      return undefined
+    },
+  },
+  {
+    // The notification outbox: external deliveries are attempted here only, retried with backoff.
+    name: 'notify.deliver',
+    intervalSeconds: 15,
+    run: async (ctx) => {
+      const run = await attemptDueDeliveries(ctx.store, ctx.keyring, {
+        // Resolved, checked and pinned to a public address (REV-BG F-5).
+        fetch: webhookFetch,
+        clock: ctx.runtime.clock,
+      })
+      if (run.failed > 0 || run.abandoned.length > 0) {
+        ctx.runtime.logger.warn('notify.deliveries_failed', {
+          failed: run.failed,
+          abandoned: run.abandoned.length,
+        })
+      }
+      return undefined
+    },
+  },
   // ----- Wave 4: observation of registered targets -----
   {
     name: 'registry.credentials.verify',

@@ -80,6 +80,9 @@ export async function runRole(run: RoleRun): Promise<number> {
     metrics: http,
     clock: runtime.clock,
     tracing: runtime.tracing,
+    ...('publicUrl' in config && typeof config.publicUrl === 'string'
+      ? { publicUrl: config.publicUrl }
+      : {}),
   }
   const internal = await listen(
     createInternalApp({ ...deps, registry: runtime.metrics }).fetch,

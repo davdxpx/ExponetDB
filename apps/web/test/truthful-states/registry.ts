@@ -64,6 +64,15 @@ const ONE_OBJECT: Partial<Record<State, string>> = {
 }
 
 export const COVERAGE: Record<string, Coverage> = {
+  'src/features/access/detail-frame.tsx': {
+    tests: ['access/detail-pages.test.tsx'],
+    exempt: {
+      partial:
+        'GET /identities/{id}, /service-accounts/{id} and /oauth-clients/{id} answer one object with no cursor or truncation flag, so a resource page read cannot be partial.',
+      empty:
+        'A resource page reads one object by id: a missing one is 404, rendered as "page not found", never an empty value.',
+    },
+  },
   'src/features/access/list-view.tsx': {
     tests: ['access/oauth-clients.test.tsx', 'access/service-accounts.test.tsx', ADMIN],
   },
@@ -80,6 +89,7 @@ export const COVERAGE: Record<string, Coverage> = {
     tests: ['admin/access-pages.test.tsx', 'admin/people-filters.test.tsx'],
   },
   'src/features/access/roles-page.tsx': { tests: ['admin/access-pages.test.tsx'] },
+  'src/features/access/access-review-page.tsx': { tests: ['access/access-lifecycle.test.tsx'] },
   'src/features/account/factors-section.tsx': { tests: ACCOUNT },
   'src/features/account/grants-section.tsx': { tests: ACCOUNT },
   'src/features/account/pages.tsx': { tests: ACCOUNT },
@@ -95,6 +105,12 @@ export const COVERAGE: Record<string, Coverage> = {
       partial:
         'GET /approvals answers { items } with no cursor or truncation flag (ApprovalQueueItem list), so the queue read cannot be partial.',
     },
+  },
+  'src/features/approvals/batch-approve.tsx': {
+    tests: ['approvals/approval-ux-states.test.tsx'],
+  },
+  'src/features/approvals/authorization-windows.tsx': {
+    tests: ['approvals/approval-ux-states.test.tsx'],
   },
   'src/features/audit/audit-page.tsx': { tests: ['audit/audit-page.test.tsx', SETTINGS_STATES] },
   'src/features/audit/chain-panel.tsx': {

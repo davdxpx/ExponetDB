@@ -19,7 +19,15 @@ import { tokenHash } from './tokens.ts'
  * (installation, identity, client, grant, action, plan id and hash or
  * token id); a client timestamp or flag never counts.
  */
-export const STEP_UP_ACTIONS = ['plan.apply', 'node.enrollment_token.reveal'] as const
+export const STEP_UP_ACTIONS = [
+  'plan.apply',
+  'node.enrollment_token.reveal',
+  // Break-glass v2 (maturation BG): activation from the first-party CLI, bound to the person,
+  // the client and the grant (no object: the activation is its own record).
+  'breakglass.activate',
+  // Maturation D-8: one step-up for a window over a set of own plans (binding v2).
+  'authorization_window.create',
+] as const
 export type StepUpAction = (typeof STEP_UP_ACTIONS)[number]
 
 export function isStepUpAction(value: string): value is StepUpAction {
@@ -39,11 +47,36 @@ export interface StepUpBinding {
   readonly planId: string | null
   readonly planHash: string | null
   readonly tokenId: string | null
+  /**
+   * Maturation D-8: the digest of the plan set (`exponetdb/authorization-window/v1`) a window
+   * step-up is bound to; only for `authorization_window.create`, whose binding is version 2.
+   */
+  readonly planSetDigest?: string
 }
 
-/** `sha256:` over the JCS of the binding (with a version tag). */
+/**
+ * `sha256:` over the JCS of the binding (with a version tag). Version 1 (plan
+ * apply, token reveal) is unchanged; version 2 binds a window's plan set.
+ */
 export function stepUpBindingDigest(binding: StepUpBinding): string {
-  const bytes = canonicalBytes({ v: 'exponetdb/step-up/v1', ...binding })
+  const base = {
+    installationId: binding.installationId,
+    identityId: binding.identityId,
+    clientId: binding.clientId,
+    grantId: binding.grantId,
+    action: binding.action,
+    planId: binding.planId,
+    planHash: binding.planHash,
+    tokenId: binding.tokenId,
+  }
+  const bytes =
+    binding.action === 'authorization_window.create'
+      ? canonicalBytes({
+          v: 'exponetdb/step-up/v2',
+          ...base,
+          planSetDigest: binding.planSetDigest ?? null,
+        })
+      : canonicalBytes({ v: 'exponetdb/step-up/v1', ...base })
   if (!bytes.ok) throw new AuthError('INTERNAL')
   return `sha256:${createHash('sha256').update(bytes.value).digest('hex')}`
 }
@@ -74,6 +107,7 @@ const ts = (expr: string, alias: string) =>
   `to_char((${expr}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ${alias}`
 
 const COLUMNS = `s.step_up_id, s.identity_id, s.client_id, s.grant_id, s.action, s.plan_id, s.plan_hash, s.token_id,
+  s.activation_summary,
   s.binding_digest, s.user_code_hash, s.state, s.attempts,
   ${ts('s.expires_at', 'expires_at')}, ${ts('s.receipt_expires_at', 'receipt_expires_at')}, ${ts('s.reauth_at', 'reauth_at')},
   (s.expires_at <= clock_timestamp()) AS expired,
@@ -107,6 +141,7 @@ function viewOf(row: Row, origin: string, userCode: string | null): StepUpView {
     clientName: row.textOrNull('client_name'),
     expiresAt: row.text('expires_at'),
     receiptExpiresAt: row.textOrNull('receipt_expires_at'),
+    activation: (row.json('activation_summary') ?? null) as StepUpView['activation'],
   }
 }
 
@@ -135,6 +170,8 @@ export async function createStepUp(
   binding: StepUpBinding,
   actor: { readonly label: string },
   origin: string,
+  /** For `breakglass.activate`: what the person confirms, shown on the confirmation page. */
+  activationSummary?: Record<string, unknown>,
 ): Promise<StepUpView> {
   const stepUpId = newId('stu', deps.clock.nowMs())
   const userCode = newUserCode()
@@ -143,8 +180,8 @@ export async function createStepUp(
     'auth.step_up.insert',
     // One clock reading for both times: the table checks the expiry against the creation.
     `INSERT INTO stepup.step_ups (step_up_id, identity_id, client_id, grant_id, action, plan_id, plan_hash, token_id,
-                                  binding_digest, user_code_hash, created_at, expires_at)
-     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now.t, now.t + make_interval(secs => $11::int)
+                                  binding_digest, user_code_hash, created_at, expires_at, activation_summary)
+     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now.t, now.t + make_interval(secs => $11::int), $12::jsonb
        FROM (SELECT clock_timestamp() AS t) now`,
     [
       stepUpId,
@@ -158,6 +195,7 @@ export async function createStepUp(
       digest,
       tokenHash('user_code', normalizeUserCode(userCode) ?? ''),
       STEP_UP_SECONDS,
+      activationSummary === undefined ? null : JSON.stringify(activationSummary),
     ],
   )
   await appendAuditEvent(

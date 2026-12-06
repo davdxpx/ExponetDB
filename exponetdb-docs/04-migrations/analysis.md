@@ -105,6 +105,8 @@ Rule table excerpt (PostgreSQL 17):
 | `CREATE POLICY`, `ALTER TABLE … ENABLE ROW LEVEL SECURITY` | `ACCESS EXCLUSIVE` | brief | `high` |
 | `ALTER TYPE … ADD VALUE` | lock on the type | brief; new value unusable until commit | `low`; lint if the same migration uses the value |
 | `ATTACH PARTITION` | `SHARE UPDATE EXCLUSIVE` on parent, `ACCESS EXCLUSIVE` on partition and default partition | scan of partition unless a CHECK proves bounds | `high` |
+| `DETACH PARTITION` | `ACCESS EXCLUSIVE` on parent and partition | brief | `high` |
+| `DETACH PARTITION … CONCURRENTLY` | `SHARE UPDATE EXCLUSIVE` on parent and partition | waits for transactions | `low`; non-transactional |
 | `VACUUM FULL`, `CLUSTER` | `ACCESS EXCLUSIVE` | full rewrite | `critical` |
 | `REFRESH MATERIALIZED VIEW` | `ACCESS EXCLUSIVE` on the view | query duration | `high` |
 | `REFRESH MATERIALIZED VIEW CONCURRENTLY` | `EXCLUSIVE` | query duration | `medium` |
@@ -127,7 +129,25 @@ expected `<search path>.<name>` to exist), it needs no `GRANT` and no
 `verify.sql` coverage, and an unqualified name of it never makes locks on
 the persistent table of that name "new" (review REV-MIG round 2, P1-1b;
 tested on PostgreSQL 16, 17 and 18). Temporary tables stay allowed in
-bundles (data backfills, legacy replays use them). The
+bundles (data backfills, legacy replays use them).
+Newness is tracked **statement by statement** (review REV-MIG round 3,
+R3-1): a name is new from its unconditional `CREATE TABLE` on, and stops
+being new after a `DROP` of it, after it is renamed or moved away (`RENAME
+TO`, `SET SCHEMA`), when an existing table is renamed or moved onto it, and
+after any procedural statement (a `DO` block or function call can rename or
+move what the analysis cannot see). Renaming the new table carries its
+newness to the new name. The size-gated rules use the same walk.
+`ALTER TABLE … SET SCHEMA` is recorded with its `ACCESS EXCLUSIVE` lock
+(R3-2). **[DECIDED]** (review REV-MIG round 4, R4-1) The partition of
+`ATTACH PARTITION` is recorded with its own `ACCESS EXCLUSIVE` lock and
+validation scan, and the partition of `DETACH PARTITION` with its lock
+(`SHARE UPDATE EXCLUSIVE` with `CONCURRENTLY`), so a parent created in the
+bundle cannot hide the lock on a live table it attaches; a default
+partition, which is locked and scanned too, is not visible to the analysis.
+A bundle whose `execution.searchPath` names `pg_temp` (or
+`pg_temp_N`) is refused by the fixed rule `search_path_temporary_schema`:
+unqualified creates would make session-private tables and resolution would
+depend on the session (a quoted `"PG_TEMP"` is an ordinary schema). The
 statement keeps its lock in the analysis, marked `lock.onNewTable: true`. A
 table created by an **earlier** bundle of the same plan counts in full (that
 bundle committed; other sessions see it), and so does every lock of a
@@ -187,6 +207,7 @@ blocker.
 | `nontransactional_statement_in_transactional` | error | yes | `CONCURRENTLY`, `VACUUM` etc. with `transactional: true` |
 | `needless_nontransactional` | error | yes | `transactional: false` without a statement that needs it |
 | `forbidden_statement` | error | yes | transaction control, roles, `ALTER SYSTEM`, psql meta-commands, `exponetdb` schema; **[DECIDED]** (VC-146) calls of `pg_read_file`, `pg_read_binary_file`, `pg_ls_dir`, `pg_stat_file`, the other `pg_ls_*` and `pg_file_*` functions, `lo_import` and `lo_export` (found lexically, also inside `DO` and function bodies and in Unicode-escaped names; a comment, a string or a longer name does not count) and functions in any language but `sql`, `plpgsql`, `plperl`, `pltcl` and `plv8` (`CREATE FUNCTION`, `DO`), refused at plan time and audited. This is a guard for honest authors: a string handed to `EXECUTE`, `EXECUTE format(…)` and a third level of bodies are not scanned, and the barrier remains the migrator role's missing privileges, not left to the migrator role's missing privileges |
+| `search_path_temporary_schema` | error | yes (fixed) | `execution.searchPath` names `pg_temp`/`pg_temp_N` (REV-MIG round 3) |
 | `unknown_dependency` / `dependency_cycle` | error | yes | DAG errors |
 | `parallel_object_overlap` | warn | yes | two unordered migrations touch the same object |
 | `create_index_without_concurrently` | warn | no (yes above size threshold) | blocking index build on a non-trivial table |

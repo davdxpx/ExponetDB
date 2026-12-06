@@ -30,7 +30,10 @@ export const BUDGETS: Budgets = {
   // command pages, the crash page and the copy of every new screen in the eagerly loaded
   // message catalog, 62 kB of it); measured plus 15 percent. Splitting the catalog by area
   // is the next way to shrink the entry. Was 268 kB, set from 232.7 kB on 2026-10-13.
-  entryJs: 308_000,
+  // 2026-12-06 (WEB-BUNDLE, review REV-WEB-BUNDLE): the catalog beyond its core loads beside
+  // the page; 218.2 kB measured on main, lowered to 260 kB (measured plus about 15 percent and
+  // room for the web branches of the maturation initiative still to land), was 308 kB.
+  entryJs: 260_000,
   largestChunk: 190_000, // overview-page with the charts, 143.4 kB (was section-page, 165.1 kB)
   css: 35_000, // 29.8 kB
   lazyChunk: 51_000, // largest unnamed lazy chunk, app-*, 43.9 kB

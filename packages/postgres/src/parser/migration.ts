@@ -348,6 +348,11 @@ export interface StatementDetails {
   readonly typeChange?: boolean
   readonly dropColumn?: boolean
   readonly rename?: boolean
+  /**
+   * The name a renamed or moved relation has afterwards (`ALTER … RENAME TO`, `ALTER … SET
+   * SCHEMA`): the object that existed before now answers to it (review REV-MIG round 3, R3-1).
+   */
+  readonly renamedTo?: { readonly schema: string | null; readonly name: string }
   readonly policyAlwaysTrue?: boolean
   readonly extensionCreated?: string
   /** Schema-qualified function or type names this statement references (for extension ownership). */
@@ -1185,24 +1190,60 @@ function alterTable(d: Draft, body: JsonNode): void {
         d.compatibility.push('potentially_breaking')
         d.underivedParts = true
         break
-      case 'AT_AttachPartition':
+      case 'AT_AttachPartition': {
         lock = 'SHARE UPDATE EXCLUSIVE'
         severity = 'high'
         duration = 'scan'
+        // The attached table is locked ACCESS EXCLUSIVE and scanned to validate the partition
+        // bound unless a constraint proves it (PostgreSQL 16 to 18; review REV-MIG round 4,
+        // R4-1). A default partition, when one exists, is locked and scanned too: not visible here.
+        const part = rangeVar(obj(def?.body)['name'])
+        if (part !== null) {
+          d.locks.push({
+            mode: 'ACCESS EXCLUSIVE',
+            on: qualified(part),
+            duration: 'scan',
+            severity: 'high',
+          })
+          d.objects.push({ kind: 'table', ...part, action: 'alter' })
+        }
         d.compatibility.push('potentially_breaking')
         d.underivedParts = true
         break
-      case 'AT_DetachPartition':
+      }
+      case 'AT_DetachPartition': {
         // CONCURRENTLY cannot run in a transaction block and takes only a SHARE UPDATE
-        // EXCLUSIVE lock on the parent (VC-033).
-        if (bool(obj(def?.body)['concurrent'])) {
+        // EXCLUSIVE lock on the parent (VC-033) and on the partition; without it both are
+        // locked ACCESS EXCLUSIVE (REV-MIG round 4, R4-1).
+        const concurrent = bool(obj(def?.body)['concurrent'])
+        if (concurrent) {
           d.autocommitOnly = true
           lock = 'SHARE UPDATE EXCLUSIVE'
           severity = 'low'
         }
+        const part = rangeVar(obj(def?.body)['name'])
+        if (part !== null) {
+          d.locks.push(
+            concurrent
+              ? {
+                  mode: 'SHARE UPDATE EXCLUSIVE',
+                  on: qualified(part),
+                  duration: 'query',
+                  severity: 'low',
+                }
+              : {
+                  mode: 'ACCESS EXCLUSIVE',
+                  on: qualified(part),
+                  duration: 'brief',
+                  severity: 'high',
+                },
+          )
+          d.objects.push({ kind: 'table', ...part, action: 'alter' })
+        }
         d.compatibility.push('destructive')
         d.underivedParts = true
         break
+      }
       case 'AT_DetachPartitionFinalize':
         d.compatibility.push('destructive')
         d.underivedParts = true
@@ -1869,6 +1910,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
           )
         } else if (renameType === 'OBJECT_TABLE') {
           d.objects.push({ kind: 'table', ...rel, action: 'rename' })
+          d.details.renamedTo = { schema: rel.schema, name: newname }
           d.expectations.push(
             { kind: 'relation', ...rel, relkinds: ['r', 'p'], present: false },
             {
@@ -1881,6 +1923,7 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
           )
         } else {
           d.objects.push({ kind: 'relation', ...rel, action: 'rename' })
+          d.details.renamedTo = { schema: rel.schema, name: newname }
           d.underivedParts = true
         }
       } else {
@@ -2318,8 +2361,40 @@ function classify(statement: ParsedStatement, trusted: ReadonlySet<string>): Dra
       d.compatibility.push('additive')
       d.underivedParts = true
       return d
+    case 'AlterObjectSchemaStmt': {
+      // ALTER TABLE … SET SCHEMA moves the relation under a new name and takes ACCESS EXCLUSIVE
+      // like every ALTER TABLE (review REV-MIG round 3, R3-2); other object kinds as before.
+      const objtype = str(body['objectType'])
+      const rel = rangeVar(body['relation'])
+      const newschema = str(body['newschema'])
+      if (objtype === 'OBJECT_TABLE' && rel !== null && newschema !== null) {
+        d.kind = 'ALTER TABLE SET SCHEMA'
+        d.locks.push({
+          mode: 'ACCESS EXCLUSIVE',
+          on: qualified(rel),
+          duration: 'brief',
+          severity: 'high',
+        })
+        d.objects.push({ kind: 'table', ...rel, action: 'rename' })
+        d.details.renamedTo = { schema: newschema, name: rel.name }
+        d.expectations.push(
+          { kind: 'relation', ...rel, relkinds: ['r', 'p'], present: false },
+          {
+            kind: 'relation',
+            schema: newschema,
+            name: rel.name,
+            relkinds: ['r', 'p'],
+            present: true,
+          },
+        )
+        d.compatibility.push('potentially_breaking')
+        return d
+      }
+      d.compatibility.push('unknown')
+      d.underivedParts = true
+      return d
+    }
     case 'AlterOwnerStmt':
-    case 'AlterObjectSchemaStmt':
     case 'AlterFunctionStmt':
     case 'AlterDomainStmt':
     case 'AlterTypeStmt':

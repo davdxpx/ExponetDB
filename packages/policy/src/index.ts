@@ -5,7 +5,9 @@ export {
   accessNoSelfEscalation,
   accessOwnerOnly,
   accessPolicySafety,
+  approvalBatchLimits,
   approvalSelfApproval,
+  authorizationWindowLimits,
   lowersSafety,
 } from './catalog/access.ts'
 export {
@@ -22,6 +24,15 @@ export {
   restoreSourceVerified,
   restoreTargetIdentity,
 } from './catalog/backups.ts'
+export {
+  BREAKGLASS_RULES,
+  breakGlassNotificationMinimum,
+  breakGlassOneActive,
+  breakGlassRate,
+  breakGlassReviewBacklog,
+  breakGlassScope,
+  highestRiskTier,
+} from './catalog/breakglass.ts'
 export {
   CONNECTION_KINDS,
   CONNECTION_RULES,

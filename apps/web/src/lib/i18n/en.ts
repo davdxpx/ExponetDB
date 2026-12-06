@@ -7,6 +7,8 @@
  */
 import { accessMessages } from './messages/access.ts'
 import { accessAdminMessages } from './messages/access-admin.ts'
+import { accessDetailMessages } from './messages/access-detail.ts'
+import { accessLifecycleMessages } from './messages/access-lifecycle.ts'
 import { accountMessages } from './messages/account.ts'
 import { auditMessages } from './messages/audit.ts'
 import { backupPrerequisitesMessages } from './messages/backup-prerequisites.ts'
@@ -33,6 +35,7 @@ import { plansMessages } from './messages/plans.ts'
 import { projectsMessages } from './messages/projects.ts'
 import { refusalMessages } from './messages/refusals.ts'
 import { repositoryLifecycleMessages } from './messages/repository-lifecycle.ts'
+import { resourceFormMessages } from './messages/resource-forms.ts'
 import { schemaMessages } from './messages/schema.ts'
 import { sessionEndedMessages } from './messages/session-ended.ts'
 import { settingsMessages } from './messages/settings.ts'
@@ -71,23 +74,26 @@ export const CATALOG_PARTS = {
   accessAdmin: accessAdminMessages,
   audit: auditMessages,
   settings: settingsMessages,
-  refusals: refusalMessages,
-  executionRoles: executionRolesMessages,
-  repositoryLifecycle: repositoryLifecycleMessages,
-  clusterAdmin: clusterAdminMessages,
-  migrationRecovery: migrationRecoveryMessages,
-  draftExecution: draftExecutionMessages,
-  migrationRevise: migrationReviseMessages,
-  sqlstate: sqlstateMessages,
-  planLint: planLintMessages,
-  errorCodes: errorCodeMessages,
-  nodeEnrollment: nodeEnrollmentMessages,
+  resourceForms: resourceFormMessages,
+  accessDetail: accessDetailMessages,
+  accessLifecycle: accessLifecycleMessages,
   backupPrerequisites: backupPrerequisitesMessages,
-  sessionEnded: sessionEndedMessages,
   bundleDiscard: bundleDiscardMessages,
-  migrationFailure: migrationFailureMessages,
-  planLineage: planLineageMessages,
+  clusterAdmin: clusterAdminMessages,
   connectDenied: connectDeniedMessages,
+  draftExecution: draftExecutionMessages,
+  errorCodes: errorCodeMessages,
+  executionRoles: executionRolesMessages,
+  migrationFailure: migrationFailureMessages,
+  migrationRecovery: migrationRecoveryMessages,
+  migrationRevise: migrationReviseMessages,
+  nodeEnrollment: nodeEnrollmentMessages,
+  planLineage: planLineageMessages,
+  planLint: planLintMessages,
+  refusals: refusalMessages,
+  repositoryLifecycle: repositoryLifecycleMessages,
+  sessionEnded: sessionEndedMessages,
+  sqlstate: sqlstateMessages,
 } as const
 
 export const en = {
@@ -111,23 +117,26 @@ export const en = {
   ...accessAdminMessages,
   ...auditMessages,
   ...settingsMessages,
-  ...refusalMessages,
-  ...executionRolesMessages,
-  ...repositoryLifecycleMessages,
-  ...clusterAdminMessages,
-  ...migrationRecoveryMessages,
-  ...draftExecutionMessages,
-  ...migrationReviseMessages,
-  ...sqlstateMessages,
-  ...planLintMessages,
-  ...errorCodeMessages,
-  ...nodeEnrollmentMessages,
+  ...resourceFormMessages,
+  ...accessDetailMessages,
+  ...accessLifecycleMessages,
   ...backupPrerequisitesMessages,
-  ...sessionEndedMessages,
   ...bundleDiscardMessages,
-  ...migrationFailureMessages,
-  ...planLineageMessages,
+  ...clusterAdminMessages,
   ...connectDeniedMessages,
+  ...draftExecutionMessages,
+  ...errorCodeMessages,
+  ...executionRolesMessages,
+  ...migrationFailureMessages,
+  ...migrationRecoveryMessages,
+  ...migrationReviseMessages,
+  ...nodeEnrollmentMessages,
+  ...planLineageMessages,
+  ...planLintMessages,
+  ...refusalMessages,
+  ...repositoryLifecycleMessages,
+  ...sessionEndedMessages,
+  ...sqlstateMessages,
 } as const
 
 export type MessageKey = keyof typeof en

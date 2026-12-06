@@ -30,7 +30,7 @@ import { databaseNowMs, type Outcome, rateLimited, refusal, success } from '../o
 import { credentialIdBytes, descriptors } from '../passkeys.ts'
 import { blockedFor, clientBucket, identityBucket } from '../ratelimit.ts'
 import { newPendingTotp, newRecoveryCodeSet, totpFactor, useTotp } from '../second-factors.ts'
-import { issueSession, revokeIdentitySessions } from '../sessions.ts'
+import { endBreakGlassOfIdentity, issueSession, revokeIdentitySessions } from '../sessions.ts'
 import { creationOptionsView, toRegistrationResponse } from './webauthn-json.ts'
 
 /**
@@ -168,6 +168,8 @@ export async function redeem(
       [identity.identityId],
     )
     if (link.kind === 'recovery') {
+      // REV-BG N-6: the break-glass grants end and the sign-out epoch rises, also with no session.
+      await endBreakGlassOfIdentity(tx, identity.identityId, 'sessions_revoked')
       await revokeIdentitySessions(tx, identity.identityId, 'out_of_band_recovery')
       await tx.query(
         'auth.identity.bump_epoch',

@@ -31,6 +31,8 @@ export interface RegistryActor {
   readonly clientId?: OAuthClientId | null
   /** The OAuth grant of a delegated caller, for the audit (OperationActor.grantId). */
   readonly grantId?: GrantId | null
+  /** Maturation D-8: an authorization window the use case matched to this apply (stands for the proof). */
+  readonly windowId?: string
 }
 
 export function operationActor(actor: RegistryActor): OperationActor {

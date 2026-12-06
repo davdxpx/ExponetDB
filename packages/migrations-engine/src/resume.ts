@@ -43,7 +43,7 @@ import { projectRegistry } from './deps.ts'
 import { discardedIds, holdDiscardLockShared } from './discard.ts'
 import { MigrationError } from './errors.ts'
 import { executionRolesFor, roleUnder } from './execution-roles.ts'
-import type { MigrationPlanContext } from './planner.ts'
+import { type MigrationPlanContext, planGrant } from './planner.ts'
 import { stuckOperationOf } from './recovery.ts'
 import { readRevision } from './store.ts'
 import { readTargetState } from './target.ts'
@@ -223,7 +223,10 @@ export async function planMigrationResume(
   actor: RegistryActor,
   targetRef: string,
   migrationId: string,
-  request: { readonly cleanup?: boolean | undefined },
+  request: {
+    readonly cleanup?: boolean | undefined
+    readonly breakGlassGrantId?: string | undefined
+  },
 ): Promise<PlanRecord> {
   const target = await findTarget(tx, targetRef)
   if (target === undefined) throw new MigrationError('TARGET_NOT_FOUND')
@@ -392,6 +395,7 @@ export async function planMigrationResume(
           : null,
       fingerprintBeforeMigration: before.expectedState.schemaFingerprint,
     }
+    const breakGlass = await planGrant(tx, ctx, actor, target.targetId, request.breakGlassGrantId)
     const content: PlanContent & { readonly resume: ResumeBinding } = {
       projectId: target.projectId,
       migrations: [item] as readonly PlanItem[],
@@ -417,9 +421,11 @@ export async function planMigrationResume(
       evidence: null,
       facts,
       resume,
+      ...(breakGlass === undefined ? {} : { breakGlass }),
     }
     const policy = await evaluateRegistryPolicy(tx, ctx.policy, {
       kind: 'migration.resume',
+      ...(breakGlass === undefined ? {} : { breakGlass }),
       actor,
       subject: {
         productId: target.productId,

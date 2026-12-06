@@ -105,7 +105,7 @@ phases as applicable):
 |---|---|
 | Migrations | `migration.planned`, `migration.plan_denied`, `migration.apply` (per migration), `migration.verification` (per run), `migration.failed`, `migration.rollback`, `migration.baseline`, `migration.verify_revision`, `ledger.reconcile`, `ledger.mirror_healed`, `ledger.divergence.detected`, `ledger.divergence.cleared`, `ledger.hotfix_without_evidence.detected`, `ledger.hotfix_without_evidence.cleared` (the worker, E16), `ledger.applied_not_in_source.detected`, `ledger.applied_not_in_source.cleared` (the caller of the plan, E18; Wave 10 W10-3) |
 | Plans / approvals | `plan.created`, `plan.invalidated`, `plan.withdrawn`, `plan.expired`, `approval.granted`, `approval.rejected`, `operation.accepted`, `operation.state_changed` (every transition, Wave 2: completion, reconciliation and failures are transitions), `operation.force_release` |
-| Break-glass | `breakglass.activated`, `breakglass.used`, `breakglass.expired`, `breakglass.reviewed` |
+| Break-glass | `breakglass.activated` (reason by SHA-256 and length only, BG-5), `breakglass.activation_refused`, `breakglass.used`, `breakglass.revoked` (person or system), `breakglass.expired`, `breakglass.escalated`, `breakglass.review_overdue`, `breakglass.reviewed`, `notification.acknowledged`, `notification.delivery_abandoned`, `notify.channel.create`, `notify.channel.change` (maturation BG, 2026-12) |
 | Connections | `connections.cancel`, `connections.terminate` |
 | Data access | `data.read` (normalized statement, digest, rows, duration), `diagnostics.raw_statement_viewed`, `saved_query.create`, `saved_query.update`, `saved_query.delete` (Wave 8: id, scope, visibility, revision and the digest of the redacted text; never the text or the name) |
 | Backups / restore | `backup.started`, `backup.completed`, `backup.verified`, `backup.failed`, `restore.planned`, `restore.executed`, `restore.verified`, `restore_drill.*` |
@@ -130,6 +130,48 @@ carries a token, code, verifier, assertion, device or user code, API key,
 client key, e-mail address or client address; a DCR requester appears only
 as a keyed pseudonym. Token issuance and refresh are not audited one by one
 (the grant is the unit of authority).
+
+**[DECIDED]** (maturation initiative, 2026-12-05, finding F-3 of the UXT-3
+walkthrough; no change of `exponetdb.audit/v1` or `ac1`, only values of
+existing members) **Who did what to whom in access changes.**
+
+- The completion events of access changes the worker executes
+  (`access.role_binding.create`, `access.role_binding.delete`,
+  `access.policy_settings.update`, `access.identity.enable`,
+  `access.identity.erase`) name the **person who applied the plan** as
+  `actor` (the operation's actor, `human #n`) with the operation's `client`;
+  the worker is named in `changes.executor` (`system:worker`). Before, the
+  actor was `system:worker` and the person appeared only in
+  `operation.accepted`.
+- A role-binding event carries the subject identity (`identityId`, its
+  pseudonymous `identityLabel`), `roleId`, `scopeKind`, `scopeId` and
+  `expiresAt`; for a target scope the event's `subject` is the target (id,
+  path, tier). The incident preset's reason is the event's `reason`. A
+  removal names the same facts of the binding it ended. A policy-setting
+  event names the rule, the revision and its scope.
+- `access.role_binding.expired` (worker, `system:worker`): a time-bound
+  binding past its end was marked; the same facts as a removal
+  ([`../08-auth-and-security/authorization.md` §3.2](../08-auth-and-security/authorization.md#32-time-bound-bindings-and-incident-access)).
+- `service_account.created` names the account (`serviceAccountId`, its
+  `serviceAccountLabel` and its `name`); `api_key.created` names the key
+  (`apiKeyId`, never the key), the account (`serviceAccountId`,
+  `serviceAccountLabel`), the key's `label` and its `scopes`, `tiers`,
+  `targets` and `lifetimeDays`; `api_key.revoked` names the key, the
+  account and the label.
+- **A changed rule for an existing action** (REV-ACC R-4): before this change
+  the completion events of these access kinds named `system:worker` as actor;
+  from the ACC change on they name the applier. Consumers that count human
+  actions see these events under the person from then on; the `audit_search`
+  description (toolVersion 4) says so. Since D-25 an applier who lost their
+  authority before dispatch gets no completion event (`GRANT_REVOKED`).
+- **Personal data** (REV-ACC R-8): a key's `label` and a service account's
+  `name` are free text a person typed and stay in the append-only chain; an
+  erasure does not reach them. The Web App says so at both inputs ("Do not
+  enter personal data"); a key without a label gets a generated one.
+- The REST and MCP read projection carries these facts in the additive
+  member `access` (`AuditAccessDetail`: ids, pseudonymous labels, role,
+  scope, end, key label, scopes, rule, executor), null for other events; the
+  rest of `changes` stays out of the read projection as before (§6).
 
 Read-only requests (listing targets, schema inspection, diagnostics) are **not**
 audited individually; they are covered by request logs with shorter retention.
