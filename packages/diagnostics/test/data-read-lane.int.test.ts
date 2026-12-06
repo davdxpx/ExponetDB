@@ -306,6 +306,25 @@ describe('the data-read lane', () => {
     expect(stopped).toBe(true)
   })
 
+  // The race seen on CI (PR #88): the worker stops a read at its deadline by the database clock and
+  // records it canceled; when that lands before serve's own deadline check, serve answered
+  // QUERY_CANCELED. Made deterministic here: serve looks only after the worker has stopped it.
+  it('reports QUERY_TIMEOUT also when the worker stopped the read at its deadline before serve looked', async () => {
+    let stopped = false
+    await startWorker(async (_t, _read, signal) => {
+      await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()))
+      stopped = true
+      return { kind: 'refused', code: 'QUERY_CANCELED' }
+    })
+    const ticket = await submitDataRead(serve, submission({ timeoutMs: 1_000 }))
+    await until(
+      `SELECT count(*) > 0 AND bool_and(state = 'canceled') AS ok FROM dataread.reads`,
+      10_000,
+    )
+    expect(stopped).toBe(true)
+    expect(await code(awaitDataRead(serve, ticket))).toBe('QUERY_TIMEOUT')
+  })
+
   it('a worker that stops beating leaves no read waiting forever: CAPABILITY_UNAVAILABLE', async () => {
     await startWorker(async () => ROWS)
     const s = submission()

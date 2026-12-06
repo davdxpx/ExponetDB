@@ -14,6 +14,7 @@ import {
   type TestServer,
   TRUNCATED_LONG_NAME,
   testTargets,
+  withClusterGlobalsFrozen,
   withSuperuser,
 } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -715,8 +716,12 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
     it('computes a cluster fingerprint over roles, memberships and role settings', async () => {
       const s = await open(server, db, 'observer')
       try {
-        const a = await clusterFingerprint(s)
-        const b = await clusterFingerprint(s)
+        // Parallel suites change roles on this shared server; the two reads are compared with
+        // every role change of the cluster held off (testkit withClusterGlobalsFrozen).
+        const [a, b] = await withClusterGlobalsFrozen(server, async () => [
+          await clusterFingerprint(s),
+          await clusterFingerprint(s),
+        ])
         expect(a.fingerprint).toMatch(new RegExp(`^cfp1:${server.major}:[0-9a-f]{64}$`))
         expect(b.fingerprint).toBe(a.fingerprint)
         expect(a.roles).toBeGreaterThan(5)
@@ -745,15 +750,21 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         ...names.map((n) => `GRANT CONNECT ON DATABASE ${n} TO exponetdb_observer`),
       ])
       try {
-        const prints: string[] = []
-        for (const n of names) {
-          const s = await open(server, n, 'observer')
-          try {
-            prints.push((await clusterFingerprint(s)).fingerprint)
-          } finally {
-            await s.close()
+        // The cluster fingerprint covers every role of the server, and parallel suites create and
+        // drop roles on it all the time (the CI failure of #89): both reads happen while no role,
+        // membership or role setting of the cluster can change (testkit withClusterGlobalsFrozen).
+        const prints = await withClusterGlobalsFrozen(server, async () => {
+          const out: string[] = []
+          for (const n of names) {
+            const s = await open(server, n, 'observer')
+            try {
+              out.push((await clusterFingerprint(s)).fingerprint)
+            } finally {
+              await s.close()
+            }
           }
-        }
+          return out
+        })
         expect(prints[1]).toBe(prints[0])
       } finally {
         for (const n of names) await dropDatabase(server, n)
