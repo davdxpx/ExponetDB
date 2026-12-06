@@ -220,6 +220,11 @@ export function BindingRow({
         {who}
         <span className="font-medium">{roleLabel(binding.roleId)}</span>
         <span className="font-mono text-xs text-foreground-light">{scopeText(binding.scope)}</span>
+        {binding.expiresAt === null || binding.expiresAt === undefined ? null : (
+          <span className="text-xs text-foreground-light" data-slot="binding-ends">
+            {t('access.binding.untilLabel')} <TimestampInfo timestamp={binding.expiresAt} />
+          </span>
+        )}
       </span>
       {canManage ? (
         <ConfirmDialog

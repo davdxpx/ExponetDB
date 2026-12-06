@@ -1,4 +1,4 @@
-import type { BundleReport, LintFinding } from '@exponetdb/migrations/lint'
+import { type BundleReport, type LintFinding, onNewTable } from '@exponetdb/migrations/lint'
 import type { ConsumerCode, RelationSize, VerifyResolution } from '@exponetdb/postgres'
 import {
   COMPATIBILITY_ORDER,
@@ -26,7 +26,11 @@ function key(schema: string | null, name: string): string {
   return schema === null ? name : `${schema}.${name}`
 }
 
-export function statementAnalysis(s: StatementFacts) {
+export function statementAnalysis(
+  s: StatementFacts,
+  /** Whether a lock is on a table the same transactional bundle created (maturation F-12). */
+  isNew: (index: number, on: string) => boolean = () => false,
+) {
   const lock = s.locks.length === 0 ? null : s.locks
   return {
     index: s.index,
@@ -45,6 +49,7 @@ export function statementAnalysis(s: StatementFacts) {
             ).slice(0, 40),
             severity: worstSeverity(lock.map((l) => l.severity)),
             objects: [...new Set(lock.map((l) => l.on.slice(0, 300)))],
+            onNewTable: lock.every((l) => isNew(s.index, l.on)),
           },
     rewrite: s.rewrite,
     coverage: s.coverage,
@@ -63,6 +68,11 @@ export function lintEntry(f: LintFinding): LintEntry {
     line: f.line,
     remediation: f.remediation === '' ? null : f.remediation.slice(0, 512),
     ...(f.code === undefined ? {} : { code: f.code }),
+    ...(f.column === null ? {} : { column: f.column }),
+    blocksProduction: f.blocksProduction,
+    ...(f.escalatedFrom === null || f.escalatedFrom === 'error'
+      ? {}
+      : { escalatedFrom: f.escalatedFrom }),
   }
 }
 
@@ -77,6 +87,15 @@ export interface LintEntry {
   /** The catalog code of a `verify.sql` refusal (verification.md §4.2); absent otherwise. */
   readonly code?: 'MIGRATION_STATEMENT_FORBIDDEN' | 'VERIFY_CONSTRUCT_UNSUPPORTED'
   readonly remediation: string | null
+  /** The column of `line`, when the parser gave one (maturation F-02). */
+  readonly column?: number
+  /**
+   * The finding blocks a production plan of this bundle (maturation F-02); on a production plan
+   * equal to `blocking`. Absent on findings the planner adds itself, which block on every tier.
+   */
+  readonly blocksProduction?: boolean
+  /** The rule's configured level when this tier escalated the finding to `error` (F-02). */
+  readonly escalatedFrom?: 'warn' | 'info'
 }
 
 /** One migration's analysis (wire shape: `MigrationAnalysis`). */
@@ -180,7 +199,11 @@ export function migrationAnalysis(
   const order: readonly string[] = [...COMPATIBILITY_ORDER, 'unknown']
   return {
     migrationId: report.migrationId ?? '',
-    statements: statements.map(statementAnalysis),
+    statements: statements.map((s) =>
+      statementAnalysis(s, (index, on) =>
+        report.transactional === true ? onNewTable(statements, searchPath, index, on) : false,
+      ),
+    ),
     compatibility: {
       declared,
       observed,

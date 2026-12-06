@@ -77,29 +77,35 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // descriptions (timestamps, entity ids, observation source) to keep tool-list headroom (REV-AGT P3-3).
 // Re-pinned 2026-12-05 (REV-AGT addendum): plan_list client filter, untrusted lint messages
 // (migration_lint, migration_validate open-world), nextAction values described again.
-// Re-pinned 2026-12-05 (REV-DBX P2-3, maturation DBX): the operation failure carries the kind's reason
-// (failure.reason, e.g. node_pki_not_initialized); operation_get, operation_list, operation_cancel and
-// plan_apply at toolVersion 4, migration_verify at 5.
+// Re-pinned 2026-12-05 (maturation MIG after REV-MIG): the tools that return an operation carry a
+// failed statement's condition and next steps (fix_forward added), no server message; toolVersion raised.
+// Re-pinned 2026-12-05 (maturation ACC, F-3 and REV-ACC R-4): audit_search at toolVersion 4, its
+// events carry `access` (who got what in an access change) and its description says access
+// completions name the applier as actor; every list holding audit_search changes.
+// Re-pinned 2026-12-06 (merge of maturation ACC into MIG): both changes together; no toolVersion changes.
+// Re-pinned 2026-12-06 (merge of maturation DBX, REV-DBX R2-1): the operation failure carries the kind's
+// reason (failure.reason); operation_get, operation_list, operation_cancel and plan_apply at toolVersion 5,
+// migration_verify at 6, above MIG's pins.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:6f3056f875567c1856003c49cde4dc8d85aa308ce63bb0976b2ffd913519a643',
+    digest: 'sha256:72dac1c2b3690bed7dd7da983e51f4058f3d1a0b438840e95ff1cc01983af053',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:c2cff963a4d39327194ea03cf4f9397a35375369f6e43697ea69ffbdd496d67d',
+    digest: 'sha256:4194b3f5c751b3dbf00a540d023fa9148adc47c15d90723b3503b7accf24471c',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:0d75b17cd2327e87d6580c526849ca56ab16ab79fdf0c0e13ba07611adb9bcf8',
+    digest: 'sha256:1f8b2c24fe3488506e45593e9a2c7ed633eaba1f7e049168c4022cc809896c02',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:ad21d8dda81bed49d08130af50bde3940768ea2fad7a5c4c17c0a82a6e24a18f',
+    digest: 'sha256:1b629d7956e06b6a06037e17d0f5bd842136ec6c6f246af1624d3a43d3f50b1d',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:5fef543330eac5de393b8c4c1946fed122c53cde6d282052bd8158d0b7de7041',
+    digest: 'sha256:4b71f20fdb4e3be0563960910e207a68783a437198fe4202a3c69806fdd5883c',
   },
 }
 

@@ -107,6 +107,10 @@ export const InstallationIdSchema = entityId('ins')
 export const EnrollmentTokenIdSchema = entityId('ent')
 export const StepUpIdSchema = entityId('stu')
 export const BreakGlassGrantIdSchema = entityId('bgl')
+export const BreakGlassActivationIdSchema = entityId('bga')
+export const NotificationIdSchema = entityId('ntf')
+export const NotificationChannelIdSchema = entityId('nch')
+export const NotificationDeliveryIdSchema = entityId('ndl')
 export const ImportReportIdSchema = entityId('imr')
 export const VerificationRunIdSchema = entityId('vfy')
 export const QueryIdSchema = entityId('qry')
@@ -247,4 +251,18 @@ export function hasControlCharacter(value: string): boolean {
     }
   }
   return false
+}
+
+/**
+ * A caller-supplied reason with its surrounding white space and every format
+ * character (`\p{Cf}`: zero-width space and joiner, direction marks, soft
+ * hyphen) and the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0: letters
+ * that render as blank; REV-ACC R-12) removed; `undefined` when what is left holds no letter or digit
+ * (REV-ACC R-5). Server and Web App check required reasons with this one
+ * normalization.
+ */
+export function meaningfulText(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined
+  const cleaned = text.replace(/[\p{Cf}\u115F\u1160\u3164\uFFA0]/gu, '').trim()
+  return /[\p{L}\p{N}]/u.test(cleaned) ? cleaned : undefined
 }

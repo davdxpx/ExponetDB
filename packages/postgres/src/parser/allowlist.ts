@@ -601,3 +601,114 @@ export const READ_NODES: ReadonlySet<string> = new Set([
   'CTESearchClause',
   'CTECycleClause',
 ])
+
+/**
+ * Settings a read may name in `SHOW <name>` or `current_setting('<name>')`
+ * (SEC-01, [sql-execution-security.md §5](../../../../exponetdb-docs/03-database-model/sql-execution-security.md#5-escape-cases)):
+ * built-in GUCs whose value is never a credential, by lower-case name (GUC
+ * names are case-insensitive). Everything else is refused: a custom
+ * (dotted) setting such as `app.settings.jwt_secret` set with `ALTER
+ * DATABASE … SET` or `ALTER ROLE … SET` holds whatever the owner put there,
+ * and built-ins such as `primary_conninfo` or `ssl_passphrase_command` can
+ * carry a password. `SHOW ALL` is refused as a whole. A change of this list
+ * is a release with a test.
+ */
+const READABLE_SETTINGS: ReadonlySet<string> = new Set([
+  // version and build
+  'server_version',
+  'server_version_num',
+  'server_encoding',
+  'block_size',
+  'wal_block_size',
+  'wal_segment_size',
+  'segment_size',
+  'max_identifier_length',
+  'max_function_args',
+  'max_index_keys',
+  'integer_datetimes',
+  'data_checksums',
+  'in_hot_standby',
+  // client and locale
+  'client_encoding',
+  'datestyle',
+  'intervalstyle',
+  'timezone',
+  'extra_float_digits',
+  'bytea_output',
+  'standard_conforming_strings',
+  'lc_messages',
+  'lc_monetary',
+  'lc_numeric',
+  'lc_time',
+  'default_text_search_config',
+  'application_name',
+  // session and transaction
+  'search_path',
+  'role',
+  'session_authorization',
+  'is_superuser',
+  'row_security',
+  'transaction_isolation',
+  'transaction_read_only',
+  'transaction_deferrable',
+  'default_transaction_isolation',
+  'default_transaction_read_only',
+  'default_transaction_deferrable',
+  'statement_timeout',
+  'lock_timeout',
+  'idle_in_transaction_session_timeout',
+  'idle_session_timeout',
+  'check_function_bodies',
+  'default_tablespace',
+  // resources and planner
+  'max_connections',
+  'superuser_reserved_connections',
+  'reserved_connections',
+  'shared_buffers',
+  'work_mem',
+  'maintenance_work_mem',
+  'temp_buffers',
+  'effective_cache_size',
+  'max_worker_processes',
+  'max_parallel_workers',
+  'max_parallel_workers_per_gather',
+  'max_parallel_maintenance_workers',
+  'max_locks_per_transaction',
+  'max_prepared_transactions',
+  'random_page_cost',
+  'seq_page_cost',
+  'effective_io_concurrency',
+  'default_statistics_target',
+  'jit',
+  'huge_pages',
+  // WAL, replication and maintenance (values only, never connection strings)
+  'wal_level',
+  'max_wal_size',
+  'min_wal_size',
+  'checkpoint_timeout',
+  'synchronous_commit',
+  'archive_mode',
+  'hot_standby',
+  'max_wal_senders',
+  'max_replication_slots',
+  'autovacuum',
+  'track_activities',
+  'track_counts',
+  'track_io_timing',
+  'log_min_duration_statement',
+  'password_encryption',
+  'ssl',
+])
+
+export function isReadableSetting(name: string): boolean {
+  return READABLE_SETTINGS.has(name.toLowerCase())
+}
+
+/**
+ * Catalog columns that hold `ALTER ROLE … SET` values (the contents of
+ * `pg_db_role_setting`, itself refused as a secret relation) in the views
+ * that expose them, and the relations whose whole row or `*` would carry
+ * such a column.
+ */
+export const SETTING_COLUMNS: ReadonlySet<string> = new Set(['rolconfig', 'useconfig'])
+export const SETTING_BEARING_RELATIONS: ReadonlySet<string> = new Set(['pg_roles', 'pg_user'])

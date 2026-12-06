@@ -25,7 +25,8 @@ const ACCEPTED: readonly string[] = [
   'VALUES (1), (2)',
   'TABLE public.t',
   'SHOW work_mem',
-  'SHOW ALL',
+  'SHOW TIME ZONE',
+  'SHOW "Search_Path"',
   'EXPLAIN SELECT * FROM public.t',
   'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT 1',
   "SELECT lower('X'), now(), coalesce(NULL, 1), CASE WHEN true THEN 1 ELSE 2 END, greatest(1, 2)",
@@ -457,6 +458,145 @@ describe('secret-bearing catalogs (Wave 7 review)', () => {
       'WITH pg_authid AS (SELECT 1 AS x) SELECT * FROM pg_authid',
     ]) {
       expect(admitReadSync(17, text), text).toMatchObject({ ok: true })
+    }
+  })
+})
+
+describe('settings reads (SEC-01)', () => {
+  // A database- or role-level custom setting (`ALTER DATABASE … SET "app.settings.jwt_secret"`)
+  // reaches the reader's session: no read may name a setting outside the readable built-ins,
+  // and no column or row may carry the settings of a role.
+  const SETTING_READS: readonly string[] = [
+    'SHOW ALL',
+    'SHOW "app.settings.jwt_secret"',
+    'SHOW app.settings.jwt_secret',
+    'SHOW "APP.SETTINGS.JWT_SECRET"',
+    'SHOW primary_conninfo',
+    'SHOW ssl_passphrase_command',
+    "SELECT current_setting('app.settings.jwt_secret')",
+    "SELECT pg_catalog.current_setting('app.settings.jwt_secret') AS v",
+    "SELECT current_setting('app.settings.jwt_secret', true)",
+    "SELECT current_setting('app.settings.jwt_secret'::text)",
+    "SELECT current_setting('work_mem'::varchar)",
+    "SELECT current_setting('primary_conninfo')",
+    'SELECT current_setting(n) FROM public.t',
+    "SELECT current_setting('app.' || 'x')",
+    "SELECT current_setting(lower('APP.X'))",
+    "SELECT current_setting(VARIADIC ARRAY['app.x'])",
+    "SELECT (SELECT current_setting('app.x'))",
+    "WITH s AS (SELECT current_setting('app.x') AS v) SELECT v FROM s",
+    "SELECT s.current_setting FROM (SELECT 'app.x'::text AS n) s",
+    "SELECT q.current_setting FROM pg_catalog.lower('app.x') q",
+    'SELECT rolname, rolconfig FROM pg_catalog.pg_roles',
+    'SELECT r.rolconfig FROM pg_catalog.pg_roles r',
+    'SELECT pg_catalog.unnest(rolconfig) FROM pg_catalog.pg_roles',
+    'SELECT useconfig FROM pg_catalog.pg_user',
+    'SELECT * FROM pg_catalog.pg_roles',
+    'SELECT r.* FROM pg_catalog.pg_roles r',
+    'SELECT row_to_json(r) FROM pg_catalog.pg_roles r',
+    'SELECT to_jsonb(pg_roles) FROM pg_catalog.pg_roles',
+    'TABLE pg_catalog.pg_roles',
+    'SELECT * FROM pg_catalog.pg_user',
+    'WITH x AS (SELECT * FROM pg_catalog.pg_roles) SELECT rolname FROM x',
+    'SELECT * FROM (SELECT * FROM pg_catalog.pg_roles) s',
+    "EXPLAIN SELECT current_setting('app.x')",
+    'EXPLAIN SELECT rolconfig FROM pg_catalog.pg_roles',
+    // REV-SEC R-01: a column alias list renames rolconfig (12th) or useconfig (9th) by position.
+    'SELECT x FROM pg_catalog.pg_roles AS r(a,b,c,d,e,f,g,h,i,j,k,x)',
+    'SELECT x FROM pg_catalog.pg_roles r(a,b,c,d,e,f,g,h,i,j,k,x) WHERE r.a = current_user',
+    'SELECT x FROM pg_catalog.pg_user AS u(a,b,c,d,e,f,g,h,x)',
+    'SELECT y FROM (SELECT x FROM pg_catalog.pg_roles AS r(a,b,c,d,e,f,g,h,i,j,k,x)) s(y)',
+    "SELECT count(*) FROM pg_catalog.pg_roles AS r(a,b,c,d,e,f,g,h,i,j,k,x) WHERE x::text LIKE '%secret%'",
+    'SELECT j.x FROM (pg_catalog.pg_roles r JOIN pg_catalog.pg_class c ON false) AS j(a,b,c,d,e,f,g,h,i,k,l,x)',
+    'WITH w(a) AS (SELECT rolname FROM pg_catalog.pg_roles) SELECT a FROM w',
+    'EXPLAIN SELECT x FROM pg_catalog.pg_roles AS r(a,b,c,d,e,f,g,h,i,j,k,x)',
+  ]
+  const SETTING_RELATIONS: readonly string[] = [
+    "SELECT name, setting FROM pg_catalog.pg_settings WHERE name LIKE 'app.%'",
+    'SELECT * FROM pg_settings',
+    'SELECT * FROM pg_catalog.pg_file_settings',
+    'SELECT * FROM pg_catalog.pg_hba_file_rules',
+    'SELECT * FROM pg_catalog.pg_ident_file_mappings',
+  ]
+  const FUNCTIONS: readonly string[] = [
+    'SELECT * FROM pg_catalog.pg_show_all_settings()',
+    'SELECT * FROM pg_catalog.pg_show_all_file_settings()',
+    "SELECT set_config('app.x', 'y', true)",
+    'SELECT * FROM pg_catalog.pg_options_to_table((SELECT setconfig FROM pg_catalog.pg_db_role_setting LIMIT 1))',
+  ]
+
+  it.each(SUPPORTED_MAJORS.flatMap((m) => SETTING_READS.map((t) => [m, t] as const)))(
+    'refuses on %i: %s',
+    (major, text) => {
+      expect(admitReadSync(major, text)).toMatchObject({
+        ok: false,
+        code: 'QUERY_CONSTRUCT_UNSUPPORTED',
+        reason: 'setting',
+      })
+    },
+  )
+
+  it.each(SUPPORTED_MAJORS.flatMap((m) => SETTING_RELATIONS.map((t) => [m, t] as const)))(
+    'refuses the settings view on %i: %s',
+    (major, text) => {
+      expect(admitReadSync(major, text)).toMatchObject({
+        ok: false,
+        code: 'QUERY_CONSTRUCT_UNSUPPORTED',
+        reason: 'relation_secret',
+      })
+    },
+  )
+
+  it.each(SUPPORTED_MAJORS.flatMap((m) => FUNCTIONS.map((t) => [m, t] as const)))(
+    'refuses the settings function on %i: %s',
+    (major, text) => {
+      expect(admitReadSync(major, text)).toMatchObject({
+        ok: false,
+        code: 'QUERY_CONSTRUCT_UNSUPPORTED',
+      })
+    },
+  )
+
+  it('admits readable built-in settings and role reads without their settings', () => {
+    for (const major of SUPPORTED_MAJORS) {
+      for (const text of [
+        'SHOW server_version',
+        'SHOW TRANSACTION ISOLATION LEVEL',
+        "SELECT current_setting('server_version_num')::int",
+        "SELECT pg_catalog.current_setting('Work_Mem', true)",
+        "SELECT current_setting('search_path'::text)",
+        'SELECT rolname, rolcanlogin FROM pg_catalog.pg_roles',
+        'SELECT r.rolname FROM pg_catalog.pg_roles r WHERE r.rolsuper',
+        'SELECT count(*) FROM pg_catalog.pg_roles',
+        'SELECT * FROM pg_catalog.pg_class LIMIT 1',
+      ]) {
+        expect(admitReadSync(major, text), `${major}: ${text}`).toMatchObject({ ok: true })
+      }
+    }
+  })
+
+  it('leaves the verify.sql profile as it was, so applied verify texts stay re-verifiable (REV-SEC R-06)', () => {
+    // Verify texts that read settings were valid before SEC-01 and may be applied on a target;
+    // re-verification and the production baseline's coverage admit them again with this profile.
+    for (const major of SUPPORTED_MAJORS) {
+      for (const text of [
+        "SELECT current_setting('app.settings.flag') = 'on' AS ok",
+        "SELECT current_setting('port')::int > 0 AS ok",
+        "SELECT count(*) > 0 AS ok FROM pg_catalog.pg_settings WHERE name = 'shared_preload_libraries'",
+        "SELECT bool_and(rolconfig IS NULL) AS ok FROM pg_catalog.pg_roles WHERE rolname = 'app'",
+        "SELECT current_setting('search_path') <> '' AS ok",
+      ]) {
+        expect(admitVerifySync(major, text), `${major}: ${text}`).toMatchObject({ ok: true })
+        // The same reads through the data-read path are refused.
+        const asRead = text.replace(/ AS ok/, ' AS v')
+        expect(admitReadSync(major, asRead).ok, `${major}: ${asRead}`).toBe(
+          asRead.includes("'search_path'"),
+        )
+      }
+      // The secret catalogs stay refused to both profiles.
+      expect(
+        admitVerifySync(major, 'SELECT count(*) > 0 AS ok FROM pg_catalog.pg_db_role_setting'),
+      ).toMatchObject({ ok: false, reason: 'relation_secret' })
     }
   })
 })

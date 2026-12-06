@@ -628,7 +628,15 @@ export async function runNontransactional(
         await event('ledger_reconciled', { resolution: 'not_applied', statementIndex: k })
       }
     }
-    return { result: 'failed', errorCode, statementIndex: k, sqlstate, position, partial, gate }
+    return {
+      result: 'failed',
+      errorCode,
+      statementIndex: k,
+      sqlstate,
+      position,
+      partial,
+      gate,
+    }
   }
   if (from === 0) {
     await event('nontx_started', {

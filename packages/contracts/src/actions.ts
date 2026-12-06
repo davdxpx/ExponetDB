@@ -182,6 +182,15 @@ const HUMAN: readonly ClientKind[] = HUMAN_SESSION_CLIENT_KINDS
  * action says so as well, so a tool cannot be bound to it by accident.
  */
 const REST_ONLY: readonly ClientKind[] = ['web', 'cli', 'ci']
+/**
+ * OD-29 (c), made structural by the maturation initiative (SEC-02): no MCP
+ * client plans, inspects or applies a change through the node agent. The
+ * generic `plan.apply`, `plan.withdraw` and `operation.cancel` take their
+ * clients from the plan's kind, so an MCP caller is refused at admission
+ * (`client_kind`) for every node kind, whatever scopes its grant holds and
+ * whatever tool a later wave adds.
+ */
+const NO_MCP: readonly ClientKind[] = ['web', 'cli', 'ci']
 const fixed = (c: ActionClass): ClassRule => ({ kind: 'fixed', class: c })
 const byTier = (nonprod: ActionClass, prod: ActionClass): ClassRule => ({
   kind: 'by_tier',
@@ -773,6 +782,14 @@ export const ACTIONS = {
     perm('migrations.plan'),
     scopeOf('migrations.plan'),
   ),
+  // Maturation F-10: a pending bundle that will never be applied leaves the pending list.
+  'migration.bundle.discard': record(
+    'Discard a pending bundle that was applied nowhere',
+    'project',
+    perm('migrations.plan'),
+    scopeOf('migrations.plan'),
+    { wave: 'M', basis: 'migration-bundles.md "Discarding a pending bundle"' },
+  ),
   'migration.import.analyze': record(
     'Analyze a legacy import',
     'target',
@@ -875,6 +892,7 @@ export const ACTIONS = {
     perm('nodes.plan'),
     scopeOf('nodes.plan'),
     {
+      clientKinds: NO_MCP,
       tierSemantics: 'subject_max',
       wave: '5',
     },
@@ -1199,6 +1217,7 @@ export const ACTIONS = {
     'nodes.operate',
     tieredScope('nodes.operate'),
     {
+      clientKinds: NO_MCP,
       exclusivity: ['cluster.config'],
       tierSemantics: 'subject_max',
       wave: '5',
@@ -1211,6 +1230,7 @@ export const ACTIONS = {
     'nodes.operate',
     tieredScope('nodes.operate'),
     {
+      clientKinds: NO_MCP,
       exclusivity: ['cluster.config'],
       tierSemantics: 'subject_max',
       wave: '5',
@@ -1223,6 +1243,7 @@ export const ACTIONS = {
     'nodes.operate',
     tieredScope('nodes.operate'),
     {
+      clientKinds: NO_MCP,
       exclusivity: ['cluster.config', 'target.schema'],
       tierSemantics: 'subject_max',
       wave: '5',
@@ -1237,6 +1258,7 @@ export const ACTIONS = {
     'nodes.operate',
     tieredScope('nodes.operate'),
     {
+      clientKinds: NO_MCP,
       exclusivity: ['cluster.config'],
       tierSemantics: 'subject_max',
       wave: '5',
@@ -1253,6 +1275,7 @@ export const ACTIONS = {
     'nodes.operate',
     tieredScope('nodes.operate'),
     {
+      clientKinds: NO_MCP,
       exclusivity: ['cluster.config'],
       tierSemantics: 'subject_max',
       wave: '5',
@@ -1265,6 +1288,7 @@ export const ACTIONS = {
     'nodes.operate',
     tieredScope('nodes.operate'),
     {
+      clientKinds: NO_MCP,
       exclusivity: ['cluster.config'],
       tierSemantics: 'subject_max',
       wave: '5',
@@ -1277,6 +1301,7 @@ export const ACTIONS = {
     'nodes.operate',
     tieredScope('nodes.operate'),
     {
+      clientKinds: NO_MCP,
       exclusivity: ['cluster.config'],
       tierSemantics: 'subject_max',
       wave: '5',
@@ -1289,6 +1314,7 @@ export const ACTIONS = {
     'nodes.operate',
     tieredScope('nodes.operate'),
     {
+      clientKinds: NO_MCP,
       exclusivity: ['node.packages'],
       tierSemantics: 'subject_max',
       wave: 'after 9',
@@ -1421,6 +1447,7 @@ export const ACTIONS = {
     'nodes.plan',
     scopeOf('nodes.plan'),
     {
+      clientKinds: NO_MCP,
       tierSemantics: 'none',
       wave: '5',
       basis:
@@ -1554,6 +1581,10 @@ export const ACTIONS = {
   'role.list': accessRead('List built-in roles'),
   'role.get': accessRead('Get a role and its permissions'),
   'role_binding.list': accessRead('List role bindings'),
+  'access_review.list': accessRead('Review live role bindings that reach production', {
+    wave: 'M',
+    basis: 'authorization.md §3.3 (maturation initiative, UXT-3 F-2)',
+  }),
   'policy_settings.get': accessRead('Get policy settings and rule parameters'),
   'approval.list': read('List operations awaiting approval', 'plan', 'plans.approve', {
     clientKinds: ['web'],
@@ -2126,6 +2157,137 @@ export const ACTIONS = {
       wave: '8',
       basis:
         'operations-engine.md §8: the review (breakglass.reviewed, with a note), once per grant, into the review columns of the frozen breakglass bundle',
+    },
+  ),
+  // Break-glass v2 (maturation BG, 2026-12; break-glass.md §8.9). Reducing privilege is never
+  // blocked: revocation needs no re-authentication. Activation stays owner-only and human-only
+  // (`breakglass.activate`); none of these actions is an MCP tool (decision D-6).
+  'breakglass.revoke_own': record(
+    'Revoke your own break-glass grant',
+    'access',
+    perm('breakglass.activate'),
+    scopeOf('breakglass.activate'),
+    {
+      clientKinds: HUMAN,
+      humanOnly: true,
+      wave: 'M-BG',
+      basis:
+        'break-glass.md §8.5, §8.9: revocation ends the grant and everything under it that has not started',
+    },
+  ),
+  'breakglass.revoke': record(
+    'Revoke break-glass grants (one, or every active one)',
+    'access',
+    perm('policy.manage'),
+    scopeNamed('policy.manage'),
+    {
+      clientKinds: HUMAN,
+      humanOnly: true,
+      wave: 'M-BG',
+      basis:
+        'break-glass.md §8.5, §8.9: an owner or admin revokes a grant or every active grant (emergency stop)',
+    },
+  ),
+  'breakglass.read': read('Read a break-glass grant with its timeline', 'access', 'policy.manage', {
+    clientKinds: HUMAN,
+    humanOnly: true,
+    wave: 'M-BG',
+    basis:
+      'break-glass.md §8.9: plans, uses with operations and outcomes, deliveries, revocation, review',
+  }),
+  // The person's own break-glass reads (maturation BG): the Web App and the first-party CLI with a
+  // human session, never MCP and never a service account (decision D-6). They are permission-
+  // based, not `self` actions, because a `self` action is the Web App's only.
+  'me.breakglass.list': read(
+    'List your own break-glass grants',
+    'installation',
+    'breakglass.activate',
+    {
+      clientKinds: HUMAN,
+      humanOnly: true,
+      wave: 'M-BG',
+      basis: 'break-glass.md §8.9 (GET /me/break-glass-grants); the activators are owners',
+    },
+  ),
+  'me.breakglass.availability': read(
+    'Whether you could activate break-glass on a target now',
+    'target',
+    'targets.read',
+    {
+      clientKinds: HUMAN,
+      humanOnly: true,
+      wave: 'M-BG',
+      basis:
+        'break-glass.md §8.9; walkthrough UXT-4: anyone who can read the target may ask, `permitted` answers whether they could activate',
+    },
+  ),
+  'me.notifications.list': read(
+    'List your in-product notifications',
+    'installation',
+    'policy.manage',
+    {
+      clientKinds: HUMAN,
+      humanOnly: true,
+      wave: 'M-BG',
+      basis:
+        'break-glass.md §8.2 (decision D-1): the in-product inbox; its recipients are owners and admins',
+    },
+  ),
+  'me.notifications.acknowledge': record(
+    'Acknowledge an in-product notification',
+    'installation',
+    perm('policy.manage'),
+    scopeNamed('policy.manage'),
+    {
+      clientKinds: HUMAN,
+      humanOnly: true,
+      wave: 'M-BG',
+      basis:
+        'break-glass.md §8.2 (decision D-1): an acknowledgement ends escalation and the banner',
+    },
+  ),
+  'notify.channel.create.plan': accessPlan(
+    'Plan a new notification channel',
+    'access',
+    'policy.manage',
+    { wave: 'M-BG', basis: 'break-glass.md §8.2' },
+  ),
+  'notify.channel.change.plan': accessPlan(
+    'Plan a notification channel change',
+    'access',
+    'policy.manage',
+    { wave: 'M-BG', basis: 'break-glass.md §8.2' },
+  ),
+  'notify.channel.list': read('List the notification channels', 'access', 'policy.manage', {
+    clientKinds: HUMAN,
+    humanOnly: true,
+    wave: 'M-BG',
+    basis: 'break-glass.md §8.2: the external channels of the outbox (no URL, no secret)',
+  }),
+  'notify.channel.create': adminOperation(
+    'Add a notification channel (webhook)',
+    fixed('high'),
+    'access',
+    'policy.manage',
+    {
+      reauthentication: true,
+      reauthWithinSeconds: 300,
+      wave: 'M-BG',
+      basis:
+        'break-glass.md §8.2: channel configuration changes only through a planned, audited operation; the signing secret is sealed in the secrets store',
+    },
+  ),
+  'notify.channel.change': adminOperation(
+    'Change a notification channel (state, URL or secret)',
+    fixed('high'),
+    'access',
+    'policy.manage',
+    {
+      reauthentication: true,
+      reauthWithinSeconds: 300,
+      wave: 'M-BG',
+      basis:
+        'break-glass.md §8.2: disabling or re-pointing a channel is planned and audited, announced on the channels enabled before it',
     },
   ),
   // Wave 8 (order §9, endpoint 6): the caller's own data reads on one target, from the

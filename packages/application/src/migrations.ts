@@ -1,6 +1,8 @@
 import { appendAuditEvent } from '@exponetdb/audit'
 import { AuthError } from '@exponetdb/auth'
 import type {
+  BundleDiscardRequest,
+  BundleDiscardResult,
   BundleFile,
   BundleIngestRequest,
   BundleIngestResult,
@@ -26,6 +28,7 @@ import {
   bundleView,
   compareSource,
   decideImportItem,
+  discardBundle,
   type ImportAnalysisInput,
   type ImportItemState,
   importReportView,
@@ -54,8 +57,10 @@ import {
   projectExecutionRoles,
   RegistryError,
   type TargetRecord,
+  targetIdsOf,
 } from '@exponetdb/registry'
 import type { CallerLike, Idempotency, RegistryHost } from './registry.ts'
+import { hasCheckDetail, withholdCheckDetails } from './views.ts'
 
 /**
  * The migration use cases of Wave 6 ([planning-and-apply.md §1](../../../exponetdb-docs/04-migrations/planning-and-apply.md#1-the-two-calls)):
@@ -70,9 +75,22 @@ export class MigrationUseCases {
   readonly #volumeBytes: number | undefined
 
   /** `volumeBytes`: the configured Control Store volume (OD-70 (b)); absent: not checked. */
-  constructor(host: RegistryHost, options: { readonly volumeBytes?: number | undefined } = {}) {
+  readonly #rowsReadable: (caller: CallerLike, target: TargetRecord) => Promise<boolean>
+
+  /**
+   * `volumeBytes`: the configured Control Store volume (OD-70 (b)); absent: not checked.
+   * `rowsReadable`: whether a caller may read a target's row values (D-MIG-5); absent: never.
+   */
+  constructor(
+    host: RegistryHost,
+    options: {
+      readonly volumeBytes?: number | undefined
+      readonly rowsReadable?: (caller: CallerLike, target: TargetRecord) => Promise<boolean>
+    } = {},
+  ) {
     this.#h = host
     this.#volumeBytes = options.volumeBytes
+    this.#rowsReadable = options.rowsReadable ?? (async () => false)
   }
 
   #services() {
@@ -102,6 +120,44 @@ export class MigrationUseCases {
       throw new RegistryError('NOT_FOUND')
     }
     await this.#h.authorize(this.#h.store, action, caller, { kind: 'project', projectId })
+  }
+
+  /**
+   * The project's own source reads (lint of submitted bundles, a stored bundle and its files)
+   * for a caller whose bindings cover the project, or at least one of its targets with
+   * `migration.status.get` (the same `migrations.read` permission, maturation F-07/F-08): a
+   * developer bound to staging may check and read the project's bundles, which are project
+   * source, never the state of a target. Nothing that shows other targets or tiers of the
+   * project (the promotion stream, a discard whose refusal names where a bundle is applied)
+   * uses this: those stay on `#project`, so a person who reads one target only gets the
+   * project's refusal. Without either, the refusal is the project's own (NOT_FOUND where the
+   * project is concealed), so existence is not revealed. A delegation restricted to tiers or
+   * targets gets no fallback (it never addresses a project).
+   */
+  async #projectRead(action: string, caller: CallerLike, projectId: string): Promise<void> {
+    await this.#h.admit(this.#h.store, action, caller)
+    if ((await getProject(this.#h.store, projectId)) === undefined) {
+      throw new RegistryError('NOT_FOUND')
+    }
+    const project = { kind: 'project', projectId } as const
+    if (await this.#h.allowed(this.#h.store, action, caller, project)) return
+    // A delegation restricted to tiers or targets never addresses a project (resources.md); it
+    // keeps the project's refusal (the MCP catalog does not offer it the project tools either).
+    const restricted = this.#h.restrictions(caller)
+    const narrowed =
+      restricted !== undefined &&
+      (restricted.targetIds !== undefined || (restricted.tiers?.length ?? 0) < 2)
+    for (const targetId of narrowed ? [] : await targetIdsOf(this.#h.store, projectId)) {
+      if (
+        await this.#h.allowed(this.#h.store, 'migration.status.get', caller, {
+          kind: 'target',
+          targetId,
+        })
+      ) {
+        return
+      }
+    }
+    await this.#h.authorize(this.#h.store, action, caller, project)
   }
 
   /** `migration.bundle.ingest`: stores bundles (validated and hashed here) without planning. */
@@ -271,7 +327,7 @@ export class MigrationUseCases {
     request: MigrationLintRequest,
   ): Promise<MigrationLintResult> {
     const projectId = await this.#projectId(caller, projectRef)
-    await this.#project('migration.lint', caller, projectId)
+    await this.#projectRead('migration.lint', caller, projectId)
     return (await lintProject(this.#h.store, projectId, request)) as unknown as MigrationLintResult
   }
 
@@ -406,6 +462,7 @@ export class MigrationUseCases {
     ref: string,
     migrationId: string,
     idem?: Idempotency,
+    request: { readonly breakGlassGrantId?: string | undefined } = {},
   ): Promise<PlanView> {
     const target = await this.#target('migration.rollback.plan', caller, ref)
     return this.#h.plan(
@@ -414,7 +471,7 @@ export class MigrationUseCases {
       idem,
       async () => ({ kind: 'target', targetId: target.targetId }),
       (tx, actor) =>
-        planMigrationRollback(tx, this.#context(), actor, target.targetId, migrationId),
+        planMigrationRollback(tx, this.#context(), actor, target.targetId, migrationId, request),
     )
   }
 
@@ -427,7 +484,10 @@ export class MigrationUseCases {
     caller: CallerLike,
     ref: string,
     migrationId: string,
-    request: { readonly cleanup?: boolean | undefined },
+    request: {
+      readonly cleanup?: boolean | undefined
+      readonly breakGlassGrantId?: string | undefined
+    },
     idem?: Idempotency,
   ): Promise<PlanView> {
     const target = await this.#target('migration.resume.plan', caller, ref)
@@ -604,7 +664,7 @@ export class MigrationUseCases {
   async detail(caller: CallerLike, ref: string, migrationId: string): Promise<MigrationDetail> {
     const { observation } = this.#services()
     const target = await this.#target('migration.get', caller, ref)
-    return (await migrationDetail(
+    const detail = (await migrationDetail(
       {
         store: this.#h.store,
         connector: observation.connector,
@@ -613,6 +673,16 @@ export class MigrationUseCases {
       target,
       migrationId,
     )) as unknown as MigrationDetail
+    // D-MIG-5: a failing check's detail is a value read from the target; on production it
+    // follows the data-read policy.
+    if (
+      target.tier === 'nonprod' ||
+      !hasCheckDetail(detail.verifications) ||
+      (await this.#rowsReadable(caller, target))
+    ) {
+      return detail
+    }
+    return { ...detail, verifications: withholdCheckDetails(detail.verifications) }
   }
 
   /**
@@ -634,8 +704,52 @@ export class MigrationUseCases {
     )
   }
 
+  /**
+   * `migration.bundle.discard` (maturation F-10): a pending bundle that was applied nowhere and
+   * will never be applied leaves the pending list, by an append-only record written with its
+   * audit event. `migrations.plan` on the project itself: its refusal reasons (applied,
+   * partially applied, in use) speak of every target of the project, so a person bound to one
+   * target only gets the project's refusal (NOT_FOUND where the project is concealed).
+   */
+  async discard(
+    caller: CallerLike,
+    projectId: string,
+    migrationId: string,
+    request: BundleDiscardRequest,
+  ): Promise<BundleDiscardResult> {
+    await this.#project('migration.bundle.discard', caller, projectId)
+    return this.#h.store.transaction('application.migrations.discard', async (tx) => {
+      const result = await discardBundle(tx, {
+        projectId,
+        migrationId,
+        identityId: this.#h.identityOf(caller),
+        reason: request.reason ?? null,
+      })
+      if (result.status === 'discarded') {
+        await appendAuditEvent(
+          tx,
+          {
+            action: 'migration.bundle.discarded',
+            phase: 'completed',
+            ...this.#h.auditParties(caller),
+            refs: { migrationIds: [migrationId as never] },
+            // The reason is a person's text: its length is audited, not the text.
+            changes: {
+              projectId,
+              revision: result.revision,
+              reasonChars: request.reason?.length ?? 0,
+            },
+            result: { status: 'succeeded' },
+          },
+          { clock: this.#h.clock },
+        )
+      }
+      return result as unknown as BundleDiscardResult
+    })
+  }
+
   async bundle(caller: CallerLike, projectId: string, migrationId: string): Promise<BundleView> {
-    await this.#project('migration.bundle.get', caller, projectId)
+    await this.#projectRead('migration.bundle.get', caller, projectId)
     return (await bundleView(this.#h.store, projectId, migrationId)) as unknown as BundleView
   }
 
@@ -646,7 +760,7 @@ export class MigrationUseCases {
     revision: number,
     file: 'migration.yaml' | 'up.sql' | 'verify.sql' | 'down.sql',
   ): Promise<BundleFile> {
-    await this.#project('migration.bundle.get', caller, projectId)
+    await this.#projectRead('migration.bundle.get', caller, projectId)
     return (await bundleFile(
       this.#h.store,
       projectId,

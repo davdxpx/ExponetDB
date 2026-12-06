@@ -110,7 +110,9 @@ async function jobEnd(jobId: string) {
         `SELECT state, outcome, node_signature_valid, completion FROM nodes.jobs WHERE job_id = $1`,
         [jobId],
       ),
-    (r) => r[0]?.state !== 'pending' && r[0]?.state !== 'claimed' && r[0]?.state !== 'running',
+    // A job has ended only in a terminal state of nodes.jobs; `dispatched` (delivered, the agent's
+    // answer not yet recorded) is in flight, and there is no `claimed` state.
+    (r) => ['completed', 'expired', 'canceled', 'outcome_unknown'].includes(String(r[0]?.state)),
     120_000,
   )
   return rows[0]

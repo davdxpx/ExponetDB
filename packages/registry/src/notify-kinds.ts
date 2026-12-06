@@ -1,0 +1,300 @@
+import type { Tx } from '@exponetdb/control-store'
+import { newId } from '@exponetdb/kernel'
+import type { ChangedBinding, ExecutionContext, PlanRecord } from '@exponetdb/operations'
+import { createSecret, type Keyring } from '@exponetdb/secrets'
+import type { Body } from './content.ts'
+import { RegistryError } from './errors.ts'
+import { RegistryKind } from './kind-base.ts'
+import { WEBHOOK_SECRET_PURPOSE } from './notify.ts'
+import { type RegistryPlanContext, storeRegistryPlan } from './plans.ts'
+import type { RegistryActor } from './policy.ts'
+
+/**
+ * The external channels of the notification outbox are changed only by their own operations
+ * (break-glass.md §8.2): planned by an owner or admin re-authenticated within 300 s, audited, and
+ * written by the worker under the channel guard of the `notification-outbox` bundle. The endpoint
+ * and the signing secret are sealed into the secrets store (consumer `worker`) when the plan is
+ * made, as one new secret; the plan holds only its id and the endpoint's host, so neither the
+ * URL path (which may embed a token) nor the secret is ever in a plan, an audit event or a
+ * response. A changed channel is announced on every channel enabled before the change.
+ */
+export const CHANNEL_CREATE_KIND = 'notify.channel.create'
+export const CHANNEL_CHANGE_KIND = 'notify.channel.change'
+
+async function sealEndpoint(
+  tx: Tx,
+  keyring: Keyring,
+  context: RegistryPlanContext,
+  channelId: string,
+  endpoint: string,
+  secret: string,
+): Promise<{ secretId: string; host: string }> {
+  const host = new URL(endpoint).hostname.toLowerCase()
+  const ref = await createSecret(
+    tx,
+    keyring,
+    {
+      purpose: WEBHOOK_SECRET_PURPOSE,
+      subjectId: channelId,
+      consumer: 'worker',
+      plaintext: Buffer.from(JSON.stringify({ endpoint, secret }), 'utf8'),
+    },
+    { clock: context.policy.clock },
+  )
+  return { secretId: ref.secretId, host }
+}
+
+export async function planChannelCreate(
+  tx: Tx,
+  context: RegistryPlanContext,
+  keyring: Keyring,
+  actor: RegistryActor,
+  input: { readonly name: string; readonly webhookEndpoint: string; readonly secret: string },
+): Promise<PlanRecord> {
+  const channelId = newId('nch', context.policy.clock.nowMs())
+  const sealed = await sealEndpoint(
+    tx,
+    keyring,
+    context,
+    channelId,
+    input.webhookEndpoint,
+    input.secret,
+  )
+  return storeRegistryPlan(tx, context, actor, {
+    kind: CHANNEL_CREATE_KIND,
+    actionClass: 'high',
+    subject: {},
+    content: {
+      channelId,
+      kind: 'webhook',
+      name: input.name,
+      endpointHost: sealed.host,
+      secretId: sealed.secretId,
+    },
+    expectedState: { exists: false },
+    analysis: { endpointHost: sealed.host, enabledAfter: true },
+  })
+}
+
+export async function planChannelChange(
+  tx: Tx,
+  context: RegistryPlanContext,
+  keyring: Keyring,
+  actor: RegistryActor,
+  channelId: string,
+  input: {
+    readonly state?: 'enabled' | 'disabled' | undefined
+    readonly webhookEndpoint?: string | undefined
+    readonly secret?: string | undefined
+  },
+): Promise<PlanRecord> {
+  const { rows } = await tx.query(
+    'registry.notify.channel_for_change',
+    'SELECT kind, state, revision, endpoint_host, secret_id FROM notify.channels WHERE channel_id = $1',
+    [channelId],
+  )
+  const current = rows[0]
+  if (current === undefined) throw new RegistryError('NOT_FOUND')
+  // The endpoint and the secret are sealed together: one is changed only with the other.
+  if ((input.webhookEndpoint === undefined) !== (input.secret === undefined)) {
+    throw new RegistryError('VALIDATION_FAILED', {
+      issues: [
+        {
+          path: input.secret === undefined ? '/secret' : '/webhookEndpoint',
+          code: 'required_together',
+          message: 'The endpoint and the secret are changed together.',
+        },
+      ],
+    })
+  }
+  const state = input.state ?? (current.text('state') as 'enabled' | 'disabled')
+  const sealed =
+    input.webhookEndpoint === undefined || input.secret === undefined
+      ? undefined
+      : await sealEndpoint(tx, keyring, context, channelId, input.webhookEndpoint, input.secret)
+  if (sealed === undefined && state === current.text('state')) {
+    throw new RegistryError('REGISTRY_CONFLICT', { reason: 'no_change' })
+  }
+  return storeRegistryPlan(tx, context, actor, {
+    kind: CHANNEL_CHANGE_KIND,
+    actionClass: 'high',
+    subject: {},
+    content: {
+      channelId,
+      state,
+      endpointHost: sealed?.host ?? current.textOrNull('endpoint_host'),
+      secretId: sealed?.secretId ?? current.textOrNull('secret_id'),
+    },
+    expectedState: { revision: current.int('revision') },
+    analysis: {
+      stateBefore: current.text('state'),
+      stateAfter: state,
+      endpointChanged: sealed !== undefined,
+      endpointHost: sealed?.host ?? current.textOrNull('endpoint_host'),
+    },
+  })
+}
+
+/** Queues the announcement of a channel change on every channel enabled before it. */
+async function announce(
+  tx: Tx,
+  ctx: ExecutionContext,
+  clock: { nowMs(): number },
+  channelIds: readonly string[],
+  payload: Record<string, string | number | null>,
+): Promise<void> {
+  for (const channelId of channelIds) {
+    const deliveryId = newId('ndl', clock.nowMs())
+    await tx.query(
+      'registry.notify.announce',
+      `INSERT INTO notify.deliveries (delivery_id, channel_id, event, payload)
+       VALUES ($1, $2, 'notify.channel_changed', $3::jsonb)`,
+      [
+        deliveryId,
+        channelId,
+        JSON.stringify({
+          ...payload,
+          event: 'notify.channel_changed',
+          deliveryId,
+          operationId: ctx.operationId,
+        }),
+      ],
+    )
+  }
+}
+
+async function enabledChannelIds(tx: Tx): Promise<string[]> {
+  const { rows } = await tx.query(
+    'registry.notify.enabled_ids',
+    `SELECT channel_id FROM notify.channels WHERE state = 'enabled' AND kind = 'webhook' ORDER BY channel_id`,
+  )
+  return rows.map((r) => r.text('channel_id'))
+}
+
+export class NotificationChannelCreateKind extends RegistryKind {
+  readonly kind = CHANNEL_CREATE_KIND
+  readonly actionClass = 'high'
+
+  async bindings(_plan: PlanRecord, c: Body): Promise<ChangedBinding[]> {
+    const { rows } = await this.deps.store.query(
+      'registry.notify.channel_exists',
+      'SELECT 1 FROM notify.channels WHERE channel_id = $1',
+      [c.text('channelId')],
+    )
+    return rows.length === 0 ? [] : [{ binding: 'channel', expected: 'absent', actual: 'exists' }]
+  }
+
+  async run(ctx: ExecutionContext, c: Body) {
+    return this.effect(async (tx) => {
+      const before = await enabledChannelIds(tx)
+      const { rowCount } = await tx.query(
+        'registry.kind.notify.channel_create',
+        `INSERT INTO notify.channels (channel_id, kind, name, endpoint_host, secret_id, state, revision,
+           created_by_operation_id, changed_by_operation_id)
+         VALUES ($1, 'webhook', $2, $3, $4, 'enabled', 1, $5, $5)`,
+        [
+          c.text('channelId'),
+          c.text('name'),
+          c.text('endpointHost'),
+          c.text('secretId'),
+          ctx.operationId,
+        ],
+      )
+      if (rowCount !== 1) return false
+      await announce(tx, ctx, this.deps.clock, [...before, c.text('channelId')], {
+        channelId: c.text('channelId'),
+        change: 'created',
+        endpointHost: c.text('endpointHost'),
+      })
+      await this.audit(tx, ctx, {
+        channelId: c.text('channelId'),
+        kind: 'webhook',
+        endpointHost: c.text('endpointHost'),
+        state: 'enabled',
+      })
+      return true
+    })
+  }
+
+  check(ctx: ExecutionContext, c: Body) {
+    return this.exists(
+      'registry.kind.notify.channel_create.verify',
+      `SELECT 1 FROM notify.channels WHERE channel_id = $1 AND created_by_operation_id = $2 AND state = 'enabled'`,
+      [c.text('channelId'), ctx.operationId],
+    )
+  }
+
+  applied(ctx: ExecutionContext, c: Body) {
+    return this.exists(
+      'registry.kind.notify.channel_create.reconcile',
+      'SELECT 1 FROM notify.channels WHERE channel_id = $1 AND created_by_operation_id = $2',
+      [c.text('channelId'), ctx.operationId],
+    )
+  }
+}
+
+export class NotificationChannelChangeKind extends RegistryKind {
+  readonly kind = CHANNEL_CHANGE_KIND
+  readonly actionClass = 'high'
+
+  async bindings(_plan: PlanRecord, c: Body, expected: Body): Promise<ChangedBinding[]> {
+    const { rows } = await this.deps.store.query(
+      'registry.notify.channel_revision',
+      'SELECT revision FROM notify.channels WHERE channel_id = $1',
+      [c.text('channelId')],
+    )
+    const revision = rows[0]?.int('revision') ?? null
+    const want = expected.int('revision')
+    return revision === want ? [] : [{ binding: 'revision', expected: want, actual: revision }]
+  }
+
+  async run(ctx: ExecutionContext, c: Body) {
+    const state = c.oneOf(['enabled', 'disabled'] as const, 'state')
+    return this.effect(async (tx) => {
+      const before = await enabledChannelIds(tx)
+      const { rowCount } = await tx.query(
+        'registry.kind.notify.channel_change',
+        `UPDATE notify.channels
+            SET state = $2, endpoint_host = $3, secret_id = $4, revision = revision + 1,
+                changed_by_operation_id = $5
+          WHERE channel_id = $1`,
+        [
+          c.text('channelId'),
+          state,
+          c.textOrNull('endpointHost'),
+          c.textOrNull('secretId'),
+          ctx.operationId,
+        ],
+      )
+      if (rowCount !== 1) return false
+      const after = await enabledChannelIds(tx)
+      await announce(tx, ctx, this.deps.clock, [...new Set([...before, ...after])], {
+        channelId: c.text('channelId'),
+        change: state === 'disabled' ? 'disabled' : 'changed',
+        endpointHost: c.textOrNull('endpointHost'),
+      })
+      await this.audit(tx, ctx, {
+        channelId: c.text('channelId'),
+        state,
+        endpointHost: c.textOrNull('endpointHost'),
+      })
+      return true
+    })
+  }
+
+  check(ctx: ExecutionContext, c: Body) {
+    return this.exists(
+      'registry.kind.notify.channel_change.verify',
+      'SELECT 1 FROM notify.channels WHERE channel_id = $1 AND changed_by_operation_id = $2 AND state = $3',
+      [c.text('channelId'), ctx.operationId, c.text('state')],
+    )
+  }
+
+  applied(ctx: ExecutionContext, c: Body) {
+    return this.exists(
+      'registry.kind.notify.channel_change.reconcile',
+      'SELECT 1 FROM notify.channels WHERE channel_id = $1 AND changed_by_operation_id = $2',
+      [c.text('channelId'), ctx.operationId],
+    )
+  }
+}
