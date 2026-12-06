@@ -775,3 +775,124 @@ scenario as a lint unit test. The same should be checked for
 
 The Docker daemon had stopped again; I restarted it and the test containers.
 No real host was contacted.
+
+## Round 5: MIG round 2 (`6110192`, D-MIG-6 to D-MIG-8)
+
+| | |
+|---|---|
+| Reviewed | `feat/maturation-migration-authoring` at `6110192` (`f8423cf`, `4ba339a`, `6110192` on `main` `694e65c`) |
+| Method | Code read; scratch integration tests on PostgreSQL 17, not committed; lock check on PostgreSQL 16, 17 and 18; suites below |
+
+### Verdict, round 5
+
+**Merge.** No P0, P1 or P2. Four P3 notes.
+
+| Id | Sev | Status | Short |
+|---|---|---|---|
+| R5-1 | P3 | CONFIRMED (code) | The evidence order is read from the Control Store mirror, while the evidence rule reads the evidence target's live ledger; the two sources can disagree |
+| R5-2 | P3 | CONFIRMED (code) | `parallel_object_overlap` is dropped because both bundles are *applied* on the evidence target, whether or not they *verified* there; only break-glass and forward-fix plans reach the case |
+| R5-3 | P3 | CONFIRMED (code) | `plan_explain` cannot name graph-level blocking findings (`dependency_cycle`, `duplicate_migration_id`, `unanchored_root`, `unknown_dependency`): they count in `blockingFindings` but are not stored in the plan's analysis |
+| R5-4 | P3 | CONFIRMED (code) | Under D-MIG-8 a retry of the same request with the same key after a denial yields a new plan id; idempotency now covers only allowed and approval-requiring plans; the docs should say so for clients |
+
+### 1. D-MIG-6: promotion in the evidence order
+
+- **Order proven on staging.** `evidenceSequence` (`planner.ts:275`) returns
+  an order only when **every** bundle of the plan is unreverted on the
+  evidence target at its current generation, with the plan's own checksum,
+  and the plan has two or more. A partially applied set gives `null`: graph
+  order, and the overlap finding stays (MIG's test "keeps the overlap…").
+  `dependsOn` is part of the apply checksum, so the evidence order always met
+  the current dependencies, and `followEvidence`'s fallback is a safety net.
+- **Reverted then reapplied.** Not possible with the same id. Rollback
+  is last-in-first-out (`MIGRATION_ROLLBACK_BLOCKED reason: not_latest`,
+  reproduced), and planning a reverted id again is refused
+  (`MIGRATION_REVERTED`, reproduced). So the unreverted rows always form a
+  real stack history: each bundle was applied, and verified, on top of
+  exactly the bundles before it in that order. Scenario run: A adds a column,
+  B indexes it with no `dependsOn`, staging applies A then B; the production
+  plan follows A, B with no overlap finding. Rolling back A first was refused
+  (`not_latest`); rolling back B worked, and re-planning B was refused
+  (`MIGRATION_REVERTED`).
+- **`PLAN_STALE` binds the order.** The order is the order of
+  `content.migrations`, which the plan hash covers, so it cannot change after
+  planning. A plan made before the staging rollback of B was refused at apply
+  with `PLAN_STALE` (reproduced): the evidence binding (live, applied and
+  verified) is still checked at apply, independently of the mirror.
+- **A different checksum on production.** The plan runs its own revisions;
+  `evidenceSequence` counts a bundle only when the evidence ledger row has
+  that checksum, so a rewritten bundle gives graph order.
+- **A stale or manipulated mirror** (R5-1, P3). Writing the mirror takes
+  Control Store write access, which is trusted. A mirror that lags behind the
+  live ledger loses rows and so gives graph order (safe). A mirror that
+  disagrees in sequence with the live ledger would need an out-of-band change
+  of the evidence ledger, which the evidence rule (live, verified) and
+  lineage would then judge. Suggestion: take the sequence from the live
+  evidence ledger that `collectEvidence` already reads (`appliedSeq` is in
+  it), so order and evidence come from one source.
+- **Unverified evidence** (R5-2, P3). The sequence ignores verification. On a
+  normal production plan the evidence rule denies an unverified bundle
+  anyway. A break-glass plan (refused while OD-21 is open) or a forward-fix
+  plan would also drop the overlap finding for an order whose second bundle
+  never verified there. Suggestion: require verified rows in
+  `evidenceSequence`.
+
+### 2. D-MIG-8: a denied plan frees its key
+
+- **Release only frees an unfinished key.** `releaseIdempotent` sets
+  `expires_at = created_at` only `WHERE completed_at IS NULL`, so a
+  completed key is never released. The operations test proves this as
+  `exdb_serve`: a completed key is released again and then replays. A
+  different body under the same key is accepted only after a denial or an
+  inline refusal, where nothing but the explanatory denied plan exists. A
+  concurrent request with the same key waits on the row of the first one's
+  transaction and then sees it expired, which is correct.
+- **The latent fault was real.** `exdb_serve` has no DELETE on
+  `operations.idempotency_keys`, so the old `DELETE` on the inline-refusal path
+  (`application.ts`, registry inline apply) would have failed with 42501 and
+  turned a refusal into an internal error. The fix is covered at the role
+  level (`locks-idempotency.int.test.ts`, as `exdb_serve`). No end-to-end
+  test of an inline refusal with a key was added. Note only.
+- **R5-4 (P3).** A retry of the *same* denied request with the same key
+  creates another denied plan (a new id) instead of replaying the first one.
+  This is harmless (a denied plan cannot be applied), but say it in
+  `idempotency` docs so client authors know.
+
+### 3. The smaller items
+
+- **N1.** `migration_validate` reports `execution_role` for an alias that
+  is not in `Object.keys(environment?.effective ?? roles.defaults)`, as a
+  blocking error with the known aliases. Alias names come from the registry.
+  The integration test pins the message.
+- **F1.** `MIGRATION_MANIFEST_INVALID` names `/execution/role` or
+  `/execution/searchPath`, and the remediation is chosen by the first
+  `details.errors[].code` that has guidance (`reasonFrom: 'issue'`). This is
+  a fixed text, not caller input.
+- **N5.** `OPERATION_NOT_CANCELABLE` remediation is chosen by `details.state`,
+  with a text per terminal state. An unknown state falls back to the
+  catalog text.
+- **N9.** `plan_explain` findings come from the stored analysis, at most 20.
+  `message` is marked untrusted, with the `UNTRUSTED_NOTE` and the `RO_OPEN`
+  annotation; rule, file and statement index are bounded. `toolVersion` 2 is
+  above `main`'s pin of 1 (`golden:history`: 91 versions unchanged, 1 newly
+  pinned), and the replay transcripts were re-recorded. Gap: R5-3.
+- **D-MIG-7.** Confirmed on PostgreSQL 16, 17 and 18: in one transaction,
+  `ALTER TABLE … ADD COLUMN a int` and `ADD COLUMN b int DEFAULT 5` hold
+  `AccessExclusiveLock` on the table (`pg_locks`). "High, brief" is right.
+
+### Commands, round 5 (2026-12-06, on `6110192`)
+
+| Command | Result |
+|---|---|
+| `bun run typecheck` / `boundaries` | first run failed in my checkout: `pg-connection-string` (added on `main`) was not resolved; after `bun install --frozen-lockfile` (no lockfile change) both pass. Not a branch defect |
+| `bun run check` | 2 610 files, no fixes |
+| `bun run golden:check` / `golden:history origin/main` | 16 files locked / intact against `694e65c`; 21 frozen bundles byte-identical; 91 MCP tool versions unchanged, 1 newly pinned |
+| `bun run verify:generated` / `secrets` | 10 files up to date / no secrets in 3 726 tracked files |
+| unit `packages/migrations` / `contracts` / `policy` / `application` | 464 / 234 / 142 / 99 passed |
+| `packages/migrations-engine` integration (all) | 25 files, 298 passed |
+| `packages/operations` integration (all) | 7 files, 64 passed |
+| `apps/server` integration (all) | 39 files, 537 passed: 35 files and 493 tests in the full run; the 4 files that failed to load there (`agent-e2e`, `gateway`, `node-operations`, `server`, the same missing module) re-run after the install: 44 passed |
+| PostgreSQL 16/17/18 lock check | AccessExclusiveLock for both ADD COLUMN forms |
+| Scratch reproductions (PostgreSQL 17, not committed) | evidence order and overlap; rollback `not_latest`; `PLAN_STALE` after a staging rollback; `MIGRATION_REVERTED` on re-plan |
+
+I started the Docker daemon and test containers again. No real host was
+contacted.
