@@ -4,11 +4,12 @@ import { checkedBody } from '../cli/planning.ts'
 import { arg, flag, listCommand } from '../cli/reads.ts'
 import { must } from '../cli/remote.ts'
 import { stepUpHeader } from '../cli/stepup.ts'
-import type { CommandInput, CommandSpec, FlagSpec } from '../cli/types.ts'
+import type { CommandInput, CommandSpec, FlagSpec, Remote, RunContext } from '../cli/types.ts'
 import { UsageError } from '../cli/usage.ts'
 import { CliError } from '../errors.ts'
 import { header } from '../output/format.ts'
 import { type Column, result } from '../output/model.ts'
+import { scopeHint, scopeList } from '../presets.ts'
 
 /**
  * Break-glass v2 from the CLI (maturation BG-UI; discovery report
@@ -78,6 +79,37 @@ export function needsManage<T>(r: Result<T>): Result<T> {
   const details = (r.error.details ?? {}) as Record<string, unknown>
   if (typeof details['requiredScope'] === 'string') return r
   return { ...r, error: { ...r.error, details: { ...details, requiredScope: 'policy.manage' } } }
+}
+
+const APPLY_PROD = 'migrations.apply:prod'
+
+/**
+ * What `activate` says about the apply (UXT-4 N8): the activation grants no scope, and applying
+ * on production needs `migrations.apply:prod`. When the stored sign-in lacks it, the sign-in
+ * hint asks for it together with every scope already granted (REV-BGUI R3-3): `login --scope`
+ * replaces the set, and a responder must not lose `breakglass.activate` (their own revoke needs
+ * it) or `targets.read` and `migrations.plan`.
+ */
+export function applyScopeLines(granted: readonly string[] | undefined, on: string): string[] {
+  const sentence =
+    'Applying the plan needs the apply scope of the target (migrations.apply:prod on production).'
+  if (granted?.includes(APPLY_PROD) === true) return [sentence]
+  // Without the stored grant (another sign-in method) the set to keep is not known here.
+  if (granted === undefined) return [`${sentence} Check your scopes with: exponetdb auth scopes`]
+  const hint = scopeHint(granted, [APPLY_PROD], on)
+  const login = hint.at(-1)
+  return login === undefined
+    ? [sentence]
+    : [`${sentence} Your sign-in lacks it; sign in again, keeping your scopes, with: ${login}`]
+}
+
+async function applyScopeHint(ctx: RunContext, remote: Remote): Promise<string[]> {
+  if ((remote.profile?.auth.method ?? 'oauth') !== 'oauth') return applyScopeLines(undefined, '')
+  const stored = await ctx.tokens.read(remote.server).catch(() => undefined)
+  return applyScopeLines(
+    stored === undefined ? undefined : scopeList(stored.scope),
+    ` --server ${remote.server}`,
+  )
 }
 
 const STATE_FLAG: FlagSpec = {
@@ -372,6 +404,7 @@ export const breakGlassCommands: readonly CommandSpec[] = [
         }
       }
       const a = must(answer)
+      const applyHint = await applyScopeHint(ctx, remote)
       return result({
         command: 'break-glass activate',
         data: a,
@@ -415,7 +448,7 @@ export const breakGlassCommands: readonly CommandSpec[] = [
             lines: [
               'Plan the change under the grant, review the plan and apply it. Revoke the grant as soon as the emergency is over.',
               // UXT-4 N8: the apply needs its own scope, which the activation does not grant.
-              'Applying the plan needs the apply scope of the target (migrations.apply:prod on production); if your sign-in lacks it, sign in again with: exponetdb login --scope migrations.apply:prod',
+              ...applyHint,
             ],
           },
         ],

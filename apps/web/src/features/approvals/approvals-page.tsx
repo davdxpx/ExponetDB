@@ -21,7 +21,8 @@ import { useApi } from '../../lib/api/context.tsx'
 import { describeError, type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { operationOf } from '../../lib/navigation/links.ts'
 import { toReadable } from '../../lib/query/readable.ts'
-import { ApprovalGrantLine } from '../break-glass/plan-grant.tsx'
+import { useRenderAt } from '../break-glass/clock.ts'
+import { ApprovalGrantLine, grantApprovable } from '../break-glass/plan-grant.tsx'
 import { approvalQueueQuery, operationQuery } from '../plans/keys.ts'
 import { planPath } from '../plans/plan-model.ts'
 import { AuthorizationWindows } from './authorization-windows.tsx'
@@ -58,7 +59,15 @@ export function ApprovalsPage(): ReactNode {
   const [selected, setSelected] = useState<readonly string[]>([])
   const [message, setMessage] = useState<{ kind: 'status' | 'alert'; text: string } | null>(null)
   const listed = queue.data?.items ?? []
-  const stillListed = selected.filter((id) => listed.some((i) => i.operationId === id))
+  // A plan made under a break-glass grant can be approved only until the grant ends (UXT-4 N3):
+  // at the end its card stops offering the batch box and it leaves the selection (REV-BGUI R3-1).
+  const now = useRenderAt(
+    listed.flatMap((i) => (i.breakGlass === undefined ? [] : [i.breakGlass.expiresAt])),
+  )
+  const approvable = (i: ApprovalQueueItem): boolean => grantApprovable(i.breakGlass, now)
+  const stillListed = selected.filter((id) =>
+    listed.some((i) => i.operationId === id && approvable(i)),
+  )
   const toggle = (operationId: string, on: boolean) =>
     setSelected((now) =>
       on
@@ -140,6 +149,7 @@ export function ApprovalsPage(): ReactNode {
                   focused={entry.operationId === focus}
                   selected={stillListed.includes(entry.operationId)}
                   onSelect={(on) => toggle(entry.operationId, on)}
+                  grantOpen={approvable(entry)}
                 />
               ))}
             </ul>
@@ -165,11 +175,14 @@ function QueueItem({
   focused,
   selected,
   onSelect,
+  grantOpen,
 }: {
   readonly item: ApprovalQueueItem
   readonly focused: boolean
   readonly selected: boolean
   readonly onSelect: (on: boolean) => void
+  /** The plan's break-glass grant (if any) can still be approved, on the server's word and this clock. */
+  readonly grantOpen: boolean
 }): ReactNode {
   const Link = useLinkComponent()
   const selectId = useId()
@@ -222,7 +235,7 @@ function QueueItem({
           <>
             <dt className="text-foreground-lighter">{t('breakGlass.plan.check')}</dt>
             <dd className="m-0">
-              <ApprovalGrantLine grant={item.breakGlass} />
+              <ApprovalGrantLine grant={item.breakGlass} open={grantOpen} />
             </dd>
           </>
         )}
@@ -237,7 +250,7 @@ function QueueItem({
           {t('approvals.item.own')}
         </p>
       ) : null}
-      {item.breakGlass?.approvable === false ? null : item.class === 'critical' ? (
+      {!grantOpen ? null : item.class === 'critical' ? (
         <p className="text-sm text-foreground-light">{t('approvals.batch.criticalAlone')}</p>
       ) : (
         <div className="flex items-start gap-2 text-sm">

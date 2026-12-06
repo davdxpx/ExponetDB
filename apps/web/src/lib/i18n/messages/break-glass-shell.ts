@@ -138,6 +138,8 @@ export const breakGlassShellMessages = {
     'The break-glass grant {grant} this plan was made under ended {until}. An approval is refused and nothing further under it starts.',
   'breakGlass.plan.revoked':
     'The break-glass grant {grant} this plan was made under was revoked. An approval is refused and nothing further under it starts.',
+  'breakGlass.plan.unusable':
+    'The break-glass grant {grant} this plan was made under can no longer be used, although its time box runs until {until} (its holder may no longer hold the owner role). An approval is refused and nothing further under it starts.',
   'breakGlass.plan.endedFix':
     'Plan the change again without the grant, or have the person activate a new grant if the emergency continues.',
   'breakGlass.plan.applied': 'Made under break-glass grant {grant} (it ends {until}).',
@@ -146,4 +148,6 @@ export const breakGlassShellMessages = {
     'The break-glass grant this plan was made under has ended, so no approval is offered.',
   'breakGlass.approvals.until': 'Break-glass grant ends {until}; approve before then',
   'breakGlass.approvals.ended': 'Break-glass grant ended; an approval is refused',
+  'breakGlass.approvals.unusable':
+    'Break-glass grant can no longer be used; an approval is refused',
 } as const satisfies Readonly<Record<string, string>>
