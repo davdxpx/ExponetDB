@@ -314,3 +314,70 @@ lands (P1-B). The 0.10.4.0 the owner was told needs an owner action (P2-A).
 | `bun install --frozen-lockfile` / `bun install` with `apps/cli/package.json` 0.7.0, without and with the `bun.lock` write | frozen passes both times; a plain install rewrites `bun.lock` without the write and leaves it clean with it |
 | old CLI regex against `0.2.0`, `0.9.5.1`, `0.10.4.0` | true, false, false |
 | `gh api` releases, tags, labels of #89, release runs | as stated above (read only) |
+
+## Addendum 3: re-review of 543371ab (Installation.version fix)
+
+| | |
+|---|---|
+| Reviewed | `543371ab` ("keep Installation.version SemVer, add releaseVersion for the four-part value") on top of `1a759dc8` (merge of `main` up to #97); delta `1a759dc8..543371ab`, 15 files |
+| Date | 2026-12-06 |
+
+### Final verdict: merge (P1-A fixed; P1-B and P2-A are owner/orchestrator steps, not code)
+
+**P1-A is fixed.** `Installation.version` is SemVer again
+(`^\d+\.\d+\.\d+(-…)?$`, the regex of 0.6.0), filled by
+`installationVersions` (`packages/application/src/application.ts`) as the
+projection MAJOR.MAJORFEATURE.FEATURE of the four-part build version. The
+exact value is the new optional `releaseVersion` (four parts, OpenAPI and
+SDK regenerated, additive). A development or older SemVer build reports
+`version` unchanged and no `releaseVersion`. The CLI (`auth status`,
+`doctor`, the `RESPONSE_INVALID` hint) and the Web App installation page show
+`releaseVersion` when present; `auth status -o json` keeps `version` and adds
+`releaseVersion`. `versioning.md` §3a now describes this, no longer an
+"additive widening" of `version`.
+
+**Proof against the released client.** `packages/application/test/installation-version.test.ts`
+extracts `packages/contracts/src` at `05996307` (the commit of `cli@0.6.0`)
+with `git archive`, imports its `InstallationSchema`, and applies 0.6.0's
+`matchesContract` rule (success, or only `unrecognized_keys`). The new answer
+for `0.10.4.0` is accepted (`releaseVersion` is an unknown key to 0.6.0),
+and a four-part `version` would be refused. This is the same check
+`05996307:apps/cli/src/cli/remote.ts:238` performs, on the same schema
+object the route uses.
+
+**Releases that differ only in PATCH share `version`: acceptable.** I looked
+for every consumer that compares or caches by it:
+
+| Consumer | Uses `version` for | Effect of a shared value |
+|---|---|---|
+| CLI 0.6.0 | `olderThan(CLI_VERSION, version)` only to word the `RESPONSE_INVALID` hint; compatibility is `minCliVersion` (unchanged, SemVer) | none: the projection only grows, so "server newer than CLI" stays true |
+| CLI from this head | shows `releaseVersion ?? version`; the hint tests `FOUR_PART` on `releaseVersion` | none |
+| Web App | shows `releaseVersion ?? version` on the installation page; no reload, cache or "new version" logic keyed on it (searched `apps/web/src`) | none |
+| MCP | `serverInfo.version` is `BUILD.version`, the exact four parts (not the projection; a free string in MCP) | none |
+| Heartbeats, process registry, plans, ledgers | `BUILD.version` / `<version>+<commit>`, the exact value: `process_health.build_version` accepts `^[0-9A-Za-z.+-]{1,64}$`; `engine_version` columns allow 64 characters (`0.10.4.0+<40 hex>` is 49) | none |
+| HTTP caching | ETags only on pictures (`sha256`), nothing keyed on the version | none |
+| SDK | passes the fields through, validates nothing | none |
+
+**Monotonicity.** MAJORFEATURE+1 resets FEATURE (0.9.14 → 0.10.0) and
+MAJOR+1 resets the rest (→ 1.0.0). Both still order above the previous
+projection in SemVer, and the first projection (0.9.5) is above the last
+SemVer server version 0.2.0. The test pins this over a sequence.
+
+### Remaining points
+
+- **P1-B (owner)**: hold the train (`RELEASE_HOLD=true` or a `release: hold` issue) until this branch is merged. The next scheduled cut (2026-12-07 04:17 UTC) would otherwise cut a SemVer `exponetdb@0.3.0` from `main`.
+- **P2-A (orchestrator after the merge)**: run `label-sync`, then label #89 `major-feature` before the first cut, or the plan gives 0.9.15.0 instead of 0.10.5.0 at the current `main` (#97 is one more feature).
+- **P3 (new)**: the installation-version test needs commit `05996307` in the clone (`git archive`). CI's TypeScript job checks out with `fetch-depth: 0`, so it passes there; `bun run test` in a shallow clone (as cloud sessions start) fails with a git error instead of skipping with a reason. Fix: skip with an explicit message when the commit is missing, or fetch it.
+- The P3 points of Addendum 2 (stale `build-info.ts` comment, the field-order dependence of the `bun.lock` pattern) are still open.
+
+### Commands run (addendum 3)
+
+| Command | Result |
+|---|---|
+| `git diff 1a759dc8..543371ab` (application, contracts, CLI, Web App, docs) | read |
+| `bun install --frozen-lockfile --ignore-scripts` in a fresh worktree at `543371ab` | clean, tree unchanged |
+| `bunx vitest run` in `tooling` / `packages/contracts` / `packages/application` / `apps/cli` | **286 / 233 / 105 / 253 passed**, no failures (includes the 0.6.0 schema test) |
+| `bun run verify:generated` | "generated artifacts are up to date (10 files, deterministic)" |
+| `turbo run typecheck` for application, cli, web, contracts, server | 5/5 successful |
+| `biome check` on the touched packages | clean |
+| `git grep` for every reader of `BUILD.version`, `installation.version`, version-keyed caches, DB constraints on build or engine versions | as in the table |
