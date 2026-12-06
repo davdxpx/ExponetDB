@@ -164,6 +164,60 @@ describe('a plan made under a break-glass grant (UXT-4 N3)', () => {
     )
     expect(within(ended as HTMLElement).queryByRole('checkbox')).toBeNull()
   })
+  it('drops a plan from the batch selection and its box when the grant ends on this clock (REV-BGUI R3-1)', async () => {
+    const user = userEvent.setup()
+    const world = new World()
+    const soon = new Date(Date.now() + 1_500).toISOString()
+    world.queue = [
+      hostileItem({ breakGlass: grant({ expiresAt: soon }) } as Partial<ApprovalQueueItem>),
+      hostileItem({
+        operationId: 'op_01M4S9000000000000000000BB',
+        planId: 'pln_01M4S9000000000000000000BB',
+      }),
+    ]
+    mountApp('/approvals', world)
+    const list = await screen.findByRole('list', { name: 'Operations waiting for approval' })
+    const [underGrant, plain] = [
+      ...list.querySelectorAll('li.card[data-operation]'),
+    ] as HTMLElement[]
+    await user.click(within(underGrant as HTMLElement).getByRole('checkbox'))
+    await user.click(within(plain as HTMLElement).getByRole('checkbox'))
+    const toolbar = await screen.findByRole('region', { name: 'Batch approval' })
+    expect(within(toolbar).getByText('2 selected')).toBeInTheDocument()
+    // At the grant's end its box goes and the selection keeps only what can still be approved.
+    await waitFor(
+      () => expect(within(underGrant as HTMLElement).queryByRole('checkbox')).toBeNull(),
+      { timeout: 4_000 },
+    )
+    expect(underGrant?.querySelector('[data-approval-grant="ended"]')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('region', { name: 'Batch approval' })).getByText('1 selected'),
+    ).toBeInTheDocument()
+    expect(within(plain as HTMLElement).getByRole('checkbox')).toBeChecked()
+  })
+
+  it('says a grant the server no longer lets be used before its end cannot be used, not that it ended (REV-BGUI R3-2)', async () => {
+    // An active grant with its end ahead that the server calls not approvable: its holder lost
+    // the owner role. Not "ended 2099-…".
+    const unusable = grant({ state: 'active', approvable: false })
+    mountApp(`/changes/plans/${PLAN}`, grantWorld(unusable))
+    const row = await grantRow()
+    expect(row).toHaveTextContent(
+      `The break-glass grant ${GRANT} this plan was made under can no longer be used, although its time box runs until`,
+    )
+    expect(row).not.toHaveTextContent(/ended/)
+    expect(row).toHaveTextContent(REMEDIATION)
+    expect(within(header()).queryByRole('button', { name: 'Approve' })).toBeNull()
+    cleanup()
+    const world = new World()
+    world.queue = [hostileItem({ breakGlass: unusable } as Partial<ApprovalQueueItem>)]
+    mountApp('/approvals', world)
+    const list = await screen.findByRole('list', { name: 'Operations waiting for approval' })
+    expect(list.querySelector('[data-approval-grant="unusable"]')).toHaveTextContent(
+      'Break-glass grant can no longer be used; an approval is refused',
+    )
+    expect(within(list).queryByRole('checkbox')).toBeNull()
+  })
 })
 
 describe('grantApprovable', () => {
