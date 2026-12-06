@@ -156,3 +156,51 @@ the root would fix it.
 | Build at `0dee5ff~1` / at `origin/main` (`df3215e`) | entry 226.3 kB / 219.3 kB |
 | Lab crawl (owner 120, viewer 120, developer 86 visits; full loads of 40 seeded paths plus click-through) | 0 pages with a raw key, 0 page errors |
 | Lab edge script (case, slashes, preload failure, chunk failure, slow chunk, back/forward/hash) | F-1, F-5; the rest clean |
+
+## Confirmation round (`dc5c272`, code `3cadb2b`, 2026-12-06)
+
+Re-checked on `feat/maturation-web-lifecycle` at `dc5c272`: the fixes `011aef8`, `d7ad487`,
+`3e736cf`, `f6f9fc7` and `a7ac895`, plus the merge of `main` `563269f` (#92 DBX, #93 BG-UI). The
+walkthrough lab was rebuilt from `dc5c272`. A break-glass grant was activated through the Web App
+on `demo/app/production`, so the banner is live on every page.
+
+| Finding | Fix | Check | Status |
+|---|---|---|---|
+| F-1 (P2) | The chunks follow the matched route ids (`catalogPathOf`); `chunksForPath` lowercases the path; `catalog-route-case.test.ts` | Lab, full loads: `/Access/People`, `/ACCESS/roles`, `/Settings/Projects`, `/T/demo/app/staging/SQL`, `/Audit`, `/Infrastructure/Clusters` and `/Changes/Plans` request the right chunks and show 0 raw keys. Mixed-case break-glass, notifications, plan, credentials and approvals paths are also in the crawl, with 0 raw keys | **resolved** |
+| F-2 (P3) | Each `catalog-*` ceiling is the measured size plus 15 percent, rounded up | auth 6.2/8, app 34.4/40, changes 8.5/10, data 19.6/23, ops 10.9/13, admin 16.7/20, break-glass 4.2/5 kB. The entry is 227.9/260 kB (+1.2 kB from the merged DBX/BG-UI work) | **resolved** |
+| F-3 (P3) | `loadCatalog(path, { preload })`: a preload never changes `needed` | code read; a hover-preload with the `admin` chunk failing, then a click once it is reachable, renders People | **resolved** |
+| F-4 (P3) | Modules outside the route tree may use core keys only; every `t()` argument is classified, and the unclassifiable ones are listed with a reason (`dynamic-keys.ts`) | code read; the guard tests pass | **resolved** |
+| F-5 (P3) | `NavigationProgress` appears after 150 ms (an indeterminate `progressbar` named "Loading the page", in the core) | `catalog-data` delayed 3 s on a client navigation: the bar is present from the first sample (about 1.5 s) until the page switches at about 4.1 s; 0 raw keys | **resolved** |
+
+**Placement of BG-UI's copy (merge):**
+- **Banner:** with an active grant, the banner shows its copy on `/`, `/targets`, a database's
+  SQL page, `/access/people` and `/account`, with 0 raw keys. Its `breakGlassShell` part is in
+  `catalog-app`.
+- **Page copy:** the `breakGlass` part is in `catalog-break-glass`. That chunk loads for
+  `/settings/break-glass`, `/settings/notifications`, `/approvals` and `/changes/plans`, so it
+  covers the grant list, the grant detail, the activation dialog, the notifications inbox and the
+  plan pages, all crawled with 0 raw keys.
+
+**DBX pages:** `/credentials`, `/t/…/configuration`, `/p/demo/app/execution-roles`,
+`/access/roles` and `/settings/notifications` were crawled with 0 raw keys. The session-less
+enrollment pages `/setup`, `/invite` and `/recover` render from the `auth` chunk; they are covered
+by the static test and were not opened with live links in the lab.
+
+**New observation (P3, accepted design):** a plan page now also needs the `break-glass` chunk.
+With that chunk failing, a client navigation to a plan shows the truthful "could not load its
+words" page instead of the plan, so the plan page gains one more way to fail. "Try again"
+recovers it. Optional: render the plan without its break-glass block when only that chunk fails.
+
+**Not exercised:** a plan page whose break-glass block shows a *denied* rule. The lab has no
+denied production plan, and the crawl saw only the plan pages that exist.
+
+| Command | Result |
+|---|---|
+| `bun run --cwd apps/web typecheck`, `bun run check` | pass |
+| `apps/web` `bunx vitest run` | 194 files, 2762 tests, all pass |
+| `bun run test:e2e` | first run: 43 of 52. `web.e2e.test.ts` cascaded from its logout step (`:840`, a cookie set by the test read back as `undefined`) while the lab ran beside it. `web.e2e` alone: 15/15. The full suite again: **10 files, 52 tests, all pass**. A flake under load, PLAUSIBLE; not caused by this change |
+| Lab build from `dc5c272` | every budget holds (values above) |
+| Lab crawl: owner 140, admin 140, developer 102, viewer 140 visits; full loads of 63 seeded paths, mixed-case ones included, plus click-through; break-glass grant active | **0 pages with a raw key, 0 page errors** |
+| Lab edge script (case, slashes, preload failure, chunk failure, slow chunk, back/forward/hash, banner, break-glass chunk failure on a plan) | all as expected |
+
+**Verdict after the fixes and the merge: merge.**
