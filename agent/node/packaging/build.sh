@@ -10,11 +10,24 @@
 # binaries carry no key, certificate or installation identity; a node gets
 # those only at enrollment.
 #
-# Usage: agent/node/packaging/build.sh <version> [output directory]
-#        (version: semantic version without build metadata, e.g. 1.0.0)
+# Usage: agent/node/packaging/build.sh [<version> [output directory]]
+#        (an explicit version must equal agent/node/VERSION or be a
+#        pre-release such as 0.0.0-ci.42)
+#        (version: semantic version without build metadata, e.g. 1.0.0;
+#        default: agent/node/VERSION, the version the release train wrote,
+#        exponetdb-docs/12-operations/versioning.md)
 set -euo pipefail
-version="${1:?usage: build.sh <version> [output directory]}"
 here="$(cd "$(dirname "$0")/.." && pwd)"
+declared="$(tr -d '[:space:]' < "$here/VERSION")"
+version="${1:-$declared}"
+# A release build carries the version of agent/node/VERSION (the release
+# train's tag); only a pre-release build (e.g. 0.0.0-ci.42) may name another.
+case "$version" in
+  "$declared"|*-*) ;;
+  *)
+    echo "build.sh: $version is neither agent/node/VERSION ($declared) nor a pre-release version" >&2
+    exit 2 ;;
+esac
 runbook="$here/../../exponetdb-docs/12-operations/node-runbook.md"
 out="${2:-$here/dist}"
 if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then

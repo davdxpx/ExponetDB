@@ -1,5 +1,6 @@
 import { bootstrapOwner, totpCodeAt } from '@exponetdb/auth'
 import { SoftAuthenticator } from '@exponetdb/auth/testing'
+import { EXDB_LOCK_NAMESPACE, lockKey2 } from '@exponetdb/control-store'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { newId, systemClock } from '@exponetdb/kernel'
 import { initPki } from '@exponetdb/nodes'
@@ -652,6 +653,7 @@ describe('break-glass activation from the CLI (maturation BG)', () => {
       rules: ['migration.staging-evidence'],
       durationMinutes: 30,
       maxUses: 1,
+      basedOnPlanId: null,
       degraded: true,
       reasonLength: body.reason.length,
     })
@@ -723,5 +725,69 @@ describe('break-glass activation from the CLI (maturation BG)', () => {
       {},
     )
     expect([revoked.status, revoked.body.state]).toEqual([200, 'revoked'])
+  })
+  it('N-2: a CLI activation whose grant is revoked before its lock check refuses, and leaves no grant', async () => {
+    const world = await registryWorld(db)
+    const target = await placeTarget(db, world, 'prod')
+    const token = await cliToken(`${SCOPES} breakglass.activate policy.manage`)
+    const grant = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT grant_id, identity_id FROM oauth.grants
+          WHERE kind = 'delegated' AND client_kind = 'cli' AND state = 'active'
+          ORDER BY created_at DESC LIMIT 1`,
+      ),
+    )
+    const grantId = grant.rows[0]?.grant_id as string
+    const identityId = grant.rows[0]?.identity_id as string
+    const body = {
+      rules: ['migration.staging-evidence'],
+      reason: 'Staging is unreachable; the hotfix is planned from the CLI under a race.',
+      acknowledgeDegradedNotification: true,
+    }
+    const requested = await cli(token, 'POST', '/api/v1/step-ups', {
+      action: 'breakglass.activate',
+      activation: { targets: [target], request: body },
+    })
+    expect(requested.status, JSON.stringify(requested.body)).toBe(201)
+    await reauth()
+    expect((await confirm(requested.body.id, requested.body.userCode)).status).toBe(200)
+    const before = await db.asSuperuser((c) =>
+      c.query('SELECT count(*)::int AS n FROM breakglass.grants WHERE identity_id = $1', [
+        identityId,
+      ]),
+    )
+    await db.asSuperuser(async (c) => {
+      await c.query('SELECT pg_advisory_lock($1::int, $2::int)', [
+        EXDB_LOCK_NAMESPACE,
+        lockKey2(`breakglass/activate/${identityId}`),
+      ])
+      const pending = cli(
+        token,
+        'POST',
+        `/api/v1/targets/${target}/break-glass-grants`,
+        body,
+        requested.body.id,
+      )
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      // The person revokes the CLI's grant elsewhere; it commits while the activation waits.
+      await c.query(
+        `UPDATE oauth.grants SET state = 'revoked', revoked_at = clock_timestamp(),
+                revoke_reason = 'owner', revoked_by_identity_id = identity_id
+          WHERE grant_id = $1`,
+        [grantId],
+      )
+      await c.query('SELECT pg_advisory_unlock($1::int, $2::int)', [
+        EXDB_LOCK_NAMESPACE,
+        lockKey2(`breakglass/activate/${identityId}`),
+      ])
+      const result = await pending
+      expect([result.status, result.body.code]).toEqual([403, 'PERMISSION_DENIED'])
+    })
+    const after = await db.asSuperuser((c) =>
+      c.query('SELECT count(*)::int AS n FROM breakglass.grants WHERE identity_id = $1', [
+        identityId,
+      ]),
+    )
+    expect(after.rows[0]?.n).toBe(before.rows[0]?.n)
   })
 })

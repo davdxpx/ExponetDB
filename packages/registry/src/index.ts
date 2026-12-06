@@ -287,4 +287,12 @@ export {
   targetSummaryView,
   targetView,
 } from './views.ts'
-export { WebhookAddressRefused, webhookAddressRefused, webhookFetch } from './webhook-fetch.ts'
+export {
+  createWebhookFetch,
+  WebhookAddressRefused,
+  type WebhookAnswer,
+  type WebhookNetwork,
+  webhookAddressRefused,
+  webhookFetch,
+  webhookStatusClass,
+} from './webhook-fetch.ts'

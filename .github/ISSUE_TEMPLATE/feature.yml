@@ -1,0 +1,46 @@
+name: Feature
+description: A new capability or a change of behavior.
+title: "feat: "
+labels: ["kind: feature", "needs-triage"]
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: What a person or agent can do afterwards that they cannot do now.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: The problem behind it, with an example.
+    validations:
+      required: true
+  - type: dropdown
+    id: interfaces
+    attributes:
+      label: Interfaces
+      description: One engine, several interfaces (constitution C-1); which ones does it need?
+      multiple: true
+      options:
+        - Web App
+        - REST API
+        - MCP
+        - CLI
+        - SDK
+        - Node Agent
+  - type: textarea
+    id: safety
+    attributes:
+      label: Safety
+      description: Plan, apply, verify, audit; production tier; permissions; what fails closed.
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope check
+      description: Is it inside the product boundary (vision-and-scope.md)? Which wave or open decision does it belong to?
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

@@ -40,6 +40,7 @@ import {
   BackupRunRequestSchema,
   BaselinePlanRequestSchema,
   BreakGlassActivateRequestSchema,
+  BreakGlassActivationBindingSchema,
   BreakGlassActivationRequestSchema,
   BreakGlassAvailabilityQuerySchema,
   BreakGlassGrantIdSchema,
@@ -103,6 +104,7 @@ import {
   MigrationPlanRequestSchema,
   MigrationResumeRequestSchema,
   MigrationRollbackRequestSchema,
+  MigrationValidateRequestSchema,
   MigrationVerifyRequestSchema,
   MyBreakGlassGrantListQuerySchema,
   NodeConfigUpdateRequestSchema,
@@ -297,6 +299,12 @@ function field(source: unknown, key: string): unknown {
     : undefined
 }
 
+/** The break-glass activation a Web App re-authentication confirms, when it names one. */
+function activationBinding(body: unknown) {
+  const raw = field(body, 'breakGlassActivation')
+  return raw === undefined ? undefined : BreakGlassActivationBindingSchema.parse(raw)
+}
+
 function optionalText(source: unknown, key: string): string | undefined {
   const v = field(source, key)
   return typeof v === 'string' ? v : undefined
@@ -465,6 +473,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         call.meta,
         session(call),
         AuthenticationCredentialSchema.parse(field(call.body, 'credential')),
+        activationBinding(call.body),
       ),
     ),
   reauthTotp: async (app, call) =>
@@ -473,6 +482,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         call.meta,
         session(call),
         TotpCodeSchema.parse(field(call.body, 'code')),
+        activationBinding(call.body),
       ),
     ),
   passkeyOptions: async (app, call) => outcome(await app.passkeyOptions(session(call))),
@@ -707,6 +717,8 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         kind: optionalText(call.query, 'kind'),
         state: optional(call.query, 'state', (v) => OperationStateSchema.parse(v)),
         actor: actor === 'self' || actor === 'any' ? actor : undefined,
+        planId: optional(call.query, 'planId', (v) => PlanIdSchema.parse(v)),
+        client: optional(call.query, 'client', (v) => OAuthClientIdSchema.parse(v)),
         ...pageOf(call.query),
       }),
     )
@@ -738,6 +750,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         kind: optionalText(call.query, 'kind'),
         state: optional(call.query, 'state', (v) => PlanStateSchema.parse(v)),
         actor: actor === 'self' || actor === 'any' ? actor : undefined,
+        client: optional(call.query, 'client', (v) => OAuthClientIdSchema.parse(v)),
         ...pageOf(call.query),
       }),
     )
@@ -1455,6 +1468,24 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         MigrationLintRequestSchema.parse(call.body),
       ),
     ),
+  // Maturation AGT: the stored bundles of a project, and the calling credential (whoami).
+  listBundles: async (app, call) =>
+    value(
+      await app.migrations.bundles(
+        caller(call),
+        ProjectIdSchema.parse(field(call.params, 'projectId')),
+        pageOf(call.query),
+      ),
+    ),
+  validateMigrations: async (app, call) =>
+    value(
+      await app.migrations.validate(
+        caller(call),
+        target(call),
+        MigrationValidateRequestSchema.parse(call.body ?? {}),
+      ),
+    ),
+  getCurrentCredential: async (app, call) => value(await app.currentCredential(caller(call))),
   getBundle: async (app, call) =>
     value(
       await app.migrations.bundle(
@@ -1536,6 +1567,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         caller(call),
         BreakGlassGrantIdSchema.parse(field(call.params, 'grant')),
         BreakGlassRevokeRequestSchema.parse(call.body ?? {}),
+        idempotency(call),
       ),
     ),
   revokeAllBreakGlassGrants: async (app, call) =>
@@ -1543,6 +1575,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       await app.breakGlass.revokeAll(
         caller(call),
         BreakGlassRevokeAllRequestSchema.parse(call.body),
+        idempotency(call),
       ),
     ),
   listMyBreakGlassGrants: async (app, call) => {
@@ -1563,6 +1596,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         caller(call),
         BreakGlassGrantIdSchema.parse(field(call.params, 'grant')),
         BreakGlassRevokeRequestSchema.parse(call.body ?? {}),
+        idempotency(call),
       ),
     ),
   listMyNotifications: async (app, call) => {

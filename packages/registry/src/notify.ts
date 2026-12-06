@@ -10,6 +10,7 @@ import {
 } from '@exponetdb/kernel'
 import { WORKER_ACTOR } from '@exponetdb/operations'
 import { type Keyring, readSecret } from '@exponetdb/secrets'
+import { webhookStatusClass } from './webhook-fetch.ts'
 
 /**
  * The notification outbox (maturation BG, 2026-12; break-glass.md §8.2,
@@ -429,7 +430,8 @@ export function webhookSignature(secret: string, timestampSeconds: number, body:
   return `t=${timestampSeconds},v1=${mac}`
 }
 
-export type Fetcher = (url: string, init: RequestInit) => Promise<Response>
+/** Posts one delivery; only the status number of the answer is used (REV-BG N-1). */
+export type Fetcher = (url: string, init: RequestInit) => Promise<{ readonly status: number }>
 
 export interface DeliveryRun {
   readonly attempted: number
@@ -569,12 +571,12 @@ export async function attemptDueDeliveries(
             body,
             signal: AbortSignal.timeout(options.timeoutMs ?? 10_000),
           })
-          await response.body?.cancel().catch(() => undefined)
+          const answerBody = (response as { body?: { cancel(): Promise<void> } | null }).body
+          await answerBody?.cancel().catch(() => undefined)
           // Only the class of an answer is stored: an exact status would be an oracle for the
-          // services behind an endpoint (REV-BG F-5).
-          if (response.status < 200 || response.status > 299) {
-            errorCode = `http_${Math.floor(response.status / 100)}xx`
-          }
+          // services behind an endpoint (REV-BG F-5); a status outside 100 to 599 is a class of
+          // its own (N-1).
+          errorCode = webhookStatusClass(response.status)
         }
       }
     } catch (error) {

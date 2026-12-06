@@ -1,3 +1,6 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   bootstrapPsqlScript,
@@ -5,6 +8,7 @@ import {
   checkNamesOf,
   compareSchema,
   databaseGrantsSql,
+  EXDB_HASHED_LOCK_NAMESPACE,
   type ExpectedMigration,
   isPlainLogin,
   type Ledger,
@@ -126,6 +130,24 @@ describe('advisory lock keys', () => {
     expect(MIGRATE_LOCK.key2).toBe(lockKey2('control-store/migrate'))
     expect(lockKey2('control-store/migrate')).not.toBe(lockKey2('control-store/audit-chain'))
     expect(Number.isInteger(lockKey2('x'))).toBe(true)
+  })
+
+  // STB-16: hashtext keys shared key1 EXDB with the fixed keys (the audit chain lock among them).
+  it('keep hashed keys in their own namespace, never in EXDB', () => {
+    expect(EXDB_HASHED_LOCK_NAMESPACE).toBe(0x45584448)
+    expect(EXDB_HASHED_LOCK_NAMESPACE).not.toBe(MIGRATE_LOCK.key1)
+    const root = fileURLToPath(new URL('../../..', import.meta.url))
+    const sources = ['packages', 'apps'].flatMap((dir) =>
+      readdirSync(join(root, dir)).flatMap((pkg) => {
+        const src = join(root, dir, pkg, 'src')
+        if (!existsSync(src)) return []
+        return readdirSync(src, { recursive: true, encoding: 'utf8' })
+          .filter((f) => f.endsWith('.ts'))
+          .map((f) => join(src, f))
+      }),
+    )
+    const shared = sources.filter((f) => /1163412546,\s*hashtext/.test(readFileSync(f, 'utf8')))
+    expect(shared).toEqual([])
   })
 })
 

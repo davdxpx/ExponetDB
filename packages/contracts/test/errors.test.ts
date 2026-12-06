@@ -230,7 +230,9 @@ describe('problem documents', () => {
     expect(Object.keys(internal).sort()).toEqual([
       'code',
       'message',
+      'remediation',
       'requestId',
+      'resolution',
       'retryable',
       'status',
       'title',

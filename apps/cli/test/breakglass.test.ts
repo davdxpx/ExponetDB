@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { EXIT, exitFor } from '../src/cli/exit.ts'
+import { needsManage } from '../src/commands/breakglass.ts'
 import { FakeApi, ok, refusal, ulid } from './fake-api.ts'
 
 /**
@@ -162,6 +163,8 @@ describe('break-glass activate', () => {
     const out = await api.cli(ACTIVATE.filter((a) => a !== '--acknowledge-degraded'))
     expect(out.code).toBe(EXIT.blocked)
     expect(out.stderr).toContain('--acknowledge-degraded')
+    // The degraded limits are the server's parameters: the CLI states no number of its own.
+    expect(out.stderr).not.toMatch(/30 minutes|3 uses/)
   })
 
   it.each([
@@ -229,6 +232,8 @@ describe('break-glass revoke, list, show, availability', () => {
     expect(own.code, own.stderr).toBe(0)
     expect(own.stdout).toContain('revoked')
     expect(api.requests.at(-1)?.body).toEqual({ reason: 'Incident over.' })
+    // Revocations send an Idempotency-Key (the server replays a repeated revoke).
+    expect(api.requests.at(-1)?.headers['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/)
     expect((await api.cli(['break-glass', 'revoke', GRANT, '--admin'])).code).toBe(0)
     expect(api.requests.at(-1)?.path).toBe(`/break-glass-grants/${GRANT}/revoke`)
     expect((await api.cli(['break-glass', 'revoke', '--all'])).code).toBe(EXIT.usage)
@@ -342,5 +347,29 @@ describe('plans under a grant', () => {
       expect(out.code, `${verb}: ${out.stderr}`).toBe(EXIT.blocked)
     }
     expect(exitFor('BREAK_GLASS_REVIEW_NOT_INDEPENDENT')).toBe(EXIT.blocked)
+  })
+
+  it('names policy.manage for a scope refusal of revoke --admin or --all that names no scope', () => {
+    const refused = {
+      ok: false as const,
+      error: { code: 'INSUFFICIENT_SCOPE', status: 403, message: 'Refused.' },
+    }
+    const named = needsManage(refused as never)
+    expect(named.ok).toBe(false)
+    expect(!named.ok && (named.error.details as { requiredScope?: string }).requiredScope).toBe(
+      'policy.manage',
+    )
+    const other = needsManage({
+      ok: false,
+      error: {
+        code: 'INSUFFICIENT_SCOPE',
+        status: 403,
+        message: 'x',
+        details: { requiredScope: 'audit.read' },
+      },
+    } as never)
+    expect(!other.ok && (other.error.details as { requiredScope?: string }).requiredScope).toBe(
+      'audit.read',
+    )
   })
 })

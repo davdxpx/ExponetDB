@@ -92,6 +92,11 @@ export interface BreakGlassDeps {
   readonly notifier: BreakGlassNotifier
   /** The idempotency principal of a caller (`idn:<id>`). */
   principal(caller: CallerLike): string
+  /**
+   * The credential a caller came with (REV-BG N-2): its Web App session, or the OAuth grant of a
+   * person's delegated client; null for both for anything else.
+   */
+  credential(caller: CallerLike): { readonly session: string | null; readonly grant: string | null }
   /** The installation's public origin, for the webhook payload and the agents' hint. */
   readonly publicOrigin: string
 }
@@ -297,13 +302,14 @@ export class BreakGlassUseCases {
         'application.breakglass.activate',
         async (tx) => {
           // A CLI receipt is bound to exactly this activation's content (REV-BG F-3).
+          const digest = activationDigest(
+            targets.map((t) => t.targetId),
+            request,
+          )
           const stepUp = await this.#h.withStepUp(tx, caller, {
             action: 'breakglass.activate',
             planId: null,
-            planHash: activationDigest(
-              targets.map((t) => t.targetId),
-              request,
-            ),
+            planHash: digest,
             tokenId: null,
           })
           for (const target of targets) {
@@ -323,13 +329,22 @@ export class BreakGlassUseCases {
               return { replay: started.response }
             }
           }
+          // A Web App activation needs a proof bound to exactly this content, made within the
+          // window and not used before (REV-BG F-3, Web): a session's general re-authentication
+          // window is not enough.
+          const webSession = this.#d.credential(caller).session
+          const proof =
+            webSession === null ? undefined : await claimWebProof(tx, webSession, digest)
+          if (webSession !== null && proof === undefined) {
+            throw new AuthError('REAUTH_REQUIRED')
+          }
           // One activation of a person at a time, so the limits see every earlier one.
           await tx.query(
             'application.breakglass.activate_lock',
             'SELECT pg_advisory_xact_lock($1::int, $2::int)',
             [EXDB_LOCK_NAMESPACE, lockKey2(`breakglass/activate/${identityId}`)],
           )
-          if (!(await lockActiveOwner(tx, identityId))) {
+          if (!(await lockActiveOwner(tx, this.#d.credential(caller), identityId))) {
             throw new AuthError('PERMISSION_DENIED')
           }
           const external =
@@ -375,6 +390,14 @@ export class BreakGlassUseCases {
             reasonSha256,
             targetCount: targets.length,
           })
+          if (proof !== undefined) {
+            await tx.query(
+              'application.breakglass.proof_used',
+              `UPDATE breakglass.activation_proofs SET used_at = clock_timestamp(), activation_id = $2
+                WHERE reauth_event_id = $1 AND used_at IS NULL`,
+              [proof, activationId],
+            )
+          }
           // Every owner and admin is told in the product (D-1, REV-BG F-2).
           const owners = await ownersAndAdmins(tx, { admins: true })
           const recipients = [...new Set([identityId, ...owners])]
@@ -710,6 +733,13 @@ export class BreakGlassUseCases {
           ? null
           : { maxMinutes, maxUses, degradedMaxMinutes: dm, degradedMaxUses: du }
       }
+      const tierCaps = (key: string) => {
+        const o = param('breakglass.scope', key)
+        if (o === null || typeof o !== 'object') return null
+        const m = (o as JsonObject)['maxMinutes']
+        const u = (o as JsonObject)['maxUses']
+        return typeof m === 'number' && typeof u === 'number' ? { maxMinutes: m, maxUses: u } : null
+      }
       const own = (
         await openBreakGlassGrants(tx, {
           targetId: target.targetId,
@@ -733,6 +763,12 @@ export class BreakGlassUseCases {
         notification: { enabledChannels: external, degradedAllowed },
         modes: { external: await evaluate(false), degraded: await evaluate(true) },
         caps: caps(riskTier),
+        capsByRiskTier: {
+          elevated: tierCaps('elevated'),
+          high: tierCaps('high'),
+          critical: tierCaps('critical'),
+          degraded: tierCaps('degraded'),
+        },
         usableGrant:
           own === undefined
             ? null
@@ -768,9 +804,10 @@ export class BreakGlassUseCases {
     caller: CallerLike,
     grantId: string,
     request: { readonly reason?: string | undefined },
+    idempotency?: Idempotency,
   ): Promise<BreakGlassGrantRecord> {
     await this.#h.authorize(this.#h.store, 'breakglass.revoke', caller, INSTALLATION)
-    return this.#revoke(caller, grantId, request.reason ?? null, 'any')
+    return this.#revoke(caller, grantId, request.reason ?? null, 'any', idempotency)
   }
 
   /** The person revokes their own grant (`breakglass.revoke_own`). */
@@ -778,6 +815,7 @@ export class BreakGlassUseCases {
     caller: CallerLike,
     grantId: string,
     request: { readonly reason?: string | undefined },
+    idempotency?: Idempotency,
   ): Promise<BreakGlassGrantRecord> {
     await this.#h.admit(this.#h.store, 'breakglass.revoke_own', caller)
     const grant = await readBreakGlassGrant(this.#h.store, grantId)
@@ -788,7 +826,7 @@ export class BreakGlassUseCases {
       kind: 'target',
       targetId: grant.targetId,
     })
-    return this.#revoke(caller, grantId, request.reason ?? null, 'own')
+    return this.#revoke(caller, grantId, request.reason ?? null, 'own', idempotency)
   }
 
   async #revoke(
@@ -796,10 +834,13 @@ export class BreakGlassUseCases {
     grantId: string,
     reason: string | null,
     mode: 'any' | 'own',
+    idempotency: Idempotency | undefined,
   ): Promise<BreakGlassGrantRecord> {
     const identityId = this.#h.identityOf(caller)
     const actor = this.#h.planActor(caller)
     return this.#h.store.transaction('application.breakglass.revoke', async (tx) => {
+      const replay = await this.#beginIdempotent(tx, caller, idempotency)
+      if (replay !== undefined) return BreakGlassGrantRecordSchema.parse(replay)
       const grant = await readBreakGlassGrant(tx, grantId)
       if (grant === undefined || (mode === 'own' && grant.identityId !== identityId)) {
         throw new AuthError('NOT_FOUND')
@@ -820,7 +861,38 @@ export class BreakGlassUseCases {
       if (outcome === undefined) throw new AuthError('CONFLICT')
       const record = await readBreakGlassRecord(tx, grantId)
       if (record === undefined) throw new AuthError('NOT_FOUND')
-      return BreakGlassGrantRecordSchema.parse(record)
+      const result = BreakGlassGrantRecordSchema.parse(record)
+      await this.#completeIdempotent(tx, caller, idempotency, result)
+      return result
+    })
+  }
+
+  /** Starts an idempotent request; the earlier answer when it is a replay. */
+  async #beginIdempotent(
+    tx: Tx,
+    caller: CallerLike,
+    idempotency: Idempotency | undefined,
+  ): Promise<unknown> {
+    if (idempotency === undefined) return undefined
+    const started = await beginIdempotent(tx, {
+      principal: this.#d.principal(caller),
+      key: idempotency.key,
+      requestHash: idempotency.requestHash,
+    })
+    return started.status === 'replay' ? started.response : undefined
+  }
+
+  async #completeIdempotent(
+    tx: Tx,
+    caller: CallerLike,
+    idempotency: Idempotency | undefined,
+    response: unknown,
+  ): Promise<void> {
+    if (idempotency === undefined) return
+    await completeIdempotent(tx, {
+      principal: this.#d.principal(caller),
+      key: idempotency.key,
+      response: JSON.parse(JSON.stringify(response)),
     })
   }
 
@@ -828,6 +900,7 @@ export class BreakGlassUseCases {
   async revokeAll(
     caller: CallerLike,
     request: { readonly reason: string; readonly target?: string | undefined },
+    idempotency?: Idempotency,
   ): Promise<BreakGlassRevokeAllResult> {
     await this.#h.authorize(this.#h.store, 'breakglass.revoke', caller, INSTALLATION)
     let targetId: string | undefined
@@ -840,6 +913,8 @@ export class BreakGlassUseCases {
     const actor = this.#h.planActor(caller)
     return this.#h.store.transaction('application.breakglass.revoke_all', async (tx) => {
       await this.#h.authorize(tx, 'breakglass.revoke', caller, INSTALLATION)
+      const replay = await this.#beginIdempotent(tx, caller, idempotency)
+      if (replay !== undefined) return BreakGlassRevokeAllResultSchema.parse(replay)
       const isOwner = (await ownersAndAdmins(tx, { admins: false })).includes(identityId)
       const revoked: string[] = []
       let plansInvalidated = 0
@@ -862,12 +937,14 @@ export class BreakGlassUseCases {
         'application.breakglass.now',
         `SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS now`,
       )
-      return BreakGlassRevokeAllResultSchema.parse({
+      const result = BreakGlassRevokeAllResultSchema.parse({
         revoked,
         plansInvalidated,
         operationsStopped,
         observedAt: rows[0]?.text('now'),
       })
+      await this.#completeIdempotent(tx, caller, idempotency, result)
+      return result
     })
   }
 
@@ -1677,23 +1754,57 @@ export function activationSummary(
     durationMinutes: request.durationMinutes ?? DEFAULT_MINUTES,
     maxUses: request.maxUses ?? DEFAULT_USES,
     incidentRef: request.incidentRef ?? null,
+    basedOnPlanId: request.basedOnPlanId ?? null,
     degraded: request.acknowledgeDegradedNotification === true,
     reasonLength: [...request.reason].length,
   }
 }
 
 /**
- * Locks the person's owner bindings, then the identity, for share, in the order the erase path
- * takes them, and answers whether the person is still an active owner (REV-BG F-1): an access
- * change that ends either waits for this transaction and then sees (and revokes) its grants, or
- * commits first and this activation refuses.
+ * Locks the person's owner bindings, the identity and the credential of the request (the Web App
+ * session or the CLI's OAuth grant), for share, in the order the erase and sign-out paths take
+ * them, and answers whether the person is still an active owner and the credential still live
+ * (REV-BG F-1, N-2): an access change, a sign-out everywhere, a recovery or a grant revocation
+ * either waits for this transaction and then sees (and revokes) its grants, or commits first and
+ * this activation refuses. Any other principal is refused.
  */
-async function lockActiveOwner(tx: Tx, identityId: string): Promise<boolean> {
+/** Seconds a Web App activation proof stays usable (the reauthentication window of the action). */
+const WEB_PROOF_SECONDS = 300
+
+/**
+ * Locks the newest unused proof of a session bound to an activation digest and made within the
+ * window, on the database clock; undefined when there is none.
+ */
+async function claimWebProof(
+  tx: Tx,
+  sessionId: string,
+  digest: string,
+): Promise<string | undefined> {
+  const { rows } = await tx.query(
+    'application.breakglass.claim_proof',
+    `SELECT p.reauth_event_id FROM breakglass.activation_proofs p
+      WHERE p.session_id = $1 AND p.digest = $2 AND p.used_at IS NULL
+        AND p.created_at > clock_timestamp() - make_interval(secs => $3)
+      ORDER BY p.created_at DESC LIMIT 1 FOR UPDATE`,
+    [sessionId, digest, WEB_PROOF_SECONDS],
+  )
+  return rows[0]?.text('reauth_event_id')
+}
+
+async function lockActiveOwner(
+  tx: Tx,
+  credential: { readonly session: string | null; readonly grant: string | null },
+  identityId: string,
+): Promise<boolean> {
+  const { session, grant } = credential
+  if ((session === null) === (grant === null)) {
+    return false
+  }
   // The bundle's function takes the locks: serve holds no lock right on access rows itself.
   const { rows } = await tx.query(
     'application.breakglass.lock_active_owner',
-    'SELECT breakglass.lock_active_owner($1) AS ok',
-    [identityId],
+    'SELECT breakglass.lock_active_owner($1, $2, $3) AS ok',
+    [identityId, session, grant],
   )
   return rows[0]?.bool('ok') === true
 }

@@ -165,9 +165,34 @@ export class World {
     const needs = method !== 'GET' ? this.needsProof : this.proofFor.has(url.pathname)
     if (needs && !this.proven) return problem(403, 'REAUTH_REQUIRED', 'Confirm it is you.')
     const handler = this.#handlers.get(`${method} ${url.pathname}`)
-    if (handler === undefined) return problem(404, 'NOT_FOUND', 'Not found.')
+    if (handler === undefined) {
+      // One identity (a person's page) is read from the identity list the world answers with.
+      const one = /^\/api\/v1\/identities\/(idn_[^/]+)$/.exec(url.pathname)
+      const list = this.#handlers.get('GET /api/v1/identities')
+      if (method === 'GET' && one !== null && list !== undefined) {
+        const answered = await list({ ...recorded, path: '/api/v1/identities' })
+        const response = answered instanceof Response ? answered : json(200, answered.json)
+        if (!response.ok) return response
+        const page = (await response.json()) as { items: { id: string }[] }
+        const found = page.items.find((item) => item.id === one[1])
+        return found === undefined ? problem(404, 'NOT_FOUND', 'Not found.') : json(200, found)
+      }
+      return problem(404, 'NOT_FOUND', 'Not found.')
+    }
     const result = await handler(recorded)
-    return result instanceof Response ? result : json(result.status ?? 200, result.json)
+    const response = result instanceof Response ? result : json(result.status ?? 200, result.json)
+    // The binding list of one identity (`?identity=`) is the world's list, filtered.
+    const of = url.searchParams.get('identity')
+    if (
+      method === 'GET' &&
+      url.pathname === '/api/v1/role-bindings' &&
+      of !== null &&
+      response.ok
+    ) {
+      const page = (await response.json()) as { items: { identityId: string }[] }
+      return json(200, { ...page, items: page.items.filter((item) => item.identityId === of) })
+    }
+    return response
   }
 }
 

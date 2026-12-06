@@ -29,3 +29,13 @@ SELECT count(*) = 10 AS ok
 SELECT pg_get_constraintdef(c.oid) LIKE '%breakglass.activate%' AS ok
   FROM pg_catalog.pg_constraint c
  WHERE c.conrelid = 'stepup.step_ups'::regclass AND c.conname = 'step_ups_action_check';
+
+-- check: a Web activation's proof is written and used by serve only, once
+SELECT has_table_privilege('exdb_serve', 'breakglass.activation_proofs', 'INSERT')
+       AND has_column_privilege('exdb_serve', 'breakglass.activation_proofs', 'used_at', 'UPDATE')
+       AND NOT has_column_privilege('exdb_serve', 'breakglass.activation_proofs', 'digest', 'UPDATE')
+       AND NOT has_table_privilege('exdb_serve', 'breakglass.activation_proofs', 'DELETE')
+       AND NOT has_table_privilege('exdb_worker', 'breakglass.activation_proofs', 'INSERT')
+       AND EXISTS (SELECT FROM pg_catalog.pg_trigger t
+                    WHERE t.tgrelid = 'breakglass.activation_proofs'::regclass
+                      AND t.tgname = 'activation_proofs_guard') AS ok;

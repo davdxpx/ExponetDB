@@ -1,5 +1,6 @@
 import { createHash, createHmac } from 'node:crypto'
 import type { NotificationChannel } from '@exponetdb/auth'
+import { BreakGlassActivateRequestSchema } from '@exponetdb/contracts'
 import { EXDB_LOCK_NAMESPACE, lockKey2 } from '@exponetdb/control-store'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { newId, systemClock } from '@exponetdb/kernel'
@@ -30,6 +31,7 @@ import {
   type Person,
   placeTarget,
   registryWorld,
+  SITE,
   storeOf,
   type World,
 } from './support/node-world.ts'
@@ -638,6 +640,16 @@ async function generousLimits() {
 
 const REASON = 'Staging is down; the hotfix cannot wait for evidence.'
 
+/**
+ * The proof binding of a Web App activation (REV-BG F-3, Web): the re-authentication names the
+ * exact content; a body the contract refuses is proven unbound (the request is refused first).
+ */
+function binding(body: Record<string, unknown>, ...targets: string[]) {
+  return BreakGlassActivateRequestSchema.safeParse(body).success
+    ? { targets, request: body }
+    : undefined
+}
+
 async function activate(
   p: Person,
   body: Record<string, unknown>,
@@ -649,7 +661,7 @@ async function activate(
   } = {},
 ) {
   const run = async () => {
-    if (options.reauth !== false) await p.reauth()
+    if (options.reauth !== false) await p.reauth(binding(body, options.target ?? prodTarget))
     if (options.key !== undefined) {
       // The browser helper sends no extra header; the idempotent call goes through the raw app.
       const headers: Record<string, string> = {
@@ -680,6 +692,26 @@ async function activate(
     )
   }
   return options.channel === true ? withChannel(run) : run()
+}
+
+/** A Web App POST with an Idempotency-Key (the browser helper sends no extra header). */
+async function postWithKey(p: Person, path: string, body: unknown, key: string) {
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36',
+    origin: ORIGIN,
+    'idempotency-key': key,
+    cookie: [...p.browser.jar].map(([k, v]) => `${k}=${v}`).join('; '),
+  }
+  const csrf = p.browser.jar.get('__Host-exdb_csrf')
+  if (csrf !== undefined) headers['x-csrf-token'] = csrf
+  const response = await app.request(`${ORIGIN}${path}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  })
+  const text = await response.text()
+  return { status: response.status, body: text.length === 0 ? undefined : JSON.parse(text), text }
 }
 
 const lifecycle = () => runBreakGlassLifecycle(storeOf(db, 'exdb_worker'), systemClock)
@@ -849,6 +881,13 @@ describe('activation without an external channel (decision D-2)', () => {
     expect(asOperator.body).toMatchObject({
       permitted: false,
       modes: { degraded: { possible: false } },
+      // The caps of every tier, so a client shows the caps of the rules the person chooses.
+      capsByRiskTier: {
+        elevated: { maxMinutes: 120, maxUses: 10 },
+        high: { maxMinutes: 60, maxUses: 5 },
+        critical: { maxMinutes: 30, maxUses: 3 },
+        degraded: { maxMinutes: 30, maxUses: 3 },
+      },
     })
     // A service account never reaches the person's break-glass reads.
     const key = await apiKey('admin', ['audit.read'])
@@ -1079,7 +1118,14 @@ describe('several targets in one activation', () => {
   beforeAll(generousLimits)
 
   it('records one grant per target linked by the activation, and refuses more than five', async () => {
-    await owner.reauth()
+    await owner.reauth({
+      targets: [nonprodTarget, prodTarget],
+      request: {
+        rules: ['connections.replication-protect'],
+        reason: REASON,
+        incidentRef: 'INC-77',
+      },
+    })
     const r = await withChannel(() =>
       owner.browser.call('POST', '/api/v1/break-glass-activations', {
         targets: [prodTarget, nonprodTarget],
@@ -1316,6 +1362,68 @@ describe('revocation', () => {
       ]),
     )
     expect(r.rows[0]).toEqual({ kind: 'system', cause: 'role_removed' })
+  })
+
+  it('honors an Idempotency-Key on every revocation route: same body same answer, other body refused', async () => {
+    const one = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(one.status, one.text).toBe(201)
+    const path = `/api/v1/break-glass-grants/${one.body.grantId}/revoke`
+    const first = await postWithKey(admin, path, { reason: 'Retry-safe stop.' }, 'revoke-key-1')
+    expect([first.status, first.body.state]).toEqual([200, 'revoked'])
+    // A retry with the same key and body answers the same record (without it: CONFLICT).
+    const again = await postWithKey(admin, path, { reason: 'Retry-safe stop.' }, 'revoke-key-1')
+    expect([again.status, again.body]).toEqual([200, first.body])
+    expect(await auditOf('breakglass.revoked', one.body.grantId)).toHaveLength(1)
+    const other = await postWithKey(admin, path, { reason: 'Another reason.' }, 'revoke-key-1')
+    expect([other.status, other.body.code]).toEqual([422, 'IDEMPOTENCY_KEY_REUSED'])
+    expect((await admin.browser.call('POST', path, { reason: 'Retry-safe stop.' })).body.code).toBe(
+      'CONFLICT',
+    )
+    // The person's own revocation.
+    const two = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(two.status, two.text).toBe(201)
+    const own = `/api/v1/me/break-glass-grants/${two.body.grantId}/revoke`
+    const mine = await postWithKey(owner, own, {}, 'revoke-own-key-1')
+    expect([mine.status, mine.body.state]).toEqual([200, 'revoked'])
+    expect((await postWithKey(owner, own, {}, 'revoke-own-key-1')).body).toEqual(mine.body)
+    // The emergency stop: a retry answers the grants the first call revoked, not an empty list.
+    const three = await activate(
+      owner,
+      { rules: ['connections.replication-protect'], reason: REASON },
+      { channel: true, target: nonprodTarget },
+    )
+    expect(three.status, three.text).toBe(201)
+    const stop = { reason: 'Emergency stop, retried.' }
+    const all = await postWithKey(
+      owner,
+      '/api/v1/break-glass-grants/revoke-all',
+      stop,
+      'stop-key-1',
+    )
+    expect(all.status, all.text).toBe(200)
+    expect(all.body.revoked).toContain(three.body.grantId)
+    const retried = await postWithKey(
+      owner,
+      '/api/v1/break-glass-grants/revoke-all',
+      stop,
+      'stop-key-1',
+    )
+    expect(retried.body).toEqual(all.body)
+    const changed = await postWithKey(
+      owner,
+      '/api/v1/break-glass-grants/revoke-all',
+      { reason: 'Another stop.' },
+      'stop-key-1',
+    )
+    expect([changed.status, changed.body.code]).toEqual([422, 'IDEMPOTENCY_KEY_REUSED'])
   })
 
   it('stops everything with revoke-all, an emergency stop', async () => {
@@ -1716,11 +1824,94 @@ describe('the notification outbox with a webhook channel', () => {
 describe('the audit invariant', () => {
   beforeAll(generousLimits)
 
+  it('accepts on the Web only a proof bound to this activation, fresh and unused (REV-BG F-3, Web)', async () => {
+    const body = { rules: ['connections.replication-protect'], reason: REASON }
+    const post = () =>
+      withChannel(() =>
+        owner.browser.call('POST', `/api/v1/targets/${nonprodTarget}/break-glass-grants`, body),
+      )
+    // Proofs left unused by earlier tests (a refused activation rolls its claim back) are aged.
+    const age = () =>
+      db.asSuperuser(async (c) => {
+        await c.query('BEGIN')
+        await c.query('SET LOCAL session_replication_role = replica')
+        await c.query(
+          `UPDATE breakglass.activation_proofs
+              SET created_at = clock_timestamp() - interval '301 seconds' WHERE used_at IS NULL`,
+        )
+        await c.query('COMMIT')
+      })
+    await age()
+    // A session's general re-authentication is not enough.
+    await owner.reauth()
+    const plain = await post()
+    expect([plain.status, plain.body.code]).toEqual([401, 'REAUTH_REQUIRED'])
+    // A proof for other content (more uses, another target) is refused.
+    await owner.reauth({ targets: [nonprodTarget], request: { ...body, maxUses: 2 } })
+    expect((await post()).body.code).toBe('REAUTH_REQUIRED')
+    await owner.reauth({ targets: [prodTarget], request: body })
+    expect((await post()).body.code).toBe('REAUTH_REQUIRED')
+    // An unknown target in the binding refuses before any proof is made.
+    const o = await owner.browser.call('POST', '/auth/reauth/passkey/options', {})
+    const unknown = await owner.browser.call('POST', '/auth/reauth/passkey', {
+      credential: owner.authenticator.assert({
+        challenge: o.body.challenge,
+        origin: ORIGIN,
+        rpId: SITE.rpId,
+      }),
+      breakGlassActivation: { targets: [newId('tgt', Date.now())], request: body },
+    })
+    expect([unknown.status, unknown.body.code]).toEqual([404, 'TARGET_NOT_FOUND'])
+    // The bound proof activates once; the result says so.
+    await owner.reauth({ targets: [nonprodTarget], request: body })
+    const granted = await post()
+    expect(granted.status, granted.text).toBe(201)
+    const proof = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT used_at IS NOT NULL AS used FROM breakglass.activation_proofs
+          WHERE activation_id = $1`,
+        [granted.body.activationId],
+      ),
+    )
+    expect(proof.rows).toEqual([{ used: true }])
+    await revokeAll()
+    // Used: the same content needs a new proof.
+    expect((await post()).body.code).toBe('REAUTH_REQUIRED')
+    // Stale: a proof older than 300 seconds on the database clock is refused.
+    await owner.reauth({ targets: [nonprodTarget], request: body })
+    await age()
+    expect((await post()).body.code).toBe('REAUTH_REQUIRED')
+  })
+
+  it('keeps a proof written once and used once in the database', async () => {
+    const row = await db.asSuperuser((c) =>
+      c.query(
+        'SELECT reauth_event_id FROM breakglass.activation_proofs WHERE used_at IS NOT NULL LIMIT 1',
+      ),
+    )
+    const id = row.rows[0]?.reauth_event_id as string
+    expect(id).toBeDefined()
+    const changed = await db.asRole('exdb_serve', (c) =>
+      c
+        .query(
+          `UPDATE breakglass.activation_proofs SET used_at = NULL, activation_id = NULL WHERE reauth_event_id = $1`,
+          [id],
+        )
+        .then(
+          () => 'changed',
+          (e: { code?: string }) => e.code,
+        ),
+    )
+    expect(changed).toBe('55000')
+  })
+
   it('records no grant when the audit event cannot be written', async () => {
     const before = await db.asSuperuser((c) =>
       c.query('SELECT count(*)::int AS n FROM breakglass.grants'),
     )
-    await owner.reauth()
+    await owner.reauth(
+      binding({ rules: ['connections.replication-protect'], reason: REASON }, nonprodTarget),
+    )
     await db.asSuperuser((c) => c.query('REVOKE INSERT ON audit.audit_events FROM exdb_serve'))
     try {
       const r = await activate(
@@ -1794,7 +1985,9 @@ describe('review fixes (REV-BG)', () => {
 
   it('F-1: an activation that waits while its person is disabled refuses, and leaves no grant', async () => {
     const racer = await person('racer@example.test', 'owner')
-    await racer.reauth()
+    await racer.reauth(
+      binding({ rules: ['connections.replication-protect'], reason: REASON }, nonprodTarget),
+    )
     const before = await db.asSuperuser((c) =>
       c.query('SELECT count(*)::int AS n FROM breakglass.grants WHERE identity_id = $1', [
         racer.identityId,
@@ -1835,6 +2028,75 @@ describe('review fixes (REV-BG)', () => {
     )
     expect(after.rows[0]?.n).toBe(0)
     expect(before.rows[0]?.n).toBe(0)
+  })
+
+  it('N-2: an activation whose own session was revoked before its lock check refuses, and leaves no grant', async () => {
+    const racer = await person('session-racer@example.test', 'owner')
+    await racer.reauth(
+      binding({ rules: ['connections.replication-protect'], reason: REASON }, nonprodTarget),
+    )
+    await db.asSuperuser(async (c) => {
+      // Holds the activation's own lock, so the activation waits after its authorization.
+      await c.query('SELECT pg_advisory_lock($1::int, $2::int)', [
+        EXDB_LOCK_NAMESPACE,
+        lockKey2(`breakglass/activate/${racer.identityId}`),
+      ])
+      const pending = activate(
+        racer,
+        { rules: ['connections.replication-protect'], reason: REASON },
+        { channel: true, target: nonprodTarget, reauth: false },
+      )
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      // A recovery (or a sign-out everywhere from another device) commits meanwhile: the
+      // person stays an active owner, only the session the activation came with ends.
+      const revoked = await c.query(
+        `UPDATE auth.web_sessions SET revoked_at = clock_timestamp(), revoke_reason = 'recovery'
+          WHERE identity_id = $1 AND revoked_at IS NULL`,
+        [racer.identityId],
+      )
+      expect(revoked.rowCount).toBeGreaterThan(0)
+      await c.query('SELECT pg_advisory_unlock($1::int, $2::int)', [
+        EXDB_LOCK_NAMESPACE,
+        lockKey2(`breakglass/activate/${racer.identityId}`),
+      ])
+      const result = await pending
+      expect(result.status).toBe(403)
+      expect(result.body.code).toBe('PERMISSION_DENIED')
+    })
+    const after = await db.asSuperuser((c) =>
+      c.query('SELECT count(*)::int AS n FROM breakglass.grants WHERE identity_id = $1', [
+        racer.identityId,
+      ]),
+    )
+    expect(after.rows[0]?.n).toBe(0)
+  })
+
+  it('N-2: the lock answers false for an unknown or foreign session, for two credentials and for none', async () => {
+    const ok = (identity: string, session: string | null, grant: string | null) =>
+      db.asSuperuser(async (c) => {
+        const r = await c.query('SELECT breakglass.lock_active_owner($1, $2, $3) AS ok', [
+          identity,
+          session,
+          grant,
+        ])
+        return r.rows[0]?.ok as boolean
+      })
+    const live = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT session_id FROM auth.web_sessions
+          WHERE identity_id = $1 AND revoked_at IS NULL AND absolute_expires_at > clock_timestamp()
+          ORDER BY created_at DESC LIMIT 1`,
+        [owner.identityId],
+      ),
+    )
+    const session = live.rows[0]?.session_id as string
+    expect(await ok(owner.identityId, session, null)).toBe(true)
+    expect(await ok(owner.identityId, null, null)).toBe(false)
+    expect(await ok(owner.identityId, session, newId('grt', Date.now()))).toBe(false)
+    expect(await ok(owner.identityId, newId('ses', Date.now()), null)).toBe(false)
+    const other = await person('epoch@example.test', 'owner')
+    expect(await ok(other.identityId, session, null)).toBe(false)
+    expect(await ok(owner.identityId, null, newId('grt', Date.now()))).toBe(false)
   })
 
   it('F-1: an owner-binding removal that waits for an activation in flight revokes its grant', async () => {

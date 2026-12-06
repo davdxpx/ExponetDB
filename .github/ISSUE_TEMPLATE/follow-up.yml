@@ -1,0 +1,30 @@
+name: Follow-up
+description: Work a merged pull request left open (its "Open" section).
+title: ""
+labels: ["kind: follow-up"]
+body:
+  - type: input
+    id: origin
+    attributes:
+      label: Origin
+      description: The pull request (#n) or gate record that left it open.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What is left
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: The check or evidence that closes it.
+    validations:
+      required: true
+  - type: input
+    id: deadline
+    attributes:
+      label: Expiry or wave
+      description: A waiver's expiry, the wave or the gate it must be done by.
