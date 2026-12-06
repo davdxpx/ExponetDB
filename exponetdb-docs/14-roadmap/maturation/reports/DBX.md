@@ -203,3 +203,13 @@ verdict "merge after fixes", no P0/P1. Each finding with its commit:
 | lab | PKI retrofit with the key file removed: detected, gateway healthy, enrollment works |
 | `bun run go:test` | not run: `agent/node` not changed |
 
+## 7. REV-DBX round 2 (2026-12-06): merge, two fixes
+
+| Finding | Resolution | Commit |
+|---|---|---|
+| R2-2 a late `ALTER ROLE` waits for the backoff | Between windows the round logs in with the **active** password; once refused, the waiting version is tried at once (at most one round, 30 s); tested on PostgreSQL 17 twelve minutes after the hand-over; step text updated | `a399e679` |
+| R2-3 node-managed cluster, node offline | Credentials page: "hand over by hand" in the first-password order; node runbook §6.1 | `a399e679` |
+| R2-1 MCP pin collision with MIG | Pending: after MIG merges, `main` is merged again and the changed tools re-pinned above MIG's versions | — |
+
+Merged `main` at `0a453454` (#86); typecheck, contracts (231), golden history (intact, 5 new pins), server unit (227) and web (2585) pass on the merge.
+
