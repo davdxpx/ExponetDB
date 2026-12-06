@@ -333,3 +333,24 @@ statistics.
 **Runs.** The `packages/diagnostics` integration suite 10 times while `apps/server`
 `http-performance` ran 30 times at the same time: diagnostics 10 of 10 passed (220 tests each),
 `http-performance` 30 of 30 passed.
+
+## Product race: a data read past its deadline answered `QUERY_CANCELED` (2026-12-06)
+
+**Symptom.** CI of PR #88 (run 47648320446, job 146078421113): `packages/diagnostics/test/data-read-lane.int.test.ts`
+"reports a read past its deadline as QUERY_TIMEOUT and stops it on the worker" got `QUERY_CANCELED`.
+
+**Root cause [OBSERVED], a product bug.** Not two PostgreSQL cancellations (the case uses a synthetic
+executor; no `statement_timeout` is involved). The lane worker stops a running read when
+`deadline_at <= clock_timestamp()` (database clock) and records it `canceled`, the same state as a
+requested cancel, with no reason. `serve`'s `awaitDataRead` checks the row's state before its own
+deadline (`Date.now()`) and answered every `canceled` row `QUERY_CANCELED`. When the worker's finish
+landed before `serve`'s deadline poll, a timed-out read was reported as canceled. Reproduced
+deterministically: let the worker stop the read at its deadline first, then await it.
+
+**Fix.** `awaitDataRead` reads `cancel_requested` and `deadline_at <= clock_timestamp()` with the
+state: a `canceled` read whose deadline passed and for which no cancel was requested is
+`QUERY_TIMEOUT`; a requested cancel stays `QUERY_CANCELED`. ADR-0028 §6 records the rule. New
+regression case "reports QUERY_TIMEOUT also when the worker stopped the read at its deadline
+before serve looked" (fails before, passes after); the existing assertions are unchanged.
+
+**Runs.** See below.
