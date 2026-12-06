@@ -1790,6 +1790,7 @@ export type Installation = {
   readonly installationId?: string
   readonly minCliVersion?: string
   readonly oauthClientRegistration?: "open" | "review"
+  readonly releaseVersion?: string
   readonly version: string
 }
 

@@ -2415,7 +2415,21 @@ export const InstallationSchema = z
       description:
         "This installation's id (Wave 6, additive): a client that recorded it notices when another installation answers at the same origin.",
     }),
-    version: z.string().regex(/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/),
+    version: z
+      .string()
+      .regex(/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/)
+      .meta({
+        description:
+          'The server version as SemVer, the shape every released client reads. Since the four-part product version (owner decision of 2026-12-06) it is the projection MAJOR.MAJORFEATURE.FEATURE of `releaseVersion`; a development build reports 0.0.0-dev.',
+      }),
+    releaseVersion: z
+      .string()
+      .regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/)
+      .optional()
+      .meta({
+        description:
+          "The exact product version MAJOR.MAJORFEATURE.FEATURE.PATCH (additive, 2026-12-06; absent on older servers and development builds). Shown instead of `version` where present; it counts on another scale than the CLI's SemVer and is never compared with it.",
+      }),
     minCliVersion: z
       .string()
       .regex(/^\d+\.\d+\.\d+$/)

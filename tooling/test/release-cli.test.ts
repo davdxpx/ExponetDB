@@ -47,6 +47,10 @@ function commit(subject: string, files: Record<string, string>): string {
 const pkg = (name: string, version: string, deps: Record<string, string> = {}) =>
   `${JSON.stringify({ name, version, dependencies: deps }, null, 2)}\n`
 
+/** A minimal bun.lock: Bun records each workspace's version, which a cut keeps in step. */
+const lock = (cli: string, sdk = '1.0.0-alpha.1') =>
+  `{\n  "lockfileVersion": 1,\n  "workspaces": {\n    "apps/cli": {\n      "name": "@x/cli",\n      "version": "${cli}",\n    },\n    "packages/sdk": {\n      "name": "@x/sdk",\n      "version": "${sdk}",\n    },\n  },\n  "packages": {},\n}\n`
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'exdb-release-'))
   origin = join(dir, 'origin.git')
@@ -56,14 +60,17 @@ beforeEach(() => {
   git(work, 'checkout', '-q', '-b', 'main')
   commit('chore: initial layout', {
     'package.json': '{ "name": "root", "private": true }\n',
-    'apps/server/package.json': pkg('@x/server', '0.2.0'),
+    'apps/server/package.json': pkg('@x/server', '0.0.0'),
+    // The four-part product version; the legacy base tag exponetdb@0.2.0 stands for it.
+    'apps/server/version.json': '{\n  "version": "0.9.5.1"\n}\n',
+    'bun.lock': lock('0.6.0'),
     'apps/web/package.json': pkg('@x/web', '0.0.0', { '@x/sdk': 'workspace:*' }),
     'apps/cli/package.json': pkg('@x/cli', '0.6.0', { '@x/sdk': 'workspace:*' }),
     'apps/cli/src/version.ts': "export const CLI_VERSION = '0.6.0'\n",
     'packages/sdk/package.json': pkg('@x/sdk', '1.0.0-alpha.1'),
     'packages/sdk/src/client.ts': "export const SDK_VERSION = '1.0.0-alpha.1'\n",
     'agent/node/VERSION': '0.7.1\n',
-    Dockerfile: 'FROM a\nARG EXPONETDB_VERSION=0.2.0\n',
+    Dockerfile: 'FROM a\nARG EXPONETDB_VERSION=0.9.5.1\n',
   })
 })
 
@@ -231,7 +238,8 @@ describe('the release train', () => {
       .filter((c) => c.method === 'POST' && c.path === '/git/refs')
       .map((c) => c.body)
     expect(created).toEqual([
-      { ref: 'refs/tags/exponetdb@0.2.0', sha: head },
+      // A new base reads the four-part version.json.
+      { ref: 'refs/tags/exponetdb@0.9.5.1', sha: head },
       { ref: 'refs/tags/cli@0.6.0', sha: head },
       { ref: 'refs/tags/node-agent@0.7.1', sha: head },
       { ref: 'refs/tags/sdk@1.0.0-alpha.1', sha: head },
@@ -258,7 +266,10 @@ describe('the release train', () => {
     expect(commits).toHaveLength(2)
     const body = commits[1]?.body as { message: string; parents: string[]; author?: unknown }
     // The SDK fix also ships in the server (web) and the CLI; the SDK itself is cut by hand.
-    expect(body.message.split('\n')[0]).toBe('chore(release): exponetdb@0.2.1, cli@0.7.0 [skip ci]')
+    // exponetdb counts per pull request from the legacy base 0.9.5.1: #3 and #5 are patches.
+    expect(body.message.split('\n')[0]).toBe(
+      'chore(release): exponetdb@0.9.5.3, cli@0.7.0 [skip ci]',
+    )
     expect(body.parents).toEqual([head])
     expect(body.author).toBeUndefined()
 
@@ -273,10 +284,13 @@ describe('the release train', () => {
       'apps/cli/package.json',
       'apps/cli/src/version.ts',
       'apps/server/CHANGELOG.md',
-      'apps/server/package.json',
+      'apps/server/version.json',
+      'bun.lock',
     ])
     expect(files['apps/cli/src/version.ts']).toBe("export const CLI_VERSION = '0.7.0'\n")
-    expect(files['Dockerfile']).toContain('ARG EXPONETDB_VERSION=0.2.1')
+    expect(files['Dockerfile']).toContain('ARG EXPONETDB_VERSION=0.9.5.3')
+    expect(files['apps/server/version.json']).toBe('{\n  "version": "0.9.5.3"\n}\n')
+    expect(files['bun.lock']).toBe(lock('0.7.0'))
     expect(files['apps/server/CHANGELOG.md']).toContain('### Security\n\n- **server:** a fix ([#3]')
     expect(files['apps/cli/CHANGELOG.md']).toContain('### Features\n\n- **cli:** a new flag ([#2]')
     expect(files['apps/cli/CHANGELOG.md']).not.toContain('a note')
@@ -285,12 +299,12 @@ describe('the release train', () => {
       .filter((c) => c.path === '/git/refs' && c.method === 'POST')
       .map((c) => c.body)
     expect(tags).toEqual([
-      { ref: 'refs/tags/exponetdb@0.2.1', sha: 'c'.repeat(40) },
+      { ref: 'refs/tags/exponetdb@0.9.5.3', sha: 'c'.repeat(40) },
       { ref: 'refs/tags/cli@0.7.0', sha: 'c'.repeat(40) },
     ])
     const published = gh.releases.filter((r) => r['draft'] === false)
     expect(published.map((r) => [r['tag_name'], r['make_latest']])).toEqual([
-      ['exponetdb@0.2.1', 'true'],
+      ['exponetdb@0.9.5.3', 'true'],
       ['cli@0.7.0', 'false'],
     ])
     // The SDK stays visible as a draft with its predicted version.
@@ -379,6 +393,7 @@ describe('the release train', () => {
     commit('fix(cli): a fix (#2)', { 'apps/cli/src/a.ts': 'export {}\n' })
     const release = commit('chore(release): cli@0.6.1 [skip ci]', {
       'apps/cli/package.json': pkg('@x/cli', '0.6.1', { '@x/sdk': 'workspace:*' }),
+      'bun.lock': lock('0.6.1'),
       'apps/cli/src/version.ts': "export const CLI_VERSION = '0.6.1'\n",
       'apps/cli/CHANGELOG.md':
         '# Changelog: CLI\n\n## 0.6.1 (2026-12-06)\n\n### Fixes\n\n- a fix\n',
@@ -402,6 +417,7 @@ describe('the release train', () => {
     tagBase()
     commit('fix(cli): bump by hand (#2)', {
       'apps/cli/package.json': pkg('@x/cli', '0.9.0', { '@x/sdk': 'workspace:*' }),
+      'bun.lock': lock('0.9.0'),
       'apps/cli/src/version.ts': "export const CLI_VERSION = '0.9.0'\n",
     })
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -463,6 +479,7 @@ describe('the release train', () => {
     commit('fix(cli): a fix (#2)', { 'apps/cli/src/a.ts': 'export {}\n' })
     const release = commit('chore(release): cli@0.6.1 [skip ci]', {
       'apps/cli/package.json': pkg('@x/cli', '0.6.1', { '@x/sdk': 'workspace:*' }),
+      'bun.lock': lock('0.6.1'),
       'apps/cli/src/version.ts': "export const CLI_VERSION = '0.6.1'\n",
       'apps/cli/CHANGELOG.md':
         '# Changelog: CLI\n\n## 0.6.1 (2026-12-06)\n\n### Fixes\n\n- a fix\n',
