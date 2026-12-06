@@ -23,6 +23,7 @@ import { type Recheck, recheckDecision, type SubjectScope } from '@exponetdb/pol
 import {
   countBreakGlassUse,
   grantUsableNow,
+  lockBreakGlassGrants,
   planBreakGlass,
   proofFreshNow,
   readBreakGlassGrant,
@@ -213,15 +214,19 @@ export async function applyRegistryPlan(
   // A plan under a grant asks for the fresh proof first, so the person is told what is missing
   // (REAUTH_REQUIRED) rather than that break-glass is required.
   const candidate = await readPlan(tx, planId)
+  const candidateGrant = candidate === undefined ? undefined : planBreakGlass(candidate)
   if (
     candidate !== undefined &&
     candidate.state === 'active' &&
-    planBreakGlass(candidate) !== undefined &&
+    candidateGrant !== undefined &&
     overridesRules(candidate)
   ) {
     if (!(await proofFreshNow(tx, actor.reauthAt, BREAK_GLASS_USE_PROOF_SECONDS))) {
       throw new OperationError('REAUTH_REQUIRED')
     }
+    // The grant row before the acceptance writes the operation and the audit chain, the order
+    // an approval and a revocation take too (REV-BG R7-1): its use is counted under this lock.
+    await lockBreakGlassGrants(tx, [candidateGrant.grantId], 'update')
   }
   const result = await acceptPlan(
     tx,

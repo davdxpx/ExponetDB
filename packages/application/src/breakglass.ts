@@ -58,6 +58,7 @@ import {
   listBreakGlassGrants,
   listChannels,
   listInbox,
+  lockBreakGlassGrants,
   type NotificationSubject,
   openBreakGlassGrants,
   ownersAndAdmins,
@@ -852,6 +853,8 @@ export class BreakGlassUseCases {
     return this.#h.store.transaction('application.breakglass.revoke', async (tx) => {
       const replay = await this.#beginIdempotent(tx, caller, idempotency)
       if (replay !== undefined) return BreakGlassGrantRecordSchema.parse(replay)
+      // The grant row first (REV-BG R7-1), the order an approval and an acceptance take.
+      await lockBreakGlassGrants(tx, [grantId], 'update')
       const grant = await readBreakGlassGrant(tx, grantId)
       if (grant === undefined || (mode === 'own' && grant.identityId !== identityId)) {
         throw new AuthError('NOT_FOUND')
@@ -931,7 +934,16 @@ export class BreakGlassUseCases {
       const revoked: string[] = []
       let plansInvalidated = 0
       let operationsStopped = 0
-      for (const grant of await openBreakGlassGrants(tx, { targetId })) {
+      // Every grant row first, in grant-id order, before any work is stopped or any audit event
+      // is written (REV-BG R7-1): an approval holds its grant for share and then needs the audit
+      // chain, so revoking grant after grant while holding the chain could close a cycle.
+      const open = await openBreakGlassGrants(tx, { targetId })
+      await lockBreakGlassGrants(
+        tx,
+        open.map((g) => g.grantId),
+        'update',
+      )
+      for (const grant of open) {
         const outcome = await this.#revokeOne(tx, grant, {
           identityId,
           actor,
