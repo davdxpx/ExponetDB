@@ -4427,6 +4427,37 @@
       "wave": "3A"
     },
     {
+      "basis": "authorization.md §3.3 (maturation initiative, UXT-3 F-2)",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "access_review.list",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "access.read"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "access.read"
+      },
+      "subject": "access",
+      "tierSemantics": "none",
+      "title": "Review live role bindings that reach production",
+      "verification": "none",
+      "wave": "M"
+    },
+    {
       "basis": "resources.md (Access)",
       "class": {
         "class": "read",
