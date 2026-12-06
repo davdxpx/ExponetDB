@@ -52,7 +52,7 @@ async function loaded(): Promise<void> {
   await screen.findByRole('table', { name: 'Open findings' })
   await screen.findByRole('table', { name: 'Recent operations on this target' })
   await screen.findByRole('table', { name: 'Stretches without samples' })
-  await screen.findByText('1 applied')
+  await screen.findAllByText('1 applied')
 }
 
 const refreshButton = () =>

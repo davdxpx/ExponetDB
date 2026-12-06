@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
@@ -76,7 +76,7 @@ describe('the lifecycle section of the configuration page', () => {
     expect(within(section).queryByRole('button', { name: 'Plan resumption' })).toBeNull()
   })
 
-  it('checks the reason code before it asks for a confirmation or sends anything', async () => {
+  it('checks the reason code before it sends anything', async () => {
     const user = userEvent.setup()
     const w = world()
     mountOps(page(TARGET), w)
@@ -100,50 +100,26 @@ describe('the lifecycle section of the configuration page', () => {
     ).toBeVisible()
   })
 
-  it('plans a suspension after a confirmation and opens the plan page', async () => {
+  it('creates the suspension plan at once and opens the plan page (no dialog: the plan changes nothing)', async () => {
     const user = userEvent.setup()
     const w = world()
     const { router } = mountOps(page(TARGET), w)
     const suspend = card(await lifecycle(), 'suspend')
     await user.type(within(suspend).getByLabelText('Reason code'), 'maintenance_window')
-    await user.click(within(suspend).getByRole('button', { name: 'Plan suspension' }))
-    const dialog = await screen.findByRole('alertdialog')
-    expect(within(dialog).getByText('Create the suspension plan?')).toBeVisible()
-    // Nothing was sent before the confirmation.
     expect(w.calls.filter((call) => call.method === 'POST')).toEqual([])
-    await user.click(within(dialog).getByRole('button', { name: 'Create suspension plan' }))
+    await user.click(within(suspend).getByRole('button', { name: 'Plan suspension' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
     const sent = w.calls.filter((call) => call.method === 'POST')
     expect(sent).toHaveLength(1)
     expect(nth(sent, 0).url).toBe('/api/v1/targets/tgt_00000000000000000000000002/suspend')
     expect(nth(sent, 0).body).toEqual({ reason: 'maintenance_window' })
   })
 
-  it('cancels a confirmation without sending anything', async () => {
-    const user = userEvent.setup()
-    const w = world()
-    const { router } = mountOps(page(TARGET), w)
-    const suspend = card(await lifecycle(), 'suspend')
-    await user.type(within(suspend).getByLabelText('Reason code'), 'maintenance_window')
-    await user.click(within(suspend).getByRole('button', { name: 'Plan suspension' }))
-    const dialog = await screen.findByRole('alertdialog')
-    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    expect(w.calls.filter((call) => call.method === 'POST')).toEqual([])
-    expect(router.state.location.pathname).toBe(page(TARGET))
-  })
-
-  it('shows the production cue in the confirmation of a production target', async () => {
-    const user = userEvent.setup()
+  it('marks a production target in the section', async () => {
     mountOps(page(PROD_TARGET), world())
     const section = await lifecycle()
     expect(within(section).getAllByText('Production').length).toBeGreaterThan(0)
-    const suspend = card(section, 'suspend')
-    await user.type(within(suspend).getByLabelText('Reason code'), 'incident')
-    await user.click(within(suspend).getByRole('button', { name: 'Plan suspension' }))
-    const dialog = await screen.findByRole('alertdialog')
-    expect(dialog.querySelector('[data-slot="confirm-frame"]')).toHaveAttribute('data-tier', 'prod')
-    expect(dialog.textContent).toContain('This changes a production target.')
   })
 
   it('offers resume, not suspend, for a suspended target and plans it', async () => {
@@ -160,8 +136,6 @@ describe('the lifecycle section of the configuration page', () => {
     ).toBeVisible()
     await user.type(within(resume).getByLabelText('Reason code'), 'maintenance_done')
     await user.click(within(resume).getByRole('button', { name: 'Plan resumption' }))
-    const dialog = await screen.findByRole('alertdialog')
-    await user.click(within(dialog).getByRole('button', { name: 'Create resumption plan' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
     const sent = w.calls.filter((call) => call.method === 'POST')
     expect(nth(sent, 0).url).toMatch(/\/targets\/tgt_[0-9A-Z]{26}\/resume$/)
@@ -189,31 +163,14 @@ describe('the lifecycle section of the configuration page', () => {
     expect(within(section).queryByRole('button')).toBeNull()
   })
 
-  it('needs the exact target path typed before a decommission plan can be created', async () => {
+  it('creates the decommission plan with its reason; the typed path is asked by its Apply dialog', async () => {
     const user = userEvent.setup()
     const w = world()
     const { router } = mountOps(page(TARGET), w)
-    const section = await lifecycle()
-    const danger = card(section, 'decommission')
+    const danger = card(await lifecycle(), 'decommission')
     expect(within(danger).getByText(/Its path is never reused\./)).toBeVisible()
     await user.type(within(danger).getByLabelText('Reason code'), 'retired_product')
     await user.click(within(danger).getByRole('button', { name: 'Plan decommission' }))
-    const dialog = await screen.findByRole('alertdialog')
-    expect(within(dialog).getByText('Create the decommission plan?')).toBeVisible()
-    expect(dialog.textContent).toContain('never reused')
-    const action = within(dialog).getByRole('button', { name: 'Create decommission plan' })
-    expect(action).toHaveAttribute('aria-disabled', 'true')
-    const field = within(dialog).getByLabelText(/To confirm, type the target path/)
-    // A near miss, the wrong case and a prefix do not confirm.
-    for (const wrong of ['shop/platform/stagin', 'Shop/platform/staging', 'shop/platform']) {
-      fireEvent.change(field, { target: { value: wrong } })
-      fireEvent.click(action)
-      expect(action).toHaveAttribute('aria-disabled', 'true')
-    }
-    expect(w.calls.filter((call) => call.method === 'POST')).toEqual([])
-    fireEvent.change(field, { target: { value: 'shop/platform/staging' } })
-    await waitFor(() => expect(action).not.toHaveAttribute('aria-disabled', 'true'))
-    await user.click(action)
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
     const sent = w.calls.filter((call) => call.method === 'POST')
     expect(sent).toHaveLength(1)
@@ -221,46 +178,18 @@ describe('the lifecycle section of the configuration page', () => {
     expect(nth(sent, 0).body).toEqual({ reason: 'retired_product' })
   })
 
-  it('cancels a decommission without sending anything', async () => {
+  it('shows the server refusal with its code below the form and stays on the page', async () => {
     const user = userEvent.setup()
     const w = world()
-    const { router } = mountOps(page(TARGET), w)
-    const danger = card(await lifecycle(), 'decommission')
-    await user.type(within(danger).getByLabelText('Reason code'), 'retired_product')
-    await user.click(within(danger).getByRole('button', { name: 'Plan decommission' }))
-    const dialog = await screen.findByRole('alertdialog')
-    fireEvent.change(within(dialog).getByLabelText(/To confirm, type the target path/), {
-      target: { value: 'shop/platform/staging' },
-    })
-    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    expect(w.calls.filter((call) => call.method === 'POST')).toEqual([])
-    expect(router.state.location.pathname).toBe(page(TARGET))
-  })
-
-  it('shows the production cue for a production decommission', async () => {
-    const user = userEvent.setup()
-    mountOps(page(PROD_TARGET), world())
-    const danger = card(await lifecycle(), 'decommission')
-    await user.type(within(danger).getByLabelText('Reason code'), 'retired_product')
-    await user.click(within(danger).getByRole('button', { name: 'Plan decommission' }))
-    const dialog = await screen.findByRole('alertdialog')
-    expect(dialog.querySelector('[data-slot="confirm-frame"]')).toHaveAttribute('data-tier', 'prod')
-    expect(within(dialog).getAllByText(/shop\/platform\/production/).length).toBeGreaterThan(0)
-  })
-
-  it('shows the server refusal with its code in the dialog and stays on the page', async () => {
-    const user = userEvent.setup()
-    const w = world()
-    w.fail('POST', SUSPEND, 409, 'REGISTRY_CONFLICT')
+    w.fail('POST', SUSPEND, 409, 'REGISTRY_CONFLICT', { reason: 'target_busy' })
     const { router } = mountOps(page(TARGET), w)
     const suspend = card(await lifecycle(), 'suspend')
     await user.type(within(suspend).getByLabelText('Reason code'), 'maintenance_window')
     await user.click(within(suspend).getByRole('button', { name: 'Plan suspension' }))
-    const dialog = await screen.findByRole('alertdialog')
-    await user.click(within(dialog).getByRole('button', { name: 'Create suspension plan' }))
-    expect(await within(dialog).findByText(/REGISTRY_CONFLICT happened\./)).toBeVisible()
-    expect(within(dialog).getByText('REGISTRY_CONFLICT')).toBeVisible()
+    const alert = await within(suspend).findByRole('alert')
+    expect(within(alert).getByText(/REGISTRY_CONFLICT happened\./)).toBeVisible()
+    expect(within(alert).getByText('REGISTRY_CONFLICT')).toBeVisible()
+    expect(alert).toHaveTextContent('Target busy')
     expect(router.state.location.pathname).toBe(page(TARGET))
   })
 
@@ -279,8 +208,6 @@ describe('the lifecycle section of the configuration page', () => {
     const suspend = card(await lifecycle(), 'suspend')
     await user.type(within(suspend).getByLabelText('Reason code'), 'maintenance_window')
     await user.click(within(suspend).getByRole('button', { name: 'Plan suspension' }))
-    const dialog = await screen.findByRole('alertdialog')
-    await user.click(within(dialog).getByRole('button', { name: 'Create suspension plan' }))
     const reauth = await screen.findByRole('dialog', { name: 'Confirm it is you' })
     await user.type(
       within(reauth).getByLabelText('Or enter the code from your authenticator app'),
@@ -291,15 +218,17 @@ describe('the lifecycle section of the configuration page', () => {
     expect(attempts).toBe(2)
   })
 
-  it('has no accessibility violations, with the typed confirmation open', async () => {
+  it('has no accessibility violations, with a refusal shown', async () => {
     const user = userEvent.setup()
-    mountOps(page(TARGET), world())
+    const w = world()
+    w.fail('POST', DECOMMISSION, 409, 'REGISTRY_CONFLICT')
+    mountOps(page(TARGET), w)
     const section = await lifecycle()
     expect(await axeViolations(document.body)).toEqual([])
     const danger = card(section, 'decommission')
     await user.type(within(danger).getByLabelText('Reason code'), 'retired_product')
     await user.click(within(danger).getByRole('button', { name: 'Plan decommission' }))
-    await screen.findByRole('alertdialog')
+    await within(danger).findByRole('alert')
     expect(await axeViolations(document.body)).toEqual([])
   })
 })

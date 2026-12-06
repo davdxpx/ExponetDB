@@ -154,14 +154,6 @@ function GateView(props: {
       return <DecommissionedState />
     case 'suspended':
       return <SuspendedState />
-    case 'wave9':
-      return (
-        <NotAvailableYetState
-          what={feature}
-          reason={t('target.state.wave9.reason')}
-          headingLevel={2}
-        />
-      )
     case 'od21':
       return (
         <NotAvailableYetState

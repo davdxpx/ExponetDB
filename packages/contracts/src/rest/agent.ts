@@ -117,29 +117,27 @@ export const PlanExplanationSchema = z
           message: z.string().max(1024),
           remediation: z.string().max(1024).optional(),
           overridableByBreakGlass: z.boolean(),
-          findings: z
-            .array(
-              z.object({
-                migrationId: z.string().max(210),
-                rule: z.string().max(64),
-                message: z.string().max(1024).meta({ untrusted: true }),
-                remediation: z.string().max(512).nullable(),
-                file: z.string().max(32).nullable(),
-                statementIndex: z.int().min(0).nullable(),
-              }),
-            )
-            .max(20)
-            .optional()
-            .meta({
-              description:
-                "For migration.lint-errors (maturation round 2, UXT-5 N9): the blocking findings themselves, from the plan's stored analysis (at most 20; the message quotes the bundle's text: untrusted).",
-            }),
         }),
       )
       .max(64),
     warnings: z
       .array(z.object({ rule: z.string().max(128), message: z.string().max(1024) }))
       .max(64),
+    // UXT-5 N9: the blocking lint findings behind a denial, not only the rule's summary.
+    findings: z
+      .array(
+        z.object({
+          migrationId: z.string().max(64),
+          rule: z.string().max(64),
+          message: z.string().max(1024).meta({ untrusted: true }),
+          remediation: z.string().max(512).meta({ untrusted: true }).nullable(),
+          // Merged from MIG round 2 (N9): where the finding is.
+          file: z.string().max(32).nullable().optional(),
+          statementIndex: z.int().min(0).nullable().optional(),
+        }),
+      )
+      .max(20)
+      .optional(),
     resolution: ResolutionSchema,
   })
   .meta({

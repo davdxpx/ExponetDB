@@ -196,12 +196,8 @@ export const sqlMessages = {
   'sql.draft.copyFailed': 'Could not copy. Select the text and copy it yourself.',
   'sql.draft.check': 'Check the bundle',
   'sql.draft.plan': 'Create plan',
-  'sql.draft.planTitle': 'Create a migration plan',
-  'sql.draft.planBody':
-    'The server checks the bundle again and creates a plan for this target. Nothing is applied: you review the plan, and applying it is a separate step.',
-  'sql.draft.planAction': 'Create plan',
   'sql.draft.incomplete':
-    'Fill in the name, the description and, unless the change is additive, the notes.',
+    'Fill in the required fields: the name, the description, the execution role, the search path and, unless the change is additive, the notes.',
   'sql.lint.what': 'Lint result',
   'sql.lint.title': 'Lint result',
   'sql.lint.failedNote': 'This does not mean the bundle passed the lint.',

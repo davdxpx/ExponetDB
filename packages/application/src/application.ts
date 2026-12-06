@@ -2650,7 +2650,8 @@ export class Application {
         `SELECT plan_id FROM operations.plans
           WHERE ($1::text IS NULL OR target_id = $1)
             AND ($2::text IS NULL OR kind = $2)
-            AND ($3::text IS NULL OR state = $3)
+            AND ($3::text IS NULL OR (CASE WHEN state = 'active' AND expires_at <= clock_timestamp()
+                                           THEN 'expired' ELSE state END) = $3)
             AND ($4::text IS NULL OR actor_id = $4)
             AND ($5::text IS NULL OR plan_id < $5)
             AND ($7::text IS NULL OR client_id = $7)

@@ -1,10 +1,10 @@
 import { Button } from '@exponetdb/ui'
-import { ConfirmDialog, MarkedCode, TierChip, UntrustedName } from '@exponetdb/ui-patterns'
-import { type ReactNode, useId } from 'react'
+import { type ActionFailure, FailureReport, TierChip } from '@exponetdb/ui-patterns'
+import { type ReactNode, useId, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { usePlanAction } from '../../lib/api/plan-action.ts'
 import { t } from '../../lib/i18n/i18n.ts'
-import { actionError } from '../plans/failure.ts'
+import { failureOf } from '../plans/failure.ts'
 import { isTargetPath } from '../target/params.ts'
 import {
   type EvidenceState,
@@ -79,12 +79,14 @@ export interface PlanBundlesActionProps {
  * "Plan on <environment>": plans stored bundles by id on a target
  * (`POST /targets/{t}/migrations/plans` with `migrationIds`), through the
  * existing plan action (re-authentication when the server asks for it, then
- * the plan review page). Before it sends, the dialog names the target, the
- * bundles and, for a production-tier destination, what the evidence
- * environment's mirror says about each: a bundle that is not verified there
- * is still offered, because the server decides and explains its refusal on
- * the plan. Nothing runs here: the plan is reviewed, approved and applied on
- * its own page.
+ * the plan review page). Creating the plan changes nothing (approval-ux P5),
+ * so no dialog comes first: the rows above already show, for a
+ * production-tier destination, what the evidence environment's mirror says
+ * about each bundle, and the action repeats how many lack verified evidence.
+ * A bundle that is not verified there is still offered, because the server
+ * decides and explains its refusal on the plan. A refusal is shown below the
+ * action with its details. Nothing runs here: the plan is reviewed, approved
+ * and applied on its own page.
  */
 export function PlanBundlesAction({
   targetPath,
@@ -95,6 +97,10 @@ export function PlanBundlesAction({
   const { client } = useApi()
   const createPlan = usePlanAction()
   const hintId = useId()
+  const [pending, setPending] = useState(false)
+  // A ref, not the state: two presses in one frame see the same stale state (REV-WEB1 P3).
+  const inFlight = useRef(false)
+  const [failure, setFailure] = useState<ActionFailure | undefined>(undefined)
   const production = tier !== 'nonprod'
   const valid = bundles.filter((bundle) => isMigrationId(bundle.migrationId))
   const tooMany = valid.length > PLAN_MIGRATION_CAP
@@ -103,6 +109,10 @@ export function PlanBundlesAction({
   const label = t('promote.plan.button', { environment })
 
   const plan = async (): Promise<void> => {
+    if (inFlight.current || unavailable) return
+    inFlight.current = true
+    setPending(true)
+    setFailure(undefined)
     try {
       await createPlan(() =>
         client.operation('planMigrations', {
@@ -111,7 +121,10 @@ export function PlanBundlesAction({
         }),
       )
     } catch (error) {
-      throw actionError(error)
+      setFailure(failureOf(error))
+    } finally {
+      inFlight.current = false
+      setPending(false)
     }
   }
 
@@ -122,56 +135,30 @@ export function PlanBundlesAction({
       : t('promote.plan.count', { count: valid.length })
 
   return (
-    <div className="flex flex-wrap items-center gap-2" data-plan-action={environment}>
-      <ConfirmDialog
-        trigger={
-          <Button
-            variant="primary"
-            size="small"
-            disabled={unavailable}
-            focusableWhenDisabled
-            aria-describedby={hintId}
-          >
-            {label}
-          </Button>
-        }
-        title={t('promote.plan.title', { environment })}
-        description={
-          <span className="flex flex-col gap-2">
-            <span>{t('promote.plan.description', { count: valid.length })}</span>
-            <MarkedCode text={targetPath} />
-          </span>
-        }
-        actionLabel={t('promote.plan.action')}
-        tier={production ? 'prod' : 'nonprod'}
-        onConfirm={plan}
-      >
-        <div className="flex flex-col gap-2 py-2 text-sm">
-          {production && warnings > 0 ? (
-            <p data-evidence-summary className="m-0 font-medium">
-              {t('promote.plan.warnings', { count: warnings, environment })}
-            </p>
-          ) : null}
-          <ul className="m-0 flex max-h-64 list-none flex-col gap-2 overflow-auto p-0">
-            {valid.map((bundle) => (
-              <li key={bundle.migrationId} className="flex flex-col gap-0.5">
-                <span className="flex flex-wrap items-baseline gap-x-2">
-                  <UntrustedName name={bundle.name} label={t('promote.column.bundle')} />
-                  <span className="font-mono text-xs text-foreground-lighter">
-                    {bundle.migrationId}
-                  </span>
-                </span>
-                <EvidenceNote evidence={bundle.evidence} destination={environment} />
-              </li>
-            ))}
-          </ul>
-          <p className="m-0 text-xs text-foreground-light">{t('promote.plan.serverDecides')}</p>
-        </div>
-      </ConfirmDialog>
-      {production ? <TierChip tier="prod" name={environment} /> : null}
-      <span id={hintId} className="text-xs text-foreground-light">
-        {hint}
-      </span>
+    <div className="flex flex-col gap-2" data-plan-action={environment}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="primary"
+          size="small"
+          disabled={unavailable}
+          focusableWhenDisabled
+          loading={pending}
+          aria-describedby={hintId}
+          onClick={() => void plan()}
+        >
+          {label}
+        </Button>
+        {production ? <TierChip tier="prod" name={environment} /> : null}
+        <span id={hintId} className="text-xs text-foreground-light">
+          {hint}
+        </span>
+      </div>
+      {production && warnings > 0 && !unavailable ? (
+        <p data-evidence-summary className="m-0 text-xs font-medium">
+          {t('promote.plan.warnings', { count: warnings, environment })}
+        </p>
+      ) : null}
+      {failure === undefined ? null : <FailureReport failure={failure} />}
     </div>
   )
 }

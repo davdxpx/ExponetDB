@@ -124,7 +124,8 @@ export const ERROR_GUIDANCE = {
     byReason: {
       canceled: {
         resolution: 'none',
-        remediation: 'It is already canceled; nothing to cancel and nothing to do.',
+        // AGT's wording (UXT-5 N5, merged): a canceled operation never started.
+        remediation: 'It was already canceled and never ran; nothing to cancel.',
       },
       succeeded: {
         resolution: 'none',
@@ -153,6 +154,7 @@ export const ERROR_GUIDANCE = {
       },
     },
   },
+
   OPERATION_NOT_RETRYABLE: {
     resolution: 'none',
     remediation:

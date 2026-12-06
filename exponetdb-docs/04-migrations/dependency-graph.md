@@ -120,8 +120,9 @@ Consequences:
 - **[DECIDED]** (maturation round 2, UXT-5 N4, 2026-12-06; built) The mirror
   is built for a plan of two or more bundles on a target with an evidence
   environment when **every** bundle of the plan is applied (unreverted) on the
-  evidence target with the **same checksum**, read from the Control Store's
-  mirror of that ledger at its current generation: the plan runs them in the
+  evidence target with the **same checksum**, read from the evidence target's
+  **live** ledger, the same read the evidence rule then uses (review REV-MIG
+  round 5 P3-1; the Control Store mirror is not asked): the plan runs them in the
   evidence target's `applied_seq` order (the order is checked against
   `dependsOn` again and the graph order kept if it does not hold, which a
   valid ledger cannot produce), and the lint gets that order (`orderedBy`), so

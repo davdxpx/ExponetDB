@@ -1,0 +1,207 @@
+/**
+ * The `t()` calls whose argument the analysis cannot classify (`classifiable` in
+ * `route-keys.ts`), per module with their number and why their keys are still visible to it.
+ * A new unclassifiable call fails `catalog-chunks.test.ts` until it is listed here with a reason
+ * (REV-WEB-CATALOG-SPLIT F-4).
+ */
+export const DYNAMIC_KEY_CALLS: Readonly<
+  Record<string, { readonly calls: number; readonly reason: string }>
+> = {
+  'src/features/credentials/credentials-page.tsx': {
+    calls: 2,
+    reason:
+      'an array of key literals in this module mapped to list items (the offline hand-over steps)',
+  },
+  'src/features/break-glass/model.ts': {
+    calls: 1,
+    reason:
+      'a key looked up in a literal key map of this module (RULE_KEYS), with a key-literal fallback',
+  },
+  'src/app/title.ts': {
+    calls: 1,
+    reason: 'the route titles: staticData.title key literals of the route files',
+  },
+  'src/features/account/account-model.ts': {
+    calls: 1,
+    reason: 'a key looked up in a literal key map of this module (USE_CLASS)',
+  },
+  'src/features/approvals/approvals-page.tsx': {
+    calls: 1,
+    reason: 'a key looked up in a literal key map of this module (CLIENTS)',
+  },
+  'src/features/audit/chain-panel.tsx': {
+    calls: 1,
+    reason: 'a key looked up in a literal key map of this module (BROKEN)',
+  },
+  'src/features/audit/filter-form.tsx': {
+    calls: 4,
+    reason:
+      'fields of the TEXT_FILTERS table of key literals in this module, and a MessageKey prop',
+  },
+  'src/features/changes/changes-page.tsx': {
+    calls: 3,
+    reason: 'fields of the entry and link tables of key literals in this module',
+  },
+  'src/features/changes/operation-actions.tsx': {
+    calls: 1,
+    reason: 'a key looked up in a literal key map of this module',
+  },
+  'src/features/changes/operation-page.tsx': {
+    calls: 8,
+    reason:
+      'a key looked up in a literal key map of this module (NEXT_ACTIONS, VIA), errorReasonTextKey (OPERATION_ERROR_REASON_TEXT in changes/model.ts) and sqlstateMeaning from plans/sqlstate.ts, which hold their key literals',
+  },
+  'src/features/changes/operations-page.tsx': {
+    calls: 1,
+    reason: 'a key looked up in a literal key map of this module (STATE_TEXT)',
+  },
+  'src/features/configuration/lifecycle-section.tsx': {
+    calls: 4,
+    reason: 'a key looked up in a literal key map of this module (STATE_WORDS, TEXT)',
+  },
+  'src/features/connect/connect-page.tsx': {
+    calls: 5,
+    reason: 'fields of the guide step and block tables of key literals in this module',
+  },
+  'src/features/connect/target-connect-sheet.tsx': {
+    calls: 2,
+    reason: 'fields of the step tables of key literals in this module',
+  },
+  'src/features/connections/attention-strip.tsx': {
+    calls: 2,
+    reason: 'a key looked up in a literal key map of this module (CONDITION_LABELS)',
+  },
+  'src/features/drift/last-check.tsx': {
+    calls: 1,
+    reason: 'a key looked up in a literal key map of this module (STATUS_NOTE)',
+  },
+  'src/features/enrollment/enrollment-page.tsx': {
+    calls: 1,
+    reason:
+      'a MessageKey parameter or field; the key literals are at its callers, which the analysis reaches',
+  },
+  'src/features/fleet/attention.tsx': {
+    calls: 1,
+    reason: 'a key looked up in a literal key map of this module (HEALTH_WORD)',
+  },
+  'src/features/fleet/work-queue.tsx': {
+    calls: 1,
+    reason: 'a key returned by a helper whose literal keys the analysis reaches (stateTextKey)',
+  },
+  'src/features/infrastructure/endpoint-fields.tsx': {
+    calls: 1,
+    reason:
+      'a MessageKey parameter or field; the key literals are at its callers, which the analysis reaches',
+  },
+  'src/features/infrastructure/enrollment.tsx': {
+    calls: 1,
+    reason:
+      'a key returned by a helper whose literal keys the analysis reaches (errorTextKey, the error-code messages)',
+  },
+  'src/features/infrastructure/retirement.tsx': {
+    calls: 1,
+    reason:
+      'a MessageKey parameter or field; the key literals are at its callers, which the analysis reaches',
+  },
+  'src/features/migrations/bundle-sheet.tsx': {
+    calls: 1,
+    reason: 'a key looked up in a literal key map of this module (the tables passed to its lookup)',
+  },
+  'src/features/migrations/legacy-import.tsx': {
+    calls: 1,
+    reason: 'a key looked up in a literal key map of this module (STATE_LABELS, cast)',
+  },
+  'src/features/migrations/migrations-page.tsx': {
+    calls: 1,
+    reason: 'fields of the view table of key literals in this module',
+  },
+  'src/features/plans/failure.ts': {
+    calls: 2,
+    reason:
+      'template keys with literal prefixes (refusal.reason., refusal.field.), checked with isMessageKey',
+  },
+  'src/features/plans/plan-heading.tsx': {
+    calls: 6,
+    reason:
+      'a key looked up in a literal key map of this module (PLAN_STATES, the title table of titleOf) and MessageKey fields',
+  },
+  'src/features/plans/plan-list.tsx': {
+    calls: 2,
+    reason: 'a key looked up in a literal key map of this module (STATE_TEXT)',
+  },
+  'src/features/projects/project-environments.tsx': {
+    calls: 1,
+    reason:
+      'a key returned by a helper whose literal keys the analysis reaches (lifecycleLabelKey)',
+  },
+  'src/features/schema/object-actions.tsx': {
+    calls: 1,
+    reason: 'a key looked up in a literal key map of this module (QUERY_LABEL)',
+  },
+  'src/features/schema/object-detail.tsx': {
+    calls: 1,
+    reason: 'a conditional between key literals',
+  },
+  'src/features/schema/schema-page.tsx': {
+    calls: 7,
+    reason:
+      'a key looked up in a literal key map of this module (kindPlan, kindTitle, CLASS_LABEL)',
+  },
+  'src/features/sql/side-panel.tsx': {
+    calls: 2,
+    reason: 'fields of the SQL templates, whose key literals are in sql/templates.ts',
+  },
+  'src/features/step-up/step-up-page.tsx': {
+    calls: 1,
+    reason: 'a key looked up in a literal key map of this module (ACTIONS)',
+  },
+  'src/features/target-overview/health-block.tsx': {
+    calls: 1,
+    reason: 'a key returned by a helper whose literal keys the analysis reaches (conditionKey)',
+  },
+  'src/features/target-overview/hero.tsx': {
+    calls: 1,
+    reason:
+      'a key returned by a helper whose literal keys the analysis reaches (lifecycleLabelKey)',
+  },
+  'src/features/target/context-bar.tsx': {
+    calls: 1,
+    reason:
+      'a key returned by a helper whose literal keys the analysis reaches (lifecycleLabelKey)',
+  },
+  'src/features/target/database-choices.tsx': {
+    calls: 1,
+    reason:
+      'a key returned by a helper whose literal keys the analysis reaches (lifecycleLabelKey)',
+  },
+  'src/features/target/named-states.tsx': {
+    calls: 1,
+    reason: 'a key looked up in a literal key map of this module (UNKNOWN_REASONS)',
+  },
+  'src/features/target/phrases.ts': {
+    calls: 1,
+    reason:
+      'a MessageKey parameter or field; the key literals are at its callers, which the analysis reaches (nounPhrase)',
+  },
+  'src/features/targets/phrase.ts': {
+    calls: 1,
+    reason:
+      'a MessageKey parameter or field; the key literals are at its callers, which the analysis reaches (phrase)',
+  },
+  'src/features/targets/targets-page.tsx': {
+    calls: 1,
+    reason: 'a key looked up in a literal key map of this module (STATE_TEXT)',
+  },
+  'src/features/wave9/global-backups-page.tsx': {
+    calls: 1,
+    reason: 'a key returned by a helper whose literal keys the analysis reaches (reasonKey)',
+  },
+  'src/features/wave9/parts.tsx': {
+    calls: 1,
+    reason: 'a key looked up in a literal key map of this module (LOCK_KEYS)',
+  },
+  'src/features/wave9/protection.tsx': {
+    calls: 1,
+    reason: 'a key returned by a helper whose literal keys the analysis reaches (reasonKey)',
+  },
+}

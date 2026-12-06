@@ -8,14 +8,16 @@ import {
   DialogSection,
   DialogTitle,
 } from '@exponetdb/ui'
-import { type FormEvent, type ReactNode, useRef, useState } from 'react'
-import { describeError, t } from '../../lib/i18n/i18n.ts'
+import { type ActionFailure, FailureReport } from '@exponetdb/ui-patterns'
+import { type FormEvent, type ReactNode, type RefObject, useRef, useState } from 'react'
+import { t } from '../../lib/i18n/i18n.ts'
+import { failureOf } from '../plans/failure.ts'
 
 /**
  * A dialog with a form whose submit asks the server for something (a plan,
  * an attestation): it runs once while pending, keeps the dialog open with the
- * failure (catalog text and code, never an exception), and closes when the
- * request succeeded. `validate` names the first problem of the input, which
+ * failure (catalog text, remediation, the refusal's labeled details and the
+ * code, never an exception), and closes when the request succeeded. `validate` names the first problem of the input, which
  * blocks the submit and is said next to the button. Nothing here applies a
  * change: a plan opens its review page, where a person applies it.
  */
@@ -32,12 +34,27 @@ export function FormDialog(props: {
   readonly onSubmit: () => Promise<unknown>
   /** Told about a failure before it is shown (to remember a refusal). */
   readonly onFailure?: (error: unknown) => void
+  /**
+   * Where the focus goes on close when the element that opened the dialog is gone, such as a
+   * menu item that unmounted with its menu (REV-WEB1 R2-1): usually the menu's trigger.
+   */
+  readonly returnFocusTo?: RefObject<HTMLElement | null>
   readonly children: ReactNode
 }): ReactNode {
-  const [error, setError] = useState<string | undefined>(undefined)
+  const [error, setError] = useState<ActionFailure | undefined>(undefined)
   const [pending, setPending] = useState(false)
   const [tried, setTried] = useState(false)
   const inFlight = useRef(false)
+  // The element that had the focus when the dialog opened (its button): the dialog has no
+  // DialogTrigger, so Radix would leave the focus on the body when it closes (REV-WEB1 P1-3).
+  const returnTo = useRef<HTMLElement | null>(null)
+  const wasOpen = useRef(false)
+  // Read while rendering the opening, before the dialog mounts and moves the focus into itself.
+  if (props.open && !wasOpen.current && typeof document !== 'undefined') {
+    const active = document.activeElement
+    returnTo.current = active instanceof HTMLElement && active !== document.body ? active : null
+  }
+  wasOpen.current = props.open
 
   const change = (open: boolean): void => {
     if (pending) return
@@ -61,7 +78,7 @@ export function FormDialog(props: {
       props.onOpenChange(false)
     } catch (failure) {
       props.onFailure?.(failure)
-      setError(describeError(failure))
+      setError(failureOf(failure))
     } finally {
       inFlight.current = false
       setPending(false)
@@ -70,7 +87,23 @@ export function FormDialog(props: {
 
   return (
     <Dialog open={props.open} onOpenChange={change}>
-      <DialogContent size="medium">
+      <DialogContent
+        size="medium"
+        onOpenAutoFocus={() => {
+          const active = document.activeElement
+          returnTo.current =
+            active instanceof HTMLElement && active !== document.body ? active : null
+        }}
+        onCloseAutoFocus={(event) => {
+          const recorded = returnTo.current
+          returnTo.current = null
+          const target = recorded?.isConnected ? recorded : (props.returnFocusTo?.current ?? null)
+          if (target?.isConnected) {
+            event.preventDefault()
+            target.focus()
+          }
+        }}
+      >
         <form noValidate onSubmit={(event) => void submit(event)}>
           <DialogHeader>
             <DialogTitle>{props.title}</DialogTitle>
@@ -83,11 +116,8 @@ export function FormDialog(props: {
                 {props.problem}
               </p>
             ) : null}
-            {error === undefined ? null : (
-              <p role="alert" className="m-0 text-sm text-destructive" data-failure="">
-                {error}
-              </p>
-            )}
+            {/* A destructive alert is announced at once (role="alert"). */}
+            {error === undefined ? null : <FailureReport failure={error} />}
           </DialogSection>
           <DialogFooter>
             <Button

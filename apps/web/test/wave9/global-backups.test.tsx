@@ -97,6 +97,16 @@ describe('the global backups page', () => {
     ).toBe(true)
   })
 
+  it('says how a cluster gets backups, with a link to the servers (UXT-2 F3)', async () => {
+    mountWave9('/backups', world())
+    const how = await screen.findByRole('region', { name: 'How a cluster gets backups' })
+    expect(within(how).getByRole('link', { name: 'Servers' })).toHaveAttribute(
+      'href',
+      '/infrastructure/servers',
+    )
+    expect(how).toHaveTextContent('Creating a repository')
+  })
+
   it('shows a failed read as a named failure, never as no clusters', async () => {
     const w = world()
     w.overview = undefined

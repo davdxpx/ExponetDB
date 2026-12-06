@@ -167,6 +167,67 @@ describe('two bundles applied on staging that touch one table (UXT-5 N4, N8)', (
     }
   })
 
+  it('takes the order from the evidence target live ledger, not from the mirror (REV-MIG round 5 P3-1)', async () => {
+    const stg = await w.registerTarget('r2-live-stg', 'nonprod')
+    const prd = await w.registerTarget('r2-live-prd', 'prod', 'r2-live-stg')
+    const tableId = w.ulid()
+    const table = w.bundle({
+      id: tableId,
+      name: 'add-orders',
+      up: 'CREATE TABLE public.orders (id bigint PRIMARY KEY);\nGRANT SELECT ON public.orders TO PUBLIC;\n',
+      verify: null,
+    })
+    expect(await w.apply(await w.plan(stg, { bundles: [table] }))).toMatchObject({
+      state: 'succeeded',
+    })
+    const firstId = w.ulid()
+    const secondId = w.ulid()
+    const add = (id: string, col: string) =>
+      w.bundle({
+        id,
+        name: `add-${col}`,
+        up: `ALTER TABLE public.orders ADD COLUMN ${col} text;\n`,
+        verify: null,
+        dependsOn: [tableId],
+      })
+    for (const b of [add(firstId, 'first'), add(secondId, 'second')]) {
+      expect(await w.apply(await w.plan(stg, { bundles: [b] }))).toMatchObject({
+        state: 'succeeded',
+      })
+    }
+    // The mirror says first, second. The live ledger is made to say second, first.
+    const c = await superuserClient(pg, stg.database)
+    try {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query(
+        `CREATE TEMP TABLE hand ON COMMIT DROP AS
+           SELECT * FROM exponetdb.schema_migrations WHERE migration_id = ANY($1::text[])`,
+        [[firstId, secondId]],
+      )
+      await c.query(
+        'DELETE FROM exponetdb.schema_migrations WHERE migration_id = ANY($1::text[])',
+        [[firstId, secondId]],
+      )
+      // Swap the two sequence numbers.
+      await c.query(
+        `UPDATE hand h SET applied_seq = o.applied_seq FROM hand o
+          WHERE h.migration_id <> o.migration_id`,
+      )
+      await c.query(
+        'INSERT INTO exponetdb.schema_migrations OVERRIDING SYSTEM VALUE SELECT * FROM hand',
+      )
+      await c.query('COMMIT')
+    } finally {
+      await c.end()
+    }
+    const p = await w.plan(prd, { migrationIds: [tableId, firstId, secondId] })
+    expect(items(p)).toEqual([tableId, secondId, firstId])
+    // The same read is the evidence: the hand-edited ledger disagrees with its mirror, so it is no
+    // evidence and the plan is denied (the order still says what the read said).
+    expect(p.decision).toBe('deny')
+  })
+
   it('keeps the overlap when only one of the two is applied on the evidence target', async () => {
     const oneId = w.ulid()
     const twoId = w.ulid()

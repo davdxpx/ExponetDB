@@ -9,7 +9,7 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { FeedbackLines, useFeedback } from './feedback.tsx'
 import { pageLoad } from './page-load.ts'
 import { probeSession } from './session-probe.ts'
-import { afterSignIn, secondFactorForms } from './sign-in-model.ts'
+import { afterSignIn, returnsToPage, secondFactorForms } from './sign-in-model.ts'
 
 /**
  * Sign-in (`/login`, identity.md §8 and §9): a passkey first (discoverable,
@@ -24,7 +24,14 @@ import { afterSignIn, secondFactorForms } from './sign-in-model.ts'
  */
 type Busy = 'passkey' | 'password' | 'totp' | 'recovery' | 'leaving'
 
-export function SignInPage({ returnTo }: { readonly returnTo: string | null }): ReactNode {
+export function SignInPage({
+  returnTo,
+  sessionEnded = false,
+}: {
+  readonly returnTo: string | null
+  /** The session ended in an open page (`?ended=1`): said once above the forms. */
+  readonly sessionEnded?: boolean
+}): ReactNode {
   const { client } = useApi()
   const feedback = useFeedback()
   const [busy, setBusy] = useState<Busy | undefined>(undefined)
@@ -139,6 +146,11 @@ export function SignInPage({ returnTo }: { readonly returnTo: string | null }): 
   return (
     <SignInLayout heading={t('signIn.title')} subheading={t('signIn.subtitle')}>
       <div className="flex flex-col gap-6">
+        {sessionEnded ? (
+          <p className="m-0 text-sm" role="status" data-session-ended="">
+            {returnsToPage(returnTo) ? t('signIn.sessionEnded') : t('signIn.sessionEndedNoPage')}
+          </p>
+        ) : null}
         <FeedbackLines feedback={feedback} />
         {canUsePasskey ? (
           <Button
