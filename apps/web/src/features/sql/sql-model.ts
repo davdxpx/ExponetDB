@@ -420,6 +420,10 @@ export function classificationDiagnostics(
   for (const statement of result.statements) {
     const from = lineColumnAt(text, statement.start.offset)
     const to = lineColumnAt(text, statement.end.offset)
+    const severity = statementSeverity(statement)
+    // A plain read is nothing to flag: no marker and no "1 problem" for `SELECT 1` (UXT-1
+    // round 2 F-18). The classification panel still lists every statement.
+    if (severity === 'info') continue
     const classes =
       statement.classes.length === 0
         ? words.noClass
@@ -429,7 +433,7 @@ export function classificationDiagnostics(
       column: from.column,
       endLine: to.line,
       endColumn: to.column,
-      severity: statementSeverity(statement),
+      severity,
       message: words.statement(statement.index + 1, statement.label, classes),
     })
   }
