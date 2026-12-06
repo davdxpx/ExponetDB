@@ -80,19 +80,12 @@ describe('positions', () => {
     expect(lineColumnAt(text, 999)).toEqual({ line: 2, column: text.length - 10 + 1 })
   })
 
-  it('marks every statement over its range and nothing for another text', () => {
+  it('marks every statement that needs a look over its range, and nothing for another text', () => {
     const text = 'SELECT 1;\n\nDROP TABLE public.t'
     const result = classifyText(text)
     const marks = classificationDiagnostics(text, text, result, WORDS)
+    // A plain read is not a finding (UXT-1 round 2 F-18): only the DROP is marked.
     expect(marks).toEqual([
-      {
-        line: 1,
-        column: 1,
-        endLine: 1,
-        endColumn: 9,
-        severity: 'info',
-        message: 'S1 SELECT read-only',
-      },
       {
         line: 3,
         column: 1,
