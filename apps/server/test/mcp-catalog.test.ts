@@ -86,26 +86,28 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // Re-pinned 2026-12-06 (merge of maturation DBX, REV-DBX R2-1): the operation failure carries the kind's
 // reason (failure.reason); operation_get, operation_list, operation_cancel and plan_apply at toolVersion 5,
 // migration_verify at 6, above MIG's pins.
+// Re-pinned 2026-12-06 (maturation round 2, UXT-5 N9): plan_explain at toolVersion 2 carries the blocking
+// findings of migration.lint-errors (untrusted messages, open world); every list holding plan_explain changes.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:72dac1c2b3690bed7dd7da983e51f4058f3d1a0b438840e95ff1cc01983af053',
+    digest: 'sha256:04efbe344513606af39ed4caf6b4db718ae2c25c250dcdf343ed5efa53ad62a0',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:4194b3f5c751b3dbf00a540d023fa9148adc47c15d90723b3503b7accf24471c',
+    digest: 'sha256:60edc0a38a9bf70eefff20b6c12508fd9386ff81ce58bd8ae0b9c3f87caffa12',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:1f8b2c24fe3488506e45593e9a2c7ed633eaba1f7e049168c4022cc809896c02',
+    digest: 'sha256:1702fbe38d2006d46608544c59bd94636d43397901eac0ffd9448905bdef0a44',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:1b629d7956e06b6a06037e17d0f5bd842136ec6c6f246af1624d3a43d3f50b1d',
+    digest: 'sha256:a27b6aae235bcd441962be879caaaf3774155bed1fe306bb5213d64b64f640ae',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:4b71f20fdb4e3be0563960910e207a68783a437198fe4202a3c69806fdd5883c',
+    digest: 'sha256:1ae89c25bf1b5223cef0764ff1fbf1a0a0a671e5ce21b6466b8548c6f04d060b',
   },
 }
 

@@ -10,6 +10,7 @@ import {
   heldLocks,
   KindRegistry,
   pruneIdempotencyKeys,
+  releaseIdempotent,
   requestHash,
 } from '../src/index.ts'
 import {
@@ -230,6 +231,31 @@ describe('idempotency keys (§5)', () => {
     ).toEqual({
       status: 'new',
     })
+  })
+
+  it('a released key is free for a different request, as the serving role (round 2, UXT-5 N7)', async () => {
+    // The refusal commits (a denied plan is kept) but releases the key in the same transaction.
+    await as('exdb_serve').transaction('test.idem.release', async (tx) => {
+      await beginIdempotent(tx, { principal, key: 'released', requestHash: hash })
+      await releaseIdempotent(tx, { principal, key: 'released' })
+    })
+    const other = requestHash('POST', '/api/v1/plans', { kind: 'corrected' })
+    expect(
+      await as('exdb_serve').transaction('test.idem.after_release', async (tx) => {
+        const start = await beginIdempotent(tx, { principal, key: 'released', requestHash: other })
+        await completeIdempotent(tx, { principal, key: 'released', response: { id: 'second' } })
+        return start
+      }),
+    ).toEqual({ status: 'new' })
+    // A completed key is never released: the corrected answer replays.
+    await as('exdb_serve').transaction('test.idem.release_completed', (tx) =>
+      releaseIdempotent(tx, { principal, key: 'released' }),
+    )
+    expect(
+      await as('exdb_serve').transaction('test.idem.replay', (tx) =>
+        beginIdempotent(tx, { principal, key: 'released', requestHash: other }),
+      ),
+    ).toEqual({ status: 'replay', response: { id: 'second' } })
   })
 
   it('refuses malformed keys and principals; expired keys are reusable and pruned only by the worker', async () => {

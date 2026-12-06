@@ -1012,6 +1012,37 @@ const SATISFY: Record<
 }
 
 /**
+ * The blocking lint findings of a stored plan (round-2 UXT-5 N9), as its analysis stored them:
+ * what `migration.lint-errors` counted, so `plan_explain` names the finding, not only the rule.
+ */
+function blockingFindingsOf(body: Readonly<Record<string, JsonValue>>) {
+  const analysis = body['analysis']
+  const per = isJsonObject(analysis) ? analysis['perMigration'] : undefined
+  const out: NonNullable<PlanExplanation['denials'][number]['findings']>[number][] = []
+  for (const m of isJsonArray(per) ? per : []) {
+    if (!isJsonObject(m) || typeof m['migrationId'] !== 'string' || !isJsonArray(m['lint'])) {
+      continue
+    }
+    for (const l of m['lint']) {
+      if (!isJsonObject(l) || l['blocking'] !== true || typeof l['rule'] !== 'string') continue
+      if (out.length === 20) return out
+      out.push({
+        migrationId: m['migrationId'].slice(0, 210),
+        rule: l['rule'].slice(0, 64),
+        message: String(l['message'] ?? '').slice(0, 1024),
+        remediation: typeof l['remediation'] === 'string' ? l['remediation'].slice(0, 512) : null,
+        file: typeof l['file'] === 'string' ? l['file'].slice(0, 32) : null,
+        statementIndex:
+          typeof l['statementIndex'] === 'number' && Number.isInteger(l['statementIndex'])
+            ? Math.max(0, l['statementIndex'])
+            : null,
+      })
+    }
+  }
+  return out
+}
+
+/**
  * The explanation of a stored plan's decision (maturation AGT,
  * `plan_explain`): its requirements with the rules that impose them, the
  * denying rules, the warnings, and the next step, from the plan's own
@@ -1039,6 +1070,7 @@ export function explainPlan(
       r['severity'] === 'deny' ||
       (r['severity'] === 'require' && !isJsonArray(r['requirements']))
     ) {
+      const findings = id === 'migration.lint-errors' ? blockingFindingsOf(body) : []
       denials.push({
         rule: id,
         result,
@@ -1047,6 +1079,7 @@ export function explainPlan(
           ? { remediation: r['remediation'].slice(0, 1024) }
           : {}),
         overridableByBreakGlass: r['overridableByBreakGlass'] === true,
+        ...(findings.length === 0 ? {} : { findings }),
       })
     } else if (r['severity'] === 'warn') {
       warnings.push({ rule: id, message })
