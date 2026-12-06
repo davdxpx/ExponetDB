@@ -68,6 +68,13 @@ describe('the history of the migration centre', () => {
     })
   })
 
+  it('counts a rolled-back migration apart, never as applied or verified (UXT-1 round 2 N-08)', () => {
+    const status = ledgerStatus({
+      applied: [entry(1), entry(2, { reverted: true }), entry(3)],
+    }) as unknown as MigrationStatus
+    expect(ledgerCounts(status)).toMatchObject({ applied: 2, verified: 2, reverted: 1 })
+  })
+
   it('opens the legacy import for a report link and the history otherwise', () => {
     expect(viewOf(migrationsSearch({ report: 'imr_01M4S90000000000000000000A' }))).toBe('import')
     expect(viewOf(migrationsSearch({}))).toBe('history')
