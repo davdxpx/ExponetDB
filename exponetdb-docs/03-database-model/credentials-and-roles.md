@@ -488,6 +488,14 @@ wrong logins, which a fail2ban-style guard could punish). The shown
 statement is bound to its version: it carries the deadline, and the page
 hides it with a warning ("do not run a copy") as soon as that version is no
 longer pending (activated, superseded, expired).
+**[DECIDED]** (REV-DBX round 2, R2-2) Between backoff windows the round
+logs in with the role's **active** password (which the cluster accepts until
+the change, so no wrong login is tried); once it is refused, the waiting
+version is tried at once. A late `ALTER ROLE` therefore leaves ExponetDB
+unable to log in as the role for at most one round (30 s), whatever the
+backoff. (R2-3) On a node-managed cluster whose node is offline, the page
+offers a hand-over by hand in the first-password order
+([`node-runbook.md` §6.1](../12-operations/node-runbook.md)).
 **Hazard and recovery.** A copy of a statement run after its version was
 superseded or expired leaves the active version with a password the cluster
 no longer accepts. The frozen `registry` bundle does not let a failed

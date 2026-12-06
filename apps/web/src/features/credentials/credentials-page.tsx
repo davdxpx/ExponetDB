@@ -174,6 +174,10 @@ function CredentialForm({
   const mode = list.data?.handOver?.mode
   const staged = rotating && mode === 'staged'
   const throughNode = rotating && mode === 'node'
+  // R2-3: with the node offline, a person may hand a password over by hand, in the first-password
+  // order (set on the cluster first; not staged on a node-managed cluster).
+  const [manual, setManual] = useState(false)
+  const showFields = !rotating || staged || (throughNode && manual)
   const roleName = active?.roleName ?? latest?.roleName ?? clusterRoleName(role)
   // The statement lives only while its version waits (REV-DBX P2-2): activated, superseded or
   // expired, it is hidden at once, with a note never to run it.
@@ -319,6 +323,29 @@ function CredentialForm({
                 </Link>
               )}
             </p>
+          ) : null}
+          {throughNode ? (
+            <details className="text-sm" data-node-offline="" open={manual}>
+              <summary className="cursor-pointer focus-ring">
+                {t('credentials.offline.title')}
+              </summary>
+              <ol className="list-decimal flex flex-col gap-1 pl-5 pt-1">
+                {(
+                  [
+                    'credentials.offline.1',
+                    'credentials.offline.2',
+                    'credentials.offline.3',
+                  ] as const
+                ).map((key) => (
+                  <li key={key}>{t(key, { role: roleName, min: MIN_PASSWORD_LENGTH })}</li>
+                ))}
+              </ol>
+              {manual ? null : (
+                <Button type="button" variant="default" size="tiny" onClick={() => setManual(true)}>
+                  {t('credentials.offline.action')}
+                </Button>
+              )}
+            </details>
           ) : rotating && !staged ? null : (
             <ol
               className="list-decimal flex flex-col gap-1 pl-5"
@@ -371,7 +398,7 @@ function CredentialForm({
               {state}
             </p>
           </div>
-          {rotating && !staged ? null : (
+          {!showFields ? null : (
             <>
               <p id={hintId} className="text-sm text-foreground-light">
                 {t('credentials.hint', { min: MIN_PASSWORD_LENGTH })}

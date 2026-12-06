@@ -266,6 +266,28 @@ describe('the credentials hand-off', () => {
     expect(document.querySelector('[data-credential-statement]')).toBeNull()
   })
 
+  it('lets a person hand over by hand while the node is offline, in the first-password order (REV-DBX R2-3)', async () => {
+    const user = userEvent.setup()
+    const w = world([credential()])
+    w.handOverMode = 'node'
+    await open(w)
+    const offline = await waitFor(() => {
+      const found = document.querySelector('[data-node-offline]')
+      if (!(found instanceof HTMLElement)) throw new Error('no offline note yet')
+      return found
+    })
+    expect(offline).toHaveTextContent(/Set the new password on the cluster first/)
+    expect(offline).toHaveTextContent(/node runbook/)
+    expect(document.getElementById('credential-password')).toBeNull()
+    await user.click(within(offline).getByRole('button', { name: 'Hand over by hand' }))
+    await user.type(field('credential-password'), PASSWORD)
+    await user.type(field('credential-confirm'), PASSWORD)
+    await user.click(screen.getByRole('button', { name: 'Save password' }))
+    await screen.findByText(/^Submitted version 2 of the reader password/)
+    // Not staged on a node-managed cluster: no statement.
+    expect(document.querySelector('[data-credential-statement]')).toBeNull()
+  })
+
   it('offers no rotation while the server has not said how the cluster takes a password', async () => {
     const w = world([credential()])
     w.handOverMode = undefined
