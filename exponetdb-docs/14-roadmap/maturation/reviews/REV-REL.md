@@ -251,3 +251,66 @@ conditions that are not code:
 | `gh api …/issues/80/labels`, `…/comments` | derived labels and the single PR-checks comment present |
 
 Nothing was written to GitHub by this review.
+
+## Addendum 2: four-part version of exponetdb (review of 24f3e80)
+
+| | |
+|---|---|
+| Reviewed | `feat/maturation-release-process` at `24f3e801` ("build(release): four-part MAJOR.MAJORFEATURE.FEATURE.PATCH version for exponetdb"), 28 files; the branch otherwise carries `main` up to #95 |
+| Frame | owner decision of 2026-12-06 (`versioning.md` §3a); REL is preparing a fix for `Installation.version` that is not in this head |
+| State on GitHub (read only) | tags `exponetdb@0.2.0`, `cli@0.6.0`, `node-agent@0.7.1`, `sdk@1.0.0-alpha.1` exist; drafts `exponetdb@0.3.0`, `cli@0.7.0`, `node-agent@0.8.0`, `sdk@1.0.0-alpha.2`; the train is on (drafts ran for #96, #97); no open `release: hold` issue |
+| Date | 2026-12-06 |
+
+### Verdict for 24f3e80: do not merge yet (merge after the two P1s)
+
+The counting core is right: per pull request in first-parent order, the
+strongest step once per merge, the legacy mapping read only for the one
+listed tag, four-part tags ordered correctly, SemVer of the other three
+components unchanged, and the `bun.lock` workspace versions kept in step.
+Two things block the merge: the shipped contract breaks every released CLI
+(P1-A), and the live train can cut a SemVer `exponetdb@0.3.0` before this
+lands (P1-B). The 0.10.4.0 the owner was told needs an owner action (P2-A).
+
+### P1-A · Every released CLI (0.6.0) fails against a server built from this head · CONFIRMED
+
+- **Where**: `packages/contracts/src/rest/resources.ts` (`InstallationSchema.version` widened to accept four parts); `apps/server/scripts/bundle.ts` injects `version.json` (`0.9.5.1`) into the image.
+- **Evidence**: the 0.6.0 CLI (`05996307:apps/cli/src/cli/remote.ts:238`) checks `matchesContract('getInstallation', …)` against its bundled schema, and that check fails on anything but `unrecognized_keys`. Its regex `^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$` rejects `0.9.5.1` and `0.10.4.0` (checked: `false`, `false`; `0.2.0` → `true`). So every authenticated remote command of a 0.6.0 CLI ends in `RESPONSE_INVALID` as soon as an image from this head serves it. `versioning.md` §3a calls the widening "additive" and documents the break ("update the CLI together with the server"). By the repository's own rule (`matchesContract`: a value outside the known shape is not ignored), it is a breaking change of a v1 response.
+- **Fix**: what REL is preparing. Keep `version` SemVer-shaped for old clients (e.g. `0.0.0-dev`-style or a fixed compatibility value) and add a new field (e.g. `productVersion`) with the four parts; the new CLI reads the new field. Prove it with the 0.6.0 CLI's validation against the new response (a test that runs the old schema).
+
+### P1-B · The live train can cut `exponetdb@0.3.0` under SemVer before this lands · CONFIRMED (state), PLAUSIBLE (timing)
+
+- **Evidence**: the release workflow is running on `main` (drafts for #96, #97 on 2026-12-06 22:11). The draft `exponetdb@0.3.0` is pending, and nothing holds the train. Today's scheduled cut failed (CI gate). The next one is 2026-12-07 04:17 UTC.
+- **Scenario**: once `main`'s CI is green, the schedule cuts `exponetdb@0.3.0` (SemVer, writing `apps/server/package.json` and the Dockerfile ARG). This branch then conflicts on both files, the tag `exponetdb@0.3.0` is ignored by the four-part code (not in `legacyBases`, not four parts), and #81 to #97 are released a second time as `0.10.x`.
+- **Fix (owner)**: set `RELEASE_HOLD=true` or open an issue labeled `release: hold` until this is merged. Reported to the orchestrating session immediately.
+
+### P2-A · The real plan gives 0.9.14.0, not 0.10.4.0 · CONFIRMED
+
+- **Evidence**: `release plan` with a read token on a clone (tags as on GitHub, head `24f3e80`) gives **`exponetdb: 0.9.5.1 → 0.9.14.0 (feature, 13 changes)`**. #89 carries no `major-feature` label on GitHub (`gh api …/issues/89/labels`: `type: feat`, `area: …`, no `major-feature`), and the label does not exist until `label-sync` runs. The unit test that "pins 0.10.4.0 over the real titles" injects the label and gives every merge the synthetic path `apps/server/src/a.ts`, so it proves the arithmetic, not the real outcome.
+- **Fix (owner)**: run `label-sync` (creates `major-feature`), then label #89 `major-feature` before the first cut. The plan then shows 0.10.4.0. Optionally add a test over the real merge files (the per-path attribution is what made 0.9.5.1 right, see below).
+
+### Checks without a finding
+
+- **0.9.5.1 is consistent with the rules and the paths.** Counted from #43 (Wave 9 Part B, MAJORFEATURE 9) with the train's own path rules: the fixes #44 to #60 → 0.9.0.x; #66, #69 features; #71 fix; #74, #75, #78 features → 0.9.5.0; #79 fix → **0.9.5.1**. #77 (CLI only) and #80 (node-agent only) do not touch exponetdb paths. Matches the legacy mapping.
+- **Per-PR order**: first-parent, oldest first; each counted merge applies its own step (`applySteps`); several reasons give the strongest step once; `major-feature` counts only on `feat:` (PR checks warn otherwise). Attribution through `GET /commits/{sha}/pulls` gave the right title for all 15 merges #81 to #95.
+- **The cut**: version.json, the Dockerfile ARG, the changelog and (for cli/sdk) `bun.lock` go into one API commit. Tags `exponetdb@<four parts>` follow. Interrupted-cut detection compares with `compareFor` (four-part aware). The legacy base commit is not a release commit, so it is never taken for an interrupted cut. Drafts stay unpublished by pushes. A draft whose tag exists is not touched (`pendingDrafts`), and the stale `exponetdb@0.3.0` draft is renamed by tag-name matching.
+- **Other components**: SemVer code paths unchanged; the release, PR and workflow suites pass (94 tests); the real plan gives cli 0.6.0 → 0.7.0, node-agent 0.7.1 → 0.8.0, sdk 1.0.0-alpha.1 → 1.0.0-alpha.2, as before.
+- **The `bun.lock` gap**: with Bun 1.4.4, `bun install --frozen-lockfile` does **not** fail when only `apps/cli/package.json` moves, but the next plain `bun install` rewrites `bun.lock` (a dirty tree for whoever runs it). With the new `bun-lock-workspace` version file the release commit changes both lines, and `--frozen-lockfile` and `bun install` leave the tree clean (tested in a scratch worktree).
+- **Other consumers**: image label from the Dockerfile ARG (a version file), `publish-image` checks `version.json` and accepts only four parts, the policy code version `<version>+<commit>` (`build-info.ts` accepts the shape), and the Web App, which is built with the server. The SDK does not validate responses, so it is not affected by P1-A. No SBOM is generated in this repository.
+
+### P3
+
+- `apps/server/src/config/build-info.ts:1-8` still says the version comes from `package.json`.
+- The `bun-lock-workspace` pattern needs `"name"` immediately followed by `"version"` in Bun's layout. A Bun upgrade that reorders the fields makes cli and sdk unplannable (red, explained), not wrong.
+- `24f3e80` itself is a direct commit on the branch; the plan lists it as unattributed (expected until the branch is merged by a PR).
+
+### Commands run (addendum 2)
+
+| Command | Result |
+|---|---|
+| `git show 24f3e801` (release tooling, contracts, CLI, bundle, publish-image, docs §3a) | read |
+| `bunx vitest run` release-train, release-cli, pr-quality, workflows (worktree at `24f3e80`) | 4 files, **94 passed** |
+| `release plan` with a read token, tags as on GitHub, head `24f3e80` | exponetdb 0.9.5.1 → **0.9.14.0** (13 changes); cli 0.7.0; node-agent 0.8.0; sdk 1.0.0-alpha.2 |
+| path attribution of #44 to #80 (`changedPaths` + `componentsForPaths`) | reproduces 0.9.5.1 |
+| `bun install --frozen-lockfile` / `bun install` with `apps/cli/package.json` 0.7.0, without and with the `bun.lock` write | frozen passes both times; a plain install rewrites `bun.lock` without the write and leaves it clean with it |
+| old CLI regex against `0.2.0`, `0.9.5.1`, `0.10.4.0` | true, false, false |
+| `gh api` releases, tags, labels of #89, release runs | as stated above (read only) |
