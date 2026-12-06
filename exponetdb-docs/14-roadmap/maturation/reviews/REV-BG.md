@@ -510,3 +510,46 @@ closed or leave no one but the grant's own holder able to use a grant.
   path.
 - **Note.** A replayed revoke-all returns a fresh result that differs from the stored first one; a
   client that compares answers by key should rely on `replayed`.
+
+## 9. Round 5 (`3b45dec`, merges `b61d295` and `607128b`, head `dec3d4d`, 2026-12-06)
+
+### 9.1 Verdict
+
+**Merge.** N-6 is fixed. N-5 is fixed for erase and every recovery path, but the new single lock
+order (identity before owner bindings) reverses the order a role-binding change takes, so an owner
+removal racing an activation now deadlocks (N-7, P3, reproduced). It fails closed: one
+transaction rolls back, and no grant exists that a person who is no longer an owner could use.
+The #86 merge is coherent and no frozen bundle changed.
+
+### 9.2 Checked
+
+| Item | Result |
+|---|---|
+| **N-6** `breakglass.end_for_identity(identity, cause)` | `SECURITY DEFINER`, `search_path = ''`, a cause allowlist (`sessions_revoked`, `identity_erased`), `EXECUTE` to serve and the worker, not the gateway. It locks the identity `FOR UPDATE`, raises the sign-out epoch and revokes every open grant, whatever the number of sessions. Called first in the recovery-code login (`login.ts`, after its identity update), the completed recovery (`finishRecovery`), the out-of-band recovery link (`enrollment.ts`), the operator's `recoverOwner` (`operator.ts`) with cause `sessions_revoked`, and in erase (`IdentityEraseKind`) with `identity_erased`. Fixed. |
+| **N-5** erase and recoveries | each now takes the identity first (`end_for_identity`), then sessions, bindings and OAuth grants; no cycle with the activation. Fixed for these paths. |
+| `lock_active_owner` order | now identity → owner bindings → sign-out epoch → credential |
+| Sign-out everywhere, disable | identity first: no cycle |
+| **Owner removal** (`auth.kind.binding_delete`), and any update of an owner binding | **cycle (N-7)** |
+| `40P01` / `40001` | mapped in `packages/control-store/src/errors.ts` to `control_store_serialization_failure` (the whole transaction is rolled back by the store), which HTTP answers as `CONTROL_PLANE_DEGRADED` |
+| **#86 merge** (`step_ups_action_check`) | `authorization-windows` (main, unchanged against `origin/main`) widens it to three actions; `breakglass-lifecycle` now depends on `operation-expired-lease-cancel` and `step-up-plan-sets` (which depends on `authorization-windows`), so it runs last and re-adds the CHECK with all four actions. `authorization-windows/verify.sql` (`LIKE '%authorization_window.create%'`) and `breakglass-lifecycle/verify.sql` (`LIKE '%breakglass.activate%'`) both stay true. The `step_ups_activation_summary` CHECK is false for the other three actions, as before. |
+| `golden:history origin/main` (`ee6f27f`), `golden:history 96a5085` | intact: 453 vectors unchanged, 21 frozen bundles byte-identical, 0 newly frozen, 80 MCP tool versions unchanged |
+| `typecheck`, `check`, `boundaries`, `golden:check`, `verify:generated`, `secrets` | pass (secrets: 3646 files) |
+| `apps/server` integration `http-breakglass` + `http-stepup` + `http-auth` | 91 passed |
+| `packages/control-store` integration; `packages/auth` unit and integration (incl. the new per-path and lock-order tests) | 119; 132 and 146 passed |
+
+### 9.3 N-7 (P3, CONFIRMED) Owner removal deadlocks with an activation under the new order
+
+- **Where:** `breakglass.lock_active_owner` (identity `FOR SHARE`, then owner bindings `FOR SHARE`)
+  against the frozen `auth.role_binding_revision` trigger (bundle `access-control`): every
+  `UPDATE auth.role_bindings` updates `auth.identities.authz_revision` in an `AFTER` trigger, so
+  the removal locks binding → identity.
+- **Evidence:** connection A takes the identity `FOR SHARE` (the first statement of
+  `lock_active_owner`); connection B runs the removal update of the owner binding (it waits in the
+  revision trigger for the identity); A then calls `lock_active_owner`. Result:
+  `["A ok true", "B 40P01 deadlock detected"]`. In this run PostgreSQL aborted the **removal** and
+  the activation got its locks. That is the worst case: the activation commits its grant and the
+  owner removal of a suspected account fails at the same moment, so the owner has to apply it again.
+  The removal's binding trigger then revokes the grant, so this is a delay, not a backdoor.
+- **Fix:** the binding-change kinds (`binding_delete`, and creation and update when the role is
+  `owner`) lock the identity `FOR UPDATE` before they touch the binding, which completes the single
+  order the round-5 commit describes; and a lock-order test for owner removal next to the erase test.
