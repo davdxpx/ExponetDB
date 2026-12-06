@@ -25,8 +25,7 @@ import {
 
 /**
  * Maturation UXT-1 F-07 and F-08 over the real public app on PostgreSQL 17:
- * the project-level migration reads (lint, stream, stored bundles and their
- * files) and the Draft-mode SQL classification for every role. A caller whose
+ * the project's source reads (lint, stored bundles and their files) and the Draft-mode SQL classification for every role. A caller whose
  * bindings cover the project, or at least one of its targets with
  * `migrations.read`, may read them; a caller with neither gets the same
  * refusal as before (NOT_FOUND for a concealed project), so nothing about the
@@ -328,6 +327,40 @@ describe('project-level migration reads per role (F-07, F-08)', () => {
   })
 })
 
+describe('reads that show other targets of the project keep the project check (PR #88)', () => {
+  const stream = (who: Person) =>
+    who.browser.call('GET', `/api/v1/projects/${world.projectId}/migrations`)
+
+  it('shows the promotion stream only to callers who read the project, while a person bound to one target still lints and reads the bundle', async () => {
+    for (const [name, who] of [
+      ['bob (staging only)', bob],
+      ['carl (production only)', carl],
+      ['nora (another product)', nora],
+    ] as const) {
+      const s = await stream(who)
+      expect([s.status, s.body.code], `${name} stream: ${s.text}`).toEqual([404, 'NOT_FOUND'])
+      // The text never names a target, an environment or a tier of the project.
+      expect(s.text).not.toMatch(new RegExp(`${nonprodTarget}|${prodTarget}|staging|production`))
+    }
+    // The same people keep the source reads (F-07/F-08).
+    for (const who of [bob, carl]) {
+      expect((await lint(who)).status).toBe(200)
+      expect((await bundleRead(who)).status).toBe(200)
+      expect((await fileRead(who)).status).toBe(200)
+    }
+    for (const [name, who] of [
+      ['owner', owner],
+      ['alice (project developer)', alice],
+      ['vic (viewer)', vic],
+    ] as const) {
+      const s = await stream(who)
+      expect(s.status, `${name} stream: ${s.text}`).toBe(200)
+    }
+    const restricted = await bearer(accountKey, `/api/v1/projects/${world.projectId}/migrations`)
+    expect([403, 404]).toContain(restricted.status)
+  })
+})
+
 describe('discarding a pending bundle over REST (F-10)', () => {
   const discard = (who: Person, body: object = {}) =>
     who.browser.call(
@@ -336,15 +369,20 @@ describe('discarding a pending bundle over REST (F-10)', () => {
       body,
     )
 
-  it('is refused without migrations.plan, concealed outside the project, and allowed to the staging developer with an audit event', async () => {
+  it('is refused without migrations.plan, concealed from a person who reads one target only or none, and allowed to the project developer with an audit event', async () => {
     const viewer = await discard(vic)
     expect(viewer.status, viewer.text).toBe(403)
     const outsider = await discard(nora)
     expect(outsider.status, outsider.text).toBe(404)
-    const ok = await discard(bob, { reason: 'Replaced by a corrected bundle.' })
+    // Its refusals speak of every target of the project: a binding on one target is not enough.
+    for (const who of [bob, carl]) {
+      const narrow = await discard(who)
+      expect([narrow.status, narrow.body.code], narrow.text).toEqual([404, 'NOT_FOUND'])
+    }
+    const ok = await discard(alice, { reason: 'Replaced by a corrected bundle.' })
     expect(ok.status, ok.text).toBe(200)
     expect(ok.body).toMatchObject({ migrationId: BUNDLE_ID, revision: 1, status: 'discarded' })
-    const again = await discard(bob)
+    const again = await discard(alice)
     expect(again.body).toMatchObject({ status: 'unchanged' })
     const { rows } = await storeOf(db, 'exdb_worker').query(
       'test.discard.audit',

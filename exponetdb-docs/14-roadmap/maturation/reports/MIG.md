@@ -89,7 +89,7 @@ table bundle depends on do not.
 ### F-07 / F-08 Permissions (IMPLEMENTED, TESTED LOCALLY)
 
 **Change.** Decision [D-MIG-2](../decisions.md). The project-level migration
-reads `migration.lint`, `migration.stream.get`, `migration.bundle.get` (bundle
+reads `migration.lint` and `migration.bundle.get` (bundle
 and its files, which is what the plan page's "stored files" reads) are allowed
 to a caller whose bindings cover the project **or at least one of its
 targets** with `migrations.read` (checked as `migration.status.get` on that
@@ -97,7 +97,10 @@ target). `sql.classify` (Draft mode) likewise on any target. Without either,
 the refusal is unchanged (the project's own `NOT_FOUND` when it is concealed,
 the installation's `PERMISSION_DENIED` for classification), so no existence
 leaks. Bundles are project source; no target state was added to these
-answers; the stream stays filtered per target. A tier- or target-restricted
+answers. The promotion stream (`migration.stream.get`) was in a first version
+too and was taken out after the PR #88 integration run (see "PR #88
+integration regression" below): it shows the project's other targets and
+tiers. A tier- or target-restricted
 delegation (an agent's nonprod grant) keeps the documented rule that it never
 addresses a project (no fallback; `migration_lint` stays unlisted for it in
 MCP). A first version extended the fallback to such grants; `mcp.int.test.ts`
@@ -168,8 +171,8 @@ progress rows, operation events, the operation row, audit events).
   `migration.lint-errors` remediation, in the `table_without_grant`
   remediation and in a failed statement's `nextSteps`.
 - **Discard** (new): `POST /api/v1/projects/{id}/bundles/{migrationId}/discard`
-  (`migration.bundle.discard`, `migrations.plan` on the project or one of its
-  targets, body `{ reason? }`), an append-only record in the new additive
+  (`migration.bundle.discard`, `migrations.plan` on the project itself (first
+  also on one of its targets; narrowed after the PR #88 run), body `{ reason? }`), an append-only record in the new additive
   Control Store bundle `01M94098XTDH9Y470FYR9P3A2T_bundle-discards` and the
   audit event `migration.bundle.discarded` in one transaction. Refused with
   the new `MIGRATION_BUNDLE_NOT_DISCARDABLE` (409; `details.reason`
@@ -188,7 +191,8 @@ progress rows, operation events, the operation row, audit events).
 second discard is `unchanged`, planning it again is refused, revision 2 with
 corrected files plans and applies; each refusal (`applied`, `in_use`,
 `dependents`) and the dependent-first order; discards are append-only.
-REST: viewer 403, a person outside the project 404, the staging developer
+REST: viewer 403, a person outside the project 404, the staging-only and
+production-only developers 404 (the project's refusal), the project developer
 200 and exactly one audit event. Control Store: `cd packages/control-store &&
 bunx vitest run --config vitest.integration.config.ts`: 118 passed (the new
 bundle applies and verifies in the ordered bundle list).
@@ -387,3 +391,31 @@ migrations-engine 91, application 99, policy 130, registry 12, control-store
 | Finding | Resolution | Tests |
 |---|---|---|
 | R4-1 (P2) `ATTACH PARTITION` recorded only the parent's lock, so a new parent attaching a live table made the plan show no lock risk; `DETACH` likewise | Fixed in the parser: the attached table gets `ACCESS EXCLUSIVE` with a validation scan (the parent keeps `SHARE UPDATE EXCLUSIVE`); `DETACH PARTITION` locks the partition `ACCESS EXCLUSIVE`, `DETACH … CONCURRENTLY` `SHARE UPDATE EXCLUSIVE`; the partition is listed as an altered object. The same on PostgreSQL 16, 17 and 18. A default partition is not visible to the analysis (documented). | lint on grammars 16/17/18 (a new parent attaching a live table stays `high`; attaching a table created in the bundle does not; detach locks; 6 fail on the old parser); integration on PostgreSQL 16/17/18: a new parent attaching a live table keeps the production `migration.lock-risk` approval. |
+
+### PR #88 integration regression (2026-12-06)
+
+CI's PostgreSQL integration job failed
+`apps/server/test/http-wave8.int.test.ts` "the promotion stream of a project >
+is a read of the project …": a person bound to one target only got 200 on the
+project's promotion stream instead of 404 `NOT_FOUND`. Cause: the F-07/F-08
+fallback (`#projectRead`) had been applied to `migration.stream.get`, and to
+`migration.bundle.discard` (with `migration.plan` on a target). The local run
+before the push covered the MCP and authoring suites, not the whole
+`apps/server` integration suite, so it was missed.
+
+| Read | Before | Now | Why |
+|---|---|---|---|
+| `GET /projects/{id}/migrations` (stream) | fallback to one target | project check (`#project`), as in Wave 8 | it shows every environment of the project and its state |
+| `POST /projects/{id}/bundles/{id}/discard` | fallback to one target (`migration.plan`) | project check | its refusals (`applied` with `targetIds`, `partially_applied`, `in_use` with `planIds`) speak of every target |
+| `POST /projects/{id}/migrations/lint` | fallback | fallback (unchanged) | submitted text and the project's own bundle stream (ids, `dependsOn`); no target state |
+| `GET /projects/{id}/bundles/{id}`, `…/files/{file}` | fallback | fallback (unchanged) | stored project source only |
+| `GET /projects/{id}/bundles` (list) | project check | project check (unchanged) | was never widened |
+| `POST /sql/classifications` | any target | any target (unchanged) | parses submitted text only |
+
+`http-wave8.int.test.ts` is unchanged (it is the spec). New tests in
+`http-migration-authoring.int.test.ts`: the stream is 404 `NOT_FOUND` for
+the staging-only and the production-only developer and refused to the
+nonprod-restricted key, while the same people still lint and read the bundle
+(and the project developer, the owner and the viewer read the stream); the
+discard is 404 for the staging-only and production-only developers and 200
+for the project developer.
