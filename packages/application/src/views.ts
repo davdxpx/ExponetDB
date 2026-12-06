@@ -1290,16 +1290,20 @@ export function statementFailure(
   const change: ('revise' | 'discard' | 'fix_forward')[] = fixedText
     ? ['fix_forward']
     : ['revise', 'discard']
+  // REV-MIG round 6 (R6-1): a statement timeout (57014 without a lock timeout) meets the same
+  // budget when run again unchanged: the change (a larger statementTimeout, a smaller step) first.
+  const retryLast =
+    kind === 'unknown' || (errorCode === 'MIGRATION_EXECUTION_FAILED' && sqlstate === '57014')
   return {
     ...(condition === null ? {} : { condition }),
     failureKind: kind,
     nextSteps:
       apply === 'partially_applied'
         ? ['resume']
-        : kind === 'transient' || kind === 'environment'
-          ? ['retry', ...change]
-          : kind === 'unknown'
-            ? [...change, 'retry']
+        : retryLast
+          ? [...change, 'retry']
+          : kind === 'transient' || kind === 'environment'
+            ? ['retry', ...change]
             : change,
   }
 }

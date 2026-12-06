@@ -133,7 +133,8 @@ export async function planMigrationRollback(
             systemIdentifier: target.placement?.systemIdentifier ?? null,
           },
           project.scope,
-          { sizes: false },
+          // Round 2 (REV-MIG round 6 P3): the rollback analysis estimates its rewrites by size.
+          { sizes: true },
         ),
       { statementTimeoutMs: 60_000 },
     )
@@ -340,7 +341,15 @@ export async function planMigrationRollback(
         // analysis (one migration and a summary), so a rollback shows its statements, locks and
         // drops. The rollback runs in one transaction on the existing schema: no lock is on a
         // table it creates first.
-        ...rollbackAnalysis(migrationId, analysis.statements, observed, safety, forbidden),
+        ...rollbackAnalysis(
+          migrationId,
+          analysis.statements,
+          observed,
+          safety,
+          forbidden,
+          state.relations,
+          execution.searchPath ?? [],
+        ),
       } as unknown as JsonObject,
       policy,
     },
@@ -770,6 +779,8 @@ function rollbackAnalysis(
   observed: CompatibilityClass,
   safety: 'safe' | 'lossy' | 'unsafe' | null,
   forbidden: number,
+  sizes: ReadonlyMap<string, { readonly bytes: number | null; readonly rows: number | null }>,
+  searchPath: readonly string[],
 ) {
   const lockSeverity = worstSeverity(statements.flatMap((s) => s.locks.map((l) => l.severity)))
   const destructive = statements
@@ -804,18 +815,40 @@ function rollbackAnalysis(
       }
     }
   }
-  // A rollback declared lossy or unsafe loses data (destructive); otherwise its class is observed.
-  const declared: CompatibilityClass =
-    safety === 'lossy' || safety === 'unsafe' ? 'destructive' : observed
+  // What down.sql rewrites, with the estimated size of each relation (as for an apply plan).
+  const rewriteRisk: {
+    relation: string
+    bytes: number | null
+    rows: number | null
+    estimate: true
+  }[] = []
+  for (const s of statements) {
+    if (s.rewrite !== 'table' && s.rewrite !== 'possible') continue
+    for (const l of s.locks) {
+      const [schema, name] = l.on.includes('.') ? l.on.split('.', 2) : [null, l.on]
+      const facts =
+        schema !== null && schema !== undefined
+          ? sizes.get(`${schema}.${name}`)
+          : searchPath.map((p) => sizes.get(`${p}.${name}`)).find((f) => f !== undefined)
+      rewriteRisk.push({
+        relation: l.on.slice(0, 300),
+        bytes: facts?.bytes ?? null,
+        rows: facts?.rows ?? null,
+        estimate: true,
+      })
+    }
+  }
   return {
     perMigration: [
       {
         migrationId,
         statements: statements.map((s) => statementAnalysis(s)),
-        compatibility: { declared, observed, agreement: observed !== 'unknown' },
+        // No agreement: a rollback declares its safety, not a compatibility class, so there is
+        // nothing to compare the observed class with (REV-MIG round 6 P3; shown as observed only).
+        compatibility: { declared: observed, observed },
         destructive,
         lockSeverity,
-        rewriteRisk: [],
+        rewriteRisk,
         conditionalDdl: statements.some((s) => s.conditional),
         structuralExpectations: statements.reduce((n, s) => n + s.expectations.length, 0),
         underivedStatements: statements.filter((s) => s.coverage === 'underived').length,
