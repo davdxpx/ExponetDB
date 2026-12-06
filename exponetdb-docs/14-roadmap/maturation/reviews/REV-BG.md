@@ -686,3 +686,19 @@ next run or by the caller after `CONTROL_PLANE_DEGRADED`.
 before the first audit append (identity first, as everywhere else), or write all notifications
 before any audit event. A test like BG's R8-1 test, with a recipient's sign-out everywhere,
 would pin it.
+
+## 14. Round 10 (`68b45bd..2ea1f14`, 2026-12-06)
+
+**Verdict: merge.** R9-1 is fixed, and the class sweep is complete for the writers that matter. No new finding. One P3 note.
+
+| Focus | Result |
+|---|---|
+| **(1) `breakglass.hold_rows(identities, grants)` granted to serve** | `SECURITY DEFINER`, `search_path = ''`, owner `exdb_migrate`, schema-qualified; it takes only `FOR KEY SHARE` (identities, then grants, each in id order), on rows named in its arguments, and returns a count. It has no update mode. The `'update'` mode of `holdRows` is a plain `SELECT … FOR UPDATE` run as serve, a lock serve could already take (it updates `breakglass.grants`). Only single revoke (after authorization, on the grant it revokes) and revoke-all (an authorized owner or admin, on the open grants it revokes) use it. Serve calls `hold_rows` only with ids computed from the database (the caller, the holder, owners and admins, the grants of a plan or step), never with a client-supplied array; KEY SHARE is a lock serve already takes through any foreign-key insert. A hold delays an owner's or admin's sign-out everywhere, recovery or binding change by at most the holding transaction, cut off by the 30 s statement timeout. The arrays are not capped in SQL, but their size is that of the owner/admin set plus at most one batch of grants. Acceptable. |
+| **(2) completeness** | Writers that reference identities or grants after an audit event go through `recordInProduct`, `queueExternal`, `recordBreakGlassEvent` or `revokeBreakGlassGrant`, which throw `InvariantError` unless the referenced rows are in the `RowHold`. The other foreign-key writers are safe by order (checked one by one): `notify.acknowledgements` is inserted before its audit event; the channel-change delivery and `notify.channels` reference only channel and own-operation rows (nothing locks channels for update); `breakglass.grants`, `activations` and `grant_activation` in an activation reference the activator (already held `FOR SHARE` by `lock_active_owner`) and `registry.targets` (no path locks targets for update); `breakglass.uses` is written under the acceptance's grant lock; sign-out everywhere's revocation insert runs under its identity lock; `activation_proofs` is written in a transaction with no audit event; the DB triggers (`revoke_for_identity`, `end_for_identity`) run inside identity-first transactions. The `InvariantError` check is a convention in the four TypeScript writers: a raw SQL insert elsewhere bypasses it (P3 note below). |
+| **(3) the bundle** | `01M96G9ST4PVC4CPVXT2PFJSH8_breakglass-row-holds` is not on `origin/main`, so generalizing it in place is allowed. It adds one function, is additive, and depends on `notification-outbox`. `verify.sql` checks `EXECUTE` (serve and worker yes, gateway and public no), definer, the empty search path and the owner. `golden:history` (`53eceba`): 21 frozen bundles byte-identical, nothing newly frozen. |
+| **(4) suites on `2ea1f14`** | `typecheck`, `check`, `boundaries`, `golden:check`, `verify:generated`, `secrets` pass. **Whole `apps/server` integration 39 files, 539 passed** (incl. the new R9-1 test); `apps/server` unit 239; registry 19 + 64; auth 137 + 161; operations 17 + 63; control-store 28 + 119. |
+
+**P3 note (R10-1).** The `RowHold` rule is enforced only inside the four writers. A future raw
+`INSERT` into a table that references `auth.identities` or `breakglass.grants`, written after an
+audit event, would not be caught. A repository check (like `boundaries`) that allows such inserts
+only in the listed modules would make the lock-order rule mechanical.
