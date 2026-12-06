@@ -167,7 +167,7 @@ later without changes).
 | `BREAK_GLASS_RULE_NOT_APPLICABLE` | 409 | no | An activation names a rule that cannot apply to the target (a production-only rule on a nonprod target); `details.rules`. |
 | `OPERATION_NOT_FOUND` | 404 | no | |
 | `OPERATION_CONFLICT` | 409 | yes | Exclusivity domain held by `details.blockingOperationId` and the request asked not to wait (`wait: false`, used by inline-plan actions); by default an accepted operation waits in `queued` with `waitingFor` instead. |
-| `OPERATION_NOT_CANCELABLE` | 409 | no | Wave 6: only an operation that has not started (`awaiting_approval`, `queued`) can be canceled; `details.state` names the state it is in. A running operation is never interrupted. |
+| `OPERATION_NOT_CANCELABLE` | 409 | no | Wave 6: only an operation that has not started (`awaiting_approval`, `queued`) can be canceled; `details.state` names the state it is in, and the remediation follows it: an operation already canceled, succeeded, failed or verification-failed has nothing to cancel (resolution `none`, maturation AGT, UXT-5 N5). A running operation is never interrupted. |
 | `OPERATION_NOT_RETRYABLE` | 409 | no | Wave 6: only an operation in `needs_attention` whose change was applied and whose verification errored or never finished (`error`, `pending`) can be verified again; `details.state` names the state it is in. |
 | `OPERATION_NOT_RELEASABLE` | 409 | no | [DECIDED] (VC-006, 2026-11-02): only an operation in `needs_attention` can be force-released (`operation.force_release`); `details.state` names the state it is in. |
 | `OPERATION_CANCELLED` | 409 | no | |
@@ -256,7 +256,7 @@ later without changes).
 
 | Code | Status | R | Meaning |
 |---|---|---|---|
-| `TARGET_NOT_FOUND` | 404 | no | |
+| `TARGET_NOT_FOUND` | 404 | no | The remediation names `whoami`, which shows the consent's tiers and targets: a target outside the caller's roles or consent answers exactly like an unknown one (maturation AGT, UXT-5 F4). |
 | `TARGET_SUSPENDED` | 409 | no | Writes blocked; reason in details. |
 | `TARGET_OBSERVED_ONLY` | 409 | no | [DECIDED] (ADR-0039) The target is observed: catalog, statistics, session and drift reads only, as the observer. Data reads, raw statements and every plan that writes (migrations, diagnostics actions, a managed registration of the same target) are refused at plan time. |
 | `TARGET_UNAVAILABLE` | 503 | yes | Cannot connect (network, server down). Never reported as empty data. |
