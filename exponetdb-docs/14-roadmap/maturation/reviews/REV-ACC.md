@@ -318,3 +318,89 @@ Only these hand-written changes:
 | `apps/web` | 2553 passed (including the parity test) |
 
 The integration suites were re-run after the test containers had stopped; the first attempt failed only with `ECONNREFUSED`.
+
+## Round 4 (2026-12-06): BG's changes to ACC's lapsed-binding sweep
+
+Scope: `git diff 72260235 de6fe468 -- packages/auth packages/application/src/dispatch.ts packages/control-store`. `72260235` is `main` with ACC (#87) merged. `de6fe468` is the head of `feat/maturation-break-glass` after it merged `main` (#89). The focus is ACC's code that BG changed:
+
+- `expiry.ts`
+- `RoleBindingCreateKind` and `RoleBindingDeleteKind`
+- the erase lock
+- the dispatch merge
+- the bundle chain
+
+### Verdict
+
+**Merge.** I found no P0 to P2 defect. BG's change removes a real deadlock, which I confirmed below. I found no remaining lock cycle among:
+
+- the sweep
+- binding create
+- binding removal
+- erase
+- break-glass activation
+- the identity writers that append audit
+
+Two P3 notes follow.
+
+### What changed
+
+- **Sweep (`expireLapsedBindings`):**
+  - The candidate `SELECT` no longer locks (`FOR UPDATE SKIP LOCKED` is removed).
+  - It then locks all candidate identities in one statement, `ORDER BY identity_id FOR UPDATE`, before any binding write or audit append.
+  - The mark re-checks `state = 'active' AND expires_at <= clock_timestamp()`.
+- **Binding create and removal:** both call `lockIdentityFirst` before their binding writes. Create then calls the filtered sweep, which re-locks the same identity (a no-op) before ACC's `INSERT`. Removal resolves the identity through the binding id.
+- **Erase:** `endBreakGlassOfIdentity` runs first; `breakglass.end_for_identity` takes the identity FOR UPDATE.
+- **Dispatch:** BG's grant check (`breakGlassGrantEnded`) runs before ACC's access-kind branch and applies to every plan. ACC's lines are unchanged: `authorityOnly`, the skipped registry re-check for access kinds, `planAuthorityHolds` and `approvalsHold`.
+
+### Lock order
+
+**Evidence that the old order deadlocked (CONFIRMED).** With `72260235`'s `expiry.ts` restored, BG's new test in `binding-expiry.int.test.ts` fails with `40P01 deadlock detected` (`control_store_serialization_failure`). The test holds the identity in a superuser transaction, starts the sweep, then locks the binding. The old sweep marked the binding first, and the frozen revision trigger then wanted the identity. With `de6fe468`'s code the same test passes.
+
+**Search for remaining cycles.** The resources are identity rows, binding rows and the global audit chain advisory lock (`pg_advisory_xact_lock`, held until commit). The new sweep takes them in this order:
+
+1. identities of the batch, sorted, FOR UPDATE
+2. bindings, by UPDATE
+3. identity again, through the revision trigger (already held)
+4. the chain lock, through the audit append
+
+A cycle needs a transaction that holds the chain lock or a binding and then waits for an identity in the batch, or one that takes several identities in another order. I checked:
+
+| Path | Order | Result |
+|---|---|---|
+| Binding create | identity → filtered sweep (same identity) → audit → INSERT → trigger (held) → audit | consistent |
+| Binding removal | identity → binding → audit | consistent |
+| Erase | `end_for_identity` (identity FOR UPDATE) → sessions, bindings, factors → audit | consistent |
+| Break-glass activation | step-up match and proof claim (no audit; the step-up `redeem` audit comes later) → advisory activation lock → `lock_active_owner`: own identity FOR SHARE → own owner bindings FOR SHARE → epochs | one identity only; owner bindings never expire (CHECK `role_bindings_owner_never_expires`), so the sweep never holds them; no audit before the identity |
+| Every writer of `auth.identities` in `auth/src`: login (`readIdentity … forUpdate` first), recovery completion and redeem (`end_for_identity` first), enrollment complete (invitation branch: identity UPDATE before any audit; setup branch: the bootstrap binding takes the identity through the trigger before its audit), disable (`readIdentity forUpdate` → UPDATE → audit), operator recover-owner (`end_for_identity` first), operator e-mail change (identity → audit), service-account creation (responsible person FOR SHARE first) | identity before the chain lock in all of them | consistent |
+
+No path locks several identities except the sweep, which sorts them.
+
+### Correctness of the sweep
+
+- **No lost expiry.** Candidates are read without a lock. A candidate that another transaction revoked or marked while the sweep waited fails the guarded UPDATE (`rowCount 0`) and is skipped. A candidate that is still lapsed is marked. Anything beyond the 500 limit waits for the next run, and authority already ignores it through `liveBinding`, so a late mark changes no access.
+- **No expiry of a renewed binding.** `expires_at` is immutable (`role_binding_expiry_guard`). A renewal is a new binding with a new id, which never appears in the candidate set while it is live. The added `expires_at <= clock_timestamp()` in the UPDATE is redundant but harmless.
+- **Batch limit and attribution** are unchanged: 500 per run, oldest end first, one `access.role_binding.expired` event per binding as `system:worker`, with the subject and identity label as ACC designed it.
+
+### Throughput (P3)
+
+- **R-14 · P3 · CONFIRMED (code): head-of-line blocking replaces skipping.**
+  - The task runs on one worker at a time under a maintenance lease (`worker-tasks.ts`), so `SKIP LOCKED` never parallelized sweeps. Its only effect was to skip bindings that another transaction held.
+  - Now one identity held by a long transaction makes the whole batch of up to 500 wait, bounded by the store's `statement_timeout` (30 s). The run then fails and retries a minute later.
+  - Identity locks are short in practice, and a lapsed binding grants nothing in the meantime, so the impact is only a delayed mark and audit event.
+  - Optional fix: `SELECT … FOR UPDATE SKIP LOCKED` on the identities, then mark only the bindings of the identities actually locked.
+- **R-15 · P3 · note: removal resolves the identity through a binding read before the lock.** `lockIdentityFirst({bindingId})` reads `role_bindings` in a subquery without locking it, then locks the identity. A binding's `identity_id` never changes (frozen guard), so the target is stable. A missing id locks nothing, and the UPDATE then affects 0 rows. Correct as written.
+
+### Bundles
+
+- BG adds `01M93WN10PSR255YCCAVMG5VK7_breakglass-lifecycle` (depends on ACC's `01M9426BME9AS2JV2C8Y5PZYD2`) and `01M93WN1ZZDNKQ52TNYJ73X5JG_notification-outbox` (depends on `breakglass-lifecycle`).
+- ACC's bundle files are untouched in the diff. Its own `dependsOn` (`01M93WHEXTQ6JKYEVVJ236EH20`, `01M9448J7KT2DYMG3G1RGW5ASH`) is as on `main`.
+- The chain is linear, with no cycle and no second child of ACC's bundle on this branch. `registry-schema.int.test.ts` lists both new ids, and the control-store integration suite passes, including the upgrade test.
+- ACC's bundle has a new dependent, so any other branch that also chains onto ACC's bundle must be re-chained at integration. This was already noted in ACC's report.
+
+### Checks (round 4, `de6fe468`, local containers)
+
+| Check | Result |
+|---|---|
+| `packages/auth` integration | 161 passed (12 files) |
+| `packages/control-store` integration | 119 passed (10 files) |
+| BG's new deadlock test against `72260235`'s `expiry.ts` | fails with `40P01`; file restored afterwards |
