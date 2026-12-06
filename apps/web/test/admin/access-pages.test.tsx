@@ -13,6 +13,7 @@ import {
   expectInert,
   HOSTILE,
   json,
+  ME,
   mountApp,
   OTHER,
   PLAN,
@@ -36,10 +37,20 @@ function peopleWorld(): World {
   return world
 }
 
+/** A person's row in the list, or the body of their page when it is open. */
 function card(id: string): HTMLElement {
-  const found = document.querySelector<HTMLElement>(`li[data-identity="${id}"]`)
+  const found = document.querySelector<HTMLElement>(`[data-identity="${id}"]`)
   if (found === null) throw new Error(`no card ${id}`)
   return found
+}
+
+const PERSON = `/access/people/${OTHER}`
+
+/** Opens the "Invite person" sheet from the page header and returns its form. */
+async function openInvite(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+  await user.click(screen.getAllByRole('button', { name: 'Invite person' })[0] as HTMLElement)
+  await screen.findByRole('dialog', { name: 'Invite a person' })
+  return document.getElementById('invite-person') as HTMLElement
 }
 
 describe('the People page', () => {
@@ -57,14 +68,33 @@ describe('the People page', () => {
     const { container } = mountApp('/access/people', world)
     expect(await screen.findByRole('heading', { level: 1, name: 'People' })).toBeInTheDocument()
     await waitFor(() => expect(card(OTHER)).toBeInTheDocument())
-    expect(card(OTHER).querySelector('h2')?.textContent).toContain('<script>')
+    // One row per person whose name is the row's one link to their page.
+    const link = within(card(OTHER)).getByRole('link')
+    expect(link).toHaveAttribute('href', PERSON)
+    expect(link.textContent).toContain('<script>')
     expect(card(OTHER).textContent).toContain('⟨U+202E⟩')
     expect(card('idn_01JZ0000000000000000000003').textContent).toContain('⟨U+200B⟩')
-    expect(document.querySelector('li[data-identity="idn_01JZ0000000000000000000004"]')).toBeNull()
+    expect(document.querySelector('[data-identity="idn_01JZ0000000000000000000004"]')).toBeNull()
     expectInert(container)
-    expect(card(OTHER).textContent).toContain('Developer')
-    expect(card(OTHER).textContent).toContain('Product prd_01JZ0000000000000000000001')
+    await waitFor(() => expect(card(OTHER).textContent).toContain('Developer'))
+    // The list holds no role form and no lifecycle action: they are on the person's page.
+    expect(screen.queryByRole('form', { name: 'Plan a role binding' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Disable|Plan erasure/ })).toBeNull()
     expect(await axeViolations(container)).toEqual([])
+    cleanup()
+
+    const page = mountApp(PERSON, world)
+    const heading = await screen.findByRole('heading', { level: 1, name: /script/ })
+    expect(heading.textContent).toContain('<script>')
+    await waitFor(() =>
+      expect(card(OTHER).textContent).toContain('Product prd_01JZ0000000000000000000001'),
+    )
+    expect(screen.getByRole('region', { name: 'Lifecycle' })).toBeInTheDocument()
+    // The factors are statements one per line, never joined by separator characters.
+    expect(card(OTHER).querySelectorAll('[data-factors] li')).toHaveLength(4)
+    expect(card(OTHER).textContent).not.toContain(' · ')
+    expectInert(page.container)
+    expect(await axeViolations(page.container)).toEqual([])
   })
 
   it('shows loading, then a failed read as a failure and never as an empty list', async () => {
@@ -114,7 +144,15 @@ describe('the People page', () => {
     world.on('GET', '/api/v1/role-bindings', () => problem(503, 'CONTROL_PLANE_DEGRADED', 'Down.'))
     mountApp('/access/people', world)
     await waitFor(() => expect(card(OTHER)).toBeInTheDocument())
-    expect(card(OTHER).textContent).toContain('The role bindings could not be read')
+    await waitFor(() =>
+      expect(card(OTHER).querySelector('[data-roles]')).toHaveTextContent('Not read'),
+    )
+    expect(card(OTHER).textContent).not.toContain('No role')
+    cleanup()
+    mountApp(PERSON, world)
+    await waitFor(() =>
+      expect(card(OTHER).textContent).toContain('The role bindings could not be read'),
+    )
     expect(card(OTHER).textContent).not.toContain('No role.')
   })
 
@@ -123,6 +161,12 @@ describe('the People page', () => {
     world.on('GET', '/api/v1/role-bindings', { items: [], nextCursor: 'more' })
     mountApp('/access/people', world)
     await waitFor(() => expect(card(OTHER)).toBeInTheDocument())
+    await waitFor(() =>
+      expect(card(OTHER).querySelector('[data-roles]')).toHaveTextContent('Not all read'),
+    )
+    expect(card(OTHER).textContent).not.toContain('No role')
+    cleanup()
+    mountApp(PERSON, world)
     await waitFor(() => expect(card(OTHER).textContent).toContain('not all bindings were read'))
     expect(card(OTHER).textContent).not.toContain('No role.')
     cleanup()
@@ -150,11 +194,20 @@ describe('the People page', () => {
     })
     const { queryClient } = mountApp('/access/people', world)
     await waitFor(() => expect(card(OTHER)).toBeInTheDocument())
+    // No invitation form below the list: the header opens the sheet.
+    expect(document.getElementById('invite-person')).toBeNull()
+    const form = await openInvite(user)
     // jsdom: the shell's resize handle takes pointer focus, so fields are filled as one change.
-    fireEvent.change(screen.getByLabelText('Address'), { target: { value: 'new@example.test' } })
-    await user.click(screen.getByRole('button', { name: 'Invite person' }))
+    fireEvent.change(within(form).getByLabelText('Address'), {
+      target: { value: 'new@example.test' },
+    })
+    await user.click(within(form).getByRole('button', { name: 'Invite person' }))
     await confirmWithCode(user)
     expect(await screen.findByText(LINK)).toBeInTheDocument()
+    // The sheet closed; the link is shown once on the page.
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Invite a person' })).toBeNull(),
+    )
     expect(screen.getByText(/No e-mail channel is configured/)).toBeInTheDocument()
     expect(world.changes.filter((r) => r.path === '/api/v1/identities')).toHaveLength(2)
     expect(world.changes.at(-1)?.body).toEqual({ email: 'new@example.test' })
@@ -173,9 +226,14 @@ describe('the People page', () => {
     const world = peopleWorld()
     mountApp('/access/people', world)
     await waitFor(() => expect(card(OTHER)).toBeInTheDocument())
-    fireEvent.change(screen.getByLabelText('Address'), { target: { value: 'not an address' } })
-    await user.click(screen.getByRole('button', { name: 'Invite person' }))
-    expect(await screen.findByText('Enter an address like name@example.com.')).toBeInTheDocument()
+    const form = await openInvite(user)
+    fireEvent.change(within(form).getByLabelText('Address'), {
+      target: { value: 'not an address' },
+    })
+    await user.click(within(form).getByRole('button', { name: 'Invite person' }))
+    expect(
+      await within(form).findByText('Enter an address like name@example.com.'),
+    ).toBeInTheDocument()
     expect(world.changes).toEqual([])
   })
 
@@ -190,7 +248,7 @@ describe('the People page', () => {
       })
       return { status: 201, json: plan() }
     })
-    const { router } = mountApp('/access/people', world)
+    const { router } = mountApp(PERSON, world)
     await waitFor(() => expect(card(OTHER)).toBeInTheDocument())
     const form = within(card(OTHER)).getByRole('form', { name: 'Plan a role binding' })
     await user.selectOptions(within(form).getByLabelText('Applies to'), 'target')
@@ -213,12 +271,27 @@ describe('the People page', () => {
       json: plan(),
     })
     world.on('POST', `/api/v1/identities/${OTHER}/erasure-plans`, { status: 201, json: plan() })
-    const { router } = mountApp('/access/people', world)
+    const { router } = mountApp(PERSON, world)
     await waitFor(() => expect(card(OTHER)).toBeInTheDocument())
 
     await user.click(within(card(OTHER)).getByRole('button', { name: 'Plan erasure' }))
     const erase = await screen.findByRole('alertdialog', { name: 'Plan erasing this person' })
     expect(erase.textContent).toContain('critical plan')
+    // A critical plan: the person's name is typed, and the dialog says what the erasure removes.
+    expect(within(erase).getByRole('button', { name: 'Create erasure plan' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    expect(within(erase).getByLabelText(/To confirm, type the person's name/)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(erase.querySelector('[data-impact="bindings"]')).toHaveTextContent(
+        'Its active role bindings: 1',
+      ),
+    )
+    expect(erase.querySelector('[data-impact="grants"]')).toBeInTheDocument()
+    expect(erase.textContent).toContain('Revoked in the same step (reason: identity erased)')
+    expect(erase.textContent).not.toMatch(/not revoked|records stay/)
+    expect(erase.querySelector('[data-impact="api-keys"]')).toBeNull()
     expect(world.changes).toEqual([])
     expect(await axeViolations(document.body)).toEqual([])
     await user.click(within(erase).getByRole('button', { name: 'Cancel' }))
@@ -248,7 +321,7 @@ describe('the People page', () => {
       `/api/v1/identities/${OTHER}/disable`,
       json(200, identity({ state: 'disabled' })),
     )
-    mountApp('/access/people', world)
+    mountApp(PERSON, world)
     await waitFor(() => expect(card(OTHER)).toBeInTheDocument())
     await user.click(within(card(OTHER)).getByRole('button', { name: 'Disable' }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Disable this person' })
@@ -268,9 +341,13 @@ describe('the People page', () => {
     mountApp('/access/people', world)
     await waitFor(() => expect(card(OTHER)).toBeInTheDocument())
     expect(screen.queryByRole('button', { name: 'Invite person' })).toBeNull()
+    cleanup()
+    mountApp(PERSON, world)
+    await waitFor(() => expect(card(OTHER)).toBeInTheDocument())
     for (const name of ['Disable', 'Plan erasure', 'Create plan to bind role', /^Remove role/]) {
       expect(within(card(OTHER)).queryByRole('button', { name })).toBeNull()
     }
+    expect(screen.queryByRole('region', { name: 'Lifecycle' })).toBeNull()
   })
 })
 
@@ -383,12 +460,21 @@ describe('the Connected applications page', () => {
   it('reads another state when the filter changes', async () => {
     const user = userEvent.setup()
     const world = appsWorld()
-    mountApp('/access/connected-apps', world)
+    const { router } = mountApp('/access/connected-apps', world)
     await waitFor(() => expect(grantCard()).toBeInTheDocument())
     world.on('GET', '/api/v1/grants', { items: [], nextCursor: null })
     await user.selectOptions(screen.getByLabelText('Show'), 'revoked')
     expect(await screen.findByText('No grants')).toBeInTheDocument()
     expect(world.reads('/api/v1/grants').at(-1)?.search.get('state')).toBe('revoked')
+    // The filter is in the address; a link to it opens the same view.
+    expect(router.state.location.search).toEqual({ state: 'revoked' })
+    cleanup()
+    const linked = appsWorld()
+    mountApp('/access/connected-apps?state=expired', linked)
+    await waitFor(() =>
+      expect(linked.reads('/api/v1/grants').at(-1)?.search.get('state')).toBe('expired'),
+    )
+    expect(screen.getByLabelText('Show')).toHaveValue('expired')
     expect(T0).toBeDefined()
   })
 })
@@ -483,3 +569,53 @@ function installation(extra: Record<string, unknown>): Record<string, unknown> {
     ...extra,
   }
 }
+
+describe('a person page by state and by who looks (REV-WEB2 F-3, F-8)', () => {
+  it('never says an erased or disabled person can sign in', async () => {
+    const world = peopleWorld()
+    world.on('GET', '/api/v1/identities', {
+      items: [identity({ state: 'erased', email: null, displayName: null })],
+      nextCursor: null,
+    })
+    world.on('GET', '/api/v1/role-bindings', { items: [], nextCursor: null })
+    mountApp(PERSON, world)
+    const none = await waitFor(() => {
+      const found = card(OTHER).querySelector('[data-bindings="none"]')
+      if (found === null) throw new Error('no empty roles')
+      return found
+    })
+    expect(none).toHaveTextContent('An erased identity holds no role.')
+    expect(card(OTHER).textContent).not.toContain('can sign in')
+    cleanup()
+    const disabled = peopleWorld()
+    disabled.on('GET', '/api/v1/identities', {
+      items: [identity({ state: 'disabled' })],
+      nextCursor: null,
+    })
+    disabled.on('GET', '/api/v1/role-bindings', { items: [], nextCursor: null })
+    mountApp(PERSON, disabled)
+    await waitFor(() =>
+      expect(card(OTHER).querySelector('[data-bindings="none"]')).toHaveTextContent(
+        'A disabled person cannot sign in.',
+      ),
+    )
+  })
+
+  it('offers no removal of your own roles and no disable or erase of yourself', async () => {
+    const world = peopleWorld()
+    world.on('GET', '/api/v1/identities', { items: [identity({ id: ME })], nextCursor: null })
+    world.on('GET', '/api/v1/role-bindings', {
+      items: [binding({ identityId: ME })],
+      nextCursor: null,
+    })
+    mountApp(`/access/people/${ME}`, world)
+    await waitFor(() => expect(card(ME).querySelector('[data-binding]')).not.toBeNull())
+    expect(within(card(ME)).queryByRole('button', { name: /^Remove role/ })).toBeNull()
+    expect(within(card(ME)).queryByRole('button', { name: /Disable|Plan erasure/ })).toBeNull()
+    expect(
+      within(screen.getByRole('region', { name: 'Lifecycle' })).getByText(
+        /You cannot disable, erase or remove your own roles here/,
+      ),
+    ).toBeInTheDocument()
+  })
+})

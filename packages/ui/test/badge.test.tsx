@@ -7,7 +7,7 @@ import { Badge } from '../src/badge.tsx'
 import { axeViolations } from './support/axe.ts'
 
 const VARIANTS = {
-  default: 'border-strong',
+  default: 'bg-surface-200',
   warning: 'text-warning-600',
   success: 'text-success-600',
   destructive: 'text-destructive',
@@ -28,7 +28,17 @@ describe('Badge', () => {
   it('uses the default variant', () => {
     render(<Badge>Draft</Badge>)
 
-    expect(screen.getByText('Draft')).toHaveClass('border-strong', 'bg-surface-75')
+    expect(screen.getByText('Draft')).toHaveClass('bg-surface-200', 'text-foreground-light')
+  })
+
+  it('is a quiet 12 px label in sentence case without a hairline, in every variant', () => {
+    for (const variant of Object.keys(VARIANTS) as (keyof typeof VARIANTS)[]) {
+      render(<Badge variant={variant}>{`Label ${variant}`}</Badge>)
+      const badge = screen.getByText(`Label ${variant}`)
+      expect(badge).toHaveClass('text-xs')
+      expect(badge).not.toHaveClass('uppercase')
+      expect(badge.className).not.toMatch(/(^|\s)border(\s|$)|text-\[9px\]/)
+    }
   })
 
   it('merges a className and passes other attributes through', () => {
@@ -40,7 +50,7 @@ describe('Badge', () => {
 
     const badge = screen.getByTestId('badge')
     expect(badge).toHaveClass('px-4')
-    expect(badge).not.toHaveClass('px-[5.5px]')
+    expect(badge).not.toHaveClass('px-2')
     expect(badge).toHaveAttribute('title', 'Applied')
   })
 
