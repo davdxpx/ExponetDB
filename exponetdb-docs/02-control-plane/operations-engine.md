@@ -936,15 +936,38 @@ Wave 6 notification rule above ("refused without a channel"):
   reviews, escalation, the sweep of plans under ended grants) handles up to
   100 grants in one transaction. Before its first event insert, plan or
   operation lock or audit event, a step holds every grant row it will touch
-  for key share in grant-id order through `breakglass.hold_grants` (bundle
-  `breakglass-worker-grant-hold`; the worker has no row-lock privilege on
-  grants, the function is executable by the worker only). Before, the
+  for key share in grant-id order through `breakglass.hold_rows` (bundle
+  `breakglass-row-holds`; the worker has no row-lock privilege on grants;
+  serve and the worker may execute it). Before, the
   event insert of the step's second grant took that grant's key share
   through its foreign key while the worker already held the audit chain from
   the first, and an acceptance or a revoke-all holding the second grant for
   update and then wanting the chain deadlocked with it (detected, the step
   failed closed and ran again a minute later). Now the worker waits for such
   a holder before it holds anything the holder wants. `[DECIDED]`
+- **One lock order for identities, grants, work and audit (REV-BG R9-1,
+  2026-12-06).** A row written with a foreign key takes the referenced row's
+  key share, and a key share waits for an update lock. Every path takes its
+  locks in this order, and never takes a lock on an identity or grant row
+  after the audit chain: `[DECIDED]`
+
+  | # | Resource | Locked by (mode) |
+  |---|---|---|
+  | 1 | identity rows (`auth.identities`), id order | update: sign-out everywhere, recovery (self-service, recovery code, recovery link, operator), erasure (all through `end_for_identity` or first in the transaction), identity disable, role-binding create and delete, the binding-expiry sweep (id order). Share: an activation (`lock_active_owner`). Key share: `breakglass.hold_rows` (activation recipients, revoke, revoke-all, approval and batch approval, the worker's system revocations, reviews, escalation and delivery abandonment), and the foreign key of an approval row written before the audit |
+  | 2 | owner bindings, sign-out epoch, session or OAuth grant of one person | share: an activation (`lock_active_owner`), after the person; updated by binding changes and sign-outs after the person |
+  | 3 | grant rows (`breakglass.grants`), id order | update: revoke, revoke-all (all its grants at once), an acceptance under a grant. Share: an approval and a batch approval (after the approver's identity). Key share: `hold_rows` (every worker lifecycle step); the foreign keys of grant events, revocations, notifications, deliveries and uses, all taken after the grant is held. Row update without a lock first: the revocation trigger, after the identity |
+  | 4 | plan and operation rows | update: acceptance, approval, dispatch, `stopWorkUnderGrant` (skip locked) |
+  | 5 | the audit chain (advisory lock) | every audit append; last |
+
+  Tables nobody locks for update (activations, channels, notifications,
+  targets, re-authentication events; sessions only for share) take their
+  key shares at any point. `notify.deliveries` is locked for update only by
+  the worker's claim and abandonment, which hold nothing else first. In
+  code the rule is enforced for the writes that reference identities or
+  grants after an audit event: a notification, a delivery, a grant event and
+  a revocation take a `RowHold` (`holdRows`, `packages/registry`) and throw
+  an invariant error when a referenced row was not held, so a new path
+  cannot skip the hold silently.
 - **Role-binding changes (REV-BG N-7, 2026-12-06).** The worker's role-binding
   create and delete (owner removal among them) lock the identity the binding
   concerns `FOR UPDATE` before they write the binding. The frozen revision

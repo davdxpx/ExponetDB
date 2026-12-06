@@ -1446,6 +1446,47 @@ describe('revocation', () => {
     expect([changed.status, changed.body.code]).toEqual([422, 'IDEMPOTENCY_KEY_REUSED'])
   })
 
+  it('R9-1: holds every person it tells before its audit event, so a sign-out holding one of them never deadlocks with it', async () => {
+    const id = await grant({ target: nonprodTarget })
+    await ageReauth()
+    const outcome = await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      // A sign-out everywhere (or a recovery, an erasure, a binding change) holds the holder's
+      // identity for update ...
+      await c.query('SELECT 1 FROM auth.identities WHERE identity_id = $1 FOR UPDATE', [
+        owner.identityId,
+      ])
+      // ... an admin revokes the grant meanwhile (it wrote its audit event and then waited for
+      // the holder's key share to notify the holder: 40P01) ...
+      const revoke = admin.browser
+        .call('POST', `/api/v1/break-glass-grants/${id}/revoke`, { reason: 'Not needed.' })
+        .then((r) => (r.status === 200 ? 'ok' : `${r.status} ${r.text}`))
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      // ... and the sign-out then wants the audit chain and commits; no deadlock is detected.
+      const held = await c
+        .query('SELECT pg_advisory_xact_lock($1::int, $2::int)', [
+          AUDIT_CHAIN_LOCK.key1,
+          AUDIT_CHAIN_LOCK.key2,
+        ])
+        .then(
+          () => 'ok',
+          (error: unknown) => String((error as { code?: string }).code ?? error),
+        )
+      await c.query(held === 'ok' ? 'COMMIT' : 'ROLLBACK')
+      return [held, await revoke]
+    })
+    expect(outcome).toEqual(['ok', 'ok'])
+    expect(await auditOf('breakglass.revoked', id)).toHaveLength(1)
+    const told = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT count(*)::int AS n FROM notify.notifications
+          WHERE grant_id = $1 AND kind = 'breakglass.revoked' AND recipient_identity_id = $2`,
+        [id, owner.identityId],
+      ),
+    )
+    expect(told.rows[0]?.n).toBe(1)
+  })
+
   it('stops everything with revoke-all, an emergency stop', async () => {
     const a = await activate(
       owner,
