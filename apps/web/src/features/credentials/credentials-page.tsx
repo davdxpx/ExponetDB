@@ -11,7 +11,7 @@ import {
   SelectValue,
   toast,
 } from '@exponetdb/ui'
-import { formatUtc, KeyValueList, ObservedTime, useLinkComponent } from '@exponetdb/ui-patterns'
+import { DeadlineTime, formatUtc, KeyValueList, useLinkComponent } from '@exponetdb/ui-patterns'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { InterstitialLayout } from '../../layouts/interstitial-layout.tsx'
@@ -446,8 +446,8 @@ function CredentialForm({
                   </p>
                   {bound?.waitUntil === null || bound?.waitUntil === undefined ? null : (
                     <p className="text-sm" data-statement-deadline="">
-                      {t('credentials.statement.deadline')}{' '}
-                      <ObservedTime observedAt={bound.waitUntil} withDate />
+                      {t('credentials.statement.deadline', { version: statement.version })}{' '}
+                      <DeadlineTime at={bound.waitUntil} />
                     </p>
                   )}
                   <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded bg-surface-200 p-2 font-mono text-xs">

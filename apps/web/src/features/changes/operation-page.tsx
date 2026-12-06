@@ -509,7 +509,10 @@ function OperationView({
           />
         </>
       )}
-      <VerificationFailuresBlock runs={operation.verifications ?? []} />
+      <VerificationFailuresBlock
+        runs={operation.verifications ?? []}
+        targetPath={operation.subject.targetPath}
+      />
       <OperationFacts operation={operation} plan={plan} clientName={clientName} />
     </PlanFrame>
   )
@@ -1027,11 +1030,55 @@ const FAILURES_SHOWN = 50
  * expectations, the open ones first. Names from the catalog and the files
  * are shown as untrusted text.
  */
+/**
+ * Each layer of a run that checked something, with its own counts (UXT-1 round 2 N-01: the
+ * structural counts alone read "0 of 4 failed" beside a failed verify.sql check).
+ */
+function layerLines(run: VerificationRun): readonly { layer: string; text: string }[] {
+  const ran = (l: VerificationRun['structural']) => l.status !== 'skipped' && l.checks > 0
+  return [
+    ran(run.structural)
+      ? {
+          layer: 'structural',
+          text: t('changes.verification.layer.structural', {
+            failed: run.structural.failed,
+            checks: run.structural.checks,
+            excused: run.structural.excused ?? 0,
+          }),
+        }
+      : null,
+    ran(run.runtime)
+      ? {
+          layer: 'runtime',
+          text: t('changes.verification.layer.runtime', {
+            failed: run.runtime.failed,
+            checks: run.runtime.checks,
+          }),
+        }
+      : null,
+    ran(run.engine)
+      ? {
+          layer: 'engine',
+          text: t('changes.verification.layer.engine', {
+            failed: run.engine.failed,
+            checks: run.engine.checks,
+          }),
+        }
+      : null,
+  ].filter((line) => line !== null)
+}
+
 function VerificationFailuresBlock({
   runs,
+  targetPath,
 }: {
   readonly runs: readonly VerificationRun[]
+  readonly targetPath: string | null
 }): ReactNode {
+  const Link = useLinkComponent()
+  const history =
+    targetPath === null ? undefined : targetHrefOf(targetPath, '/migrations?view=history')
+  const draft = targetPath === null ? undefined : targetHrefOf(targetPath, '/sql?mode=draft')
   const shown = runs.filter(
     (r) =>
       r.status !== 'passed' ||
@@ -1063,14 +1110,16 @@ function VerificationFailuresBlock({
             className="flex flex-col gap-2"
             data-verification={run.verificationId}
           >
-            <p className="m-0 text-sm">
-              {t('changes.verification.summary', {
-                migration: run.migrationId,
-                failed: run.structural.failed,
-                checks: run.structural.checks,
-                excused: run.structural.excused ?? 0,
-              })}
+            <p className="m-0 text-sm font-medium">
+              {t('changes.verification.of', { migration: run.migrationId })}
             </p>
+            <ul className="m-0 flex list-none flex-col gap-1 p-0 text-sm">
+              {layerLines(run).map((line) => (
+                <li key={line.layer} data-verification-layer={line.layer}>
+                  {line.text}
+                </li>
+              ))}
+            </ul>
             {run.engine.status === 'failed' && run.engine.firstFailure !== null ? (
               <p className="m-0 text-sm text-foreground-light">
                 {t('changes.verification.engineFailed', { name: run.engine.firstFailure.name })}
@@ -1145,6 +1194,22 @@ function VerificationFailuresBlock({
           </div>
         )
       })}
+      {shown.some((run) => run.status !== 'passed') ? (
+        <p className="m-0 text-sm" data-verification-next="true">
+          {t('changes.verification.next')}{' '}
+          {history === undefined ? null : (
+            <Link href={history} className="text-primary underline focus-ring">
+              {t('changes.verification.nextHistory')}
+            </Link>
+          )}
+          {history === undefined || draft === undefined ? null : ' · '}
+          {draft === undefined ? null : (
+            <Link href={draft} className="text-primary underline focus-ring">
+              {t('changes.verification.nextDraft')}
+            </Link>
+          )}
+        </p>
+      ) : null}
     </PlanBlock>
   )
 }

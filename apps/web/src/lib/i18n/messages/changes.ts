@@ -134,8 +134,15 @@ export const changesMessages = {
   'changes.migrations.statement': 'At statement {index}',
   'changes.migrations.sqlstate': 'SQLSTATE',
   'changes.verification.title': 'What the verification found',
-  'changes.verification.summary':
-    '{migration}: {failed} of {checks} expectations failed, {excused} excused by review decisions.',
+  'changes.verification.of': 'Migration {migration}',
+  'changes.verification.layer.structural':
+    'Schema expectations: {failed} of {checks} failed, {excused} excused by review decisions.',
+  'changes.verification.layer.runtime': 'Checks of verify.sql: {failed} of {checks} failed.',
+  'changes.verification.layer.engine': 'Engine checks: {failed} of {checks} failed.',
+  'changes.verification.next':
+    'The change is applied and stays applied: nothing was rolled back. "Verify again" runs the same checks, so it helps only when what they look at has changed. If verify.sql is wrong, or the change is, fix it with a follow-up migration that depends on this one; where the bundle has a down.sql, a rollback can be planned from the migration history.',
+  'changes.verification.nextHistory': 'Open the migration history',
+  'changes.verification.nextDraft': 'Draft a follow-up in the SQL editor',
   'changes.verification.engineFailed': 'Engine check failed: {name}',
   'changes.verification.acceptedThrough':
     'The schema was accepted as the verified state of {last} (migrations applied after the baseline: {count}).',

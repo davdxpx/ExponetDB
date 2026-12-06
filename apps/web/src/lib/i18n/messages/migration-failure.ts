@@ -8,7 +8,7 @@ export const migrationFailureMessages = {
     'PostgreSQL’s message is not kept, because it can quote row values. To read it, run the statement where you may read the data, for example as a draft in the SQL editor on a nonprod copy.',
   'migrationFailure.steps.for': 'For the migration',
   'migrationFailure.step.retry':
-    'The failure is transient (a lock timeout, deadlock or serialization failure): plan the same revision again from the pending migrations.',
+    'The same revision can run again once the cause is gone: a lock timeout, deadlock or serialization failure clears by itself, anything else (a missing table, say) needs what it uses to exist first. Then plan it again from the pending migrations.',
   'migrationFailure.step.retryLink': 'Open the pending migrations',
   'migrationFailure.step.resume':
     'It stopped part-way: plan its resume from the warning in the migration history.',

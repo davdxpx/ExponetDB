@@ -1,6 +1,12 @@
 import type { EnrollmentTokenReveal } from '@exponetdb/sdk/operations'
 import { Button, copyToClipboard, toast } from '@exponetdb/ui'
-import { Admonition, ObservedTime, ReadableView, useLinkComponent } from '@exponetdb/ui-patterns'
+import {
+  Admonition,
+  DeadlineTime,
+  ObservedTime,
+  ReadableView,
+  useLinkComponent,
+} from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
@@ -239,7 +245,7 @@ function TokenAction({
             {t('infra.enroll.reveal')}
           </Button>
           <span className="text-xs text-foreground-light">
-            {t('infra.enroll.tokens.until')} <ObservedTime observedAt={offer.until} />.{' '}
+            {t('infra.enroll.tokens.until')} <DeadlineTime at={offer.until} />.{' '}
             {t('infra.enroll.tokens.onlyYou')}
           </span>
         </span>
@@ -334,8 +340,7 @@ function RevealedToken({
         <p className="text-sm font-medium text-foreground">{t('infra.enroll.token.title')}</p>
         <p className="text-sm text-foreground-light">{t('infra.enroll.token.once')}</p>
         <p className="text-sm text-foreground-light">
-          {t('infra.enroll.token.expires')}{' '}
-          <ObservedTime observedAt={revealed.expiresAt} withDate />
+          {t('infra.enroll.token.expires')} <DeadlineTime at={revealed.expiresAt} />
         </p>
       </div>
       <code
