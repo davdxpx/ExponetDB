@@ -379,3 +379,16 @@ unchanged) and `verify:generated` pass. A full CI-like parallel integration run
 2,371 tests, with peak Control Store connections serve 18, worker 26, gateway 12 (test limits 120,
 120, 60). Before the merge, two more full runs on the same commits were green and one failed only on
 the `probes` cap fixed above.
+
+**Review of the MCP 503 fix (REV-AGT, `reviews/REV-STAB-MCP503.md`: MERGE).** P2-1 fixed in the same
+pull request: `error-model.md` and `protocol-baseline.md` §5 now separate the 503 (failures outside a
+tool's use case: authentication, `tools/list`, the endpoint's own reads) from a degraded Control Store
+inside a tool's use case, which the tool host answers as a tool error (HTTP 200, `isError: true`,
+`CONTROL_PLANE_DEGRADED`, no `Retry-After`). Follow-ups [OPEN], not fixed here:
+
+| Id | Finding |
+|---|---|
+| P3-1 | The edge's `Retry-After: 5` and the tool error guidance's `pollAfterSeconds` 30 differ for the same code. |
+| P3-2 | The 503 carries no JSON-RPC `id` and ignores an SSE-only `Accept` (as the earlier 500 did). |
+| P3-3 | A batch during an outage gets 503 before the batch check, 400 once the store is back. |
+| P3-4 | [ASSUMPTION] The `toolCalls` metric outcome falls back to `INTERNAL` for an edge-level degraded failure. |
