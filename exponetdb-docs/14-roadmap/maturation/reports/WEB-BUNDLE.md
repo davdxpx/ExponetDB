@@ -153,3 +153,17 @@ module-scope test is unchanged and passes.
 
 The error-code messages (5.3 kB) are their own shared chunk: the operation page's
 `errorTextKey` also imports them. The entry is 226.7 of 260 kB, unchanged by the split.
+
+**Checks at `0dee5ff`:**
+
+| Check | Result |
+|---|---|
+| Root `typecheck` | 29 of 29 |
+| `check` | clean |
+| `boundaries`, `ui-safety` | hold |
+| `verify:generated` | up to date |
+| `golden:history origin/main` | intact |
+| `apps/web` | **187 files, 2678 tests**, including the new guard, the failure test, `module-scope-keys` and the budget tests |
+| `ui-patterns` | 1161 tests |
+| Build with budgets | green |
+| `test:e2e` | **10 files, 52 tests**, the chunks loading per path in Chromium |
