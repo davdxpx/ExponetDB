@@ -323,6 +323,14 @@ export function evaluate(input: PrInput): PrResult {
         'The label `security` is set but the title is not `security:`: the merge is still released at once and listed under Security. Remove the label if that is not meant.',
     })
   }
+  if (title !== undefined && title.type !== 'feat' && input.labels.includes('major-feature')) {
+    findings.push({
+      level: 'warning',
+      check: 'labels',
+      message:
+        'The label `major-feature` counts only on a `feat:` title (a new functional area); on this title it changes nothing.',
+    })
+  }
   if (title !== undefined && !title.breaking && input.labels.includes('breaking')) {
     findings.push({
       level: 'warning',

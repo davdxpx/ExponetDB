@@ -287,6 +287,13 @@ export const fleetMessages = {
   'register.database.allPlaced':
     'Every registered database of this cluster is already a target. Register another database on the cluster page first.',
   'register.database.registerOnCluster': 'Register a database on the cluster page',
+  'register.database.unfinishedOption': '{name} (registration not finished)',
+  'register.database.unfinished':
+    'A target registration on this database was started but not finished: the target {path} is registered, not active. Choose the same product, project and environment and plan again: the plan resumes that target.',
+  'register.database.unfinishedUnknownPath':
+    'A target registration on this database was started but not finished: its target is registered, not active. Choose the product, project and environment it was started with and plan again: the plan resumes that target.',
+  'register.database.unfinishedOtherPath':
+    'The target chosen above is not {path}: that plan is refused because this database is placed for {path}.',
   'register.authority':
     'A database on a cluster declared production, or not declared, needs production authority to register, whatever the environment says. The server decides; the plan shows what it needs.',
   'register.summary.title': 'Summary',

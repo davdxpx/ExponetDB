@@ -113,7 +113,29 @@ export const ERROR_GUIDANCE = {
     resolution: 'none',
     remediation:
       'A started operation is never interrupted. Observe it with operation_get until it finishes.',
+    // UXT-5 N5: an operation that already ended is not "started"; say what happened instead.
+    byReason: {
+      canceled: {
+        resolution: 'none',
+        remediation: 'It was already canceled and never ran; nothing to cancel.',
+      },
+      succeeded: {
+        resolution: 'none',
+        remediation: 'It already finished (applied and verified); nothing to cancel.',
+      },
+      failed: {
+        resolution: 'none',
+        remediation:
+          'It already finished (failed); nothing to cancel. Read its failure with operation_get.',
+      },
+      verification_failed: {
+        resolution: 'none',
+        remediation:
+          'It already finished (verification failed); nothing to cancel. Read its failure with operation_get.',
+      },
+    },
   },
+
   OPERATION_NOT_RETRYABLE: {
     resolution: 'none',
     remediation:
@@ -413,11 +435,49 @@ export const ERROR_GUIDANCE = {
   },
   TARGET_READ_ONLY: { resolution: ADMIN },
   CLUSTER_IDENTITY_MISMATCH: { resolution: ADMIN },
-  TARGET_REGISTRATION_REFUSED: { resolution: 'fix_input' },
+  TARGET_REGISTRATION_REFUSED: {
+    resolution: 'fix_input',
+    byReason: {
+      // UXT-2 round 2 F-N1: the cluster's bootstrap SQL grants CREATE per registered database.
+      ledger_owner_cannot_create: {
+        resolution: ADMIN,
+        remediation:
+          "The ledger owner role may not create the exponetdb schema in this database: the cluster's bootstrap SQL grants that per registered database. Run the cluster's bootstrap SQL again as the cluster administrator (cluster page, Bootstrap SQL; it lists every registered database), then plan the registration again. Nothing was written to the database.",
+      },
+      stamp_failed: {
+        resolution: 'fix_input',
+        remediation:
+          'Writing the identity marker and the ledger failed before it was committed and was rolled back; nothing in the database changed. The target and its placement stay recorded as registered (not active) on purpose, so the registration can resume: fix the cause on the database, then plan the registration of the same database with the same product, project and environment (the same target path) again. Another path for this database is refused while it is placed there.',
+      },
+    },
+  },
   REGISTRY_CONFLICT: {
     resolution: 'fix_input',
     remediation:
       'Read the current registry state and choose another name, path or address, or change the object state first.',
+    byReason: {
+      // UXT-2 round 2 F-N8: the adoption's own reasons, not the naming advice.
+      node_not_served: {
+        resolution: ADMIN,
+        remediation:
+          "The node agent of this cluster's server is not live: it is not active, or its last heartbeat is older than four heartbeat intervals. Start the agent on the host, wait until the node page shows it active with a recent heartbeat and this cluster among its reported clusters, then plan the adoption again.",
+      },
+      cluster_unmapped: {
+        resolution: ADMIN,
+        remediation:
+          "No live node of this cluster's server reports this cluster's system identifier. Enroll a node agent on the cluster's host (server page), wait until its status lists this cluster, then plan the adoption again.",
+      },
+      cluster_ambiguous: {
+        resolution: ADMIN,
+        remediation:
+          'More than one node, or one node twice, reports this cluster (a standby or a copied data directory). Name the node to adopt the cluster with, or remove the copy, then plan the adoption again.',
+      },
+      cluster_not_confirmed: {
+        resolution: 'fix_input',
+        remediation:
+          "The cluster is not confirmed yet, so its system identifier is not pinned. Hand over the observer credential on the cluster's credentials page and wait for the confirmation, then plan again.",
+      },
+    },
   },
   NODE_OFFLINE: {
     resolution: 'retry',
@@ -555,7 +615,8 @@ function reasonGuidance(
   code: ErrorCode,
   details: Readonly<Record<string, unknown>> | undefined,
 ): { readonly resolution: ResolutionKind; readonly remediation: string } | undefined {
-  const reason = details?.['reason']
+  // A code keys its guidance on details.reason, or else on details.state (OPERATION_NOT_CANCELABLE).
+  const reason = details?.['reason'] ?? details?.['state']
   const byReason = (ERROR_GUIDANCE[code] as ErrorGuidance).byReason
   return typeof reason === 'string' && byReason !== undefined && Object.hasOwn(byReason, reason)
     ? byReason[reason]

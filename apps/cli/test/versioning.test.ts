@@ -119,6 +119,15 @@ describe('a contract mismatch against a newer server', () => {
     expect(r.stdout).not.toMatch(/No nodes/i)
   })
 
+  it('names both versions for a four-part server version, which is never compared with SemVer', async () => {
+    api.installation = { ...INSTALLATION, version: '0.10.4', releaseVersion: '0.10.4.0' }
+    const r = await api.cli(['node', 'list'])
+    expect(r.code).toBe(5)
+    expect(r.stderr).toContain('RESPONSE_INVALID')
+    expect(r.stderr).toContain('The server (ExponetDB 0.10.4.0) answered in a shape this CLI')
+    expect(r.stderr).toContain('update the CLI')
+  })
+
   it('keeps the plain refusal when the server is not newer', async () => {
     api.installation = { ...INSTALLATION, version: CLI_VERSION }
     const r = await api.cli(['node', 'list'])

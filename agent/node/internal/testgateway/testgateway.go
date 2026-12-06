@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -84,16 +85,32 @@ type Gateway struct {
 	// claiming: the start times of the claims being answered, by number.
 	claiming  map[int]time.Time
 	nextClaim int
+	// conns are the open client connections by remote address; retired are
+	// those of a stopped agent, whose claims never get a job (DrainClaims).
+	conns   map[string]bool
+	retired map[string]bool
 	// SlowHeartbeat delays each heartbeat answer (an HTTP/2 stream kept open).
 	SlowHeartbeat time.Duration
 }
 
-// DrainClaims waits until every claim that began before since has been
-// answered or abandoned. A test calls it after stopping an agent: until
-// then a long poll of that agent may still be open on the gateway and would
-// take a job enqueued for the next agent, and the job would be lost with
-// the answer nobody reads.
+// DrainClaims retires every connection open now and waits until every
+// claim that began before since has been answered or abandoned. A test
+// calls it after stopping an agent: until then a long poll of that agent
+// may still be open on the gateway and would take a job enqueued for the
+// next agent, and the job would be lost with the answer nobody reads.
+//
+// Waiting alone is not enough: a claim the stopped agent wrote before it
+// was cancelled can reach the handler after since (under -race and CPU
+// load, observed 7 ms after the drain), on the stopped agent's connection,
+// before the server has seen the cancellation. Its connection is retired,
+// so that claim is answered without a job. The next agent dials its own
+// connections, which are not retired.
 func (g *Gateway) DrainClaims(since time.Time) {
+	g.mu.Lock()
+	for addr := range g.conns {
+		g.retired[addr] = true
+	}
+	g.mu.Unlock()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		g.mu.Lock()
@@ -124,6 +141,7 @@ func New(t *testing.T, now time.Time) *Gateway {
 		completions: map[string]Completion{}, cancel: map[string]bool{}, refuseStart: map[string]bool{},
 		progress: map[string]int{}, arrived: make(chan string, 64), received: map[string]int{},
 		bodies: map[string][][]byte{}, refuseFor: map[string]bool{},
+		conns: map[string]bool{}, retired: map[string]bool{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/agent/v1/enroll", g.enroll)
@@ -134,6 +152,19 @@ func New(t *testing.T, now time.Time) *Gateway {
 	mux.HandleFunc("/agent/v1/jobs/", g.job)
 	g.srv = httptest.NewUnstartedServer(mux)
 	g.srv.EnableHTTP2 = true
+	g.srv.Config.ConnState = func(c net.Conn, state http.ConnState) {
+		addr := c.RemoteAddr().String()
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		switch state {
+		case http.StateNew:
+			g.conns[addr] = true
+		case http.StateClosed, http.StateHijacked:
+			// A later connection may reuse the address; it is not retired.
+			delete(g.conns, addr)
+			delete(g.retired, addr)
+		}
+	}
 	g.srv.TLS = &tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{g.PKI.GatewayTLS()},
@@ -270,9 +301,9 @@ func (g *Gateway) claim(w http.ResponseWriter, r *http.Request) {
 	deadline := time.Now().Add(50 * time.Millisecond)
 	for {
 		g.mu.Lock()
-		if r.Context().Err() != nil {
-			// The agent gave up this claim (it stopped): never hand it a job,
-			// which would be lost with the answer.
+		if r.Context().Err() != nil || g.retired[r.RemoteAddr] {
+			// The agent gave up this claim or was stopped (DrainClaims):
+			// never hand it a job, which would be lost with the answer.
 			g.mu.Unlock()
 			return
 		}

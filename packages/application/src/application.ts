@@ -1393,13 +1393,14 @@ export class Application {
     })
   }
 
+  /** `GET /installation`: what this installation is (version, contracts, features). */
   async installation(caller: Caller): Promise<Installation> {
     await this.#authorize(this.#d.auth.store, 'installation.get', caller, INSTALLATION)
     const id = this.#d.installation.installationId
     const registration = this.#d.installation.oauthClientRegistration
     return {
       ...(id === undefined ? {} : { installationId: id as Installation['installationId'] }),
-      version: this.#d.installation.version,
+      ...installationVersions(this.#d.installation.version),
       minCliVersion: MIN_CLI_VERSION,
       contracts: {
         restApi: 'v1',
@@ -2650,7 +2651,8 @@ export class Application {
         `SELECT plan_id FROM operations.plans
           WHERE ($1::text IS NULL OR target_id = $1)
             AND ($2::text IS NULL OR kind = $2)
-            AND ($3::text IS NULL OR state = $3)
+            AND ($3::text IS NULL OR (CASE WHEN state = 'active' AND expires_at <= clock_timestamp()
+                                           THEN 'expired' ELSE state END) = $3)
             AND ($4::text IS NULL OR actor_id = $4)
             AND ($5::text IS NULL OR plan_id < $5)
             AND ($7::text IS NULL OR client_id = $7)
@@ -4440,4 +4442,21 @@ function decodeOperationCursor(cursor: string | undefined): string | null {
     })
   }
   return id
+}
+
+const FOUR_PART_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
+
+/**
+ * The installation's version fields (versioning.md §3a). The product counts
+ * four parts MAJOR.MAJORFEATURE.FEATURE.PATCH; `version` stays the SemVer
+ * every released client accepts, projected as MAJOR.MAJORFEATURE.FEATURE (the
+ * projection never decreases from one release to the next; releases that
+ * differ only in PATCH share it), and `releaseVersion` carries the exact
+ * four-part value. Any other build version (a development build's
+ * `0.0.0-dev`, an older SemVer build) is `version` as it is.
+ */
+export function installationVersions(build: string): { version: string; releaseVersion?: string } {
+  const four = FOUR_PART_VERSION.exec(build)
+  if (four === null) return { version: build }
+  return { version: `${four[1]}.${four[2]}.${four[3]}`, releaseVersion: build }
 }

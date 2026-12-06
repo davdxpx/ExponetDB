@@ -42,21 +42,23 @@ export function ObservedTime({
 }
 
 export interface DeadlineTimeProps {
-  /** ISO 8601 time of the deadline, expiry or end. */
+  /** ISO 8601 time of the deadline. */
   at: string
-  /** Also show the absolute time in UTC: "in 29 min (2026-12-06 20:45 UTC)". Default true. */
+  /** Also show the absolute time in UTC: "in 29 min (2026-10-13 14:03 UTC)". */
   withDate?: boolean
+  /** The time the remainder is measured against; without it the shared clock is used. */
   now?: NowInput
   className?: string
 }
 
 /**
- * A time that lies ahead (an expiry, a deadline), as a `<time>` element: "in 29 min" with the
- * UTC time, and once passed, how long ago. Not a date: "time unknown".
+ * A deadline that lies ahead (an expiry, a wait limit), as a `<time>` element:
+ * "in 29 min", or "passed 4 min ago" once it is over. A value that is not a
+ * date is "time unknown". Use {@link ObservedTime} for times in the past.
  */
 export function DeadlineTime({
   at,
-  withDate = true,
+  withDate = false,
   now,
   className,
 }: DeadlineTimeProps): ReactNode {
