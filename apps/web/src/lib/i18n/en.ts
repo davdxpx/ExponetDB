@@ -11,6 +11,7 @@ import { accessDetailMessages } from './messages/access-detail.ts'
 import { accessLifecycleMessages } from './messages/access-lifecycle.ts'
 import { accountMessages } from './messages/account.ts'
 import { auditMessages } from './messages/audit.ts'
+import { breakGlassMessages } from './messages/break-glass.ts'
 import { changesMessages } from './messages/changes.ts'
 import { connectSheetMessages } from './messages/connect-sheet.ts'
 import { connectionsMessages } from './messages/connections.ts'
@@ -60,6 +61,7 @@ export const CATALOG_PARTS = {
   resourceForms: resourceFormMessages,
   accessDetail: accessDetailMessages,
   accessLifecycle: accessLifecycleMessages,
+  breakGlass: breakGlassMessages,
 } as const
 
 export const en = {
@@ -86,6 +88,7 @@ export const en = {
   ...resourceFormMessages,
   ...accessDetailMessages,
   ...accessLifecycleMessages,
+  ...breakGlassMessages,
 } as const
 
 export type MessageKey = keyof typeof en

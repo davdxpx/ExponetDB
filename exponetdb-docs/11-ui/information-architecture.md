@@ -72,7 +72,7 @@ natively (Studio's shell is not on the ADR-0030 allowlist):
 | **Backups** | `/backups` | per cluster: protection state, RPO measured vs objective, last verified backup, PITR window, drills and their evidence |
 | **Access** | `/access/people`, `/roles`, `/service-accounts`, `/oauth-clients`, `/connected-apps`, `/connect` | identities, role bindings, service accounts with their API keys, OAuth/MCP clients, grants per person ("connected applications"), how to connect an MCP client (`/connect`) |
 | **Audit** | `/audit` | audit search, chain verification status, export |
-| **Settings** | `/settings/products`, `/environments`, `/policies`, `/notifications`, `/installation` | registry structure, environment tiers and evidence chain, policy settings, notification channels, installation info |
+| **Settings** | `/settings/products`, `/environments`, `/policies`, `/notifications`, `/installation`, `/break-glass` | registry structure, environment tiers and evidence chain, policy settings, notification inbox and channels, installation info, break-glass grants and review |
 
 **[OBSERVED]** (2026-10-13, Wave 8 Phase 8, `apps/web/src/shell/navigation.ts`,
 `apps/web/src/routes/_app/admin/`) OAuth and MCP clients are administered on
@@ -174,11 +174,31 @@ procedure of `audit.md` §5.1 as text). **Settings:** products, environments
 are plans), policies (the `data.read` mode per tier first; changes through
 `POST /policy-settings/plans` for the installation or one target),
 installation and its health (unobserved components listed as not observed),
-notifications as the OD-21 named state, and `/settings/break-glass` for
-`policy.manage` (grants with reason and review as untrusted text; the
-permanent review note after a confirmation and re-authentication; 409 shown
-in the dialog). Every settings page shows a banner while grants wait for
-their review. Break-glass activation is offered nowhere (OD-21).
+the notification inbox (`/settings/notifications`) and, for
+`policy.manage`, the webhook channels (changes only through planned
+operations), and `/settings/break-glass` (grants with reason and review as
+untrusted text; filters by state and review state; revoke and the emergency
+stop; a grant page `/settings/break-glass/<bgl_…>` with the timeline and
+the post-incident review: a checklist built from the record, the
+independence indicator, the permanent note after a confirmation and
+re-authentication; 409 shown in the dialog). Every settings page shows a
+banner while grants wait for their review.
+
+**[IMPLEMENTED, maturation BG-UI]** Break-glass v2
+([report](../14-roadmap/maturation/reports/BG-UI.md)): a denied plan whose
+rule break-glass can override shows a break-glass block that reads
+`GET /me/break-glass-availability?plan=` and either offers the activation
+dialog, re-plans under a grant the person holds, or names each refusal
+with its code and what to do. The activation dialog (also from a target's
+overview for an owner, and from `/settings/break-glass?target=&plan=`, the
+server's `activateUrl`) asks for 1 to 5 targets, the rules with their
+risk tier, an incident reference, the reason (never prefilled), duration
+and uses within the caps, the degraded-notification acknowledgement when
+no external channel is enabled, and the typed path for production, then
+the re-authentication. An app-wide banner under the header shows the
+activator's active grants with Revoke, the unacknowledged notifications of
+owners and admins with Acknowledge, and the active grants of a target on
+its pages for owners and admins; never a reason.
 
 **[OBSERVED]** (Wave 8 Phases 9 to 13, `apps/web/src/routes/_app/**` and
 `apps/web/src/features/`) The remaining screens, one note each. Every list,

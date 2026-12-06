@@ -13,6 +13,7 @@ import {
   HOSTILE,
   ME,
   mountApp,
+  OTHER,
   problem,
   T0,
   TAG,
@@ -36,6 +37,28 @@ function card(id: string): HTMLElement {
 }
 
 const ACTIVATE = /activate|break the glass|use break-glass/i
+
+function detailWorld(grant = breakGlass(), extra: Record<string, unknown> = {}): World {
+  const world = grantsWorld([grant])
+  world.on('GET', `/api/v1/break-glass-grants/${grant.grantId}`, {
+    grant,
+    siblings: [],
+    plans: [],
+    uses: [],
+    deliveries: [],
+    acknowledgements: [],
+    timeline: [],
+    observedAt: T0,
+    ...extra,
+  })
+  return world
+}
+
+function reviewSection(): HTMLElement {
+  const found = document.querySelector<HTMLElement>('[data-review-section]')
+  if (found === null) throw new Error('no review section')
+  return found
+}
 
 describe('the break-glass page', () => {
   it('lists each grant with target, tier, activator, time box, uses and its reason as text', async () => {
@@ -67,18 +90,16 @@ describe('the break-glass page', () => {
     expect(text).toContain('⟨U+200B⟩')
     expect(card(BGL)).toHaveAttribute('data-review', 'open')
     expect(card(BGL2)).toHaveAttribute('data-review', 'done')
-    expect(card(BGL2).textContent).toContain('Reviewed: <script>')
-    expect(within(card(BGL2)).queryByRole('button', { name: 'Record review' })).toBeNull()
+    expect(within(card(BGL)).getByRole('link', { name: 'Details and timeline' })).toHaveAttribute(
+      'href',
+      `/settings/break-glass/${BGL}`,
+    )
     expectInert(container)
     expect(await axeViolations(container)).toEqual([])
   })
 
-  it('names activation as not available yet (OD-21) and offers no way to activate', async () => {
+  it('offers activation only to a person who may activate (an owner), never to an admin', async () => {
     mountApp('/settings/break-glass', grantsWorld())
-    expect(
-      await screen.findByText('Activating break-glass is not available yet'),
-    ).toBeInTheDocument()
-    expect(screen.getByText(/OD-21/)).toBeInTheDocument()
     await waitFor(() => expect(card(BGL)).toBeInTheDocument())
     expect(
       screen.queryAllByRole('button').filter((b) => ACTIVATE.test(b.textContent ?? '')),
@@ -86,11 +107,19 @@ describe('the break-glass page', () => {
     expect(screen.queryAllByRole('link').filter((a) => ACTIVATE.test(a.textContent ?? ''))).toEqual(
       [],
     )
+    expect(screen.queryByText(/not available yet/)).toBeNull()
+    cleanup()
+
+    const owner = grantsWorld()
+    owner.permissions = [...owner.permissions, 'breakglass.activate']
+    owner.on('GET', '/api/v1/targets', { items: [], nextCursor: null })
+    mountApp('/settings/break-glass', owner)
+    expect(await screen.findByRole('button', { name: 'Activate break-glass…' })).toBeDisabled()
   })
 
-  it('records a review after a confirmation and a fresh proof, with the note exactly as typed', async () => {
+  it('records a review on the grant page after a confirmation and a fresh proof, with the note exactly as typed', async () => {
     const user = userEvent.setup()
-    const world = grantsWorld()
+    const world = detailWorld(breakGlass({ activatedBy: { identityId: OTHER } }))
     world.needsProof = true
     const note = 'Hotfix applied.\nRule override was needed for the lock.'
     world.on('POST', `/api/v1/break-glass-grants/${BGL}/review`, (request) => {
@@ -99,13 +128,13 @@ describe('the break-glass page', () => {
         json: breakGlass({ review: { note, reviewedAt: T0, reviewedBy: { identityId: ME } } }),
       }
     })
-    mountApp('/settings/break-glass', world)
-    await waitFor(() => expect(card(BGL)).toBeInTheDocument())
-    const field = within(card(BGL)).getByLabelText('Review note')
-    expect(card(BGL).textContent).toContain('kept permanently with the grant')
-    expect(card(BGL).textContent).toContain('Do not enter personal data')
+    mountApp(`/settings/break-glass/${BGL}`, world)
+    await waitFor(() => expect(reviewSection()).toBeInTheDocument())
+    const field = within(reviewSection()).getByLabelText('Review note')
+    expect(reviewSection().textContent).toContain('kept permanently with the grant')
+    expect(reviewSection().textContent).toContain('Do not enter personal data')
     fireEvent.change(field, { target: { value: note } })
-    await user.click(within(card(BGL)).getByRole('button', { name: 'Record review' }))
+    await user.click(within(reviewSection()).getByRole('button', { name: 'Record review' }))
     const dialog = await screen.findByRole('alertdialog', {
       name: 'Record this review permanently',
     })
@@ -115,37 +144,43 @@ describe('the break-glass page', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Record review' }))
     await confirmWithCode(user)
     await waitFor(() =>
-      expect(document.querySelector('p.status')).toHaveTextContent('Review recorded.'),
+      expect(reviewSection().querySelector('p.status')).toHaveTextContent('Review recorded.'),
     )
     expect(world.changes.filter((r) => r.path.endsWith('/review'))).toHaveLength(2)
   })
 
   it('checks the note: blank, longer than 2000 characters, control or direction characters', async () => {
     const user = userEvent.setup()
-    const world = grantsWorld()
-    mountApp('/settings/break-glass', world)
-    await waitFor(() => expect(card(BGL)).toBeInTheDocument())
-    const field = within(card(BGL)).getByLabelText('Review note')
+    const world = detailWorld(breakGlass({ activatedBy: { identityId: OTHER } }))
+    mountApp(`/settings/break-glass/${BGL}`, world)
+    await waitFor(() => expect(reviewSection()).toBeInTheDocument())
+    const field = within(reviewSection()).getByLabelText('Review note')
     expect(field).toHaveAttribute('maxlength', '2000')
-    const submit = within(card(BGL)).getByRole('button', { name: 'Record review' })
+    const submit = within(reviewSection()).getByRole('button', { name: 'Record review' })
 
     fireEvent.change(field, { target: { value: '   \n  ' } })
     await user.click(submit)
     expect(
-      await within(card(BGL)).findByText(/A note of spaces only is refused/),
+      await within(reviewSection()).findByText(/A note of spaces only is refused/),
     ).toBeInTheDocument()
 
     fireEvent.change(field, { target: { value: 'x'.repeat(2001) } })
     await user.click(submit)
-    expect(await within(card(BGL)).findByText('Use at most 2000 characters.')).toBeInTheDocument()
+    expect(
+      await within(reviewSection()).findByText('Use at most 2000 characters.'),
+    ).toBeInTheDocument()
 
     fireEvent.change(field, { target: { value: `ok ${BIDI}` } })
     await user.click(submit)
-    expect(await within(card(BGL)).findByText(/Remove control characters/)).toBeInTheDocument()
+    expect(
+      await within(reviewSection()).findByText(/Remove control characters/),
+    ).toBeInTheDocument()
 
     fireEvent.change(field, { target: { value: 'tab\there' } })
     await user.click(submit)
-    expect(await within(card(BGL)).findByText(/Remove control characters/)).toBeInTheDocument()
+    expect(
+      await within(reviewSection()).findByText(/Remove control characters/),
+    ).toBeInTheDocument()
 
     fireEvent.change(field, { target: { value: 'x'.repeat(2000) } })
     await user.click(submit)
@@ -153,37 +188,36 @@ describe('the break-glass page', () => {
     expect(world.changes).toEqual([])
   })
 
-  it('shows a second review (409) and a review of an active grant (409) inside the dialog', async () => {
+  it('shows a second review (409) inside the dialog, and blocks the review of an active grant', async () => {
     const user = userEvent.setup()
-    const world = grantsWorld([
-      breakGlass(),
-      breakGlass({ grantId: BGL2, state: 'active', expiresAt: '2099-01-01T00:00:00Z' }),
-    ])
+    const world = detailWorld(breakGlass({ activatedBy: { identityId: OTHER } }))
     world.on('POST', `/api/v1/break-glass-grants/${BGL}/review`, () =>
       problem(409, 'CONFLICT', 'This grant was already reviewed.'),
     )
-    world.on('POST', `/api/v1/break-glass-grants/${BGL2}/review`, () =>
-      problem(409, 'CONFLICT', 'An active grant cannot be reviewed yet.'),
-    )
-    mountApp('/settings/break-glass', world)
-    await waitFor(() => expect(card(BGL2)).toBeInTheDocument())
-    expect(card(BGL2).textContent).toContain('This grant is still active')
+    mountApp(`/settings/break-glass/${BGL}`, world)
+    await waitFor(() => expect(reviewSection()).toBeInTheDocument())
+    fireEvent.change(within(reviewSection()).getByLabelText('Review note'), {
+      target: { value: 'Looked at it.' },
+    })
+    await user.click(within(reviewSection()).getByRole('button', { name: 'Record review' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Record review' }))
+    expect(await within(dialog).findByText('This grant was already reviewed.')).toBeInTheDocument()
+    expect(within(dialog).getByText('CONFLICT')).toBeInTheDocument()
+    cleanup()
 
-    for (const [id, message] of [
-      [BGL, 'This grant was already reviewed.'],
-      [BGL2, 'An active grant cannot be reviewed yet.'],
-    ] as const) {
-      fireEvent.change(within(card(id)).getByLabelText('Review note'), {
-        target: { value: 'Looked at it.' },
-      })
-      await user.click(within(card(id)).getByRole('button', { name: 'Record review' }))
-      const dialog = await screen.findByRole('alertdialog')
-      await user.click(within(dialog).getByRole('button', { name: 'Record review' }))
-      expect(await within(dialog).findByText(message)).toBeInTheDocument()
-      expect(within(dialog).getByText('CONFLICT')).toBeInTheDocument()
-      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    }
+    const active = detailWorld(
+      breakGlass({
+        grantId: BGL,
+        state: 'active',
+        expiresAt: '2099-01-01T00:00:00Z',
+        activatedBy: { identityId: OTHER },
+      }),
+    )
+    mountApp(`/settings/break-glass/${BGL}`, active)
+    await waitFor(() => expect(reviewSection()).toBeInTheDocument())
+    expect(reviewSection().textContent).toContain('This grant is still active')
+    expect(within(reviewSection()).getByRole('button', { name: 'Record review' })).toBeDisabled()
   })
 
   it('shows a refused or failed read truthfully, and empty only after a read', async () => {

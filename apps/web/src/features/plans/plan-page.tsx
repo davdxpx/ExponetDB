@@ -45,6 +45,7 @@ import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { type Me, useMe } from '../../lib/session/guard.tsx'
 import { NotFoundPage } from '../../shell/not-found.tsx'
+import { BreakGlassPlanPanel } from '../break-glass/plan-panel.tsx'
 import { VerifyAgainAction } from '../changes/operation-actions.tsx'
 import { ViewSqlButton } from '../migrations/bundle-sheet.tsx'
 import { ApplyAction, DecisionActions, type PageMessage } from './decision-actions.tsx'
@@ -517,6 +518,7 @@ function PlanReview({
                   onRetry: () => void operationRead.refetch(),
                 }}
               />
+              <BreakGlassPlanPanel plan={plan} />
               {confirmation === undefined || plan.state !== 'active' ? null : (
                 // Stated before anyone starts, for the applier and the approver (UXT-4 F7).
                 <ConfirmationRequirementsList

@@ -233,30 +233,14 @@ export const settingsMessages = {
   'settings.installation.unobserved.item': '{component}: not observed ({reason})',
 
   // ----- notifications -----
-  'settings.notifications.title': 'Notifications',
-  'settings.notifications.description':
-    'Where ExponetDB sends invitations and security notifications.',
-  'settings.notifications.what': 'Notification channels',
-  'settings.notifications.consequences':
-    'Until a channel exists, invitation links are passed on by the person who invites, and break-glass activation is refused because the owners could not be notified.',
 
   // ----- break-glass -----
-  'settings.breakGlass.title': 'Break-glass',
-  'settings.breakGlass.description':
-    'Time-boxed overrides of named rules on one target, each with a reason, and their post-incident review. A review is recorded once and kept for good.',
-  'settings.breakGlass.activation': 'Activating break-glass',
-  'settings.breakGlass.activation.reason':
-    'It stays refused until the owner decides the notification channel (OD-21), because the owners must be notified of every activation.',
   'settings.breakGlass.list': 'Break-glass grants',
   'settings.breakGlass.what': 'Break-glass grants',
   'settings.breakGlass.more':
     'Only the first {count} grants are shown. Others exist but are not listed here.',
   'settings.breakGlass.empty.title': 'No break-glass grants',
   'settings.breakGlass.empty.body': 'The read succeeded and found no grants with this filter.',
-  'settings.breakGlass.filter': 'Show',
-  'settings.breakGlass.filter.all': 'All grants',
-  'settings.breakGlass.filter.open': 'Review open',
-  'settings.breakGlass.filter.done': 'Reviewed',
   'settings.breakGlass.target': 'Target',
   'settings.breakGlass.grant': 'Grant ID',
   'settings.breakGlass.activatedBy': 'Activated by',
@@ -266,7 +250,6 @@ export const settingsMessages = {
   'settings.breakGlass.uses': '{uses} of {max} uses',
   'settings.breakGlass.uses.unlimited': '{uses} uses, no limit',
   'settings.breakGlass.rules': 'Overridden rules',
-  'settings.breakGlass.revoked': 'Revoked',
   'settings.breakGlass.reason': 'Reason given at activation',
   'settings.breakGlass.state.active': 'Active',
   'settings.breakGlass.state.expired': 'Ended (time box)',
@@ -274,7 +257,6 @@ export const settingsMessages = {
   'settings.breakGlass.state.used_up': 'Ended (uses)',
   'settings.breakGlass.review.open': 'Review open',
   'settings.breakGlass.review.badgeDone': 'Reviewed',
-  'settings.breakGlass.review.title': 'Review',
   'settings.breakGlass.review.by': 'Reviewed by',
   'settings.breakGlass.review.record': 'Record the post-incident review',
   'settings.breakGlass.review.note': 'Review note',

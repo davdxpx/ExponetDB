@@ -325,7 +325,7 @@ export const GLOBAL_NAV: readonly NavItem[] = [
     label: 'Notifications',
     path: '/settings/notifications',
     section: 'settings',
-    requires: ['od21'],
+    requires: [],
   },
   {
     id: 'installation',
