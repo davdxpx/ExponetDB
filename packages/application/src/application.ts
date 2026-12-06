@@ -1681,7 +1681,7 @@ export class Application {
     const store = this.#d.auth.store
     const { rows } = await store.query(
       'application.approval.card',
-      `SELECT coalesce(i.display_name, i.email) AS name,
+      `SELECT i.display_name AS name, i.kind || ' #' || i.label_number AS label,
               to_char((${approvalWindowStart('o')} + make_interval(secs => $2::double precision))
                         AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS expires_at
          FROM operations.operations o
@@ -1701,6 +1701,10 @@ export class Application {
           : null,
       requester: {
         identityId: isId('idn', plan.actor.identityId) ? plan.actor.identityId : null,
+        // REV-APR round 3: never an email; the label always (the queue is for approvers).
+        label: /^(human|service) #[1-9][0-9]{0,9}$/.test(row?.textOrNull('label') ?? '')
+          ? (row?.textOrNull('label') ?? null)
+          : null,
         name: row?.textOrNull('name')?.slice(0, 128) ?? null,
         via: (['web', 'rest', 'mcp', 'cli', 'ci', 'system'] as const).includes(via as never)
           ? (via as NonNullable<ApprovalQueueItem['requester']>['via'])
@@ -1745,12 +1749,49 @@ export class Application {
    * unless the caller may read the target's rows as sql_query would.
    */
   async #operationFor(q: Queryable, caller: Caller, operationId: string): Promise<OperationView> {
-    const view = await operationView(q, operationId, this.publicOrigin)
+    const read = await operationView(q, operationId, this.publicOrigin)
+    const view =
+      read.approval === undefined
+        ? read
+        : { ...read, approval: await this.#namedApproval(q, caller, read.approval) }
     const runs = view.verifications
     if (runs === undefined || view.subject.tier === 'nonprod' || !hasCheckDetail(runs)) return view
     return (await this.#rowsReadable(caller, view.subject.targetId))
       ? view
       : { ...view, verifications: withholdCheckDetails(runs) }
+  }
+
+  /**
+   * Whether the caller may see people's names (OD-8 (a), REV-APR round 3): a person (never an
+   * agent or a service account) acting through a human client (the Web App or the CLI) who holds
+   * `access.read`. Everyone else sees the pseudonymous label (`human #n`) the audit uses.
+   */
+  async #peopleVisible(q: Queryable, caller: Caller): Promise<boolean> {
+    const principal = principalOf(caller)
+    if (principal.kind !== 'human' || (principal.client !== 'web' && principal.client !== 'cli')) {
+      return false
+    }
+    const decision = await this.#d.authorizer.authorize(
+      q,
+      {
+        action: 'identity.list',
+        principal,
+        ...(caller.kind === 'bearer' ? { resource: caller.resource } : {}),
+      },
+      INSTALLATION,
+    )
+    return decision.allowed
+  }
+
+  /** An approval round as this caller reads it: deciders' names only for one who may see people. */
+  async #namedApproval(
+    q: Queryable,
+    caller: Caller,
+    approval: NonNullable<OperationView['approval']>,
+  ): Promise<NonNullable<OperationView['approval']>> {
+    const decisions = approval.decisions
+    if (decisions === undefined || (await this.#peopleVisible(q, caller))) return approval
+    return { ...approval, decisions: decisions.map((d) => ({ ...d, approverName: null })) }
   }
 
   /** Whether the caller may read row values of a target (D-MIG-5); an unknown target: no. */
@@ -1796,18 +1837,25 @@ export class Application {
       const operations = await operationsOfPlans(tx, [plan.planId])
       const operationId = operations.get(plan.planId)
       // Round 2 (UXT-5 N2, N10): the approval round of that operation, with a rejection's reason.
-      const approval =
+      const round =
         operationId === undefined
           ? undefined
           : (await operationView(tx, operationId, this.publicOrigin)).approval
+      const approval =
+        round === undefined ? undefined : await this.#namedApproval(tx, caller, round)
+      const read = planRead(await planView(tx, plan), operationId)
       return {
-        ...planRead(await planView(tx, plan), operationId),
+        ...read,
         ...(approval === undefined ? {} : { approval }),
         // maturation P4 (workstream APR): what applying it will require, computed by the server,
         // naming a live window of this caller that covers it (REV-APR P3-2).
         confirmation: {
           ...(await confirmationOf(tx, plan)),
-          coveredByWindow: (await this.#coveringWindow(tx, caller, plan)) ?? null,
+          // REV-APR round 3: a plan that can no longer be applied is covered by nothing.
+          coveredByWindow:
+            read.state === 'active'
+              ? ((await this.#coveringWindow(tx, caller, plan)) ?? null)
+              : null,
         },
       }
     })

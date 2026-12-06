@@ -91,12 +91,36 @@ describe('round 2: the rejection reason, who decided, who canceled (UXT-5 N2, N6
   const person = 'idn_01M969TV2ZSQF76DTK1NA6PF2X'
   it('carries the reason of a rejection only, and the decisions in order', () => {
     const decisions = decisionsOf([
-      { approverIdentityId: person, approverName: 'Ada', decision: 'rejected', decidedAt: at },
-      { approverIdentityId: 'not-an-id', approverName: 'x', decision: 'approved', decidedAt: at },
-      { approverIdentityId: person, approverName: null, decision: 'maybe', decidedAt: at },
+      {
+        approverIdentityId: person,
+        approverLabel: 'human #3',
+        approverName: 'Ada',
+        decision: 'rejected',
+        decidedAt: at,
+      },
+      {
+        approverIdentityId: 'not-an-id',
+        approverLabel: 'human #4',
+        decision: 'approved',
+        decidedAt: at,
+      },
+      { approverIdentityId: person, approverLabel: 'human #3', decision: 'maybe', decidedAt: at },
+      // A label that is not the audit's pseudonym (an email, say) is never passed on.
+      {
+        approverIdentityId: person,
+        approverLabel: 'a@b.test',
+        decision: 'approved',
+        decidedAt: at,
+      },
     ])
     expect(decisions).toEqual([
-      { approverIdentityId: person, approverName: 'Ada', decision: 'rejected', decidedAt: at },
+      {
+        approverIdentityId: person,
+        approverLabel: 'human #3',
+        approverName: 'Ada',
+        decision: 'rejected',
+        decidedAt: at,
+      },
     ])
     expect(
       approvalOf('canceled', 'OPERATION_CANCELLED', 1, 0, 1, null, 'Wrong table', decisions),

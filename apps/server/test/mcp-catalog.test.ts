@@ -89,27 +89,29 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // Re-pinned 2026-12-06 (maturation round 2, APR, UXT-5 N2/N10): an operation's approval round carries
 // a rejection's reason and who decided (untrusted text); plan_get carries that round too and is open
 // world; operation_get, operation_list, operation_cancel and plan_apply at toolVersion 6,
-// migration_verify at 7, plan_get at 3.
+// migration_verify at 7, plan_get at 3. Re-pinned the same day after REV-APR round 3 (OD-8 (a)):
+// a decision names its approver by the audit's pseudonym, the display name only with access.read;
+// those versions never reached main, so they keep their numbers.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:7cc0bdb757cf41f9c86e6a9bb922feee6ef9dba7fcf99e792b18f3d5c3eab5c9',
+    digest: 'sha256:6eadd8a3767504dfd814d90a89b0c5f2da2cfc4df6011b996977c86aff8d6bb7',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:6d7e27ef78d079a7f1c2e615b8bdd121942280076c7a9af9630287ad824de038',
+    digest: 'sha256:90b3b73cac0dbdf87e591200acfe2e742bb5e834f49a23efeae925cc9a98ff9e',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:79efbe77d1a0c4d8a89d5df24900ee3064e49908074cdff204b327a54994488b',
+    digest: 'sha256:3e2b202ecd45cd23ab06c6a81c41d52dd06db075a58bdcff47ac2f4033edcd16',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:967e2e363bf7ec0abf18746dba5dd4dd54bbf9e9d78d630727849dea30fe6840',
+    digest: 'sha256:b6dbe5b213854008e477b8bb9d1b306ed7d847448bb2a9ce910e53c858e6e32b',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:a0f528997e0895781bee3699433f9dbbfb5d20d6ffe4270136fb1521ac42b035',
+    digest: 'sha256:249dcdbc85ca235dffa87876ee958c4729e11497209ac156e3af448cf77c546b',
   },
 }
 

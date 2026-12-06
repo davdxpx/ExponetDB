@@ -5528,7 +5528,6 @@
             "description": "Rejected or expired: plan consumed.",
             "properties": {
               "decisions": {
-                "description": "Who decided and when, oldest first.",
                 "items": {
                   "additionalProperties": false,
                   "properties": {
@@ -5536,10 +5535,13 @@
                       "description": "idn_ id (ULID).",
                       "type": "string"
                     },
+                    "approverLabel": {
+                      "type": "string"
+                    },
                     "approverName": {
                       "anyOf": [
                         {
-                          "description": "Display name or email; null if erased.",
+                          "description": "Only with access.read.",
                           "type": "string",
                           "untrusted": true
                         },
@@ -5563,6 +5565,7 @@
                   },
                   "required": [
                     "approverIdentityId",
+                    "approverLabel",
                     "approverName",
                     "decision",
                     "decidedAt"
@@ -5602,7 +5605,7 @@
               "reason": {
                 "anyOf": [
                   {
-                    "description": "A rejection: why, in the person's words (data); null if none.",
+                    "description": "Why it was rejected (data).",
                     "type": "string",
                     "untrusted": true
                   },
@@ -6230,7 +6233,6 @@
             "description": "The approval round of the plan's operation, when its plan required approvals: outcome, who decided and, for a rejection, the person's reason (untrusted text).",
             "properties": {
               "decisions": {
-                "description": "Who decided and when, oldest first.",
                 "items": {
                   "additionalProperties": false,
                   "properties": {
@@ -6238,10 +6240,13 @@
                       "description": "idn_ id (ULID).",
                       "type": "string"
                     },
+                    "approverLabel": {
+                      "type": "string"
+                    },
                     "approverName": {
                       "anyOf": [
                         {
-                          "description": "Display name or email; null if erased.",
+                          "description": "Only with access.read.",
                           "type": "string",
                           "untrusted": true
                         },
@@ -6265,6 +6270,7 @@
                   },
                   "required": [
                     "approverIdentityId",
+                    "approverLabel",
                     "approverName",
                     "decision",
                     "decidedAt"
@@ -6304,7 +6310,7 @@
               "reason": {
                 "anyOf": [
                   {
-                    "description": "A rejection: why, in the person's words (data); null if none.",
+                    "description": "Why it was rejected (data).",
                     "type": "string",
                     "untrusted": true
                   },
@@ -6955,7 +6961,6 @@
             "description": "Rejected or expired: plan consumed.",
             "properties": {
               "decisions": {
-                "description": "Who decided and when, oldest first.",
                 "items": {
                   "additionalProperties": false,
                   "properties": {
@@ -6963,10 +6968,13 @@
                       "description": "idn_ id (ULID).",
                       "type": "string"
                     },
+                    "approverLabel": {
+                      "type": "string"
+                    },
                     "approverName": {
                       "anyOf": [
                         {
-                          "description": "Display name or email; null if erased.",
+                          "description": "Only with access.read.",
                           "type": "string",
                           "untrusted": true
                         },
@@ -6990,6 +6998,7 @@
                   },
                   "required": [
                     "approverIdentityId",
+                    "approverLabel",
                     "approverName",
                     "decision",
                     "decidedAt"
@@ -7029,7 +7038,7 @@
               "reason": {
                 "anyOf": [
                   {
-                    "description": "A rejection: why, in the person's words (data); null if none.",
+                    "description": "Why it was rejected (data).",
                     "type": "string",
                     "untrusted": true
                   },
@@ -8286,7 +8295,6 @@
             "description": "Rejected or expired: plan consumed.",
             "properties": {
               "decisions": {
-                "description": "Who decided and when, oldest first.",
                 "items": {
                   "additionalProperties": false,
                   "properties": {
@@ -8294,10 +8302,13 @@
                       "description": "idn_ id (ULID).",
                       "type": "string"
                     },
+                    "approverLabel": {
+                      "type": "string"
+                    },
                     "approverName": {
                       "anyOf": [
                         {
-                          "description": "Display name or email; null if erased.",
+                          "description": "Only with access.read.",
                           "type": "string",
                           "untrusted": true
                         },
@@ -8321,6 +8332,7 @@
                   },
                   "required": [
                     "approverIdentityId",
+                    "approverLabel",
                     "approverName",
                     "decision",
                     "decidedAt"
@@ -8360,7 +8372,7 @@
               "reason": {
                 "anyOf": [
                   {
-                    "description": "A rejection: why, in the person's words (data); null if none.",
+                    "description": "Why it was rejected (data).",
                     "type": "string",
                     "untrusted": true
                   },
@@ -9156,7 +9168,6 @@
                   "description": "Rejected or expired: plan consumed.",
                   "properties": {
                     "decisions": {
-                      "description": "Who decided and when, oldest first.",
                       "items": {
                         "additionalProperties": false,
                         "properties": {
@@ -9164,10 +9175,13 @@
                             "description": "idn_ id (ULID).",
                             "type": "string"
                           },
+                          "approverLabel": {
+                            "type": "string"
+                          },
                           "approverName": {
                             "anyOf": [
                               {
-                                "description": "Display name or email; null if erased.",
+                                "description": "Only with access.read.",
                                 "type": "string",
                                 "untrusted": true
                               },
@@ -9191,6 +9205,7 @@
                         },
                         "required": [
                           "approverIdentityId",
+                          "approverLabel",
                           "approverName",
                           "decision",
                           "decidedAt"
@@ -9230,7 +9245,7 @@
                     "reason": {
                       "anyOf": [
                         {
-                          "description": "A rejection: why, in the person's words (data); null if none.",
+                          "description": "Why it was rejected (data).",
                           "type": "string",
                           "untrusted": true
                         },
@@ -9892,7 +9907,6 @@
             "description": "Rejected or expired: plan consumed.",
             "properties": {
               "decisions": {
-                "description": "Who decided and when, oldest first.",
                 "items": {
                   "additionalProperties": false,
                   "properties": {
@@ -9900,10 +9914,13 @@
                       "description": "idn_ id (ULID).",
                       "type": "string"
                     },
+                    "approverLabel": {
+                      "type": "string"
+                    },
                     "approverName": {
                       "anyOf": [
                         {
-                          "description": "Display name or email; null if erased.",
+                          "description": "Only with access.read.",
                           "type": "string",
                           "untrusted": true
                         },
@@ -9927,6 +9944,7 @@
                   },
                   "required": [
                     "approverIdentityId",
+                    "approverLabel",
                     "approverName",
                     "decision",
                     "decidedAt"
@@ -9966,7 +9984,7 @@
               "reason": {
                 "anyOf": [
                   {
-                    "description": "A rejection: why, in the person's words (data); null if none.",
+                    "description": "Why it was rejected (data).",
                     "type": "string",
                     "untrusted": true
                   },
