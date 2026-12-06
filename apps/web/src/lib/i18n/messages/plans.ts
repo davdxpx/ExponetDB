@@ -459,7 +459,7 @@ export const plansMessages = {
   'credentials.statement.title': 'Run this on the cluster',
   'credentials.statement.rotate':
     'It switches the role to the password of version {version} (as a SCRAM verifier derived in this browser). The old password stops working at that moment; the worker switches within the check interval. Run it only while this statement is shown: it is hidden as soon as version {version} is no longer waiting.',
-  'credentials.statement.deadline': 'Version waits for this change until',
+  'credentials.statement.deadline': 'Version {version} waits for this change until',
   'credentials.statement.gone':
     'The statement of version {version} was hidden because that version is now {state}. Do not run a copy of it: the cluster would get a password ExponetDB no longer holds. Hand over a new password to rotate again.',
   'credentials.node.title': 'This cluster is managed by a node agent',

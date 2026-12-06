@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import { formatAge, formatUtc, type NowInput, toIso } from './format.ts'
+import { formatAge, formatUntil, formatUtc, type NowInput, toIso } from './format.ts'
 import { useResolvedNow } from './use-now.ts'
 
 export interface ObservedTimeProps {
@@ -37,6 +37,41 @@ export function ObservedTime({
   return (
     <time dateTime={iso} className={className}>
       {withDate && utc !== undefined ? `${age} (${utc})` : age}
+    </time>
+  )
+}
+
+export interface DeadlineTimeProps {
+  /** ISO 8601 time of the deadline. */
+  at: string
+  /** Also show the absolute time in UTC: "in 29 min (2026-10-13 14:03 UTC)". */
+  withDate?: boolean
+  /** The time the remainder is measured against; without it the shared clock is used. */
+  now?: NowInput
+  className?: string
+}
+
+/**
+ * A deadline that lies ahead (an expiry, a wait limit), as a `<time>` element:
+ * "in 29 min", or "passed 4 min ago" once it is over. A value that is not a
+ * date is "time unknown". Use {@link ObservedTime} for times in the past.
+ */
+export function DeadlineTime({
+  at,
+  withDate = false,
+  now,
+  className,
+}: DeadlineTimeProps): ReactNode {
+  const current = useResolvedNow(now)
+  const iso = toIso(at)
+  const until = formatUntil(at, current)
+  const utc = formatUtc(at)
+  if (iso === undefined || until === undefined) {
+    return <span className={className}>time unknown</span>
+  }
+  return (
+    <time dateTime={iso} className={className}>
+      {withDate && utc !== undefined ? `${until} (${utc})` : until}
     </time>
   )
 }
