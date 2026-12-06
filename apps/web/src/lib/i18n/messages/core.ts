@@ -57,6 +57,9 @@ export const coreMessages = {
   'crash.title': 'This page failed to render',
   'crash.body':
     'The page stopped while drawing. A page that fails to draw does not change plans, operations or data: the server keeps its state.',
+  'crash.catalog.title': 'This page could not load its words',
+  'crash.catalog.body':
+    'The app could not load the text this page needs, usually because the connection dropped. Nothing was changed: the server keeps its state. Try again, or reload the page.',
   'crash.retry': 'Try again',
   'crash.reload': 'Reload',
   'crash.details.title': 'Details to share',

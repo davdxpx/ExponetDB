@@ -14,10 +14,21 @@ export type MessageParams = Readonly<Record<string, string | number>>
  */
 let catalog: Readonly<Partial<Record<MessageKey, string>>> = coreMessages
 let loading: Promise<void> | undefined
+let complete = false
+
+/**
+ * Whether the whole catalog is installed. Before it is (or when its chunk failed to load) only
+ * the core messages exist; the crash page then says that the page's words could not be loaded
+ * instead of claiming the page failed to draw (review REV-WEB-BUNDLE).
+ */
+export function catalogLoaded(): boolean {
+  return complete
+}
 
 /** Replaces the active catalog (a later German catalog; tests). */
 export function installCatalog(next: Catalog): void {
   catalog = next
+  complete = true
   loading = Promise.resolve()
 }
 
@@ -29,6 +40,7 @@ export function loadCatalog(): Promise<void> {
   loading ??= import('./en.ts').then(
     (module) => {
       catalog = module.en
+      complete = true
     },
     (error: unknown) => {
       // A failed chunk read may succeed on the next navigation.
