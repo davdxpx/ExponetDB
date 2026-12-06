@@ -176,6 +176,42 @@ describe('lifecycle signals for agents', () => {
     expect(again.content[0]?.text.split('\n')[0]).not.toMatch(/never interrupted/)
   })
 
+  it('names the missing execution value and where it is set (round 2, UXT-1 N-05, UXT-4 F1)', async () => {
+    // The walkthrough's request: execution.role in the manifest, no searchPath anywhere.
+    const id = newUlid(Date.now())
+    const withRole = columnBundle(id, 'no_path_col')
+    withRole.files['migration.yaml'] = withRole.files['migration.yaml'].replace(
+      '  transactional: true\n',
+      '  transactional: true\n  role: owner\n',
+    )
+    const { searchPath: _path, role: _role, ...noPath } = DEFAULTS
+    const refused = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [withRole],
+      defaults: noPath,
+    })
+    const text = refused.content[0]?.text ?? ''
+    expect(text).toMatch(/^Refused: MIGRATION_MANIFEST_INVALID\. Next step: Give a search path/)
+    const body = JSON.parse(text.split('\n').find((l) => l.startsWith('{')) ?? '{}') as {
+      details?: { errors?: { path: string; code: string; message: string }[] }
+      remediation?: string
+    }
+    expect(body.details?.errors?.[0]).toMatchObject({
+      path: '/execution/searchPath',
+      code: 'unresolved_search_path',
+      message: expect.stringContaining('defaults.searchPath'),
+    })
+    expect(body.remediation).toMatch(/defaults\.searchPath/)
+    // Without a role either: the role is named first.
+    const noRole = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(newUlid(Date.now() + 1), 'no_role_col')],
+      defaults: noPath,
+    })
+    expect(noRole.content[0]?.text).toMatch(/"path":"\/execution\/role"/)
+    expect(noRole.content[0]?.text).toMatch(/Next step: Name an execution role alias/)
+  })
+
   it('a denied plan names its findings and does not bind the idempotency key (round 2, UXT-5 N7, N9, N1)', async () => {
     const id = newUlid(Date.now())
     const wrong = { ...DEFAULTS, role: 'app_migrator' }
