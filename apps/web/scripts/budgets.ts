@@ -49,16 +49,19 @@ export const BUDGETS: Budgets = {
     'cm-untrusted': 159_000,
     'schema-erd': 85_000, // @xyflow/react and the schema diagram, 73.1 kB
     // 2026-12-06: the message catalog beyond its core, split by feature (`src/lib/i18n/chunks.ts`)
-    // so no chunk grows past the 89 kB the single catalog chunk had (77.2 kB measured on
-    // 2026-12-05, plus 15 percent). The root route loads the chunks a path needs beside the page.
-    // A feature's copy goes into one of these; `catalog-break-glass` is the break-glass slot.
-    'catalog-auth': 89_000,
-    'catalog-app': 89_000,
-    'catalog-changes': 89_000,
-    'catalog-data': 89_000,
-    'catalog-ops': 89_000,
-    'catalog-admin': 89_000,
-    'catalog-break-glass': 89_000,
+    // so no chunk carries every feature's copy (the single chunk was 88.6 of 89 kB). The root
+    // route loads the chunks a path needs beside the page. Each ceiling is the chunk's measured
+    // size plus 15 percent, rounded up to a whole kB (REV-WEB-CATALOG-SPLIT F-2); a feature's copy
+    // goes into one chunk, and a ceiling moves only with that reason.
+    'catalog-auth': 8_000, // sign-in, OAuth, the account: 6.2 kB
+    'catalog-app': 35_000, // the shell of a signed-in page: 30.0 kB
+    'catalog-changes': 10_000, // plans, operations, error codes: 8.3 kB
+    'catalog-data': 23_000, // schema, SQL, overview, connections, migrations: 19.6 kB
+    'catalog-ops': 13_000, // backups, restores, infrastructure plans: 11.0 kB
+    'catalog-admin': 20_000, // access, settings, audit: 17.0 kB
+    // The empty break-glass slot (0.1 kB): its workstream sets the ceiling from the measured
+    // size of its copy when it fills the slot.
+    'catalog-break-glass': 1_000,
   },
 }
 
