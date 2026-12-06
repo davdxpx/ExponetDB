@@ -192,11 +192,11 @@ describe('the promotion view: plan bundles on an environment', () => {
     // create_accounts is divergent on production: it is not offered.
     expect(table.querySelector(`[data-candidate="${M1}"]`)).toBeNull()
     await user.click(within(row).getByRole('checkbox', { name: `Select migration ${M2}` }))
+    // The production cue sits next to the action; creating the plan needs no dialog (approval-ux P5).
+    const action = root.querySelector('[data-plan-action="production"]') as HTMLElement
+    expect(action.querySelector('[data-tier="production"]')).not.toBeNull()
     await user.click(within(root).getByRole('button', { name: 'Plan on production' }))
-    const dialog = await screen.findByRole('alertdialog', { name: 'Plan on production?' })
-    expect(dialog.querySelector('[data-slot="confirm-frame"]')).toHaveAttribute('data-tier', 'prod')
-    expect(within(dialog).getByText('shop/platform/production')).toBeInTheDocument()
-    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
     await waitFor(() =>
       expect(router.state.location.pathname).toBe('/changes/plans/pln_01M4S9000000000000000000AA'),
     )

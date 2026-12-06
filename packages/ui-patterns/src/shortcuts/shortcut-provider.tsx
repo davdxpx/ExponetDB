@@ -85,7 +85,12 @@ export function ShortcutProvider({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return
       const id = manager.handleKeyDown(event, {
-        allowCharacterShortcuts: () => !isTextEntryTarget(event.target) && !hasOpenDialog(document),
+        // The original target too: a key typed inside an open shadow root (a code editor) reaches
+        // the document retargeted to the root's host (UXT-1 F-05, UXT-4 (d)).
+        allowCharacterShortcuts: () =>
+          !isTextEntryTarget(event.target) &&
+          !isTextEntryTarget(event.composedPath?.()[0] ?? null) &&
+          !hasOpenDialog(document),
         allowChordShortcuts: () => !hasOpenDialog(document, `[${COMMAND_MENU_ATTRIBUTE}]`),
       })
       if (id !== undefined) event.preventDefault()

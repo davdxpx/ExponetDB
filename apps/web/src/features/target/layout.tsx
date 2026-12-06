@@ -1,6 +1,7 @@
 import { isProductionTier, readableValue } from '@exponetdb/ui-patterns'
 import { Outlet } from '@tanstack/react-router'
 import { type ReactNode, useEffect, useMemo } from 'react'
+import { t } from '../../lib/i18n/i18n.ts'
 import { useMe } from '../../lib/session/guard.tsx'
 import { NotFoundPage } from '../../shell/not-found.tsx'
 import { EnvironmentCommands } from './environment-commands.tsx'
@@ -42,7 +43,7 @@ export function TargetLayout({ params }: { readonly params: TargetParams }): Rea
     () => parseTargetParams({ product, project, environment }),
     [product, project, environment],
   )
-  if (target === undefined) return <NotFoundPage />
+  if (target === undefined) return <NotFoundPage hint={t('target.notFound.hint')} />
   return <ValidTargetLayout target={target} />
 }
 
@@ -55,7 +56,8 @@ function ValidTargetLayout({ target }: { readonly target: TargetRoute }): ReactN
   useEffect(() => {
     if (known) rememberTarget(identityId, target.path)
   }, [known, identityId, target.path])
-  if (read.notFound) return <NotFoundPage />
+  // Said for every target path the server does not show, so it never tells existence apart (UXT-3 F-7).
+  if (read.notFound) return <NotFoundPage hint={t('target.notFound.hint')} />
   const production = value !== undefined && isProductionTier(value.tier)
   // The id once the target is known; its path until then, so a switch always remounts.
   const outletKey = value?.id ?? `path:${target.path}`

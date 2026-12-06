@@ -320,6 +320,8 @@ export class World {
   jobsNextCursor: string | null = null
   certs: NodeCertificates = certificates()
   enrollPlans: PlanRead[] = []
+  /** The scopes of a permission in `me`; a permission not here is held globally. */
+  readonly permissionScopes = new Map<Permission, unknown[]>()
   /** `GET /clusters/{id}/credentials`: versions and states only. */
   credentialItems: Record<string, unknown>[] = []
   /** Operations by id (`GET /operations/{id}`); the enrollment's succeeded one by default. */
@@ -383,7 +385,7 @@ function me(world: World) {
     bindings: [],
     effectivePermissions: world.permissions.map((permission) => ({
       permission,
-      scopes: [{ kind: 'global' }],
+      scopes: world.permissionScopes.get(permission) ?? [{ kind: 'global' }],
     })),
   }
 }
@@ -523,6 +525,12 @@ function read(world: World, p: string, url: URL): Response {
 function change(world: World, p: string): Response {
   if (p === '/api/v1/servers') return json(201, planView('registry.server.create'))
   if (p === '/api/v1/clusters') return json(201, planView('registry.cluster.register'))
+  if (/^\/api\/v1\/clusters\/[^/]+\/memory-limit$/.test(p)) {
+    return json(201, planView('registry.cluster.declare_memory_limit'))
+  }
+  if (/^\/api\/v1\/clusters\/[^/]+\/agent-adoption$/.test(p)) {
+    return json(201, planView('registry.cluster.adopt_agent'))
+  }
   if (/^\/api\/v1\/clusters\/[^/]+\/databases$/.test(p)) {
     return json(201, planView('registry.database.register'))
   }

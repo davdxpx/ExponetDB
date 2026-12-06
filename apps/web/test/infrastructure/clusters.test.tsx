@@ -240,7 +240,7 @@ describe('the cluster page', () => {
     ])
   })
 
-  it('needs the cluster name typed before granting BYPASSRLS, REPLICATION or CREATEROLE', async () => {
+  it('names the powerful grants before the plan is made, then creates it (Apply types the effect)', async () => {
     const user = userEvent.setup()
     const world = new World()
     world.clusters = [cluster({ displayName: `shop-main${BIDI}` })]
@@ -250,28 +250,18 @@ describe('the cluster page', () => {
       target: { value: 'shop_service' },
     })
     fireEvent.change(within(rolesForm).getByLabelText('BYPASSRLS'), { target: { value: 'grant' } })
-    await user.click(within(rolesForm).getByRole('button', { name: 'Plan role changes' }))
-
-    const dialog = await screen.findByRole('alertdialog', {
-      name: 'Grant powerful role attributes?',
+    const warning = await waitFor(() => {
+      const found = rolesForm.querySelector<HTMLElement>('[data-dangerous-grants]')
+      if (found === null) throw new Error('no warning')
+      return found
     })
-    expect(dialog.textContent).toContain('Grants BYPASSRLS to')
-    expect(dialog.textContent).toContain('shop_service')
-    // The expected text shows the direction override as a code point.
-    expect(dialog.textContent).toContain('shop-main⟨U+202E⟩')
-    const action = within(dialog).getByRole('button', { name: 'Plan role changes' })
-    expect(action).toHaveAttribute('aria-disabled', 'true')
-    await user.click(action)
+    expect(warning.textContent).toContain('These changes grant powerful role attributes')
+    expect(warning.textContent).toContain('Grants BYPASSRLS to')
+    expect(warning.textContent).toContain('shop_service')
     expect(world.changes).toEqual([])
-
-    const field = within(dialog).getByRole('textbox')
-    fireEvent.change(field, { target: { value: 'shop-main' } })
-    await user.click(action)
-    expect(world.changes).toEqual([])
-
-    fireEvent.change(field, { target: { value: `shop-main${BIDI}` } })
-    await waitFor(() => expect(action).not.toHaveAttribute('aria-disabled', 'true'))
-    await user.click(action)
+    // Creating the plan changes nothing (approval-ux P5): no typed dialog before it.
+    await user.click(within(rolesForm).getByRole('button', { name: 'Plan role changes' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
     expect(world.changes).toHaveLength(1)
     expect(world.changes[0]).toMatchObject({

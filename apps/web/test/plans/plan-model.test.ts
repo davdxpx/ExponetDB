@@ -66,6 +66,33 @@ describe('the confirmation facts of a plan', () => {
     expect(confirmFactsOf(nonprod).tier).toBe('nonprod')
   })
 
+  it('types the node id or the cluster id when the plan has no target path (REV-WEB1 P2-2)', () => {
+    const node = 'nod_01M4S9000000000000000000AN'
+    const cluster = 'cls_01M4S9000000000000000000AF'
+    const base = plan().subject
+    expect(
+      confirmFactsOf(
+        plan({
+          kind: 'node.revoke',
+          subject: { ...base, targetPath: null, clusterId: null, nodeId: node },
+        }),
+      ),
+    ).toMatchObject({ planClass: 'high', targetPath: node })
+    expect(
+      confirmFactsOf(
+        plan({
+          kind: 'postgres.roles.apply',
+          class: 'critical',
+          subject: { ...base, targetPath: null, clusterId: cluster, nodeId: node },
+        }),
+      ),
+    ).toMatchObject({
+      planClass: 'critical',
+      targetPath: cluster,
+      effect: `postgres.roles.apply ${cluster}`,
+    })
+  })
+
   it('needs the typed path for a class it does not know and the typed effect for critical', () => {
     expect(confirmFactsOf(plan({ class: 'read' })).planClass).toBe('high')
     expect(confirmFactsOf(plan({ class: 'standard' })).planClass).toBe('standard')
@@ -98,6 +125,12 @@ describe('the analysis of a migration plan', () => {
           { index: 0, line: 1, kind: 'SELECT', lock: null, coverage: 'derived' },
           { index: 1, line: 2, kind: 'ALTER TABLE' },
           { index: 2, line: 3, kind: 'ALTER TABLE', lock: { mode: 'SHARE', severity: 'low' } },
+          {
+            index: 3,
+            line: 4,
+            kind: 'CREATE INDEX',
+            lock: { mode: 'SHARE', severity: 'medium', onNewTable: true },
+          },
         ],
       },
     )
@@ -105,6 +138,8 @@ describe('the analysis of a migration plan', () => {
       'none',
       null,
       { mode: 'SHARE', severity: 'low' },
+      // MIG F-12: kept, so the page can say it waits for nobody.
+      { mode: 'SHARE', severity: 'medium', onNewTable: true },
     ])
     // A field the server did not send stays not known.
     expect(migration.statements?.[1]?.rewrite).toBeUndefined()

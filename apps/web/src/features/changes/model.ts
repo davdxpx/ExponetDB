@@ -11,6 +11,7 @@ import {
 } from '@exponetdb/ui-data'
 import type { PlanConfirmFacts } from '@exponetdb/ui-patterns'
 import type { MessageKey } from '../../lib/i18n/i18n.ts'
+import { errorCodeMessages } from '../../lib/i18n/messages/error-codes.ts'
 import { isOperationId } from '../plans/plan-model.ts'
 
 /**
@@ -254,8 +255,15 @@ export const OPERATION_ERROR_TEXT: Readonly<Record<string, MessageKey>> = {
   MAINTENANCE_WINDOW_REQUIRED: 'changes.code.MAINTENANCE_WINDOW_REQUIRED',
 }
 
+/**
+ * The words of an error code: the operation page's own wording when it has one, else the error
+ * catalog's message (`errorCode.*`, every code of the contracts); `undefined` only for a code the
+ * catalog of this build does not have (a newer server).
+ */
 export function errorTextKey(code: string): MessageKey | undefined {
-  return Object.hasOwn(OPERATION_ERROR_TEXT, code) ? OPERATION_ERROR_TEXT[code] : undefined
+  if (Object.hasOwn(OPERATION_ERROR_TEXT, code)) return OPERATION_ERROR_TEXT[code]
+  const key = `errorCode.${code}`
+  return Object.hasOwn(errorCodeMessages, key) ? (key as MessageKey) : undefined
 }
 
 /** Reason codes an operation kind reports with its error (maturation DBX); others are shown as their code. */

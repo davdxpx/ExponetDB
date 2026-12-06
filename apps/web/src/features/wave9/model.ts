@@ -306,6 +306,23 @@ export function allowsRuns(ownership: string): boolean {
   return ownership === 'adopted_runs' || ownership === 'owned'
 }
 
+/**
+ * The repositories a backup run can use: live and with runs allowed. One predicate for the
+ * "Plan a backup run" gate and the prerequisites panel, so they never disagree (REV-WEB1 R2-2).
+ */
+export function runnableRepositories<
+  R extends { readonly ownership: string; readonly state: string },
+>(repositories: readonly R[]): readonly R[] {
+  return repositories.filter((r) => allowsRuns(r.ownership) && r.state !== 'retired')
+}
+
+/** The live repositories ExponetDB reads a catalog from: what a restore or drill comes from. */
+export function observedRepositories<
+  R extends { readonly ownership: string; readonly state: string },
+>(repositories: readonly R[]): readonly R[] {
+  return repositories.filter((r) => isObserved(r.ownership) && r.state !== 'retired')
+}
+
 /** A repository ExponetDB reads its catalog from (restores and drills come from these). */
 export function isObserved(ownership: string): boolean {
   return ownership !== 'external'

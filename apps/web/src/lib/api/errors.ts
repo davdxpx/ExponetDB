@@ -1,9 +1,10 @@
 /**
  * Errors the Web App shows. A server error is an RFC 9457 problem whose
- * `code` is stable and whose `message` comes from the server's error
- * catalog, so it is shown as it is with the code. Errors the browser itself
- * produces carry fixed client codes and fixed text; exception text is never
- * shown.
+ * `code` is stable and whose `message` and `remediation` come from the
+ * server's error catalog, so they are shown as they are with the code; its
+ * schema-checked `details` are kept for the page to label and show as text
+ * (`features/plans/failure.ts`). Errors the browser itself produces carry
+ * fixed client codes and fixed text; exception text is never shown.
  */
 export const CLIENT_CODES = {
   NETWORK: 'NETWORK',
@@ -18,6 +19,8 @@ export class ApiError extends Error {
   readonly status: number
   readonly retryAfterSeconds: number | undefined
   readonly details: unknown
+  /** The catalog's next step for the code (`Problem.remediation`), when the server sent one. */
+  readonly remediation: string | undefined
 
   constructor(
     code: string,
@@ -25,12 +28,14 @@ export class ApiError extends Error {
     message: string,
     retryAfterSeconds?: number,
     details?: unknown,
+    remediation?: string,
   ) {
     super(message)
     this.code = code
     this.status = status
     this.retryAfterSeconds = retryAfterSeconds
     this.details = details
+    this.remediation = remediation
   }
 }
 
@@ -53,13 +58,23 @@ export function problemOf(status: number, body: unknown, retryAfter: string | nu
     code !== CLIENT_CODES.UNKNOWN && 'message' in record && typeof record.message === 'string'
       ? record.message
       : 'The request failed.'
+  // Catalog text like the message, bounded like the contract's (1,024 characters).
+  const remediation =
+    code !== CLIENT_CODES.UNKNOWN &&
+    'remediation' in record &&
+    typeof record.remediation === 'string' &&
+    record.remediation.trim().length > 0 &&
+    record.remediation.length <= 1024
+      ? record.remediation
+      : undefined
   const seconds = retryAfter === null ? Number.NaN : Number(retryAfter)
   return new ApiError(
     code,
     status,
     message,
     Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined,
-    'details' in record ? record.details : undefined,
+    'details' in record && code !== CLIENT_CODES.UNKNOWN ? record.details : undefined,
+    remediation,
   )
 }
 

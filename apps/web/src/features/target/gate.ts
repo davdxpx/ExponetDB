@@ -9,9 +9,8 @@ import type { Target, TargetHealth } from './queries.ts'
  * function, so every state is a table test; `ContentWrapper` only renders it.
  *
  * Order, the first that holds wins: the target is decommissioned or
- * suspended and the page shows live target data (it needs the target, its
- * node, or the Wave 9 parts); the page waits
- * for Wave 9; the page waits for decision OD-21;
+ * suspended and the page shows live target data (it needs the target or its
+ * node); the page waits for decision OD-21;
  * a permission the person lacks; the target is unreachable (or health cannot
  * tell); the node is not online (or health cannot tell). Nothing that could
  * not be observed is ever treated as healthy. A page that reads only what
@@ -49,7 +48,6 @@ export type Gate =
     }
   | { readonly kind: 'decommissioned' }
   | { readonly kind: 'suspended' }
-  | { readonly kind: 'wave9' }
   | { readonly kind: 'od21' }
   | { readonly kind: 'not_permitted'; readonly permission: string }
   | { readonly kind: 'health_loading' }
@@ -137,10 +135,8 @@ export function gateFor(input: GateInput): Gate {
   const needsNode = requires.includes('node.online')
   const lifecycle =
     target.state === 'decommissioned' || target.state === 'suspended' ? target.state : undefined
-  // Pages of live target data (health, node, the Wave 9 pages) say what happened to the target.
-  const live = needsTarget || needsNode || requires.includes('wave9')
-  if (lifecycle !== undefined && live) return { kind: lifecycle }
-  if (requires.includes('wave9')) return { kind: 'wave9' }
+  // Pages of live target data (health, node) say what happened to the target.
+  if (lifecycle !== undefined && (needsTarget || needsNode)) return { kind: lifecycle }
   if (requires.includes('od21')) return { kind: 'od21' }
   for (const permission of permissionsRequired(requires)) {
     if (permissions === undefined || !permissions.includes(permission)) {
