@@ -85,6 +85,41 @@ server, the CLI and earlier documents link them). **Access → Connect a
 client** (`/connect[?client=<id>]`) explains how to connect an MCP client to
 this installation; it belongs to the Access section menu.
 
+**[OBSERVED]** (maturation, 2026-12) Access resources have pages of their own,
+so audit, approvals and plans can link "the actor" or "the client" to the
+place where it is managed: a service account at
+`/access/service-accounts/<idn_…>` (`GET /service-accounts/{id}`), a person at
+`/access/people/<idn_…>` (`GET /identities/{id}`) and an OAuth client at
+`/access/oauth-clients/<cli_…>` (`GET /oauth-clients/{id}`). Each page has the
+same layout (design-system.md §3 "Detail pages"): the name as the title with
+its state beside it, its key facts, its own sections, and one lifecycle block
+last (disable, enable, revoke, erase). The lists show one row per resource,
+whose name is a whole-row link to the page; the cards that expanded in place
+are gone. An OAuth client's row also shows its `client_id` under the name
+(untrusted text, cut at 64 characters with no "Show all"; whole on its page),
+so clients with look-alike names stay apart. An id outside its grammar is "page not found" without a request;
+the three paths are sign-in return targets
+(`apps/web/src/lib/navigation/links.ts`) and have a breadcrumb trail
+(Access, the list, the id). Erasing a person or a service account is a typed
+confirmation with the name, and the dialog states what the erasure plan
+removes (name, e-mail, profile, sessions, factors and unused links of a
+person; the active role bindings with their count), what the Control Store
+revokes in the same transaction (active grants and API keys, counted, with
+the reason `identity_erased`, and a service account's OAuth client disabled:
+`oauth.identity_left_active()` in the oauth-delegation bundle) and what stays
+(audit, plans and operations with the id and a pseudonymous label; the last
+owner can never be erased). A person's own page offers neither removal of
+their own roles nor disabling or erasing themselves. A new service account is created from the header's "New service
+account" sheet and opens on its page; a person is invited from the header's
+"Invite person" sheet, the one-time link is shown once on the list page, and
+"Assign a role" leads to the new person's page. The people list keeps its
+filters in the address (`/access/people?q=…&state=…`, validated: an unknown
+state or a text with control characters is dropped, never echoed). A CIMD
+client is added from the OAuth clients page's "Add client" sheet; the OAuth
+clients (`?state=`), the API key overview (`/access/service-accounts?keys=`)
+and the connected applications (`?state=`) keep their filters in the address
+too.
+
 **[OBSERVED]** (Wave 8, `apps/web/src/shell/`) The shell's icon rail lists the
 eight sections above (Overview, Databases, Changes, Infrastructure, Backups,
 Access, Audit, Settings), each with an icon, a tooltip while collapsed and a
@@ -145,8 +180,8 @@ distinct states (§6); a failed read is never an empty list.
 | `/changes/operations`, `/changes/operations/$operationId` | `features/changes/` | Operations list; operation page with applied and verified as separate indicators, "Verify again" when `retryable`, cancel where the operation allows it |
 | `/changes/promotion` | `features/changes/promotion-page.tsx` | Migration stream of one project against its environments in evidence order, from the Control Store mirrors (`source: cached`); a missing mirror cell is `unknown`, never "not applied" |
 | `/approvals` | `features/approvals/` | Approvals queue (earlier URL, §2.1 parity). **[DECIDED]** (maturation D-9, P7) every non-critical item has a "Select for a batch approval" checkbox; the selection shows the server's combined impact (`GET /approvals/impact`: targets, tiers, kinds, classes, lock severities, destructive changes, evidence, requesting actors, plan hashes; untrusted text inert) and, when the server says the set is alike, one "Approve N selected" warning dialog with the checklist (reviewed; own plans; several requesters) that sends the hashes and digest exactly as shown (`POST /approvals/batch-approve`); a critical plan says it is approved on its own page. **[DECIDED]** (maturation D-8) below the queue, "Authorize several of your plans at once": the person's own active non-critical Web App plans with checkboxes, the server's combined impact of the selection (`GET /authorization-windows/preview`), one warning dialog "Authorize N plans for 15 minutes" that re-authenticates once and sends the hashes and digest exactly as shown (`POST /authorization-windows`), and the live windows with their uses, end time and a Revoke action |
-| `/infrastructure`, `/servers`, `/servers/$serverId` | `features/infrastructure/` | Servers of the registry with the agent's last report; register a server by plan; the provider is chosen from a grouped list (cloud platforms, dedicated and hosting, own hardware and other) and shown everywhere with its logo left of its name (`provider.tsx`; **[DECIDED]** 2026-10-21, owner decision S11; [ADR-0033](../01-architecture/adr/0033-provider-glyphs-from-simple-icons.md)) |
-| `/infrastructure/clusters`, `/clusters/$clusterId` | `features/infrastructure/` | PostgreSQL clusters with management mode, declared tier, placements, desired roles; role-verifier hand-off (the browser computes a SCRAM-SHA-256 verifier, never sends a password) |
+| `/infrastructure`, `/servers`, `/servers/$serverId` | `features/infrastructure/` | Servers of the registry with the agent's last report, page by page ("Load more"), each row a whole-row link to the server's page; "Register server" in the header and in the empty list opens the resource sheet that plans the registration (maturation, 2026-12); the provider is chosen from a grouped list (cloud platforms, dedicated and hosting, own hardware and other) and shown everywhere with its logo left of its name (`provider.tsx`; **[DECIDED]** 2026-10-21, owner decision S11; [ADR-0033](../01-architecture/adr/0033-provider-glyphs-from-simple-icons.md)) |
+| `/infrastructure/clusters`, `/clusters/$clusterId` | `features/infrastructure/` | PostgreSQL clusters with management mode, one tier column (the derived tier as the chip, the declared tier in words beneath), page by page with whole-row links, "Register cluster" opening the resource sheet, with an optional server the cluster runs on, and "Register cluster on this server" on a server's page with that server fixed (maturation, 2026-12; UXT-2 F8); placements, desired roles; role-verifier hand-off (the browser computes a SCRAM-SHA-256 verifier, never sends a password) |
 | `/infrastructure/nodes`, `/nodes/$nodeId` | `features/infrastructure/` | Node agents, capabilities, jobs (never the job envelope), enrollment with a reveal-once token |
 | `/infrastructure/certificates` | `features/infrastructure/certificates-page.tsx` | Certificate authorities of the agent PKI and the PostgreSQL CA with expiry |
 | `/backups` | `features/wave9/` | **[OBSERVED]** (Wave 9 Part B) protection counts per state from `getBackupOverview`, each a link to the filtered list (`?state=`, contract values only), and a paged cluster list |
@@ -260,9 +295,17 @@ else on this page still holds.
   its findings to `/findings`. The targets list filters by product and
   project on the server, copies a path or a target id, and remembers view and
   sort per browser (the address wins).
-- **Settings and infrastructure.** `/settings/projects` lists projects,
-  creates one (`planProject`) and changes one (`planProjectChange`, with a
-  before/after table). Clusters: register an external cluster, its role
+- **Settings and infrastructure.** `/settings/projects` lists projects
+  page by page ("Load more"), creates one (`planProject`) and changes one
+  (`planProjectChange`, with a before/after table); both open in the resource
+  sheet (design-system.md §3 "Create and edit": "New project" in the header
+  and in the empty list, "Edit project" on a row), and the edit sheet has its
+  own URL `/settings/projects?edit=<projectId>` (read with `getProject`, so a
+  link from the project home or elsewhere opens it) **[OBSERVED]**
+  (maturation, 2026-12). Products ("New product", "Load more") and
+  environments ("New environment" with the product chosen in the sheet, or
+  from a product's empty list; "Edit" on a row) follow the same pattern; no
+  settings page keeps an always-visible create form below its list. Clusters: register an external cluster, its role
   bootstrap SQL as read-only text, register a database, add and retire
   endpoints, rotate an agent-managed credential; each is a plan.
 - **Configuration.** Suspend, resume (suspended targets only) and

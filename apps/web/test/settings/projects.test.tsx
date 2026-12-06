@@ -57,6 +57,20 @@ function projectsWorld(permissions?: string[]): World {
     ],
     nextCursor: null,
   })
+  world.on('GET', `/api/v1/projects/${PLATFORM}`, project())
+  world.on(
+    'GET',
+    `/api/v1/projects/${BILLING}`,
+    project({
+      id: BILLING,
+      slug: 'billing',
+      path: 'shop/billing',
+      displayName: 'Billing',
+      revision: 1,
+      evidenceOverride: { staging: 'none' },
+      managedScope: { includeSchemas: ['public', 'billing'], excludeSchemas: ['scratch'] },
+    }),
+  )
   world.on('GET', '/api/v1/products', {
     items: [
       { id: PRODUCT, slug: 'shop', displayName: 'Shop' },
@@ -65,6 +79,14 @@ function projectsWorld(permissions?: string[]): World {
     nextCursor: null,
   })
   return world
+}
+
+/** Opens the "New project" sheet from the page header and returns its form. */
+async function openCreate(): Promise<HTMLElement> {
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'New project' }))
+  await screen.findByRole('dialog', { name: 'New project' })
+  return document.getElementById('project-create') as HTMLElement
 }
 
 async function row(id: string): Promise<HTMLElement> {
@@ -100,6 +122,7 @@ describe('the projects page', () => {
     mountApp('/settings/projects', world)
     await row(PLATFORM)
     expect(document.getElementById('project-create')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'New project' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Edit project' })).toBeNull()
     expect(screen.getByText(/needs the permission registry\.manage/)).toBeInTheDocument()
     // The page reads the projects only: the products list is for the form it does not show.
@@ -137,12 +160,36 @@ describe('the projects page', () => {
     expect(screen.queryByText('No projects yet')).toBeNull()
   })
 
-  it('says there are no projects only after a successful read, and still offers the form', async () => {
+  it('says there are no projects only after a successful read, and offers "New project" in it', async () => {
     const world = projectsWorld()
     world.on('GET', '/api/v1/projects', { items: [], nextCursor: null })
     mountApp('/settings/projects', world)
     expect(await screen.findByText('No projects yet')).toBeInTheDocument()
+    // The header action and the empty state's action open the same sheet.
+    const actions = screen.getAllByRole('button', { name: 'New project' })
+    expect(actions).toHaveLength(2)
+    await userEvent.setup().click(actions[1] as HTMLElement)
+    expect(await screen.findByRole('dialog', { name: 'New project' })).toBeInTheDocument()
     expect(document.getElementById('project-create')).not.toBeNull()
+  })
+
+  it('reads the next page with "Load more"', async () => {
+    const world = projectsWorld()
+    world.on('GET', '/api/v1/projects', (request) => ({
+      json:
+        request.search.get('cursor') === 'more'
+          ? {
+              items: [project({ id: BILLING, path: 'shop/billing', displayName: 'Billing' })],
+              nextCursor: null,
+            }
+          : { items: [project()], nextCursor: 'more' },
+    }))
+    mountApp('/settings/projects', world)
+    await row(PLATFORM)
+    expect(screen.getByText(/The first 1 projects are shown/)).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Load more projects' }))
+    expect(await row(BILLING)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Load more projects' })).toBeNull()
   })
 
   it('shows an earlier read of the projects as stale, with its age and a refresh', async () => {
@@ -197,7 +244,7 @@ describe('creating a project', () => {
     })
     const { router } = mountApp('/settings/projects', world)
     await row(PLATFORM)
-    const form = document.getElementById('project-create') as HTMLElement
+    const form = await openCreate()
     await within(form).findByRole('option', { name: 'acme' })
     await user.click(within(form).getByRole('button', { name: 'Create project plan' }))
     expect(await within(form).findByText('Choose a product.')).toBeInTheDocument()
@@ -232,7 +279,7 @@ describe('creating a project', () => {
     })
     const { router } = mountApp('/settings/projects', world)
     await row(PLATFORM)
-    const form = document.getElementById('project-create') as HTMLElement
+    const form = await openCreate()
     await within(form).findByRole('option', { name: 'acme' })
     // The options are the slugs of the products read, nothing else.
     expect(
@@ -252,7 +299,7 @@ describe('creating a project', () => {
     const world = projectsWorld()
     mountApp('/settings/projects', world)
     await row(PLATFORM)
-    const form = document.getElementById('project-create') as HTMLElement
+    const form = await openCreate()
     await within(form).findByRole('option', { name: 'acme' })
     fireEvent.change(within(form).getByLabelText('Product'), { target: { value: 'shop' } })
     fireEvent.change(within(form).getByLabelText('Slug'), { target: { value: 'ok' } })
@@ -274,7 +321,7 @@ describe('creating a project', () => {
     world.on('POST', '/api/v1/projects', problem(409, 'REGISTRY_CONFLICT', 'That slug is taken.'))
     const { router } = mountApp('/settings/projects', world)
     await row(PLATFORM)
-    const form = document.getElementById('project-create') as HTMLElement
+    const form = await openCreate()
     await within(form).findByRole('option', { name: 'acme' })
     fireEvent.change(within(form).getByLabelText('Product'), { target: { value: 'shop' } })
     fireEvent.change(within(form).getByLabelText('Slug'), { target: { value: 'platform' } })
@@ -297,7 +344,7 @@ describe('creating a project', () => {
     })
     const { router } = mountApp('/settings/projects', world)
     await row(PLATFORM)
-    const form = document.getElementById('project-create') as HTMLElement
+    const form = await openCreate()
     await within(form).findByRole('option', { name: 'acme' })
     fireEvent.change(within(form).getByLabelText('Product'), { target: { value: 'shop' } })
     fireEvent.change(within(form).getByLabelText('Slug'), { target: { value: 'core' } })
@@ -313,7 +360,7 @@ describe('creating a project', () => {
     world.on('GET', '/api/v1/products', { items: [], nextCursor: null })
     mountApp('/settings/projects', world)
     await row(PLATFORM)
-    const form = document.getElementById('project-create') as HTMLElement
+    const form = await openCreate()
     expect(await within(form).findByText(/No product is registered/)).toBeInTheDocument()
     expect(within(form).getByRole('link', { name: 'Add a product' })).toHaveAttribute(
       'href',
@@ -327,7 +374,7 @@ describe('creating a project', () => {
     world.on('GET', '/api/v1/products', problem(500, 'INTERNAL', 'The registry did not answer.'))
     mountApp('/settings/projects', world)
     await row(PLATFORM)
-    const form = document.getElementById('project-create') as HTMLElement
+    const form = await openCreate()
     expect(await within(form).findByText(/Could not read Product list/)).toBeInTheDocument()
     expect(within(form).queryByText(/No product is registered/)).toBeNull()
     expect(within(form).queryByLabelText('Product')).toBeNull()
@@ -340,11 +387,44 @@ describe('changing a project', () => {
     const item = await row(id)
     const before = world.changes.length
     await user.click(within(item).getByRole('button', { name: 'Edit project' }))
-    const form = await within(item).findByRole('form', { name: /^Change project / })
+    const form = await screen.findByRole('form', { name: /^Change project / })
     // Opening the form sends nothing.
     expect(world.changes).toHaveLength(before)
     return { item, form }
   }
+
+  it('opens the edit sheet from its own URL, read by id, and closes back to the list', async () => {
+    const user = userEvent.setup()
+    const world = projectsWorld()
+    // Past the first page: the list does not hold it, the sheet reads it by id.
+    const far = 'prj_01JZ0000000000000000000009'
+    world.on(
+      'GET',
+      `/api/v1/projects/${far}`,
+      project({ id: far, path: 'shop/far', displayName: 'Far' }),
+    )
+    const { router } = mountApp(`/settings/projects?edit=${far}`, world)
+    const sheet = await screen.findByRole('dialog', { name: 'Edit project shop/far' })
+    expect(within(sheet).getByLabelText('Display name')).toHaveValue('Far')
+    expect(world.reads(`/api/v1/projects/${far}`)).toHaveLength(1)
+    await user.click(within(sheet).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(router.state.location.search).toEqual({})
+    // A malformed id in the URL is dropped, never sent.
+    cleanup()
+    const other = projectsWorld()
+    mountApp('/settings/projects?edit=../../x', other)
+    await row(PLATFORM)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(other.requests.some((r) => r.path.startsWith('/api/v1/projects/'))).toBe(false)
+  })
+
+  it('the row edit puts the project into the URL', async () => {
+    const world = projectsWorld()
+    const { router } = mountApp('/settings/projects', world)
+    await open(world, PLATFORM)
+    expect(router.state.location.search).toEqual({ edit: PLATFORM })
+  })
 
   it('shows before and after for what changed, and plans only those fields', async () => {
     const user = userEvent.setup()
@@ -491,14 +571,16 @@ describe('accessibility', () => {
     const world = projectsWorld()
     const { container } = mountApp('/settings/projects', world)
     const item = await row(PLATFORM)
-    await within(document.getElementById('project-create') as HTMLElement).findByRole('option', {
-      name: 'acme',
-    })
     expect(await axeViolations(container)).toEqual([])
+    const create = await openCreate()
+    await within(create).findByRole('option', { name: 'acme' })
+    expect(await axeViolations(document.body)).toEqual([])
+    await user.click(within(create).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     await user.click(within(item).getByRole('button', { name: 'Edit project' }))
-    const form = await within(item).findByRole('form', { name: /^Change project / })
+    const form = await screen.findByRole('form', { name: /^Change project / })
     fireEvent.change(within(form).getByLabelText('Display name'), { target: { value: 'Other' } })
     await within(form).findByRole('table')
-    expect(await axeViolations(container)).toEqual([])
+    expect(await axeViolations(document.body)).toEqual([])
   })
 })

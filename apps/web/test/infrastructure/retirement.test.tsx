@@ -133,7 +133,15 @@ describe('removing a server from ExponetDB', () => {
     world.servers = [server({ state: 'retired', retiredAt: new Date().toISOString() })]
     mountApp(`/infrastructure/servers/${SERVER}`, world)
     const root = await section()
-    expect(await within(root).findByText(/This server was removed from ExponetDB/)).toBeVisible()
+    const removed = await within(root).findByText(/This server was removed from ExponetDB/)
+    expect(removed).toBeVisible()
+    // One sentence is plain text, not a bordered box; the retired mark is the quiet badge.
+    expect(removed.closest('[data-state="retired"]')?.className).not.toMatch(/\bborder\b/)
+    expect(
+      screen
+        .getByRole('heading', { level: 1 })
+        .querySelector('[data-slot="badge"], [data-state="retired"]')?.className ?? '',
+    ).not.toMatch(/border-strong/)
     expect(within(root).queryByRole('button')).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Enroll a node' })).toBeNull()
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Retired')
