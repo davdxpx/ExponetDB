@@ -316,6 +316,35 @@ describe('external cluster: register, observer credential, confirmation', () => 
     expect(due).toBe((120 * round) / STAGED_SLOW_MS)
   })
 
+  it('switches at the next round after a late change, between backoff windows (REV-DBX R2-2)', async () => {
+    const setOnCluster = (pw: string) =>
+      withSuperuser(pg17, 'postgres', (c) =>
+        c.query(`ALTER ROLE exponetdb_reader PASSWORD ${c.escapeLiteral(pw)}`),
+      )
+    // 12 minutes after the hand-over: outside the first 10 minutes and 2 minutes into a 5-minute
+    // window, so the backoff alone would not try the waiting version in this round.
+    const late = { nowMs: () => Date.now() + 12 * 60_000 }
+    const round = () =>
+      verifyPendingCredentials({ store: h.worker, connector: h.workerConnector, clock: late })
+    expect(stagedCheckDue(12 * 60_000 + 5_000, 30_000)).toBe(false)
+    const next = 'late-change-reader-password-0123456789'
+    const staged = await submit(h, a, ids.cluster, 'reader', next)
+    try {
+      // The active password still works: the waiting version stays pending, untried.
+      expect(await round()).toContainEqual({ credentialId: staged.credentialId, state: 'pending' })
+      await setOnCluster(next)
+      // The active login is refused now: the waiting version is tried at once and activated.
+      expect(await round()).toContainEqual({ credentialId: staged.credentialId, state: 'active' })
+    } finally {
+      const back = await submit(h, a, ids.cluster, 'reader')
+      await setOnCluster(password('reader'))
+      expect(await verifyCredentials(h)).toContainEqual({
+        credentialId: back.credentialId,
+        state: 'active',
+      })
+    }
+  })
+
   it('leaves a recourse when an expired staged version is set on the cluster after all (REV-DBX P2-2)', async () => {
     const setOnCluster = (pw: string) =>
       withSuperuser(pg17, 'postgres', (c) =>

@@ -7,7 +7,7 @@ import { addSecretVersion, createSecret, type Keyring } from '@exponetdb/secrets
 import { type Connector, consumerOf } from './connect.ts'
 import { conflict, RegistryError } from './errors.ts'
 import type { RegistryActor } from './policy.ts'
-import { getCluster, latestCredential, listDatabases } from './reads.ts'
+import { activeCredential, getCluster, latestCredential, listDatabases } from './reads.ts'
 import { type CredentialRecord, credentialFrom, ts } from './records.ts'
 
 /**
@@ -431,7 +431,12 @@ async function verifyOne(
     // a failure, until the wait ends. It is tried at every round for the first 10 minutes, then
     // about every 5 minutes (REV-DBX P3-1: no known-wrong login every 30 s for a day).
     const staged = await hasOtherActive(deps.store, credential)
-    if (staged && age <= maxPending && !stagedCheckDue(age, deps.roundMs ?? CREDENTIAL_ROUND_MS)) {
+    if (
+      staged &&
+      age <= maxPending &&
+      !stagedCheckDue(age, deps.roundMs ?? CREDENTIAL_ROUND_MS) &&
+      !(await activeRefused(deps, credential))
+    ) {
       return { credentialId: credential.credentialId, state: 'pending' }
     }
     const login = await verifyCredentialLogin(deps.connector, deps.store, credential)
@@ -453,6 +458,22 @@ async function verifyOne(
     const changed = await recordVerification(deps.store, deps.clock, credential, final)
     return { credentialId: credential.credentialId, state: changed ? final.status : 'pending' }
   }
+}
+
+/**
+ * Between backoff windows (REV-DBX round 2, R2-2): the round logs in with the role's **active**
+ * password, which the cluster accepts until the person changes it, so no wrong login is tried.
+ * Once that login is refused the change has happened, and the waiting version is tried at once:
+ * a late ALTER ROLE never leaves ExponetDB unable to log in for more than one round.
+ */
+async function activeRefused(
+  deps: VerificationTaskDeps,
+  pending: CredentialRecord,
+): Promise<boolean> {
+  const active = await activeCredential(deps.store, pending.clusterId, pending.accessRole)
+  if (active === undefined) return true
+  const login = await verifyCredentialLogin(deps.connector, deps.store, active)
+  return login.status === 'failed' && login.failureCode === 'authentication_failed'
 }
 
 /**

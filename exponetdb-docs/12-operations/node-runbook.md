@@ -280,6 +280,27 @@ inspection succeeds (§4).
 **Follow-up:** an incident record with the cause; a recurring cause gets a
 finding or a policy ([`incident-model.md` §5](./incident-model.md#5-after-an-incident)).
 
+### 6.1 A role password must change while the node is offline
+
+**[DECIDED]** (maturation DBX, REV-DBX R2-3) On a node-managed cluster a
+password is normally rotated through the node (`credential.rotate`), which
+generates it and sets its verifier. When the node is offline and the
+password must change now (suspected disclosure), a person hands it over by
+hand, in the first-password order, because the hand-over on a node-managed
+cluster is **not staged**:
+
+1. On the database host, as a superuser: `psql`, `\password exponetdb_<role>`
+   (at least 16 printable characters). From this moment ExponetDB's logins
+   as the role fail until step 2 is done.
+2. In the Web App, the credentials page of the cluster and role (the CLI
+   opens it: `exponetdb cluster credential submit <cluster> <role>`):
+   "Is the cluster's node agent offline? Hand a password over by hand",
+   then enter the same password (re-authentication). The worker verifies it
+   within 30 s; a wrong one fails at once and the old version stays active,
+   so repeat step 1 and 2 with care.
+3. When the node is back (§6), rotate through the node so ExponetDB again
+   generates the password.
+
 ## 7. An interrupted TLS installation
 
 **[DECIDED]** (Wave 5 review, F6) `postgres.tls.rotate` changes a

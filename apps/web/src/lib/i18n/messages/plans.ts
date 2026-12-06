@@ -367,7 +367,7 @@ export const plansMessages = {
   'credentials.rotate.2':
     'Run the statement the page shows on the cluster. From then on PostgreSQL accepts only the new password for {role}.',
   'credentials.rotate.3':
-    'The worker signs in with the new password, makes it active and retires the old one: at the next round in the first 10 minutes after the hand-over (every 30 seconds), later within about 5 minutes. Until then ExponetDB reads that need {role} can fail.',
+    'Within about 30 seconds of the change the worker sees the old password refused, signs in with the new one, makes it active and retires the old one. Until then ExponetDB reads that need {role} can fail.',
   'credentials.order':
     'This cluster is not confirmed yet: hand over the observer password first, then confirm the cluster on its page. The other roles can be handed over after the confirmation.',
   'credentials.role.afterConfirm': '{role} (after the cluster is confirmed)',
@@ -385,6 +385,14 @@ export const plansMessages = {
   'credentials.node.body':
     'A new password for {role} is set through the node, not by hand: use "Rotate" on the cluster page. It plans credential.rotate; the node sets the password and the worker checks it, so nobody types or sees it.',
   'credentials.node.link': "Open the cluster's credentials",
+  'credentials.offline.title': "Is the cluster's node agent offline? Hand a password over by hand",
+  'credentials.offline.1':
+    'Only while the node cannot rotate (node runbook, RB-13 and §6.1). Set the new password on the cluster first, at least {min} printable characters (psql: \\password {role}, as a superuser). From then on ExponetDB cannot log in as {role} until step 2.',
+  'credentials.offline.2':
+    'Enter the same password here and save at once. On a node-managed cluster it is not staged: a wrong password fails at once, and the old one stays the active version.',
+  'credentials.offline.3':
+    'When the node is back, rotate through the node ("Rotate" on the cluster page) so ExponetDB again generates the password.',
+  'credentials.offline.action': 'Hand over by hand',
   'credentials.statement.copy': 'Copy statement',
   'credentials.statement.copied': 'Statement copied',
   'credentials.statement.hide': 'Hide statement',
