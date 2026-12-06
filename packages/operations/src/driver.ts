@@ -392,6 +392,8 @@ async function drive(
         if (changed.length > 0) {
           // The applying identity no longer holds the plan's authority (E27): that is the reason, not staleness.
           const revoked = changed.some((b) => b.binding === 'authorization')
+          // The plan's break-glass grant was revoked or expired (break-glass.md §8.5).
+          const grantEnded = changed.find((b) => b.binding === 'break_glass')
           return transitionOperation(
             tx,
             {
@@ -403,10 +405,18 @@ async function drive(
               actor: WORKER_ACTOR,
               ...(revoked
                 ? { errorCode: 'GRANT_REVOKED' }
-                : {
-                    errorCode: 'PLAN_STALE',
-                    detail: { changedBindings: changed.map((b) => b.binding) },
-                  }),
+                : grantEnded !== undefined
+                  ? {
+                      errorCode: 'BREAK_GLASS_GRANT_ENDED',
+                      detail: {
+                        grantId: String(grantEnded.expected),
+                        state: String(grantEnded.actual),
+                      },
+                    }
+                  : {
+                      errorCode: 'PLAN_STALE',
+                      detail: { changedBindings: changed.map((b) => b.binding) },
+                    }),
             },
             clock,
           )

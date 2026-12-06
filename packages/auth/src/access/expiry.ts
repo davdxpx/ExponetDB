@@ -78,8 +78,7 @@ export async function expireLapsedBindings(
         AND ($1::text IS NULL OR (b.identity_id = $1 AND b.role_id = $2 AND b.scope_kind = $3
                                   AND coalesce(b.scope_id, '') = coalesce($4, '')))
       ORDER BY b.expires_at, b.binding_id
-      LIMIT $5
-      FOR UPDATE SKIP LOCKED`,
+      LIMIT $5`,
     [
       filter?.identityId ?? null,
       filter?.roleId ?? null,
@@ -88,13 +87,28 @@ export async function expireLapsedBindings(
       limit,
     ],
   )
+  // One lock order for every path that changes a person's access (REV-BG N-5, N-7): the identities
+  // first, all of them before any binding row or the audit chain, in identity order, then the
+  // bindings. The frozen revision trigger updates the identity after a binding changes, and an
+  // activation or an erase locks the identity before the bindings; marking a binding first and
+  // locking its identity after it, or locking a second identity while holding the audit chain,
+  // could close a cycle. A binding another sweep marked meanwhile is skipped by the update below.
+  const identities = [...new Set(rows.map((r) => r.text('identity_id')))].sort()
+  if (identities.length > 0) {
+    await tx.query(
+      'auth.binding.expire.lock_identities',
+      `SELECT 1 FROM auth.identities WHERE identity_id = ANY ($1::text[])
+        ORDER BY identity_id FOR UPDATE`,
+      [identities],
+    )
+  }
   let expired = 0
   for (const row of rows) {
     const bindingId = row.text('binding_id')
     const { rowCount } = await tx.query(
       'auth.binding.expire.mark',
       `UPDATE auth.role_bindings SET state = 'revoked', revoked_at = clock_timestamp(), revoke_reason = 'expired'
-        WHERE binding_id = $1 AND state = 'active'`,
+        WHERE binding_id = $1 AND state = 'active' AND expires_at <= clock_timestamp()`,
       [bindingId],
     )
     if (rowCount !== 1) continue

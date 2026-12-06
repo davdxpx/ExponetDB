@@ -7777,6 +7777,380 @@
       "wave": "8"
     },
     {
+      "basis": "break-glass.md §8.5, §8.9: revocation ends the grant and everything under it that has not started",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "control_record",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "breakglass.revoke_own",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "breakglass.activate"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "breakglass.activate"
+      },
+      "subject": "access",
+      "tierSemantics": "none",
+      "title": "Revoke your own break-glass grant",
+      "verification": "none",
+      "wave": "M-BG"
+    },
+    {
+      "basis": "break-glass.md §8.5, §8.9: an owner or admin revokes a grant or every active grant (emergency stop)",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "control_record",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "breakglass.revoke",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "policy.manage"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "policy.manage"
+      },
+      "subject": "access",
+      "tierSemantics": "none",
+      "title": "Revoke break-glass grants (one, or every active one)",
+      "verification": "none",
+      "wave": "M-BG"
+    },
+    {
+      "basis": "break-glass.md §8.9: plans, uses with operations and outcomes, deliveries, revocation, review",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "breakglass.read",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "policy.manage"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "policy.manage"
+      },
+      "subject": "access",
+      "tierSemantics": "none",
+      "title": "Read a break-glass grant with its timeline",
+      "verification": "none",
+      "wave": "M-BG"
+    },
+    {
+      "basis": "break-glass.md §8.9 (GET /me/break-glass-grants); the activators are owners",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "me.breakglass.list",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "breakglass.activate"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "breakglass.activate"
+      },
+      "subject": "installation",
+      "tierSemantics": "none",
+      "title": "List your own break-glass grants",
+      "verification": "none",
+      "wave": "M-BG"
+    },
+    {
+      "basis": "break-glass.md §8.9; walkthrough UXT-4: anyone who can read the target may ask, `permitted` answers whether they could activate",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "me.breakglass.availability",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "targets.read"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "targets.read"
+      },
+      "subject": "target",
+      "tierSemantics": "none",
+      "title": "Whether you could activate break-glass on a target now",
+      "verification": "none",
+      "wave": "M-BG"
+    },
+    {
+      "basis": "break-glass.md §8.2 (decision D-1): the in-product inbox; its recipients are owners and admins",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "me.notifications.list",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "policy.manage"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "policy.manage"
+      },
+      "subject": "installation",
+      "tierSemantics": "none",
+      "title": "List your in-product notifications",
+      "verification": "none",
+      "wave": "M-BG"
+    },
+    {
+      "basis": "break-glass.md §8.2 (decision D-1): an acknowledgement ends escalation and the banner",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "control_record",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "me.notifications.acknowledge",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "policy.manage"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "policy.manage"
+      },
+      "subject": "installation",
+      "tierSemantics": "none",
+      "title": "Acknowledge an in-product notification",
+      "verification": "none",
+      "wave": "M-BG"
+    },
+    {
+      "basis": "break-glass.md §8.2",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "control_record",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "notify.channel.create.plan",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "policy.manage"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "policy.manage"
+      },
+      "subject": "access",
+      "tierSemantics": "none",
+      "title": "Plan a new notification channel",
+      "verification": "none",
+      "wave": "M-BG"
+    },
+    {
+      "basis": "break-glass.md §8.2",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "control_record",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "notify.channel.change.plan",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "policy.manage"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "policy.manage"
+      },
+      "subject": "access",
+      "tierSemantics": "none",
+      "title": "Plan a notification channel change",
+      "verification": "none",
+      "wave": "M-BG"
+    },
+    {
+      "basis": "break-glass.md §8.2: the external channels of the outbox (no URL, no secret)",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "notify.channel.list",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "policy.manage"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "policy.manage"
+      },
+      "subject": "access",
+      "tierSemantics": "none",
+      "title": "List the notification channels",
+      "verification": "none",
+      "wave": "M-BG"
+    },
+    {
+      "basis": "break-glass.md §8.2: channel configuration changes only through a planned, audited operation; the signing secret is sealed in the secrets store",
+      "class": {
+        "class": "high",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "consequential",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "notify.channel.create",
+      "mechanism": "stored_plan",
+      "operationKind": true,
+      "permission": {
+        "kind": "fixed",
+        "permission": "policy.manage"
+      },
+      "reauthWithinSeconds": 300,
+      "reauthentication": true,
+      "scope": {
+        "kind": "fixed",
+        "scope": "policy.manage"
+      },
+      "subject": "access",
+      "tierSemantics": "none",
+      "title": "Add a notification channel (webhook)",
+      "verification": "required",
+      "wave": "M-BG"
+    },
+    {
+      "basis": "break-glass.md §8.2: disabling or re-pointing a channel is planned and audited, announced on the channels enabled before it",
+      "class": {
+        "class": "high",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli"
+      ],
+      "effect": "consequential",
+      "exclusivity": [],
+      "humanOnly": true,
+      "id": "notify.channel.change",
+      "mechanism": "stored_plan",
+      "operationKind": true,
+      "permission": {
+        "kind": "fixed",
+        "permission": "policy.manage"
+      },
+      "reauthWithinSeconds": 300,
+      "reauthentication": true,
+      "scope": {
+        "kind": "fixed",
+        "scope": "policy.manage"
+      },
+      "subject": "access",
+      "tierSemantics": "none",
+      "title": "Change a notification channel (state, URL or secret)",
+      "verification": "required",
+      "wave": "M-BG"
+    },
+    {
       "basis": "sql-execution-security.md §2.6; information-architecture.md §4; resources.md \"Queries\"",
       "class": {
         "class": "read",
@@ -9059,7 +9433,8 @@
         "AUTH_CHALLENGE_INVALID",
         "CSRF_FAILED",
         "RATE_LIMITED",
-        "SESSION_EXPIRED"
+        "SESSION_EXPIRED",
+        "TARGET_NOT_FOUND"
       ],
       "method": "post",
       "operationId": "reauthPasskey",
@@ -9073,7 +9448,8 @@
         "AUTH_CHALLENGE_INVALID",
         "CSRF_FAILED",
         "RATE_LIMITED",
-        "SESSION_EXPIRED"
+        "SESSION_EXPIRED",
+        "TARGET_NOT_FOUND"
       ],
       "method": "post",
       "operationId": "reauthTotp",
@@ -9851,6 +10227,225 @@
       "status": 409,
       "title": "Break-glass unavailable",
       "type": "https://db.exponet.cloud/errors/break-glass-unavailable"
+    },
+    {
+      "code": "BREAK_GLASS_GRANT_ENDED",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/BREAK_GLASS_GRANT_ENDED",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "grantId": {
+            "description": "bgl_ id (ULID).",
+            "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "revoked",
+              "expired"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "grantId",
+          "state"
+        ],
+        "type": "object"
+      },
+      "group": "plans_and_operations",
+      "message": "The break-glass grant this plan was made under was revoked or expired; nothing further under it starts.",
+      "remediation": "Plan the change again without the grant, or have the person activate a new grant if the emergency continues.",
+      "retryable": false,
+      "status": 409,
+      "title": "Break-glass grant ended",
+      "type": "https://db.exponet.cloud/errors/break-glass-grant-ended"
+    },
+    {
+      "code": "BREAK_GLASS_ALREADY_ACTIVE",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/BREAK_GLASS_ALREADY_ACTIVE",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "grantIds": {
+            "items": {
+              "description": "bgl_ id (ULID).",
+              "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "grantIds"
+        ],
+        "type": "object"
+      },
+      "group": "plans_and_operations",
+      "message": "The person already holds an active break-glass grant on a named target.",
+      "remediation": "Use the active grant, or revoke it before activating a new one.",
+      "retryable": false,
+      "status": 409,
+      "title": "Break-glass already active",
+      "type": "https://db.exponet.cloud/errors/break-glass-already-active"
+    },
+    {
+      "code": "BREAK_GLASS_LIMIT_REACHED",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/BREAK_GLASS_LIMIT_REACHED",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "enum": [
+              "activations_per_day",
+              "grant_minutes_per_target",
+              "tier_duration",
+              "tier_uses",
+              "degraded_duration",
+              "degraded_uses"
+            ],
+            "type": "string"
+          },
+          "max": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "riskTier": {
+            "enum": [
+              "elevated",
+              "high",
+              "critical"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "limit",
+          "max"
+        ],
+        "type": "object"
+      },
+      "group": "plans_and_operations",
+      "message": "The activation exceeds a break-glass limit of the policy.",
+      "remediation": "Ask for less (a shorter duration or fewer uses), wait until the window allows it, or ask an owner; an owner may change the limit (rule parameters).",
+      "retryable": false,
+      "status": 409,
+      "title": "Break-glass limit reached",
+      "type": "https://db.exponet.cloud/errors/break-glass-limit-reached"
+    },
+    {
+      "code": "BREAK_GLASS_REVIEW_OVERDUE",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/BREAK_GLASS_REVIEW_OVERDUE",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "grantIds": {
+            "items": {
+              "description": "bgl_ id (ULID).",
+              "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "grantIds"
+        ],
+        "type": "object"
+      },
+      "group": "plans_and_operations",
+      "message": "Post-incident reviews of earlier grants of this person are overdue.",
+      "remediation": "Have the overdue grants reviewed (Settings, Break-glass) before a new activation.",
+      "retryable": false,
+      "status": 409,
+      "title": "Break-glass reviews overdue",
+      "type": "https://db.exponet.cloud/errors/break-glass-review-overdue"
+    },
+    {
+      "code": "BREAK_GLASS_NOTIFICATION_DEGRADED",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/BREAK_GLASS_NOTIFICATION_DEGRADED",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "degradedAllowed": {
+            "type": "boolean"
+          },
+          "enabledChannels": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabledChannels",
+          "degradedAllowed"
+        ],
+        "type": "object"
+      },
+      "group": "plans_and_operations",
+      "message": "No external notification channel is enabled, so only the in-product notification would tell the owners.",
+      "remediation": "Acknowledge the degraded notification in the request (acknowledgeDegradedNotification) to activate with the shorter caps, or have an owner enable a webhook channel; an owner may require a channel (rule breakglass.notification-minimum).",
+      "retryable": false,
+      "status": 409,
+      "title": "No external notification channel",
+      "type": "https://db.exponet.cloud/errors/break-glass-notification-degraded"
+    },
+    {
+      "code": "BREAK_GLASS_REVIEW_NOT_INDEPENDENT",
+      "details": null,
+      "group": "plans_and_operations",
+      "message": "This grant must be reviewed by another owner or admin than the person who activated it.",
+      "remediation": "Ask another owner or admin to record the review.",
+      "retryable": false,
+      "status": 409,
+      "title": "Independent review required",
+      "type": "https://db.exponet.cloud/errors/break-glass-review-not-independent"
+    },
+    {
+      "code": "BREAK_GLASS_RULE_NOT_APPLICABLE",
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/BREAK_GLASS_RULE_NOT_APPLICABLE",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "rules": {
+            "items": {
+              "maxLength": 128,
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "rules"
+        ],
+        "type": "object"
+      },
+      "group": "plans_and_operations",
+      "message": "A named rule cannot apply to this target, so overriding it would grant nothing.",
+      "remediation": "Name only rules the denied plan shows as overridable for this target.",
+      "retryable": false,
+      "status": 409,
+      "title": "Rule does not apply",
+      "type": "https://db.exponet.cloud/errors/break-glass-rule-not-applicable"
     },
     {
       "code": "OPERATION_NOT_FOUND",

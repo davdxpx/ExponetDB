@@ -264,15 +264,23 @@ General break-glass mechanics are in
 [`../02-control-plane/operations-engine.md` §8](../02-control-plane/operations-engine.md#8-break-glass).
 Migration-specific rules:
 
-| Overridable by break-glass | Never overridable |
+**[DECIDED]** (maturation decision D-4, 2026-12-05; proposed OD-76; the code's
+set, which is the stricter one; earlier versions of this table also listed
+`migration.fingerprint-lineage`, `migration.compatibility`,
+`migration.lock-risk` and `migration.agent-production`, none of which was ever
+overridable in the code). Break-glass never satisfies or overrides an approval.
+
+| Overridable by break-glass (risk tier) | Never overridable |
 |---|---|
-| `migration.staging-evidence` (missing, unverified, unreachable) | `migration.checksum-consistent` |
-| `migration.staging-verify-digest` | `migration.dependencies-satisfied` (missing or cyclic dependencies) |
-| `migration.dependencies-verified` | forbidden statement classes |
-| `migration.fingerprint-lineage` | blocking lints of class `forbidden_statement`, `dependency_cycle` |
-| `migration.compatibility`, `migration.lock-risk` (the approval requirement) | target or cluster identity mismatch, ledger divergence |
-| `migration.destructive-backup` | plan staleness |
-| `migration.agent-production` | tier separation for AI clients (an MCP token without `migrations.apply:prod` cannot apply to prod under any grant) |
+| `migration.staging-evidence` (missing, unverified, unreachable) (high) | `migration.checksum-consistent` |
+| `migration.staging-verify-digest` (elevated) | `migration.dependencies-satisfied` (missing or cyclic dependencies) |
+| `migration.dependencies-verified` (high) | forbidden statement classes, blocking lints |
+| `migration.destructive-backup` (critical) | `migration.fingerprint-lineage`, `migration.compatibility`, `migration.lock-risk`: their approval requirement |
+| | `migration.agent-production`, tier separation for AI clients |
+| | target or cluster identity mismatch, ledger divergence, plan staleness, `migration.observed-target` |
+
+All four are production-only: an activation naming one for a nonprod target is
+refused (`BREAK_GLASS_RULE_NOT_APPLICABLE`).
 
 **[DECIDED]** Break-glass for migrations is **human-only**: the plan must be
 created and applied by the human who holds the grant, in the Web App or the CLI,
