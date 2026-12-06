@@ -909,8 +909,9 @@ Wave 6 notification rule above ("refused without a channel"):
   nothing changed.
 - **Round-2 walkthrough fixes (UXT-4, 2026-12-06).** An approval of a plan
   under a grant that was revoked or expired is refused at the approval itself
-  (`BREAK_GLASS_GRANT_ENDED`, audited as `authz.denied`), not only later at
-  dispatch; a used-up grant still holds, because the waiting plan counted its
+  (`BREAK_GLASS_GRANT_ENDED`; the denial is recorded as `authz.denied` on a
+  best-effort basis, in its own transaction like every denial), not only
+  later at dispatch; a used-up grant still holds, because the waiting plan counted its
   use at acceptance. Plan and approval reads carry the grant's state and end
   (`breakGlass`). Break-glass reads name people by their display label
   (`human #n`, the audit's rule) next to the identity id: the activator, the
@@ -918,6 +919,19 @@ Wave 6 notification rule above ("refused without a channel"):
   review is not due while an operation accepted under it still waits, runs
   or verifies (it stays `pending`; the worker announces it once that work is
   over).
+- **Grant rows in the lock order (REV-BG R7-1, 2026-12-06).** An approval
+  holds the plan's grant row for share before it reads whether the grant
+  ended, so the answer is truthful: a revocation in flight is waited for and
+  then refuses the approval, and a later one waits for the approval and then
+  cancels the operation it queued. The one order of every path that touches a
+  grant row: the identity (where one is locked), grant rows in grant-id
+  order, plan and operation rows, the audit chain. A revocation locks its
+  grant first; a revoke-all locks all of its grants before it stops any work
+  or writes any audit event; an acceptance under a grant locks it before the
+  operation and the audit event are written; a batch approval locks the
+  grants of all its plans before its first approval. Identity paths reach a
+  grant only through the revocation trigger after the identity, and the
+  worker never locks a grant row.
 - **Role-binding changes (REV-BG N-7, 2026-12-06).** The worker's role-binding
   create and delete (owner removal among them) lock the identity the binding
   concerns `FOR UPDATE` before they write the binding. The frozen revision

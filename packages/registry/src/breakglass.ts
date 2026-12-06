@@ -620,6 +620,28 @@ export async function countBreakGlassUse(
 }
 
 /**
+ * Locks break-glass grant rows in grant-id order (REV-BG R7-1): FOR SHARE by an approval, which
+ * then reads the grant's end truthfully (a revocation waits for it, or commits first and is seen),
+ * FOR UPDATE by a revoke-all or an acceptance before they write operations or the audit chain. One
+ * order for every path that touches a grant row: the identity (where one is locked), then grant
+ * rows, then plan and operation rows, then the audit chain.
+ */
+export async function lockBreakGlassGrants(
+  tx: Tx,
+  grantIds: readonly string[],
+  mode: 'share' | 'update',
+): Promise<void> {
+  const ids = [...new Set(grantIds)].sort()
+  if (ids.length === 0) return
+  await tx.query(
+    'registry.breakglass.lock_grants',
+    `SELECT 1 FROM breakglass.grants WHERE grant_id = ANY ($1::text[])
+      ORDER BY grant_id FOR ${mode === 'share' ? 'SHARE' : 'UPDATE'}`,
+    [ids],
+  )
+}
+
+/**
  * The grant a plan was made under, as a plan or an approval shows it (UXT-4 N3): its state, its
  * end and whether an approval can still be given, on the database clock. Not approvable once the
  * grant was revoked or expired or its holder is no longer an active owner (as the dispatch

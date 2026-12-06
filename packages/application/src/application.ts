@@ -208,6 +208,7 @@ import {
   breakGlassGrantEnded,
   findTarget,
   getProject,
+  lockBreakGlassGrants,
   planBreakGlass,
   type RegistryAcceptContext,
   type RegistryActor,
@@ -625,12 +626,16 @@ export interface ActivationBinding {
  * used-up grant still holds: the plan waiting for its approval counted its use at acceptance.
  */
 async function grantEndedFor(
-  q: Queryable,
+  tx: Tx,
   plan: PlanRecord,
 ): Promise<{ grantId: string; state: 'revoked' | 'expired' } | undefined> {
   const breakGlass = planBreakGlass(plan)
   if (breakGlass === undefined) return undefined
-  const ended = await breakGlassGrantEnded(q, breakGlass.grantId)
+  // The grant row for share first (REV-BG R7-1): a revocation in flight is waited for and then
+  // seen, and one that comes later waits for this approval and then cancels its operation. The
+  // read below is a new statement, so it sees what committed while this one waited.
+  await lockBreakGlassGrants(tx, [breakGlass.grantId], 'share')
+  const ended = await breakGlassGrantEnded(tx, breakGlass.grantId)
   return ended === undefined ? undefined : { grantId: breakGlass.grantId, state: ended.state }
 }
 
@@ -3652,6 +3657,22 @@ export class Application {
   approveBatch(caller: Caller, body: ApprovalBatchRequest): Promise<ApprovalBatchResult> {
     return this.#d.auth.store.transaction('application.approval.approve_batch', async (tx) => {
       await this.#admit(tx, 'approval.approve_batch', caller)
+      // Every grant of the batch's plans for share, in grant-id order, before the first approval
+      // writes the audit chain (REV-BG R7-1); whether one ended is decided per plan below, after
+      // its authorization, so nothing is told about a plan the caller may not decide.
+      const { rows: batchPlans } = await tx.query(
+        'application.approval.batch_plans',
+        'SELECT plan_id FROM operations.operations WHERE operation_id = ANY ($1::text[])',
+        [body.items.map((i) => i.operationId)],
+      )
+      const grantIds: string[] = []
+      for (const r of batchPlans) {
+        const planId = r.textOrNull('plan_id')
+        const plan = planId === null ? undefined : await readPlan(tx, planId)
+        const grant = plan === undefined ? undefined : planBreakGlass(plan)
+        if (grant !== undefined) grantIds.push(grant.grantId)
+      }
+      await lockBreakGlassGrants(tx, grantIds, 'share')
       const result = await approveBatch(
         tx,
         this.#d.policy,

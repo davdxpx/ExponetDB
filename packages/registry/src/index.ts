@@ -29,6 +29,7 @@ export {
   grantUsable,
   grantUsableNow,
   listBreakGlassGrants,
+  lockBreakGlassGrants,
   openBreakGlassGrants,
   planBreakGlass,
   planGrantStatus,
