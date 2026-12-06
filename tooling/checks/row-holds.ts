@@ -41,7 +41,8 @@ export const ALLOWED: readonly AllowedWrite[] = [
   },
   {
     key: 'packages/registry/src/notify.ts::acknowledgeNotification::notify.acknowledgements',
-    reason: 'the acknowledging person only, in a transaction that writes no audit event',
+    reason:
+      'the acknowledgement row (the acknowledging person) is inserted before the transaction appends notification.acknowledged, so its key share comes before the audit chain',
   },
   {
     key: 'packages/registry/src/breakglass.ts::countBreakGlassUse::breakglass.uses',
@@ -67,6 +68,9 @@ export const ALLOWED: readonly AllowedWrite[] = [
 const ROOT = join(import.meta.dirname, '..', '..')
 const GUARDED_REFERENCES = ['auth.identities', 'breakglass.grants'] as const
 
+/** A column name without its quotes. */
+const bare = (column: string) => column.trim().replace(/^"|"$/g, '')
+
 /** Table → the columns referencing an identity or a grant, from the migrations. */
 export function guardedColumns(migrations: readonly string[]): Map<string, Set<string>> {
   const all = new Map<string, Map<string, string>>()
@@ -78,23 +82,30 @@ export function guardedColumns(migrations: readonly string[]): Map<string, Set<s
     }
     columns.set(column, target)
   }
-  const refs = GUARDED_REFERENCES.map((r) => r.replace('.', '\\.')).join('|')
+  const refs = GUARDED_REFERENCES.map((r) => {
+    const [schema, table] = r.split('.')
+    return `"?${schema}"?\\s*\\.\\s*"?${table}"?`
+  }).join('|')
+  const target = (raw: string) => raw.replace(/[\s"]/g, '')
   for (const sql of migrations) {
-    for (const m of sql.matchAll(/CREATE TABLE\s+([a-z_]+\.[a-z_]+)\s*\(([\s\S]*?)\n\);/g)) {
-      const [, table = '', body = ''] = m
+    for (const m of sql.matchAll(
+      /CREATE TABLE\s+(?:IF NOT EXISTS\s+)?("?[a-z_]+"?\s*\.\s*"?[a-z_]+"?)\s*\(([\s\S]*?)\n\);/gi,
+    )) {
+      const table = (m[1] ?? '').replace(/[\s"]/g, '')
+      const body = m[2] ?? ''
       for (const r of body.matchAll(
-        new RegExp(`^\\s*([a-z_]+)\\s[^\\n]*REFERENCES\\s+(${refs})\\b`, 'gm'),
+        new RegExp(`^\\s*("?[a-z_]+"?)\\s[^\\n]*REFERENCES\\s+(${refs})(?![A-Za-z0-9_])`, 'gm'),
       )) {
-        add(table, r[1] ?? '', r[2] ?? '')
+        add(table, bare(r[1] ?? ''), target(r[2] ?? ''))
       }
     }
     for (const m of sql.matchAll(
       new RegExp(
-        `ALTER TABLE\\s+(?:ONLY\\s+)?([a-z_]+\\.[a-z_]+)\\s+ADD COLUMN\\s+(?:IF NOT EXISTS\\s+)?([a-z_]+)[^;]*?REFERENCES\\s+(${refs})\\b`,
+        `ALTER TABLE\\s+(?:ONLY\\s+)?("?[a-z_]+"?\\s*\\.\\s*"?[a-z_]+"?)\\s+ADD COLUMN\\s+(?:IF NOT EXISTS\\s+)?("?[a-z_]+"?)[^;]*?REFERENCES\\s+(${refs})(?![A-Za-z0-9_])`,
         'g',
       ),
     )) {
-      add(m[1] ?? '', m[2] ?? '', m[3] ?? '')
+      add(target(m[1] ?? ''), bare(m[2] ?? ''), target(m[3] ?? ''))
     }
   }
   const guarded = new Map<string, Set<string>>()
@@ -114,9 +125,91 @@ export interface GuardedWrite {
   readonly held: boolean
 }
 
-const TS_FUNCTION =
-  /(?:function\s+(#?[A-Za-z0-9_$]+)\s*[<(])|(?:^ {2}(?:(?:public|private|protected|static|async)\s+)*(?!(?:if|for|while|switch|catch|return|await|throw|new|const|let)\b)(#?[A-Za-z0-9_$]+)\s*(?:<[^>\n]*>)?\()/gm
-const SQL_FUNCTION = /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+([a-z_]+\.[a-z_]+)\s*\(/gi
+/** `schema.table`, also quoted (`"notify"."notifications"`) or spaced (`notify . notifications`). */
+function identifier(qualified: string): string {
+  const [schema = '', table = ''] = qualified.split('.')
+  return `"?${schema}"?\\s*\\.\\s*"?${table}"?`
+}
+
+/** A column name without its quotes. */
+
+const HOLD_CHECK = /\bhold\.require(?:Identity|Grant)\(/
+const METHOD =
+  /^ {2}(?:(?:public|private|protected|static|async|override)\s+)*(?!(?:if|for|while|switch|catch|return|await|throw|new|const|let|super)\b)(#?[A-Za-z0-9_$]+)\s*(?:<[^>\n]*>)?\(/gm
+const SQL_FUNCTION =
+  /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+("?[a-z_]+"?\s*\.\s*"?[a-z_]+"?)\s*\(/gi
+
+/**
+ * Where a position of a TypeScript source belongs: a top-level function (also an arrow function
+ * bound to a constant), a method of a top-level class, or a module-level constant (a SQL text
+ * kept in a `const` and used elsewhere). The body runs from the start of the function to the
+ * position, so a hold check counts only when it comes first.
+ */
+type Enclosing =
+  | { readonly kind: 'function'; readonly name: string; readonly start: number }
+  | { readonly kind: 'constant'; readonly name: string }
+  | { readonly kind: 'top' }
+
+function enclosingTs(text: string, at: number): Enclosing {
+  const before = text.slice(0, at)
+  // The last statement that starts in the first column before the position.
+  const starts = [...before.matchAll(/^(?![\s})\]]|\/\/|\/\*|\*)\S.*$/gm)]
+  const statement = starts.at(-1)
+  if (statement === undefined) return { kind: 'top' }
+  const line = statement[0]
+  const start = statement.index ?? 0
+  const fn = /^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z0-9_$]+)/.exec(
+    line,
+  )
+  if (fn !== null) return { kind: 'function', name: fn[1] ?? '<anonymous>', start }
+  const cls = /^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z0-9_$]+)/.exec(line)
+  if (cls !== null) {
+    const methods = [...before.slice(start).matchAll(METHOD)]
+    const method = methods.at(-1)
+    return method === undefined
+      ? { kind: 'top' }
+      : { kind: 'function', name: method[1] ?? '<method>', start: start + (method.index ?? 0) }
+  }
+  const binding = /^(?:export\s+)?(?:const|let|var)\s+([A-Za-z0-9_$]+)/.exec(line)
+  if (binding !== null) {
+    const name = binding[1] ?? '<constant>'
+    // An arrow function or a function expression bound to the name is a function.
+    const head = text.slice(start, at)
+    const isFunction =
+      /^[^=]*=\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*(?::[^=]*)?=>|[A-Za-z0-9_$]+\s*=>)/.test(
+        head.replace(/\n/g, ' '),
+      )
+    return isFunction ? { kind: 'function', name, start } : { kind: 'constant', name }
+  }
+  return { kind: 'top' }
+}
+
+/** One write site: the function it runs in (resolving a module-level constant to its uses). */
+function sitesOf(
+  name: string,
+  text: string,
+  at: number,
+  depth = 0,
+): { readonly fn: string; readonly line: number; readonly held: boolean }[] {
+  const line = text.slice(0, at).split('\n').length
+  const enclosing = enclosingTs(text, at)
+  if (enclosing.kind === 'function') {
+    return [{ fn: enclosing.name, line, held: HOLD_CHECK.test(text.slice(enclosing.start, at)) }]
+  }
+  if (enclosing.kind === 'top' || depth > 3) return [{ fn: '<top>', line, held: false }]
+  // A SQL text in a module-level constant: every use of the constant in this file is a write
+  // site. One with no use here (exported and used elsewhere) cannot be resolved: it is reported
+  // under the constant's name and needs an explicit allowance.
+  const uses = [...text.matchAll(new RegExp(`\\b${enclosing.name}\\b`, 'g'))].filter((u) => {
+    const at = u.index ?? 0
+    // Not the declaration itself, and not inside the constant's own text.
+    if (/(?:const|let|var)\s+$/.test(text.slice(Math.max(0, at - 16), at))) return false
+    const e = enclosingTs(text, at)
+    return !(e.kind === 'constant' && e.name === enclosing.name)
+  })
+  if (uses.length === 0) return [{ fn: `const ${enclosing.name}`, line, held: false }]
+  return uses.flatMap((u) => sitesOf(name, text, u.index ?? 0, depth + 1))
+}
 
 /** The guarded writes of one source text (TypeScript or a migration's SQL). */
 export function guardedWrites(
@@ -127,42 +220,51 @@ export function guardedWrites(
 ): GuardedWrite[] {
   const out: GuardedWrite[] = []
   for (const [table, columns] of guarded) {
-    const escaped = table.replace('.', '\\.')
-    const write = new RegExp(`\\b(INSERT\\s+INTO|UPDATE)\\s+${escaped}\\b`, 'gi')
+    const write = new RegExp(
+      `\\b(INSERT\\s+INTO|UPDATE)\\s+${identifier(table)}(?![A-Za-z0-9_])`,
+      'gi',
+    )
     for (const m of text.matchAll(write)) {
       const at = m.index ?? 0
       const rest = text.slice(at + m[0].length)
       const isInsert = (m[1] ?? '').toUpperCase().startsWith('INSERT')
       let setsGuarded: boolean
       if (isInsert) {
-        const list = /^\s*\(([^)]*)\)/.exec(rest.replace(/^\s*AS\s+[a-z_]+/i, ''))
+        const list = /^\s*\(([^)]*)\)/.exec(rest.replace(/^\s*AS\s+"?[a-z_]+"?/i, ''))
         // Without a column list every column is written.
         setsGuarded =
           list === null ||
           list[1]
             ?.split(',')
-            .map((c) => c.trim())
+            .map(bare)
             .some((c) => columns.has(c)) === true
       } else {
         const set =
-          /^\s*(?:[a-z_]+\s+)?SET\s+([\s\S]*?)(?:\bWHERE\b|\bRETURNING\b|\bFROM\b|`|;|$)/i.exec(
+          /^\s*(?:"?[a-z_]+"?\s+)?SET\s+([\s\S]*?)(?:\bWHERE\b|\bRETURNING\b|\bFROM\b|`|;|$)/i.exec(
             rest,
           )
         const assigned = set?.[1] ?? ''
-        setsGuarded = [...columns].some((c) => new RegExp(`\\b${c}\\s*=`).test(assigned))
+        setsGuarded = [...columns].some((c) => new RegExp(`(?:\\b|")${c}"?\\s*=`).test(assigned))
       }
       if (!setsGuarded) continue
-      const before = text.slice(0, at)
-      const fns = [...before.matchAll(kind === 'ts' ? TS_FUNCTION : SQL_FUNCTION)]
-      const fn = fns.at(-1)
-      const fnName = fn === undefined ? '<top>' : (fn[1] ?? fn[2] ?? '<top>')
-      const body = fn === undefined ? before : before.slice(fn.index ?? 0)
-      const line = before.split('\n').length
-      out.push({
-        key: `${name}::${fnName}::${table}`,
-        where: `${name}:${line}`,
-        held: kind === 'ts' && /\bhold\.require(?:Identity|Grant)\(/.test(body),
-      })
+      if (kind === 'sql') {
+        const before = text.slice(0, at)
+        const fn = [...before.matchAll(SQL_FUNCTION)].at(-1)
+        const fnName = fn === undefined ? '<top>' : (fn[1] ?? '').replace(/[\s"]/g, '')
+        out.push({
+          key: `${name}::${fnName}::${table}`,
+          where: `${name}:${before.split('\n').length}`,
+          held: false,
+        })
+        continue
+      }
+      for (const site of sitesOf(name, text, at)) {
+        out.push({
+          key: `${name}::${site.fn}::${table}`,
+          where: `${name}:${site.line}`,
+          held: site.held,
+        })
+      }
     }
   }
   return out
