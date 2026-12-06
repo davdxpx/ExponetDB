@@ -79,20 +79,19 @@ export async function underLock<T>(
   fn: () => Promise<T>,
   onReleaseFailure: (error: unknown) => Promise<void>,
 ): Promise<T> {
-  let failed = false
+  let result: T
   try {
-    return await fn()
+    result = await fn()
   } catch (error) {
-    failed = true
-    throw error
-  } finally {
     try {
       await release()
     } catch (releaseError) {
-      if (!failed) throw releaseError
       await onReleaseFailure(releaseError).catch(() => undefined)
     }
+    throw error
   }
+  await release()
+  return result
 }
 
 function failureClass(error: unknown): string {
