@@ -895,6 +895,18 @@ Wave 6 notification rule above ("refused without a channel"):
   session that signed the others out (which stays live), and a later one
   waits and then revokes the new grants. Sign-out everywhere locks the
   identity before any session row, the same order as the activation.
+- **Compromise paths (REV-BG N-5, N-6, 2026-12-06).** One lock order for
+  every path that ends a person's access or grants: the identity first, then
+  owner bindings, the sign-out epoch, then sessions, OAuth grants and
+  break-glass grants. Every recovery (recovery-code sign-in, completing a
+  recovery, the out-of-band recovery link, the operator's `recover-owner`) and
+  erase call `breakglass.end_for_identity` first: it locks the identity
+  `FOR UPDATE`, raises the sign-out epoch and revokes every open grant of the
+  person, whatever number of web sessions the path ends (an attacker may hold
+  only a CLI token). A deadlock or serialization failure on these paths rolls
+  the whole transaction back and is answered `CONTROL_PLANE_DEGRADED`
+  (retryable) over HTTP; the operator command reports the store error with
+  nothing changed.
 - **Reach.** Migration apply, rollback (a lossy rollback without a fresh
   backup) and resume plan requests take `breakGlassGrantId`, checked the same
   way (the caller's own usable grant on the target, never MCP or a service

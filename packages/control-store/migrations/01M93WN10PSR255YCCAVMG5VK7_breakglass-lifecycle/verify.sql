@@ -47,3 +47,8 @@ SELECT has_table_privilege('exdb_serve', 'breakglass.signout_epochs', 'SELECT')
        AND NOT has_table_privilege('exdb_serve', 'breakglass.signout_epochs', 'INSERT')
        AND has_function_privilege('exdb_serve', 'breakglass.bump_signout_epoch(text)', 'EXECUTE')
        AND has_function_privilege('exdb_serve', 'breakglass.lock_active_owner(text, text, text, bigint)', 'EXECUTE') AS ok;
+
+-- check: serve and the worker end a person's grants on recovery and erase through one function
+SELECT has_function_privilege('exdb_serve', 'breakglass.end_for_identity(text, text)', 'EXECUTE')
+       AND has_function_privilege('exdb_worker', 'breakglass.end_for_identity(text, text)', 'EXECUTE')
+       AND NOT has_function_privilege('exdb_gateway', 'breakglass.end_for_identity(text, text)', 'EXECUTE') AS ok;

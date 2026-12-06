@@ -21,6 +21,7 @@ import { databaseNowMs, type Outcome, refusal, success } from '../outcome.ts'
 import { descriptors } from '../passkeys.ts'
 import { newPendingTotp, newRecoveryCodeSet, totpFactor, useTotp } from '../second-factors.ts'
 import {
+  endBreakGlassOfIdentity,
   listSessions,
   lockSession,
   revokeIdentitySessions,
@@ -145,6 +146,9 @@ async function finishRecovery(
     'UPDATE auth.identities SET recovery_required = false WHERE identity_id = $1',
     [identity.identityId],
   )
+  // A recovery ends the person's break-glass grants and raises the sign-out epoch, also when no
+  // other session is open (REV-BG N-6); the identity is locked before any session.
+  await endBreakGlassOfIdentity(tx, identity.identityId, 'sessions_revoked')
   const rotated = await rotateSession(tx, session.sessionId, { assurance: 'full' })
   await revokeIdentitySessions(tx, identity.identityId, 'recovery', session.sessionId)
   await audit(tx, deps, meta, session, 'auth.recovery.complete', { assurance: 'full' })
