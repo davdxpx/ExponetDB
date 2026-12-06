@@ -128,3 +128,81 @@ The parts that matter most for safety hold:
 - **CLI exit codes:** every contract `BREAK_GLASS_*` refusal maps to exit 4. `--no-input` with a step-up exits 3. `--json` goes through the shared renderer.
 - **Degraded-mode wording:** truthful. It says only the in-product notification exists and shows the server's caps. Its "another owner or admin must review it" is narrower than D-17, which applies independent review to every v2 grant, but it is not wrong.
 - **Mobile layout:** at 390 px the dialog scrolls inside its section and the banner wraps (lab screenshot 13).
+
+## Round 2 (2026-12-06): BG-UI head `91e7feb`
+
+Scope: the BG-UI commits `e895581` (the F-1 to F-9 fixes) and `ea7b9a0`
+(adaptation to BG's bound Web proof, `capsByRiskTier` and idempotent
+revocations). The merges `8cc0244` and `e1d3a52` were read only where they
+touch break-glass. The review branch was brought up to `91e7feb` by merge
+(`6b516e0`).
+
+### Verdict (round 2)
+
+**Merge. No P0, P1 or P2 finding is open.** F-1, F-2 and F-3 are resolved.
+F-4, F-5, F-6, F-8 and F-9 are resolved. F-7 is partly resolved: one P3
+remains (R2-1). The adaptation to the backend holds under probing (below).
+
+### Evidence (round 2)
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` (root), `check`, `boundaries`, `golden:check`, `golden:history origin/main`, `secrets`, `verify:generated` | all pass |
+| `bunx vitest run` in `apps/web` | 175 files, 2592 tests passed |
+| `bunx vitest run` in `apps/cli` | 13 files, 249 tests passed |
+| `bun run --cwd apps/web build` | pass; entry 302.7 kB of 308.0 kB, CSS 31.5 of 35.0 kB |
+| `bun run test:e2e` | 10 files, 52 tests passed. The first two attempts failed with `ECONNREFUSED 127.0.0.1:55432` because the test containers had stopped; `cloud-session.sh` reports "ready" without restarting stopped containers. After `docker start`, everything passed. |
+| Lab: `up.sh --rebuild` at `6b516e0` (= `91e7feb`), then `break-glass-e2e.ts` | exit 0 against the real server. The bound Web proof (passkey with `breakGlassActivation`) is accepted. Then re-plan, apply, admin approval, `succeeded` / `applied` / `passed`, revoke from the banner, independent review. |
+| Probe component tests (temporary, not committed) | below |
+
+### What was asked, and what was found
+
+- **Can the POST differ from the proven body?** No.
+  - `submit` builds `targetIds` and `request` once per submission. The proof binding is `{ targets: targetIds, request }`, and the POST body is `{ targets: targetIds, ...request }`, made from the same objects. Form edits made while the re-authentication dialog is open never reach either.
+  - Every field is sent explicitly (`durationMinutes`, `maxUses`), so the server's defaults never enter the digest on one side only.
+  - Target order does not matter: `activationDigest` sorts and de-duplicates.
+  - The author's test checks that the proof body equals the POSTed body.
+- **Repeat after a failed POST.**
+  - Probe: the first POST gets `REAUTH_REQUIRED`, then a proof, then a repeat with the same Idempotency-Key. The server answers `BREAK_GLASS_LIMIT_REACHED`.
+  - The person lowers the duration and submits again. That submission gets a new key, and the server asks for a new proof because no unused proof matches.
+  - The proof made with the new binding is accepted.
+  - So an edit always needs a new proof, and a resubmission never carries the old key.
+  - Server-side, `beginIdempotent` runs before `claimWebProof` in the same transaction. A `REAUTH_REQUIRED` rolls back the key row, so the repeat with that key is new.
+- **Reuse of a proof.**
+  - The UI never sends a proof twice: one `confirmIdentity` per `withReauth`, and none after success.
+  - The server marks a proof `used_at` when an activation succeeds (`breakglass.ts:396`).
+  - Note for REV-BG, not a BG-UI defect: a refusal after the claim rolls back, so the proof stays unused for the same content for up to 300 s. Submitting identical content again in that window needs no new proof. This is bound to the same content and window, and acceptable as designed.
+- **Caps.**
+  - `capsFor` uses the highest risk tier of the chosen rules from `capsByRiskTier`. In degraded mode it takes the minimum of that tier's caps and the degraded caps.
+  - Without `capsByRiskTier` (an older server), without a chosen rule, or without degraded caps, it falls back to `capsOf` (the strictest offered rule), and the duration hint says so.
+  - A duration chosen under higher caps falls back to the default when the caps drop.
+  - A uses value above the new cap is caught by the input check, not silently clamped.
+  - Probe: degraded mode on an older server shows 30 min / 3 uses with durations [15, 30] and uses max 3. With per-tier degraded caps of 20 / 2 it shows durations [15, 20] and uses max 2.
+  - On a real server `caps.degraded*` and `capsByRiskTier.degraded` come from the same parameter (`tierCaps('degraded')` and `scope('degraded')`), so the text before and after choosing a rule agrees.
+- **Revoke-all with the key.**
+  - The Web App takes a fresh `crypto.randomUUID()` for each confirmation, and the CLI a fresh `randomUUID()` per run.
+  - A person's retry after a lost answer is therefore a new request. It revokes everything active at that moment, including grants created since, and is never a replay of the first answer.
+  - The only resend with the same key is the client's automatic retry after a rotated CSRF cookie (`#attempt`, `mayRetry`). That retry follows an answer the server refused before doing any work, so nothing is masked.
+  - The UI therefore does not hide the server-side replay issue BG is fixing. Once that fix lands, it matters only for API clients that reuse keys, and both of our clients mint a new key for each attempt.
+  - Revoke and revoke-own also send a key per confirmation.
+
+### Resolution of round-1 findings
+
+| Finding | Resolution | Status |
+|---|---|---|
+| F-1 root typecheck | walk script fixed; root typecheck green | resolved |
+| F-2 typed path covers one production target | one typed field per production target, keyed by target id; every one must match (`problems.typed` uses `some`) | resolved |
+| F-3 deep link dead-ends on `PLAN_NOT_FOUND` | the dialog falls back to the link's target, says the plan is not theirs, and sends no `basedOnPlanId` and no re-plan | resolved |
+| F-4 ids in the result | paths from the form; ids only when a path is unknown | resolved |
+| F-5 hard-coded degraded caps in the CLI | text points to `break-glass availability` | resolved |
+| F-6 strictest-tier caps | `capsByRiskTier` per chosen tier; a labeled fallback | resolved |
+| F-7 banner announce, expiry lag, focus | `role="status"` + `aria-live="polite"`, and a timer that drops the strip at `expiresAt`, are resolved. Focus after revoke is **not** resolved: see R2-1 | partly |
+| F-8 Idempotency-Key on activation | one key per submission, kept across the proof repeat; tested | resolved |
+| F-9 channel name, CLI scope hint | `UntrustedName`; `needsManage` adds `requiredScope: policy.manage` to scope refusals of `--admin`/`--all` | resolved |
+
+### R2-1 (P3, CONFIRMED in jsdom): focus still falls to `body` after revoking from the banner
+
+- **Where:** `banner.tsx` `OwnGrants` passes `onDone={focusPage}` to `RevokeGrantButton`.
+- **Scenario:** `focusPage` runs inside `onConfirm`, before the confirm dialog closes. Radix then returns focus to the dialog's trigger (the strip's Revoke button). The invalidation makes the strip disappear, so that trigger unmounts and focus falls to `body`.
+- **Evidence:** A probe test using the activator's banner revoked the grant, waited until the strip was gone, and found `document.activeElement` to be `BODY`. No committed test asserts the focus.
+- **Fix:** Move focus after the dialog has closed. Options: `onCloseAutoFocus` with `preventDefault()` and a focus on `#content`, or schedule `focusPage` after the strip unmounts. Add a test on `document.activeElement`.
