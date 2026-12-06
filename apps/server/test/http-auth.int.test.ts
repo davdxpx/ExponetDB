@@ -811,6 +811,30 @@ describe('access operations at dispatch (D-25, REV-ACC R-1)', () => {
   })
 })
 
+describe('GET /role-bindings pages truthfully (REV-ACC round 5)', () => {
+  it('returns a cursor when more bindings exist, and the next page continues after it', async () => {
+    // The suite has ended several bindings by now (a removal, lapsed time-bound grants).
+    const all = await owner.browser.call('GET', '/api/v1/role-bindings?state=revoked&limit=200')
+    expect(all.status).toBe(200)
+    expect(all.body.nextCursor).toBeNull()
+    expect(all.body.items.length).toBeGreaterThan(1)
+    expect(all.body.items.every((b: { state: string }) => b.state === 'revoked')).toBe(true)
+    const first = await owner.browser.call('GET', '/api/v1/role-bindings?state=revoked&limit=1')
+    expect(first.body.items).toHaveLength(1)
+    expect(first.body.nextCursor).toMatch(/^rb1_/)
+    const second = await owner.browser.call(
+      'GET',
+      `/api/v1/role-bindings?state=revoked&limit=1&cursor=${encodeURIComponent(first.body.nextCursor)}`,
+    )
+    expect(second.status).toBe(200)
+    expect(second.body.items[0].id).toBe(all.body.items[1].id)
+    const live = await owner.browser.call('GET', '/api/v1/role-bindings?limit=200')
+    expect(live.body.items.every((b: { state: string }) => b.state === 'active')).toBe(true)
+    const foreign = await owner.browser.call('GET', '/api/v1/role-bindings?cursor=rb1_bm9wZQ')
+    expect([foreign.status, foreign.body.code]).toEqual([422, 'VALIDATION_FAILED'])
+  })
+})
+
 describe('OAuth over HTTP (Wave 3B)', () => {
   const CLI_REDIRECT = 'http://127.0.0.1:51234/callback'
 

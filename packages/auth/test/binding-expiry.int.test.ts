@@ -381,4 +381,27 @@ describe('time-bound role bindings', () => {
     })
     expect(event?.e.changes.expiresAt).toMatch(/Z$/)
   })
+
+  it('lists only the access that ended in the last 7 days, bounded in SQL (REV-ACC R-18)', async () => {
+    const { plan: p } = await grant({
+      identityId: idn(ops.identityId),
+      roleId: 'viewer',
+      scope: { kind: 'global' },
+      validForMinutes: 60,
+    })
+    const old = (p.body['content'] as Record<string, string>)['bindingId'] ?? ''
+    await h.db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE auth.role_bindings SET created_at = clock_timestamp() - interval '9 days',
+                expires_at = clock_timestamp() - interval '8 days' WHERE binding_id = $1`,
+        [old],
+      )
+      await c.query('SET session_replication_role = DEFAULT')
+    })
+    const view = await me(h.deps.store, await signIn(h, ops))
+    expect(view.recentlyEnded?.map((b) => b.id)).not.toContain(old)
+    // The removal of the earlier target binding (6 days ago at most) is still listed.
+    expect(view.recentlyEnded?.length ?? 0).toBeGreaterThan(0)
+  })
 })

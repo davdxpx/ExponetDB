@@ -9,7 +9,7 @@ import {
   type PolicySettingsView,
   type RoleBindingView,
 } from '@exponetdb/contracts'
-import type { Queryable } from '@exponetdb/control-store'
+import type { Queryable, Row } from '@exponetdb/control-store'
 import { type IdentityId, isId } from '@exponetdb/kernel'
 import { readPolicySettings } from '@exponetdb/operations'
 import { type Rule, type RuleRegistry, resolveParams, type SettingRow } from '@exponetdb/policy'
@@ -39,15 +39,12 @@ export function listRoles() {
   return BUILT_IN_ROLE_IDS.map(roleView)
 }
 
-export async function listRoleBindings(
-  q: Queryable,
-  filter: { readonly identityId?: IdentityId; readonly includeRevoked?: boolean } = {},
-): Promise<RoleBindingView[]> {
-  const { rows } = await q.query(
-    'auth.bindings.list',
-    // A binding past its end reads as revoked (reason `expired`, ended at its end)
-    // from that instant on, before the worker's sweep marks it (authorization.md §3.2).
-    `SELECT binding_id, identity_id, role_id, scope_kind, scope_id, created_by_operation_id,
+/**
+ * The columns of a binding view. A binding past its end reads as revoked (reason
+ * `expired`, ended at its end) from that instant on, before the worker's sweep
+ * marks it (authorization.md §3.2).
+ */
+const BINDING_COLUMNS = `SELECT binding_id, identity_id, role_id, scope_kind, scope_id, created_by_operation_id,
             CASE WHEN ${liveBinding('b')} THEN 'active' ELSE 'revoked' END AS state,
             CASE WHEN b.state = 'revoked' THEN b.revoke_reason
                  WHEN b.expires_at <= clock_timestamp() THEN 'expired' END AS end_reason,
@@ -65,49 +62,142 @@ export async function listRoleBindings(
               WHEN 'environment' THEN (SELECT pr.slug || '/' || e.slug FROM registry.environments e
                                          JOIN registry.products pr ON pr.product_id = e.product_id
                                         WHERE e.environment_id = b.scope_id)
-            END AS scope_name
+            END AS scope_name`
+
+function bindingFromRow(row: Row): RoleBindingView {
+  const id = row.text('binding_id')
+  const identityId = row.text('identity_id')
+  const roleId = row.text('role_id')
+  const scope = bindingScope(row.text('scope_kind'), row.textOrNull('scope_id'))
+  const state = row.text('state')
+  const operation = row.textOrNull('created_by_operation_id')
+  const endReason = row.textOrNull('end_reason')
+  if (
+    !isId('rlb', id) ||
+    !isId('idn', identityId) ||
+    !isBuiltInRoleId(roleId) ||
+    scope === undefined ||
+    (state !== 'active' && state !== 'revoked') ||
+    (operation !== null && !isId('op', operation)) ||
+    (endReason !== null &&
+      endReason !== 'operation' &&
+      endReason !== 'identity_erased' &&
+      endReason !== 'expired')
+  ) {
+    throw new AuthError('INTERNAL')
+  }
+  return {
+    id,
+    identityId,
+    roleId,
+    scope,
+    state,
+    createdAt: row.text('created_at'),
+    createdByOperationId: operation,
+    revokedAt: row.textOrNull('revoked_at'),
+    expiresAt: row.textOrNull('expires_at'),
+    endReason: state === 'active' ? null : endReason,
+    // Round 2 (UXT-3 N-4, N-5): the scope's registry name; null for global or an unknown id.
+    scopeName: row.textOrNull('scope_name'),
+  }
+}
+
+export async function listRoleBindings(
+  q: Queryable,
+  filter: { readonly identityId?: IdentityId; readonly includeRevoked?: boolean } = {},
+): Promise<RoleBindingView[]> {
+  const { rows } = await q.query(
+    'auth.bindings.list',
+    `${BINDING_COLUMNS}
        FROM auth.role_bindings b
       WHERE ($1::text IS NULL OR identity_id = $1) AND ($2 OR ${liveBinding('b')})
       ORDER BY created_at, binding_id`,
     [filter.identityId ?? null, filter.includeRevoked === true],
   )
-  return rows.map((row) => {
-    const id = row.text('binding_id')
-    const identityId = row.text('identity_id')
-    const roleId = row.text('role_id')
-    const scope = bindingScope(row.text('scope_kind'), row.textOrNull('scope_id'))
-    const state = row.text('state')
-    const operation = row.textOrNull('created_by_operation_id')
-    const endReason = row.textOrNull('end_reason')
-    if (
-      !isId('rlb', id) ||
-      !isId('idn', identityId) ||
-      !isBuiltInRoleId(roleId) ||
-      scope === undefined ||
-      (state !== 'active' && state !== 'revoked') ||
-      (operation !== null && !isId('op', operation)) ||
-      (endReason !== null &&
-        endReason !== 'operation' &&
-        endReason !== 'identity_erased' &&
-        endReason !== 'expired')
-    ) {
-      throw new AuthError('INTERNAL')
+  return rows.map(bindingFromRow)
+}
+
+const BINDING_CURSOR = 'rb1_'
+
+/**
+ * One page of role bindings for `GET /role-bindings` (REV-ACC round 5): the
+ * state filter runs in SQL (live, or ended), `limit + 1` rows are read in
+ * (created_at, binding_id) order, and `nextCursor` is set exactly when more
+ * exist. A foreign cursor is `VALIDATION_FAILED`.
+ */
+export async function pageRoleBindings(
+  q: Queryable,
+  filter: {
+    readonly identityId?: IdentityId | undefined
+    readonly state: 'active' | 'revoked'
+    readonly limit: number
+    readonly cursor?: string | undefined
+  },
+): Promise<{ items: RoleBindingView[]; nextCursor: string | null }> {
+  let after: { createdAt: string; bindingId: string } | null = null
+  if (filter.cursor !== undefined) {
+    const text = filter.cursor.startsWith(BINDING_CURSOR)
+      ? Buffer.from(filter.cursor.slice(BINDING_CURSOR.length), 'base64url').toString('utf8')
+      : ''
+    const match =
+      /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)\|(rlb_[0-7][0-9A-HJKMNP-TV-Z]{25})$/.exec(
+        text,
+      )
+    if (match === null) {
+      throw new AuthError('VALIDATION_FAILED', {
+        details: { errors: [{ path: '/cursor', code: 'invalid', message: 'Unknown cursor.' }] },
+      })
     }
-    return {
-      id,
-      identityId,
-      roleId,
-      scope,
-      state,
-      createdAt: row.text('created_at'),
-      createdByOperationId: operation,
-      revokedAt: row.textOrNull('revoked_at'),
-      expiresAt: row.textOrNull('expires_at'),
-      endReason: state === 'active' ? null : endReason,
-      // Round 2 (UXT-3 N-4, N-5): the scope's registry name; null for global or an unknown id.
-      scopeName: row.textOrNull('scope_name'),
-    }
-  })
+    after = { createdAt: match[1] ?? '', bindingId: match[2] ?? '' }
+  }
+  const { rows } = await q.query(
+    'auth.bindings.page',
+    `${BINDING_COLUMNS}
+       FROM auth.role_bindings b
+      WHERE ($1::text IS NULL OR identity_id = $1)
+        AND (CASE WHEN $2 = 'active' THEN ${liveBinding('b')} ELSE NOT (${liveBinding('b')}) END)
+        AND ($3::timestamptz IS NULL OR (b.created_at, b.binding_id) > ($3::timestamptz, $4))
+      ORDER BY b.created_at, b.binding_id
+      LIMIT $5`,
+    [
+      filter.identityId ?? null,
+      filter.state,
+      after?.createdAt ?? null,
+      after?.bindingId ?? null,
+      filter.limit + 1,
+    ],
+  )
+  const items = rows.slice(0, filter.limit).map(bindingFromRow)
+  const last = items.at(-1)
+  const nextCursor =
+    rows.length > filter.limit && last !== undefined
+      ? BINDING_CURSOR + Buffer.from(`${last.createdAt}|${last.id}`, 'utf8').toString('base64url')
+      : null
+  return { items, nextCursor }
+}
+
+/**
+ * The caller's own bindings that ended in the last 7 days on the database
+ * clock (expired, removed or ended by erasure), newest end first, at most 50,
+ * bounded in SQL (REV-ACC R-18).
+ */
+export async function recentlyEndedBindings(
+  q: Queryable,
+  identityId: IdentityId,
+): Promise<RoleBindingView[]> {
+  const { rows } = await q.query(
+    'auth.bindings.recently_ended',
+    `${BINDING_COLUMNS}
+       FROM auth.role_bindings b
+      WHERE identity_id = $1 AND NOT (${liveBinding('b')})
+        AND coalesce(CASE WHEN b.state = 'active' OR b.revoke_reason = 'expired' THEN b.expires_at END,
+                     b.revoked_at) >= clock_timestamp() - interval '7 days'
+      ORDER BY coalesce(CASE WHEN b.state = 'active' OR b.revoke_reason = 'expired' THEN b.expires_at END,
+                        b.revoked_at) DESC, b.binding_id DESC
+      LIMIT 50`,
+    [identityId],
+  )
+  return rows.map(bindingFromRow)
 }
 
 /** Which permission holds at which scopes, from the live grants (information only). */
@@ -129,23 +219,13 @@ export async function me(q: Queryable, session: SessionContext): Promise<Me> {
   if (identity === undefined) {
     throw new AuthError('SESSION_EXPIRED')
   }
-  const all = await listRoleBindings(q, { identityId: session.identityId, includeRevoked: true })
-  const { rows } = await q.query(
-    'auth.me.ended_since',
-    `SELECT to_char((clock_timestamp() - interval '7 days') AT TIME ZONE 'UTC',
-                    'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS since`,
-  )
-  const since = rows[0]?.text('since') ?? ''
   return {
     identity: await identityView(q, identity),
     session: sessionView(session, session.sessionId),
-    bindings: all.filter((b) => b.state === 'active'),
-    // UXT-3 N-4, UXT-4 N2: the caller's own access that ended in the last 7 days (UTC text
-    // compares in time order), so a page can say it ended instead of "not found".
-    recentlyEnded: all
-      .filter((b) => b.state === 'revoked' && b.revokedAt !== null && b.revokedAt >= since)
-      .sort((x, y) => ((x.revokedAt ?? '') < (y.revokedAt ?? '') ? 1 : -1))
-      .slice(0, 50),
+    bindings: await listRoleBindings(q, { identityId: session.identityId }),
+    // UXT-3 N-4, UXT-4 N2: the caller's own access that ended in the last 7 days, so a page can
+    // say it ended instead of "not found" (bounded in SQL, REV-ACC R-18).
+    recentlyEnded: await recentlyEndedBindings(q, session.identityId),
     effectivePermissions: effectivePermissions(await loadGrants(q, session.identityId)),
   }
 }

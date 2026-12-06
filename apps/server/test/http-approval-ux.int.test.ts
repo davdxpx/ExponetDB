@@ -1064,6 +1064,29 @@ describe('the plan in words and its real subject (walkthroughs UXT-2 F5/F10, UXT
     expect(stagingRead.body.change.analysis.coversProduction).toBe(false)
     await w.owner.browser.call('POST', `/api/v1/plans/${staging.body.id}/withdraw`, {})
 
+    // REV-ACC R-17: a service account's grant lists only what the engine can grant it.
+    await w.owner.reauth()
+    const account = await w.owner.browser.call('POST', '/api/v1/service-accounts', {
+      displayName: `ci-${Date.now()}`,
+    })
+    expect(account.status, account.text).toBe(201)
+    const accountId = account.body.id
+    const machine = await w.owner.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: accountId,
+      roleId: 'operator',
+      scope: { kind: 'target', targetId: w.ids.stagingTarget },
+    })
+    expect(machine.status, machine.text).toBe(201)
+    const machineRead = await w.owner.browser.call('GET', `/api/v1/plans/${machine.body.id}`)
+    const allows = machineRead.body.confirmation.summary.facts.find(
+      (f: { name: string }) => f.name === 'allows',
+    ).value as string
+    expect(allows).toContain('nodes.operate')
+    for (const humanOnly of ['plans.approve', 'restore.execute', 'diagnostics.read_sensitive']) {
+      expect(allows).not.toContain(humanOnly)
+    }
+    await w.owner.browser.call('POST', `/api/v1/plans/${machine.body.id}/withdraw`, {})
+
     // A removal names the binding's role and scope (read from the binding).
     const me = await w.owner.browser.call('GET', '/api/v1/me')
     const own = me.body.bindings.find((b: { roleId: string }) => b.roleId === 'owner')
@@ -1309,6 +1332,29 @@ describe('REV-APR P3-6: a policy change is never covered by an authorization win
     expect(stagingRead.body.confirmation.subject.production).toBe('no')
     expect(stagingRead.body.change.analysis.coversProduction).toBe(false)
     await w.owner.browser.call('POST', `/api/v1/plans/${staging.body.id}/withdraw`, {})
+
+    // REV-ACC R-17: a service account's grant lists only what the engine can grant it.
+    await w.owner.reauth()
+    const account = await w.owner.browser.call('POST', '/api/v1/service-accounts', {
+      displayName: `ci-${Date.now()}`,
+    })
+    expect(account.status, account.text).toBe(201)
+    const accountId = account.body.id
+    const machine = await w.owner.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: accountId,
+      roleId: 'operator',
+      scope: { kind: 'target', targetId: w.ids.stagingTarget },
+    })
+    expect(machine.status, machine.text).toBe(201)
+    const machineRead = await w.owner.browser.call('GET', `/api/v1/plans/${machine.body.id}`)
+    const allows = machineRead.body.confirmation.summary.facts.find(
+      (f: { name: string }) => f.name === 'allows',
+    ).value as string
+    expect(allows).toContain('nodes.operate')
+    for (const humanOnly of ['plans.approve', 'restore.execute', 'diagnostics.read_sensitive']) {
+      expect(allows).not.toContain(humanOnly)
+    }
+    await w.owner.browser.call('POST', `/api/v1/plans/${machine.body.id}/withdraw`, {})
 
     // A removal names the binding's role and scope (read from the binding).
     const me = await w.owner.browser.call('GET', '/api/v1/me')

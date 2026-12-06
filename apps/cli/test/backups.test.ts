@@ -1805,3 +1805,35 @@ describe('access bindings (maturation round 2, UXT-3 N-4)', () => {
     expect(out.stdout).toMatch(/viewer\s+\S+\s+active\s+-\n/)
   })
 })
+
+describe('access bindings follow the server cursor (REV-ACC round 5)', () => {
+  const binding = (n: number) => ({
+    id: `rlb_${String(n).padStart(26, '0')}`,
+    identityId: `idn_${'0'.repeat(25)}2`,
+    roleId: 'viewer',
+    scope: { kind: 'global' },
+    state: 'active',
+    createdAt: '2026-10-26T11:00:00.000000Z',
+    createdByOperationId: null,
+    revokedAt: null,
+    expiresAt: null,
+    endReason: null,
+  })
+
+  it('reads every page with --all and names the next cursor otherwise', async () => {
+    on('GET', '/role-bindings', (req) =>
+      req.query.get('cursor') === 'rb1_next'
+        ? ok('listRoleBindings', { items: [binding(2)], nextCursor: null })
+        : ok('listRoleBindings', { items: [binding(1)], nextCursor: 'rb1_next' }),
+    )
+    const all = await cli(['access', 'bindings', '--all'])
+    expect(all.code, all.stderr).toBe(0)
+    expect(all.stdout).toContain(binding(1).id)
+    expect(all.stdout).toContain(binding(2).id)
+    const one = await cli(['access', 'bindings', '--limit', '1'])
+    expect(one.code, one.stderr).toBe(0)
+    expect(one.stdout).toContain(binding(1).id)
+    expect(one.stdout).not.toContain(binding(2).id)
+    expect(`${one.stdout}${one.stderr}`).toContain('--cursor rb1_next')
+  })
+})
