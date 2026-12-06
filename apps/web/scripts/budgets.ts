@@ -48,10 +48,22 @@ export const BUDGETS: Budgets = {
     // `sql-editor` at 138.0 kB; the same library, 134.7 kB, so the ceiling is unchanged.
     'cm-untrusted': 159_000,
     'schema-erd': 85_000, // @xyflow/react and the schema diagram, 73.1 kB
-    // 2026-12-05: the message catalog beyond its core (`src/lib/i18n/en.ts`), moved out of
-    // the entry and loaded by the root route beside the page's own chunk; 77.2 kB measured,
-    // plus 15 percent. The entry went from 293.5 kB to 216.7 kB with it.
-    en: 89_000,
+    // 2026-12-06: the message catalog beyond its core, split by feature (`src/lib/i18n/chunks.ts`)
+    // so no chunk carries every feature's copy (the single chunk was 88.6 of 89 kB). The root
+    // route loads the chunks a path needs beside the page. Each ceiling is the chunk's measured
+    // size plus 15 percent, rounded up to a whole kB (REV-WEB-CATALOG-SPLIT F-2); a feature's copy
+    // goes into one chunk, and a ceiling moves only with that reason.
+    'catalog-auth': 8_000, // sign-in, OAuth, the account: 6.2 kB
+    // The shell of a signed-in page: 30.0 kB, then 34.4 kB on 2026-12-06 with the break-glass
+    // banner copy (BG-UI, `breakGlassShell`) and the credentials hand-over copy (DBX).
+    'catalog-app': 40_000,
+    'catalog-changes': 10_000, // plans, operations, error codes: 8.3 kB
+    'catalog-data': 23_000, // schema, SQL, overview, connections, migrations: 19.6 kB
+    'catalog-ops': 13_000, // backups, restores, infrastructure plans: 11.0 kB
+    'catalog-admin': 20_000, // access, settings, audit: 17.0 kB
+    // The break-glass pages: grants, activation, review, the inbox (BG-UI's page-only copy,
+    // `breakGlass`): 4.2 kB on 2026-12-06. Its banner copy is in `catalog-app`.
+    'catalog-break-glass': 5_000,
   },
 }
 

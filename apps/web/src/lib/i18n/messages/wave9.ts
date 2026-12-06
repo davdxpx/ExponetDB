@@ -8,7 +8,6 @@
 export const wave9Messages = {
   // ----- shared -----
   'wave9.none': 'None recorded',
-  'wave9.dialog.cancel': 'Cancel',
   'wave9.action.notPermitted': 'You do not have the permission for this ({permission}).',
   'wave9.action.followOperation': 'Follow the operation',
   'wave9.list.more': 'More items exist than this page shows',

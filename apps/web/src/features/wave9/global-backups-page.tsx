@@ -93,6 +93,7 @@ export function GlobalBackupsPage({ search }: { readonly search: GlobalBackupsSe
             }
           />
         </form>
+        <BackupsHowTo />
         <ReadSection
           query={section}
           what={nounPhrase('wave9.global.what')}
@@ -224,5 +225,34 @@ function OverviewTable({ clusters }: { readonly clusters: readonly OverviewItem[
         </TableBody>
       </Table>
     </div>
+  )
+}
+
+/** The steps that give a cluster backups, with links to the ones that exist (UXT-2 F3). */
+function BackupsHowTo(): ReactNode {
+  const Link = useLinkComponent()
+  return (
+    <section
+      className="flex flex-col gap-2 rounded-md border border-default p-4 text-sm"
+      aria-labelledby="backups-how-to"
+      data-slot="backups-how-to"
+    >
+      <h2 id="backups-how-to" className="m-0 text-sm font-medium">
+        {t('backupPrereq.global.title')}
+      </h2>
+      <ol className="m-0 flex flex-col gap-1 pl-5 text-foreground-light">
+        <li>
+          {t('backupPrereq.global.node')}{' '}
+          <Link href="/infrastructure/servers" className="text-primary underline focus-ring">
+            {t('backupPrereq.global.servers')}
+          </Link>
+        </li>
+        <li>{t('backupPrereq.global.repository')}</li>
+        <li>{t('backupPrereq.global.check')}</li>
+      </ol>
+      <p className="m-0 text-xs text-foreground-light">
+        {t('backupPrereq.notYet.title')}: {t('backupPrereq.notYet.create')}
+      </p>
+    </section>
   )
 }

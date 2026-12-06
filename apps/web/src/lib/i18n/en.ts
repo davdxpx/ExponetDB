@@ -11,20 +11,39 @@ import { accessDetailMessages } from './messages/access-detail.ts'
 import { accessLifecycleMessages } from './messages/access-lifecycle.ts'
 import { accountMessages } from './messages/account.ts'
 import { auditMessages } from './messages/audit.ts'
+import { backupPrerequisitesMessages } from './messages/backup-prerequisites.ts'
 import { breakGlassMessages } from './messages/break-glass.ts'
+import { breakGlassShellMessages } from './messages/break-glass-shell.ts'
+import { bundleDiscardMessages } from './messages/bundle-discard.ts'
 import { changesMessages } from './messages/changes.ts'
+import { clusterAdminMessages } from './messages/cluster-admin.ts'
+import { connectDeniedMessages } from './messages/connect-denied.ts'
 import { connectSheetMessages } from './messages/connect-sheet.ts'
 import { connectionsMessages } from './messages/connections.ts'
 import { coreMessages } from './messages/core.ts'
+import { dialogMessages } from './messages/dialogs.ts'
+import { draftExecutionMessages } from './messages/draft-execution.ts'
+import { errorCodeMessages } from './messages/error-codes.ts'
+import { executionRolesMessages } from './messages/execution-roles.ts'
 import { fleetMessages } from './messages/fleet.ts'
 import { infrastructureMessages } from './messages/infrastructure.ts'
+import { migrationFailureMessages } from './messages/migration-failure.ts'
+import { migrationRecoveryMessages } from './messages/migration-recovery.ts'
+import { migrationReviseMessages } from './messages/migration-revise.ts'
+import { nodeEnrollmentMessages } from './messages/node-enrollment.ts'
 import { oauthMessages } from './messages/oauth.ts'
+import { planLineageMessages } from './messages/plan-lineage.ts'
+import { planLintMessages } from './messages/plan-lint.ts'
 import { plansMessages } from './messages/plans.ts'
 import { projectsMessages } from './messages/projects.ts'
+import { refusalMessages } from './messages/refusals.ts'
+import { repositoryLifecycleMessages } from './messages/repository-lifecycle.ts'
 import { resourceFormMessages } from './messages/resource-forms.ts'
 import { schemaMessages } from './messages/schema.ts'
+import { sessionEndedMessages } from './messages/session-ended.ts'
 import { settingsMessages } from './messages/settings.ts'
 import { sqlMessages } from './messages/sql.ts'
+import { sqlstateMessages } from './messages/sqlstate.ts'
 import { targetMessages } from './messages/target.ts'
 import { targetOverviewMessages } from './messages/target-overview.ts'
 import { targetPageMessages } from './messages/target-pages.ts'
@@ -57,11 +76,30 @@ export const CATALOG_PARTS = {
   infrastructure: infrastructureMessages,
   accessAdmin: accessAdminMessages,
   audit: auditMessages,
+  breakGlass: breakGlassMessages,
+  breakGlassShell: breakGlassShellMessages,
+  dialogs: dialogMessages,
   settings: settingsMessages,
   resourceForms: resourceFormMessages,
   accessDetail: accessDetailMessages,
   accessLifecycle: accessLifecycleMessages,
-  breakGlass: breakGlassMessages,
+  backupPrerequisites: backupPrerequisitesMessages,
+  bundleDiscard: bundleDiscardMessages,
+  clusterAdmin: clusterAdminMessages,
+  connectDenied: connectDeniedMessages,
+  draftExecution: draftExecutionMessages,
+  errorCodes: errorCodeMessages,
+  executionRoles: executionRolesMessages,
+  migrationFailure: migrationFailureMessages,
+  migrationRecovery: migrationRecoveryMessages,
+  migrationRevise: migrationReviseMessages,
+  nodeEnrollment: nodeEnrollmentMessages,
+  planLineage: planLineageMessages,
+  planLint: planLintMessages,
+  refusals: refusalMessages,
+  repositoryLifecycle: repositoryLifecycleMessages,
+  sessionEnded: sessionEndedMessages,
+  sqlstate: sqlstateMessages,
 } as const
 
 export const en = {
@@ -84,11 +122,30 @@ export const en = {
   ...infrastructureMessages,
   ...accessAdminMessages,
   ...auditMessages,
+  ...breakGlassMessages,
+  ...breakGlassShellMessages,
+  ...dialogMessages,
   ...settingsMessages,
   ...resourceFormMessages,
   ...accessDetailMessages,
   ...accessLifecycleMessages,
-  ...breakGlassMessages,
+  ...backupPrerequisitesMessages,
+  ...bundleDiscardMessages,
+  ...clusterAdminMessages,
+  ...connectDeniedMessages,
+  ...draftExecutionMessages,
+  ...errorCodeMessages,
+  ...executionRolesMessages,
+  ...migrationFailureMessages,
+  ...migrationRecoveryMessages,
+  ...migrationReviseMessages,
+  ...nodeEnrollmentMessages,
+  ...planLineageMessages,
+  ...planLintMessages,
+  ...refusalMessages,
+  ...repositoryLifecycleMessages,
+  ...sessionEndedMessages,
+  ...sqlstateMessages,
 } as const
 
 export type MessageKey = keyof typeof en

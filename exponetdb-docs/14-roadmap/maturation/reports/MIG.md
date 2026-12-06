@@ -456,3 +456,12 @@ Known limits recorded at REV-MIG round 5 (P3, not changed): an evidence target's
 | UXT-1 N-11 a re-verification shows an `execute` step | `OperationKind.executeStep`: `migration.verify` names it `prepare` (it records what it verifies; no `up.sql` runs); other kinds keep `execute`. | engine `round2.int.test.ts`: the operation's steps are `prepare`, `verify`. |
 
 The Web App's labels for `prepare`, `strongestLock` and `failureKind`, and the down.sql field of the draft form (N-04, first half), are WEB-1's.
+
+### Merge of AGT (main `99815b6`) and REV-MIG round 5 (2026-12-06)
+
+- **N5 and N9 were built twice** (AGT and MIG, in parallel). Kept one of each:
+  - N5: MIG's mechanism (`reasonFrom`: the guidance says where its cause is read, which `MIGRATION_MANIFEST_INVALID` also needs for its issue codes) with AGT's wording for an already canceled operation ("It was already canceled and never ran"); both unit tests kept; the MCP cancel-twice test is AGT's (`mcp-agent-tools`), MIG's duplicate removed.
+  - N9: AGT's top-level `PlanExplanation.findings` (on main, with its test), with MIG's `file` and `statementIndex` added; MIG's per-denial `findings` removed; MIG's MCP test reads the top-level list.
+- `releaseIdempotent` keeps MIG's expiry (the serving role holds no DELETE); AGT's inline-refusal path uses it.
+- **REV-MIG round 5 P3-1:** the D-MIG-6 order now comes from the evidence target's live ledger, read once in the planner and handed to the evidence rule (no second read, no mirror). Test: the live ledger is hand-edited to the opposite order of the mirror; the plan follows the live order (and is denied, because a hand-edited ledger is no evidence).
+- Tool versions re-pinned above main's: `operation_get`, `operation_list`, `operation_cancel`, `plan_apply` 7, `migration_verify` 8, `plan_explain` 3; catalog digests and replay transcripts recorded again.

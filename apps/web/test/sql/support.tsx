@@ -90,6 +90,16 @@ export class SqlWorld extends TargetWorld {
     },
   }
   plan: Answer = { status: 201, body: { id: 'pln_01M4V3RV9F5XM2TB8KC6QZJ0NS' } }
+  /** The project's execution roles (`GET /projects/{id}/execution-roles`), read by the draft. */
+  executionRoles: Answer = {
+    status: 200,
+    body: {
+      projectId: 'prj_00000000000000000000000001',
+      defaults: { migrator: 'app_migrator', reader: 'app_reader' },
+      environments: [],
+      exceptions: [],
+    },
+  }
   /** Requests held until the promise settles, by their exact `METHOD path`. */
   readonly holds = new Map<string, Promise<unknown>>()
 
@@ -144,6 +154,9 @@ async function sqlAnswer(world: SqlWorld, input: string | URL | Request, init?: 
   }
   if (one?.[1] !== undefined && method === 'GET') return reply(world.getSaved(one[1]))
   if (method === 'POST' && /\/migrations\/lint$/.test(p)) return reply(world.lint)
+  if (method === 'GET' && /^\/api\/v1\/projects\/[^/]+\/execution-roles$/.test(p)) {
+    return reply(world.executionRoles)
+  }
   if (method === 'POST' && /^\/api\/v1\/targets\/[^/]+\/migrations\/plans$/.test(p)) {
     return reply(world.plan)
   }

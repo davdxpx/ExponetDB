@@ -201,7 +201,7 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
 
   it('says why an operation cannot be canceled by the state that refused it (round 2, UXT-5 N5)', () => {
     const text = (state: string) => remediationOf('OPERATION_NOT_CANCELABLE', { state })
-    expect(text('canceled')).toBe('It is already canceled; nothing to cancel and nothing to do.')
+    expect(text('canceled')).toBe('It was already canceled and never ran; nothing to cancel.')
     expect(text('succeeded')).toMatch(/^It already finished \(succeeded\); nothing to cancel/)
     expect(text('failed')).toMatch(/already finished \(failed\)/)
     // A started operation keeps the catalog text: it is never interrupted.
@@ -253,5 +253,15 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
     expect(of('no_down_sql')[1]).not.toMatch(/dependent migrations first/)
     expect(of('not_latest')[1]).toMatch(/^Only the newest applied migration/)
     expect(of('dependents_applied')[1]).toMatch(/depend on it are applied/)
+  })
+
+  it('guides OPERATION_NOT_CANCELABLE by the state it found (UXT-5 N5)', () => {
+    const text = (state: string) => {
+      const built = buildToolError('OPERATION_NOT_CANCELABLE', { requestId, details: { state } })
+      return built.ok ? built.value.remediation : undefined
+    }
+    expect(text('canceled')).toMatch(/already canceled and never ran/)
+    expect(text('succeeded')).toMatch(/already finished/)
+    expect(text('running')).toMatch(/never interrupted/)
   })
 })

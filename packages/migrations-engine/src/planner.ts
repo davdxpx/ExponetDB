@@ -22,6 +22,7 @@ import {
   readVerifications,
   resolveVerifyCatalog,
   sql,
+  TargetError,
   type VerificationRecord,
   type VerifyResolution,
 } from '@exponetdb/postgres'
@@ -55,7 +56,12 @@ import type { PlanContent, PlanItem } from './content.ts'
 import { discardedRevisions, holdDiscardLockShared } from './discard.ts'
 import { divergenceDetails, ledgerDivergence } from './divergence.ts'
 import { MigrationError } from './errors.ts'
-import { collectEvidence, evidenceTargetOf } from './evidence.ts'
+import {
+  collectEvidence,
+  type EvidenceRead,
+  evidenceTargetOf,
+  readEvidenceTarget,
+} from './evidence.ts'
 import {
   type ExceptionBinding,
   executionRolesFor,
@@ -237,6 +243,8 @@ interface Live {
   readonly order: readonly StoredRevision[]
   /** The evidence target's apply sequence the order follows (round-2 UXT-5 N4), or null. */
   readonly evidenceOrder: ReadonlyMap<string, number> | null
+  /** The evidence target's live read the order came from, reused by the evidence rule. */
+  readonly evidenceRead: EvidenceRead | undefined
   readonly verifications: readonly VerificationRecord[]
   /** Per execution role: its facts for the migrator, its problem under the exceptions, the exception it relies on. */
   readonly roleChecks: ReadonlyMap<
@@ -268,33 +276,53 @@ function checksOf(major: 16 | 17 | 18, revision: StoredRevision) {
 
 /**
  * The apply sequence of the plan's bundles on the evidence target (round-2 UXT-5 N4), from the
- * Control Store's mirror of its ledger at its current generation; null unless the target has an
- * evidence target and **every** bundle of the plan is applied (unreverted) there with the same
- * checksum and the plan has two or more. The checksum match keeps a rewritten bundle out; whether
- * the evidence is verified and trusted is still decided by the evidence rule, live.
+ * evidence target's **live** ledger (review REV-MIG round 5 P3-1: the read the evidence rule then
+ * uses too, so order and evidence come from one read; the Control Store mirror is not asked).
+ * The sequence is null unless the target has an evidence target, it could be read, **every**
+ * bundle of the plan is applied (unreverted) there with the same checksum, and the plan has two
+ * or more. The checksum match keeps a rewritten bundle out; whether the evidence is verified and
+ * trusted is still decided by the evidence rule on the same read. An unreadable evidence target
+ * gives no read (the evidence rule reads it again and reports it unreachable).
  */
 async function evidenceSequence(
   q: Queryable,
+  ctx: MigrationPlanContext,
   target: TargetRecord,
   order: readonly StoredRevision[],
-): Promise<ReadonlyMap<string, number> | null> {
-  if (order.length < 2) return null
+): Promise<{ sequence: ReadonlyMap<string, number> | null; read: EvidenceRead | undefined }> {
+  const none = { sequence: null, read: undefined }
+  // Production reads its evidence target anyway (the evidence rule); elsewhere only for an order.
+  if (order.length < 2 && target.tier !== 'prod') return none
   const evidence = await evidenceTargetOf(q, target)
-  if (evidence === undefined) return null
-  const { rows } = await q.query(
-    'migrations.plan.evidence_order',
-    `SELECT migration_id, checksum, applied_seq::text AS seq FROM migrations.ledger_mirror
-      WHERE target_id = $1 AND generation = $2 AND reverted_at IS NULL
-        AND migration_id = ANY($3::text[])`,
-    [evidence.targetId, evidence.generation, order.map((r) => r.migrationId)],
-  )
+  if (evidence === undefined) return none
+  let read: EvidenceRead
+  try {
+    read = await readEvidenceTarget(
+      ctx.connector,
+      ctx.installationId,
+      evidence,
+      `evidence/${target.targetId}`,
+    )
+  } catch (error) {
+    if (
+      error instanceof TargetError ||
+      error instanceof RegistryError ||
+      (error instanceof MigrationError && error.code === 'TARGET_IDENTITY_MISMATCH')
+    ) {
+      return none
+    }
+    throw error
+  }
+  if (order.length < 2) return { sequence: null, read }
   const checksums = new Map(order.map((r) => [r.migrationId, r.checksum]))
   const sequence = new Map<string, number>()
-  for (const row of rows) {
-    const id = row.text('migration_id')
-    if (checksums.get(id) === row.text('checksum')) sequence.set(id, Number(row.text('seq')))
+  for (const row of read.ledger) {
+    if (row.revertedAt !== null) continue
+    if (checksums.get(row.migrationId) === row.checksum) {
+      sequence.set(row.migrationId, Number(row.appliedSeq))
+    }
   }
-  return sequence.size === order.length ? sequence : null
+  return { sequence: sequence.size === order.length ? sequence : null, read }
 }
 
 /**
@@ -583,7 +611,12 @@ async function readLive(
   )
   // Round-2 UXT-5 N4: bundles the evidence target applied are run here in the order they were
   // applied there, and that order counts as theirs (the lint asks for no dependsOn between them).
-  const evidenceOrder = await evidenceSequence(tx, target, graphOrder)
+  const { sequence: evidenceOrder, read: evidenceRead } = await evidenceSequence(
+    tx,
+    ctx,
+    target,
+    graphOrder,
+  )
   const order = evidenceOrder === null ? graphOrder : followEvidence(graphOrder, evidenceOrder)
   // Maturation F-10: a discarded revision is never planned again; a newer revision revives it.
   // The discard lock, shared, until this plan commits (REV-MIG P2-2).
@@ -679,6 +712,7 @@ async function readLive(
     observed,
     order,
     evidenceOrder,
+    evidenceRead,
     verifications,
     roleChecks,
     verify,
@@ -1100,6 +1134,7 @@ export async function planMigrationApply(
     })),
     state.fingerprint,
     state.ledger,
+    live.evidenceRead,
   )
 
   const executionRoles: Record<string, string> = {}

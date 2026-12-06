@@ -164,18 +164,6 @@ describe('lifecycle signals for agents', () => {
     })
   })
 
-  it('canceling an operation that already ended says so (round 2, UXT-5 N5)', async () => {
-    const { operation } = await waitingOnProduction('twice_col')
-    const first = await prodAgent.call('operation_cancel', { operationId: operation['id'] })
-    expect(first.structuredContent).toMatchObject({ state: 'canceled' })
-    const again = await prodAgent.call('operation_cancel', { operationId: operation['id'] })
-    expect(again.content[0]?.text).toMatch(
-      /^Refused: OPERATION_NOT_CANCELABLE\. Next step: It is already canceled; nothing to cancel and nothing to do\./,
-    )
-    // The next step is the state's own, not the catalog's "never interrupted".
-    expect(again.content[0]?.text.split('\n')[0]).not.toMatch(/never interrupted/)
-  })
-
   it('names the missing execution value and where it is set (round 2, UXT-1 N-05, UXT-4 F1)', async () => {
     // The walkthrough's request: execution.role in the manifest, no searchPath anywhere.
     const id = newUlid(Date.now())
@@ -246,17 +234,16 @@ describe('lifecycle signals for agents', () => {
     ).planId
     // N9: plan_explain names the finding, not only the rule.
     const why = await agent.call('plan_explain', { planId })
-    const denial = (
-      (why.structuredContent?.['denials'] ?? []) as {
-        rule: string
-        findings?: { migrationId: string; rule: string; message: string }[]
-      }[]
-    ).find((d) => d.rule === 'migration.lint-errors')
-    expect(denial?.findings).toEqual([
+    const findings = why.structuredContent?.['findings'] as
+      | { migrationId: string; rule: string; message: string }[]
+      | undefined
+    expect(findings).toEqual([
       expect.objectContaining({
         migrationId: id,
         rule: 'execution_role',
         message: expect.stringContaining('app_migrator'),
+        file: 'migration.yaml',
+        statementIndex: null,
       }),
     ])
     // N7: the corrected request may use the same key; then the key replays that plan.

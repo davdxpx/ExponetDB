@@ -81,8 +81,7 @@ const RuleResultSchema = z
   })
   .meta({
     id: 'PolicyRuleResult',
-    description:
-      'A rule result without its facts: facts stay in the plan, never in an error (no arbitrary objects on the wire).',
+    description: 'A rule result without its facts.',
   })
 
 const DependencyRefSchema = z.union([
@@ -1226,7 +1225,7 @@ export const ERRORS = {
     title: 'Target not found',
     message: 'No such target is visible to the caller.',
     remediation:
-      "Use a path or tgt_ id from the target list. A target outside the caller's roles or this client's consent is never visible; ask an administrator for access or give a new consent.",
+      "Use a path or tgt_ id from the target list. A target outside the caller's roles or this client's consent answers exactly like an unknown one: whoami shows this consent's tiers and targets (UXT-5 F4). Access or a wider consent is your human's decision, and only if the task needs it.",
   },
   TARGET_SUSPENDED: {
     group: 'targets_clusters_nodes',

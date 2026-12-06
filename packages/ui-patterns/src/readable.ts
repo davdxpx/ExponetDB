@@ -1,3 +1,5 @@
+import type { FailureFact } from './confirmations/failure-report.tsx'
+
 /**
  * The truthful-state union every data component takes (C-28,
  * design-system.md §4): a component receives a `Readable<T>`, never a bare
@@ -16,6 +18,10 @@ export interface ReadFailure {
   readonly code: string
   /** Text from the error catalog, never an exception message. */
   readonly message: string
+  /** The catalog's next step for the code (`Problem.remediation`), when the server sent one. */
+  readonly remediation?: string
+  /** The refusal's details, labeled by the app (the permission, the rule, what blocks). */
+  readonly facts?: readonly FailureFact[]
 }
 
 export type Readable<T> =
