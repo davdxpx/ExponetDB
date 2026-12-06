@@ -906,6 +906,8 @@ describe('upgrade from the accepted G3B schema', () => {
         '01M93WHEXTQ6JKYEVVJ236EH20',
         // Authorization windows (maturation D-8, 2026-12-05).
         '01M93Y8Y45Z9G5RCGX6NM0VH4E',
+        // Maturation F-10 (2026-12-05): a pending bundle that will never be applied is discarded.
+        '01M94098XTDH9Y470FYR9P3A2T',
         // The plan set of a window step-up (maturation review REV-APR P1-1).
         '01M9448J7KT2DYMG3G1RGW5ASH',
         // Maturation initiative, UXT-3 F-2 (2026-12-05): time-bound role bindings.

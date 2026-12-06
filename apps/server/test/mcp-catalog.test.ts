@@ -77,29 +77,32 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // descriptions (timestamps, entity ids, observation source) to keep tool-list headroom (REV-AGT P3-3).
 // Re-pinned 2026-12-05 (REV-AGT addendum): plan_list client filter, untrusted lint messages
 // (migration_lint, migration_validate open-world), nextAction values described again.
+// Re-pinned 2026-12-05 (maturation MIG after REV-MIG): the tools that return an operation carry a
+// failed statement's condition and next steps (fix_forward added), no server message; toolVersion raised.
 // Re-pinned 2026-12-05 (maturation ACC, F-3 and REV-ACC R-4): audit_search at toolVersion 4, its
 // events carry `access` (who got what in an access change) and its description says access
 // completions name the applier as actor; every list holding audit_search changes.
+// Re-pinned 2026-12-06 (merge of maturation ACC into MIG): both changes together; no toolVersion changes.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:2025d784b71acfdaf66989da8807ccc80a78aaef31e0ba71465af8f73db0f606',
+    digest: 'sha256:423268454f4bbc40030035d92b4d8021b8730e18f58330782edc7ce4579ca267',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:5644e49299727bc7c82691731cf0f3e9d0366a978b0459a956fdc932ff9e7c18',
+    digest: 'sha256:4882112cb754fb8bcfd5b99e119ce9b54fec1a7bcab60a91ebec2628100b84b4',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:d5296c935159bdfcb162e038d80dbb7fd111eab85af69a443dc9edc5e465d7c9',
+    digest: 'sha256:0714fe47b2357a8082ed99352681d504aaab5f400ed61efe461d9ff955c3f19b',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:3c539a02c6b2a2c8ec92b33b9c01a56df50dd28ef0bbdee0c724759a4df7bd12',
+    digest: 'sha256:87af795c66c8fb93c2eb02100618ecd719a44ecc2c99eda8652bf2e303c75d03',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:a1491e752c0260ab8c14ef149a072d20511a8ae2d8bdcd58230f9bfddd4e0bf7',
+    digest: 'sha256:c53ba71368c9276bdcebf49e33fe09dd0c573c05a04a868747e8f94fb6fe35b2',
   },
 }
 

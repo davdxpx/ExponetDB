@@ -233,6 +233,7 @@ export {
   type PageRequest,
   type TargetFilter,
   type TargetVisibility,
+  targetIdsOf,
   targetVisibilitySql,
 } from './reads.ts'
 export type {

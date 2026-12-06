@@ -150,6 +150,8 @@ import {
   BreakGlassGrantRecordSchema,
   BreakGlassGrantSchema,
   BreakGlassReviewRequestSchema,
+  BundleDiscardRequestSchema,
+  BundleDiscardResultSchema,
   BundleFileSchema,
   BundleIngestRequestSchema,
   BundleIngestResultSchema,
@@ -2587,6 +2589,18 @@ export const MIGRATION_ROUTES = [
     }),
     response: { status: 200, schema: BundleFileSchema },
     errors: ['NOT_FOUND'],
+  },
+  {
+    operationId: 'discardBundle',
+    method: 'post',
+    path: '/projects/{projectId}/bundles/{migrationId}/discard',
+    summary:
+      'Discard a pending bundle that will never be applied (maturation F-10): an audited record; its revisions stay, a newer revision is pending again. Refused while a target has it applied, a plan or operation uses it, or another bundle depends on it.',
+    action: 'migration.bundle.discard',
+    pathParams: z.strictObject({ projectId: ProjectIdSchema, migrationId: MigrationIdSchema }),
+    body: BundleDiscardRequestSchema,
+    response: { status: 200, schema: BundleDiscardResultSchema },
+    errors: ['CSRF_FAILED', 'NOT_FOUND', 'MIGRATION_BUNDLE_NOT_DISCARDABLE'],
   },
   {
     operationId: 'checkScratchTarget',

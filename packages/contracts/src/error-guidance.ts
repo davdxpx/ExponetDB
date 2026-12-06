@@ -195,6 +195,8 @@ export const ERROR_GUIDANCE = {
   MIGRATION_INCOMPLETE: { resolution: 'replan' },
   MIGRATION_REVERTED: { resolution: 'fix_input' },
   MIGRATION_ROLLBACK_BLOCKED: { resolution: HUMAN },
+  // Maturation F-10: the catalog's remediation names the step per details.reason.
+  MIGRATION_BUNDLE_NOT_DISCARDABLE: { resolution: HUMAN },
   VERIFICATION_FAILED: {
     resolution: HUMAN,
     remediation:

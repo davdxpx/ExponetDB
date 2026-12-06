@@ -30,6 +30,7 @@ import {
   isObserved,
   operationActor,
   type RegistryActor,
+  RegistryError,
 } from '@exponetdb/registry'
 import {
   type PlanContent,
@@ -39,6 +40,7 @@ import {
   type ResumeBinding,
 } from './content.ts'
 import { projectRegistry } from './deps.ts'
+import { discardedIds, holdDiscardLockShared } from './discard.ts'
 import { MigrationError } from './errors.ts'
 import { executionRolesFor, roleUnder } from './execution-roles.ts'
 import { type MigrationPlanContext, planGrant } from './planner.ts'
@@ -235,6 +237,19 @@ export async function planMigrationResume(
   }
   if (target.placement === null) throw new MigrationError('TARGET_UNAVAILABLE')
   const project = await projectRegistry(tx, target.projectId)
+  // A resume plan of a discarded revision is refused like an apply plan (REV-MIG P2-2).
+  await holdDiscardLockShared(tx, target.projectId)
+  if ((await discardedIds(tx, target.projectId)).has(migrationId)) {
+    throw new RegistryError('VALIDATION_FAILED', {
+      errors: [
+        {
+          path: '/migrationId',
+          code: 'bundle_discarded',
+          message: `${migrationId} was discarded; submit a new revision of it to plan it again.`,
+        },
+      ],
+    })
+  }
   const opened = await ctx.connector.forTarget(target, 'observer', `resume-plan/${target.targetId}`)
   try {
     const major = opened.session.facts.major
@@ -350,6 +365,10 @@ export async function planMigrationResume(
       lockSeverity: worstSeverity(remaining.flatMap((s) => s.locks.map((l) => l.severity))),
       nontransactional: true,
       blockingFindings: findings.length,
+      // The rules, so the refusal names them (review REV-MIG P3-5).
+      ...((rules) => (rules.length === 0 ? {} : { blockingRules: rules }))(
+        [...new Set(findings.map((f) => String(f['rule'])))].sort(),
+      ),
       consumerCode: 0,
       requirementsUnmet: roleUsable ? [] : ['execution_role'],
       evidence: 'not_required',

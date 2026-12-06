@@ -165,6 +165,29 @@ export const BundleIngestResultSchema = z
   })
   .meta({ id: 'MigrationBundleIngestResult' })
 
+/** Maturation F-10: discard a pending bundle that will never be applied. */
+export const BundleDiscardRequestSchema = z
+  .strictObject({
+    reason: untrustedText(
+      500,
+      'Why the bundle will never be applied; stored with the discard (the audit records its length).',
+    )
+      .min(1)
+      .optional(),
+  })
+  .meta({ id: 'MigrationBundleDiscardRequest' })
+
+export const BundleDiscardResultSchema = z
+  .object({
+    migrationId: MigrationIdSchema,
+    revision: z.int().min(1).meta({
+      description: 'The newest revision the discard covers; a newer revision is pending again.',
+    }),
+    status: z.enum(['discarded', 'unchanged']),
+    discardedAt: TimestampSchema,
+  })
+  .meta({ id: 'MigrationBundleDiscardResult' })
+
 export const BundleViewSchema = z
   .object({
     projectId: ProjectIdSchema,
@@ -251,6 +274,10 @@ export const StatementAnalysisSchema = z.object({
       mode: z.string().max(40),
       severity: LockSeveritySchema,
       objects: z.array(z.string().max(300)),
+      onNewTable: z.boolean().optional().meta({
+        description:
+          'Every lock of the statement is on a table this transactional bundle created (maturation F-12): it waits for nobody and does not count towards the bundle lock severity. Absent on plans made before.',
+      }),
     })
     .nullable(),
   rewrite: z.enum(['none', 'table', 'possible', 'unknown']),
@@ -280,6 +307,15 @@ export const LintEntrySchema = z.object({
   line: z.int().min(1).nullable(),
   remediation: z.string().max(512).nullable(),
   code: LintCodeSchema.optional(),
+  column: z.int().min(1).optional().meta({ description: 'The column of `line`, when known.' }),
+  blocksProduction: z.boolean().optional().meta({
+    description:
+      'The finding blocks a production plan of this bundle (maturation F-02): on a staging plan this is the warning that the production plan will be denied; on a production plan it equals blocking. Absent on findings the planner adds itself (they block on every tier) and on plans made before.',
+  }),
+  escalatedFrom: z.enum(['warn', 'info']).optional().meta({
+    description:
+      "The rule's configured level when this tier made the finding blocking; level is then error. A finding with level warn or info never blocks.",
+  }),
 })
 
 export const VerifyCheckAdmissionSchema = z.object({
@@ -490,6 +526,29 @@ export const MigrationPlanContentSchema = z
         lockSeverity: LockSeveritySchema,
         nontransactional: z.boolean(),
         blockingFindings: z.int().min(0),
+        blockingRules: z
+          .array(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/))
+          .max(32)
+          .optional()
+          .meta({
+            description:
+              'The lint rules whose findings block this plan (maturation F-02); absent when none block, and on plans made before.',
+          }),
+        lineageDifference: z
+          .object({
+            // Ledger ids: a bundle ULID, `legacy:<stem>` or `baseline:<slug>`.
+            missingHere: z.array(z.string().min(1).max(200)).max(32),
+            onlyHere: z.array(z.string().min(1).max(200)).max(32),
+          })
+          .optional()
+          .meta({
+            description:
+              "On a lineage mismatch (maturation F-12): the migrations the evidence target had applied before this plan's first migration that production lacks (missingHere), and those only production has (onlyHere); both empty means objects changed outside migrations. Absent otherwise and on plans made before.",
+          }),
+        productionBlockingFindings: z.int().min(0).optional().meta({
+          description:
+            'How many findings would block a production plan of the same bundles (maturation F-02): on a staging plan the warning that production will refuse them, on a production plan equal to blockingFindings.',
+        }),
         consumerCode: z.int().min(0),
         requirementsUnmet: z.array(z.enum(['postgres', 'extensions', 'execution_role'])),
         evidence: z.enum([
@@ -570,6 +629,10 @@ export const MigrationPlanAnalysisSchema = z
       nontransactional: z.boolean(),
       consumerCodeChecks: z.int().min(0),
       blockingLints: z.int().min(0),
+      productionBlockingLints: z.int().min(0).optional().meta({
+        description:
+          'Findings that would block a production plan of the same bundles (maturation F-02); absent on plans made before.',
+      }),
     }),
     evidence: z.array(EvidenceItemSchema),
     sourceCheck: z
@@ -767,6 +830,16 @@ export const MigrationProgressSchema = z
     gate: MigrationGateSchema.optional().meta({
       description: 'What the pre-commit gate (L0) found when it rolled the migration back.',
     }),
+    // Maturation F-09, a failed statement (failure-and-recovery.md §1.1).
+    condition: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]{0,63}$/)
+      .optional()
+      .meta({ description: 'SQLSTATE condition name.' }),
+    nextSteps: z
+      .array(z.enum(['revise', 'discard', 'retry', 'resume', 'fix_forward']))
+      .max(4)
+      .optional(),
   })
   .meta({ id: 'MigrationProgress' })
 
@@ -1160,6 +1233,8 @@ export type BundleIngestResult = z.infer<typeof BundleIngestResultSchema>
 export type BundleView = z.infer<typeof BundleViewSchema>
 export type BundleFile = z.infer<typeof BundleFileSchema>
 export type BundleIngestRequest = z.infer<typeof BundleIngestRequestSchema>
+export type BundleDiscardRequest = z.infer<typeof BundleDiscardRequestSchema>
+export type BundleDiscardResult = z.infer<typeof BundleDiscardResultSchema>
 export type BundleRevision = z.infer<typeof BundleRevisionSchema>
 export type SourceClaim = z.infer<typeof SourceClaimSchema>
 export type SourceReference = z.infer<typeof SourceReferenceSchema>

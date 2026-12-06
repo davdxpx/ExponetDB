@@ -12,6 +12,7 @@ import {
 } from '@exponetdb/postgres'
 import { type Connector, isObserved, type TargetRecord } from '@exponetdb/registry'
 import { isCoveredRow } from './baseline-covers.ts'
+import { discardedAt, discardedRevisions } from './discard.ts'
 import { ledgerDivergence } from './divergence.ts'
 import { MigrationError } from './errors.ts'
 import { projectAliases } from './execution-roles.ts'
@@ -224,10 +225,24 @@ export async function migrationStatus(deps: ReadDeps, target: TargetRecord) {
     [target.targetId],
   )
   const planned = new Set(plannedRows.rows.map((r) => r.textOrNull('id')))
+  // Maturation F-10: a discarded bundle (its newest revision covered) is not pending.
+  const discards = await discardedRevisions(deps.store, target.projectId)
+  const discarded: { migrationId: string; name: string; revision: number; discardedAt: string }[] =
+    []
   const pending: { migrationId: string; name: string; checksum: string; planned: boolean }[] = []
   for (const [id, s] of stream) {
     if (applied.has(id)) continue
     const newest = (await revisionsOf(deps.store, target.projectId, id))[0]
+    const covered = discards.get(id)
+    if (covered !== undefined && newest !== undefined && newest.revision <= covered) {
+      discarded.push({
+        migrationId: id,
+        name: newest.name,
+        revision: covered,
+        discardedAt: await discardedAt(deps.store, target.projectId, id, covered),
+      })
+      continue
+    }
     pending.push({
       migrationId: id,
       name: newest?.name ?? '',
@@ -270,6 +285,7 @@ export async function migrationStatus(deps: ReadDeps, target: TargetRecord) {
           : entryOf(r, live.verifications),
     ),
     pending,
+    ...(discarded.length === 0 ? {} : { discarded: discarded.slice(0, 1000) }),
     mirror: {
       inSync:
         mirror !== undefined &&
@@ -615,5 +631,47 @@ export async function lintProject(
         migrationIds: e.migrationIds.map((m) => m.slice(0, 80)),
       })),
     },
+  }
+}
+
+/**
+ * The target's ledger as the Control Store mirrors it (maturation F-14): the state hash, how many
+ * migrations are applied and unreverted, the newest apply, at the target's current generation.
+ * Null when the worker never mirrored this target at that generation (no operation touched it):
+ * "no ledger state recorded", which is then the truth. Source `cached`, with the mirror's time.
+ */
+export async function ledgerSummaryOf(
+  q: Queryable,
+  targetId: string,
+  generation: number,
+): Promise<{
+  readonly ledgerStateHash: string | null
+  readonly appliedCount: number
+  readonly lastAppliedAt: string | null
+  readonly source: 'cached'
+  readonly observedAt: string
+} | null> {
+  const { rows } = await q.query(
+    'migrations.reads.ledger_summary',
+    `SELECT s.ledger_state_hash, s.observed_at,
+            (SELECT count(*)::int FROM migrations.ledger_mirror m
+              WHERE m.target_id = s.target_id AND m.generation = s.generation
+                AND m.reverted_at IS NULL) AS applied,
+            (SELECT max(m.applied_at) FROM migrations.ledger_mirror m
+              WHERE m.target_id = s.target_id AND m.generation = s.generation
+                AND m.reverted_at IS NULL) AS last_applied
+       FROM migrations.ledger_state s
+      WHERE s.target_id = $1 AND s.generation = $2`,
+    [targetId, generation],
+  )
+  const r = rows[0]
+  if (r === undefined) return null
+  const last = r.dateOrNull('last_applied')
+  return {
+    ledgerStateHash: r.textOrNull('ledger_state_hash'),
+    appliedCount: r.int('applied'),
+    lastAppliedAt: last === null ? null : last.toISOString(),
+    source: 'cached',
+    observedAt: r.date('observed_at').toISOString(),
   }
 }

@@ -211,6 +211,7 @@ import {
   type RegistryActor,
   RegistryError,
   operationActor as registryOperationActor,
+  targetIdsOf,
 } from '@exponetdb/registry'
 import { AuditChainReader } from './audit-chain.ts'
 import { type AuditExportQuery, auditExportNdjson, readAuditExport } from './audit-export.ts'
@@ -237,6 +238,7 @@ import { SavedQueryUseCases } from './saved-queries.ts'
 import { classifySubmittedSql } from './sql-classification.ts'
 import {
   explainPlan,
+  hasCheckDetail,
   type OperationRead,
   type OperationView,
   operationRead,
@@ -247,6 +249,7 @@ import {
   planView,
   requirementsOf,
   verificationRetryable,
+  withholdCheckDetails,
 } from './views.ts'
 
 /**
@@ -702,7 +705,11 @@ export class Application {
     this.backups = new BackupUseCases(host, {
       execution: deps.backupExecution ?? (() => EXECUTION_DISABLED),
     })
-    this.migrations = new MigrationUseCases(host, { volumeBytes: deps.controlStoreVolumeBytes })
+    this.migrations = new MigrationUseCases(host, {
+      volumeBytes: deps.controlStoreVolumeBytes,
+      // D-MIG-5: decided like a data read (this.queries is built right after).
+      rowsReadable: (caller, target) => this.queries.rowsReadable(caller as Caller, target),
+    })
     this.queries = new QueryUseCases({
       store: deps.auth.store,
       clock: deps.policy.clock,
@@ -710,6 +717,7 @@ export class Application {
       authorize: host.authorize,
       admit: host.admit,
       parties: (caller) => readParties(caller as Caller),
+      allowed: host.allowed,
       denied: (action, caller, subject, error) => {
         if (isActionId(action) && isHighRiskAction(action)) {
           this.#auditDenial(action, caller as Caller, subject, 'policy', error)
@@ -1486,11 +1494,40 @@ export class Application {
   /**
    * Live statement classification (`sql.classify`, Wave 8): a pure parse of
    * submitted text with the migration analysis and the read-only admission.
-   * Installation-level `migrations.read`; no target is touched, nothing is
-   * stored, logged or audited, and the text is never echoed.
+   * Installation-level `migrations.read`, or `migrations.read` on at least
+   * one target (maturation F-07: Draft mode for a developer bound to
+   * staging); no target is touched, nothing is stored, logged or audited,
+   * and the text is never echoed.
    */
   async classifySql(caller: Caller, request: SqlClassificationRequest): Promise<SqlClassification> {
-    await this.#authorize(this.#d.auth.store, 'sql.classify', caller, INSTALLATION)
+    const store = this.#d.auth.store
+    const may = async (action: string, subject: SubjectRef) =>
+      (
+        await this.#d.authorizer.authorize(
+          store,
+          {
+            action,
+            principal: principalOf(caller),
+            ...(caller.kind === 'bearer' ? { resource: caller.resource } : {}),
+          },
+          subject,
+        )
+      ).allowed
+    let allowed = await may('sql.classify', INSTALLATION)
+    // A delegation restricted to tiers or targets keeps the installation decision (as for the
+    // project reads, D-MIG-2; review REV-MIG P3-3).
+    const r = restrictionsOf(caller)
+    const narrowed = r !== undefined && (r.targetIds !== undefined || (r.tiers?.length ?? 0) < 2)
+    if (!allowed && !narrowed) {
+      for (const targetId of await targetIdsOf(store, null)) {
+        if (await may('migration.status.get', { kind: 'target', targetId })) {
+          allowed = true
+          break
+        }
+      }
+    }
+    // Neither: the installation-level refusal, as before.
+    if (!allowed) await this.#authorize(store, 'sql.classify', caller, INSTALLATION)
     return classifySubmittedSql(request, this.#d.policy.clock)
   }
 
@@ -1649,6 +1686,27 @@ export class Application {
    * central engine, `read_of_kind`). Anything else reads as not found:
    * an id grants nothing and reveals nothing.
    */
+  /**
+   * An operation as this caller reads it (D-MIG-5): on a target that is not known to be
+   * nonprod, a failing verify.sql check's detail (a value read from the target) is withheld
+   * unless the caller may read the target's rows as sql_query would.
+   */
+  async #operationFor(q: Queryable, caller: Caller, operationId: string): Promise<OperationView> {
+    const view = await operationView(q, operationId, this.publicOrigin)
+    const runs = view.verifications
+    if (runs === undefined || view.subject.tier === 'nonprod' || !hasCheckDetail(runs)) return view
+    return (await this.#rowsReadable(caller, view.subject.targetId))
+      ? view
+      : { ...view, verifications: withholdCheckDetails(runs) }
+  }
+
+  /** Whether the caller may read row values of a target (D-MIG-5); an unknown target: no. */
+  async #rowsReadable(caller: Caller, targetId: string | null): Promise<boolean> {
+    if (targetId === null) return false
+    const target = await findTarget(this.#d.auth.store, targetId)
+    return target === undefined ? false : this.queries.rowsReadable(caller, target)
+  }
+
   async #mayRead(
     q: Queryable,
     caller: Caller,
@@ -1721,7 +1779,7 @@ export class Application {
     if (!visible) {
       throw new AuthError('OPERATION_NOT_FOUND')
     }
-    return operationRead(await operationView(this.#d.auth.store, operationId, this.publicOrigin))
+    return operationRead(await this.#operationFor(this.#d.auth.store, caller, operationId))
   }
 
   /**
@@ -1810,7 +1868,7 @@ export class Application {
     })
     const items: OperationRead[] = []
     for (const id of visible) {
-      items.push(operationRead(await operationView(this.#d.auth.store, id, this.publicOrigin)))
+      items.push(operationRead(await this.#operationFor(this.#d.auth.store, caller, id)))
     }
     return { items, nextCursor: next }
   }
@@ -2715,7 +2773,7 @@ export class Application {
         { clock: this.#d.policy.clock },
       )
     })
-    return operationView(this.#d.auth.store, operationId, this.publicOrigin)
+    return this.#operationFor(this.#d.auth.store, caller, operationId)
   }
 
   /**
@@ -2791,7 +2849,7 @@ export class Application {
         { clock: this.#d.policy.clock },
       )
     })
-    return operationView(this.#d.auth.store, operationId, this.publicOrigin)
+    return this.#operationFor(this.#d.auth.store, caller, operationId)
   }
 
   /**
@@ -3163,7 +3221,7 @@ export class Application {
         Object.defineProperty(result.error, 'planId', { value: plan.planId, enumerable: false })
         return { error: result.error }
       }
-      const view = await operationView(tx, result.operation.operationId, this.publicOrigin)
+      const view = await this.#operationFor(tx, caller, result.operation.operationId)
       if (idempotency !== undefined) {
         await completeIdempotent(tx, {
           principal: idempotencyPrincipal(caller),
@@ -3448,7 +3506,7 @@ export class Application {
     if (typeof operationId !== 'string') {
       throw operationId
     }
-    return operationView(this.#d.auth.store, operationId, this.publicOrigin)
+    return this.#operationFor(this.#d.auth.store, requested, operationId)
   }
 
   async withdraw(caller: Caller, planId: string): Promise<PlanView> {
