@@ -232,9 +232,12 @@ jobs:
         run: |
           password="$(openssl rand -hex 24)"
           echo "::add-mask::$password"
+          # max_connections: the parallel test installations share this server; its roles get a
+          # test-only connection limit (packages/control-store src/testing TEST_CONNECTION_LIMITS).
           docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
             -p 127.0.0.1:55432:5432 \
-            postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f
+            postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
+            -c max_connections=400
           # Wait for the final server: during initialization the image runs a
           # temporary server on the Unix socket only, which pg_isready also
           # accepts, and restarts it afterwards. Only the final server listens
@@ -325,9 +328,12 @@ jobs:
         run: |
           password="$(openssl rand -hex 24)"
           echo "::add-mask::$password"
+          # max_connections: the parallel test installations share this server; its roles get a
+          # test-only connection limit (packages/control-store src/testing TEST_CONNECTION_LIMITS).
           docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
             -p 127.0.0.1:55432:5432 \
-            postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f
+            postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
+            -c max_connections=400
           # Wait for the final server: during initialization the image runs a
           # temporary server on the Unix socket only, which pg_isready also
           # accepts, and restarts it afterwards. Only the final server listens
@@ -583,9 +589,12 @@ jobs:
         run: |
           password="$(openssl rand -hex 24)"
           echo "::add-mask::$password"
+          # max_connections: the parallel test installations share this server; its roles get a
+          # test-only connection limit (packages/control-store src/testing TEST_CONNECTION_LIMITS).
           docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
             -p 127.0.0.1:55432:5432 \
-            postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f
+            postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
+            -c max_connections=400
           for _ in $(seq 1 90); do
             docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1 && break
             sleep 1
@@ -725,9 +734,12 @@ jobs:
         run: |
           password="$(openssl rand -hex 24)"
           echo "::add-mask::$password"
+          # max_connections: the parallel test installations share this server; its roles get a
+          # test-only connection limit (packages/control-store src/testing TEST_CONNECTION_LIMITS).
           docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
             -p 127.0.0.1:55432:5432 \
-            postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f
+            postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
+            -c max_connections=400
           for _ in $(seq 1 90); do
             docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1 && break
             sleep 1

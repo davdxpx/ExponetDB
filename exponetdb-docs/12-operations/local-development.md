@@ -140,6 +140,28 @@ could see "too many connections" and end, truthfully, in `needs_attention`
 (Wave 7 observation). Without the
 variable the suites fail; they are never skipped.
 
+**Test-isolation rules on the shared servers** (maturation, 2026-12-05 to 12-06). Every suite of
+a run shares the Control Store server and the target servers, and CI runs two packages at once
+(`turbo --concurrency=2`) with the integration files of a package in parallel. A test that
+depends on cluster-wide state takes the test kit's lock for it; a test never commits a cluster-wide
+state that would make another suite's correct check fail:
+
+- **Roles, memberships, role settings.** A test that compares cluster-global state read at two
+  moments (cluster fingerprints) holds `withClusterGlobalsFrozen` (`SHARE` locks on the shared
+  catalogs; every role change of the cluster waits). Provisioning of the shared roles takes
+  `withRolesHeld`. A membership or setting a refusal test needs on a shared role is made in the
+  same session and transaction as the refused statement and never committed (the observer
+  credential check of every other suite would fail on it).
+- **Statement statistics.** A suite that samples `pg_stat_statements` holds
+  `withStatementStatistics(server, 'sampling')` for its window; a full reset takes it with
+  `'reset'`. The target servers run with `pg_stat_statements.max=50000`, so one run's hundreds of
+  test databases do not evict entries (`entries_deallocated`).
+- **Connections.** The product's role connection limits hold per installation; the shared test
+  servers give the shared roles test-only limits (targets: `SHARED_CONNECTION_LIMIT`; Control
+  Store: `TEST_CONNECTION_LIMITS` in `@exponetdb/control-store/testing`, with the server's
+  `max_connections` at 400), and the worker turns on a target take `withClusterTurn`. A test helper
+  reuses one pool per role and database (`storeOf`), never a new pool per call.
+
 Building the image locally behind an intercepting proxy needs the proxy's
 CA in the build stage; keep that in a local copy of the Dockerfile, never
 in the repository's (`bun run smoke:image` then runs the three-role smoke
