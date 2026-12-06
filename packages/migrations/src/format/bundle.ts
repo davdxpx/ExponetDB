@@ -142,12 +142,28 @@ export function validateBundle(input: BundleInput): Result<ValidatedBundle, Bund
     if ('issues' in e) {
       return manifestInvalid(e.issues)
     }
+    // Round-2 UXT-4 F1: say which execution value is missing and where it is set; a SQL draft
+    // has no manifest of its own, so the fix is the project's defaults, not migration.yaml.
     return manifestInvalid([
-      {
-        path: 'path' in e ? e.path : '/execution',
-        code: e.code,
-        message: 'The value cannot be materialized.',
-      },
+      e.code === 'unresolved_execution_role'
+        ? {
+            path: '/execution/role',
+            code: e.code,
+            message:
+              'No execution role: neither execution.role in migration.yaml nor the project defaults (defaults.role) name an execution role alias.',
+          }
+        : e.code === 'unresolved_search_path'
+          ? {
+              path: '/execution/searchPath',
+              code: e.code,
+              message:
+                'No search path: neither execution.searchPath in migration.yaml nor the project defaults (defaults.searchPath) give one.',
+            }
+          : {
+              path: 'path' in e ? e.path : '/execution',
+              code: e.code,
+              message: 'The value cannot be materialized.',
+            },
     ])
   }
   if (digests.value.executableText['up.sql'] === '') {
