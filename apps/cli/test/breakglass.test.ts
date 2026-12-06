@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { EXIT, exitFor } from '../src/cli/exit.ts'
-import { needsManage } from '../src/commands/breakglass.ts'
+import { applyScopeLines, needsManage } from '../src/commands/breakglass.ts'
 import { FakeApi, ok, refusal, ulid } from './fake-api.ts'
 
 /**
@@ -143,6 +143,33 @@ describe('break-glass activate', () => {
     expect(out.stdout).toContain(GRANT)
     expect(out.stdout).toContain('in-product only (degraded mode was accepted)')
     expect(out.stdout).toContain(`--break-glass ${GRANT}`)
+    // An API-key profile: the scope set to keep is not known here, so no login line replaces it.
+    expect(out.stdout).toContain('Check your scopes with: exponetdb auth scopes')
+    expect(out.stdout).not.toContain('login --scope migrations.apply:prod')
+  })
+
+  it('asks for the apply scope together with every scope already granted (REV-BGUI R3-3)', () => {
+    const granted = ['openid', 'targets.read', 'migrations.plan', 'breakglass.activate']
+    const [line] = applyScopeLines(granted, ' --server https://db.example.test')
+    expect(line).toContain('Your sign-in lacks it')
+    const login = /exponetdb login --server https:\/\/db\.example\.test --scope "([^"]+)"/.exec(
+      line ?? '',
+    )
+    expect(login, line).not.toBeNull()
+    const asked = (login?.[1] ?? '').split(' ')
+    // The responder keeps what their own revoke and the re-plan need, and gains the apply.
+    for (const scope of [
+      'targets.read',
+      'migrations.plan',
+      'breakglass.activate',
+      'migrations.apply:prod',
+    ]) {
+      expect(asked).toContain(scope)
+    }
+    // Already granted: only the sentence, no sign-in.
+    expect(applyScopeLines([...granted, 'migrations.apply:prod'], '')).toEqual([
+      'Applying the plan needs the apply scope of the target (migrations.apply:prod on production).',
+    ])
   })
 
   it('never opens a browser with --no-input and ends with exit 3', async () => {
