@@ -930,8 +930,21 @@ Wave 6 notification rule above ("refused without a channel"):
   or writes any audit event; an acceptance under a grant locks it before the
   operation and the audit event are written; a batch approval locks the
   grants of all its plans before its first approval. Identity paths reach a
-  grant only through the revocation trigger after the identity, and the
-  worker never locks a grant row.
+  grant only through the revocation trigger after the identity.
+- **The worker's lifecycle holds its grants first (REV-BG R8-1, 2026-12-06).**
+  Each step of the break-glass lifecycle (expiry, system revocations,
+  reviews, escalation, the sweep of plans under ended grants) handles up to
+  100 grants in one transaction. Before its first event insert, plan or
+  operation lock or audit event, a step holds every grant row it will touch
+  for key share in grant-id order through `breakglass.hold_grants` (bundle
+  `breakglass-worker-grant-hold`; the worker has no row-lock privilege on
+  grants, the function is executable by the worker only). Before, the
+  event insert of the step's second grant took that grant's key share
+  through its foreign key while the worker already held the audit chain from
+  the first, and an acceptance or a revoke-all holding the second grant for
+  update and then wanting the chain deadlocked with it (detected, the step
+  failed closed and ran again a minute later). Now the worker waits for such
+  a holder before it holds anything the holder wants. `[DECIDED]`
 - **Role-binding changes (REV-BG N-7, 2026-12-06).** The worker's role-binding
   create and delete (owner removal among them) lock the identity the binding
   concerns `FOR UPDATE` before they write the binding. The frozen revision

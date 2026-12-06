@@ -1,0 +1,22 @@
+schema: exponetdb.migration/v1
+id: 01M96G9ST4PVC4CPVXT2PFJSH8
+name: breakglass-worker-grant-hold
+description: |
+  Maturation review REV-BG R8-1 (2026-12-06): the worker's break-glass
+  lifecycle took a grant row's key share (the foreign key of its event insert)
+  while it already held the audit chain from an earlier grant of the same
+  step, so an acceptance or a revoke-all holding that grant for update and then
+  wanting the chain deadlocked with it. The worker may lock no grant row itself
+  (it has no UPDATE privilege on breakglass.grants); this function holds the
+  given grant rows for key share in grant-id order, so every step takes its
+  grant rows before any plan, operation or audit lock. Additive: one function;
+  the earlier verify.sql files stay true.
+dependsOn:
+  - 01M93WN1ZZDNKQ52TNYJ73X5JG
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql
