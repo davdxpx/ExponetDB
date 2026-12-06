@@ -10,6 +10,8 @@ export const errorCodeMessages = {
     'A request carries either a session cookie or a bearer token, never both.',
   'errorCode.APPROVALS_PENDING_LIMIT':
     'This caller already has 20 operations through this client that wait for a human approval; no further one is accepted until some are decided or canceled.',
+  'errorCode.APPROVAL_BATCH_REFUSED':
+    'The batch was refused as a whole; nothing was approved. Details name the first operation that did not qualify and why.',
   'errorCode.APPROVAL_COOLING_PERIOD':
     'A critical self-approval is in its cooling period. Apply again after the time in details, with a fresh re-authentication.',
   'errorCode.APPROVAL_DUPLICATE': 'This person already decided on this operation.',
@@ -22,6 +24,8 @@ export const errorCodeMessages = {
   'errorCode.AUTHENTICATION_FAILED': 'Sign-in failed. Check what you entered and start again.',
   'errorCode.AUTHORIZATION_REQUEST_INVALID':
     'The authorization request is unknown, expired, already decided or was started in another browser.',
+  'errorCode.AUTHORIZATION_WINDOW_REFUSED':
+    'No window was created; details name the first plan that cannot be listed (or none for the set) and why.',
   'errorCode.AUTH_CHALLENGE_EXPIRED': 'The authentication ceremony expired. Start it again.',
   'errorCode.AUTH_CHALLENGE_INVALID':
     'The authentication ceremony is invalid or was already used. Start it again.',
@@ -30,7 +34,21 @@ export const errorCodeMessages = {
   'errorCode.BACKUP_REPOSITORY_UNAVAILABLE': 'The backup repository cannot be reached.',
   'errorCode.BACKUP_REQUIRED': 'Policy requires a verified backup newer than the stated age.',
   'errorCode.BINDING_EXISTS': 'The identity already holds this role at this scope.',
+  'errorCode.BREAK_GLASS_ALREADY_ACTIVE':
+    'The person already holds an active break-glass grant on a named target.',
+  'errorCode.BREAK_GLASS_GRANT_ENDED':
+    'The break-glass grant this plan was made under was revoked or expired; nothing further under it starts.',
+  'errorCode.BREAK_GLASS_LIMIT_REACHED':
+    'The activation exceeds a break-glass limit of the policy.',
+  'errorCode.BREAK_GLASS_NOTIFICATION_DEGRADED':
+    'No external notification channel is enabled, so only the in-product notification would tell the owners.',
   'errorCode.BREAK_GLASS_REQUIRED': 'Only a break-glass grant can override the listed rules.',
+  'errorCode.BREAK_GLASS_REVIEW_NOT_INDEPENDENT':
+    'This grant must be reviewed by another owner or admin than the person who activated it.',
+  'errorCode.BREAK_GLASS_REVIEW_OVERDUE':
+    'Post-incident reviews of earlier grants of this person are overdue.',
+  'errorCode.BREAK_GLASS_RULE_NOT_APPLICABLE':
+    'A named rule cannot apply to this target, so overriding it would grant nothing.',
   'errorCode.BREAK_GLASS_UNAVAILABLE':
     'No break-glass grant can be activated or used for this request.',
   'errorCode.CAPABILITY_UNAVAILABLE':
@@ -182,6 +200,8 @@ export const errorCodeMessages = {
     'A scope cannot be delegated: the identity does not hold its permission, or the client may never receive it.',
   'errorCode.SECRET_KEY_UNAVAILABLE':
     'A master key this request needs is not in the keyring the server loaded; the values it protects cannot be read (RB-14).',
+  'errorCode.SELF_APPROVAL_TWO_STEP':
+    'This plan cannot be applied and self-approved in one request; nothing was applied. The reason is in details.',
   'errorCode.SELF_APPROVAL_UNACKNOWLEDGED':
     'Approving your own plan must be acknowledged explicitly in the request.',
   'errorCode.SESSION_EXPIRED': 'The session expired, was revoked or was replaced. Sign in again.',
