@@ -34,6 +34,7 @@ export type AccessReviewItem = {
 export type AccessRole = "observer" | "reader" | "verifier" | "operator" | "migrator"
 
 export type Actor = ({
+  readonly agent?: boolean
   readonly identityId: string
   readonly kind: "human" | "service"
   readonly via: "web" | "rest" | "mcp" | "cli" | "ci"

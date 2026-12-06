@@ -238,7 +238,10 @@ describe('MCP tools', () => {
   it('keep the MCP meaning of the annotations: read-only exactly for pure reads, destructive only for consequential actions, open world exactly where foreign text is returned', () => {
     for (const t of MCP_TOOL_LIST) {
       const a = action(t.action)
-      expect(t.annotations.readOnlyHint, t.name).toBe(a.effect === 'read')
+      // A read that records its own history (advisors_run, OD-57) is not read-only for a client.
+      expect(t.annotations.readOnlyHint, t.name).toBe(
+        a.effect === 'read' && t.recordsHistory !== true,
+      )
       if (t.annotations.destructiveHint) {
         expect(a.effect, t.name).toBe('consequential')
       }
@@ -264,6 +267,13 @@ describe('MCP tools', () => {
 
   it('say that advisors_run records its run and findings, never that it changes nothing (review F-4)', () => {
     const advisors = MCP_TOOL_LIST.find((t) => t.name === 'advisors_run')
+    // UXT-5 F14: as drift_check, it is not read-only for a client.
+    expect(advisors?.annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    })
     expect(advisors?.action).toBe('advisor.run')
     expect(advisors?.description).not.toMatch(/never changes anything/)
     expect(advisors?.description).toMatch(/recorded in ExponetDB's own store/)
@@ -316,7 +326,6 @@ describe('MCP tools', () => {
       'target_health',
       // Maturation AGT: server facts, ids, digests and the plan's stored rule texts (as plan_get).
       'whoami',
-      'plan_explain',
       'plan_list',
       'bundle_ingest',
       'bundles_list',

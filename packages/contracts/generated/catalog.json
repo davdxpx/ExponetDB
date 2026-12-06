@@ -10761,7 +10761,7 @@
         "additionalProperties": false,
         "properties": {
           "knownChecksum": {
-            "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+            "description": "Apply checksum sha256:c1:<hex>.",
             "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
             "type": "string"
           },
@@ -11743,7 +11743,7 @@
         "$defs": {
           "PolicyRuleResult": {
             "additionalProperties": false,
-            "description": "A rule result without its facts: facts stay in the plan, never in an error (no arbitrary objects on the wire).",
+            "description": "A rule result without its facts.",
             "properties": {
               "id": {
                 "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9-]+)+$",
@@ -12327,7 +12327,7 @@
       "details": null,
       "group": "targets_clusters_nodes",
       "message": "No such target is visible to the caller.",
-      "remediation": "Use a path or tgt_ id from the target list. A target outside the caller's roles or this client's consent is never visible; ask an administrator for access or give a new consent.",
+      "remediation": "Use a path or tgt_ id from the target list. A target outside the caller's roles or this client's consent answers exactly like an unknown one: whoami shows this consent's tiers and targets (UXT-5 F4). Access or a wider consent is your human's decision, and only if the task needs it.",
       "retryable": false,
       "status": 404,
       "title": "Target not found",
