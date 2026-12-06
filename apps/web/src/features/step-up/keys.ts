@@ -32,6 +32,8 @@ export function withoutCode(view: StepUp): StepUpView {
     receiptExpiresAt: view.receiptExpiresAt,
     state: view.state,
     verificationUri: view.verificationUri,
+    // What the confirmation is for, from the server's records (REV-APR P1-1, P2-1).
+    ...(view.plans === undefined ? {} : { plans: view.plans }),
   }
 }
 

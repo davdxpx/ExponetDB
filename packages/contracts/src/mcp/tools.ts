@@ -271,8 +271,12 @@ const McpOperationDetailSchema = McpOperationSchema.extend({
   description: 'Apply and verification outcomes are separate fields (C-13).',
 })
 
-/** A plan as MCP tools return it: with the operation that applied it (maturation AGT). */
-const McpPlanSchema = PlanReadSchema
+/**
+ * A plan as MCP tools return it: with the operation that applied it (maturation AGT),
+ * without the REST-only `confirmation` (maturation P4: what applying will require is
+ * for the person who applies; an agent learns it from the refusal or the operation).
+ */
+const McpPlanSchema = PlanReadSchema.omit({ confirmation: true })
 
 export const MCP_TOOLS = [
   {

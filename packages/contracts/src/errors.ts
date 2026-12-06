@@ -302,6 +302,76 @@ export const ERRORS = {
     title: 'Self-approval not acknowledged',
     message: 'Approving your own plan must be acknowledged explicitly in the request.',
   },
+  SELF_APPROVAL_TWO_STEP: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Self-approval needs its own step',
+    message:
+      'This plan cannot be applied and self-approved in one request; nothing was applied. The reason is in details.',
+    remediation:
+      'Apply the plan without selfApprove, then approve it from the approval queue (a critical plan keeps its cooling period).',
+    details: z.strictObject({
+      reason: z.enum([
+        'not_own_plan',
+        'no_approval_required',
+        'several_approvals_required',
+        'critical_plan',
+        'web_session_required',
+      ]),
+    }),
+  },
+  APPROVAL_BATCH_REFUSED: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Batch approval refused',
+    message:
+      'The batch was refused as a whole; nothing was approved. Details name the first operation that did not qualify and why.',
+    remediation:
+      'Read the combined impact again, leave out or decide the named operation on its own, and approve the rest again.',
+    details: z.strictObject({
+      operationId: OperationIdSchema.nullable(),
+      reason: z.enum([
+        'digest_mismatch',
+        'critical_plan',
+        'kind_families_differ',
+        'classes_differ',
+        'tiers_differ',
+        'actors_unacknowledged',
+        'not_awaiting_approval',
+        'approval_expired',
+        'plan_stale',
+        'permission_denied',
+        'policy_denied',
+        'self_approval_unacknowledged',
+        'duplicate',
+        'not_found',
+      ]),
+    }),
+  },
+  AUTHORIZATION_WINDOW_REFUSED: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Authorization window refused',
+    message:
+      'No window was created; details name the first plan that cannot be listed (or none for the set) and why.',
+    remediation:
+      "Leave out the named plan (a critical plan, another person's plan, or one that is no longer active), read the combined impact again and create the window anew.",
+    details: z.strictObject({
+      planId: PlanIdSchema.nullable(),
+      reason: z.enum([
+        'digest_mismatch',
+        'critical_plan',
+        'not_own_plan',
+        'not_active',
+        'other_client',
+        'plan_stale',
+        'policy_change',
+      ]),
+    }),
+  },
   APPROVAL_NOT_PENDING: {
     group: 'plans_and_operations',
     status: 409,
