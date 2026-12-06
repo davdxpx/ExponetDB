@@ -24,6 +24,38 @@ describe('leaving for the sign-in page', () => {
     expect(assign).toHaveBeenLastCalledWith('/login')
   })
 
+  it('tells the sign-in page that a session ended only when the page had one (UXT-4 e)', () => {
+    const assign = vi.fn()
+    const order: string[] = []
+    leaveForSignIn({
+      location: { pathname: '/changes/plans/pln_01JB2Z6G8M4Q7R9T1V3W5X7Y9Z', hash: '', assign },
+      clearCache: () => order.push('clear'),
+      hadSession: () => {
+        order.push('read')
+        return true
+      },
+    })
+    // Read before the cache that holds the session is dropped.
+    expect(order).toEqual(['read', 'clear'])
+    expect(assign).toHaveBeenCalledWith(
+      `/login?returnTo=${encodeURIComponent('/changes/plans/pln_01JB2Z6G8M4Q7R9T1V3W5X7Y9Z')}&ended=1`,
+    )
+    leaveForSignIn({
+      location: { pathname: '/t/a/b/c/schema/tables/x.y', hash: '#z', assign },
+      clearCache: vi.fn(),
+      hadSession: () => true,
+    })
+    expect(assign).toHaveBeenLastCalledWith('/login?ended=1')
+    leaveForSignIn({
+      location: { pathname: '/changes/plans/pln_01JB2Z6G8M4Q7R9T1V3W5X7Y9Z', hash: '', assign },
+      clearCache: vi.fn(),
+      hadSession: () => false,
+    })
+    expect(assign).toHaveBeenLastCalledWith(
+      `/login?returnTo=${encodeURIComponent('/changes/plans/pln_01JB2Z6G8M4Q7R9T1V3W5X7Y9Z')}`,
+    )
+  })
+
   it('on a page without a session only drops the cache: it never loads the sign-in page again', () => {
     for (const pathname of [...SESSIONLESS_PATHS, '/login/', '/setup/']) {
       const assign = vi.fn()

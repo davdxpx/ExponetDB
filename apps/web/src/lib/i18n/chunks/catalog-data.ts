@@ -1,0 +1,20 @@
+import { bundleDiscardMessages } from '../messages/bundle-discard.ts'
+import { connectionsMessages } from '../messages/connections.ts'
+import { draftExecutionMessages } from '../messages/draft-execution.ts'
+import { migrationRecoveryMessages } from '../messages/migration-recovery.ts'
+import { migrationReviseMessages } from '../messages/migration-revise.ts'
+import { schemaMessages } from '../messages/schema.ts'
+import { sqlMessages } from '../messages/sql.ts'
+import { targetOverviewMessages } from '../messages/target-overview.ts'
+
+/** The `data` chunk of the message catalog (`../chunks.ts`), loaded beside the pages that use it. */
+export const messages = {
+  ...schemaMessages,
+  ...sqlMessages,
+  ...targetOverviewMessages,
+  ...connectionsMessages,
+  ...draftExecutionMessages,
+  ...migrationRecoveryMessages,
+  ...migrationReviseMessages,
+  ...bundleDiscardMessages,
+} as const

@@ -50,6 +50,41 @@ async function failedBlock(): Promise<HTMLElement> {
   })
 }
 
+describe('a statement refused for an unqualified table name (UXT-2 F4)', () => {
+  it('says first that the schema is missing and how to write it', async () => {
+    const w = world()
+    failing(
+      w,
+      { construct: 'customers: write the schema, e.g. pg_catalog.customers or public.customers' },
+      'QUERY_CONSTRUCT_UNSUPPORTED',
+      'The statement uses a construct the read path does not support.',
+    )
+    await runFailing(w)
+    const block = await failedBlock()
+    expect(
+      within(block).getByText(
+        'Write the schema of every table: customers has none. For example public.customers, or pg_catalog.customers for a system view.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(block).getByText('QUERY_CONSTRUCT_UNSUPPORTED')).toBeInTheDocument()
+  })
+
+  it('keeps the catalog message for another construct', async () => {
+    const w = world()
+    failing(
+      w,
+      { construct: 'LATERAL' },
+      'QUERY_CONSTRUCT_UNSUPPORTED',
+      'The statement uses a construct the read path does not support.',
+    )
+    await runFailing(w)
+    const block = await failedBlock()
+    expect(
+      within(block).getByText('The statement uses a construct the read path does not support.'),
+    ).toBeInTheDocument()
+  })
+})
+
 describe('a run that failed on the target', () => {
   it('shows the SQLSTATE with the catalog message and the stable code', async () => {
     const w = world()
