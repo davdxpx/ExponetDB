@@ -13926,6 +13926,17 @@
               }
             ]
           },
+          "failureKind": {
+            "description": "What kind of failure the statement's SQLSTATE is (maturation round 2, UXT-1 N-02): transient (running it again unchanged can succeed), environment (the server lacked a resource; again once that is fixed), definition (the bundle's SQL is wrong for this database), data (the target's rows violate it), unknown. The server's one classification; nextSteps follows it. Absent on operations recorded before.",
+            "enum": [
+              "transient",
+              "environment",
+              "definition",
+              "data",
+              "unknown"
+            ],
+            "type": "string"
+          },
           "gate": {
             "$ref": "#/components/schemas/MigrationGate",
             "description": "What the pre-commit gate (L0) found when it rolled the migration back."

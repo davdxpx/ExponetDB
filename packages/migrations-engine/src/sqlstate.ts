@@ -1,3 +1,5 @@
+import type { FailureKind } from '@exponetdb/contracts'
+
 /**
  * PostgreSQL condition names for the SQLSTATE of a failed migration statement (maturation F-09),
  * from the PostgreSQL documentation's appendix "PostgreSQL Error Codes": the codes a migration
@@ -107,7 +109,7 @@ export function conditionOf(sqlstate: string | null): string | null {
  *   again fails until the bundle handles the data;
  * - `unknown`: an internal error or a code outside these classes.
  */
-export type FailureKind = 'transient' | 'environment' | 'definition' | 'data' | 'unknown'
+export type { FailureKind }
 
 /** Codes whose kind differs from their class's. */
 const KIND_BY_CODE: Readonly<Record<string, FailureKind>> = {

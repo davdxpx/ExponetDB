@@ -5398,7 +5398,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "migration.verify",
-        "cloud.exponet.db/toolVersion": 6
+        "cloud.exponet.db/toolVersion": 7
       },
       "annotations": {
         "destructiveHint": false,
@@ -5705,6 +5705,17 @@
                       "type": "null"
                     }
                   ]
+                },
+                "failureKind": {
+                  "description": "What kind of failure the statement's SQLSTATE is (maturation round 2, UXT-1 N-02): transient (running it again unchanged can succeed), environment (the server lacked a resource; again once that is fixed), definition (the bundle's SQL is wrong for this database), data (the target's rows violate it), unknown. The server's one classification; nextSteps follows it. Absent on operations recorded before.",
+                  "enum": [
+                    "transient",
+                    "environment",
+                    "definition",
+                    "data",
+                    "unknown"
+                  ],
+                  "type": "string"
                 },
                 "gate": {
                   "additionalProperties": false,
@@ -6692,7 +6703,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "plan.apply",
-        "cloud.exponet.db/toolVersion": 5
+        "cloud.exponet.db/toolVersion": 6
       },
       "annotations": {
         "destructiveHint": true,
@@ -6973,6 +6984,17 @@
                       "type": "null"
                     }
                   ]
+                },
+                "failureKind": {
+                  "description": "What kind of failure the statement's SQLSTATE is (maturation round 2, UXT-1 N-02): transient (running it again unchanged can succeed), environment (the server lacked a resource; again once that is fixed), definition (the bundle's SQL is wrong for this database), data (the target's rows violate it), unknown. The server's one classification; nextSteps follows it. Absent on operations recorded before.",
+                  "enum": [
+                    "transient",
+                    "environment",
+                    "definition",
+                    "data",
+                    "unknown"
+                  ],
+                  "type": "string"
                 },
                 "gate": {
                   "additionalProperties": false,
@@ -7960,7 +7982,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "operation.get",
-        "cloud.exponet.db/toolVersion": 5
+        "cloud.exponet.db/toolVersion": 6
       },
       "annotations": {
         "destructiveHint": false,
@@ -8247,6 +8269,17 @@
                       "type": "null"
                     }
                   ]
+                },
+                "failureKind": {
+                  "description": "What kind of failure the statement's SQLSTATE is (maturation round 2, UXT-1 N-02): transient (running it again unchanged can succeed), environment (the server lacked a resource; again once that is fixed), definition (the bundle's SQL is wrong for this database), data (the target's rows violate it), unknown. The server's one classification; nextSteps follows it. Absent on operations recorded before.",
+                  "enum": [
+                    "transient",
+                    "environment",
+                    "definition",
+                    "data",
+                    "unknown"
+                  ],
+                  "type": "string"
                 },
                 "gate": {
                   "additionalProperties": false,
@@ -8721,7 +8754,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "operation.list",
-        "cloud.exponet.db/toolVersion": 5
+        "cloud.exponet.db/toolVersion": 6
       },
       "annotations": {
         "destructiveHint": false,
@@ -9060,6 +9093,17 @@
                             "type": "null"
                           }
                         ]
+                      },
+                      "failureKind": {
+                        "description": "What kind of failure the statement's SQLSTATE is (maturation round 2, UXT-1 N-02): transient (running it again unchanged can succeed), environment (the server lacked a resource; again once that is fixed), definition (the bundle's SQL is wrong for this database), data (the target's rows violate it), unknown. The server's one classification; nextSteps follows it. Absent on operations recorded before.",
+                        "enum": [
+                          "transient",
+                          "environment",
+                          "definition",
+                          "data",
+                          "unknown"
+                        ],
+                        "type": "string"
                       },
                       "gate": {
                         "additionalProperties": false,
@@ -9458,7 +9502,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "operation.cancel",
-        "cloud.exponet.db/toolVersion": 5
+        "cloud.exponet.db/toolVersion": 6
       },
       "annotations": {
         "destructiveHint": false,
@@ -9739,6 +9783,17 @@
                       "type": "null"
                     }
                   ]
+                },
+                "failureKind": {
+                  "description": "What kind of failure the statement's SQLSTATE is (maturation round 2, UXT-1 N-02): transient (running it again unchanged can succeed), environment (the server lacked a resource; again once that is fixed), definition (the bundle's SQL is wrong for this database), data (the target's rows violate it), unknown. The server's one classification; nextSteps follows it. Absent on operations recorded before.",
+                  "enum": [
+                    "transient",
+                    "environment",
+                    "definition",
+                    "data",
+                    "unknown"
+                  ],
+                  "type": "string"
                 },
                 "gate": {
                   "additionalProperties": false,

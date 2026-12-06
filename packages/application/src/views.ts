@@ -23,7 +23,13 @@ import {
   type JsonValue,
   type MigrationId,
 } from '@exponetdb/kernel'
-import { conditionOf, failureKindOf, type Layer, layerFrom } from '@exponetdb/migrations-engine'
+import {
+  conditionOf,
+  type FailureKind,
+  failureKindOf,
+  type Layer,
+  layerFrom,
+} from '@exponetdb/migrations-engine'
 import {
   APPROVAL_WINDOW_SECONDS,
   approvalWindowStart,
@@ -1212,6 +1218,7 @@ export function statementFailure(
   | {
       condition?: string
       nextSteps: ('revise' | 'discard' | 'retry' | 'resume' | 'fix_forward')[]
+      failureKind: FailureKind
     }
   | undefined {
   if (errorCode !== 'MIGRATION_EXECUTION_FAILED' && errorCode !== 'MIGRATION_LOCK_TIMEOUT') {
@@ -1227,6 +1234,7 @@ export function statementFailure(
     : ['revise', 'discard']
   return {
     ...(condition === null ? {} : { condition }),
+    failureKind: kind,
     nextSteps:
       apply === 'partially_applied'
         ? ['resume']

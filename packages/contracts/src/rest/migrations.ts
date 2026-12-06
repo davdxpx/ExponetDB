@@ -646,6 +646,21 @@ export const MigrationPlanAnalysisSchema = z
         description:
           'Findings that would block a production plan of the same bundles (maturation F-02); absent on plans made before.',
       }),
+      strongestLock: z
+        .object({
+          migrationId: z.string().min(1).max(210),
+          statement: z.int().min(1),
+          mode: z.string().max(40),
+          severity: LockSeveritySchema,
+          on: z.string().max(130).meta({ untrusted: true }),
+          onNewTable: z.boolean(),
+        })
+        .nullable()
+        .optional()
+        .meta({
+          description:
+            'The strongest lock any statement takes (maturation round 2, UXT-1 N-07), whether or not it counts: onNewTable true means it is on a table the same transactional bundle created, waits for nobody and is not part of lockSeverity (F-12). lockSeverity is the counted severity. Null: no statement takes a lock; absent on plans made before.',
+        }),
     }),
     evidence: z.array(EvidenceItemSchema),
     sourceCheck: z
@@ -818,6 +833,10 @@ export const MigrationGateSchema = z
   .meta({ id: 'MigrationGate' })
 
 /** Per-migration progress of a migration operation (on the operation view). */
+/** The kinds of a failed statement's SQLSTATE (round 2, UXT-1 N-02); the engine classifies. */
+export const FAILURE_KINDS = ['transient', 'environment', 'definition', 'data', 'unknown'] as const
+export type FailureKind = (typeof FAILURE_KINDS)[number]
+
 export const MigrationProgressSchema = z
   .object({
     migrationId: MigrationIdSchema,
@@ -853,6 +872,10 @@ export const MigrationProgressSchema = z
       .array(z.enum(['revise', 'discard', 'retry', 'resume', 'fix_forward']))
       .max(4)
       .optional(),
+    failureKind: z.enum(FAILURE_KINDS).optional().meta({
+      description:
+        "What kind of failure the statement's SQLSTATE is (maturation round 2, UXT-1 N-02): transient (running it again unchanged can succeed), environment (the server lacked a resource; again once that is fixed), definition (the bundle's SQL is wrong for this database), data (the target's rows violate it), unknown. The server's one classification; nextSteps follows it. Absent on operations recorded before.",
+    }),
   })
   .meta({ id: 'MigrationProgress' })
 
