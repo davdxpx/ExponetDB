@@ -212,6 +212,11 @@ export const sqlMessages = {
 
   // The side panel.
   'sql.side.label': 'Saved queries and history',
+  'sql.side.tabs': 'Saved queries, history and templates',
+  'sql.read.notPermitted':
+    'Running and explaining SQL here needs the permission data.read on this database ({tier}). You can still write SQL, save it and use the templates; ask an owner or administrator for access.',
+  'sql.read.notPermittedList':
+    'The saved queries and the history of this database need the permission data.read here; ask an owner or administrator for access.',
   'sql.list.more': 'Show more',
   'sql.history.title': 'History',
   'sql.history.what': 'Query history',

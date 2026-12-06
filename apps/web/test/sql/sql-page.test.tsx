@@ -92,6 +92,27 @@ describe('the SQL workspace', () => {
     expect(await axeViolations()).toEqual([])
   })
 
+  it('offers no run, explain or lists to a person without data.read, and reads none (F-9)', async () => {
+    const w = world()
+    w.permissions = []
+    mountSql(SQL, w)
+    const area = await editor()
+    expect(screen.getByRole('button', { name: /^Run/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Explain' })).toBeDisabled()
+    expect(
+      screen.getByText(/needs the permission data\.read on this database \(nonprod\)/),
+    ).toBeVisible()
+    // The saved list says why instead of a red failure, and nothing is asked of the server.
+    expect(screen.getByText(/saved queries and the history of this database need/)).toBeVisible()
+    type(area, 'select 1')
+    fireEvent.keyDown(area, { key: 'Enter', ctrlKey: true })
+    expect(w.calls('POST', '/queries')).toEqual([])
+    expect(w.sent.filter((s) => /saved-queries|queries\/history/.test(s.path))).toEqual([])
+    // Writing and saving SQL stay open: saving is the person's own record.
+    expect(screen.getByRole('button', { name: /^Save/ })).toBeInTheDocument()
+    expect(await axeViolations()).toEqual([])
+  })
+
   it('shows the production cue on a production target', async () => {
     const w = world()
     mountSql(PROD_SQL, w)
