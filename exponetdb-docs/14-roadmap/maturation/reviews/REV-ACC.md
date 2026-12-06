@@ -462,3 +462,50 @@ Scope: `git diff 694e65c9 baba2ea0`, one commit on top of `main` `694e65c9`. It 
 | `packages/auth` integration | 162 passed (12 files) |
 | `packages/control-store` integration | 119 passed (10 files) |
 | `apps/server` integration, full | 537 passed (39 files) |
+
+## Round 6 (2026-12-06): ACC at `c874edb3`
+
+Scope:
+- `2c12188a`: server fixes for R-16 to R-18, and paging for `GET /role-bindings`.
+- `abe6b257`: merge of `main` `53eceba3`. It is clean: `git show --cc` has no conflict hunks.
+- `c874edb3`: the Web part.
+
+### Verdict
+
+**Merge.** No P0 to P2 finding; one P3 wording note.
+
+- **Existence leak, none.** `endedAccessFor(me, path)` decides between "Your access ended" and "Page not found" from the caller's own `/me` data and the typed path only. Whether the target exists never enters the decision. The `/me` refetch on a not-found runs for every not-found path alike, so network calls are identical. A person who never had access, or whose access ended on a different scope, gets the same `NotFoundPage` with the same hint as for a path that does not exist. Server response timing for unknown versus forbidden targets is unchanged by this work (UXT-3 F-7).
+- **Covering rule:**
+
+  | Scope | Matches the target when |
+  |---|---|
+  | target | `scopeName === product/project/environment` |
+  | product | `scopeName === product` |
+  | project | `scopeName === product/project` |
+  | environment | `scopeName === product/environment` (an environment spans the product's projects) |
+  | global | always |
+
+  A live binding that covers the path suppresses the "ended" page. A `scopeName` of null (unknown id) matches nothing.
+
+  No false positive reveals anything. **R-19 · P3:** an ended global or product binding makes even a nonexistent path under it say "Your access ended". This is misleading wording, not a leak. Consider "Your access here may have ended".
+- **Paging:**
+  - `pageRoleBindings` reads `limit + 1` rows in `(created_at, binding_id)` order. The key is unique, and the microseconds survive the cursor text round trip. `nextCursor` is set exactly when more rows exist.
+  - The state filter runs in SQL. The default (live only) is unchanged.
+  - A malformed or foreign cursor is `VALIDATION_FAILED`. The cursor is unsigned, but it encodes only a position in rows the caller may already list (`access.read` at the installation), so tampering is harmless. It is not bound to the `identity` or `state` filter; that only shifts the position.
+  - The CLI follows the cursor.
+- **R-16 fixed:** an environment scope reports its tier only while it holds a live target, whose tier is then fixed by the guard. Otherwise it reports `'unknown'`, which the frame treats as production.
+- **R-17 fixed:** `humanOnly` permissions are filtered out of "What the role allows" for service identities.
+- **R-18 fixed:** `recentlyEndedBindings` is bounded in SQL: 7 days on the database clock, newest end first, `LIMIT 50`.
+- **Web:**
+  - Scope names on the account page and the granter's name in the access review are rendered through `UntrustedName`.
+  - The binding form offers a 30-minute end, matching the server's minimum.
+
+### Checks (`c874edb3`, local containers)
+
+| Check | Result |
+|---|---|
+| `typecheck`, `check`, `boundaries`, `verify:generated`, `golden:history origin/main` | pass |
+| `apps/web` | 2771 passed (194 files), including `catalog-chunks` (9) and `module-scope-keys` (1) |
+| `packages/auth` integration | 165 passed |
+| `packages/control-store` integration | 119 passed |
+| `apps/server` integration, full | 538 passed (39 files) |
