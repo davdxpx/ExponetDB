@@ -310,3 +310,14 @@ show the identity id; no read sends a person's name.
 
 Nothing was run against a real host; no ExponetDB, Coolify, Supabase or
 REOSA MCP or connector tool was used.
+
+### 11.1 Review REV-BGUI round 3 on `0d754822`: resolution
+
+The verdict was MERGE, with three confirmed P3s, fixed here, and one noted.
+
+| Finding | Resolution |
+|---|---|
+| R3-1: at the grant's end on the clock, the queue card said an approval is refused but still offered the batch box, and an earlier selection stayed (the batch then ran through confirmation and proof before `APPROVAL_BATCH_REFUSED`) | The queue re-renders at the earliest grant end (`useRenderAt`). A card is selectable only while `grantApprovable` holds on that clock, and the selection passed to the batch keeps only such cards. Test: a card under a grant ending in 1.5 s loses its box and leaves the selection ("2 selected" becomes "1 selected"), and the other card stays selected. |
+| R3-2: `approvable: false` with the grant active and its end ahead (its holder lost the owner role) read "ended 2099-… UTC" | That case has its own sentence on the plan ("can no longer be used, although its time box runs until …") and in the queue ("can no longer be used; an approval is refused"). Tests on both. |
+| R3-3: the `activate` hint `exponetdb login --scope migrations.apply:prod` replaced the whole scope set (the responder would lose `breakglass.activate`, needed for their own revoke, and `targets.read`, `migrations.plan`) | The hint is built with `scopeHint(granted, ["migrations.apply:prod"], " --server …")` from the stored sign-in, so it asks for the granted scopes plus the apply scope. Nothing more is said when the scope is already granted. Without an OAuth sign-in (API key), it points to `exponetdb auth scopes` instead of a login line. Tests on both. |
+| R3-4: the grant's end is compared with the browser clock, with no skew correction | Left as is. It follows the plan-expiry pattern of the plan page (`usePlanClock`); the server decides every approval again. Noted, not changed. |
