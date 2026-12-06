@@ -178,6 +178,47 @@ export async function withSuperuser<T>(
   }
 }
 
+/**
+ * The test servers are shared by every suite of a run, and CI runs two packages at once
+ * (`turbo --concurrency=2`). `pg_stat_statements_reset()` without arguments clears the statistics
+ * of the whole cluster, so a suite that resets them (the diagnostics sampler's reset case) erased
+ * the counters another suite was sampling between its two samples, which then saw a
+ * `stats_reset` discontinuity, recorded no delta and missed its statement (the flaky
+ * `http-performance` "sampled statement statistics" case). Every suite that samples takes this
+ * lock shared for its sampling window; a full reset takes it exclusively, so it waits for every
+ * window to end and no window starts while it runs. Advisory locks are per database: the lock
+ * lives in each server's `postgres` database.
+ */
+const STATEMENT_STATS_LOCK = 7_270_002
+
+export async function withStatementStatistics<T>(
+  s: TestServer,
+  mode: 'sampling' | 'reset',
+  fn: () => Promise<T>,
+): Promise<T> {
+  return withSuperuser(s, 'postgres', async (c) => {
+    const exclusive = mode === 'reset'
+    await c.query(
+      exclusive
+        ? 'SELECT pg_advisory_lock($1::bigint)'
+        : 'SELECT pg_advisory_lock_shared($1::bigint)',
+      [STATEMENT_STATS_LOCK],
+    )
+    try {
+      return await fn()
+    } finally {
+      await c
+        .query(
+          exclusive
+            ? 'SELECT pg_advisory_unlock($1::bigint)'
+            : 'SELECT pg_advisory_unlock_shared($1::bigint)',
+          [STATEMENT_STATS_LOCK],
+        )
+        .catch(() => undefined)
+    }
+  })
+}
+
 /** A password for a test login role, derived from the run's superuser secret (stable across suites). */
 export function testRolePassword(role: string): string {
   return createHmac('sha256', testTargets().superuserPassword)

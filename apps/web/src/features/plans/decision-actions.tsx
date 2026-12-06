@@ -1,9 +1,9 @@
 import type { PlanRead, PlanView } from '@exponetdb/sdk/operations'
-import { Button } from '@exponetdb/ui'
-import type { ApprovalBinding } from '@exponetdb/ui-data'
+import { Button, Checkbox } from '@exponetdb/ui'
+import { type ApprovalBinding, ConfirmationRequirementsList } from '@exponetdb/ui-data'
 import { ConfirmDialog, formatUtc, PlanConfirmDialog } from '@exponetdb/ui-patterns'
 import { useQueryClient } from '@tanstack/react-query'
-import { type ReactNode, useId } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { withReauth } from '../../lib/api/reauth.ts'
 import { t } from '../../lib/i18n/i18n.ts'
@@ -170,7 +170,8 @@ export function DecisionActions({
 }
 
 export interface ApplyActionProps {
-  readonly plan: PlanView
+  /** A plan read (`GET /plans/{id}`) carries the server's `confirmation` (maturation P4). */
+  readonly plan: PlanView | PlanRead
   /** The plan hash the page shows next to the action. */
   readonly planHash: string
   readonly onMessage: PageMessage
@@ -192,14 +193,29 @@ export function ApplyAction({
   const { client, confirmIdentity } = useApi()
   const queryClient = useQueryClient()
   const refresh = useRefresh(plan.id)
-  const apply = async (): Promise<void> => {
+  const selfApproveId = useId()
+  // What applying needs, as the server computed it (P4); the dialog renders it, never derives it.
+  const confirmation = 'confirmation' in plan ? plan.confirmation : undefined
+  // D-7: the server says the plan's own person may apply and self-approve in one request.
+  const oneStep = confirmation?.selfApproveInOneStep === true
+  const [selfApprove, setSelfApprove] = useState(false)
+  const apply = async (shown: { readonly planHash: string }): Promise<void> => {
     try {
       const operation = await withReauth(client, confirmIdentity, () =>
-        client.operation('applyPlan', { params: { planId: plan.id }, body: {} }),
+        client.operation('applyPlan', {
+          params: { planId: plan.id },
+          body:
+            oneStep && selfApprove
+              ? {
+                  selfApprove: { planHash: shown.planHash, acknowledgeSelfApproval: true as const },
+                }
+              : {},
+        }),
       )
       onMessage(
         'status',
-        t('plans.apply.done', { id: operation.id, state: operation.state.replaceAll('_', ' ') }),
+        // No state here: it would stay on the page after the operation moved on (UXT-3 F-4c).
+        t('plans.apply.done', { id: operation.id }),
       )
       // The server named the operation that applies the plan: the page shows its outcome
       // at once instead of after the next plan read (which carries the same id).
@@ -223,9 +239,28 @@ export function ApplyAction({
       }
       title={t('plans.apply.title')}
       description={t('plans.apply.description')}
-      actionLabel={t('plans.apply.action')}
-      plan={{ ...confirmFactsOf(plan), planHash }}
+      actionLabel={oneStep && selfApprove ? t('plans.apply.actionSelf') : t('plans.apply.action')}
+      plan={{
+        ...confirmFactsOf(plan),
+        planHash,
+        ...(confirmation === undefined ? {} : { typed: confirmation.typed }),
+      }}
       onConfirm={apply}
-    />
+    >
+      {confirmation === undefined ? null : (
+        <ConfirmationRequirementsList confirmation={confirmation} />
+      )}
+      {oneStep ? (
+        <div className="flex items-start gap-2 text-sm">
+          <Checkbox
+            id={selfApproveId}
+            checked={selfApprove}
+            onCheckedChange={(value) => setSelfApprove(value === true)}
+            className="mt-0.5"
+          />
+          <label htmlFor={selfApproveId}>{t('plans.apply.selfApprove')}</label>
+        </div>
+      ) : null}
+    </PlanConfirmDialog>
   )
 }
