@@ -143,6 +143,24 @@ async function ids(tx: Tx, name: string, sql: string, params: unknown[]): Promis
   return rows.map((r) => r.text('id'))
 }
 
+/**
+ * Holds the grant rows a step will touch, for key share in grant-id order, before the step takes
+ * any plan, operation or audit lock (REV-BG R8-1). The lock order of every path is identity →
+ * grant rows (id order) → plan and operation rows → audit chain; the worker took a grant row's
+ * key share through the foreign key of an event insert while it already held the audit chain from
+ * the step's previous grant, and an acceptance or a revoke-all holding that grant for update and
+ * then wanting the chain deadlocked with it. The worker may lock no grant row itself, so a
+ * function of the database does it (`breakglass.hold_grants`).
+ */
+async function holdGrants(tx: Tx, grantIds: readonly string[]): Promise<void> {
+  if (grantIds.length === 0) return
+  await tx.query(
+    'registry.breakglass.lifecycle.hold_grants',
+    'SELECT breakglass.hold_grants($1::text[])',
+    [[...new Set(grantIds)].sort()],
+  )
+}
+
 export async function runBreakGlassLifecycle(
   store: ControlStore,
   clock: Clock,
@@ -170,6 +188,7 @@ export async function runBreakGlassLifecycle(
         ORDER BY g.grant_id LIMIT $1`,
         [BATCH],
       )
+      await holdGrants(tx, due)
       for (const grantId of due) {
         if (!(await recordBreakGlassEvent(tx, grantId, 'expired'))) continue
         const record = await readBreakGlassRecord(tx, grantId)
@@ -214,6 +233,7 @@ export async function runBreakGlassLifecycle(
         [BATCH],
       )
       const owners = await ownersAndAdmins(tx, { admins: true })
+      await holdGrants(tx, due)
       for (const grantId of due) {
         if (!(await recordBreakGlassEvent(tx, grantId, 'revocation_audited', { kind: 'system' }))) {
           continue
@@ -275,14 +295,6 @@ export async function runBreakGlassLifecycle(
         ORDER BY g.grant_id LIMIT $1`,
         [BATCH],
       )
-      let due = 0
-      for (const grantId of dueIds) {
-        if (!(await recordBreakGlassEvent(tx, grantId, 'review_due'))) continue
-        const record = await readBreakGlassRecord(tx, grantId, days)
-        if (record === undefined) continue
-        await tell(tx, clock, 'breakglass.review_due', record, reviewers, undefined)
-        due++
-      }
       const overdueIds = await ids(
         tx,
         'registry.breakglass.lifecycle.review_overdue',
@@ -293,6 +305,15 @@ export async function runBreakGlassLifecycle(
         ORDER BY g.grant_id LIMIT $1`,
         [BATCH],
       )
+      await holdGrants(tx, [...dueIds, ...overdueIds])
+      let due = 0
+      for (const grantId of dueIds) {
+        if (!(await recordBreakGlassEvent(tx, grantId, 'review_due'))) continue
+        const record = await readBreakGlassRecord(tx, grantId, days)
+        if (record === undefined) continue
+        await tell(tx, clock, 'breakglass.review_due', record, reviewers, undefined)
+        due++
+      }
       let overdue = 0
       for (const grantId of overdueIds) {
         const record = await readBreakGlassRecord(tx, grantId, days)
@@ -327,14 +348,22 @@ export async function runBreakGlassLifecycle(
         [ESCALATION_MINUTES, BATCH],
       )
       const everyone = await ownersAndAdmins(tx, { admins: true })
+      const grantsOf = new Map<string, string[]>()
+      for (const activationId of due) {
+        grantsOf.set(
+          activationId,
+          await ids(
+            tx,
+            'registry.breakglass.lifecycle.activation_grants',
+            'SELECT grant_id AS id FROM breakglass.grant_activation WHERE activation_id = $1 ORDER BY grant_id',
+            [activationId],
+          ),
+        )
+      }
+      await holdGrants(tx, [...grantsOf.values()].flat())
       let count = 0
       for (const activationId of due) {
-        const grants = await ids(
-          tx,
-          'registry.breakglass.lifecycle.activation_grants',
-          'SELECT grant_id AS id FROM breakglass.grant_activation WHERE activation_id = $1 ORDER BY grant_id',
-          [activationId],
-        )
+        const grants = grantsOf.get(activationId) ?? []
         let first = true
         for (const grantId of grants) {
           if (
@@ -374,6 +403,10 @@ export async function runBreakGlassLifecycle(
           WHERE (g.revoked_at IS NOT NULL OR g.expires_at <= clock_timestamp())
             AND g.expires_at > clock_timestamp() - interval '1 day'
           ORDER BY g.grant_id LIMIT 100`,
+      )
+      await holdGrants(
+        tx,
+        rows.map((row) => row.text('grant_id')),
       )
       let swept = 0
       for (const row of rows) {

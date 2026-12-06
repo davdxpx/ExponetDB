@@ -1,7 +1,7 @@
 import { createHash, createHmac } from 'node:crypto'
 import type { NotificationChannel } from '@exponetdb/auth'
 import { BreakGlassActivateRequestSchema } from '@exponetdb/contracts'
-import { EXDB_LOCK_NAMESPACE, lockKey2 } from '@exponetdb/control-store'
+import { AUDIT_CHAIN_LOCK, EXDB_LOCK_NAMESPACE, lockKey2 } from '@exponetdb/control-store'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { newId, systemClock } from '@exponetdb/kernel'
 import { createLogger, MetricsRegistry, pass, Readiness } from '@exponetdb/observability'
@@ -1606,6 +1606,38 @@ describe('the worker lifecycle', () => {
     await lifecycle()
     await lifecycle()
     expect(await auditOf('breakglass.expired', id)).toHaveLength(1)
+  })
+
+  it('R8-1: holds the grant rows of a step before its first audit event, so a racing acceptance never deadlocks with it', async () => {
+    const first = await grant({ ageMinutes: 90, durationMinutes: 30, target: nonprodTarget })
+    const second = await grant({ ageMinutes: 90, durationMinutes: 30, target: nonprodTarget })
+    const outcome = await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      // An acceptance or a revoke-all holds the second grant for update (its grant lock) ...
+      await c.query('SELECT 1 FROM breakglass.grants WHERE grant_id = $1 FOR UPDATE', [second])
+      // ... the worker runs meanwhile (it expired the first grant and held the audit chain while
+      // its event insert waited for the second grant's key share: 40P01) ...
+      const run = lifecycle().then(
+        () => 'ok',
+        (error: unknown) => String((error as { code?: string }).code ?? error),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      // ... and the holder then wants the audit chain and commits; no deadlock is detected.
+      const held = await c
+        .query('SELECT pg_advisory_xact_lock($1::int, $2::int)', [
+          AUDIT_CHAIN_LOCK.key1,
+          AUDIT_CHAIN_LOCK.key2,
+        ])
+        .then(
+          () => 'ok',
+          (error: unknown) => String((error as { code?: string }).code ?? error),
+        )
+      await c.query(held === 'ok' ? 'COMMIT' : 'ROLLBACK')
+      return [held, await run]
+    })
+    expect(outcome).toEqual(['ok', 'ok'])
+    expect(await auditOf('breakglass.expired', first)).toHaveLength(1)
+    expect(await auditOf('breakglass.expired', second)).toHaveLength(1)
   })
 })
 
