@@ -1339,6 +1339,8 @@ export const ERRORS = {
             'unsupported_version',
             'credential_missing',
             'lock_unavailable',
+            'ledger_owner_cannot_create',
+            'stamp_failed',
           ],
         }),
     }),
