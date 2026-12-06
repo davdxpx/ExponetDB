@@ -2,6 +2,7 @@ import type { ApprovalQueueItem } from '@exponetdb/sdk/operations'
 import { Checkbox, cn } from '@exponetdb/ui'
 import {
   Admonition,
+  formatUtc,
   ObservedTime,
   PageContainer,
   PageHeader,
@@ -16,7 +17,7 @@ import {
   useNavigate,
 } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
-import { type ReactNode, useEffect, useId, useState } from 'react'
+import { Fragment, type ReactNode, useEffect, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { describeError, type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { operationOf } from '../../lib/navigation/links.ts'
@@ -150,6 +151,43 @@ export function ApprovalsPage(): ReactNode {
   )
 }
 
+/**
+ * What the plan changes in one sentence (UXT-5 N3): ExponetDB's own text with each `{fact}`
+ * rendered inert (names, paths and migration names are data the server marks untrusted).
+ */
+function SummarySentence({
+  summary,
+}: {
+  readonly summary: NonNullable<ApprovalQueueItem['summary']>
+}): ReactNode {
+  const byName = new Map(summary.facts.map((f) => [f.name, f]))
+  const parts = summary.sentence.split(/(\{[A-Za-z][A-Za-z0-9_]*\})/)
+  return (
+    <p className="m-0 text-sm" data-summary-sentence="">
+      {parts.map((part, i) => {
+        const match = /^\{(.+)\}$/.exec(part)
+        const fact = match === null ? undefined : byName.get(match[1] ?? '')
+        return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed sentence
+          <Fragment key={i}>
+            {fact === undefined ? (
+              match === null ? (
+                part
+              ) : (
+                '…'
+              )
+            ) : fact.data ? (
+              <UntrustedName name={fact.value} label={fact.label} maxCodePoints={200} />
+            ) : (
+              fact.value
+            )}
+          </Fragment>
+        )
+      })}
+    </p>
+  )
+}
+
 const CLIENTS: Readonly<Record<ApprovalQueueItem['actorClient'], MessageKey>> = {
   web: 'approvals.via.web',
   rest: 'approvals.via.rest',
@@ -173,7 +211,10 @@ function QueueItem({
   const Link = useLinkComponent()
   const selectId = useId()
   const href = planPath(item.planId)
-  const targetPath = item.review?.plan.subject.targetPath ?? null
+  const targetPath = item.targetPath ?? item.review?.plan.subject.targetPath ?? null
+  // UXT-5 N3: who asked, by the server's label, or the display name where the server gives one.
+  const requester = item.requester
+  const who = requester?.name ?? requester?.label ?? null
   const given = item.approvals.filter((approval) => approval.decision === 'approved').length
   const client = Object.hasOwn(CLIENTS, item.actorClient) ? CLIENTS[item.actorClient] : undefined
   const headingId = `approval-${item.operationId}`
@@ -193,6 +234,7 @@ function QueueItem({
         </span>
         {item.tier === null ? null : <TierChip tier={item.tier} />}
       </h2>
+      {item.summary === undefined ? null : <SummarySentence summary={item.summary} />}
       <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)]">
         <dt className="text-foreground-lighter">{t('approvals.item.target')}</dt>
         <dd className="m-0 min-w-0">
@@ -206,17 +248,40 @@ function QueueItem({
         <dd className="m-0">
           <ObservedTime observedAt={item.requestedAt} withDate />
         </dd>
+        {who === null ? null : (
+          <>
+            <dt className="text-foreground-lighter">{t('approvals.item.requester')}</dt>
+            <dd className="m-0 min-w-0">
+              <UntrustedName name={who} label={t('approvals.item.requester')} />
+            </dd>
+          </>
+        )}
         <dt className="text-foreground-lighter">{t('approvals.item.through')}</dt>
-        <dd className="m-0">
+        <dd className="m-0 min-w-0">
           {client === undefined ? (
             <UntrustedName name={item.actorClient} mono label={t('approvals.item.through')} />
           ) : (
             t(client)
           )}
+          {requester?.clientName == null ? null : (
+            <>
+              {' '}
+              (
+              <UntrustedName name={requester.clientName} label={t('approvals.item.clientName')} />
+              {t('approvals.item.clientUnverified')})
+            </>
+          )}
         </dd>
+        {item.expiresAt == null ? null : (
+          <>
+            <dt className="text-foreground-lighter">{t('approvals.item.decideBy')}</dt>
+            <dd className="m-0">{formatUtc(item.expiresAt) ?? item.expiresAt}</dd>
+          </>
+        )}
         <dt className="text-foreground-lighter">{t('approvals.item.approvals')}</dt>
         <dd className="m-0">{t('approvals.item.count', { given, required: item.required })}</dd>
       </dl>
+      {/* TODO(maturation AGT): key this on the plan actor's `agent` once ActorSchema.agent is on main. */}
       {item.actorClient === 'mcp' ? (
         <p role="note" className="text-sm text-warning-600">
           {t('approvals.item.agent')}

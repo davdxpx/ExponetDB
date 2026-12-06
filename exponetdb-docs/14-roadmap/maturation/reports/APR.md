@@ -220,3 +220,14 @@ stays under its 220 000-character bound.
 | **P3** an expired plan named a covering window | `coveredByWindow` is null unless the plan reads `active` | `http-approval-ux` "names no covering window" |
 
 The unreleased MCP versions of round 2 (`operation_*` and `plan_apply` 6, `migration_verify` 7, `plan_get` 3) were re-pinned in place: they never reached `main`, and golden history against `main` still reports 91 unchanged and 6 newly pinned.
+
+### 9.2 The Web App part (after WEB-1, `main` at `53eceba3`)
+
+| Finding | Web App change | Proof |
+|---|---|---|
+| UXT-5 N2 | The reject dialog has a "Reason (optional)" field. Its hint says who reads it and that it is permanent (no personal data or secrets). The server's character set is refused before sending, and the reason is sent only when not blank. | `plan-page.test.tsx` "rejects with a reason in words" |
+| UXT-5 N3 | Each card shows the summary sentence (facts inert), the target, "Requested by" (display name where served, else `human #n`), the client's own name marked unverified, and "Decide by" | `approvals-page.test.tsx` "tells two waiting changes apart" |
+| UXT-4 N5 | For a canceled operation the plan page shows the approvals row as rejected, expired or canceled. The policy row is neutral and the apply row reads "Never ran" (`ui-data` `applyVerifyChecks`, shared with the operation page). No row waits. | `plan-page.test.tsx` "a canceled operation waits for nothing", `ui-data` `plan-checklist.test.tsx` |
+| UXT-5 N10 | "Rejected by" / "Approved by" with the name or pseudonym as served, and the decision time | the same plan page test |
+| Agent warning keyed on `actor.agent` | Still keyed on `actorClient === 'mcp'`, with a TODO: AGT's `ActorSchema.agent` is not on `main` yet | — |
+
