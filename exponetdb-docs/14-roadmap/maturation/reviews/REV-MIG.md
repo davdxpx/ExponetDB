@@ -1013,3 +1013,100 @@ timeout and for the lock-timeout 57014.
 
 I restarted the Docker daemon and test containers. No real host was
 contacted.
+
+## Round 7: R6 fixes (`9b5445a`)
+
+| | |
+|---|---|
+| Reviewed | `feat/maturation-migration-authoring` at `9b5445a` (one commit on `f499a2c`) |
+| Method | Code read; `statementFailure` called directly on the branch's source for 12 SQLSTATE and error-code pairs; suites below |
+
+### Verdict, round 7
+
+**Merge.** R6-1 is fixed and the P3s are handled. No P0, P1 or P2 is open.
+Two P3 notes remain (R7-1, R7-2).
+
+### R6-1 and the classification table
+
+The table as it now stands, from `statementFailure('not_applied', <errorCode>, <sqlstate>, false)`:
+
+| errorCode / SQLSTATE | failureKind | nextSteps |
+|---|---|---|
+| EXECUTION_FAILED 57014 (statement timeout) | environment | revise, discard, **retry last** |
+| LOCK_TIMEOUT 57014 (lock-timeout message) / 55P03 | transient | retry first |
+| EXECUTION_FAILED 40P01 / 40001 | transient | retry first |
+| EXECUTION_FAILED 40002 | data | no retry |
+| EXECUTION_FAILED 40003 | unknown | retry last |
+| EXECUTION_FAILED 25006 | environment | retry first |
+| EXECUTION_FAILED 57P01 (admin_shutdown) | transient | retry first |
+| EXECUTION_FAILED 53100 (disk_full) | environment | retry first |
+| EXECUTION_FAILED XX000 | unknown | retry last |
+| EXECUTION_FAILED 42P01 | definition | no retry |
+
+**Against PostgreSQL's SQLSTATE classes.**
+- **57014.** A migration statement can raise it only through
+  `statement_timeout`, or through a cancel such as the engine's own. A lock
+  wait reaches the engine as `MIGRATION_LOCK_TIMEOUT`
+  (`packages/postgres/src/errors.ts:238-248`, `lockPath === 'migration'`),
+  so the code-level override is sound.
+- **Class 40.** 40001 and 40P01 retry. 40002 is not retryable and is `data`;
+  40003 is `unknown`.
+- **Class 57.** 57P01 to 57P03 and 57P05 are interruptions and fit
+  `transient`; 57P04 is `environment`.
+- **25006.** A read-only (standby) target: `environment`.
+
+No non-retryable state is `transient`.
+
+**R7-1 (P3, cosmetic).** `condition` for 40002, 40003 and 57P01 is the class
+name (`transaction_rollback`, `operator_intervention`), because
+`CONDITIONS` has no entry for those codes. `failureKind` is right.
+
+### The size read in the rollback planner
+
+- **Read-only and bounded.** `readTargetState(…, { sizes: true })` runs in
+  `opened.session.readOnly(…, { statementTimeoutMs: 60_000 })` on the
+  observer connection. It is the same catalog query (`relationSizes`, plus
+  `provenNotNullColumns`) that every apply plan already runs, and it never
+  writes.
+- **Unknown stays unknown.** A relation the read does not have gives
+  `bytes: null, rows: null` with `estimate: true`. Unqualified names resolve
+  through the bundle's `searchPath`.
+- **R7-2 (P3).** If the size read itself fails (a statement timeout on a very
+  large catalog, a permission change), the rollback plan fails with the
+  error; it does not fall back to an unknown size. Rollback planning had no
+  such dependency before this commit, and it is the path used during
+  incidents. It behaves the same as apply planning, so it is not a defect.
+  Suggestion: catch the size read in the rollback planner and continue with
+  an empty map (every `rewriteRisk` entry `null`). Note also that a rewrite
+  statement's other locks (for example a referenced table) are listed in
+  `rewriteRisk` too: an over-report, never an under-report.
+
+### Removing `agreement`
+
+The rollback `perMigration` analysis exists only on this branch (`4619707`
+is not an ancestor of `origin/main`). Plans serve `change.analysis` as
+`JsonValueSchema` (`resources.ts`, plan view), so no frozen or released
+contract describes it, and `golden:history` is intact. The Web App reads
+`agreement` defensively (`plan-model.ts:136` checks `typeof === 'boolean'`;
+`review-model.ts:165` compares `=== false`), so a missing value shows no
+disagreement. Residual note: the rollback's `perMigration` entry is no
+longer a valid `MigrationAnalysisSchema` (`agreement` is required there,
+and `declared` may now be `unknown`, which `CompatibilityClassSchema` does
+not allow). Nothing parses it with that schema today. A typed client that
+reuses the apply schema for rollback plans would reject it, so a separate
+`RollbackAnalysis` schema, or an optional `agreement`, would make this
+explicit.
+
+### Commands, round 7 (2026-12-07, on `9b5445a`)
+
+| Command | Result |
+|---|---|
+| `bun run typecheck` / `check` / `boundaries` | pass / 2 672 files, no fixes / hold |
+| `bun run golden:check` / `golden:history origin/main` | 16 files locked / intact against `57e6f03`: 453 vectors and 21 frozen bundles unchanged; 128 MCP tool versions unchanged, 6 newly pinned |
+| `bun run verify:generated` / `secrets` | up to date / no secrets in 3 789 tracked files |
+| `packages/migrations-engine` unit / integration | 91 / 303 passed (25 files) |
+| `packages/operations` unit / integration | 17 / 64 passed |
+| `packages/application` / `contracts` unit | 103 / 236 passed |
+| `apps/server` unit / integration | 239 / 545 passed (39 files) |
+
+No real host was contacted.
