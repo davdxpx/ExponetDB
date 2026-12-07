@@ -369,3 +369,58 @@ The review branch was merged up to `4093ade7` as `cb9e93a0`, also authored as �
 - **Scenario:** The hint checks only whether the stored grant lacks `migrations.apply:prod`. It does not check whether any activated target is production. A responder who activates on a staging target is told "Your sign-in lacks it; sign in again … --scope "… migrations.apply:prod"".
 - **Why it matters:** That nudges them toward a production scope they do not need (least privilege, C-24 keeps `:prod` and `:nonprod` distinct). The apply on staging needs `migrations.apply:nonprod`.
 - **Fix:** Choose the scope by the tiers of `a.grants` targets: `:prod` when any target is production, `:nonprod` otherwise, or both when they are mixed. Skip the line when the needed scope is held.
+
+## Round 5 (2026-12-07): BG-UI head `73d4011e`
+
+Scope: the last BG-UI changes before its pull request:
+
+- `6fe564d5`: the plan's grant row flips at the grant's end, at the same moment as the Approve gate
+- `e8b138c3`: R4-1 (`useGrantRefusal`, ended or unusable, in the approvals check) and R4-2 (`activate` reads `GET /me/break-glass-grants?state=active` to choose `:prod` / `:nonprod`)
+- `318aa74c`: merge of `main` `a791bf6e`, which includes BG #99
+- `73d4011e`: the report
+
+The review branch was merged up to `73d4011e` as `a5d2fde4`, authored as 𝕏0L0™.
+
+### Verdict (round 5)
+
+**Merge. No P0, P1 or P2 finding is open.**
+
+- R4-1 and R4-2 are resolved.
+- One wording nit, R5-1 (P3).
+- R3-4 stays accepted, as in round 4.
+- `golden:history origin/main` is green against today's `main` (`9afc6cf0`), so R3-N1 is closed.
+
+### Evidence (round 5)
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` (root), `check`, `boundaries`, `golden:check`, `secrets`, `verify:generated` | all pass |
+| `bun run golden:history origin/main` | pass against `9afc6cf0`: 453 vectors unchanged, 21 frozen bundles byte-identical, 138 MCP tool versions unchanged, 0 newly pinned. BG's five pins are already on `main`, and nothing from BG-UI changes a pin. |
+| `bunx vitest run` in `apps/web` | 196 files, 2781 tests passed |
+| `bunx vitest run` in `apps/cli` | 14 files, 256 tests passed |
+| `bun run --cwd apps/web build` | pass; entry 228.1 kB of 260.0 kB |
+| `bun run test:e2e` | 10 files, 52 tests passed |
+| Environment note | The container restarted mid-round. `cloud-session.sh` brought `dockerd` back but left the test containers `Exited (255)`; `docker start` was needed again (see round 2). |
+| Probe CLI test (temporary, not committed) | `activate` with the grants read answering 500, and again 403, below |
+
+### What was asked
+
+- **The new read in `activate`.**
+  - **What it calls and what it needs:** `listMyBreakGlassGrants` (`GET /me/break-glass-grants?state=active`), action `me.breakglass.list`, scope `breakglass.activate`. The person has just used that scope to activate, so the read needs nothing new.
+  - **No other person's data:** it reads the caller's own grants only.
+  - **No secret or reason printed:** it keeps only `target.tier` for the grant ids the activation returned. Nothing from the read is printed or put in `--json` data except the derived scope names.
+  - **Failure path:** any error, refusal or missing grant makes the tiers "unknown", and `applyScopesFor(undefined)` returns both scopes, so it fails closed and `:prod` is included. A tier that is not exactly `nonprod` counts as production. Probe: with the read answering 500 or 403, the activation still ends with exit 0 and says "Applying the plan needs migrations.apply:prod and migrations.apply:nonprod. Check your scopes with: exponetdb auth scopes". No error leaks to stderr beyond the step-up line.
+- **R4-1 resolved.** `decisionStateOf` carries `grantRefused: 'ended' | 'unusable'`. `EligibilityText` says "…can no longer be used, so no approval is offered" for `unusable`, which matches the grant row and the queue line. `useGrantRefusal` uses the same `stillRunning` rule as the row (revoked or expired: ended).
+- **R4-2 resolved.** A staging-only activation asks for `migrations.apply:nonprod` only; mixed tiers ask for both. The login line still keeps every granted scope (R3-3) and asks only for the missing ones. Tested.
+- **The merge took BG's final contract.**
+  - The `PlanBreakGlass.approvable` description now names the holder condition, which also settles the round-3 note for REV-BG.
+  - `verify:generated` passes, so the SDK types the Web App uses are the generated ones.
+  - The Web App still treats `approvable` as the server's word and adds only the local end-of-time-box check. There is no drift between the UI and the contract.
+- **`6fe564d5`.** `useBreakGlassGrantCheck` takes the later of the per-second tick and a render at `expiresAt`, so the grant row and the Approve gate flip together.
+
+### R5-1 (P3, nit, CONFIRMED): when the tiers are unknown, the sentence overstates what the apply needs
+
+- **Where:** `applyScopeLines`, sentence ``Applying the plan needs ${needed.join(' and ')}.``
+- **Scenario:** When the grants read fails, `needed` is both scopes, so the text says the apply needs `:prod` and `:nonprod`. It actually needs one of them, per target tier.
+- **Why it is only a nit:** Failing closed and asking for both is the right behavior; only the sentence is wrong.
+- **Fix:** For the unknown case, say "needs the apply scope of each target's tier (migrations.apply:prod or migrations.apply:nonprod)".
