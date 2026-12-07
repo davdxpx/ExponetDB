@@ -1,4 +1,5 @@
 import type pg from 'pg'
+import { acquireAdvisory, releaseAdvisory } from './advisory.ts'
 import { superuserClient, TEST_TARGETS_ENV, type TestServer, testTargets } from './servers.ts'
 
 /**
@@ -51,11 +52,11 @@ export async function withVerifierPasswordHeld<T>(s: TestServer, fn: () => Promi
   }
   const c = await superuserClient(s, 'postgres')
   try {
-    await c.query('SELECT pg_advisory_lock($1::bigint)', [VERIFIER_PASSWORD_LOCK])
+    await acquireAdvisory(c, VERIFIER_PASSWORD_LOCK)
     try {
       return await fn()
     } finally {
-      await c.query('SELECT pg_advisory_unlock($1::bigint)', [VERIFIER_PASSWORD_LOCK])
+      await releaseAdvisory(c, VERIFIER_PASSWORD_LOCK)
     }
   } finally {
     await c.end()
@@ -91,7 +92,7 @@ export function verifierLoginTurn(): VerifierLoginTurn {
       const lock = async () => {
         const c = await session()
         if (c === null) return false
-        await c.query('SELECT pg_advisory_lock_shared($1::bigint)', [VERIFIER_PASSWORD_LOCK])
+        await acquireAdvisory(c, VERIFIER_PASSWORD_LOCK, 'shared')
         return true
       }
       held = await lock().catch(() => {
@@ -103,12 +104,11 @@ export function verifierLoginTurn(): VerifierLoginTurn {
       if (!held) return
       held = false
       const c = await session()
+      if (c === null) return
       // A session a test ended released its lock with it: the next test opens another.
-      await c
-        ?.query('SELECT pg_advisory_unlock_shared($1::bigint)', [VERIFIER_PASSWORD_LOCK])
-        .catch(() => {
-          client = null
-        })
+      await releaseAdvisory(c, VERIFIER_PASSWORD_LOCK, 'shared').catch(() => {
+        client = null
+      })
     },
     async close() {
       const c = client === null ? null : await client.catch(() => null)
