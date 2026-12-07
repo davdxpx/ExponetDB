@@ -485,9 +485,9 @@ Security-relevant review findings fixed before their merge:
 | #91, #93 | success | — |
 | #92 (`2612a881`) | **failure** | the DBX-CI race, fixed in #94 |
 | #94 | success | — |
-| #95 (`53eceba3`) | **failure** | `apps/web` `verify-checks.test.ts` "is read in linear time" (VC-015): 8.05 ms against an 8 ms bound on the runner. A timing bound, not a product defect; **not recorded or fixed in the initiative's documents** (§10.3) |
+| #95 (`53eceba3`) | **failure** | `apps/web` `verify-checks.test.ts` "is read in linear time" (VC-015): 8.05 ms against an 8 ms wall-clock bound on the runner. Found by this report (the PR runs had been checked, not the `main` push run); root cause under investigation in `fix/maturation-ci-root-causes` (CI-ROOT), fix PR ⟨TO FILL⟩ |
 | #96, #97, #98 | success | — |
-| #100 (`57e6f039`) | **failure** | `apps/server` `http-registry.int.test.ts`: three cases (health `healthy`, `drift` in a findings list, a paged list). **Not recorded in the initiative's documents** (§11.3); the next runs are green |
+| #100 (`57e6f039`) | **failure** | `apps/server` `http-registry.int.test.ts`: three cases (health `degraded` instead of `healthy`, a missing `drift` finding, a paged list). Found by this report; root cause under investigation in CI-ROOT, fix PR ⟨TO FILL⟩. The `main` push runs after it (`494093fd`, `a791bf6e`, `9afc6cf0`) are green |
 | #102, #99, #101 | success | — |
 
 All pull requests had green `ci-ok` before their merge. The PR CI of #99 and #100 hung once in the
@@ -562,7 +562,7 @@ webhook delivery to a real receiver and the emergency stop. No walkthrough has r
   | D-20 to D-24 | approvals |
   | D-MIG-n, D-SEC-n, AGT-n | their workstreams |
 
-  OD-99 is reserved, but no entry exists on any branch.
+  OD-99 is reserved and unused: no question was opened under it.
 - **Release train** (D-14 to D-16, #80, #100). Merges collect into pending releases per
   component. A release is cut daily, at once for `release: now` or `security`, or by hand, and
   `exponet-bot` writes the versions.
@@ -576,7 +576,7 @@ webhook delivery to a real receiver and the emergency stop. No walkthrough has r
     - `node-agent` 0.7.1 → **0.8.0**
     - `sdk` 1.0.0-alpha.1 → **1.0.0-alpha.2** (cut only by hand)
 
-    The orchestrator's figure 0.10.5.1 was the state at #100; #99 has added one patch since.
+    #98 and #99 are both fixes; the orchestrator confirmed 0.10.5.2 for this state.
   - **Final versions after the last merges: ⟨TO FILL⟩.**
   - Nothing has been cut or published yet; only draft releases exist.
 - **Pull requests.** Attribution footers are forbidden (owner, 2026-12-05). The session's GitHub
@@ -643,7 +643,7 @@ All are in [`decisions.md`](./decisions.md) on `main`, except where the table sa
 | OD-96 | an incident role that reads rows and nothing more | ACC branch (pending) | open; default (b): disclosure, built |
 | OD-97 | the requester's name on the approval queue for approvers without `access.read` | APR branch (pending) | open |
 | OD-98 | lock risk of a metadata-only `ADD COLUMN` on production | MIG branch (pending) | open; default (a): keep `high` and the approval |
-| OD-99 | reserved for database operations round 2 | — | **no entry found** on any branch |
+| OD-99 | reserved for database operations round 2 | — | reserved and unused: no question was opened under it |
 | OD-100 | worker self-rotation of ExponetDB's own password | `main` | open; (a) built |
 | OD-4-storage (pre-existing) | backup storage | `main` | **open; blocks the full G9 acceptance** |
 | OD-21, OD-41, OD-68 (pre-existing) | e-mail channel, connection details, memory limit of agent reads | `main` | open; OD-21 no longer blocks break-glass; every cluster needs its memory limit declared |
@@ -654,8 +654,8 @@ All are in [`decisions.md`](./decisions.md) on `main`, except where the table sa
   - `http-performance.int` robustness: the `pg_stat_statements` reset should happen inside the
     lock, and long-lived development containers keep the default maximum of 5 000 entries
     (REV-MIG round 8 reproduced failures 2 of 5).
-  - The two unrecorded `main` failures of §8.2: the VC-015 timing bound and the
-    `http-registry` cases on #100.
+  - The two `main` failures of §8.2 (the VC-015 wall-clock bound and the `http-registry`
+    cases on #100): root causes in CI-ROOT, fix PR ⟨TO FILL⟩.
   - `tooling/dev/cloud-session.sh` leaves exited test containers after a restart. #101 made
     test containers restart; verify it once more.
 - **Break-glass:**
@@ -722,7 +722,7 @@ has not been planned yet. It is recommended (§11.1).
 | P2 | The merged changes have never run on a real installation. Several provisional decisions become live behavior once deployed. | Owner check of §10.1, then a staged deploy to `reos-01` with a deployment record. |
 | P2 | The incident role that reads rows also writes schemas on production. | Decide OD-96. |
 | P2 | Some fixes after the last review were checked only by the orchestrator: STAB and WEB-2 (single-round reviews), the CI isolation and the test races, the BG-UI/DBX combination. | A short independent delta review before the deploy. |
-| P2 | Two `main` failures are unexplained in the records (§8.2). | Investigate; at least record them. |
+| P2 | Two `main` failures found by this report (§8.2) are not yet explained. | CI-ROOT (`fix/maturation-ci-root-causes`) is finding the root causes, with the `http-performance` robustness; record the fix PR here. |
 | P2 | Break-glass external notification is webhook-only. | Configure a webhook channel, or keep degraded mode deliberately (D-2). |
 | P3 | Local environments diverge from CI (the Playwright build mapping, the proxy blocking `docker build`, Docker daemons stopping). | Keep the test-isolation rules of `local-development.md` §5a. |
 | P3 | No walkthrough has run on the final product. | A short third round after the last merge. |
@@ -737,7 +737,7 @@ agent is installed on, or enrolled for, any real host") has expired: node agent 
 
 - **CI for #100.** `status.md` says "CI green after one re-run of the Go job". That holds for the
   PR's CI. The `ci` **push run on `main`** at `57e6f039` failed in the PostgreSQL integration
-  job (`http-registry.int`, three cases), and no document records it.
+  job (`http-registry.int`, three cases). The orchestrator confirmed it had checked the PR runs only; CI-ROOT now investigates both `main` failures.
 - **CI for #95.** `status.md` names a Go timeout on #95. The `main` push run at `53eceba3` failed
   in the TypeScript job on a timing bound (VC-015, 8.05 ms against 8).
 - **Version.** The orchestrator quoted `exponetdb` → 0.10.5.1. `release plan` on `9afc6cf0`
@@ -747,7 +747,7 @@ agent is installed on, or enrolled for, any real host") has expired: node agent 
   rounds 3 and 4 (the review file has them).
 - **Range unclear.** The orchestrator lists the REV-ACC rounds of this period as "r5–r6";
   `main` holds both.
-- **OD-99** is reserved in the numbering registry, but no entry exists on any branch.
+- **OD-99** is reserved in the numbering registry and unused (confirmed by the orchestrator).
 - **Corrected since earlier versions:**
   - OD-74 to OD-77 are now in `open-decisions.md`.
   - `decisions.md` on `main` now holds everything except AGT-1 to AGT-6.
