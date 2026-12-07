@@ -325,6 +325,9 @@ export const authCommands: readonly CommandSpec[] = [
       const data = {
         server: remote.server,
         version: remote.installation.version,
+        ...(remote.installation.releaseVersion === undefined
+          ? {}
+          : { releaseVersion: remote.installation.releaseVersion }),
         ...(remote.installationId === undefined ? {} : { installationId: remote.installationId }),
         ...(remote.profile === undefined ? {} : { profile: remote.profile.name }),
         auth: method,
@@ -335,7 +338,7 @@ export const authCommands: readonly CommandSpec[] = [
       }
       const rows: [string, string | null][] = [
         ['Server', remote.server],
-        ['Version', remote.installation.version],
+        ['Version', remote.installation.releaseVersion ?? remote.installation.version],
         ...(remote.profile === undefined
           ? []
           : [['Profile', remote.profile.name] as [string, string]]),

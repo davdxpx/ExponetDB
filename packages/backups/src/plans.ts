@@ -5,6 +5,7 @@ import type {
   NodeCapabilityKey,
   RestorePlanRequest,
 } from '@exponetdb/contracts'
+import { reservedStorageHostMessage, reservedStorageHostSuffix } from '@exponetdb/contracts'
 import type { Tx } from '@exponetdb/control-store'
 import { type JsonObject, newId } from '@exponetdb/kernel'
 import { mapCluster, NodeError, requireCapabilities } from '@exponetdb/nodes'
@@ -119,15 +120,6 @@ function repositoryRef(r: RepositoryRecord): JsonObject {
   }
 }
 
-const FORBIDDEN_HOST_SUFFIXES = [
-  '.local',
-  '.localhost',
-  '.internal',
-  '.invalid',
-  '.test',
-  '.example',
-]
-
 // ----- repositories -----
 
 export async function planRepositoryAdopt(
@@ -139,8 +131,19 @@ export async function planRepositoryAdopt(
 ): Promise<PlanRecord> {
   const cluster = await liveCluster(tx, clusterId)
   const host = input.location.endpointHost
-  if (host !== null && FORBIDDEN_HOST_SUFFIXES.some((s) => host.endsWith(s))) {
-    throw new BackupError('VALIDATION_FAILED')
+  // The contract refuses these too; the planner keeps the check for every other caller, and names
+  // the field and the reason (UXT-2 round 2 F-N3).
+  const reserved = host === null ? undefined : reservedStorageHostSuffix(host)
+  if (reserved !== undefined) {
+    throw new BackupError('VALIDATION_FAILED', {
+      errors: [
+        {
+          path: '/location/endpointHost',
+          code: 'reserved_host',
+          message: reservedStorageHostMessage(reserved),
+        },
+      ],
+    })
   }
   const { rows } = await tx.query(
     'backups.plans.location_taken',

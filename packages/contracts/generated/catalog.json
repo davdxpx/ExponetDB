@@ -10168,7 +10168,8 @@
               "policy_denied",
               "self_approval_unacknowledged",
               "duplicate",
-              "not_found"
+              "not_found",
+              "break_glass_grant_ended"
             ],
             "type": "string"
           }
@@ -12523,7 +12524,9 @@
               "cluster_hosts_control_store",
               "unsupported_version",
               "credential_missing",
-              "lock_unavailable"
+              "lock_unavailable",
+              "ledger_owner_cannot_create",
+              "stamp_failed"
             ]
           }
         },

@@ -9,7 +9,7 @@ description: |
   one. Additive: one nullable column with a check; the earlier verify.sql
   files stay true.
 dependsOn:
-  - 01M93WN1ZZDNKQ52TNYJ73X5JG
+  - 01M96G9ST4PVC4CPVXT2PFJSH8
 execution:
   transactional: true
 compatibility:

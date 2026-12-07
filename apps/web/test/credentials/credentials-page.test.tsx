@@ -233,6 +233,12 @@ describe('the credentials hand-off', () => {
       expect(document.querySelector('[data-credential-statement] pre')).not.toBeNull(),
     )
     expect(document.querySelector('[data-statement-deadline]')).toHaveTextContent('2026-10-14')
+    // A deadline ahead reads as a remainder with its version, never "dated in the future" (UXT-2 round 2 F-N2).
+    const deadline = document.querySelector('[data-statement-deadline]')
+    expect(deadline).toHaveTextContent(
+      /^Version 2 waits for this change until (in \d+ (min|h|d)|passed .+|now) \(2026-10-14 08:06 UTC\)$/,
+    )
+    expect(deadline).not.toHaveTextContent('dated in the future')
     // Superseded by another hand-over: the statement goes, with a warning.
     w.credentials.set(CLUSTER, [
       credential(),
@@ -331,6 +337,23 @@ describe('the credentials hand-off', () => {
     expect(document.querySelector('[data-credential-order]')).toHaveTextContent(
       /hand over the observer password first/,
     )
+  })
+
+  it('after the first observer password points to the confirmation, the rotation only optional (UXT-2 round 2 F-N5)', async () => {
+    const w = world([credential({ accessRole: 'observer', roleName: 'exponetdb_observer' })])
+    w.clusters.set(CLUSTER, { id: CLUSTER, displayName: 'lab staging', state: 'pending' })
+    await open(w, `#cluster=${CLUSTER}&role=observer`)
+    await waitFor(() =>
+      expect(document.querySelector('[data-credential-order]')).toHaveTextContent(
+        /^The observer password is active\. Next, confirm the cluster on its page/,
+      ),
+    )
+    expect(document.querySelector('[data-credential-order]')).not.toHaveTextContent(
+      /hand over the observer password first/,
+    )
+    expect(
+      screen.queryByRole('heading', { name: 'Rotate the password of this role without an outage' }),
+    ).toBeNull()
   })
 
   it('asks for a fresh proof and sends the same password once more, with the fields still empty', async () => {

@@ -28,8 +28,8 @@ import { ListView } from '../access/list-view.tsx'
 import { loadedPages } from '../access/paged-list.ts'
 import { LoadMore } from '../target-ops/paged.tsx'
 import { clusterPagesQuery, INFRA_PAGE_LIMIT } from './keys.ts'
-import { clusterPath, serverPath } from './model.ts'
-import { InfraPage, InfraSection, ObjectLink } from './parts.tsx'
+import { clusterPath } from './model.ts'
+import { InfraPage, InfraSection, ServerRef } from './parts.tsx'
 import { RegisterClusterSheet } from './register-cluster.tsx'
 import { RetiredBadge } from './retirement.tsx'
 
@@ -235,9 +235,8 @@ function ClusterTable({ clusters }: { readonly clusters: readonly Cluster[] }): 
               ) : (
                 // A second link in a whole-row link row stays above the row's hit area.
                 <span className={ROW_LINK_ABOVE}>
-                  <ObjectLink
-                    href={serverPath(cluster.serverId)}
-                    text={cluster.serverId}
+                  <ServerRef
+                    serverId={cluster.serverId}
                     label={t('infra.clusters.column.server')}
                   />
                 </span>

@@ -261,8 +261,16 @@ function QueueItem({
           {t('approvals.item.agent')}
         </p>
       ) : null}
-      {/* UXT round 2 F11: a plan that overrides rules runs under break-glass; say so on the card. */}
-      {(item.review?.plan.overriddenRules.length ?? 0) > 0 ? (
+      {/* UXT round 2 F11: a plan made under break-glass says so, with the grant's end (BG). */}
+      {item.breakGlass !== undefined ? (
+        <p role="note" className="text-sm text-warning-600" data-break-glass="">
+          {item.breakGlass.approvable
+            ? t('approvals.item.breakGlassUntil', {
+                time: formatUtc(item.breakGlass.expiresAt) ?? item.breakGlass.expiresAt,
+              })
+            : t('approvals.item.breakGlassEnded')}
+        </p>
+      ) : (item.review?.plan.overriddenRules.length ?? 0) > 0 ? (
         <p role="note" className="text-sm text-warning-600" data-break-glass="">
           {t('approvals.item.breakGlass', {
             count: item.review?.plan.overriddenRules.length ?? 0,

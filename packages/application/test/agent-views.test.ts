@@ -1,5 +1,6 @@
 import { AuthError } from '@exponetdb/auth'
 import type { PlanRead } from '@exponetdb/contracts'
+import { remediationOf } from '@exponetdb/contracts'
 import { describe, expect, it } from 'vitest'
 import { explainedDenial } from '../src/denials.ts'
 import {
@@ -276,6 +277,28 @@ describe('failureOf', () => {
     expect(failureOf('running', 'PLAN_STALE', null)).toEqual({})
     expect(failureOf('failed', null, null)).toEqual({})
     expect(failureOf('failed', 'NOT_A_CATALOG_CODE', null)).toEqual({})
+  })
+
+  it("gives a refused registration its reason's own fix, not the code's general one (UXT-2 round 2 F-N1)", () => {
+    const own = failureOf(
+      'failed',
+      'TARGET_REGISTRATION_REFUSED',
+      null,
+      'ledger_owner_cannot_create',
+    )
+    expect(own.failure?.reason).toBe('ledger_owner_cannot_create')
+    expect(own.failure?.remediation).toMatch(/bootstrap SQL again/)
+    const stamp = failureOf('failed', 'TARGET_REGISTRATION_REFUSED', null, 'stamp_failed')
+    expect(stamp.failure?.remediation).toMatch(/rolled back; nothing in the database changed/)
+    // REV-DBX R3-1: the target stays registered on purpose, and the way back is named.
+    expect(stamp.failure?.remediation).toMatch(
+      /stay recorded as registered \(not active\) on purpose/,
+    )
+    expect(stamp.failure?.remediation).toMatch(/same database with the same .*same target path/)
+    // A reason without its own fix keeps the code's remediation.
+    expect(
+      failureOf('failed', 'TARGET_REGISTRATION_REFUSED', null, 'other_target').failure?.remediation,
+    ).toBe(remediationOf('TARGET_REGISTRATION_REFUSED'))
   })
 
   // REV-AGT R2 P2-1: the executor also writes OPERATION_CANCELLED when its lease is lost.

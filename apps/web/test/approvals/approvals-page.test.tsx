@@ -139,6 +139,36 @@ describe('the approvals queue', () => {
     expect(other.querySelector('[data-break-glass]')).toBeNull()
   })
 
+  it('names the break-glass grant’s end on the card, and says when it has ended (BG)', async () => {
+    const world = new World()
+    world.queue = [
+      {
+        ...hostileItem(),
+        breakGlass: {
+          grantId: 'bgg_01M4S9000000000000000000BG',
+          state: 'active',
+          expiresAt: '2026-10-13T09:00:00.000Z',
+          approvable: true,
+        },
+      } as ApprovalQueueItem,
+      {
+        ...hostileItem({ operationId: OTHER_OP, planId: OTHER_PLAN }),
+        breakGlass: {
+          grantId: 'bgg_01M4S9000000000000000000BH',
+          state: 'revoked',
+          expiresAt: '2026-10-13T09:00:00.000Z',
+          approvable: false,
+        },
+      } as ApprovalQueueItem,
+    ]
+    mountApp('/approvals', world)
+    const list = await screen.findByRole('list', { name: 'Operations waiting for approval' })
+    const live = list.querySelector(`li.card[data-operation="${OP}"] [data-break-glass]`)
+    expect(live?.textContent).toMatch(/Made under break-glass; its grant ends 2026-10-13 09:00/)
+    const ended = list.querySelector(`li.card[data-operation="${OTHER_OP}"] [data-break-glass]`)
+    expect(ended?.textContent).toMatch(/has ended; it can no longer be approved/)
+  })
+
   it('says nothing waits only after a successful read, and a failed read is never empty', async () => {
     const world = new World()
     mountApp('/approvals', world)

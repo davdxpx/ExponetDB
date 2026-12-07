@@ -629,6 +629,141 @@ describe('target.register (the only data-plane write)', () => {
     expect(markers.rows[0]?.n).toBe(1)
   })
 
+  it('refuses a database without the ledger owner grant, at planning and at apply, recording nothing (UXT-2 round 2 F-N1)', async () => {
+    const env = await run(h, a, (tx) =>
+      planEnvironmentCreate(tx, h.context, a, ids.product, {
+        slug: 'nogrant',
+        displayName: 'No grant',
+        tier: 'nonprod',
+      }),
+    )
+    const environmentId = (await content(env.plan.planId))['environmentId'] as string
+    // The walkthrough: the database is registered, the bootstrap SQL is not run again for it.
+    const name = await targetDatabase(pg17, 'nogrant')
+    await runAsSuperuser(pg17, name, [
+      `REVOKE CREATE ON DATABASE "${name}" FROM exponetdb_ledger_owner`,
+    ])
+    const dbId = await registerDatabase(ids.cluster, name)
+    const input = {
+      projectId: ids.project as never,
+      environmentId: environmentId as never,
+      databaseId: dbId as never,
+    }
+    const refused = await refusedWith(plan(h, (tx) => planTargetRegister(tx, h.context, a, input)))
+    expect(refused.code).toBe('TARGET_REGISTRATION_REFUSED')
+    expect(refused.details).toEqual({ reason: 'ledger_owner_cannot_create' })
+    // Revoked between plan and apply: refused by the target before anything is recorded.
+    await runAsSuperuser(pg17, name, [
+      `GRANT CREATE ON DATABASE "${name}" TO exponetdb_ledger_owner`,
+    ])
+    const p = await plan(h, (tx) => planTargetRegister(tx, h.context, a, input))
+    await runAsSuperuser(pg17, name, [
+      `REVOKE CREATE ON DATABASE "${name}" FROM exponetdb_ledger_owner`,
+    ])
+    const accepted = await accept(h, p, a)
+    await drive(h)
+    expect(await readOperation(h.worker, accepted.operationId)).toMatchObject({
+      state: 'failed',
+      applyOutcome: 'not_applied',
+    })
+    expect(await operationError(h, accepted.operationId)).toEqual({
+      code: 'TARGET_REGISTRATION_REFUSED',
+      reason: 'ledger_owner_cannot_create',
+    })
+    const path = `${slug}/platform/nogrant`
+    expect(await findTarget(h.worker, path)).toBeUndefined()
+    // The fix the remediation names: run the bootstrap SQL again, plan again.
+    await runAsSuperuser(pg17, name, databaseBootstrapStatements(name))
+    const done = await run(h, a, (tx) => planTargetRegister(tx, h.context, a, input))
+    expect(done.operation).toMatchObject({ state: 'succeeded', verificationOutcome: 'passed' })
+    expect((await findTarget(h.worker, path))?.state).toBe('active')
+  })
+
+  it('fails a stamp that breaks before COMMIT with its cause, not unknown, and resumes the registered target (UXT-2 round 2 F-N1)', async () => {
+    const env = await run(h, a, (tx) =>
+      planEnvironmentCreate(tx, h.context, a, ids.product, {
+        slug: 'stampfail',
+        displayName: 'Stamp fail',
+        tier: 'nonprod',
+      }),
+    )
+    const environmentId = (await content(env.plan.planId))['environmentId'] as string
+    const name = await targetDatabase(pg17, 'stampfail')
+    const dbId = await registerDatabase(ids.cluster, name)
+    const input = {
+      projectId: ids.project as never,
+      environmentId: environmentId as never,
+      databaseId: dbId as never,
+    }
+    // Any error inside the stamp transaction: an event trigger refuses CREATE SCHEMA.
+    await runAsSuperuser(pg17, name, [
+      `CREATE FUNCTION public.refuse_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by test'; END $$`,
+      'CREATE EVENT TRIGGER refuse_ddl ON ddl_command_start EXECUTE FUNCTION public.refuse_ddl()',
+    ])
+    const first = await run(h, a, (tx) => planTargetRegister(tx, h.context, a, input))
+    expect(first.operation).toMatchObject({ state: 'failed', applyOutcome: 'not_applied' })
+    expect(await operationError(h, first.operation.operationId)).toEqual({
+      code: 'TARGET_REGISTRATION_REFUSED',
+      reason: 'stamp_failed',
+    })
+    // Rolled back: no schema, no marker; the target is registered, not active.
+    const schema = await withSuperuser(pg17, name, (c) =>
+      c.query(`SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'exponetdb') AS present`),
+    )
+    expect(schema.rows[0]?.present).toBe(false)
+    const path = `${slug}/platform/stampfail`
+    const registered = await findTarget(h.worker, path)
+    expect(registered?.state).toBe('registered')
+    // The cause removed, planning the same database again resumes the same target.
+    await runAsSuperuser(pg17, name, [
+      'DROP EVENT TRIGGER refuse_ddl',
+      'DROP FUNCTION public.refuse_ddl()',
+    ])
+    const second = await run(h, a, (tx) => planTargetRegister(tx, h.context, a, input))
+    expect((await content(second.plan.planId))['targetId']).toBe(registered?.targetId)
+    expect(second.operation).toMatchObject({ state: 'succeeded', verificationOutcome: 'passed' })
+    expect((await findTarget(h.worker, path))?.state).toBe('active')
+  })
+
+  it('keeps stamp_failed when the connection drops before COMMIT (REV-DBX R3-2)', async () => {
+    const env = await run(h, a, (tx) =>
+      planEnvironmentCreate(tx, h.context, a, ids.product, {
+        slug: 'dropped',
+        displayName: 'Dropped',
+        tier: 'nonprod',
+      }),
+    )
+    const environmentId = (await content(env.plan.planId))['environmentId'] as string
+    const name = await targetDatabase(pg17, 'dropped')
+    const dbId = await registerDatabase(ids.cluster, name)
+    const input = {
+      projectId: ids.project as never,
+      environmentId: environmentId as never,
+      databaseId: dbId as never,
+    }
+    // The stamp's own session is terminated inside the transaction: the socket drops before COMMIT,
+    // so the rollback and the advisory-lock release after it cannot reach the server either.
+    await runAsSuperuser(pg17, name, [
+      `CREATE FUNCTION public.drop_session() RETURNS event_trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); END $$`,
+      'CREATE EVENT TRIGGER drop_session ON ddl_command_start EXECUTE FUNCTION public.drop_session()',
+    ])
+    const first = await run(h, a, (tx) => planTargetRegister(tx, h.context, a, input))
+    expect(first.operation).toMatchObject({ state: 'failed', applyOutcome: 'not_applied' })
+    expect(await operationError(h, first.operation.operationId)).toEqual({
+      code: 'TARGET_REGISTRATION_REFUSED',
+      reason: 'stamp_failed',
+    })
+    const path = `${slug}/platform/dropped`
+    expect((await findTarget(h.worker, path))?.state).toBe('registered')
+    await runAsSuperuser(pg17, name, [
+      'DROP EVENT TRIGGER drop_session',
+      'DROP FUNCTION public.drop_session()',
+    ])
+    const second = await run(h, a, (tx) => planTargetRegister(tx, h.context, a, input))
+    expect(second.operation).toMatchObject({ state: 'succeeded', verificationOutcome: 'passed' })
+    expect((await findTarget(h.worker, path))?.state).toBe('active')
+  })
+
   it('requires approval and re-authentication for a production target', async () => {
     const name = await targetDatabase(pg17, 'prod')
     const dbId = await registerDatabase(ids.cluster, name)
