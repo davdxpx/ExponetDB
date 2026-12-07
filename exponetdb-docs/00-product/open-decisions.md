@@ -111,7 +111,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-92 | A plan for credential submissions (UXT-2 F5) | **open**, proposal | submitting a role password through the write-only endpoint needs no plan and no confirmation although a wrong value can cut the worker off; proposal: show what it replaces and confirm in the Web App (raising only; a plan would change the write-only flow, so it is asked first) | nothing blocked | yes |
 | OD-93 | Typing the same subject at apply and at approve (UXT-4 F10) | **open**, proposal | two persons each type the target path; the server binds the plan hash, the typed text is a misclick guard; proposal: the approver confirms with the checklist and the shown hash and types nothing when the approver is not the applier. Lowers a UI guard: owner only, not done | nothing blocked | yes |
 | OD-94 | Recovery after a failed or expired approved operation (UXT-4 task 3) | **open**, proposal | after a failure the whole ceremony repeats (new plan, new approval, new typed confirmation); the approval cannot carry over to a new plan hash (operations-engine.md §6). Proposal: a "Plan this again" action that re-plans the same content against the current state; the person may apply and self-approve in one step (D-7) and use one authorization window (D-8) for several re-plans; a second approver still decides anew | nothing blocked | yes |
-| OD-101 | Scope of the session conditions of target health (maturation CI-ROOT) | **open** (2026-12-07) | conditions from the sessions of the whole server, as built; recommendation (b): judge `idle_in_transaction`, `long_running`, `stalled_sessions` and `lock_waits` on the target's own database and keep the server-wide ones (connections, a transaction that holds back the server's horizon) as their own conditions | nothing | yes |
+| OD-101 | Scope of the session conditions of target health (maturation CI-ROOT) | **open** (2026-12-07) | conditions from the sessions of the whole server, as built; recommendation (b): judge `idle_in_transaction`, `long_running`, `stalled_sessions` and `lock_waits` on the target's own database and keep the server-wide ones (connections, a transaction that holds back the server's horizon) as their own conditions; `xid_age_high` is already per database | nothing | yes |
 
 ---
 
@@ -2268,7 +2268,7 @@ History:
   sessions of every database on its server ([`health.md` §3](../10-observability/health.md#3-named-conditions)
   does not state the scope). Should a target's health judge the sessions of other databases on
   the same server?
-- **Why it matters.** A busy neighbour database makes every target on the server `degraded`
+- **Why it matters.** A busy neighbor database makes every target on the server `degraded`
   (or `unhealthy`), with the same condition on each. For an operator that can be right (the
   connection slots are the server's; a long transaction in any database holds back the cleanup
   horizon of the shared catalogs; a lock wait on a shared object reaches every database) or
@@ -2280,20 +2280,21 @@ History:
   **[OBSERVED]** (review REV-CIR P3-4) The session notes a condition lists (pid, user,
   application, state, ages) carry no database name, so on a server that hosts several targets
   the operator cannot tell from the page whether a listed session belongs to this target's
-  database or a neighbour's; any option keeps or adds `datname` to the notes.
+  database or a neighbor's; any option keeps or adds `datname` to the notes.
 - **Options.**
   (a) **Server-wide, as built**: every condition counts every database; the condition says so
-  (the scope named in the text and in `values`), so the operator knows it may be a neighbour.
+  (the scope named in the text and in `values`), so the operator knows it may be a neighbor.
   (b) **Split by nature**: `idle_in_transaction`, `long_running`, `stalled_sessions` and
   `lock_waits` count only sessions connected to the target's database; `connections_high`,
-  `connections_critical` and `xid_age_high` stay server-wide (they are); a session of another
+  `connections_critical` stay server-wide (they are); `xid_age_high` already reads only the
+  target's database (`age(datfrozenxid)` of `current_database()`) and stays so; a session of another
   database that holds back the server's horizon (an old `backend_xmin`) becomes its own
   server-scoped condition, shown on the cluster and, as a warning, on its targets.
   (c) **Per database, with a cluster view**: the target judges only its own database; every
   server-wide condition moves to the cluster's health (`health.md` §1 already names a cluster
   level), and the target shows "cluster degraded" as a link instead of degrading itself.
 - **Recommendation.** (b): it keeps what is truly shared on every target and stops a
-  neighbour's work from reading as this target's fault; (c) is cleaner but needs the cluster
+  neighbor's work from reading as this target's fault; (c) is cleaner but needs the cluster
   health view first.
 - **Default if undecided.** (a), unchanged.
 - **Blocks.** Nothing.

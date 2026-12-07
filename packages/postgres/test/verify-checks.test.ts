@@ -135,9 +135,11 @@ describe('a directive value with a long run of white space (VC-015)', () => {
       growth = Math.min(growth, l / Math.max(s, 1))
       large = Math.min(large, l)
       pairs.push(`${s.toFixed(2)}/${l.toFixed(2)}`)
-      // A quadratic reading takes seconds per run, so the loop ends early, but only after two
-      // slow pairs: one stalled run (a burst on the large run alone) must not end it, the later
-      // pairs judge (REV-CIR P2-1).
+      // A quadratic reading takes seconds per run, so the loop ends early: at once when a large
+      // run takes ten times the absolute bound (13 s quadratic; the unit timeout is 30 s, REV-CIR
+      // R2-P3-1), otherwise only after two slow pairs, so one stalled run (a burst on the large
+      // run alone) does not end it and the later pairs judge (REV-CIR P2-1).
+      if (l > 10 * ABSOLUTE_MS) break
       if (l > ABSOLUTE_MS && ++slowPairs >= 2) break
     }
     expect([...names]).toEqual(['a'])
