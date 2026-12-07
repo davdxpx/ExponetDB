@@ -195,16 +195,27 @@ export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summa
     }
   }
   if (plan.kind.startsWith('migration.')) {
+    // The migrations a plan runs (maturation round 2, UXT-5 N3): by name, so two waiting
+    // production changes differ on the queue without opening them. Names are bundle data.
+    const items = isJsonArray(content['migrations']) ? content['migrations'] : undefined
+    const names = (items ?? [])
+      .map((m) => (isJsonObject(m) ? (text(m['name']) ?? text(m['migrationId'])) : undefined))
+      .filter((n): n is string => n !== undefined)
     const bundles = isJsonArray(content['bundles']) ? content['bundles'].length : undefined
     const ids = isJsonArray(content['migrationIds']) ? content['migrationIds'].length : undefined
-    const count = bundles ?? ids
+    const count = items?.length ?? bundles ?? ids
     const where = text(subject['targetPath'])
+    const shown = names.slice(0, 5).join(', ')
+    const more = names.length > 5 ? ` and ${names.length - 5} more` : ''
     const facts = [
+      ...(names.length === 0 ? [] : [fact('migrations', 'Migrations', `${shown}${more}`)]),
       ...(where === undefined ? [] : [fact('target', 'Target', where)]),
-      ...(count === undefined ? [] : [fact('count', 'Migrations', String(count), false)]),
+      ...(count === undefined ? [] : [fact('count', 'Number of migrations', String(count), false)]),
     ]
+    const what =
+      names.length > 0 ? ': {migrations}' : count === undefined ? '' : ' ({count} migrations)'
     return {
-      sentence: `${titleOf(plan.kind)}${count === undefined ? '' : ' ({count} migrations)'}${where === undefined ? '' : ' on {target}'}.`,
+      sentence: `${titleOf(plan.kind)}${what}${where === undefined ? '' : ' on {target}'}.`,
       facts,
     }
   }
