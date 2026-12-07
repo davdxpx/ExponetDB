@@ -333,3 +333,18 @@ it a tick behind.
 |---|---|
 | R4-1: for a grant that can no longer be used while its time box runs, the approvals check still said "…has ended, so no approval is offered" | `useGrantRefusal` gives `ended` or `unusable`, and `DecisionState.grantRefused` carries it. The approvals check now reads "…can no longer be used, so no approval is offered" for `unusable`. The R3-2 test covers the check too. |
 | R4-2: the CLI apply-scope hint asked for `migrations.apply:prod` on every activation, staging-only ones too | `activate` reads the person's own active grants for the activated targets' tiers and asks for `:nonprod` for `nonprod`, and `:prod` for every other tier (fail closed). If the tiers cannot be read, it asks for both. Tests on the choice of scopes and on the command output. |
+
+### 11.3 On `main` after the backend PR (#99, `a791bf6e`)
+
+Merge `318aa74c`, clean. Run on the merge:
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` (root) | 29 of 29 |
+| `check`, `boundaries`, `verify:generated` | pass |
+| `golden:history origin/main` | intact against `a791bf6e` (453 vectors, 21 frozen bundles, 138 MCP tool versions) |
+| Web App tests | 196 files, 2781 tests |
+| CLI | 256 tests |
+| Build budgets | all green; entry 228.1 of 260.0 kB, catalog-app 35.0 of 40.0 kB, catalog-break-glass 4.2 of 5.0 kB |
+| `bun run test:e2e` | 10 of 10 files, 52 of 52 tests |
+| Lab `up.sh --rebuild` + walk | exit 0; `op_01M96Z5S0VCEEVMQ4C028FQ5KR` succeeded, applied, verification passed (the screenshots in `BG-UI/` stay from the §11 run) |
