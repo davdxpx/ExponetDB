@@ -44,7 +44,7 @@ import {
   type RuleRegistry,
   resolveParams,
 } from '@exponetdb/policy'
-import { liveBinding, scopeColumns } from '../authorization/scope.ts'
+import { bindingScope, liveBinding, scopeColumns } from '../authorization/scope.ts'
 import { AuthError } from '../errors.ts'
 import { readIdentity } from '../identities.ts'
 import { endBreakGlassOfIdentity } from '../sessions.ts'
@@ -258,6 +258,36 @@ function sessionReauth(actor: PlanActor) {
 }
 
 /**
+ * Whether a binding scope reaches production, for the plan's frame: a target
+ * by its registry tier, an environment by its declared tier while it holds a
+ * live target (its tier is then fixed by the registry's guards); `'unknown'`
+ * for an environment without a live target (it may still be re-tiered, REV-ACC
+ * R-16) or an id the registry does not know, which the frame treats as
+ * production; a global, product or project scope is `true` (it may cover
+ * production targets now or later). Fail closed throughout.
+ */
+async function scopeCoversProduction(
+  q: Queryable,
+  scope: BindingScope | undefined,
+): Promise<boolean | 'unknown'> {
+  if (scope === undefined) return 'unknown'
+  if (scope.kind !== 'target' && scope.kind !== 'environment') return true
+  const { rows } = await q.query(
+    'auth.binding.covers_production',
+    scope.kind === 'target'
+      ? 'SELECT tier FROM registry.targets WHERE target_id = $1'
+      : `SELECT CASE WHEN EXISTS (SELECT FROM registry.targets t
+                                   WHERE t.environment_id = e.environment_id
+                                     AND t.state <> 'decommissioned')
+                     THEN e.tier END AS tier
+           FROM registry.environments e WHERE e.environment_id = $1`,
+    [scope.kind === 'target' ? scope.targetId : scope.environmentId],
+  )
+  const tier = rows[0]?.textOrNull('tier')
+  return tier === 'prod' ? true : tier === 'nonprod' ? false : 'unknown'
+}
+
+/**
  * The terms of a binding the server enforces before anything is read
  * (authorization.md §3.2): the owner role never ends; the incident preset is
  * one target, an incident role, an end within 24 hours and a reason.
@@ -401,8 +431,9 @@ export async function planRoleBindingCreate(
         // Time-bound access (authorization.md §3.2): null means the binding has no end.
         expiresAt: expiresAt ?? null,
         permissionsGranted: [...rolePermissions(input.roleId)],
-        // Without the registry, every non-target scope may cover production.
-        coversProduction: input.scope.kind === 'target' ? 'unknown' : true,
+        // Round 2 (UXT-3 N-13): a target or environment scope is read from the registry; a
+        // global, product or project scope may cover production now or later (fail closed).
+        coversProduction: await scopeCoversProduction(tx, input.scope),
         ownerImpact: input.roleId === 'owner' ? 'adds_owner' : 'none',
         escalation: facts === undefined ? 'unknown' : (facts['grantsNotHeld'] ?? []),
       },
@@ -453,6 +484,10 @@ export async function planRoleBindingDelete(
       analysis: {
         before,
         after: before.filter((b) => !(isJsonObject(b) && b['bindingId'] === bindingId)),
+        coversProduction: await scopeCoversProduction(
+          tx,
+          bindingScope(row.text('scope_kind'), row.textOrNull('scope_id')),
+        ),
         ownerImpact: row.text('role_id') === 'owner' ? 'removes_owner' : 'none',
       },
       policy,

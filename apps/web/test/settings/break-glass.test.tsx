@@ -81,7 +81,9 @@ describe('the break-glass page', () => {
     const text = card(BGL).textContent ?? ''
     expect(text).toContain('shop/app/production')
     expect(text).toContain('Production')
-    expect(text).toContain(ME)
+    // The viewer's own grant names its activator "You"; the id stays the hover text (UXT-4 N6).
+    expect(text).toContain('Activated byYou')
+    expect(card(BGL).querySelector(`[data-identity="${ME}"]`)).toHaveAttribute('title', ME)
     expect(text).toContain('1 of 3 uses')
     expect(text).toContain('migration.lock-risk')
     expect(text).toContain('<script>')

@@ -48,6 +48,9 @@ export interface FailureSpec {
   readonly status: number
   readonly code: string
   readonly message?: string
+  /** The catalog's remediation, when the problem carries one. */
+  readonly remediation?: string
+  readonly details?: Readonly<Record<string, unknown>>
 }
 
 export interface Sent {
@@ -174,6 +177,8 @@ export function answer(world: World, sent: Sent): Response {
       return json(failure.status, {
         code: failure.code,
         message: failure.message ?? `${failure.code} happened.`,
+        ...(failure.remediation === undefined ? {} : { remediation: failure.remediation }),
+        ...(failure.details === undefined ? {} : { details: failure.details }),
       })
     }
   }

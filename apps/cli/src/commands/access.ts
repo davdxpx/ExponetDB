@@ -250,8 +250,17 @@ export const accessCommands: readonly CommandSpec[] = [
       { title: 'ROLE' },
       { title: 'SCOPE', flexible: true },
       { title: 'STATE' },
+      // Maturation round 2 (UXT-3 N-4): a time-bound binding's end, on the server clock (UTC).
+      { title: 'ENDS' },
     ],
-    row: (b) => [b.id, b.identityId, b.roleId, JSON.stringify(b.scope), b.state],
+    row: (b) => [
+      b.id,
+      b.identityId,
+      b.roleId,
+      b.scopeName ?? JSON.stringify(b.scope),
+      b.state,
+      b.expiresAt ?? '-',
+    ],
   }),
   listCommand({
     path: ['access', 'clients'],

@@ -176,7 +176,7 @@ export const LINT_RULES = {
     'warn',
     'prod',
     'Two migrations without an order between them touch the same object.',
-    'Add an explicit dependsOn edge between them before merging.',
+    'Add an explicit dependsOn edge between them before merging. Bundles already applied (whose manifests cannot change) keep the order of the evidence environment when both are applied there, or are planned one at a time.',
   ),
   // ----- the manifest against the content -----
   missing_verify_sql: rule(

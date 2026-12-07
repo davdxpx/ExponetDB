@@ -419,3 +419,30 @@ timeout changed.
 unloaded. Under CPU load (four busy loops, `GOMAXPROCS=1`, the `-race` test binary) it failed 11 of 100,
 and 13 of 60 in the instrumented run. After the fix: the same loaded run passed 100 of 100, and 50 of 50
 unloaded.
+
+## Deadlock in the fake gateway from the previous fix (2026-12-06)
+
+**Symptom.** CI of #99 (run 47713838986, job 146285536469, no Go changes): `TestManyCrashedJobsStillHello`
+hung for 9 m 55 s and the `agent/node/internal/agent` package hit the 10 m test timeout.
+
+**Root cause [OBSERVED], introduced by the previous section's fix (`d278e4c3`, #96).** The `ConnState`
+hook took `g.mu` for every state. Go's HTTP/2 serve loop calls it in `closeStream` (`StateIdle`)
+*before* it closes the stream's body. The `complete` handler held `g.mu` while it read the request
+body (`io.ReadAll`). When an agent reset a completion stream mid-body, each waited for the other for
+good: the handler for the serve loop, the serve loop in the hook for `g.mu`. `httptest.Server.Close` in
+the cleanup then hung behind them. CI's stacks: the handler at `testgateway.go:372` and the hook at
+`:157` via `processResetStream` → `closeStream` → `setConnState`.
+
+**Fix.** `conns` and `retired` have their own mutex (`connMu`). The hook takes it only for the states it
+records (`StateNew`, `StateClosed`, `StateHijacked`), and never takes `g.mu`. The job handler reads the
+`complete` body before it locks, decides its answer under `g.mu` into a recorder, and writes the answer
+after it unlocks. No other handler held `g.mu` during I/O: `enroll`, `hello` and `renew` decode before
+locking, and `claim` and `heartbeat` write after unlocking.
+
+**Regression test.** `testgateway_test.go` `TestAResetCompletionNeverDeadlocksTheGateway` sends part of
+a completion body, resets the stream and requires the gateway to stay readable. Before the fix it hung
+5 of 5 runs, with CI's stacks. After the fix it passed 5 of 5.
+
+**Runs (Go 1.26.11, `-race`).** Under CPU load (four busy loops, `GOMAXPROCS=1`): the regression test
+passed 200 of 200, and `TestAParkedStatementIsSettled` and `TestManyCrashedJobsStillHello` passed 100 of 100
+each. Unloaded, `go test -race -count=1 ./...` in `agent/node` was green. `gofmt` and `go vet` were clean.

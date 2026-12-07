@@ -232,13 +232,19 @@ export class MigrationUseCases {
     const lint =
       bundles.length === 0
         ? null
-        : await lintProject(this.#h.store, target.projectId, {
-            bundles,
-            ...(request.defaults === undefined ? {} : { defaults: request.defaults }),
-            ...(request.postgresMajor === undefined
-              ? {}
-              : { postgresMajor: request.postgresMajor }),
-          })
+        : await lintProject(
+            this.#h.store,
+            target.projectId,
+            {
+              bundles,
+              ...(request.defaults === undefined ? {} : { defaults: request.defaults }),
+              ...(request.postgresMajor === undefined
+                ? {}
+                : { postgresMajor: request.postgresMajor }),
+            },
+            // Round-2 UXT-5 N1: an alias the target does not resolve is the plan's finding.
+            Object.keys(environment?.effective ?? roles.defaults),
+          )
     return { targetId: target.targetId, executionRoleAliases: aliases, lint } as MigrationValidation
   }
 

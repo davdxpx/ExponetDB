@@ -66,6 +66,12 @@ export interface OperationKind {
   readonly actionClass: 'low' | 'standard' | 'high' | 'critical'
   /** Whether the kind has a verification step; without one, verification is `not_applicable`. */
   readonly verifies: boolean
+  /**
+   * The name of the step that runs `execute` in the operation's events (default `execute`), for a
+   * kind whose execute changes nothing on the target (maturation round 2, UXT-1 N-11: a
+   * re-verification only records what it verifies, so its step is not called `execute`).
+   */
+  readonly executeStep?: string
   /** Exclusivity domains held from `running` until the operation finishes. */
   exclusivity(plan: PlanRecord): readonly string[]
   /**

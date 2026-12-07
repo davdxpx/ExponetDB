@@ -426,6 +426,34 @@ describe('the operation page', () => {
     expect(within(error).getByText(/does not know this code/)).toBeInTheDocument()
   })
 
+  it('explains an operation its break-glass grant ended before: the server remediation and next step (UXT-4 N4)', async () => {
+    const world = worldWith({
+      state: 'failed',
+      applyOutcome: 'not_applied',
+      errorCode: 'BREAK_GLASS_GRANT_ENDED',
+      nextAction: 'replan',
+      failure: {
+        code: 'BREAK_GLASS_GRANT_ENDED',
+        message:
+          'The break-glass grant this plan was made under was revoked or expired; nothing further under it starts.',
+        remediation:
+          'Plan the change again without the grant, or have the person activate a new grant if the emergency continues.',
+      },
+    })
+    const { frame } = await openOperation(world)
+    const error = frame.querySelector('[data-operation-block="error"]') as HTMLElement
+    expect(error.querySelector('[data-error-text]')).toHaveTextContent(
+      'The break-glass grant this plan was made under was revoked or expired',
+    )
+    expect(error).not.toHaveTextContent(/does not know this code/)
+    expect(error.querySelector('[data-error-remediation]')).toHaveTextContent(
+      /Plan the change again without the grant/,
+    )
+    expect(error.querySelector('[data-error-next]')).toHaveTextContent(
+      'Create a new plan for this change.',
+    )
+  })
+
   it('names the missing precondition of a failed enrollment, its remediation and where to look (UXT-2 F2)', async () => {
     const world = worldWith({
       state: 'failed',

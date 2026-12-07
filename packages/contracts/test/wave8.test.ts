@@ -25,6 +25,7 @@ import {
   NodeCertificatesSchema,
   NodeJobSchema,
   OAuthClientViewSchema,
+  OperationApprovalSchema,
   OperationReadSchema,
   OperationSchema,
   PlanReadSchema,
@@ -518,9 +519,16 @@ describe('Wave 8 response fields', () => {
     const viewProps = names(PlanViewSchema)
     // Maturation P4 adds `confirmation` to the REST plan read, optional and outside MCP as well.
     const confirmationProps = names(ConfirmationRequirementsSchema)
+    // Maturation round 2 (UXT-5 N2, N10) adds the operation's approval round, optional too.
+    const approvalProps = names(OperationApprovalSchema)
     const extra = [...planProps].filter((n) => !viewProps.has(n))
-    expect(extra.slice(0, 2)).toEqual(['operationId', 'confirmation'])
-    expect(extra.slice(2).every((n) => confirmationProps.has(n))).toBe(true)
+    expect(extra.slice(0, 2)).toEqual(['operationId', 'approval'])
+    expect(extra).toContain('confirmation')
+    expect(
+      extra
+        .slice(2)
+        .every((n) => n === 'confirmation' || confirmationProps.has(n) || approvalProps.has(n)),
+    ).toBe(true)
     const opProps = names(OperationReadSchema)
     const baseProps = names(OperationSchema)
     expect([...opProps].filter((n) => !baseProps.has(n))).toEqual(['retryable'])
@@ -532,6 +540,7 @@ describe('Wave 8 response fields', () => {
     }
     expect(required(PlanReadSchema)).not.toContain('operationId')
     expect(required(PlanReadSchema)).not.toContain('confirmation')
+    expect(required(PlanReadSchema)).not.toContain('approval')
     expect(required(OperationReadSchema)).not.toContain('retryable')
     // The MCP tools announce the base views: neither field is in any tool.
     for (const tool of MCP_TOOL_LIST) {

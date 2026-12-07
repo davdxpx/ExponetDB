@@ -19,14 +19,19 @@ import {
   markReverted,
   readLedgerMeta,
   readLedgerRows,
+  relationSizes,
+  TargetError,
   takeTargetLock,
 } from '@exponetdb/postgres'
 import {
   analyzeMigrationSql,
   type CompatibilityClass,
+  type LockSeverity,
   loadParser,
   mostSevere,
   proceduralReasons,
+  SEVERITY_ORDER,
+  type StatementFacts,
   worstSeverity,
 } from '@exponetdb/postgres/parser'
 import {
@@ -36,8 +41,10 @@ import {
   isObserved,
   operationActor,
   type RegistryActor,
+  RegistryError,
   type TargetRecord,
 } from '@exponetdb/registry'
+import { statementAnalysis } from './analysis.ts'
 import type { PlanContent, PlanItem } from './content.ts'
 import { type MigrationKindDeps, projectRegistry } from './deps.ts'
 import { MigrationError } from './errors.ts'
@@ -136,6 +143,11 @@ export async function planMigrationRollback(
   } finally {
     await opened.session.close()
   }
+  // The relation sizes behind the rewrite estimate (REV-MIG round 6 P3), on their own connection
+  // and with a short budget: they only inform the analysis, so a failed or slow read leaves the
+  // sizes unknown and never blocks a rollback, the incident path (REV-MIG round 7, R7-2). Every
+  // check that gates the plan reads `state` above, not this.
+  const sizes = await rollbackSizes(ctx, target)
   // A standby takes no writes and a copy of the database is another database (VC-073, VC-071).
   assertWritable(state, target.placement?.databaseOid ?? null)
   const row = state.ledger.find((r) => r.migrationId === migrationId)
@@ -332,7 +344,20 @@ export async function planMigrationRollback(
         statements: analysis.statements.length,
         compatibility: observed,
         dependents: 0,
-      },
+        // Round-2 UXT-1 N-04: down.sql analyzed like up.sql, in the shape of an apply plan's
+        // analysis (one migration and a summary), so a rollback shows its statements, locks and
+        // drops. The rollback runs in one transaction on the existing schema: no lock is on a
+        // table it creates first.
+        ...rollbackAnalysis(
+          migrationId,
+          analysis.statements,
+          observed,
+          safety,
+          forbidden,
+          sizes,
+          execution.searchPath ?? [],
+        ),
+      } as unknown as JsonObject,
       policy,
     },
     { clock: ctx.policy.clock },
@@ -751,5 +776,147 @@ export class MigrationRollbackKind implements OperationKind {
     } catch {
       return 'unknown'
     }
+  }
+}
+
+/** The apply-plan shape of a rollback's analysis (round-2 UXT-1 N-04): `perMigration` and `summary`. */
+function rollbackAnalysis(
+  migrationId: string,
+  statements: readonly StatementFacts[],
+  observed: CompatibilityClass,
+  safety: 'safe' | 'lossy' | 'unsafe' | null,
+  forbidden: number,
+  read: RollbackSizes,
+  searchPath: readonly string[],
+) {
+  const sizes = read.status === 'read' ? read.sizes : new Map<string, never>()
+  const lockSeverity = worstSeverity(statements.flatMap((s) => s.locks.map((l) => l.severity)))
+  const destructive = statements
+    .flatMap((s) =>
+      s.objects
+        .filter((o) => o.action === 'drop')
+        .map((o) => `${o.kind} ${o.schema === null ? o.name : `${o.schema}.${o.name}`}`),
+    )
+    .map((d) => d.slice(0, 300))
+  let strongest: {
+    migrationId: string
+    statement: number
+    mode: string
+    severity: LockSeverity
+    on: string
+    onNewTable: boolean
+  } | null = null
+  for (const s of statements) {
+    for (const l of s.locks) {
+      if (
+        strongest !== null &&
+        SEVERITY_ORDER.indexOf(l.severity) <= SEVERITY_ORDER.indexOf(strongest.severity)
+      )
+        continue
+      strongest = {
+        migrationId,
+        statement: s.index + 1,
+        mode: l.mode.slice(0, 40),
+        severity: l.severity,
+        on: l.on.slice(0, 130),
+        onNewTable: false,
+      }
+    }
+  }
+  // What down.sql rewrites, with the estimated size of each relation (as for an apply plan).
+  const rewriteRisk: {
+    relation: string
+    bytes: number | null
+    rows: number | null
+    estimate: true
+  }[] = []
+  for (const s of statements) {
+    if (s.rewrite !== 'table' && s.rewrite !== 'possible') continue
+    for (const l of s.locks) {
+      const [schema, name] = l.on.includes('.') ? l.on.split('.', 2) : [null, l.on]
+      const facts =
+        schema !== null && schema !== undefined
+          ? sizes.get(`${schema}.${name}`)
+          : searchPath.map((p) => sizes.get(`${p}.${name}`)).find((f) => f !== undefined)
+      rewriteRisk.push({
+        relation: l.on.slice(0, 300),
+        bytes: facts?.bytes ?? null,
+        rows: facts?.rows ?? null,
+        estimate: true,
+      })
+    }
+  }
+  return {
+    perMigration: [
+      {
+        migrationId,
+        statements: statements.map((s) => statementAnalysis(s)),
+        // No agreement: a rollback declares its safety, not a compatibility class, so there is
+        // nothing to compare the observed class with (REV-MIG round 6 P3; shown as observed only).
+        compatibility: { declared: observed, observed },
+        destructive,
+        lockSeverity,
+        rewriteRisk,
+        sizes:
+          read.status === 'read' ? { status: 'read' } : { status: 'unknown', reason: read.reason },
+        conditionalDdl: statements.some((s) => s.conditional),
+        structuralExpectations: statements.reduce((n, s) => n + s.expectations.length, 0),
+        underivedStatements: statements.filter((s) => s.coverage === 'underived').length,
+      },
+    ],
+    summary: {
+      compatibility: observed,
+      lockSeverity,
+      destructive: destructive.length > 0 || safety === 'lossy' || safety === 'unsafe',
+      nontransactional: false,
+      consumerCodeChecks: 0,
+      blockingLints: forbidden,
+      strongestLock: strongest,
+    },
+  }
+}
+
+type RollbackSizes =
+  | {
+      readonly status: 'read'
+      readonly sizes: ReadonlyMap<
+        string,
+        { readonly bytes: number | null; readonly rows: number | null }
+      >
+    }
+  | { readonly status: 'unknown'; readonly reason: string }
+
+/** The target's relation sizes for a rollback's rewrite estimate, or why they are unknown. */
+async function rollbackSizes(
+  ctx: MigrationPlanContext,
+  target: TargetRecord,
+): Promise<RollbackSizes> {
+  try {
+    const opened = await ctx.connector.forTarget(
+      target,
+      'observer',
+      `rollback-sizes/${target.targetId}`,
+    )
+    try {
+      return {
+        status: 'read',
+        sizes: await opened.session.readOnly((rtx) => relationSizes(rtx), {
+          statementTimeoutMs: 10_000,
+        }),
+      }
+    } finally {
+      await opened.session.close()
+    }
+  } catch (error) {
+    if (error instanceof TargetError) {
+      return {
+        status: 'unknown',
+        reason: /^[a-z][a-z0-9_]{0,63}$/.test(error.reason) ? error.reason : 'unreadable',
+      }
+    }
+    if (error instanceof RegistryError || error instanceof MigrationError) {
+      return { status: 'unknown', reason: 'unreadable' }
+    }
+    throw error
   }
 }

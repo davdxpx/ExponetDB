@@ -10168,7 +10168,8 @@
               "policy_denied",
               "self_approval_unacknowledged",
               "duplicate",
-              "not_found"
+              "not_found",
+              "break_glass_grant_ended"
             ],
             "type": "string"
           }
@@ -10690,7 +10691,25 @@
     },
     {
       "code": "OPERATION_CANCELLED",
-      "details": null,
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/OPERATION_CANCELLED",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "enum": [
+              "approval_rejected",
+              "canceled_by_requester"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
       "group": "plans_and_operations",
       "message": "The operation was cancelled.",
       "retryable": false,

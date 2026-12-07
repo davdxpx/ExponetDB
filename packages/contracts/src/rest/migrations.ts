@@ -362,6 +362,76 @@ export const MigrationAnalysisSchema = z.object({
   lint: z.array(LintEntrySchema),
 })
 
+const RewriteRiskSchema = z.array(
+  z.object({
+    relation: z.string().max(300),
+    bytes: z.int().min(0).nullable(),
+    rows: z.int().min(0).nullable(),
+    estimate: z.literal(true),
+  }),
+)
+
+/**
+ * The analysis of `down.sql` in a rollback plan (maturation round 2, UXT-1 N-04; review REV-MIG
+ * round 7): the statements, locks, dropped objects and rewrites of the one migration rolled back.
+ * Its own shape: a rollback declares a safety, not a compatibility class, so there is no
+ * agreement; and the relation sizes behind `rewriteRisk` may be unknown (`sizes`), which never
+ * blocks a rollback.
+ */
+export const RollbackMigrationAnalysisSchema = z
+  .object({
+    migrationId: MigrationIdSchema,
+    statements: z.array(StatementAnalysisSchema),
+    compatibility: z.object({
+      declared: ObservedCompatibilitySchema,
+      observed: ObservedCompatibilitySchema,
+    }),
+    destructive: z.array(z.string().max(300)),
+    lockSeverity: LockSeveritySchema,
+    rewriteRisk: RewriteRiskSchema,
+    sizes: z.union([
+      z.object({ status: z.literal('read') }),
+      z.object({
+        status: z.literal('unknown'),
+        reason: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
+      }),
+    ]),
+    conditionalDdl: z.boolean(),
+    structuralExpectations: z.int().min(0),
+    underivedStatements: z.int().min(0),
+  })
+  .meta({ id: 'RollbackMigrationAnalysis' })
+
+/** The `analysis` of a `migration.rollback` plan: its summary fields and the down.sql analysis. */
+export const RollbackPlanAnalysisSchema = z
+  .object({
+    migrationId: MigrationIdSchema,
+    safety: RollbackSafetySchema.nullable(),
+    statements: z.int().min(0),
+    compatibility: ObservedCompatibilitySchema,
+    dependents: z.int().min(0),
+    perMigration: z.array(RollbackMigrationAnalysisSchema).length(1),
+    summary: z.object({
+      compatibility: ObservedCompatibilitySchema,
+      lockSeverity: LockSeveritySchema,
+      destructive: z.boolean(),
+      nontransactional: z.literal(false),
+      consumerCodeChecks: z.literal(0),
+      blockingLints: z.int().min(0),
+      strongestLock: z
+        .object({
+          migrationId: z.string().min(1).max(210),
+          statement: z.int().min(1),
+          mode: z.string().max(40),
+          severity: LockSeveritySchema,
+          on: z.string().max(130).meta({ untrusted: true }),
+          onNewTable: z.boolean(),
+        })
+        .nullable(),
+    }),
+  })
+  .meta({ id: 'RollbackPlanAnalysis' })
+
 export const MigrationPlanItemSchema = z.object({
   migrationId: MigrationIdSchema,
   name: MigrationNameSchema,
@@ -545,6 +615,19 @@ export const MigrationPlanContentSchema = z
             description:
               "On a lineage mismatch (maturation F-12): the migrations the evidence target had applied before this plan's first migration that production lacks (missingHere), and those only production has (onlyHere); both empty means objects changed outside migrations. Absent otherwise and on plans made before.",
           }),
+        lockDetail: z
+          .object({
+            migrationId: z.string().min(1).max(210),
+            statement: z.int().min(1),
+            mode: z.string().max(40),
+            on: z.string().max(130).meta({ untrusted: true }),
+            duration: z.enum(['brief', 'scan', 'rewrite', 'query']),
+          })
+          .optional()
+          .meta({
+            description:
+              "The lock behind lockSeverity (maturation round 2, UXT-5 N8): the migration, the statement (1-based), the lock mode, the relation as written in up.sql, and what the lock's duration depends on (brief: a catalog change; scan; rewrite; query). Absent when no statement takes a lock, and on plans made before.",
+          }),
         productionBlockingFindings: z.int().min(0).optional().meta({
           description:
             'How many findings would block a production plan of the same bundles (maturation F-02): on a staging plan the warning that production will refuse them, on a production plan equal to blockingFindings.',
@@ -633,6 +716,21 @@ export const MigrationPlanAnalysisSchema = z
         description:
           'Findings that would block a production plan of the same bundles (maturation F-02); absent on plans made before.',
       }),
+      strongestLock: z
+        .object({
+          migrationId: z.string().min(1).max(210),
+          statement: z.int().min(1),
+          mode: z.string().max(40),
+          severity: LockSeveritySchema,
+          on: z.string().max(130).meta({ untrusted: true }),
+          onNewTable: z.boolean(),
+        })
+        .nullable()
+        .optional()
+        .meta({
+          description:
+            'The strongest lock any statement takes (maturation round 2, UXT-1 N-07), whether or not it counts: onNewTable true means it is on a table the same transactional bundle created, waits for nobody and is not part of lockSeverity (F-12). lockSeverity is the counted severity. Null: no statement takes a lock; absent on plans made before.',
+        }),
     }),
     evidence: z.array(EvidenceItemSchema),
     sourceCheck: z
@@ -805,6 +903,10 @@ export const MigrationGateSchema = z
   .meta({ id: 'MigrationGate' })
 
 /** Per-migration progress of a migration operation (on the operation view). */
+/** The kinds of a failed statement's SQLSTATE (round 2, UXT-1 N-02); the engine classifies. */
+export const FAILURE_KINDS = ['transient', 'environment', 'definition', 'data', 'unknown'] as const
+export type FailureKind = (typeof FAILURE_KINDS)[number]
+
 export const MigrationProgressSchema = z
   .object({
     migrationId: MigrationIdSchema,
@@ -840,6 +942,9 @@ export const MigrationProgressSchema = z
       .array(z.enum(['revise', 'discard', 'retry', 'resume', 'fix_forward']))
       .max(4)
       .optional(),
+    failureKind: z.enum(FAILURE_KINDS).optional().meta({
+      description: 'Kind of the SQLSTATE (failure-and-recovery.md §1.1); nextSteps follows it.',
+    }),
   })
   .meta({ id: 'MigrationProgress' })
 
@@ -1341,12 +1446,40 @@ export const BreakGlassGrantSchema = z
  * counted), else `active`. The frozen `breakglass` bundle records a grant at
  * its activation, so there is no requested or approved state to show.
  */
+/**
+ * The display label of a person on break-glass reads (UXT-4 N6): `human #n` (or `service #n`), the
+ * same rule as the audit attribution; optional for records written before it existed.
+ */
+const BREAK_GLASS_PERSON_LABEL = z
+  .string()
+  .regex(/^(human|service) #[0-9]+$/)
+  .nullable()
+  .optional()
+  .meta({ description: 'The person as the audit names them: human #n.' })
+
 export const BREAK_GLASS_GRANT_STATES = ['active', 'expired', 'revoked', 'used_up'] as const
 export const BreakGlassGrantStateSchema = z.enum(BREAK_GLASS_GRANT_STATES).meta({
   id: 'BreakGlassGrantState',
   description:
     'Derived from the stored grant and the database clock: revoked, else expired, else used_up, else active.',
 })
+
+/**
+ * The break-glass grant a plan was made under, as a plan or an approval shows it (UXT-4 N3): its
+ * state and end on the database clock at the read, so an approver sees that the grant ends (an
+ * approval is refused once it was revoked or expired).
+ */
+export const PlanBreakGlassSchema = z
+  .object({
+    grantId: BreakGlassGrantIdSchema,
+    state: BreakGlassGrantStateSchema,
+    expiresAt: TimestampSchema,
+    approvable: z.boolean().meta({
+      description:
+        'Whether an approval can still be given: false once the grant was revoked or expired, and also while the grant is still active when its holder is no longer an active owner (the dispatch admission would refuse it). A used-up grant still holds: the plan counted its use when it was applied.',
+    }),
+  })
+  .meta({ id: 'PlanBreakGlass' })
 
 /** The longest review note in characters (the frozen bundle's CHECK on `review_note`). */
 export const BREAK_GLASS_REVIEW_NOTE_MAX = 2000
@@ -1390,7 +1523,7 @@ export const BreakGlassGrantRecordSchema = z
     grantId: BreakGlassGrantIdSchema,
     target: z.object({ targetId: TargetIdSchema, path: TargetPathSchema, tier: TierSchema }),
     state: BreakGlassGrantStateSchema,
-    activatedBy: z.object({ identityId: IdentityIdSchema }).meta({
+    activatedBy: z.object({ identityId: IdentityIdSchema, label: BREAK_GLASS_PERSON_LABEL }).meta({
       description:
         'The person who activated the grant (the only one who may use it); there is no separate requester or approver.',
     }),
@@ -1406,7 +1539,7 @@ export const BreakGlassGrantRecordSchema = z
     revokedAt: TimestampSchema.nullable(),
     review: z
       .object({
-        reviewedBy: z.object({ identityId: IdentityIdSchema }),
+        reviewedBy: z.object({ identityId: IdentityIdSchema, label: BREAK_GLASS_PERSON_LABEL }),
         reviewedAt: TimestampSchema,
         note: untrustedText(
           BREAK_GLASS_REVIEW_NOTE_MAX,
@@ -1441,7 +1574,9 @@ export const BreakGlassGrantRecordSchema = z
           'role_removed',
           'sessions_revoked',
         ]),
-        revokedBy: z.object({ identityId: IdentityIdSchema }).nullable(),
+        revokedBy: z
+          .object({ identityId: IdentityIdSchema, label: BREAK_GLASS_PERSON_LABEL })
+          .nullable(),
         recordedAt: TimestampSchema,
         reason: untrustedText(
           500,

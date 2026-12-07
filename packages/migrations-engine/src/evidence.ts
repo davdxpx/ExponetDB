@@ -287,6 +287,11 @@ export async function collectEvidence(
   fingerprintNow: string,
   /** The target's own ledger, to name a lineage difference (maturation F-12). */
   targetLedger: readonly Pick<LedgerRecord, 'migrationId' | 'revertedAt'>[] = [],
+  /**
+   * The evidence target's read the planner already made for the plan's order (round-2 UXT-5 N4,
+   * review REV-MIG round 5 P3-1): order and evidence then come from one read.
+   */
+  alreadyRead?: EvidenceRead,
 ): Promise<EvidenceResult> {
   if (target.tier !== 'prod') {
     return { fact: 'not_required', lineage: 'not_required', items: [], binding: null }
@@ -302,12 +307,9 @@ export async function collectEvidence(
   }
   let read: EvidenceRead
   try {
-    read = await readEvidenceTarget(
-      connector,
-      installationId,
-      evidence,
-      `evidence/${target.targetId}`,
-    )
+    read =
+      alreadyRead ??
+      (await readEvidenceTarget(connector, installationId, evidence, `evidence/${target.targetId}`))
   } catch (error) {
     if (
       error instanceof TargetError ||

@@ -63,6 +63,14 @@ describe('statement statistics, table statistics, advisors and findings', () => 
     // A statement gets a delta from the second sample that saw it on. The shared cluster's
     // statistics must not be reset by another suite between the two samples (testkit
     // withStatementStatistics).
+    // A long-lived test server with the default `pg_stat_statements.max` (5000; CI and
+    // `tooling/dev/targets.sh` start them with 50000) is full, and PostgreSQL evicts the least used
+    // entries to make room: this statement, seen once by the first sample, was evicted before the
+    // second and got no delta. A full reset first, exclusive against every other suite's sampling
+    // window, gives the two samples room; they still need the statement in both and the delta 12.
+    await withStatementStatistics(pg17, 'reset', () =>
+      runAsSuperuser(pg17, w.ids.stagingDatabase, ['SELECT pg_stat_statements_reset()']),
+    )
     await withStatementStatistics(pg17, 'sampling', async () => {
       await work(1)
       await w.observation.sampleStatements()

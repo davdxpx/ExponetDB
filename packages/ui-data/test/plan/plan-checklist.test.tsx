@@ -112,6 +112,28 @@ describe('applyVerifyChecks', () => {
     expect(passed.state).toBe('passed')
   })
 
+  it('a canceled operation that never started waits for nothing: never ran, not run (UXT-4 N5)', () => {
+    const [apply, verification] = applyVerifyChecks({
+      applyOutcome: 'not_started',
+      verificationOutcome: 'not_applicable',
+      operationState: 'canceled',
+    })
+    expect(apply).toMatchObject({ id: 'apply', state: 'neutral' })
+    expect(apply.data).toMatchObject({ 'data-outcome': 'canceled' })
+    expect(verification).toMatchObject({ id: 'verification', state: 'neutral' })
+    render(apply.line)
+    expect(document.body.textContent).toContain('Never ran')
+    expect(document.body.textContent).not.toContain('Not started')
+    cleanup()
+    // Before a decision it still waits.
+    const [waiting] = applyVerifyChecks({
+      applyOutcome: 'not_started',
+      verificationOutcome: 'pending',
+      operationState: 'awaiting_approval',
+    })
+    expect(waiting.state).toBe('waiting')
+  })
+
   it('says not known for a missing or unknown outcome, and blocks a failed one', () => {
     const [apply, verification] = applyVerifyChecks({
       applyOutcome: null,

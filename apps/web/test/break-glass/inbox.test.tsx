@@ -50,7 +50,7 @@ describe('the notification inbox', () => {
     })
     expect(row.textContent).toContain('Break-glass was activated on shop/app/production until')
     expect(row.textContent).toContain(
-      'Activated by: idn_01JZ0000000000000000000002. High risk. In-product only, acknowledged.',
+      'Activated by: idn_01JZ0000000000000000000002. High risk. In-product only (degraded mode was accepted).',
     )
     expect(within(row).getByRole('link', { name: 'Open grant' })).toHaveAttribute(
       'href',

@@ -144,6 +144,14 @@ const VERIFICATION: Readonly<Record<string, OutcomeText>> = {
 }
 
 /** Verification after an apply that changed nothing: the checks did not run, whatever the bundle holds. */
+/** A canceled operation (UXT-4 N5): it ended before anything ran; nothing waits any more. */
+const NEVER_RAN: OutcomeText = {
+  label: 'Never ran',
+  icon: Dot,
+  tone: 'neutral',
+  meaning: 'The operation was canceled before it started; nothing ran on the target.',
+}
+
 const NOT_RUN: OutcomeText = {
   label: 'Not run',
   icon: Dot,
@@ -164,6 +172,31 @@ const ENDED: ReadonlySet<string> = new Set(['failed', 'canceled', 'verification_
 function checksDidNotRun(apply: string, operationState: string | null | undefined): boolean {
   if (NOTHING_APPLIED.has(apply)) return true
   return apply === 'not_started' && operationState != null && ENDED.has(operationState)
+}
+
+/**
+ * The apply and verification outcomes to show. A canceled operation that never started
+ * (UXT-4 N5: rejected, expired or canceled by its requester) waits for nothing: its apply
+ * never ran and its checks did not run, instead of "Waiting" and "Not started".
+ */
+function outcomesOf(
+  applyOutcome: string | null,
+  verificationOutcome: string | null,
+  operationState: string | null | undefined,
+): {
+  readonly apply: { readonly key: string; readonly text: OutcomeText }
+  readonly verified: { readonly key: string; readonly text: OutcomeText }
+} {
+  if (operationState === 'canceled' && knownText(applyOutcome) === 'not_started') {
+    return {
+      apply: { key: 'canceled', text: NEVER_RAN },
+      verified: { key: 'not_applicable', text: NOT_RUN },
+    }
+  }
+  return {
+    apply: outcomeOf(applyOutcome, APPLY, operationState === 'running'),
+    verified: outcomeOf(verificationOutcome, VERIFICATION, operationState === 'verifying'),
+  }
 }
 
 const TONE_CLASSES: Readonly<Record<Tone, string>> = {
@@ -303,8 +336,7 @@ export function applyVerifyChecks({
   readonly verificationOutcome: string | null
   readonly operationState?: string | null
 }): readonly [PlanCheck, PlanCheck] {
-  const apply = outcomeOf(applyOutcome, APPLY, operationState === 'running')
-  const verified = outcomeOf(verificationOutcome, VERIFICATION, operationState === 'verifying')
+  const { apply, verified } = outcomesOf(applyOutcome, verificationOutcome, operationState)
   // "Not applicable" after an apply that changed nothing means the checks never ran, not that the
   // change has none (UXT-4 F4): say exactly that.
   const verification =
@@ -479,8 +511,7 @@ export function ApplyVerifyIndicators({
   headingLevel,
 }: ApplyVerifyIndicatorsProps): ReactNode {
   const current = useResolvedNow(now)
-  const apply = outcomeOf(applyOutcome, APPLY, operationState === 'running')
-  const verified = outcomeOf(verificationOutcome, VERIFICATION, operationState === 'verifying')
+  const { apply, verified } = outcomesOf(applyOutcome, verificationOutcome, operationState)
   // "Not applicable" after an apply that changed nothing means the checks never ran, not that the
   // change has none (UXT-4 F4): say exactly that.
   const verification =
