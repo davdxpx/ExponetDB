@@ -658,6 +658,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         identity: identity === undefined ? undefined : IdentityIdSchema.parse(identity),
         state: state === 'active' || state === 'revoked' ? state : undefined,
         limit: limitOf(call.query),
+        cursor: optionalText(call.query, 'cursor'),
       }),
     )
   },

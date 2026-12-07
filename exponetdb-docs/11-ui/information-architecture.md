@@ -518,7 +518,16 @@ else on this page still holds.
 **[OBSERVED]** (Wave 8, `apps/web/src/features/target/`) Target pages live
 under `/_app/t/$product/$project/$environment`. Each parameter must match the
 slug grammar exactly, else "page not found" without a request and without
-showing the parameter. The header shows `Product / Project / Environment ▾`;
+showing the parameter. **[DECIDED]** (maturation round 2, UXT-3 N-4) A
+target path the server does not show says "Your access ended" instead, with
+the role and when, only when one of the person's own bindings that ended in
+the last seven days (`GET /me` `recentlyEnded`) covers the path and no live
+own binding does; only an ended target binding proves the path named a
+database, so under an ended global, product, project or environment binding
+the page says the access here "may have ended", with the same hint as "page
+not found" (REV-ACC R-19); every other hidden or missing path keeps the one
+"page not found". The account page lists the person's own bindings with their ends and
+the ones that ended recently. The header shows `Product / Project / Environment ▾`;
 the environment menu lists the other targets of the project with a tier chip
 taken from the contract's `tier` (never the slug), and its loading, failed,
 stale, partial and empty states are distinct. `E` then `P`, `S` or `D` switch
