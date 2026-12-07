@@ -1,7 +1,7 @@
 import { createHash, createHmac } from 'node:crypto'
 import type { NotificationChannel } from '@exponetdb/auth'
 import { BreakGlassActivateRequestSchema } from '@exponetdb/contracts'
-import { EXDB_LOCK_NAMESPACE, lockKey2 } from '@exponetdb/control-store'
+import { AUDIT_CHAIN_LOCK, EXDB_LOCK_NAMESPACE, lockKey2 } from '@exponetdb/control-store'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { newId, systemClock } from '@exponetdb/kernel'
 import { createLogger, MetricsRegistry, pass, Readiness } from '@exponetdb/observability'
@@ -347,7 +347,8 @@ describe('listing break-glass grants', () => {
     expect(byId.get(revoked)).toMatchObject({ state: 'revoked' })
     expect(byId.get(active)).toMatchObject({
       target: { targetId: prodTarget, path: `${world.slug}/platform/production`, tier: 'prod' },
-      activatedBy: { identityId: owner.identityId },
+      // UXT-4 N6: a display label (the audit's human #n), not only the raw id.
+      activatedBy: { identityId: owner.identityId, label: expect.stringMatching(/^human #\d+$/) },
       rules: ['migration.staging-evidence'],
       revokedAt: null,
     })
@@ -449,7 +450,10 @@ describe('reviewing a break-glass grant', () => {
     expect(r.body).toMatchObject({
       grantId,
       state: 'expired',
-      review: { reviewedBy: { identityId: owner.identityId }, note: NOTE },
+      review: {
+        reviewedBy: { identityId: owner.identityId, label: expect.stringMatching(/^human #\d+$/) },
+        note: NOTE,
+      },
     })
     expect(Math.abs(Date.parse(r.body.review.reviewedAt) - Date.now())).toBeLessThan(60_000)
     const stored = await storedGrant(grantId)
@@ -828,7 +832,7 @@ describe('activation without an external channel (decision D-2)', () => {
         tier: 'prod',
         rules: ['migration.staging-verify-digest'],
         notificationMode: 'degraded_acknowledged',
-        activatedBy: { identityId: owner.identityId },
+        activatedBy: { identityId: owner.identityId, label: expect.stringMatching(/^human #\d+$/) },
       },
     })
     expect(JSON.stringify(inbox.body)).not.toContain('hotfix cannot wait')
@@ -1198,7 +1202,7 @@ describe('revocation', () => {
       revocation: {
         kind: 'admin',
         cause: 'manual',
-        revokedBy: { identityId: admin.identityId },
+        revokedBy: { identityId: admin.identityId, label: expect.stringMatching(/^human #\d+$/) },
         reason: 'Not needed any more.',
       },
       reviewState: 'due',
@@ -1232,6 +1236,9 @@ describe('revocation', () => {
       expect.arrayContaining(['activated', 'notified', 'revoked']),
     )
     expect(JSON.stringify(detail.body.timeline)).not.toContain('hotfix cannot wait')
+    expect(
+      detail.body.timeline.find((e: { kind: string }) => e.kind === 'activated')?.actor,
+    ).toEqual({ identityId: owner.identityId, label: expect.stringMatching(/^human #\d+$/) })
     // Others cannot revoke, an agent-like bearer cannot either.
     for (const p of [operator, auditor]) {
       const denied = await p.browser.call(
@@ -1439,6 +1446,47 @@ describe('revocation', () => {
     expect([changed.status, changed.body.code]).toEqual([422, 'IDEMPOTENCY_KEY_REUSED'])
   })
 
+  it('R9-1: holds every person it tells before its audit event, so a sign-out holding one of them never deadlocks with it', async () => {
+    const id = await grant({ target: nonprodTarget })
+    await ageReauth()
+    const outcome = await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      // A sign-out everywhere (or a recovery, an erasure, a binding change) holds the holder's
+      // identity for update ...
+      await c.query('SELECT 1 FROM auth.identities WHERE identity_id = $1 FOR UPDATE', [
+        owner.identityId,
+      ])
+      // ... an admin revokes the grant meanwhile (it wrote its audit event and then waited for
+      // the holder's key share to notify the holder: 40P01) ...
+      const revoke = admin.browser
+        .call('POST', `/api/v1/break-glass-grants/${id}/revoke`, { reason: 'Not needed.' })
+        .then((r) => (r.status === 200 ? 'ok' : `${r.status} ${r.text}`))
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      // ... and the sign-out then wants the audit chain and commits; no deadlock is detected.
+      const held = await c
+        .query('SELECT pg_advisory_xact_lock($1::int, $2::int)', [
+          AUDIT_CHAIN_LOCK.key1,
+          AUDIT_CHAIN_LOCK.key2,
+        ])
+        .then(
+          () => 'ok',
+          (error: unknown) => String((error as { code?: string }).code ?? error),
+        )
+      await c.query(held === 'ok' ? 'COMMIT' : 'ROLLBACK')
+      return [held, await revoke]
+    })
+    expect(outcome).toEqual(['ok', 'ok'])
+    expect(await auditOf('breakglass.revoked', id)).toHaveLength(1)
+    const told = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT count(*)::int AS n FROM notify.notifications
+          WHERE grant_id = $1 AND kind = 'breakglass.revoked' AND recipient_identity_id = $2`,
+        [id, owner.identityId],
+      ),
+    )
+    expect(told.rows[0]?.n).toBe(1)
+  })
+
   it('stops everything with revoke-all, an emergency stop', async () => {
     const a = await activate(
       owner,
@@ -1599,6 +1647,38 @@ describe('the worker lifecycle', () => {
     await lifecycle()
     await lifecycle()
     expect(await auditOf('breakglass.expired', id)).toHaveLength(1)
+  })
+
+  it('R8-1: holds the grant rows of a step before its first audit event, so a racing acceptance never deadlocks with it', async () => {
+    const first = await grant({ ageMinutes: 90, durationMinutes: 30, target: nonprodTarget })
+    const second = await grant({ ageMinutes: 90, durationMinutes: 30, target: nonprodTarget })
+    const outcome = await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      // An acceptance or a revoke-all holds the second grant for update (its grant lock) ...
+      await c.query('SELECT 1 FROM breakglass.grants WHERE grant_id = $1 FOR UPDATE', [second])
+      // ... the worker runs meanwhile (it expired the first grant and held the audit chain while
+      // its event insert waited for the second grant's key share: 40P01) ...
+      const run = lifecycle().then(
+        () => 'ok',
+        (error: unknown) => String((error as { code?: string }).code ?? error),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      // ... and the holder then wants the audit chain and commits; no deadlock is detected.
+      const held = await c
+        .query('SELECT pg_advisory_xact_lock($1::int, $2::int)', [
+          AUDIT_CHAIN_LOCK.key1,
+          AUDIT_CHAIN_LOCK.key2,
+        ])
+        .then(
+          () => 'ok',
+          (error: unknown) => String((error as { code?: string }).code ?? error),
+        )
+      await c.query(held === 'ok' ? 'COMMIT' : 'ROLLBACK')
+      return [held, await run]
+    })
+    expect(outcome).toEqual(['ok', 'ok'])
+    expect(await auditOf('breakglass.expired', first)).toHaveLength(1)
+    expect(await auditOf('breakglass.expired', second)).toHaveLength(1)
   })
 })
 

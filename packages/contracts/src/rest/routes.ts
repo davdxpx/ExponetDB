@@ -1625,6 +1625,7 @@ export const ROUTES = [
       'POLICY_DENIED',
       'SELF_APPROVAL_UNACKNOWLEDGED',
       'CONFLICT',
+      'BREAK_GLASS_GRANT_ENDED',
     ],
   },
   {

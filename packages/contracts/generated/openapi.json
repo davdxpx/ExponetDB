@@ -850,6 +850,10 @@
             },
             "type": "array"
           },
+          "breakGlass": {
+            "$ref": "#/components/schemas/PlanBreakGlass",
+            "description": "The break-glass grant the plan was made under, with its state and end: an approval is refused once it was revoked or expired (UXT-4 N3)."
+          },
           "change": {
             "description": "The exact change and its planning-time analysis (access plans): what an approval approves.",
             "properties": {
@@ -6373,6 +6377,18 @@
                 "description": "idn_ id (ULID).",
                 "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                 "type": "string"
+              },
+              "label": {
+                "anyOf": [
+                  {
+                    "pattern": "^(human|service) #[0-9]+$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The person as the audit names them: human #n."
               }
             },
             "required": [
@@ -6495,6 +6511,18 @@
                         "description": "idn_ id (ULID).",
                         "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                         "type": "string"
+                      },
+                      "label": {
+                        "anyOf": [
+                          {
+                            "pattern": "^(human|service) #[0-9]+$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "The person as the audit names them: human #n."
                       }
                     },
                     "required": [
@@ -6591,6 +6619,18 @@
                             "description": "idn_ id (ULID).",
                             "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                             "type": "string"
+                          },
+                          "label": {
+                            "anyOf": [
+                              {
+                                "pattern": "^(human|service) #[0-9]+$",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "The person as the audit names them: human #n."
                           }
                         },
                         "required": [
@@ -6836,6 +6876,18 @@
                     "description": "idn_ id (ULID).",
                     "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                     "type": "string"
+                  },
+                  "label": {
+                    "anyOf": [
+                      {
+                        "pattern": "^(human|service) #[0-9]+$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The person as the audit names them: human #n (UXT-4 N6)."
                   }
                 },
                 "required": [
@@ -16692,6 +16744,18 @@
                         "description": "idn_ id (ULID).",
                         "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                         "type": "string"
+                      },
+                      "label": {
+                        "anyOf": [
+                          {
+                            "pattern": "^(human|service) #[0-9]+$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "The person as the audit names them: human #n (UXT-4 N6)."
                       }
                     },
                     "required": [
@@ -19709,6 +19773,35 @@
         ],
         "type": "object"
       },
+      "PlanBreakGlass": {
+        "properties": {
+          "approvable": {
+            "description": "Whether an approval can still be given: false once the grant was revoked or expired, and also while the grant is still active when its holder is no longer an active owner (the dispatch admission would refuse it). A used-up grant still holds: the plan counted its use when it was applied.",
+            "type": "boolean"
+          },
+          "expiresAt": {
+            "description": "RFC 3339, UTC (Z).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "grantId": {
+            "description": "bgl_ id (ULID).",
+            "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/BreakGlassGrantState"
+          }
+        },
+        "required": [
+          "grantId",
+          "state",
+          "expiresAt",
+          "approvable"
+        ],
+        "type": "object"
+      },
       "PlanRead": {
         "properties": {
           "actor": {
@@ -19732,6 +19825,10 @@
               "given"
             ],
             "type": "object"
+          },
+          "breakGlass": {
+            "$ref": "#/components/schemas/PlanBreakGlass",
+            "description": "The break-glass grant the plan was made under, with its state and end."
           },
           "change": {
             "description": "The exact change and its analysis; migration content names bundles by digest, never SQL.",
@@ -21327,6 +21424,10 @@
               "given"
             ],
             "type": "object"
+          },
+          "breakGlass": {
+            "$ref": "#/components/schemas/PlanBreakGlass",
+            "description": "The break-glass grant the plan was made under, with its state and end."
           },
           "change": {
             "description": "The exact change and its analysis; migration content names bundles by digest, never SQL.",
@@ -29737,7 +29838,7 @@
           },
           "409": {
             "$ref": "#/components/responses/Problem",
-            "description": "Error codes: CONFLICT, PLAN_STALE."
+            "description": "Error codes: BREAK_GLASS_GRANT_ENDED, CONFLICT, PLAN_STALE."
           },
           "422": {
             "$ref": "#/components/responses/Problem",
@@ -29768,6 +29869,7 @@
         "x-exponetdb-action": "approval.approve",
         "x-exponetdb-action-class": "read",
         "x-exponetdb-errors": [
+          "BREAK_GLASS_GRANT_ENDED",
           "CONFLICT",
           "CONTROL_PLANE_DEGRADED",
           "CSRF_FAILED",

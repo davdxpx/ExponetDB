@@ -57,7 +57,12 @@ import {
   BackupRepositorySummarySchema,
   WalCoverageSchema,
 } from './backups.ts'
-import { LintCodeSchema, MigrationProgressSchema, VerificationRunSchema } from './migrations.ts'
+import {
+  LintCodeSchema,
+  MigrationProgressSchema,
+  PlanBreakGlassSchema,
+  VerificationRunSchema,
+} from './migrations.ts'
 import { ServerProviderSchema, TargetModeSchema } from './registry.ts'
 
 /*
@@ -1568,6 +1573,9 @@ export const PlanViewSchema = z
     }),
     policyRules: z.array(PolicyRuleResultSchema).max(128).optional().meta({
       description: 'The rules that did not pass (fail, unknown, warn), with remediation.',
+    }),
+    breakGlass: PlanBreakGlassSchema.optional().meta({
+      description: 'The break-glass grant the plan was made under, with its state and end.',
     }),
   })
   .meta({ id: 'PlanView' })
