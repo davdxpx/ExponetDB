@@ -19,6 +19,8 @@ import {
   markReverted,
   readLedgerMeta,
   readLedgerRows,
+  relationSizes,
+  TargetError,
   takeTargetLock,
 } from '@exponetdb/postgres'
 import {
@@ -39,6 +41,7 @@ import {
   isObserved,
   operationActor,
   type RegistryActor,
+  RegistryError,
   type TargetRecord,
 } from '@exponetdb/registry'
 import { statementAnalysis } from './analysis.ts'
@@ -133,14 +136,18 @@ export async function planMigrationRollback(
             systemIdentifier: target.placement?.systemIdentifier ?? null,
           },
           project.scope,
-          // Round 2 (REV-MIG round 6 P3): the rollback analysis estimates its rewrites by size.
-          { sizes: true },
+          { sizes: false },
         ),
       { statementTimeoutMs: 60_000 },
     )
   } finally {
     await opened.session.close()
   }
+  // The relation sizes behind the rewrite estimate (REV-MIG round 6 P3), on their own connection
+  // and with a short budget: they only inform the analysis, so a failed or slow read leaves the
+  // sizes unknown and never blocks a rollback, the incident path (REV-MIG round 7, R7-2). Every
+  // check that gates the plan reads `state` above, not this.
+  const sizes = await rollbackSizes(ctx, target)
   // A standby takes no writes and a copy of the database is another database (VC-073, VC-071).
   assertWritable(state, target.placement?.databaseOid ?? null)
   const row = state.ledger.find((r) => r.migrationId === migrationId)
@@ -347,7 +354,7 @@ export async function planMigrationRollback(
           observed,
           safety,
           forbidden,
-          state.relations,
+          sizes,
           execution.searchPath ?? [],
         ),
       } as unknown as JsonObject,
@@ -779,9 +786,10 @@ function rollbackAnalysis(
   observed: CompatibilityClass,
   safety: 'safe' | 'lossy' | 'unsafe' | null,
   forbidden: number,
-  sizes: ReadonlyMap<string, { readonly bytes: number | null; readonly rows: number | null }>,
+  read: RollbackSizes,
   searchPath: readonly string[],
 ) {
+  const sizes = read.status === 'read' ? read.sizes : new Map<string, never>()
   const lockSeverity = worstSeverity(statements.flatMap((s) => s.locks.map((l) => l.severity)))
   const destructive = statements
     .flatMap((s) =>
@@ -849,6 +857,8 @@ function rollbackAnalysis(
         destructive,
         lockSeverity,
         rewriteRisk,
+        sizes:
+          read.status === 'read' ? { status: 'read' } : { status: 'unknown', reason: read.reason },
         conditionalDdl: statements.some((s) => s.conditional),
         structuralExpectations: statements.reduce((n, s) => n + s.expectations.length, 0),
         underivedStatements: statements.filter((s) => s.coverage === 'underived').length,
@@ -863,5 +873,50 @@ function rollbackAnalysis(
       blockingLints: forbidden,
       strongestLock: strongest,
     },
+  }
+}
+
+type RollbackSizes =
+  | {
+      readonly status: 'read'
+      readonly sizes: ReadonlyMap<
+        string,
+        { readonly bytes: number | null; readonly rows: number | null }
+      >
+    }
+  | { readonly status: 'unknown'; readonly reason: string }
+
+/** The target's relation sizes for a rollback's rewrite estimate, or why they are unknown. */
+async function rollbackSizes(
+  ctx: MigrationPlanContext,
+  target: TargetRecord,
+): Promise<RollbackSizes> {
+  try {
+    const opened = await ctx.connector.forTarget(
+      target,
+      'observer',
+      `rollback-sizes/${target.targetId}`,
+    )
+    try {
+      return {
+        status: 'read',
+        sizes: await opened.session.readOnly((rtx) => relationSizes(rtx), {
+          statementTimeoutMs: 10_000,
+        }),
+      }
+    } finally {
+      await opened.session.close()
+    }
+  } catch (error) {
+    if (error instanceof TargetError) {
+      return {
+        status: 'unknown',
+        reason: /^[a-z][a-z0-9_]{0,63}$/.test(error.reason) ? error.reason : 'unreadable',
+      }
+    }
+    if (error instanceof RegistryError || error instanceof MigrationError) {
+      return { status: 'unknown', reason: 'unreadable' }
+    }
+    throw error
   }
 }

@@ -474,3 +474,11 @@ The Web App's labels for `prepare`, `strongestLock` and `failureKind`, and the d
 | P3 `25006` read_only_sql_transaction was a definition error | `environment` (the target is read-only, a standby): retry once it is writable. | unit test case. |
 | P3 `40002` transient | `40002` (transaction_integrity_constraint_violation) is a deferred constraint failing at commit: `data`, no retry; `40003` (statement_completion_unknown) is `unknown`, retry last. | unit test case. |
 | P3 the rollback analysis's `rewriteRisk` was constant and its `agreement` trivial | `rewriteRisk` is estimated from the target's relation sizes (the rollback plan now reads them); `agreement` is not sent for a rollback (nothing to compare: it declares a safety, not a compatibility class), so no disagreement badge is shown. | engine `round2.int.test.ts` (rollback analysis). |
+
+### REV-MIG round 7 (on `9b5445a`, 2026-12-07)
+
+| Finding | Resolution | Tests |
+|---|---|---|
+| R7-2 (P3) a failed relation-size read failed the rollback plan | The sizes are read on their own observer connection (`rollback-sizes/…`, 10 s budget) after the state that gates the plan; a failed or slow read gives `sizes: { status: unknown, reason }` and rewrite entries without bytes or rows; every gating check is unchanged. | engine `round2.int.test.ts` (PG 17): with the size connection failing, the rollback is planned with the same decision and summary, `sizes` unknown with the reason. |
+| P3 the rollback `perMigration` did not match `MigrationAnalysisSchema` | Its own contract: `RollbackMigrationAnalysis` and `RollbackPlanAnalysis` (no `agreement`, `declared` an observed class, `sizes`). | the same test parses both plans' analysis with `RollbackPlanAnalysisSchema`. |
+| R7-1 (P3) 40002, 40003, 57P01 showed their class name | Own condition names (and for 57P02 to 57P04, 53300, 53400, 58030, 08003, 08006, 72000). | application unit test, one per name. |

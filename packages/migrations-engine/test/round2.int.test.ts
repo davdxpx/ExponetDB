@@ -1,4 +1,7 @@
+import { RollbackPlanAnalysisSchema } from '@exponetdb/contracts'
 import type { PlanRecord } from '@exponetdb/operations'
+import { TargetError } from '@exponetdb/postgres'
+import type { Connector } from '@exponetdb/registry'
 import { serverFor, superuserClient } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
@@ -402,7 +405,44 @@ describe('what a plan and an operation say about themselves (UXT-1 N-07, N-04, N
       destructive: true,
       nontransactional: false,
       strongestLock: { mode: 'ACCESS EXCLUSIVE', on: 'public.scratch', onNewTable: false },
-    })
+    }) // Its own schema pins the shape (REV-MIG round 7).
+    expect(RollbackPlanAnalysisSchema.safeParse(p.body['analysis']).success).toBe(true)
+    expect(a.perMigration[0]).toMatchObject({ sizes: { status: 'read' } })
+
+    // R7-2: the relation sizes only inform the analysis: a failed read leaves them unknown and
+    // the rollback is planned all the same.
+    const failingSizes = (connector: Connector): Connector =>
+      new Proxy(connector, {
+        get(real, prop) {
+          const value = Reflect.get(real, prop, real)
+          if (prop !== 'forTarget' || typeof value !== 'function') {
+            return typeof value === 'function' ? value.bind(real) : value
+          }
+          return async (...args: Parameters<Connector['forTarget']>) => {
+            if (String(args[2]).startsWith('rollback-sizes/')) {
+              throw new TargetError('TARGET_UNAVAILABLE', 'connection_lost')
+            }
+            return real.forTarget(...args)
+          }
+        },
+      })
+    const blind = await w.h.serve.transaction('test.round2.rollback_blind', (tx) =>
+      planMigrationRollback(
+        tx,
+        { ...w.ctx, connector: failingSizes(w.ctx.connector) },
+        w.a,
+        t.record.targetId,
+        id,
+      ),
+    )
+    expect(RollbackPlanAnalysisSchema.safeParse(blind.body['analysis']).success).toBe(true)
+    const b = blind.body['analysis'] as typeof a & {
+      perMigration: { sizes: unknown; rewriteRisk: unknown[] }[]
+    }
+    expect(b.perMigration[0]?.sizes).toEqual({ status: 'unknown', reason: 'connection_lost' })
+    // Everything that gates the plan is the same as with the sizes.
+    expect(blind.decision).toBe(p.decision)
+    expect(b.summary).toEqual(a.summary)
   })
 
   it('does not call the step of a re-verification execute: it runs no up.sql', async () => {
