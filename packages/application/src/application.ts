@@ -205,8 +205,12 @@ import {
 } from '@exponetdb/policy'
 import {
   applyRegistryPlan,
+  breakGlassGrantEnded,
   findTarget,
   getProject,
+  holdRows,
+  lockBreakGlassGrants,
+  planBreakGlass,
   type RegistryAcceptContext,
   type RegistryActor,
   RegistryError,
@@ -237,6 +241,7 @@ import {
 import { SavedQueryUseCases } from './saved-queries.ts'
 import { classifySubmittedSql } from './sql-classification.ts'
 import {
+  breakGlassOfPlan,
   explainPlan,
   hasCheckDetail,
   type OperationRead,
@@ -614,6 +619,30 @@ function credentialOf(caller: Caller): { session: string | null; grant: string |
 export interface ActivationBinding {
   readonly targets: readonly string[]
   readonly request: Parameters<typeof activationDigest>[1]
+}
+
+/**
+ * Whether the break-glass grant a plan was made under has been revoked or has expired at the
+ * database clock (UXT-4 N3); undefined for a plan under no grant or under a grant that holds. A
+ * used-up grant still holds: the plan waiting for its approval counted its use at acceptance.
+ */
+async function grantEndedFor(
+  tx: Tx,
+  plan: PlanRecord,
+  approverId: string,
+): Promise<{ grantId: string; state: 'revoked' | 'expired' } | undefined> {
+  const breakGlass = planBreakGlass(plan)
+  if (breakGlass === undefined) return undefined
+  // The approver's identity row before the grant row (REV-BG R9-1): the approval row written
+  // below references it, and a binding-expiry sweep or a sign-out holds an identity for update
+  // before it revokes that person's grants.
+  await holdRows(tx, { identities: [approverId] })
+  // The grant row for share first (REV-BG R7-1): a revocation in flight is waited for and then
+  // seen, and one that comes later waits for this approval and then cancels its operation. The
+  // read below is a new statement, so it sees what committed while this one waited.
+  await lockBreakGlassGrants(tx, [breakGlass.grantId], 'share')
+  const ended = await breakGlassGrantEnded(tx, breakGlass.grantId)
+  return ended === undefined ? undefined : { grantId: breakGlass.grantId, state: ended.state }
 }
 
 function idempotencyPrincipal(caller: Caller): string {
@@ -1654,7 +1683,11 @@ export class Application {
       // Re-authentication is checked last: a decision denied only for it is one the
       // person may take after re-authenticating, so the item belongs in the queue.
       if (decision.allowed || decision.reason === 'reauth') {
-        decidable.push({ ...item, review: await this.#review(plan) })
+        decidable.push({
+          ...item,
+          review: await this.#review(plan),
+          ...(await breakGlassOfPlan(this.#d.auth.store, plan)),
+        })
       }
     }
     return { items: decidable }
@@ -3559,6 +3592,22 @@ export class Application {
         throw new AuthError('OPERATION_NOT_FOUND')
       }
       await this.#authorize(tx, action, caller, { kind: 'plan', subject: subjectOf(plan) })
+      if (action === 'approval.approve') {
+        const ended = await grantEndedFor(tx, plan, identityOf(caller))
+        if (ended !== undefined) {
+          // UXT-4 N3: approving a plan whose break-glass grant was revoked or expired would only
+          // queue an operation the dispatch admission then fails; it is refused here, audited.
+          const error = new AuthError('BREAK_GLASS_GRANT_ENDED', { details: ended })
+          this.#auditDenial(
+            action,
+            caller,
+            { kind: 'plan', subject: subjectOf(plan) },
+            'break_glass_grant_ended',
+            error,
+          )
+          throw error
+        }
+      }
       return (await run(tx, sessionOf(caller))).approval
     })
   }
@@ -3616,6 +3665,24 @@ export class Application {
   approveBatch(caller: Caller, body: ApprovalBatchRequest): Promise<ApprovalBatchResult> {
     return this.#d.auth.store.transaction('application.approval.approve_batch', async (tx) => {
       await this.#admit(tx, 'approval.approve_batch', caller)
+      // Every grant of the batch's plans for share, in grant-id order, before the first approval
+      // writes the audit chain (REV-BG R7-1); whether one ended is decided per plan below, after
+      // its authorization, so nothing is told about a plan the caller may not decide.
+      const { rows: batchPlans } = await tx.query(
+        'application.approval.batch_plans',
+        'SELECT plan_id FROM operations.operations WHERE operation_id = ANY ($1::text[])',
+        [body.items.map((i) => i.operationId)],
+      )
+      const grantIds: string[] = []
+      for (const r of batchPlans) {
+        const planId = r.textOrNull('plan_id')
+        const plan = planId === null ? undefined : await readPlan(tx, planId)
+        const grant = plan === undefined ? undefined : planBreakGlass(plan)
+        if (grant !== undefined) grantIds.push(grant.grantId)
+      }
+      // The approver's identity row first, then the grant rows (REV-BG R9-1).
+      if (grantIds.length > 0) await holdRows(tx, { identities: [identityOf(caller)] })
+      await lockBreakGlassGrants(tx, grantIds, 'share')
       const result = await approveBatch(
         tx,
         this.#d.policy,
@@ -3634,6 +3701,28 @@ export class Application {
             kind: 'plan',
             subject: subjectOf(plan),
           })
+          // UXT-4 N3: a plan whose break-glass grant ended refuses the batch as a whole.
+          if ((await grantEndedFor(tx, plan, identityOf(caller))) !== undefined) {
+            const { rows } = await tx.query(
+              'application.approval.batch_grant_operation',
+              'SELECT operation_id FROM operations.operations WHERE plan_id = $1',
+              [plan.planId],
+            )
+            const error = new AuthError('APPROVAL_BATCH_REFUSED', {
+              details: {
+                operationId: rows[0]?.textOrNull('operation_id') ?? null,
+                reason: 'break_glass_grant_ended',
+              },
+            })
+            this.#auditDenial(
+              'approval.approve_batch',
+              caller,
+              { kind: 'plan', subject: subjectOf(plan) },
+              'break_glass_grant_ended',
+              error,
+            )
+            throw error
+          }
         },
       )
       return {

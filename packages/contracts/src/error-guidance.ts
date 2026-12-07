@@ -48,7 +48,7 @@ export const ERROR_GUIDANCE = {
   PLAN_DENIED: {
     resolution: 'fix_input',
     remediation:
-      'The plan is stored but can never be applied. Read why with plan_explain (the planId of this refusal; details.rules names the denying rules), change the bundle or the order of work so they pass, and plan again.',
+      'The plan is stored but can never be applied. Read why with plan_explain (the planId of this refusal; details.rules names the denying rules), change the bundle or the order of work so they pass, and plan again. A rule plan_explain marks overridableByBreakGlass can be overridden only by a person, never by you: give your human the plan link; they may activate break-glass and plan again under the grant.',
   },
   APPROVAL_REQUIRED: {
     resolution: HUMAN,
