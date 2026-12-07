@@ -7,7 +7,7 @@ declare const __EXPONETDB_CLI_BUILD__:
   | { readonly version: string; readonly commit: string; readonly builtAt: string }
   | undefined
 
-export const CLI_VERSION = '0.6.0'
+export const CLI_VERSION = '0.7.0'
 
 export const BUILD: {
   readonly version: string
