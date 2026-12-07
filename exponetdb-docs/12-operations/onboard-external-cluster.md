@@ -336,5 +336,5 @@ exponetdb cluster show cls_…  # mode agent
 | `REGISTRY_CONFLICT` `cluster_not_confirmed` | the cluster is still pending | `cluster confirm` first |
 | `REGISTRY_CONFLICT` `cluster_unmapped` | no node of the cluster's server reports its `system_identifier`, or the named node is on another server | check `node show`: is the agent on this host and does its report list the cluster? |
 | `REGISTRY_CONFLICT` `cluster_ambiguous` | the identifier is reported more than once (a standby, a copied data directory, two hosts) | remove the duplicate instance from the agent's configuration, or name the node |
-| `REGISTRY_CONFLICT` `node_not_served` | the node is revoked, not bound or without a heartbeat for four intervals | bring the agent back, then plan again |
+| `REGISTRY_CONFLICT` `node_not_served` | the node is revoked, not bound or without a heartbeat for four intervals | bring the agent back, then plan again (the refusal's remediation says this, not the naming advice of other registry conflicts; maturation DBX, UXT-2 round 2 F-N8) |
 | `PLAN_STALE` | the cluster or the node's report changed between plan and apply | plan again |

@@ -29,8 +29,10 @@ export {
   grantUsable,
   grantUsableNow,
   listBreakGlassGrants,
+  lockBreakGlassGrants,
   openBreakGlassGrants,
   planBreakGlass,
+  planGrantStatus,
   plansUnderGrant,
   proofFreshNow,
   REVIEW_OVERDUE_DAYS,
@@ -113,6 +115,7 @@ export {
   projectDefaultRoles,
   projectExecutionRoles,
 } from './execution-roles.ts'
+export { holdRows, RowHold } from './holds.ts'
 export { inspectDatabase, type ObservedDatabase } from './inspect.ts'
 export {
   type RegistrationSnapshots,
