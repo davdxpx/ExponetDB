@@ -6,7 +6,7 @@
 | Measured | 2026-12-07 from 21:39 UTC (Control Store backup) to 21:44 UTC (the checks below) |
 | Source release | tag `exponetdb@0.10.7.0`, commit `f335113d7c32999d5dd5ed0a04b5a14fda747e76` (release commit by exponet-bot over the merges `#103`, `#104`, `#105`, `#106`, `#107`), image tag `sha256-99d314feed7c86241902787ce5c865b9dbe9f6a4e4a4291200ed087854d2d6e4` |
 | Previous release | `f7e630c4` (merge of `davdxpx/ExponetDB#78`, rolled out 2026-11-20 without a record), image tag `sha256-a69e4776689d1cc4fd0dcd323ea1602a3e1ab3f21a7655d03e016b244b45bd4e` |
-| Scope | ExponetDB resources (project `ExponetDB`) on `reos-01`; nothing changed on `reos-db-01` (node agent stays 0.7.1) |
+| Scope | ExponetDB resources (project `ExponetDB`) on `reos-01`; afterwards, at the owner's request, node agent 0.8.0 on `reos-db-01` (section below) |
 | Gate | This record changes no gate |
 
 This record supersedes the "Source release" and image lines of the earlier
@@ -79,13 +79,35 @@ state.status: current
 | `exponetdb control-store status` | `current`, 61 of 61 applied, `pending` empty |
 | `exponetdb keyring status` | active key `k2026a`, `missing` and `mismatched` empty |
 | `exponetdb audit verify` | `ok`, events 1 to 43881 verified |
-| Nodes | the one node `active`, agent 0.7.1, heartbeat after the gateway restart |
+| Nodes | the one node `active`, agent 0.7.1, heartbeat after the gateway restart (0.8.0 since 22:08 UTC, below) |
 | REOSA staging read | `reosa/platform/staging` healthy (all probes `ok`, TLS verified); ledger 714 applied, 0 pending, mirror in sync |
 | REOSA staging plan | `pln_01M997D2VE3KST5F7H4N4ZTDM6` (one additive probe bundle, decision `allow`, no approval) created and withdrawn; nothing applied (the probe table does not exist) |
 | Downtime | the roles were redeployed 15 to 20 s after the migration; serve (Web App, REST, MCP) about 20 s, not measured by an outside probe |
 
 No write, plan or apply on REOSA production; no break-glass; no change to a
 managed target.
+
+## Node agent 0.8.0 on `reos-db-01`
+
+**[OBSERVED]** At the owner's request, after the server rollout, at 22:08 UTC
+(no operation `running`):
+
+- built from the tag `node-agent@0.8.0` (commit `f335113d`) with
+  `agent/node/packaging/build.sh` in a `golang:1.26.11` container on `reos-01`
+  (from a git bundle of the tag, so the binaries carry the commit);
+  `SHA256SUMS-0.8.0` checked on the build host (11 files) and again on
+  `reos-db-01` for the two amd64 binaries; placed under `/root/exdb-node-0.8.0`;
+- no change of the packaging between 0.7.1 and 0.8.0 (only the runbook gained
+  §6.1), so the systemd units, sysusers and tmpfiles stay as installed;
+- the installed 0.7.1 binaries kept under `/root/exdb-node-0.7.1-installed`
+  (rollback: copy them back and restart the same two units);
+- `/usr/bin/exponetdb-node` and `/usr/sbin/exponetdb-node-helper` replaced
+  (mode and owner kept), `exponetdb-node-helper.service` and
+  `exponetdb-node.service` restarted; both and the helper socket `active`;
+  `exponetdb-node version` 0.8.0, commit `f335113d`; the agent logged
+  "agent started" 2 s after the restart. PostgreSQL was not restarted (active).
+- The node is `active` with agent 0.8.0, protocol major 1, its first heartbeat
+  at 22:08:52 UTC, clock skew −3 ms, the same 41 capabilities as before.
 
 ## Not verified here
 
@@ -115,5 +137,6 @@ usual way.
 SSH as the operations user, copied the dump to the owner's machine, set the
 settings and tags, started the migration step and deployed the roles through
 the Coolify MCP, and read nodes and targets and created and withdrew the staging
-plan through the ExponetDB MCP. No token, address of a person or credential is
+plan through the ExponetDB MCP. It replaced the agent binaries on `reos-db-01`
+over SSH as root with the session's key. No token, address of a person or credential is
 part of this record.
