@@ -99,6 +99,26 @@ export interface MigrationAnalysisView {
   readonly rollback: RollbackView | null
   /** The apply checksum (`sha256:c1:…`) the plan binds. */
   readonly checksum: string | null
+  /**
+   * Whether the relation sizes behind the rewrite estimates were read (`sizes`, MIG round 2): a
+   * reason when they were not, so a missing estimate never reads as "no rewrite". Undefined on
+   * plans made before.
+   */
+  readonly sizes?: { readonly read: true } | { readonly read: false; readonly reason: string }
+}
+
+/** The strongest lock any statement takes (`summary.strongestLock`, UXT-1 round 2 N-07). */
+export interface StrongestLockView {
+  readonly migrationId: string
+  /** 1-based statement number in its migration. */
+  readonly statement: number
+  /** The PostgreSQL lock mode, e.g. `ACCESS EXCLUSIVE`. */
+  readonly mode: string
+  readonly severity: string | null
+  /** Untrusted: the relation as written in the SQL. */
+  readonly on: string
+  /** On a table the same transactional bundle created: it waits for nobody and does not count. */
+  readonly onNewTable: boolean
 }
 
 /** The analysis of the whole plan (`MigrationPlanAnalysis.summary`). */
@@ -109,6 +129,11 @@ export interface AnalysisOverallView {
   readonly destructive: boolean | null
   /** Part of the plan does not run in one transaction; `null` when not known. */
   readonly nontransactional: boolean | null
+  /**
+   * The lock behind the strongest lock: `null` when no statement takes one, undefined on plans
+   * made before.
+   */
+  readonly strongestLock?: StrongestLockView | null
 }
 
 export interface PlanAnalysisBlockProps {
@@ -410,6 +435,25 @@ function MigrationSection({
       label: 'Table rewrites (estimate)',
       value: <RewritesValue rewrites={migration.rewrites} />,
     },
+    ...(migration.sizes === undefined
+      ? []
+      : [
+          {
+            id: 'sizes',
+            label: 'Relation sizes',
+            value: migration.sizes.read ? (
+              'Read: the estimates use them'
+            ) : (
+              <Words>
+                <NotKnown />
+                <span>
+                  (<Marked text={migration.sizes.reason} mono />
+                  ): a rewrite estimate may be missing, never read it as "no rewrite"
+                </span>
+              </Words>
+            ),
+          },
+        ]),
     { id: 'rollback', label: 'Rollback', value: <RollbackValue rollback={migration.rollback} /> },
     {
       id: 'checksum',
@@ -450,6 +494,36 @@ function MigrationSection({
 }
 
 /**
+ * The lock behind the strongest lock (UXT-1 round 2 N-07): its mode, the relation and where it
+ * is taken. A lock on a table the same bundle creates waits for nobody, so it is not counted in
+ * "Strongest lock" above: the page says so instead of "None" beside a SHARE lock.
+ */
+function StrongestLockValue({ lock }: { readonly lock: StrongestLockView | null }): ReactNode {
+  if (lock === null) return 'No statement takes a lock'
+  return (
+    <span
+      className="flex flex-col gap-0.5"
+      data-strongest-lock={lock.onNewTable ? 'new-table' : 'counted'}
+    >
+      <Words>
+        <Marked text={lock.mode} mono />
+        <span>on</span>
+        <UntrustedName name={lock.on} mono label="relation" />
+        <span className="text-foreground-light">
+          (statement {lock.statement} of <Marked text={lock.migrationId} mono />)
+        </span>
+      </Words>
+      {lock.onNewTable ? (
+        <span className="text-xs text-foreground-light">
+          On a table this change creates in the same transaction: it waits for nobody, so it does
+          not count toward the strongest lock.
+        </span>
+      ) : null}
+    </span>
+  )
+}
+
+/**
  * What ExponetDB's analysis found, per migration: compatibility (declared and
  * observed), the strongest lock, every statement with its line, kind, lock,
  * compatibility and rewrite, the classification badges, the objects it drops,
@@ -482,6 +556,15 @@ export function PlanAnalysisBlock({
               label: 'Strongest lock',
               value: <EnumValue value={overall.lockSeverity} labels={LOCK_SEVERITY} />,
             },
+            ...(overall.strongestLock === undefined
+              ? []
+              : [
+                  {
+                    id: 'overall-lock-taken',
+                    label: 'Lock taken',
+                    value: <StrongestLockValue lock={overall.strongestLock} />,
+                  },
+                ]),
             {
               id: 'overall-drops',
               label: 'Drops objects',

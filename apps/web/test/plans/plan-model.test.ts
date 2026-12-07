@@ -208,6 +208,53 @@ describe('the analysis of a migration plan', () => {
     ).toEqual(['rewrite', 'non_transactional'])
   })
 
+  it('reads a rollback plan like an apply plan, with its strongest lock and unread sizes (MIG round 2)', () => {
+    const rollback = {
+      kind: 'migration.rollback',
+      change: {
+        content: { migrations: [{ migrationId: MIGRATION, name: 'add_notes', checksum: null }] },
+        analysis: {
+          migrationId: MIGRATION,
+          perMigration: [
+            {
+              migrationId: MIGRATION,
+              statements: [{ index: 0, line: 1, kind: 'DROP TABLE' }],
+              destructive: ['table public.notes'],
+              lockSeverity: 'critical',
+              rewriteRisk: [],
+              sizes: { status: 'unknown', reason: 'size_read_failed' },
+            },
+          ],
+          summary: {
+            compatibility: 'destructive',
+            lockSeverity: 'critical',
+            destructive: true,
+            nontransactional: false,
+            strongestLock: {
+              migrationId: MIGRATION,
+              statement: 1,
+              mode: 'ACCESS EXCLUSIVE',
+              severity: 'critical',
+              on: 'public.notes',
+              onNewTable: false,
+            },
+          },
+        },
+      },
+    } as unknown as PlanView
+    const analysis = analysisOf(rollback)
+    expect(analysis?.overall).toMatchObject({
+      destructive: true,
+      strongestLock: { mode: 'ACCESS EXCLUSIVE', on: 'public.notes', onNewTable: false },
+    })
+    expect(analysis?.migrations?.[0]?.drops).toEqual(['table public.notes'])
+    expect(analysis?.migrations?.[0]?.sizes).toEqual({ read: false, reason: 'size_read_failed' })
+    // A plan made before sends neither: no strongest lock and no sizes fact.
+    const before = analysisOf(plan())
+    expect(before?.overall).not.toHaveProperty('strongestLock')
+    expect(before?.migrations?.[0]).not.toHaveProperty('sizes')
+  })
+
   it('has no analysis, evidence or policy rules for a plan that is not a migration', () => {
     const access = plan({
       kind: 'access.role_binding.create' as PlanView['kind'],

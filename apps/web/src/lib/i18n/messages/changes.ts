@@ -116,6 +116,8 @@ export const changesMessages = {
   'changes.facts.waitingFor': 'Waiting for',
   'changes.step.label': 'Step',
   'changes.step.started': 'Started {time}',
+  'changes.step.meaning.prepare':
+    'Reads the stored bundle and checks the target before the checks run; up.sql never runs here',
   'changes.step.startedFinished': 'Started {started}, finished {finished}',
   'changes.error.title': 'Error code',
   'changes.error.unknownCode':
