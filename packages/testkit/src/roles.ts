@@ -1,4 +1,5 @@
 import { scramSha256Verifier } from '@exponetdb/kernel/hash'
+import { acquireAdvisory, releaseAdvisory } from './advisory.ts'
 import { type TestServer, testRolePassword, withSuperuser } from './servers.ts'
 
 /**
@@ -37,7 +38,7 @@ export async function provisionRoles(s: TestServer, p: RoleProvisioning): Promis
     ]),
   )
   await withSuperuser(s, 'postgres', async (c) => {
-    await c.query('SELECT pg_advisory_lock($1::bigint)', [ROLE_LOCK])
+    await acquireAdvisory(c, ROLE_LOCK)
     try {
       const logins = Object.values(p.roles)
       const existing = await c.query(
@@ -59,7 +60,7 @@ export async function provisionRoles(s: TestServer, p: RoleProvisioning): Promis
         await c.query(`ALTER ROLE ${login} CONNECTION LIMIT ${SHARED_CONNECTION_LIMIT}`)
       }
     } finally {
-      await c.query('SELECT pg_advisory_unlock($1::bigint)', [ROLE_LOCK])
+      await releaseAdvisory(c, ROLE_LOCK)
     }
   })
 }
@@ -71,11 +72,11 @@ export async function provisionRoles(s: TestServer, p: RoleProvisioning): Promis
  */
 export async function withRolesHeld<T>(s: TestServer, fn: () => Promise<T>): Promise<T> {
   return withSuperuser(s, 'postgres', async (c) => {
-    await c.query('SELECT pg_advisory_lock($1::bigint)', [ROLE_LOCK])
+    await acquireAdvisory(c, ROLE_LOCK)
     try {
       return await fn()
     } finally {
-      await c.query('SELECT pg_advisory_unlock($1::bigint)', [ROLE_LOCK])
+      await releaseAdvisory(c, ROLE_LOCK)
     }
   })
 }
