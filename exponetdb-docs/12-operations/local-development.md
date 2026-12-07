@@ -161,6 +161,17 @@ state that would make another suite's correct check fail:
   Store: `TEST_CONNECTION_LIMITS` in `@exponetdb/control-store/testing`, with the server's
   `max_connections` at 400), and the worker turns on a target take `withClusterTurn`. A test helper
   reuses one pool per role and database (`storeOf`), never a new pool per call.
+- **Health of a target** (2026-12-07, [CI-ROOT](../14-roadmap/maturation/reports/CI-ROOT.md)).
+  **[OBSERVED]** The activity probe reads `pg_stat_activity` of the whole server, so another
+  suite's session idle in a transaction or waiting on a lock for 10 s makes every target on that
+  server `degraded` (the probe suites hold such sessions on purpose). A test that samples a target
+  and asserts its state calls `waitForQuietServer(server)` right before the sample: it waits until
+  no session is within 8 s of a condition (or near `connections_high`) and fails, never passes, if
+  the server stays busy. The kit's own coordination locks (`withClusterTurn`, `withRolesHeld`,
+  `withStatementStatistics`, the verifier-password lock, the template lock and `runAsSuperuser`
+  with a lock) wait by polling `pg_try_advisory_lock*` (`acquireAdvisory`), as an idle session,
+  never as a lock wait; an exclusive request passes a gate first, so later shared requests queue
+  behind it as they did behind a blocking wait.
 
 Building the image locally behind an intercepting proxy needs the proxy's
 CA in the build stage; keep that in a local copy of the Dockerfile, never

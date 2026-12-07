@@ -5,7 +5,7 @@
 | Initiative | Engineering, product-maturation and hardening mandate of the owner, 2026-12-05 ([README](./README.md)) |
 | Period | 2026-12-05 to 2026-12-07 (parallel sessions under one orchestrating session) |
 | Baseline | `main` at `f7e630c4` (`davdxpx/ExponetDB#78`) |
-| State described | **2026-12-07, about 18:50 UTC**: `main` at `ceae90ce` (#105); CI on the three new merges still running at writing; #106 (CI-ROOT, `release: now`) next |
+| State described | **2026-12-07, about 19:40 UTC**: `main` at `f8c5bcc5` (#106, `release: now`); CI on `ceae90ce` green, on `f8c5bcc5` not yet run at writing; release 1 not yet cut; MIG (row 5) next |
 | Version | third version. The first (`a4dfc12a`) and second (`31bec4aa`) described 2026-12-06 morning and 19:00 UTC. A last update follows the last merges; values still open are marked **⟨TO FILL⟩** |
 | Accepts | **nothing**. No gate (G7 to G10 or any other) is passed by this initiative or this report; every gate stays the owner's |
 
@@ -67,7 +67,7 @@ disagree, §11.3 says so.
   (MAJOR.MAJORFEATURE.FEATURE.PATCH, owner decision). The browser walkthrough lab and the
   test-isolation rules made eleven flaky or racing tests deterministic (§8.3).
 
-**Merged** [OBSERVED, `gh api …/pulls`]: 27 pull requests, #79 to #105 (§2.0). #103 to #105 were merged by the owner's local session at their verified heads (2026-12-07, 18:43 UTC).
+**Merged** [OBSERVED, `gh api …/pulls`]: 28 pull requests, #79 to #106 (§2.0). #103 to #106 were merged by the owner's local session at their verified heads (2026-12-07, 18:43 to 19:12 UTC). #106 carries `release: now`; the drafts show `exponetdb@0.10.7.0`, `cli@0.7.0`, `node-agent@0.8.0`; the cut follows a green `main` CI (published tags ⟨TO FILL⟩).
 
 **Still to land, in two releases** (decided by the orchestrating session on 2026-12-07,
 orchestrator):
@@ -131,7 +131,7 @@ P2 findings are fixed on `main` or on the pending branches; the rest are listed 
 | #100 | `57e6f039` | REL-4 | build(release): four-part MAJOR.MAJORFEATURE.FEATURE.PATCH version for exponetdb |
 | #101 | `9afc6cf0` | records | docs(maturation): reviews, round-2 walkthroughs and status records; test containers restart |
 | #102 | `494093fd` | GW-DEADLOCK | test(node-agent): the fake gateway never holds its lock while reading a request body |
-| ⟨TO FILL⟩ | ⟨TO FILL⟩ | CI-ROOT (release 1, `release: now`) | PR #106, head `57e7b74e` (after merging `main`) |
+| #106 | `f8c5bcc5` | CI-ROOT (release 1, `release: now`) | test(testkit): health on a quiet server, kit locks without lock waits, VC-015 measured in pairs |
 | #103 | `a3c0bb8c` | BG-UI round 2 (release 1) | fix(web,cli): break-glass grant end on plans and the queue, people as labels, scope-keeping hints |
 | #104 | `6905e5de` | APR round 2 (release 1) | feat(approvals): rejection reasons, cards that tell changes apart, truthful cancel and expiry |
 | #105 | `ceae90ce` | ACC round 2 (release 1) | feat(access): own access and its end, honest lost-access pages, plans that say what a grant allows |
@@ -496,9 +496,9 @@ Security-relevant review findings fixed before their merge:
 | #91, #93 | success | — |
 | #92 (`2612a881`) | **failure** | the DBX-CI race, fixed in #94 |
 | #94 | success | — |
-| #95 (`53eceba3`) | **failure** | `apps/web` `verify-checks.test.ts` "is read in linear time" (VC-015): 8.05 ms against an 8 ms wall-clock bound on the runner. Found by this report (the PR runs had been checked, not the `main` push run). Root cause (CI-ROOT, status.md): the test's growth ratio read measurement noise; fixed in the test only, fix PR ⟨TO FILL⟩ |
+| #95 (`53eceba3`) | **failure** | `apps/web` `verify-checks.test.ts` "is read in linear time" (VC-015): 8.05 ms against an 8 ms wall-clock bound on the runner. Found by this report (the PR runs had been checked, not the `main` push run). Root cause (CI-ROOT, status.md): the test's growth ratio read measurement noise; fixed in the test only, fix #106 (`f8c5bcc5`) |
 | #96, #97, #98 | success | — |
-| #100 (`57e6f039`) | **failure** | `apps/server` `http-registry.int.test.ts`: three cases (health `degraded` instead of `healthy`, a missing `drift` finding, a paged list). Found by this report. Root cause (CI-ROOT, status.md): test isolation; the activity probe reads the whole shared server, and the test kit's locks waited in `pg_advisory_lock`. Fixed in tests and the test kit only; OD-101 opened on the health scope (decided as D-32). Fix PR ⟨TO FILL⟩. The `main` push runs after it (`494093fd`, `a791bf6e`, `9afc6cf0`) are green |
+| #100 (`57e6f039`) | **failure** | `apps/server` `http-registry.int.test.ts`: three cases (health `degraded` instead of `healthy`, a missing `drift` finding, a paged list). Found by this report. Root cause (CI-ROOT, status.md): test isolation; the activity probe reads the whole shared server, and the test kit's locks waited in `pg_advisory_lock`. Fixed in tests and the test kit only; OD-101 opened on the health scope (decided as D-32). Fixed by #106 (`f8c5bcc5`). The `main` push runs after it (`494093fd`, `a791bf6e`, `9afc6cf0`) are green |
 | #102, #99, #101 | success | — |
 
 All pull requests had green `ci-ok` before their merge. The PR CI of #99 and #100 hung once in the
@@ -644,7 +644,7 @@ All are in [`decisions.md`](./decisions.md) on `main`, except where the table sa
 | D-MIG-1 to D-MIG-5 | lint semantics, project reads, discard, failure facts, verify details | D-MIG-2, D-MIG-3 |
 | D-MIG-6 to D-MIG-8 | ordered promotion of applied bundles, `ADD COLUMN` lock detail, a denied plan releases its key | on the MIG branch, **pending** |
 | AGT-1 to AGT-7 | agent tool decisions | **AGT-7**; AGT-1 to AGT-6 only in the AGT report |
-| D-26 to D-32 | OD-87, OD-94, OD-96, OD-97, OD-98, OD-100, OD-101, decided by the orchestrating session under the owner's delegation of 2026-12-07 (§10.2) | D-27, D-28, D-29 and D-31 are in `decisions.md` on this branch; D-26, D-30 (MIG) and D-32 (CI-ROOT) follow when their entries are on `main` |
+| D-26 to D-32 | OD-87, OD-94, OD-96, OD-97, OD-98, OD-100, OD-101, decided by the orchestrating session under the owner's delegation of 2026-12-07 (§10.2) | D-27, D-28, D-29, D-31 and D-32 are in `decisions.md` on this branch; D-26 and D-30 (MIG) follow when their entries are on `main` |
 
 ### 10.2 Owner decisions: open decisions written or touched by the initiative
 
@@ -664,7 +664,7 @@ All are in [`decisions.md`](./decisions.md) on `main`, except where the table sa
 | OD-98 | lock risk of a metadata-only `ADD COLUMN` on production | MIG branch (pending) | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-30): (a), as built; `high` with an approval |
 | OD-99 | reserved for database operations round 2 | — | reserved and unused: no question was opened under it |
 | OD-100 | worker self-rotation of ExponetDB's own password | `main` | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-31): (a), as built; (b) declined for V1 (C-4) |
-| OD-101 | health check scope on a shared server | CI-ROOT branch (pending) | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-32): (b), session-based findings judged on the target's own database, connections and horizon-holding sessions stay server-scoped, `datname` in the session notes; (a) with the scope named until then. Follow-up |
+| OD-101 | health check scope on a shared server | `main` (#106) | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-32): (b), session-based findings judged on the target's own database, connections and horizon-holding sessions stay server-scoped, `datname` in the session notes; (a) with the scope named until then. Follow-up |
 | OD-4-storage (pre-existing) | backup storage | `main` | **open; blocks the full G9 acceptance** |
 | OD-21, OD-41, OD-68 (pre-existing) | e-mail channel, connection details, memory limit of agent reads | `main` | open; OD-21 no longer blocks break-glass; every cluster needs its memory limit declared |
 
@@ -675,8 +675,7 @@ All are in [`decisions.md`](./decisions.md) on `main`, except where the table sa
     lock, and long-lived development containers keep the default maximum of 5 000 entries
     (REV-MIG round 8 reproduced failures 2 of 5).
   - The two `main` failures of §8.2 (the VC-015 wall-clock bound and the `http-registry`
-    cases on #100): root causes found and fixed in tests by CI-ROOT (REV-CIR: merge), fix PR
-    ⟨TO FILL⟩.
+    cases on #100): root causes found and fixed in tests by CI-ROOT (REV-CIR: merge), #106.
   - `tooling/dev/cloud-session.sh` leaves exited test containers after a restart. #101 made
     test containers restart; verify it once more.
 - **Break-glass:**
@@ -754,7 +753,7 @@ has not been planned yet. It is recommended (§11.1).
 | P2 | The merged changes have never run on a real installation. Several provisional decisions become live behavior once deployed. | Owner check of §10.1, then a staged deploy to `reos-01` with a deployment record. |
 | P2 | The incident role that reads rows also writes schemas on production. | Decide OD-96. |
 | P2 | Some fixes after the last review were checked only by the orchestrator: STAB and WEB-2 (single-round reviews), the CI isolation and the test races, the BG-UI/DBX combination. | A short independent delta review before the deploy. |
-| P2 | Two `main` failures found by this report (§8.2) turned out to be test-isolation and measurement causes; the fix (CI-ROOT) is not merged yet. | Merge CI-ROOT with release 1 and watch the next `main` push runs, not only the PR runs. |
+| P2 | Two `main` failures found by this report (§8.2) were test-isolation and measurement causes, fixed in tests by #106. | Watch the `main` push runs after each merge, not only the PR runs. |
 | P2 | Break-glass external notification is webhook-only. | Configure a webhook channel, or keep degraded mode deliberately (D-2). |
 | P3 | Local environments diverge from CI (the Playwright build mapping, the proxy blocking `docker build`, Docker daemons stopping). | Keep the test-isolation rules of `local-development.md` §5a. |
 | P3 | No walkthrough has run on the final product. | A short third round after the last merge. |
