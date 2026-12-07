@@ -5,7 +5,7 @@
 | Initiative | Engineering, product-maturation and hardening mandate of the owner, 2026-12-05 ([README](./README.md)) |
 | Period | 2026-12-05 to 2026-12-07 (parallel sessions under one orchestrating session) |
 | Baseline | `main` at `f7e630c4` (`davdxpx/ExponetDB#78`) |
-| State described | **2026-12-07, about 21:35 UTC**: `main` at `f678764f` (#107). Its `ci` push run is green, but the automatic cut released nothing (`release: now` sat on a `test` merge, incident 12). Release 1 is waiting for a manual cut by the owner's local session. MIG (row 5) is next |
+| State described | **2026-12-07, about 21:40 UTC**: `main` at `f335113d`, the release-1 commit. **Release 1 is published** (`exponetdb@0.10.7.0`, `cli@0.7.0`, `node-agent@0.8.0`) but **not deployed**. MIG (row 5) is next |
 | Version | third version. The first (`a4dfc12a`) and second (`31bec4aa`) described 2026-12-06 morning and 19:00 UTC. A last update follows the last merges; values still open are marked **⟨TO FILL⟩** |
 | Accepts | **nothing**. No gate (G7 to G10 or any other) is passed by this initiative or this report; every gate stays the owner's |
 
@@ -67,7 +67,7 @@ disagree, §11.3 says so.
   (MAJOR.MAJORFEATURE.FEATURE.PATCH, owner decision). The browser walkthrough lab and the
   test-isolation rules made eleven flaky or racing tests deterministic (§8.3).
 
-**Merged** [OBSERVED, `gh api …/pulls`]: 29 pull requests, #79 to #107 (§2.0). #103 to #107 were merged by the owner's local session at their verified heads (2026-12-07, 18:43 to 21:08 UTC). #106 carried `release: now`, but **no release has been cut**: the label released nothing on a `test` merge, and Actions stalled from 19:13 UTC (§9, release train). Release 1 is now cut by hand.
+**Merged** [OBSERVED, `gh api …/pulls`]: 29 pull requests, #79 to #107 (§2.0). #103 to #107 were merged by the owner's local session at their verified heads (2026-12-07, 18:43 to 21:08 UTC). #106 carried `release: now`, but the label released nothing on a `test` merge, and Actions stalled from 19:13 UTC (§9, release train). **Release 1 was cut by hand and published at 21:32 UTC:** `exponetdb@0.10.7.0`, `cli@0.7.0`, `node-agent@0.8.0`. It is not deployed yet.
 
 **Still to land, in two releases** (decided by the orchestrating session on 2026-12-07,
 orchestrator):
@@ -630,9 +630,18 @@ webhook delivery to a real receiver and the emergency stop. No walkthrough has r
   - **Release 2:** `release: now` moves to row 6 (WEB-1, a `feat`). This report, row 7, is a
     `docs` merge, carries no label, and merges after the release-2 cut, with its tags filled
     in. Landing queue: `release/maturation-landing` at `5403a071`.
-  - **Released versions: release 1 ⟨TO FILL⟩, release 2 ⟨TO FILL⟩.** Nothing is published
-    yet.
-  - Nothing has been cut or published yet; only draft releases exist.
+  - **Release 1 published** [OBSERVED, `gh api`].
+    - The manual cut was dispatched by the owner's local session.
+    - The release commit is `f335113d` ("chore(release): exponetdb@0.10.7.0, cli@0.7.0,
+      node-agent@0.8.0 [skip ci]"), authored by `exponet-bot`, with a signature GitHub
+      verifies. Its parent is `f678764f`.
+    - The tags `exponetdb@0.10.7.0`, `cli@0.7.0` and `node-agent@0.8.0` point to that commit.
+      Their releases were published from 21:32:04 to 21:32:07 UTC.
+    - `apps/server/version.json` reads `0.10.7.0`.
+    - `sdk@1.0.0-alpha.2` stays a draft, because the SDK is cut only by hand.
+  - **Release 1 is not deployed.** The deploy on `reos-01` is the owner's (local session); no
+    deployment record exists yet ⟨TO FILL⟩.
+  - **Release 2: ⟨TO FILL⟩.**
 - **Landing (from 2026-12-07).** The owner's local session opens and merges the remaining pull
   requests from the landing queue `exponetdb-docs/14-roadmap/maturation/landing/READY.md`. The
   queue is on the branch `release/maturation-landing`, which is never merged. A row is merged
