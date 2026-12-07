@@ -19,7 +19,7 @@ is not ready. This branch (`release/maturation-landing`) is never merged.
 | 4 | 1 | `fix/maturation-ci-root-causes` | `57e7b74ed816b20883d5ad3d683206cadd434a80` | `test(testkit): health on a quiet server, kit locks without lock waits, VC-015 measured in pairs` | `04-ci-root.md` | `release: now` (set before merging) | merged #106 (`f8c5bcc5`) |
 | 4a | 1 | `docs/maturation-release-1-landing` | `f89fc852d70d51e5f3eef8f2b156b93f418062ac` | `docs(maturation): release 1 landing status and the missing ci push run of f8c5bcc5` | `04a-landing-status.md` | — (no label; #106 carries `release: now`) | merged #107 (`f678764f`); main `ci` push run 47919421522 green; the manual cut published release 1 (`f335113d`) |
 | 5 | 2 | `feat/maturation-migration-authoring` | `607284afc54cf61e79108f1ec0f2c6da20492e2a` | `feat(migrations): promotion in evidence order, failure kinds, strongest lock, rollback analysis` | `05-migration-authoring.md` | — | ready (release 1 deployed: #108, #109) |
-| 6 | 2 | `feat/maturation-web-lifecycle` | — (after #5) | — | — | `release: now` (set before merging) | not ready |
+| 6 | 2 | `feat/maturation-web-lifecycle` | — (after row 5: WEB-1 merges main, then the head is verified) | `feat(web): lifecycle actions, honest refusals and permission-aware navigation in the Web App` | `06-web-lifecycle.md` | `release: now` (set before merging) | not ready |
 | 7 | 2 | `feat/maturation-final-report` | — (last, after the release 2 cut; PR numbers and tags filled in) | — | — | — (a `docs` merge; its label would release nothing) | not ready |
 
 Release 1 (rows 1 to 4a): exponetdb 0.10.7.0, cli 0.7.0, node-agent 0.8.0, published 21:32 UTC (release commit `f335113d`). The SDK is cut only by hand, not now.
