@@ -103,19 +103,42 @@ describe('a directive value with a long run of white space (VC-015)', () => {
   }
 
   it('is read in linear time and keeps the name', () => {
-    timed(1000) // warm-up
     // The parse bound is 256 KiB; 200,000 spaces is as much padding as one line can carry.
-    // The fastest of a few runs on each size: a loaded machine slows a run, never speeds it up.
-    const best = (spaces: number) => {
-      const runs = Array.from({ length: 4 }, () => timed(spaces))
-      return { ms: Math.min(...runs.map((r) => r.ms)), name: runs[0]?.name }
+    const SMALL = 25_000
+    const LARGE = 200_000
+    // Eight times the input: linear is about 8 (less with the fixed cost of the parse; 8 measured
+    // locally), quadratic about 64 in theory and 40 to 63 measured with the old lazy expression
+    // (2026-12-07: 13.1 to 13.5 s on LARGE). The bound sits between them; a quadratic expression
+    // also fails the absolute bound by a factor of 60.
+    const GROWTH_BOUND = 24
+    const ABSOLUTE_MS = 200
+    timed(1000) // warm-up
+    // The full parallel run of the workspace starves a process in bursts, so a block of large runs
+    // measured after a block of small runs read a burst as growth once (8.05 against 8 on CI). The
+    // sizes are measured in pairs, back to back and alternating which goes first, and the growth is
+    // the lowest ratio of a pair: a burst slows both runs of a pair it covers, so only a burst that
+    // hits the large run but not the small one of every pair reads as growth.
+    let growth = Number.POSITIVE_INFINITY
+    let large = Number.POSITIVE_INFINITY
+    const pairs: string[] = []
+    const names = new Set<string | undefined>()
+    for (let round = 0; round < 9; round++) {
+      const ms: Record<number, number> = {}
+      for (const spaces of round % 2 === 0 ? [SMALL, LARGE] : [LARGE, SMALL]) {
+        const r = timed(spaces)
+        names.add(r.name?.slice(0, 1))
+        ms[spaces] = r.ms
+      }
+      const [s, l] = [ms[SMALL] ?? 0, ms[LARGE] ?? 0]
+      // A floor of 1 ms keeps timer noise out of the ratio when the small run is very fast.
+      growth = Math.min(growth, l / Math.max(s, 1))
+      large = Math.min(large, l)
+      pairs.push(`${s.toFixed(2)}/${l.toFixed(2)}`)
+      // A quadratic reading takes seconds per run: one pair is evidence enough.
+      if (l > ABSOLUTE_MS) break
     }
-    const small = best(50_000)
-    const large = best(200_000)
-    expect(small.name?.startsWith('a')).toBe(true)
-    expect(large.name?.startsWith('a')).toBe(true)
-    expect(large.ms).toBeLessThan(200)
-    // Four times the input: linear is about 4, quadratic about 16 (the old expression took 53 s).
-    expect(large.ms / Math.max(small.ms, 5)).toBeLessThan(8)
+    expect([...names]).toEqual(['a'])
+    expect(growth, `pairs (ms, small/large): ${pairs.join(' ')}`).toBeLessThan(GROWTH_BOUND)
+    expect(large).toBeLessThan(ABSOLUTE_MS)
   })
 })
