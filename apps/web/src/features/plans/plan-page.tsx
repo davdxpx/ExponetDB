@@ -45,7 +45,7 @@ import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { type Me, useMe } from '../../lib/session/guard.tsx'
 import { NotFoundPage } from '../../shell/not-found.tsx'
-import { useGrantApprovable } from '../break-glass/plan-grant.tsx'
+import { type GrantRefusal, useGrantRefusal } from '../break-glass/plan-grant.tsx'
 import { BreakGlassPlanPanel } from '../break-glass/plan-panel.tsx'
 import { VerifyAgainAction } from '../changes/operation-actions.tsx'
 import { ViewSqlButton } from '../migrations/bundle-sheet.tsx'
@@ -204,7 +204,7 @@ function ValidPlanPage({ planId }: { readonly planId: string }): ReactNode {
   const operationRead = useQuery(operationQuery(client, operationId ?? ''))
 
   // An approval of a plan made under a grant is offered only until the grant ends (UXT-4 N3).
-  const grantOpen = useGrantApprovable(value?.item?.breakGlass ?? value?.plan.breakGlass)
+  const grantRefused = useGrantRefusal(value?.item?.breakGlass ?? value?.plan.breakGlass)
 
   if (notFound) return <NotFoundPage />
 
@@ -212,7 +212,14 @@ function ValidPlanPage({ planId }: { readonly planId: string }): ReactNode {
   const decision =
     value === undefined
       ? undefined
-      : decisionStateOf(value, operationRead.data, stale, acknowledged, setAcknowledged, grantOpen)
+      : decisionStateOf(
+          value,
+          operationRead.data,
+          stale,
+          acknowledged,
+          setAcknowledged,
+          grantRefused,
+        )
   const refetch = (): void => {
     void queryClient.invalidateQueries({ queryKey: planKeys.detail(planId) })
     void queueRead.refetch()
@@ -281,7 +288,7 @@ function decisionStateOf(
   stale: boolean,
   acknowledged: string | null,
   setAcknowledged: (key: string | null) => void,
-  grantOpen = true,
+  grantRefused?: GrantRefusal,
 ): PageDecision {
   const { plan, item } = data
   const eligibility: ApprovalEligibility | null =
@@ -291,7 +298,8 @@ function decisionStateOf(
         ? null
         : { canApprove: false, reason: null }
   const pending = item !== undefined || data.queueFailed || operation?.state === 'awaiting_approval'
-  const offered = item !== undefined && hashKnown(plan.planHash) && !stale && grantOpen
+  const offered =
+    item !== undefined && hashKnown(plan.planHash) && !stale && grantRefused === undefined
   const key = item === undefined ? null : `${item.operationId}\n${plan.planHash}`
   const selfApproval = item?.ownPlan === true
   const acknowledgedSelfApproval = selfApproval && key !== null && acknowledged === key
@@ -300,7 +308,7 @@ function decisionStateOf(
       eligibility,
       pending,
       offered,
-      ...(grantOpen ? {} : { grantEnded: true }),
+      ...(grantRefused === undefined ? {} : { grantRefused }),
       acknowledgement:
         selfApproval && key !== null
           ? {

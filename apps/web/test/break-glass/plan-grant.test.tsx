@@ -215,6 +215,14 @@ describe('a plan made under a break-glass grant (UXT-4 N3)', () => {
     expect(row).not.toHaveTextContent(/ended/)
     expect(row).toHaveTextContent(REMEDIATION)
     expect(within(header()).queryByRole('button', { name: 'Approve' })).toBeNull()
+    // The approvals check says the same, not that the grant ended (REV-BGUI R4-1).
+    const approvals = document.querySelector(
+      '[data-plan-checklist] [data-check="approvals"]',
+    ) as HTMLElement
+    expect(approvals).toHaveTextContent(
+      'The break-glass grant this plan was made under can no longer be used, so no approval is offered.',
+    )
+    expect(approvals).not.toHaveTextContent(/ended/)
     cleanup()
     const world = new World()
     world.queue = [hostileItem({ breakGlass: unusable } as Partial<ApprovalQueueItem>)]

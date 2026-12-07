@@ -81,34 +81,72 @@ export function needsManage<T>(r: Result<T>): Result<T> {
   return { ...r, error: { ...r.error, details: { ...details, requiredScope: 'policy.manage' } } }
 }
 
-const APPLY_PROD = 'migrations.apply:prod'
+const APPLY_PROD: string = 'migrations.apply:prod'
+const APPLY_NONPROD: string = 'migrations.apply:nonprod'
+
+/**
+ * The apply scopes the activated targets need (REV-BGUI R4-2): `:nonprod` for a target whose
+ * tier is exactly `nonprod`, `:prod` for every other tier (fail closed). Tiers not known (the
+ * read failed) need both.
+ */
+export function applyScopesFor(tiers: readonly string[] | undefined): string[] {
+  if (tiers === undefined || tiers.length === 0) return [APPLY_PROD, APPLY_NONPROD]
+  const needed = new Set(tiers.map((tier) => (tier === 'nonprod' ? APPLY_NONPROD : APPLY_PROD)))
+  return [APPLY_PROD, APPLY_NONPROD].filter((scope) => needed.has(scope))
+}
 
 /**
  * What `activate` says about the apply (UXT-4 N8): the activation grants no scope, and applying
- * on production needs `migrations.apply:prod`. When the stored sign-in lacks it, the sign-in
- * hint asks for it together with every scope already granted (REV-BGUI R3-3): `login --scope`
- * replaces the set, and a responder must not lose `breakglass.activate` (their own revoke needs
- * it) or `targets.read` and `migrations.plan`.
+ * needs the apply scope of each activated target's tier (`needed`, R4-2). When the stored
+ * sign-in lacks one, the sign-in hint asks for it together with every scope already granted
+ * (REV-BGUI R3-3): `login --scope` replaces the set, and a responder must not lose
+ * `breakglass.activate` (their own revoke needs it) or `targets.read` and `migrations.plan`.
  */
-export function applyScopeLines(granted: readonly string[] | undefined, on: string): string[] {
-  const sentence =
-    'Applying the plan needs the apply scope of the target (migrations.apply:prod on production).'
-  if (granted?.includes(APPLY_PROD) === true) return [sentence]
+export function applyScopeLines(
+  granted: readonly string[] | undefined,
+  on: string,
+  needed: readonly string[] = [APPLY_PROD],
+): string[] {
+  const sentence = `Applying the plan needs ${needed.join(' and ')}.`
+  const missing = needed.filter((scope) => granted?.includes(scope) !== true)
+  if (granted !== undefined && missing.length === 0) return [sentence]
   // Without the stored grant (another sign-in method) the set to keep is not known here.
   if (granted === undefined) return [`${sentence} Check your scopes with: exponetdb auth scopes`]
-  const hint = scopeHint(granted, [APPLY_PROD], on)
-  const login = hint.at(-1)
+  const login = scopeHint(granted, missing, on).at(-1)
   return login === undefined
     ? [sentence]
     : [`${sentence} Your sign-in lacks it; sign in again, keeping your scopes, with: ${login}`]
 }
 
-async function applyScopeHint(ctx: RunContext, remote: Remote): Promise<string[]> {
-  if ((remote.profile?.auth.method ?? 'oauth') !== 'oauth') return applyScopeLines(undefined, '')
+/** The tiers of the activated grants, from the person's own active grants; undefined if unread. */
+async function activatedTiers(
+  remote: Remote,
+  grantIds: readonly string[],
+): Promise<string[] | undefined> {
+  const read = await remote.sdk
+    .call('listMyBreakGlassGrants', { query: { state: 'active' } as never })
+    .catch(() => undefined)
+  if (read === undefined || !read.ok) return undefined
+  const tiers = grantIds.map(
+    (id) => read.value.items.find((g: Grant) => g.grantId === id)?.target.tier,
+  )
+  return tiers.every((tier) => tier !== undefined) ? (tiers as string[]) : undefined
+}
+
+async function applyScopeHint(
+  ctx: RunContext,
+  remote: Remote,
+  grantIds: readonly string[],
+): Promise<string[]> {
+  const needed = applyScopesFor(await activatedTiers(remote, grantIds))
+  if ((remote.profile?.auth.method ?? 'oauth') !== 'oauth') {
+    return applyScopeLines(undefined, '', needed)
+  }
   const stored = await ctx.tokens.read(remote.server).catch(() => undefined)
   return applyScopeLines(
     stored === undefined ? undefined : scopeList(stored.scope),
     ` --server ${remote.server}`,
+    needed,
   )
 }
 
@@ -404,7 +442,11 @@ export const breakGlassCommands: readonly CommandSpec[] = [
         }
       }
       const a = must(answer)
-      const applyHint = await applyScopeHint(ctx, remote)
+      const applyHint = await applyScopeHint(
+        ctx,
+        remote,
+        a.grants.map((g) => g.grantId),
+      )
       return result({
         command: 'break-glass activate',
         data: a,
