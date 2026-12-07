@@ -21,7 +21,7 @@ Labels as in the initiative's [README](../README.md): **IMPLEMENTED**, **TESTED 
   `role_bindings_owner_never_expires`, `role_bindings_expiry_after_creation`, partial index for
   the sweep, guard `auth.role_binding_expiry_guard()` (end fixed after insert, at most 366 days
   ahead, `expired` only after the end and without an operation).
-- **Planning**: `POST /role-bindings` takes `validForMinutes` (15 to 525,600), `purpose:
+- **Planning**: `POST /role-bindings` takes `validForMinutes` (30 to 525,600; 15 before REV-ACC R-7), `purpose:
   incident`, `reason`. The end is computed on the database clock and stored in the plan content
   (`expiresAt`), so the hash, the review and the audit name the instant. The owner role never
   ends. A plan applied after its end is `PLAN_STALE` (binding `expiresAt`).
@@ -232,3 +232,67 @@ bundle order is fixed and single-headed again. Results on the final tree: typech
 `apps/server` unit 227 and integration 481, `apps/web` 2569, `packages/contracts` 231,
 `bun run test:e2e` 52, web build entry 299.7 of 308.0 kB.
 
+## 8. Round-2 walkthroughs (UXT-3, UXT-4 on `main` 694e65c9): server, contract and CLI part
+
+The branch was fast-forwarded to `origin/main` (`694e65c9`, after #87). The Web App part waits
+for WEB-1 (catalog split).
+
+| Finding | Server, contract and CLI resolution | Web part |
+|---|---|---|
+| UXT-3 N-1 (P2): the incident role that reads rows also plans and applies migrations, unsaid | The binding plan's summary carries "What the role allows there" (the role's permissions); [OD-96](../../../00-product/open-decisions.md#od-96-a-built-in-incident-role-that-reads-rows-and-nothing-more) opened (a rows-only role: options, default (b) disclosure). | the form names the permissions before planning |
+| UXT-3 N-2 (P2): plan and confirmation of a time-bound grant show no end, purpose or reason | Summary sentence "… until {ends} [as incident access]" or "… with no end", facts "Access ends", "Purpose", "Reason". | rendered from the summary |
+| UXT-3 N-3 (P2): "Remove the role not named … on an unknown scope" | The removal summary reads the binding's role, scope and end. | rendered from the summary |
+| UXT-3 N-4 (P2), UXT-4 N2 (P2): a person never sees their access end, and after it ends sees "Page not found" | `GET /me`: own bindings with `scopeName` and `expiresAt`, `recentlyEnded` (own bindings ended in the last 7 days); every binding view carries `scopeName`; CLI `access bindings` shows the scope name and an `ENDS` column. | account page and "your access to X ended at T" in place of "not found" when `recentlyEnded` names the target |
+| UXT-4 N1 (P2): three different minimum ends | One minimum, 30 minutes: contract, server and docs agree (the report said 15 before R-7). | the form's shortest end becomes 30 minutes |
+| UXT-3 N-13 (P3), UXT-4 N14 (P3): a staging grant framed as production | `coversProduction` is read from the registry for target and environment scopes (`false` for nonprod, so the frame says not production); global, product and project scopes stay `true` (fail closed); removal plans carry it too. | none needed |
+| UXT-3 N-7 (P3): the review shows only a pseudonym for the granter | `grantedBy.displayName` in the access review. | shown next to the label |
+
+Tests: `apps/server/test/http-approval-ux.int.test.ts` (summary facts of a plain, an incident
+and a removal plan; production flag of a production and a staging grant),
+`packages/auth/test/binding-expiry.int.test.ts` (`recentlyEnded` after the end),
+`packages/auth/test/access-review.int.test.ts` (own bindings with scope names, granter name),
+`apps/cli/test/backups.test.ts` (bindings list with scope name and `ENDS`).
+
+Not done, with the reason:
+
+- **UXT-3 N-12 and UXT-4 N14 (plan subject without the target)**: putting a target-scoped
+  binding's target into the plan subject would change which people may read the plan and which
+  policy rules apply to it (the access plans are judged at the installation). That is a
+  decision for the approvals and access owners, not a P3 fix. The frame itself is corrected by
+  N-13.
+- **UXT-3 N-6, N-8, N-9, N-10, N-11**: refusal texts and break-glass wording (WEB, BG, AGT).
+
+## 9. Review REV-ACC round 5 (on `baba2ea0`: merge, no P0 to P2) and its P3s
+
+| Finding | Resolution | Proof |
+|---|---|---|
+| R-16: an empty environment could be re-tiered after a plan said "production: no" | An environment scope reports its tier only while it holds a live target; otherwise `unknown` (treated as production). | `access-review.int.test.ts`: an environment with a target is `false`, an empty one is `unknown` before and after re-tiering. |
+| R-17: a service account's "allows" list named human-only permissions | The list leaves out the human-only permissions for a service account. | `http-approval-ux.int.test.ts`: an operator binding for a service account lists `nodes.operate`, not `plans.approve`, `restore.execute` or `diagnostics.read_sensitive`. |
+| R-18: `/me` read the whole binding history | `recentlyEndedBindings`: the 7-day window on the database clock and `LIMIT 50` in SQL. | `binding-expiry.int.test.ts`: a binding ended 8 days ago is not listed. |
+| Pre-existing (Wave 3A): `GET /role-bindings` cut at `limit` with `nextCursor` always null | `pageRoleBindings`: state filter in SQL, `limit + 1`, keyset cursor `rb1_…`, foreign cursor `VALIDATION_FAILED`; the CLI `access bindings` follows it. | `access-review.int.test.ts` (more than 520 bindings over pages of 100), `http-auth.int.test.ts` (REST pages), `apps/cli/test/backups.test.ts` (`--all` reads both pages, `--limit 1` names `--cursor`). |
+
+
+## 10. Round-2 walkthroughs: the Web App part (after WEB-1, `main` 53eceba3)
+
+`origin/main` (`53eceba3`, WEB-1 #95 and #94) was merged; the messages live in the per-area
+chunks (`apps/web/src/lib/i18n/chunks.ts`): the binding form and the access review in `admin`
+(`accessLifecycle`), the account page in `auth` (`account`), the target page in `app` (`target`).
+
+| Finding | Web App resolution | Proof (`apps/web/test/`) |
+|---|---|---|
+| UXT-4 N1: three minimum ends | The binding form offers "After 30 minutes" (the server minimum) as the shortest end. | `access/access-lifecycle.test.tsx`: the options start `''`, `30`, `60`; `validForMinutes: 30` is sent. |
+| UXT-3 N-1: the role's reach unsaid before planning | "What this role allows (n permissions)": a disclosure under the role's description listing its permissions from `GET /roles`; the plan names them too. | `access/access-lifecycle.test.tsx`: the developer role lists `targets.read` and `migrations.plan`; axe clean. |
+| UXT-3 N-4, UXT-4 N2: a person never sees their access or its end | The account page's "Your access": each live binding with role, scope name (untrusted-name pattern; "Everything (global)"; a scope the registry no longer names is said so) and its end or "No end"; "Recently ended" lists `recentlyEnded` with when and whether the end passed or it was removed; a server without `recentlyEnded` shows no such part. | `account/account-page.test.tsx`: two live, two ended, markup in a scope name stays text, axe clean; the empty and absent cases. |
+| UXT-3 N-4, UXT-4 N2: "Page not found" after access ends | A target path the server does not show reads `/me` afresh once; when a recently ended own binding covers the path (target path, `product/environment`, `product/project`, product slug, or global) and no live own binding covers it, the page says "Your access ended" with the role, when and whether it reached its end or was removed, and links to the account page. Every other path keeps the one "Page not found" (UXT-3 F-7), so nothing is told to someone who never held access there. | `target/layout.test.tsx`: an expired target binding, removed environment, project and product bindings; a different path, a live covering binding and a server without `recentlyEnded` keep "Page not found". |
+| UXT-3 N-7: only a pseudonym for the granter | The review card shows the granter's display name (untrusted-name pattern) beside the audit label; the label alone without a name; "First-owner setup" for bootstrap. | `access/access-lifecycle.test.tsx`: hostile name inert, label shown, no name falls back to the label. |
+
+Checks on the merge plus this part: web 2771 tests (194 files, incl. `i18n/catalog-chunks` and
+module-scope keys), the build with budgets (catalog-admin 16.7 of 20 kB, catalog-auth 6.4 of 8 kB,
+catalog-app 34.6 of 40 kB), typecheck, check, boundaries, `golden:history origin/main` (no MCP pin
+change), `verify:generated`.
+
+### 10.1 Review REV-ACC round 6 (on `c874edb3`: merge, no P0 to P2) and its P3
+
+| Finding | Resolution | Proof |
+|---|---|---|
+| R-19: an ended global or product binding made even a nonexistent path under it say "Your access ended" | Only an ended **target** binding proves the path named a database; it keeps "Your access ended". Under an ended global, product, project or environment binding the page says "Your access here may have ended": there is no database to show at this address, the role and scope kind that ended and when, and the same hint as "page not found". | `target/layout.test.tsx`: every broad scope hedges with the not-found hint; a path that never existed under an ended product binding hedges and never says "covered this database". |

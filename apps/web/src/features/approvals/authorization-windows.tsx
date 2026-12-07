@@ -3,7 +3,7 @@ import { Button, Checkbox } from '@exponetdb/ui'
 import { PlanSetImpactBlock } from '@exponetdb/ui-data'
 import {
   ConfirmDialog,
-  ObservedTime,
+  DeadlineTime,
   ReadableView,
   TierChip,
   UntrustedName,
@@ -158,7 +158,8 @@ export function AuthorizationWindows(): ReactNode {
                 className="flex flex-wrap items-center gap-2 text-sm"
               >
                 <span>{t('windows.item', { uses: window.uses, max: window.maxUses })}</span>
-                <ObservedTime observedAt={window.expiresAt} withDate />
+                {/* A window's end lies ahead: a deadline, never "dated in the future" (WEB-1). */}
+                <DeadlineTime at={window.expiresAt} withDate />
                 <ConfirmDialog
                   trigger={
                     <Button variant="default" size="small">

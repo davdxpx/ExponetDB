@@ -309,6 +309,26 @@ export function usesOf(grant: { readonly uses: number; readonly maxUses: number 
     : t('breakGlass.banner.mineUses', { uses: grant.uses, max: grant.maxUses })
 }
 
+/** A person as the break-glass reads name them: `identityId` with the audit's label when sent. */
+export interface PersonRef {
+  readonly identityId: string
+  readonly label?: string | null | undefined
+}
+
+/** The audit's pseudonym ("human #1", UXT-4 N6): exactly that shape, nothing else from the server. */
+const PERSON_LABEL = /^(human|service) #[0-9]{1,12}$/
+
+/**
+ * A person in words (UXT-4 N6): "You" for the viewer, else the audit's label ("human #1") that
+ * the audit page and the server use, and only when the server sent none the raw identity id.
+ */
+export function personText(person: PersonRef | null, viewer?: string): string {
+  if (person === null) return t('breakGlass.someone')
+  if (viewer !== undefined && person.identityId === viewer) return t('breakGlass.you')
+  const label = person.label
+  return typeof label === 'string' && PERSON_LABEL.test(label) ? label : person.identityId
+}
+
 export function grantPath(grantId: string): string | undefined {
   return GRANT_ID_PATTERN.test(grantId) ? `/settings/break-glass/${grantId}` : undefined
 }
@@ -442,12 +462,7 @@ export function notificationText(
   const target = n.subject.targetPath ?? n.subject.targetId ?? '?'
   switch (n.kind) {
     case 'breakglass.activated': {
-      const who =
-        n.subject.activatedBy === null
-          ? t('breakGlass.someone')
-          : n.subject.activatedBy.identityId === viewer
-            ? t('breakGlass.you')
-            : n.subject.activatedBy.identityId
+      const who = personText(n.subject.activatedBy, viewer)
       return t('breakGlass.banner.activated', {
         target,
         who,

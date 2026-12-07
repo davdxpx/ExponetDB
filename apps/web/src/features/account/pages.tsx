@@ -27,6 +27,7 @@ import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
 import { FeedbackLines, useFeedback } from '../sign-in/feedback.tsx'
 import { TimeText } from '../sign-in/time-text.tsx'
+import { AccessSection } from './access-section.tsx'
 import { GrantsSection } from './grants-section.tsx'
 import { IdentitySection } from './identity-section.tsx'
 import { activityQuery, grantsQuery } from './keys.ts'
@@ -45,6 +46,7 @@ export function ProfilePage(): ReactNode {
     <div className="flex flex-col gap-8">
       <FeedbackLines feedback={feedback} />
       <IdentitySection me={me} />
+      <AccessSection me={me} />
       <ProfileSection me={me} writer={writer} feedback={feedback} />
     </div>
   )
