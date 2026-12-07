@@ -136,6 +136,10 @@ export const sqlMessages = {
   'sql.class.readPathAdmitted':
     'The whole text is one statement the read path admits. This is the parser only: the server still checks your permission, the tier and the target.',
   'sql.class.readPathRefused': 'Not admitted on the read path: {code} ({reason}).',
+  'sql.class.draftChanges':
+    'This text changes the database: it becomes a migration plan and never runs from here.',
+  'sql.class.draftReadsOnly':
+    'This text only reads: Query mode runs it. As a draft it would become a migration that changes nothing.',
   'sql.class.readPathRefusedNoReason': 'Not admitted on the read path.',
   'sql.class.counts': '{count} statements.',
   'sql.class.listLabel': 'Statements',
@@ -212,6 +216,11 @@ export const sqlMessages = {
 
   // The side panel.
   'sql.side.label': 'Saved queries and history',
+  'sql.side.tabs': 'Saved queries, history and templates',
+  'sql.read.notPermitted':
+    'Running and explaining SQL here needs the permission data.read on this database ({tier}). You can still write SQL, save it and use the templates; ask an owner or administrator for access.',
+  'sql.read.notPermittedList':
+    'The saved queries and the history of this database need the permission data.read here; ask an owner or administrator for access.',
   'sql.list.more': 'Show more',
   'sql.history.title': 'History',
   'sql.history.what': 'Query history',

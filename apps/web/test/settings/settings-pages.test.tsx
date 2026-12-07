@@ -323,6 +323,17 @@ describe('a new environment', () => {
 })
 
 describe('the policies page', () => {
+  it('gives every button of the page a name (UXT-2 round 2 F14)', async () => {
+    mountApp('/settings/policies', settingsWorld())
+    await waitFor(() => {
+      if (document.getElementById('policy-rules') === null) throw new Error('no rules')
+    })
+    const unnamed = screen
+      .queryAllByRole('button', { name: '' })
+      .map((button) => button.outerHTML.slice(0, 200))
+    expect(unnamed).toEqual([])
+  })
+
   it('shows who reads rows on each tier and the targets with their own setting', async () => {
     const world = settingsWorld()
     const { container } = mountApp('/settings/policies', world)

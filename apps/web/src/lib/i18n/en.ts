@@ -32,6 +32,7 @@ import { migrationRecoveryMessages } from './messages/migration-recovery.ts'
 import { migrationReviseMessages } from './messages/migration-revise.ts'
 import { nodeEnrollmentMessages } from './messages/node-enrollment.ts'
 import { oauthMessages } from './messages/oauth.ts'
+import { operationFailureMessages } from './messages/operation-failure.ts'
 import { planLineageMessages } from './messages/plan-lineage.ts'
 import { planLintMessages } from './messages/plan-lint.ts'
 import { plansMessages } from './messages/plans.ts'
@@ -39,6 +40,7 @@ import { projectsMessages } from './messages/projects.ts'
 import { refusalMessages } from './messages/refusals.ts'
 import { repositoryLifecycleMessages } from './messages/repository-lifecycle.ts'
 import { resourceFormMessages } from './messages/resource-forms.ts'
+import { rollbackDraftMessages } from './messages/rollback-draft.ts'
 import { schemaMessages } from './messages/schema.ts'
 import { sessionEndedMessages } from './messages/session-ended.ts'
 import { settingsMessages } from './messages/settings.ts'
@@ -79,6 +81,7 @@ export const CATALOG_PARTS = {
   breakGlass: breakGlassMessages,
   breakGlassShell: breakGlassShellMessages,
   dialogs: dialogMessages,
+  operationFailure: operationFailureMessages,
   settings: settingsMessages,
   resourceForms: resourceFormMessages,
   accessDetail: accessDetailMessages,
@@ -93,6 +96,7 @@ export const CATALOG_PARTS = {
   migrationFailure: migrationFailureMessages,
   migrationRecovery: migrationRecoveryMessages,
   migrationRevise: migrationReviseMessages,
+  rollbackDraft: rollbackDraftMessages,
   nodeEnrollment: nodeEnrollmentMessages,
   planLineage: planLineageMessages,
   planLint: planLintMessages,
@@ -125,6 +129,7 @@ export const en = {
   ...breakGlassMessages,
   ...breakGlassShellMessages,
   ...dialogMessages,
+  ...operationFailureMessages,
   ...settingsMessages,
   ...resourceFormMessages,
   ...accessDetailMessages,
@@ -139,6 +144,7 @@ export const en = {
   ...migrationFailureMessages,
   ...migrationRecoveryMessages,
   ...migrationReviseMessages,
+  ...rollbackDraftMessages,
   ...nodeEnrollmentMessages,
   ...planLineageMessages,
   ...planLintMessages,

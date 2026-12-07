@@ -62,6 +62,7 @@ const migrationsMessages = {
   'migrations.counters': 'Ledger counters',
   'migrations.counter.applied': 'Applied',
   'migrations.counter.imported': '{count} imported from a legacy ledger',
+  'migrations.counter.reverted': '{count} rolled back, not counted',
   'migrations.counter.verified': 'Verified',
   'migrations.counter.verificationPending': 'Not verified yet',
   'migrations.counter.failed': 'Verification failed',

@@ -70,6 +70,10 @@ export function SessionsSection({
                     <span>
                       {t('account.session.since')} <TimeText value={session.createdAt} />
                     </span>
+                    {/* The idle end comes first: it is the one that ends a session early (F8). */}
+                    <span data-idle-ends="true">
+                      {t('account.session.idleEnds')} <TimeText value={session.idleExpiresAt} />
+                    </span>
                     <span>
                       {t('account.session.ends')} <TimeText value={session.expiresAt} />
                     </span>

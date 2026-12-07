@@ -661,6 +661,7 @@ describe('the operation page', () => {
           statementIndex: 0,
           condition: 'lock_not_available',
           nextSteps: ['retry', 'revise', 'discard', 'fix_forward'],
+          failureKind: 'transient',
         },
         {
           migrationId: '01M4S9000000000000000000AC',
@@ -686,6 +687,10 @@ describe('the operation page', () => {
         name: 'Open the pending migrations',
       }),
     ).toHaveAttribute('href', expect.stringMatching(/\/migrations\?view=pending$/))
+    // The server's failure kind words the retry (UXT-1 round 2 N-02): transient clears by itself.
+    const retry = first.querySelector('[data-step="retry"]') as HTMLElement
+    expect(retry).toHaveAttribute('data-failure-kind', 'transient')
+    expect(retry).toHaveTextContent('The failure is transient')
     expect(first.querySelector('[data-step="discard"]')).toBeNull()
     expect(
       within(first.querySelector('[data-step="fix_forward"]') as HTMLElement).getByRole('link', {
@@ -701,6 +706,189 @@ describe('the operation page', () => {
       }),
     ).toHaveAttribute('href', expect.stringMatching(/\/migrations\?view=history$/))
     expect(second.querySelector('[data-step="revise"]')).toBeNull()
+  })
+
+  it('says what the prepare step of Verify again does: up.sql never runs (UXT-1 round 2 N-11)', async () => {
+    const world = worldWith({
+      kind: 'migration.verify',
+      steps: [{ index: 0, name: 'prepare', state: 'succeeded', startedAt: null, finishedAt: null }],
+    } as never)
+    const { frame } = await openOperation(world)
+    expect(frame.textContent).toContain('up.sql never runs here')
+  })
+
+  it('words a retry by the failure kind the server sends, never transient for a server problem (N-02)', async () => {
+    const failed = (failureKind?: string) => ({
+      migrationId: '01M4S9000000000000000000AB',
+      name: 'disk_full',
+      applyOutcome: 'not_applied',
+      verificationOutcome: 'not_applicable',
+      errorCode: 'MIGRATION_EXECUTION_FAILED',
+      sqlstate: '53100',
+      statementIndex: 0,
+      nextSteps: ['retry', 'revise', 'discard'],
+      ...(failureKind === undefined ? {} : { failureKind }),
+    })
+    for (const [kind, text] of [
+      ['environment', 'once that is fixed on the server'],
+      ['unknown', 'once the cause is gone'],
+      [undefined, 'once the cause is gone'],
+    ] as const) {
+      const world = worldWith({
+        state: 'failed',
+        applyOutcome: 'not_applied',
+        migrations: [failed(kind)],
+      } as never)
+      const { frame } = await openOperation(world)
+      const retry = frame.querySelector('[data-step="retry"]') as HTMLElement
+      expect(retry, String(kind)).toHaveTextContent(text)
+      expect(retry).not.toHaveTextContent('transient')
+      cleanup()
+    }
+  })
+
+  it("shows the server's message, remediation and next step for a code it has no words for (UXT-4 round 2 N4)", async () => {
+    const world = worldWith({
+      state: 'canceled',
+      applyOutcome: 'not_started',
+      verificationOutcome: 'not_applicable',
+      errorCode: 'SOME_FUTURE_CODE',
+      failure: {
+        code: 'SOME_FUTURE_CODE',
+        message: 'The grant this plan was made under ended.',
+        remediation: 'Plan the change again without the grant.',
+      },
+      nextAction: 'replan',
+    } as never)
+    const { frame } = await openOperation(world)
+    const block = frame.querySelector('[data-operation-block="error"]') as HTMLElement
+    expect(block.querySelector('[data-error-text]')).toHaveTextContent(
+      'The server says: The grant this plan was made under ended.',
+    )
+    expect(block.querySelector('[data-error-remediation]')).toHaveTextContent(
+      'Plan the change again without the grant.',
+    )
+    expect(block.querySelector('[data-error-next]')).toHaveTextContent(
+      'Next step: Create a new plan for this change.',
+    )
+    expect(block).not.toHaveTextContent('does not know this code')
+    // A canceled operation that never applied says its checks did not run (round 2 F4).
+    expect(frame).toHaveTextContent('Nothing was applied, so the checks did not run.')
+  })
+
+  it('shows the remediation of a known code too, without a reason', async () => {
+    const world = worldWith({
+      state: 'failed',
+      applyOutcome: 'not_started',
+      verificationOutcome: 'not_applicable',
+      errorCode: 'BREAK_GLASS_GRANT_ENDED',
+      failure: {
+        code: 'BREAK_GLASS_GRANT_ENDED',
+        message: 'ignored for a known code',
+        remediation: 'Plan the change again without the grant.',
+      },
+      nextAction: 'replan',
+    } as never)
+    const { frame } = await openOperation(world)
+    const block = frame.querySelector('[data-operation-block="error"]') as HTMLElement
+    expect(block.querySelector('[data-error-text]')).not.toHaveTextContent('The server says')
+    expect(block.querySelector('[data-error-remediation]')).toHaveTextContent(
+      'Plan the change again without the grant.',
+    )
+    expect(block.querySelector('[data-error-next]')).not.toBeNull()
+  })
+
+  it('counts a failed verify.sql check in its own layer and says what to do next (UXT-1 N-01)', async () => {
+    const layer = (status: string, checks: number, failed: number) => ({
+      status,
+      checks,
+      failed,
+      firstFailure: null,
+    })
+    const world = worldWith({
+      state: 'verification_failed',
+      applyOutcome: 'applied',
+      verificationOutcome: 'failed',
+      verifications: [
+        {
+          verificationId: 'vrf_01JZ00000000000000000000V1',
+          migrationId: '01M96F3AAAAAAAAAAAAAAAAAAA',
+          status: 'failed',
+          structural: { ...layer('passed', 4, 0), excused: 0 },
+          runtime: layer('failed', 1, 1),
+          engine: layer('skipped', 0, 0),
+        },
+      ],
+    } as never)
+    const { frame } = await openOperation(world)
+    const block = frame.querySelector('[data-operation-block="verification"]') as HTMLElement
+    expect(block.querySelector('[data-verification-layer="structural"]')).toHaveTextContent(
+      'Schema expectations: 0 of 4 failed',
+    )
+    expect(block.querySelector('[data-verification-layer="runtime"]')).toHaveTextContent(
+      'Checks of verify.sql: 1 of 1 failed.',
+    )
+    expect(block.querySelector('[data-verification-layer="engine"]')).toBeNull()
+    const next = block.querySelector('[data-verification-next]') as HTMLElement
+    expect(next).toHaveTextContent('The change is applied and stays applied')
+    expect(within(next).getAllByRole('link').length).toBeGreaterThan(0)
+  })
+
+  it('offers "Correct verify.sql" only with migrations.plan and only for a failed run (REV-WEB1 R3-3)', async () => {
+    const layer = (status: string, checks: number, failed: number) => ({
+      status,
+      checks,
+      failed,
+      firstFailure: null,
+    })
+    const run = (id: string, migrationId: string, status: string) => ({
+      verificationId: id,
+      migrationId,
+      status,
+      structural: { ...layer('passed', 1, 0), excused: 0 },
+      runtime: layer(status === 'failed' ? 'failed' : 'error', 1, status === 'failed' ? 1 : 0),
+      engine: layer('skipped', 0, 0),
+    })
+    const migration = (migrationId: string, name: string) => ({
+      migrationId,
+      name,
+      applyOutcome: 'applied',
+      verificationOutcome: 'failed',
+      errorCode: null,
+      sqlstate: null,
+      statementIndex: null,
+    })
+    const over = {
+      state: 'verification_failed',
+      applyOutcome: 'applied',
+      verificationOutcome: 'failed',
+      migrations: [
+        migration('01M4S9000000000000000000AB', 'wrong_check'),
+        migration('01M4S9000000000000000000AC', 'timed_out'),
+      ],
+      verifications: [
+        run('vrf_01JZ00000000000000000000V1', '01M4S9000000000000000000AB', 'failed'),
+        run('vrf_01JZ00000000000000000000V2', '01M4S9000000000000000000AC', 'error'),
+      ],
+    } as never
+    const denied = await openOperation(worldWith(over))
+    await waitFor(() =>
+      expect(denied.frame.querySelector('[data-operation-block="verification"]')).not.toBeNull(),
+    )
+    expect(denied.frame.querySelector('[data-revise-mode="verify"]')).toBeNull()
+    cleanup()
+
+    const world = worldWith(over)
+    world.permissions = ['migrations.plan']
+    const { frame } = await openOperation(world)
+    const buttons = await waitFor(() => {
+      const found = frame.querySelectorAll('[data-revise-mode="verify"]')
+      if (found.length === 0) throw new Error('no verify revision')
+      return [...found]
+    })
+    expect(buttons.map((b) => b.getAttribute('data-revise'))).toEqual([
+      '01M4S9000000000000000000AB',
+    ])
   })
 
   it('renders a hostile client name as marked text with "name not verified", and a hostile path unlinked', async () => {

@@ -6,12 +6,12 @@ export const draftExecutionMessages = {
   'sql.draft.required': '(required)',
   'sql.draft.role': 'Execution role',
   'sql.draft.role.hint':
-    'The role alias of the project the migration runs as, and the PostgreSQL role it maps to. Part of the checksum, like the defaults of exponetdb.project.yaml.',
-  'sql.draft.role.reading': 'Reading the execution roles of the project.',
+    'The role alias the migration runs as, one of those this database resolves. Part of the checksum, like the defaults of exponetdb.project.yaml.',
+  'sql.draft.role.reading': 'Reading the execution role aliases of this database.',
   'sql.draft.role.none':
-    'The project maps no execution role yet. Enter the alias your project file names (usually migrator); the server refuses an alias the project does not map.',
+    'This database resolves no execution role alias yet. Enter the alias your project file names (usually migrator); the server refuses an alias it does not resolve.',
   'sql.draft.role.unread':
-    'The execution roles of the project could not be read. Enter the alias your project file names (usually migrator).',
+    'The execution role aliases of this database could not be read. Enter the alias your project file names (usually migrator).',
   'sql.draft.searchPath': 'Search path',
   'sql.draft.searchPath.hint': 'Schema names separated by commas, as in the project file.',
   'sql.draft.searchPath.invalid':

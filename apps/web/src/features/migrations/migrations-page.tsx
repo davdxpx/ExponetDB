@@ -171,9 +171,16 @@ function CounterCards({
       label: 'migrations.counter.applied',
       count: counts.applied,
       sub:
-        counts.imported === 0
-          ? undefined
-          : t('migrations.counter.imported', { count: formatCount(counts.imported) }),
+        [
+          counts.imported === 0
+            ? null
+            : t('migrations.counter.imported', { count: formatCount(counts.imported) }),
+          counts.reverted === 0
+            ? null
+            : t('migrations.counter.reverted', { count: formatCount(counts.reverted) }),
+        ]
+          .filter((part) => part !== null)
+          .join(' · ') || undefined,
       href: history({}),
       tone: 'neutral',
     },
