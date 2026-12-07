@@ -514,3 +514,64 @@ revision used a non-default alias.
 | `vitest run test/web-draft-bundles.test.ts` in `tooling` | 6 tests, pass |
 | `vitest run`, full `apps/web` | 195 files, 2788 tests, pass |
 | `bun run test:e2e` (web build with budgets, e2e) | 10 files, 53 tests, pass; entry 228.3 of 260 kB |
+
+## Round 5: delta review `f18ba850` → `c0082e8d`
+
+| | |
+|---|---|
+| Delta | `1d490af4` (verify-mode prefill), `e6de2e63` (merge of `main`), `f06ab3ef` (merge of MIG `a1fff1de`, which carries APR #104 and BG-UI #103, with two conflict resolutions), `c0082e8d` (rendering of MIG's round-2 fields) |
+| Date | 2026-12-07 |
+| Browser | Not re-run: the delta is checked in code, the contracts and the tests (below). |
+
+### Verdict (round 5)
+
+**MERGE.** No P1. One P2 (the rollback plan does not show its declared
+safety) and two P3s can follow the merge.
+
+### (1) The two conflict resolutions lost no APR or BG-UI behavior — CONFIRMED
+
+- **`packages/ui-data/src/plan/apply-verify-indicators.tsx` (APR).** APR's change is `3d0b6160`, inside #104 (`6905e5de`, an ancestor of the MIG parent only). Every one of its 35 added lines is in the merge result `f06ab3ef`, unchanged, and still at `c0082e8d` (checked line by line). WEB-1's "not run after nothing applied" part is kept beside it.
+- **`apps/web/src/features/changes/operation-page.tsx` (BG-UI).** BG-UI's `6d9d353a` added `breakGlassCode()` to show the server remediation and `nextAction` for `BREAK_GLASS_*` codes only. WEB-1's rule (`5b30a34`) shows the remediation whenever the server sends one, the server's message for a code the catalog lacks, and `nextAction` in words for every code. That is a superset, so removing the narrower helper loses nothing. BG-UI's test ("explains an operation its break-glass grant ended before …", `test/changes/operation-page.test.tsx:429-455`) is present with all four assertions unchanged (text, no "does not know this code", remediation, next step "Create a new plan for this change."), and passes.
+- **Assertions changed by the merge** (test diff of `f06ab3ef` against each parent): four `expect` lines differ. None was weakened:
+  - The Promotion "failed read, not empty" test now uses a 503 `STORE_UNAVAILABLE` instead of a 403. A 403 is covered by its own test ("tells a person refused the project stream who can promote", `promotion-page.test.tsx:120-122`, round 2 N-03).
+  - The Notifications nav requirement test now expects `permission:policy.manage` (round 2 F-9).
+  - Two break-glass card texts follow BG-UI's newer wording: "degraded mode was accepted", and "Activated by You" with the id still checked through `title`.
+
+### (2) Deleting `retry-kind.test.ts` drops no needed coverage — CONFIRMED
+
+That test compared the Web's mirrored transient set with the server's rule as text. The mirror itself is gone. The retry is now worded from `MigrationProgress.failureKind`, which the server computes (`application/src/views.ts:1389`: lock timeout → transient, else `failureKindOf(sqlstate)` in `migrations-engine/src/sqlstate.ts:186`). With nothing duplicated, there is nothing to drift. The remaining tests cover each wording: `transient` (`operation-page.test.tsx:664`, `:690-693`), and `environment`, `unknown` and absent (an older server) in "words a retry by the failure kind the server sends, never transient for a server problem" (`:720-748`). `definition` and `data` take the neutral default; they are not named in a test, but they go through the same path as `unknown`. (P3: a one-line case each would pin it.)
+
+### (3) MIG's fields are read as the contract defines them, with one gap
+
+- **`failureKind`**: optional enum of five (`rest/migrations.ts:907`, `:945`). Absent or not worded → neutral text; nothing is invented.
+- **`summary.strongestLock`**: object, `null` ("no statement takes a lock") or absent (plans made before). `strongestLockOf` keeps the three states apart (`plan-model.ts`). A malformed object counts as absent rather than guessed. `on` (untrusted in the contract) goes through `UntrustedName`. `onNewTable` gets the note that the lock waits for nobody and does not count.
+- **`perMigration[].sizes`**: `{status:'read'}` or `{status:'unknown', reason}`. Unknown reads "Not known (`reason`): a rewrite estimate may be missing, never read it as 'no rewrite'". An absent value shows nothing. That is honest.
+- **Step `prepare`**: "Reads the stored bundle and checks the target before the checks run; up.sql never runs here". That matches `reverify.ts:370`, the only operation kind with a step named `prepare` (restore's `prepare` is a restore phase, not an operation step). `stepMeaning` is not keyed by the operation kind (P3).
+
+#### R5-1 (P2) A rollback plan does not show its declared safety — CONFIRMED (code)
+
+- **Where.** `RollbackPlanAnalysisSchema` (`rest/migrations.ts:405-410`) gives a rollback plan its own `safety` (`safe`/`lossy`/`unsafe`, nullable) and `dependents`. `analysisOf` (`apps/web/src/features/plans/plan-model.ts:199-229`) reads `perMigration` and `summary` only. No code in `apps/web` or `packages/ui-data` reads `analysis.safety`; the only `declaredSafety` read is the apply plan's `rollback.available` block.
+- **Why it matters.** failure-and-recovery §3: "Safety classes shown to approvers"; a lossy or unsafe rollback is the reason the plan is critical. "Reads a rollback plan like an apply plan" now draws the statements, drops and locks, but an approver does not see whether the rollback loses data written since apply. Only the raw "Technical details" show it.
+- **Fix.** Read `analysis.safety` (and `dependents`) for `migration.rollback` plans. Show it at the top of the analysis with the §3 meaning (the same three texts as `rollbackDraft.safety.*`), and "not declared" for `null`. Add a page test for `lossy`.
+
+#### R5-2 (P3) A rollback plan prints "(agreement not known)"
+
+- **Where.** `migrationAnalysisOf` (`plan-model.ts:130-140`) derives `disagree` from `compatibility.agreement`. A rollback's per-migration compatibility has `declared` and `observed` only ("there is no agreement", contract comment at `rest/migrations.ts:374-379`), so `disagree` is `null`, and `plan-analysis-block.tsx:405-407` prints "(agreement not known)". That suggests a fact the server failed to send, when the concept does not apply.
+- **Fix.** For `migration.rollback`, leave the agreement clause out, or mark it "not applicable".
+
+### (4) Honest copy — holds
+
+Nothing claims a verification that did not run: the apply/verify indicators still say "not run" when nothing was applied (APR and WEB-1 parts both kept). The `prepare` text says up.sql never runs. The retry text claims "transient" only when the server says so. The verify-mode prefill (`1d490af4`) takes the role, search path and timeouts from the plan that applied the migration (`applied-execution.ts`) and shows them read-only. When that plan cannot be read, or does not name them unambiguously, it stores nothing and says why. That closes my round-4 P3 and fails closed.
+
+### Commands run (round 5, at `c0082e8d`)
+
+| Command | Result |
+|---|---|
+| `bun run --cwd apps/web typecheck` | pass |
+| `bun run check` (Biome, 2702 files) | pass |
+| `bun run boundaries` | holds (44 components) |
+| `bun run ui-safety` / `third-party` | hold (1191 files, 1 exception / 171 files) |
+| `vitest run`, `packages/ui-data` | 41 files, 781 tests, pass |
+| `vitest run`, `packages/ui-patterns` | 95 files, 1164 tests, pass |
+| `vitest run`, full `apps/web` | 197 files, 2828 tests, pass |
+| `bun run test:e2e` | 10 files, 53 tests, pass; entry 228.4 of 260 kB |
