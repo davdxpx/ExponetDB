@@ -169,6 +169,7 @@ export async function planView(q: Queryable, plan: PlanRecord): Promise<PlanView
     `SELECT content_checksum, client_id,
             to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
             to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS expires_at,
+            expires_at <= clock_timestamp() AS past_expiry,
             (SELECT count(*)::int FROM approvals.plan_approvals a
               WHERE a.plan_id = p.plan_id AND a.decision = 'approved') AS given
        FROM operations.plans p WHERE plan_id = $1`,
@@ -202,7 +203,8 @@ export async function planView(q: Queryable, plan: PlanRecord): Promise<PlanView
     kind,
     kindVersion: plan.kindVersion,
     class: cls(plan.actionClass),
-    state: plan.state,
+    // UXT-5 N11: an active plan past its expiry is expired, also before the worker marks it.
+    state: plan.state === 'active' && row.bool('past_expiry') ? 'expired' : plan.state,
     planHash: plan.planHash,
     createdAt: row.text('created_at'),
     expiresAt: row.text('expires_at'),
@@ -364,6 +366,10 @@ export async function operationView(
             (SELECT e.detail->'changedBindings' FROM operations.operation_events e
               WHERE e.operation_id = o.operation_id AND e.detail ? 'errorCode'
               ORDER BY e.event_id DESC LIMIT 1) AS changed_bindings,
+            -- REV-AGT R2 P2-1: who canceled, from the same event (a requester's own cancel only).
+            (SELECT e.detail->>'canceledBy' FROM operations.operation_events e
+              WHERE e.operation_id = o.operation_id AND e.detail ? 'errorCode'
+              ORDER BY e.event_id DESC LIMIT 1) AS canceled_by,
             -- Maturation DBX: the reason the kind reported with the code, from the same event.
             (SELECT e.detail->>'reason' FROM operations.operation_events e
               WHERE e.operation_id = o.operation_id AND e.detail ? 'errorCode'
@@ -517,6 +523,14 @@ export async function operationView(
       errorCode,
       row.json('changed_bindings'),
       row.textOrNull('error_reason'),
+      {
+        approvalOutcome: approval?.outcome,
+        applyOutcome,
+        canceledByRequester:
+          operationState === 'canceled' &&
+          actorId !== null &&
+          row.textOrNull('canceled_by') === actorId,
+      },
     ),
     ...(approval === undefined ? {} : { approval }),
     ...(blockedBy === undefined ? {} : { blockedBy }),
@@ -814,7 +828,9 @@ function actorOf(kind: string, identityId: string | null, via: string): Actor | 
   ) {
     return undefined
   }
-  return { identityId, kind, via }
+  // UXT-5 F8: the policy's own notion (the principal fact `agent`): a person through the
+  // Web App or the CLI is not an agent; every other caller is.
+  return { identityId, kind, via, agent: !(kind === 'human' && (via === 'web' || via === 'cli')) }
 }
 
 type OperationApproval = NonNullable<OperationView['approval']>
@@ -1118,6 +1134,7 @@ export function explainPlan(
                   ? 'Apply it with plan_apply; it then waits for the approval, and you give the approval link to your human.'
                   : 'Apply it with plan_apply before it expires.',
             }
+  const findings = blockingFindings(body)
   return {
     planId: read.id,
     kind: read.kind,
@@ -1129,8 +1146,34 @@ export function explainPlan(
     requirements,
     denials: denials.slice(0, 64),
     warnings: warnings.slice(0, 64),
+    ...(findings.length === 0 ? {} : { findings }),
     resolution,
   }
+}
+
+/** The blocking lint findings of a migration plan's analysis (UXT-5 N9), at most 20. */
+function blockingFindings(
+  body: Readonly<Record<string, JsonValue>>,
+): NonNullable<PlanExplanation['findings']> {
+  const analysis = body['analysis']
+  const per = isJsonObject(analysis) ? analysis['perMigration'] : undefined
+  if (!isJsonArray(per)) return []
+  const out: NonNullable<PlanExplanation['findings']> = []
+  for (const m of per) {
+    if (!isJsonObject(m) || typeof m['migrationId'] !== 'string' || !isJsonArray(m['lint']))
+      continue
+    for (const f of m['lint']) {
+      if (!isJsonObject(f) || f['blocking'] !== true || typeof f['rule'] !== 'string') continue
+      if (out.length === 20) return out
+      out.push({
+        migrationId: m['migrationId'].slice(0, 64),
+        rule: f['rule'].slice(0, 64),
+        message: String(f['message'] ?? '').slice(0, 1024),
+        remediation: typeof f['remediation'] === 'string' ? f['remediation'].slice(0, 512) : null,
+      })
+    }
+  }
+  return out
 }
 
 /**
@@ -1139,11 +1182,53 @@ export function explainPlan(
  * plan the bindings that changed, so an agent learns what changed, not only
  * that it must plan again. Only catalog text, never stored exception text.
  */
+/**
+ * The next step after `OPERATION_CANCELLED`, which two different things write
+ * (REV-AGT R2 P2-1): a cancel before the operation started (its requester's own,
+ * or an approver's rejection: nothing ran), and the executor when its worker
+ * lost the lease while it ran (the state is then `failed`, `needs_attention` or
+ * `verification_failed`, and a non-transactional bundle may be partially
+ * applied). Each gets the text and the recovery its state needs; undefined
+ * leaves the catalog's remediation.
+ */
+function cancelRemediation(
+  state: OperationView['state'],
+  context: {
+    readonly approvalOutcome?: NonNullable<OperationView['approval']>['outcome'] | undefined
+    readonly applyOutcome?: OperationView['applyOutcome'] | undefined
+    readonly canceledByRequester?: boolean
+  },
+): string | undefined {
+  if (state === 'canceled') {
+    // UXT-5 N6: only the cancel event naming the requester is the requester's own.
+    return context.canceledByRequester === true && context.approvalOutcome !== 'rejected'
+      ? 'Canceled by its requester before it started; nothing ran and the plan is consumed. Plan again if the change is still wanted.'
+      : undefined
+  }
+  const lost = 'The worker lost its hold on the operation while it ran.'
+  switch (context.applyOutcome) {
+    case 'not_started':
+    case 'not_applied':
+      return `${lost} Nothing was applied and the plan is consumed. Plan again if the change is still wanted.`
+    case 'partially_applied':
+      return `${lost} Part of the change was applied and nothing was rolled back. Do not plan it again from the start: resume it (migration_resume_plan) or ask your human to reconcile it.`
+    case 'applied':
+      return `${lost} The change was applied; its verification did not finish. Check it with migration_verify, or fix forward; do not apply it again.`
+    default:
+      return `${lost} Whether the change was applied is unknown. Do not plan it again; ask your human to inspect and reconcile the target.`
+  }
+}
+
 export function failureOf(
   state: OperationView['state'],
   errorCode: string | null,
   changed: unknown,
   reported: string | null = null,
+  context: {
+    readonly approvalOutcome?: NonNullable<OperationView['approval']>['outcome'] | undefined
+    readonly applyOutcome?: OperationView['applyOutcome'] | undefined
+    readonly canceledByRequester?: boolean
+  } = {},
 ): { failure?: NonNullable<OperationView['failure']> } {
   if (
     errorCode === null ||
@@ -1154,11 +1239,13 @@ export function failureOf(
   }
   const def = ERRORS[errorCode]
   // A reason the kind reported (maturation DBX, error-model.md §4.2): a snake_case token only, and
-  // for a known setup step its own fix instead of the code's general remediation.
+  // for a known setup step or a reason the guidance names (byReason) its own fix instead of the
+  // code's general remediation.
   const reason = reported !== null && /^[a-z][a-z0-9_]{0,63}$/.test(reported) ? reported : undefined
   const remediation =
     (errorCode === 'PRECONDITION_FAILED' ? preconditionRemediation(reason) : undefined) ??
-    remediationOf(errorCode)
+    (errorCode === 'OPERATION_CANCELLED' ? cancelRemediation(state, context) : undefined) ??
+    remediationOf(errorCode, reason === undefined ? undefined : { reason })
   const bindings = Array.isArray(changed)
     ? changed
         .filter((b): b is string => typeof b === 'string' && /^[a-zA-Z][a-zA-Z0-9.]{0,63}$/.test(b))

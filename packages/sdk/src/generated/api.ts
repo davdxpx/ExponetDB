@@ -33,6 +33,7 @@ export type AccessReviewItem = {
 export type AccessRole = "observer" | "reader" | "verifier" | "operator" | "migrator"
 
 export type Actor = ({
+  readonly agent?: boolean
   readonly identityId: string
   readonly kind: "human" | "service"
   readonly via: "web" | "rest" | "mcp" | "cli" | "ci"
@@ -1211,6 +1212,7 @@ export type DatabaseView = {
   readonly placement: ({
     readonly generation: number
     readonly targetId: string
+    readonly targetState?: "registered" | "active" | "suspended" | "decommissioned"
   }) | null
   readonly state: "registered" | "retired"
 }
@@ -1793,6 +1795,7 @@ export type Installation = {
   readonly installationId?: string
   readonly minCliVersion?: string
   readonly oauthClientRegistration?: "open" | "review"
+  readonly releaseVersion?: string
   readonly version: string
 }
 

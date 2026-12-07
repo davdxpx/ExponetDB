@@ -573,7 +573,17 @@ export const DatabaseViewSchema = z
       })
       .nullable(),
     placement: z
-      .object({ targetId: TargetIdSchema, generation: z.int().min(1) })
+      .object({
+        targetId: TargetIdSchema,
+        generation: z.int().min(1),
+        targetState: z
+          .enum(['registered', 'active', 'suspended', 'decommissioned'])
+          .optional()
+          .meta({
+            description:
+              'The lifecycle state of the placed target: `registered` means its registration is not finished (planning the registration of this database again with the same path resumes it); the other states are a real target.',
+          }),
+      })
       .nullable()
       .meta({ description: 'The target placed on this database now, if any.' }),
     createdAt: TimestampSchema,

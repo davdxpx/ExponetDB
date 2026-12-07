@@ -56,6 +56,7 @@ import {
   freeDatabases,
   registrationTier,
   tierReason,
+  unfinishedRegistration,
 } from './register-model.ts'
 
 interface Values {
@@ -269,12 +270,26 @@ export function RegisterTargetPage(): ReactNode {
                   query={databases}
                   options={freeDatabases(databases.data?.items ?? []).map((d: DatabaseView) => ({
                     id: d.id,
-                    label: d.name,
+                    label: unfinishedRegistration(d)
+                      ? t('register.database.unfinishedOption', { name: d.name })
+                      : d.name,
                   }))}
                   form={form}
                   disabled={values.clusterId === ''}
                   partial={databases.data?.truncated === true}
                 />
+                {database !== undefined &&
+                database.placement !== null &&
+                unfinishedRegistration(database) ? (
+                  <UnfinishedRegistration
+                    targetId={database.placement.targetId}
+                    chosenPath={
+                      product !== undefined && project !== undefined && environment !== undefined
+                        ? `${product.slug}/${project.slug}/${environment.slug}`
+                        : undefined
+                    }
+                  />
+                ) : null}
                 <p className="text-sm text-foreground-light">{t('register.authority')}</p>
               </CardContent>
             </Card>
@@ -365,6 +380,40 @@ function ClusterTier({ cluster }: { readonly cluster: Cluster }): ReactNode {
             : t('register.cluster.changeDeclaration')}
         </Link>
       </p>
+    </div>
+  )
+}
+
+/**
+ * A database placed for a registration that was not finished (UXT-2 round 2 F-N1): which target it
+ * resumes (its path when this person may read it) and that another path is refused.
+ */
+function UnfinishedRegistration({
+  targetId,
+  chosenPath,
+}: {
+  readonly targetId: string
+  readonly chosenPath: string | undefined
+}): ReactNode {
+  const { client } = useApi()
+  const target = useQuery({
+    queryKey: ['register', 'unfinished-target', targetId],
+    queryFn: ({ signal }) =>
+      client.operation('getTarget', { params: { target: targetId }, signal }),
+    enabled: /^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(targetId),
+    retry: false,
+  })
+  const path = target.data?.path
+  return (
+    <div role="note" className="flex flex-col gap-1 text-sm" data-unfinished-registration="">
+      <p>
+        {path === undefined
+          ? t('register.database.unfinishedUnknownPath')
+          : t('register.database.unfinished', { path })}
+      </p>
+      {path !== undefined && chosenPath !== undefined && chosenPath !== path ? (
+        <p className="text-warning">{t('register.database.unfinishedOtherPath', { path })}</p>
+      ) : null}
     </div>
   )
 }

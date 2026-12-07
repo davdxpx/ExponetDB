@@ -202,3 +202,83 @@ The MCP tools whose output carries `PlanView` (`migration_plan`, `migration_roll
 |---|---|---|
 | R7-1 (P3) the late-approval check was a plain read: a revocation committing in between let "approved" through, and dispatch refused later | The approval takes the grant row `FOR SHARE` before it reads the grant's end. To keep the lock order cycle-free, every path that touches a grant row now takes it before plan and operation rows and before the audit chain: a revocation locks its grant first, a revoke-all locks all its grants (grant-id order) before it stops work or writes audit, an acceptance under a grant locks it before `acceptPlan` writes the operation and its audit event, and a batch approval locks the grants of all its plans before its first approval. Identity paths reach grant rows only through the revocation trigger after the identity; the worker never locks a grant row | `http-migrations.int.test.ts` "serializes an approval and a revocation of its grant on the grant row (REV-BG R7-1)": with a revocation holding the grant, the approval waits and then answers `BREAK_GLASS_GRANT_ENDED` (revoked); with an approval holding it, the revocation waits and then cancels the queued operation. Without the approval's lock the test fails (verified) |
 | R7-2 (P3) the docs called the denial audit guaranteed | `authz.denied` is written after the refusal in its own transaction, best effort by design; resources.md, operations-engine.md §8 and §7 above say so | — |
+
+### 7.2 Review round 8 (REV-BG §12, `86cc914a`): verdict MERGE; finding and resolution
+
+| Finding | Resolution | Evidence |
+|---|---|---|
+| R8-1 (P3, failed closed) the worker's lifecycle steps 1 and 2 handled up to 100 grants in one transaction; from the second grant on, the worker held the audit chain while the `breakglass.events` insert took the next grant's key share through its foreign key, so an acceptance or a revoke-all holding that grant for update and then wanting the chain deadlocked with it | Every lifecycle step (expiry, system revocations, reviews due and overdue, escalation, the F-9 sweep, which had the same shape) holds all grant rows it will touch for key share in grant-id order before its first event insert, plan or operation lock and audit event, through `breakglass.hold_rows` in the new additive bundle `breakglass-row-holds` (`01M96G9ST4PVC4CPVXT2PFJSH8`; named `breakglass-worker-grant-hold` with a grants-only function at `68b45bd4`, generalized in round 9 before it reached main; the worker may take no row lock on grants itself). The step keeps its single transaction, so progress and audit semantics are unchanged. The lock order of every path is now identity → grant rows (id order) → plan and operation rows → audit chain, the worker's included; operations-engine.md §8 says so | `http-breakglass.int.test.ts` "R8-1: holds the grant rows of a step before its first audit event": two expired grants, a transaction holds the second for update, the lifecycle runs, the holder then takes the audit chain and commits. Before the fix the worker's step failed with a detected deadlock (`control_store_serialization_failure`, 40P01) (verified); after it both succeed and each grant has its `breakglass.expired` audit event once |
+
+### 7.3 Review round 9 (REV-BG §13, `68b45bd4`): verdict MERGE; finding, sweep and resolution
+
+R9-1 (P3, failed closed): a notification inserted after an audit event takes the recipient's identity key share (chain, then identity), while a sign-out everywhere, `end_for_identity` and the role-binding changes take the identity for update and then the chain. Reproduced as `["A ok","B 40P01"]`; the paths were the worker's system revocations, reviews overdue and escalation, the delivery abandonment, serve's revoke and revoke-all, and the activation.
+
+**Sweep.** Every write in break-glass and notifications, and every path changed in #89 and round 2, was listed with the rows its foreign keys reference and whether it writes them after the audit chain. Only an update lock conflicts with a key share. Of the referenced tables, only identity rows, grant rows, and plan and operation rows are ever locked for update. Activations, channels, notifications, targets and re-authentication events are never locked for update, and sessions only for share.
+
+| Path | Rows referenced after its first audit event (before) | Now |
+|---|---|---|
+| Activation (serve) | recipients' identities (notifications of target 2 on) | recipients and the person held (key share, id order) before `lock_active_owner`; new grants are its own |
+| Revoke (serve) | grant (event), recipients' identities (notification), grant (delivery) | revoker, holder and recipients held, then the grant for update, before any other lock |
+| Revoke-all (serve) | as revoke, per grant, after the previous grant's audit | revoker, every holder and the recipients held, then all grants for update, before any other lock |
+| Approval, batch approval (serve) | the approver's identity (approval row) came after the grant share lock (no chain, but grant → identity against a binding-expiry sweep) | the approver's identity held before the grant rows |
+| Acceptance under a grant (serve) | `breakglass.uses` references the grant (held for update), the plan and its own operation | unchanged; already in order (R7-1) |
+| Worker expiry, sweep of plans | grant events after the previous grant's audit | grants held first (R8-1) |
+| Worker system revocations | grant events; holder and owners (notifications) | owners, admins and holders held, then the grants |
+| Worker reviews due and overdue, escalation | grant events; reviewers (notifications) | reviewers held, then the grants |
+| Delivery abandonment (worker) | owners and admins, the delivery's grant (notifications) | held before the first audit event (after the abandoned delivery rows, which only the worker locks) |
+| Channel operations (worker) | the channel and its own operation (delivery, channel row) | unchanged; neither is locked for update elsewhere |
+| Sign-out everywhere, recovery, erasure, disable, binding changes and sweep (auth) | grant rows through the revocation trigger, after the identity and before their audit | unchanged; in order |
+| Notification acknowledgement, Web proof | no audit in the transaction | unchanged |
+
+**Rule in code.** The four writes that reference an identity or a grant (`recordInProduct`, `queueExternal`, `recordBreakGlassEvent`, `revokeBreakGlassGrant`) take a `RowHold` from `holdRows`. They throw an invariant error when a referenced row was not held. A new path cannot call them without a hold, and a hold that misses a row fails its first test. `holdRows` calls `breakglass.hold_rows(identities, grants)`, which holds identities and then grants for key share, each in id order. With `grantMode: 'update'` it locks the grants for update after the identities. The bundle of R8-1 was generalized from grants only (it has not reached main). The lock-order table is in operations-engine.md §8.
+
+**Evidence.** The new `http-breakglass.int.test.ts` test "R9-1: holds every person it tells before its audit event" holds the grant holder's identity for update, lets an admin revoke the grant, then takes the audit chain. Before the fix the revocation failed with a detected deadlock; after it, both succeed, the revocation is audited once and the holder is told once. The R8-1 test still passes.
+
+### 7.4 Review round 10 (REV-BG §14, `2ea1f140`): verdict MERGE; R10-1 taken
+
+R10-1 (P3): the `RowHold` check covered only the four TypeScript writers, so a later raw insert referencing an identity or a grant after an audit event would not be caught.
+
+**Repository check.** `tooling/checks/row-holds.ts` runs in `bun run boundaries`, which CI runs.
+- **Guarded tables.** They are read from the migrations: every table of the `breakglass` and `notify` schemas with a column referencing `auth.identities` or `breakglass.grants`, plus any table that references `breakglass.grants`. A table created later is covered from its first bundle.
+- **Writes it finds.** Every `INSERT` that writes such a column (all columns when there is no column list) and every `UPDATE` that sets one, in the product TypeScript sources and in the migrations' function bodies.
+- **Passes.** A write passes when its enclosing function calls `hold.requireIdentity` or `hold.requireGrant` before it, or when it is named in `ALLOWED` with its reason.
+- **Fails.** Every other write, and an `ALLOWED` entry that no longer matches a write.
+
+| Allowed write | Why it is safe by its order |
+|---|---|
+| `revokeOtherSessions` → `breakglass.revocations` | the person is locked for update first; the grants are theirs; before the audit |
+| `#boundReauth` → `breakglass.activation_proofs` | its own transaction, no audit event |
+| `acknowledgeNotification` → `notify.acknowledgements` | the acknowledgement row (the acknowledging person) is inserted before the transaction appends `notification.acknowledged`, so its key share comes before the audit chain (reason corrected in round 11) |
+| `countBreakGlassUse` → `breakglass.uses` | the acceptance locked the grant for update before the operation and the audit (R7-1) |
+| `revoke_for_identity` → `breakglass.revocations` (SQL) | runs after the person is locked for update (`end_for_identity`, sign-out, disable, binding change) and before their audit |
+| `bump_signout_epoch`, `lock_active_owner` → `breakglass.signout_epochs` (SQL) | after the person is locked for update, or for share a statement earlier |
+
+**Writers changed with it.** The sweep found three more writers that reference an identity: the grant insert (`identity_id`), the activation insert (`identity_id`) and the review (`reviewed_by`). They now take a `RowHold` too. The grant insert adopts its own new grant into the hold. A review now holds the reviewer's identity before the grant row it updates. Before, an update of the grant row came first, so a self-review of a used-up grant racing the reviewer's own sign-out could close a cycle.
+
+**Evidence.** `tooling/test/row-holds.test.ts` (8 tests) checks that:
+- the repository passes, and the guarded tables and columns are derived from the migrations;
+- each planted violation fails: a raw insert after an audit event in a function, an insert without a column list in a class method, an update setting `reviewed_by` (an update setting `uses` does not count), and two SQL functions in a new bundle, one of them on a new table that references a grant;
+- a writer checking its hold passes;
+- a stale allowed entry fails.
+
+The heuristics have limits. A writer counts as held when any `hold.require…` call precedes the write in its function, not one per referenced column; the runtime `RowHold` check covers the columns. SQL built from fragments that never spell `INSERT INTO <table>` would not be seen. Neither form exists today.
+
+### 7.5 Review round 11 (REV-BG §15, `dbf99108`): verdict MERGE; P3s taken
+
+| Finding | Resolution | Evidence |
+|---|---|---|
+| The `acknowledgeNotification` allowance said its transaction writes no audit event; it does append `notification.acknowledged` | The reason now says what makes it safe: the insert comes before the audit append | §7.4 table, `ALLOWED` in `row-holds.ts` |
+| The check missed quoted and spaced identifiers | Writes and migrations match `"schema"."table"`, `schema . table` and quoted column names. A quoted `REFERENCES` target is found too: `\b` after a closing quote never matched, so it is a lookahead now | test "matches quoted and spaced identifiers, in a write and in a migration" |
+| A write in a module-level SQL constant was attributed to the nearest function before it, which could count it as held | Each write resolves to its enclosing top-level statement: a function, a class method, an arrow function bound to a constant, or a module-level constant. A constant resolves to every function of its file that uses it, and each use is judged on its own. A constant used in no function of its file is reported under `const <NAME>` and needs an explicit allowance | tests "resolves a module-level SQL constant to the functions that use it" (a constant after a held writer, used by one held and one unheld function: only the unheld use fails) and "reports a SQL constant used in no function of its file under the constant" |
+| The check's scope was not stated | operations-engine.md §8: the `breakglass` and `notify` tables, and any table referencing a grant, are checked. Identity-referencing tables elsewhere (`approvals.plan_approvals`, `auth.*`) follow the same order but are not checked; that stays a follow-up | — |
+
+The lock order is unchanged in this round. `tooling/test/row-holds.test.ts` has 11 tests.
+
+### 7.6 Merge of AGT (#97, main `99815b62`)
+
+AGT raised nearly every MCP tool by one version. It pinned `migration_plan`, `migration_rollback_plan`, `plan_get` and `plan_withdraw` at 3 and `migration_resume_plan` at 2, the same numbers this branch had pinned for its own definitions. Main's pins stay. This branch's five definitions are now one above them: 4, 4, 4, 4 and 3, appended to `mcp-tool-versions.json` (history append-only, 5 newly pinned). The catalog digests per grant shape and the replay transcripts are re-recorded on the merged catalog. The bundle chain is unchanged: `breakglass-row-holds` follows `notification-outbox`. AGT's agent flag and cancel texts merged without overlap in code.
+
+### 7.7 Merge of #98 and #100 (main `57e6f039`); `approvable` description (REV-BGUI round 3, R3-2)
+
+The contract description of `PlanBreakGlass.approvable` now names the holder condition: `approvable` is false once the grant was revoked or expired, and also while the grant is still active when its holder is no longer an active owner, as `planGrantStatus` computes it. The text is additive and nothing frozen changed. The field is part of five MCP tool definitions, so their pins are appended once more, never edited: `migration_plan`, `migration_rollback_plan`, `plan_get` and `plan_withdraw` at 5 and `migration_resume_plan` at 4. The catalog digests and replay transcripts are re-recorded. Main brought no Control Store bundle.
+

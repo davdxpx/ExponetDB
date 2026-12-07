@@ -214,6 +214,10 @@
         "anyOf": [
           {
             "properties": {
+              "agent": {
+                "description": "Not a person through the Web App or the CLI (the policy fact agent).",
+                "type": "boolean"
+              },
               "identityId": {
                 "description": "idn_ id (ULID).",
                 "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
@@ -1835,7 +1839,7 @@
             "type": "string"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -3421,7 +3425,7 @@
             "type": "array"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -4884,7 +4888,7 @@
           "endpointHost": {
             "anyOf": [
               {
-                "description": "Endpoint host name (no scheme, port, path or user info).",
+                "description": "Endpoint host name (no scheme, port, path or user info). Reserved suffixes (.local, .localhost, .internal, .invalid, .test, .example) are refused.",
                 "maxLength": 253,
                 "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$",
                 "type": "string"
@@ -5384,7 +5388,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -5456,7 +5460,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -5862,7 +5866,7 @@
           "target": {
             "properties": {
               "path": {
-                "description": "Target path <product>/<project>/<environment>.",
+                "description": "<product>/<project>/<environment>",
                 "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                 "type": "string"
               },
@@ -6682,7 +6686,7 @@
           "target": {
             "properties": {
               "path": {
-                "description": "Target path <product>/<project>/<environment>.",
+                "description": "<product>/<project>/<environment>",
                 "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                 "type": "string"
               },
@@ -6787,7 +6791,7 @@
                 "type": "string"
               },
               {
-                "description": "Target path <product>/<project>/<environment>.",
+                "description": "<product>/<project>/<environment>",
                 "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                 "type": "string"
               }
@@ -8200,6 +8204,16 @@
                     "description": "tgt_ id (ULID).",
                     "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                     "type": "string"
+                  },
+                  "targetState": {
+                    "description": "The lifecycle state of the placed target: `registered` means its registration is not finished (planning the registration of this database again with the same path resumes it); the other states are a real target.",
+                    "enum": [
+                      "registered",
+                      "active",
+                      "suspended",
+                      "decommissioned"
+                    ],
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -9518,7 +9532,7 @@
             "type": "string"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -10516,7 +10530,7 @@
             "type": "string"
           },
           "targetPath": {
-            "description": "Target path <product>/<project>/<environment>.",
+            "description": "<product>/<project>/<environment>",
             "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
             "type": "string"
           }
@@ -10604,7 +10618,7 @@
                 "type": "integer"
               },
               "source": {
-                "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+                "description": "live, sampled, cached, agent_reported or inferred.",
                 "maxLength": 64,
                 "minLength": 1,
                 "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -10700,7 +10714,7 @@
                 "type": "integer"
               },
               "source": {
-                "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+                "description": "live, sampled, cached, agent_reported or inferred.",
                 "maxLength": 64,
                 "minLength": 1,
                 "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -10886,7 +10900,7 @@
             "description": "The oldest health sample behind the health counts; null when no counted target was ever sampled."
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -11383,7 +11397,7 @@
             "type": "string"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -11616,7 +11630,7 @@
                 "type": "string"
               },
               {
-                "description": "Target path <product>/<project>/<environment>.",
+                "description": "<product>/<project>/<environment>",
                 "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                 "type": "string"
               }
@@ -12075,7 +12089,13 @@
             ],
             "type": "string"
           },
+          "releaseVersion": {
+            "description": "The exact product version MAJOR.MAJORFEATURE.FEATURE.PATCH (additive, 2026-12-06; absent on older servers and development builds). Shown instead of `version` where present; it counts on another scale than the CLI's SemVer and is never compared with it.",
+            "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$",
+            "type": "string"
+          },
           "version": {
+            "description": "The server version as SemVer, the shape every released client reads. Since the four-part product version (owner decision of 2026-12-06) it is the projection MAJOR.MAJORFEATURE.FEATURE of `releaseVersion`; a development build reports 0.0.0-dev.",
             "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$",
             "type": "string"
           }
@@ -12120,7 +12140,7 @@
             "type": "array"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -12437,7 +12457,7 @@
               "verifyDigest": {
                 "anyOf": [
                   {
-                    "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+                    "description": "Apply checksum sha256:c1:<hex>.",
                     "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
                     "type": "string"
                   },
@@ -12591,7 +12611,7 @@
             "type": "string"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -12899,7 +12919,7 @@
       "MigrationBundle": {
         "properties": {
           "checksum": {
-            "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+            "description": "Apply checksum sha256:c1:<hex>.",
             "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
             "type": "string"
           },
@@ -12948,7 +12968,7 @@
             "items": {
               "properties": {
                 "checksum": {
-                  "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+                  "description": "Apply checksum sha256:c1:<hex>.",
                   "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
                   "type": "string"
                 },
@@ -13136,7 +13156,7 @@
             "items": {
               "properties": {
                 "checksum": {
-                  "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+                  "description": "Apply checksum sha256:c1:<hex>.",
                   "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
                   "type": "string"
                 },
@@ -13187,7 +13207,7 @@
       "MigrationBundleRevision": {
         "properties": {
           "bundleDigest": {
-            "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+            "description": "Apply checksum sha256:c1:<hex>.",
             "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
             "type": "string"
           },
@@ -13236,7 +13256,7 @@
           "rollbackDigest": {
             "anyOf": [
               {
-                "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+                "description": "Apply checksum sha256:c1:<hex>.",
                 "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
                 "type": "string"
               },
@@ -13262,7 +13282,7 @@
           "verifyDigest": {
             "anyOf": [
               {
-                "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+                "description": "Apply checksum sha256:c1:<hex>.",
                 "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
                 "type": "string"
               },
@@ -13337,7 +13357,7 @@
       "MigrationBundleSummary": {
         "properties": {
           "checksum": {
-            "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+            "description": "Apply checksum sha256:c1:<hex>.",
             "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
             "type": "string"
           },
@@ -13716,7 +13736,7 @@
                 "bundleDigest": {
                   "anyOf": [
                     {
-                      "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+                      "description": "Apply checksum sha256:c1:<hex>.",
                       "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
                       "type": "string"
                     },
@@ -13728,7 +13748,7 @@
                 "checksum": {
                   "anyOf": [
                     {
-                      "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+                      "description": "Apply checksum sha256:c1:<hex>.",
                       "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
                       "type": "string"
                     },
@@ -13762,7 +13782,7 @@
                 "rollbackDigest": {
                   "anyOf": [
                     {
-                      "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+                      "description": "Apply checksum sha256:c1:<hex>.",
                       "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
                       "type": "string"
                     },
@@ -13785,7 +13805,7 @@
                 "verifyDigest": {
                   "anyOf": [
                     {
-                      "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+                      "description": "Apply checksum sha256:c1:<hex>.",
                       "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
                       "type": "string"
                     },
@@ -14247,7 +14267,7 @@
             "items": {
               "properties": {
                 "checksum": {
-                  "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+                  "description": "Apply checksum sha256:c1:<hex>.",
                   "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
                   "type": "string"
                 },
@@ -14277,7 +14297,7 @@
             "type": "array"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -14332,7 +14352,7 @@
             "items": {
               "properties": {
                 "checksum": {
-                  "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+                  "description": "Apply checksum sha256:c1:<hex>.",
                   "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
                   "type": "string"
                 },
@@ -14535,7 +14555,7 @@
                           "$ref": "#/components/schemas/TargetState"
                         },
                         "path": {
-                          "description": "Target path <product>/<project>/<environment>.",
+                          "description": "<product>/<project>/<environment>",
                           "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                           "type": "string"
                         }
@@ -14685,7 +14705,7 @@
           "checksum": {
             "anyOf": [
               {
-                "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+                "description": "Apply checksum sha256:c1:<hex>.",
                 "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
                 "type": "string"
               },
@@ -15239,7 +15259,7 @@
           "verifyDigest": {
             "anyOf": [
               {
-                "description": "Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.",
+                "description": "Apply checksum sha256:c1:<hex>.",
                 "pattern": "^sha256:c[1-9][0-9]*:[0-9a-f]{64}$",
                 "type": "string"
               },
@@ -16643,7 +16663,7 @@
             "type": "string"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -16828,7 +16848,7 @@
               "targetPath": {
                 "anyOf": [
                   {
-                    "description": "Target path <product>/<project>/<environment>.",
+                    "description": "<product>/<project>/<environment>",
                     "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                     "type": "string"
                   },
@@ -17899,7 +17919,7 @@
             "type": "string"
           },
           "migrations": {
-            "description": "Per-migration apply and verification outcomes of a migration operation (Wave 6), in plan order.",
+            "description": "Per-migration outcomes, in plan order.",
             "items": {
               "$ref": "#/components/schemas/MigrationProgress"
             },
@@ -18916,7 +18936,7 @@
             "type": "string"
           },
           "migrations": {
-            "description": "Per-migration apply and verification outcomes of a migration operation (Wave 6), in plan order.",
+            "description": "Per-migration outcomes, in plan order.",
             "items": {
               "$ref": "#/components/schemas/MigrationProgress"
             },
@@ -19572,7 +19592,7 @@
             "type": "array"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -19721,7 +19741,7 @@
             "type": "array"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -19756,7 +19776,7 @@
       "PlanBreakGlass": {
         "properties": {
           "approvable": {
-            "description": "Whether an approval can still be given: false once the grant was revoked or expired (a used-up grant still holds; the plan counted its use when it was applied).",
+            "description": "Whether an approval can still be given: false once the grant was revoked or expired, and also while the grant is still active when its holder is no longer an active owner (the dispatch admission would refuse it). A used-up grant still holds: the plan counted its use when it was applied.",
             "type": "boolean"
           },
           "expiresAt": {
@@ -20775,7 +20795,7 @@
                 "path": {
                   "anyOf": [
                     {
-                      "description": "Target path <product>/<project>/<environment>.",
+                      "description": "<product>/<project>/<environment>",
                       "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                       "type": "string"
                     },
@@ -21279,7 +21299,7 @@
           "targetPath": {
             "anyOf": [
               {
-                "description": "Target path <product>/<project>/<environment>.",
+                "description": "<product>/<project>/<environment>",
                 "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                 "type": "string"
               },
@@ -22055,7 +22075,7 @@
       },
       "PolicyRuleResult": {
         "additionalProperties": false,
-        "description": "A rule result without its facts: facts stay in the plan, never in an error (no arbitrary objects on the wire).",
+        "description": "A rule result without its facts.",
         "properties": {
           "id": {
             "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9-]+)+$",
@@ -23448,7 +23468,7 @@
             "description": "Wave 9, additive: the sampler state, resets and gaps of the window."
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -23745,7 +23765,7 @@
         "type": "string"
       },
       "Resolution": {
-        "description": "Next step: retry, wait (observe again after pollAfterSeconds), replan, fix_input, ask_human or ask_admin (stop and report), none. Unknown kind: ask_human.",
+        "description": "Next step: retry, wait (after pollAfterSeconds), replan, fix_input, ask_human or ask_admin (stop, report). Unknown: ask_human.",
         "properties": {
           "kind": {
             "$ref": "#/components/schemas/ResolutionKind"
@@ -25042,7 +25062,7 @@
                     "type": "string"
                   },
                   {
-                    "description": "Target path <product>/<project>/<environment>.",
+                    "description": "<product>/<project>/<environment>",
                     "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                     "type": "string"
                   }
@@ -25321,7 +25341,7 @@
             "type": "string"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -25709,7 +25729,7 @@
             ]
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -25776,7 +25796,7 @@
             "type": "string"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -25961,7 +25981,7 @@
             "type": "array"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -26008,7 +26028,7 @@
                     "type": "string"
                   },
                   {
-                    "description": "Target path <product>/<project>/<environment>.",
+                    "description": "<product>/<project>/<environment>",
                     "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                     "type": "string"
                   }
@@ -26180,7 +26200,7 @@
                 "type": "string"
               },
               {
-                "description": "Target path <product>/<project>/<environment>.",
+                "description": "<product>/<project>/<environment>",
                 "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                 "type": "string"
               }
@@ -26708,7 +26728,7 @@
             "type": "array"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -27299,7 +27319,7 @@
                     "items": {
                       "properties": {
                         "path": {
-                          "description": "Target path <product>/<project>/<environment>.",
+                          "description": "<product>/<project>/<environment>",
                           "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                           "type": "string"
                         },
@@ -27567,7 +27587,7 @@
           "targetPath": {
             "anyOf": [
               {
-                "description": "Target path <product>/<project>/<environment>.",
+                "description": "<product>/<project>/<environment>",
                 "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                 "type": "string"
               },
@@ -27682,7 +27702,7 @@
             "type": "string"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -27953,7 +27973,7 @@
                     "type": "string"
                   },
                   "source": {
-                    "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+                    "description": "live, sampled, cached, agent_reported or inferred.",
                     "maxLength": 64,
                     "minLength": 1,
                     "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -27990,7 +28010,7 @@
             "type": "integer"
           },
           "path": {
-            "description": "Target path <product>/<project>/<environment>.",
+            "description": "<product>/<project>/<environment>",
             "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
             "type": "string"
           },
@@ -28125,7 +28145,7 @@
             "type": "string"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -28166,7 +28186,7 @@
                     "type": "string"
                   },
                   "source": {
-                    "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+                    "description": "live, sampled, cached, agent_reported or inferred.",
                     "maxLength": 64,
                     "minLength": 1,
                     "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -28221,7 +28241,7 @@
                     "type": "string"
                   },
                   "source": {
-                    "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+                    "description": "live, sampled, cached, agent_reported or inferred.",
                     "maxLength": 64,
                     "minLength": 1,
                     "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -28265,7 +28285,7 @@
             "type": "array"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -28387,7 +28407,7 @@
             "type": "integer"
           },
           "source": {
-            "description": "Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.",
+            "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -28589,7 +28609,7 @@
             "type": "string"
           },
           "path": {
-            "description": "Target path <product>/<project>/<environment>.",
+            "description": "<product>/<project>/<environment>",
             "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
             "type": "string"
           },
@@ -31313,7 +31333,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -35910,7 +35930,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -37764,7 +37784,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -40925,7 +40945,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -41532,7 +41552,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -45112,7 +45132,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -47084,7 +47104,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -47819,7 +47839,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -47920,7 +47940,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -48042,7 +48062,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -48163,7 +48183,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -48279,7 +48299,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -48422,7 +48442,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -48547,7 +48567,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -48691,7 +48711,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -48869,7 +48889,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -48970,7 +48990,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -49093,7 +49113,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -49202,7 +49222,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -49336,7 +49356,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -49458,7 +49478,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -49570,7 +49590,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -49684,7 +49704,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -49821,7 +49841,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -49947,7 +49967,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -50086,7 +50106,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -50106,7 +50126,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -50212,7 +50232,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -50321,7 +50341,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -50434,7 +50454,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -50567,7 +50587,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -50716,7 +50736,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -50868,7 +50888,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -51021,7 +51041,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -51165,7 +51185,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -51291,7 +51311,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -51431,7 +51451,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -51591,7 +51611,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -51714,7 +51734,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -51830,7 +51850,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -51942,7 +51962,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -52054,7 +52074,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -52166,7 +52186,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -52366,7 +52386,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -52515,7 +52535,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -52713,7 +52733,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -52864,7 +52884,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -53005,7 +53025,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -53147,7 +53167,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -53259,7 +53279,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }
@@ -53375,7 +53395,7 @@
                   "type": "string"
                 },
                 {
-                  "description": "Target path <product>/<project>/<environment>.",
+                  "description": "<product>/<project>/<environment>",
                   "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
                   "type": "string"
                 }

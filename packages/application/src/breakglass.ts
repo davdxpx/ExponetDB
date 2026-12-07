@@ -55,10 +55,10 @@ import {
   evaluateRegistryPolicy,
   eventsOfGrant,
   findTarget,
+  holdRows,
   listBreakGlassGrants,
   listChannels,
   listInbox,
-  lockBreakGlassGrants,
   type NotificationSubject,
   openBreakGlassGrants,
   ownersAndAdmins,
@@ -68,6 +68,7 @@ import {
   plansUnderGrant,
   queueExternal,
   RegistryError,
+  type RowHold,
   readBreakGlassGrant,
   readBreakGlassRecord,
   recordBreakGlassActivation,
@@ -349,6 +350,14 @@ export class BreakGlassUseCases {
             'SELECT pg_advisory_xact_lock($1::int, $2::int)',
             [EXDB_LOCK_NAMESPACE, lockKey2(`breakglass/activate/${identityId}`)],
           )
+          // Every owner and admin is told in the product (D-1, REV-BG F-2). Their identity rows
+          // (the person's among them) are held in id order before the person's own lock and the
+          // first audit event, so the notifications written after it wait for nothing a
+          // sign-out, recovery, erasure or binding change holds while it wants the chain
+          // (REV-BG R9-1).
+          const owners = await ownersAndAdmins(tx, { admins: true })
+          const recipients = [...new Set([identityId, ...owners])]
+          const hold = await holdRows(tx, { identities: recipients })
           if (!(await lockActiveOwner(tx, this.#d.credential(caller), identityId, signoutEpoch))) {
             throw new AuthError('PERMISSION_DENIED')
           }
@@ -383,7 +392,7 @@ export class BreakGlassUseCases {
           const notificationMode: 'external' | 'degraded_acknowledged' =
             external > 0 ? 'external' : 'degraded_acknowledged'
           const activationId = newId('bga', this.#h.clock.nowMs())
-          await recordBreakGlassActivation(tx, {
+          await recordBreakGlassActivation(tx, hold, {
             activationId,
             identityId,
             incidentRef,
@@ -403,14 +412,11 @@ export class BreakGlassUseCases {
               [proof, activationId],
             )
           }
-          // Every owner and admin is told in the product (D-1, REV-BG F-2).
-          const owners = await ownersAndAdmins(tx, { admins: true })
-          const recipients = [...new Set([identityId, ...owners])]
           const grants: BreakGlassGrant[] = []
           let inProduct = 0
           const pending: PendingDelivery[] = []
           for (const target of targets) {
-            const grant = await recordBreakGlassGrant(tx, {
+            const grant = await recordBreakGlassGrant(tx, hold, {
               grantId: newId('bgl', this.#h.clock.nowMs()),
               identityId,
               targetId: target.targetId,
@@ -421,7 +427,7 @@ export class BreakGlassUseCases {
               activationId,
             })
             grants.push(grant)
-            inProduct += await recordInProduct(tx, this.#h.clock, {
+            inProduct += await recordInProduct(tx, hold, this.#h.clock, {
               kind: 'breakglass.activated',
               recipients,
               subject: subjectOf(
@@ -476,7 +482,7 @@ export class BreakGlassUseCases {
               { clock: this.#h.clock },
             )
           }
-          const deliveriesQueued = await queueExternal(tx, this.#h.clock, {
+          const deliveriesQueued = await queueExternal(tx, hold, this.#h.clock, {
             event: 'breakglass.activated',
             grantId: null,
             activationId,
@@ -853,8 +859,17 @@ export class BreakGlassUseCases {
     return this.#h.store.transaction('application.breakglass.revoke', async (tx) => {
       const replay = await this.#beginIdempotent(tx, caller, idempotency)
       if (replay !== undefined) return BreakGlassGrantRecordSchema.parse(replay)
-      // The grant row first (REV-BG R7-1), the order an approval and an acceptance take.
-      await lockBreakGlassGrants(tx, [grantId], 'update')
+      const seen = await readBreakGlassGrant(tx, grantId)
+      if (seen === undefined) throw new AuthError('NOT_FOUND')
+      // The identity rows of the revoker, the holder and everyone told, then the grant row for
+      // update, before any other lock (REV-BG R7-1, R9-1): the order an approval, an acceptance,
+      // a sign-out everywhere and a recovery take.
+      const told = await ownersAndAdmins(tx, { admins: true })
+      const hold = await holdRows(tx, {
+        identities: [identityId, seen.identityId, ...told],
+        grants: [grantId],
+        grantMode: 'update',
+      })
       const grant = await readBreakGlassGrant(tx, grantId)
       if (grant === undefined || (mode === 'own' && grant.identityId !== identityId)) {
         throw new AuthError('NOT_FOUND')
@@ -865,12 +880,13 @@ export class BreakGlassUseCases {
           : (await ownersAndAdmins(tx, { admins: false })).includes(identityId)
             ? 'owner'
             : 'admin'
-      const outcome = await this.#revokeOne(tx, grant, {
+      const outcome = await this.#revokeOne(tx, hold, grant, {
         identityId,
         actor,
         kind,
         cause: 'manual',
         reason,
+        told,
       })
       if (outcome === undefined) throw new AuthError('CONFLICT')
       const record = await readBreakGlassRecord(tx, grantId)
@@ -937,19 +953,24 @@ export class BreakGlassUseCases {
       // Every grant row first, in grant-id order, before any work is stopped or any audit event
       // is written (REV-BG R7-1): an approval holds its grant for share and then needs the audit
       // chain, so revoking grant after grant while holding the chain could close a cycle.
+      // The identity rows of the revoker, every holder and everyone told come before the grant
+      // rows (REV-BG R9-1): a sign-out everywhere or a recovery holds a person for update and
+      // then revokes that person's grants and wants the chain.
       const open = await openBreakGlassGrants(tx, { targetId })
-      await lockBreakGlassGrants(
-        tx,
-        open.map((g) => g.grantId),
-        'update',
-      )
+      const told = await ownersAndAdmins(tx, { admins: true })
+      const hold = await holdRows(tx, {
+        identities: [identityId, ...open.map((g) => g.identityId), ...told],
+        grants: open.map((g) => g.grantId),
+        grantMode: 'update',
+      })
       for (const grant of open) {
-        const outcome = await this.#revokeOne(tx, grant, {
+        const outcome = await this.#revokeOne(tx, hold, grant, {
           identityId,
           actor,
           kind: grant.identityId === identityId ? 'self' : isOwner ? 'owner' : 'admin',
           cause: 'emergency_stop',
           reason: request.reason,
+          told,
         })
         if (outcome !== undefined) {
           revoked.push(grant.grantId)
@@ -981,6 +1002,7 @@ export class BreakGlassUseCases {
    */
   async #revokeOne(
     tx: Tx,
+    hold: RowHold,
     grant: BreakGlassGrant,
     by: {
       readonly identityId: IdentityId
@@ -988,9 +1010,11 @@ export class BreakGlassUseCases {
       readonly kind: BreakGlassRevocationKind
       readonly cause: BreakGlassRevocationCause
       readonly reason: string | null
+      /** The owners and admins told, read before the hold that covers them. */
+      readonly told: readonly string[]
     },
   ): Promise<{ plansInvalidated: number; operationsStopped: number } | undefined> {
-    const outcome = await revokeBreakGlassGrant(tx, {
+    const outcome = await revokeBreakGlassGrant(tx, hold, {
       grantId: grant.grantId,
       revokedBy: by.identityId,
       kind: by.kind,
@@ -1013,14 +1037,14 @@ export class BreakGlassUseCases {
       actor: operationActor,
       clock: this.#h.clock,
     })
-    await recordBreakGlassEvent(tx, grant.grantId, 'revocation_audited', { kind: by.kind })
+    await recordBreakGlassEvent(tx, hold, grant.grantId, 'revocation_audited', { kind: by.kind })
     if (stopped.plansInvalidated > 0) {
-      await recordBreakGlassEvent(tx, grant.grantId, 'plans_invalidated', {
+      await recordBreakGlassEvent(tx, hold, grant.grantId, 'plans_invalidated', {
         count: stopped.plansInvalidated,
       })
     }
     if (stopped.operationsStopped > 0) {
-      await recordBreakGlassEvent(tx, grant.grantId, 'operations_stopped', {
+      await recordBreakGlassEvent(tx, hold, grant.grantId, 'operations_stopped', {
         count: stopped.operationsStopped,
       })
     }
@@ -1062,14 +1086,13 @@ export class BreakGlassUseCases {
       { clock: this.#h.clock },
     )
     if (record !== undefined) {
-      const owners = await ownersAndAdmins(tx, { admins: true })
       const subject = recordSubject(record)
-      await recordInProduct(tx, this.#h.clock, {
+      await recordInProduct(tx, hold, this.#h.clock, {
         kind: 'breakglass.revoked',
-        recipients: [grant.identityId, ...owners],
+        recipients: [grant.identityId, ...by.told],
         subject,
       })
-      await queueExternal(tx, this.#h.clock, {
+      await queueExternal(tx, hold, this.#h.clock, {
         event: 'breakglass.revoked',
         grantId: grant.grantId,
         activationId: record.activation?.activationId ?? null,
@@ -1302,6 +1325,9 @@ export class BreakGlassUseCases {
     const reviewerId = this.#h.identityOf(caller)
     return this.#h.store.transaction('application.breakglass.review', async (tx) => {
       await this.#h.authorize(tx, 'breakglass.review', caller, INSTALLATION)
+      // The reviewer's identity row before the grant row the review updates (REV-BG R10-1): a
+      // sign-out of the reviewer holds it for update and then revokes that person's grants.
+      const reviewHold = await holdRows(tx, { identities: [reviewerId] })
       const before = await readBreakGlassRecord(tx, grantId)
       if (before === undefined) throw new AuthError('NOT_FOUND')
       if (before.independentReviewRequired && before.activatedBy.identityId === reviewerId) {
@@ -1310,7 +1336,7 @@ export class BreakGlassUseCases {
       if ((await usesOfGrant(tx, grantId)).some((u) => !TERMINAL.has(u.operation.state))) {
         throw new AuthError('CONFLICT')
       }
-      const outcome = await reviewBreakGlassGrant(tx, {
+      const outcome = await reviewBreakGlassGrant(tx, reviewHold, {
         grantId,
         reviewerId,
         note: request.note,

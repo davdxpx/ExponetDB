@@ -40,6 +40,7 @@ import { CopyButton } from '../targets/copy.tsx'
 import { ConnectSection } from './connect-section.tsx'
 import { type DataReadModel, dataReadOf } from './data-read.ts'
 import { LifecycleSection } from './lifecycle-section.tsx'
+import { readableSetting } from './setting-units.ts'
 
 const MODE_LABELS: Readonly<Record<DataReadModel['mode'], MessageKey>> = {
   by_tier: 'configuration.dataRead.mode.by_tier',
@@ -309,7 +310,7 @@ function PostgresSettings({ target }: { readonly target: Target }): ReactNode {
         ready={(value) => (
           <SettingsTable
             observed={<ReadFacts source={value.source} observedAt={value.observedAt} />}
-            settings={value.settings.filter(
+            settings={readSessionLast(value.settings).filter(
               (s) =>
                 (!changedOnly ||
                   // A setting the read's session sets itself may still differ on the cluster:
@@ -325,6 +326,17 @@ function PostgresSettings({ target }: { readonly target: Target }): ReactNode {
       />
     </Section>
   )
+}
+
+/**
+ * The settings with the ones ExponetDB's read session sets itself after the others (UXT-2 round 2
+ * F-N9): they stay in the changed view with their note, but never push real changes down.
+ */
+function readSessionLast(settings: readonly PgSetting[]): PgSetting[] {
+  return [
+    ...settings.filter((s) => s.source !== 'read_session'),
+    ...settings.filter((s) => s.source === 'read_session'),
+  ]
 }
 
 /** Where a live read comes from and when it was made (C-28), above its table. */
@@ -409,16 +421,11 @@ function SettingsTable({
                       {t('configuration.postgres.noValue')}
                     </span>
                   ) : (
-                    <>
-                      <UntrustedName
-                        name={s.value}
-                        mono
-                        label={t('configuration.postgres.column.value')}
-                      />
-                      {s.unit === null ? null : (
-                        <span className="text-xs text-foreground-light"> {s.unit}</span>
-                      )}
-                    </>
+                    <UntrustedName
+                      name={readableSetting(s.value, s.unit)}
+                      mono
+                      label={t('configuration.postgres.column.value')}
+                    />
                   )}
                   {s.pendingRestart ? (
                     <div className="text-xs text-warning" data-pending-restart="">
