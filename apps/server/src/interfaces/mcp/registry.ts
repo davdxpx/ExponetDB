@@ -650,6 +650,16 @@ const OPERATION_OUTPUTS: ReadonlySet<unknown> = new Set(
   ),
 )
 
+/**
+ * The plan schemas of the MCP tools (round 2: `plan_get` carries the approval round, the
+ * other plan tools the plan without it); a result of either reads as a plan.
+ */
+const PLAN_OUTPUTS: ReadonlySet<unknown> = new Set(
+  MCP_TOOLS.filter((t) => t.name === 'plan_get' || t.name === 'migration_plan').map(
+    (t) => t.output,
+  ),
+)
+
 /** Lines of the text block written from server facts only (ids, states, codes, links, the grant's scopes). */
 function serverLines(
   tool: ToolContract,
@@ -670,7 +680,7 @@ function serverLines(
     }
     return lines
   }
-  if (tool.output === MCP_TOOLS.find((t) => t.name === 'plan_get')?.output && id !== undefined) {
+  if (PLAN_OUTPUTS.has(tool.output) && id !== undefined) {
     const lines = [
       `Plan ${id} (${str('kind')}): decision ${str('decision')}, state ${str('state')}, plan hash ${str('planHash')}.${str('decision') === 'deny' ? ' The policy denies it; it cannot be applied.' : str('state') === 'active' ? ' Apply it with plan_apply.' : ` It is ${str('state')} and can no longer be applied.`}`,
     ]

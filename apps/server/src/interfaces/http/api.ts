@@ -26,6 +26,7 @@ import {
   ApprovalBatchRequestSchema,
   ApprovalDecisionRequestSchema,
   ApprovalImpactQuerySchema,
+  ApprovalRejectRequestSchema,
   AUTH_BASE_PATH,
   AUTH_ROUTES,
   AuditExportQuerySchema,
@@ -657,6 +658,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         identity: identity === undefined ? undefined : IdentityIdSchema.parse(identity),
         state: state === 'active' || state === 'revoked' ? state : undefined,
         limit: limitOf(call.query),
+        cursor: optionalText(call.query, 'cursor'),
       }),
     )
   },
@@ -745,7 +747,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       await app.reject(
         caller(call),
         OperationIdSchema.parse(field(call.params, 'operationId')),
-        ApprovalDecisionRequestSchema.parse(call.body),
+        ApprovalRejectRequestSchema.parse(call.body),
       ),
     ),
   applyPlan: async (app, call) =>

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { EXIT, exitFor } from '../src/cli/exit.ts'
-import { needsManage } from '../src/commands/breakglass.ts'
+import { applyScopeLines, applyScopesFor, needsManage } from '../src/commands/breakglass.ts'
 import { FakeApi, ok, refusal, ulid } from './fake-api.ts'
 
 /**
@@ -123,6 +123,16 @@ describe('break-glass activate', () => {
       `/step-ups/${STEP}`,
       ok('getStepUp', { ...STEP_UP, state: 'confirmed', userCode: null }),
     )
+    api.on(
+      'GET',
+      '/me/break-glass-grants',
+      ok('listMyBreakGlassGrants', {
+        items: [grant()],
+        nextCursor: null,
+        source: 'live',
+        observedAt: T0,
+      }),
+    )
     const opened: string[] = []
     const out = await api.cli(ACTIVATE, { openBrowser: (url: string) => void opened.push(url) })
     expect(out.code, out.stderr).toBe(EXIT.ok)
@@ -141,8 +151,54 @@ describe('break-glass activate', () => {
     expect(opened).toEqual([STEP_UP.verificationUri])
     expect(out.stderr).toContain('Code: ABCD-EFGH')
     expect(out.stdout).toContain(GRANT)
-    expect(out.stdout).toContain('in-product only (degraded, acknowledged)')
+    expect(out.stdout).toContain('in-product only (degraded mode was accepted)')
     expect(out.stdout).toContain(`--break-glass ${GRANT}`)
+    // The tiers come from the person's own active grants: production needs the :prod apply scope.
+    expect(out.stdout).toContain('Applying the plan needs migrations.apply:prod.')
+    // An API-key profile: the scope set to keep is not known here, so no login line replaces it.
+    expect(out.stdout).toContain('Check your scopes with: exponetdb auth scopes')
+    expect(out.stdout).not.toContain('login --scope migrations.apply:prod')
+  })
+
+  it('asks for the apply scope together with every scope already granted (REV-BGUI R3-3)', () => {
+    const granted = ['openid', 'targets.read', 'migrations.plan', 'breakglass.activate']
+    const [line] = applyScopeLines(granted, ' --server https://db.example.test')
+    expect(line).toContain('Your sign-in lacks it')
+    const login = /exponetdb login --server https:\/\/db\.example\.test --scope "([^"]+)"/.exec(
+      line ?? '',
+    )
+    expect(login, line).not.toBeNull()
+    const asked = (login?.[1] ?? '').split(' ')
+    // The responder keeps what their own revoke and the re-plan need, and gains the apply.
+    for (const scope of [
+      'targets.read',
+      'migrations.plan',
+      'breakglass.activate',
+      'migrations.apply:prod',
+    ]) {
+      expect(asked).toContain(scope)
+    }
+    // Already granted: only the sentence, no sign-in.
+    expect(applyScopeLines([...granted, 'migrations.apply:prod'], '')).toEqual([
+      'Applying the plan needs migrations.apply:prod.',
+    ])
+  })
+
+  it('asks for the apply scope of the activated targets’ tiers (REV-BGUI R4-2)', () => {
+    expect(applyScopesFor(['nonprod'])).toEqual(['migrations.apply:nonprod'])
+    expect(applyScopesFor(['prod'])).toEqual(['migrations.apply:prod'])
+    expect(applyScopesFor(['nonprod', 'prod'])).toEqual([
+      'migrations.apply:prod',
+      'migrations.apply:nonprod',
+    ])
+    // A tier that is not exactly nonprod is treated as production; unknown tiers need both.
+    expect(applyScopesFor(['staging-ish'])).toEqual(['migrations.apply:prod'])
+    expect(applyScopesFor(undefined)).toEqual(['migrations.apply:prod', 'migrations.apply:nonprod'])
+    const granted = ['targets.read', 'migrations.plan', 'breakglass.activate']
+    const [nonprod] = applyScopeLines(granted, '', ['migrations.apply:nonprod'])
+    expect(nonprod).toContain('Applying the plan needs migrations.apply:nonprod.')
+    expect(nonprod).toContain('migrations.apply:nonprod')
+    expect(nonprod).not.toContain('migrations.apply:prod')
   })
 
   it('never opens a browser with --no-input and ends with exit 3', async () => {
@@ -284,6 +340,59 @@ describe('break-glass revoke, list, show, availability', () => {
     expect(out.code, out.stderr).toBe(0)
     expect(out.stdout).toContain('activated')
     expect(out.stdout).toContain('shop/app/production (prod)')
+  })
+
+  it('names people by the audit label in list and show, and a grant not revoked as not revoked (UXT-4 N6, N12)', async () => {
+    const who = ulid('idn', 4)
+    const labeled = grant({
+      state: 'used_up',
+      activatedBy: { identityId: who, label: 'human #1' },
+      reviewState: 'due',
+      revocation: null,
+    })
+    api.on(
+      'GET',
+      '/break-glass-grants',
+      ok('listBreakGlassGrants', {
+        items: [labeled],
+        nextCursor: null,
+        source: 'live',
+        observedAt: T0,
+      }),
+    )
+    const list = await api.cli(['break-glass', 'list'])
+    expect(list.code, list.stderr).toBe(0)
+    expect(list.stdout).toContain('human #1')
+    expect(list.stdout).not.toContain(who)
+    api.on(
+      'GET',
+      `/break-glass-grants/${GRANT}`,
+      ok('getBreakGlassGrant', {
+        grant: labeled,
+        siblings: [],
+        plans: [],
+        uses: [],
+        deliveries: [],
+        acknowledgements: [],
+        timeline: [
+          {
+            at: T0,
+            kind: 'activated',
+            actor: { identityId: who, label: 'human #1' },
+            planId: null,
+            operationId: null,
+            detail: {},
+          },
+        ],
+        observedAt: T0,
+      }),
+    )
+    const show = await api.cli(['break-glass', 'show', GRANT])
+    expect(show.code, show.stderr).toBe(0)
+    expect(show.stdout).toMatch(/Activated by:\s+human #1 \(idn_/)
+    expect(show.stdout).toMatch(/Revoked:\s+no/)
+    expect(show.stdout).toMatch(/Reviewed by:\s+not yet/)
+    expect(show.stdout).not.toMatch(/Revoked:\s+unknown/)
   })
 
   it('reads the availability and says what to run next', async () => {

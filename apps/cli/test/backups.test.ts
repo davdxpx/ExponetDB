@@ -1759,3 +1759,81 @@ describe('the import scratch helpers need a scratch target that exists (TC-032)'
     expect(out.stdout).toContain('pg_dump')
   })
 })
+
+describe('access bindings (maturation round 2, UXT-3 N-4)', () => {
+  it('names the scope and shows the end of a time-bound binding', async () => {
+    on(
+      'GET',
+      '/role-bindings',
+      ok('listRoleBindings', {
+        items: [
+          {
+            id: `rlb_${'0'.repeat(25)}1`,
+            identityId: `idn_${'0'.repeat(25)}2`,
+            roleId: 'developer',
+            scope: { kind: 'target', targetId: `tgt_${'0'.repeat(25)}3` },
+            state: 'active',
+            createdAt: '2026-10-26T11:00:00.000000Z',
+            createdByOperationId: null,
+            revokedAt: null,
+            expiresAt: '2026-10-26T13:00:00.000000Z',
+            endReason: null,
+            scopeName: 'demo/app/production',
+          },
+          {
+            id: `rlb_${'0'.repeat(25)}4`,
+            identityId: `idn_${'0'.repeat(25)}2`,
+            roleId: 'viewer',
+            scope: { kind: 'global' },
+            state: 'active',
+            createdAt: '2026-10-26T11:00:00.000000Z',
+            createdByOperationId: null,
+            revokedAt: null,
+            expiresAt: null,
+            endReason: null,
+          },
+        ],
+        nextCursor: null,
+      }),
+    )
+    const out = await cli(['access', 'bindings'])
+    expect(out.code, out.stderr).toBe(0)
+    expect(out.stdout).toContain('ENDS')
+    // The scope column shows the registry name (cut to the terminal width), not the JSON.
+    expect(out.stdout).toMatch(/developer\s+demo\/ap/)
+    expect(out.stdout).toContain('2026-10-26T13:00:00.000000Z')
+    expect(out.stdout).toMatch(/viewer\s+\S+\s+active\s+-\n/)
+  })
+})
+
+describe('access bindings follow the server cursor (REV-ACC round 5)', () => {
+  const binding = (n: number) => ({
+    id: `rlb_${String(n).padStart(26, '0')}`,
+    identityId: `idn_${'0'.repeat(25)}2`,
+    roleId: 'viewer',
+    scope: { kind: 'global' },
+    state: 'active',
+    createdAt: '2026-10-26T11:00:00.000000Z',
+    createdByOperationId: null,
+    revokedAt: null,
+    expiresAt: null,
+    endReason: null,
+  })
+
+  it('reads every page with --all and names the next cursor otherwise', async () => {
+    on('GET', '/role-bindings', (req) =>
+      req.query.get('cursor') === 'rb1_next'
+        ? ok('listRoleBindings', { items: [binding(2)], nextCursor: null })
+        : ok('listRoleBindings', { items: [binding(1)], nextCursor: 'rb1_next' }),
+    )
+    const all = await cli(['access', 'bindings', '--all'])
+    expect(all.code, all.stderr).toBe(0)
+    expect(all.stdout).toContain(binding(1).id)
+    expect(all.stdout).toContain(binding(2).id)
+    const one = await cli(['access', 'bindings', '--limit', '1'])
+    expect(one.code, one.stderr).toBe(0)
+    expect(one.stdout).toContain(binding(1).id)
+    expect(one.stdout).not.toContain(binding(2).id)
+    expect(`${one.stdout}${one.stderr}`).toContain('--cursor rb1_next')
+  })
+})
