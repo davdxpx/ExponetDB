@@ -126,7 +126,7 @@ derived from them. Thresholds are defaults, configurable per environment.
 
 **[OPEN: OD-101]** The session conditions (`connections_high`, `connections_critical`,
 `stalled_sessions`, `idle_in_transaction`, `long_running`, `lock_waits`) are computed from
-`pg_stat_activity` of the **whole server** **[OBSERVED]**, so a busy neighbour database degrades
+`pg_stat_activity` of the **whole server** **[OBSERVED]**, so a busy neighbor database degrades
 every target on that server. Whether they should count only the target's database is open
 ([OD-101](../00-product/open-decisions.md#od-101-scope-of-the-session-conditions-of-target-health));
 nothing changes until the owner decides.
