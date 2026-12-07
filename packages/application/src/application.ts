@@ -208,6 +208,7 @@ import {
   breakGlassGrantEnded,
   findTarget,
   getProject,
+  holdRows,
   lockBreakGlassGrants,
   planBreakGlass,
   type RegistryAcceptContext,
@@ -628,9 +629,14 @@ export interface ActivationBinding {
 async function grantEndedFor(
   tx: Tx,
   plan: PlanRecord,
+  approverId: string,
 ): Promise<{ grantId: string; state: 'revoked' | 'expired' } | undefined> {
   const breakGlass = planBreakGlass(plan)
   if (breakGlass === undefined) return undefined
+  // The approver's identity row before the grant row (REV-BG R9-1): the approval row written
+  // below references it, and a binding-expiry sweep or a sign-out holds an identity for update
+  // before it revokes that person's grants.
+  await holdRows(tx, { identities: [approverId] })
   // The grant row for share first (REV-BG R7-1): a revocation in flight is waited for and then
   // seen, and one that comes later waits for this approval and then cancels its operation. The
   // read below is a new statement, so it sees what committed while this one waited.
@@ -1416,13 +1422,14 @@ export class Application {
     })
   }
 
+  /** `GET /installation`: what this installation is (version, contracts, features). */
   async installation(caller: Caller): Promise<Installation> {
     await this.#authorize(this.#d.auth.store, 'installation.get', caller, INSTALLATION)
     const id = this.#d.installation.installationId
     const registration = this.#d.installation.oauthClientRegistration
     return {
       ...(id === undefined ? {} : { installationId: id as Installation['installationId'] }),
-      version: this.#d.installation.version,
+      ...installationVersions(this.#d.installation.version),
       minCliVersion: MIN_CLI_VERSION,
       contracts: {
         restApi: 'v1',
@@ -2677,7 +2684,8 @@ export class Application {
         `SELECT plan_id FROM operations.plans
           WHERE ($1::text IS NULL OR target_id = $1)
             AND ($2::text IS NULL OR kind = $2)
-            AND ($3::text IS NULL OR state = $3)
+            AND ($3::text IS NULL OR (CASE WHEN state = 'active' AND expires_at <= clock_timestamp()
+                                           THEN 'expired' ELSE state END) = $3)
             AND ($4::text IS NULL OR actor_id = $4)
             AND ($5::text IS NULL OR plan_id < $5)
             AND ($7::text IS NULL OR client_id = $7)
@@ -3585,7 +3593,7 @@ export class Application {
       }
       await this.#authorize(tx, action, caller, { kind: 'plan', subject: subjectOf(plan) })
       if (action === 'approval.approve') {
-        const ended = await grantEndedFor(tx, plan)
+        const ended = await grantEndedFor(tx, plan, identityOf(caller))
         if (ended !== undefined) {
           // UXT-4 N3: approving a plan whose break-glass grant was revoked or expired would only
           // queue an operation the dispatch admission then fails; it is refused here, audited.
@@ -3672,6 +3680,8 @@ export class Application {
         const grant = plan === undefined ? undefined : planBreakGlass(plan)
         if (grant !== undefined) grantIds.push(grant.grantId)
       }
+      // The approver's identity row first, then the grant rows (REV-BG R9-1).
+      if (grantIds.length > 0) await holdRows(tx, { identities: [identityOf(caller)] })
       await lockBreakGlassGrants(tx, grantIds, 'share')
       const result = await approveBatch(
         tx,
@@ -3692,7 +3702,7 @@ export class Application {
             subject: subjectOf(plan),
           })
           // UXT-4 N3: a plan whose break-glass grant ended refuses the batch as a whole.
-          if ((await grantEndedFor(tx, plan)) !== undefined) {
+          if ((await grantEndedFor(tx, plan, identityOf(caller))) !== undefined) {
             const { rows } = await tx.query(
               'application.approval.batch_grant_operation',
               'SELECT operation_id FROM operations.operations WHERE plan_id = $1',
@@ -4521,4 +4531,21 @@ function decodeOperationCursor(cursor: string | undefined): string | null {
     })
   }
   return id
+}
+
+const FOUR_PART_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
+
+/**
+ * The installation's version fields (versioning.md §3a). The product counts
+ * four parts MAJOR.MAJORFEATURE.FEATURE.PATCH; `version` stays the SemVer
+ * every released client accepts, projected as MAJOR.MAJORFEATURE.FEATURE (the
+ * projection never decreases from one release to the next; releases that
+ * differ only in PATCH share it), and `releaseVersion` carries the exact
+ * four-part value. Any other build version (a development build's
+ * `0.0.0-dev`, an older SemVer build) is `version` as it is.
+ */
+export function installationVersions(build: string): { version: string; releaseVersion?: string } {
+  const four = FOUR_PART_VERSION.exec(build)
+  if (four === null) return { version: build }
+  return { version: `${four[1]}.${four[2]}.${four[3]}`, releaseVersion: build }
 }

@@ -47,8 +47,8 @@ import {
   isClusterId,
   nodesQuery,
 } from './keys.ts'
-import { credentialsPath, nodePath, serverPath, servingNode } from './model.ts'
-import { InfraPage, InfraSection, NodeStateBadge, ObjectLink } from './parts.tsx'
+import { credentialsPath, nodePath, servingNode } from './model.ts'
+import { InfraPage, InfraSection, NodeStateBadge, ObjectLink, ServerRef } from './parts.tsx'
 import { RetireDatabaseButton, RetiredBadge, RetirementSection } from './retirement.tsx'
 import { RotateCredential } from './rotate-credential.tsx'
 
@@ -180,11 +180,7 @@ function ClusterFacts({ cluster }: { readonly cluster: Cluster }): ReactNode {
             cluster.serverId === null ? (
               t('infra.value.none')
             ) : (
-              <ObjectLink
-                href={serverPath(cluster.serverId)}
-                text={cluster.serverId}
-                label={t('infra.clusters.column.server')}
-              />
+              <ServerRef serverId={cluster.serverId} label={t('infra.clusters.column.server')} />
             ),
         },
         {

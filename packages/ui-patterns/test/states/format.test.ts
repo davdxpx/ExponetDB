@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatAge, formatCount, formatUtc, toIso, toMillis } from '../../src/states/format.ts'
+import {
+  formatAge,
+  formatCount,
+  formatUntil,
+  formatUtc,
+  toIso,
+  toMillis,
+} from '../../src/states/format.ts'
 
 const NOW = Date.parse('2026-10-13T14:10:00Z')
 
@@ -73,5 +80,18 @@ describe('formatCount', () => {
   it('says unknown for a value that is not a finite number', () => {
     expect(formatCount(Number.NaN)).toBe('unknown')
     expect(formatCount(Number.POSITIVE_INFINITY)).toBe('unknown')
+  })
+})
+
+describe('formatUntil (UXT-2 round 2 F-N2)', () => {
+  it('says how long until a deadline ahead, never "dated in the future"', () => {
+    expect(formatUntil('2026-10-13T14:39:59Z', NOW)).toBe('in 29 min')
+    expect(formatUntil('2026-10-13T17:10:00Z', NOW)).toBe('in 3 h')
+    expect(formatUntil('2026-10-15T14:10:00Z', NOW)).toBe('in 2 d')
+    expect(formatUntil('2026-10-13T14:10:30Z', NOW)).toBe('now')
+  })
+  it('says a passed deadline passed, and refuses what is not a date', () => {
+    expect(formatUntil('2026-10-13T14:06:00Z', NOW)).toBe('passed 4 min ago')
+    expect(formatUntil('not a date', NOW)).toBeUndefined()
   })
 })

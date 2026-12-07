@@ -1371,7 +1371,7 @@ export const PlanBreakGlassSchema = z
     expiresAt: TimestampSchema,
     approvable: z.boolean().meta({
       description:
-        'Whether an approval can still be given: false once the grant was revoked or expired (a used-up grant still holds; the plan counted its use when it was applied).',
+        'Whether an approval can still be given: false once the grant was revoked or expired, and also while the grant is still active when its holder is no longer an active owner (the dispatch admission would refuse it). A used-up grant still holds: the plan counted its use when it was applied.',
     }),
   })
   .meta({ id: 'PlanBreakGlass' })

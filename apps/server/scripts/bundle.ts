@@ -1,7 +1,10 @@
 /**
  * Bundles the program into one ES module for Node.js 24 (Bun is build
  * tooling only; the runtime is Node). The build identity is injected as
- * literals: the version from package.json and the commit from
+ * literals: the product version from `version.json` (four parts,
+ * MAJOR.MAJORFEATURE.FEATURE.PATCH, written by the release train,
+ * exponetdb-docs/12-operations/versioning.md §3a; a malformed one stops the
+ * build) and the commit from
  * `EXPONETDB_BUILD_COMMIT` (CI and the image build pass the commit being
  * built), else `unknown`. No timestamps: the same commit yields the same
  * bundle. The Control Store bundles are copied next to it
@@ -21,14 +24,20 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const app = join(here, '..')
 const out = join(app, 'dist', 'bundle')
-const manifest: unknown = JSON.parse(await readFile(join(app, 'package.json'), 'utf8'))
+const manifest: unknown = JSON.parse(await readFile(join(app, 'version.json'), 'utf8'))
 const version =
   typeof manifest === 'object' &&
   manifest !== null &&
   'version' in manifest &&
   typeof manifest.version === 'string'
     ? manifest.version
-    : '0.0.0-dev'
+    : ''
+if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
+  console.error(
+    `apps/server/version.json: "${version}" is not a four-part version MAJOR.MAJORFEATURE.FEATURE.PATCH`,
+  )
+  process.exit(1)
+}
 const commitInput = process.env['EXPONETDB_BUILD_COMMIT'] ?? 'unknown'
 const commit = /^(?:[0-9a-f]{7,40}|unknown)$/.test(commitInput) ? commitInput : 'unknown'
 

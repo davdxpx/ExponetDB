@@ -295,6 +295,11 @@ active ──policy deny at plan time──▶ denied    (terminal, plan exists 
 active ──actor withdraws──▶ withdrawn          (terminal)
 ```
 
+**[DECIDED]** (maturation AGT, UXT-5 N11, 2026-12-06) A read never shows an
+`active` plan whose `expiresAt` has passed at the database clock: the plan view
+reports it `expired` (and a `state` filter of a plan list matches it as
+`expired`) even before the worker has stored the transition.
+
 A plan is created even when the policy decision is `deny`: the caller gets the
 full explanation and the denial is auditable. A denied plan can never be applied.
 **[OBSERVED]** (2026-10-13, `packages/operations/src/accept.ts`) Applying one
@@ -930,8 +935,62 @@ Wave 6 notification rule above ("refused without a channel"):
   or writes any audit event; an acceptance under a grant locks it before the
   operation and the audit event are written; a batch approval locks the
   grants of all its plans before its first approval. Identity paths reach a
-  grant only through the revocation trigger after the identity, and the
-  worker never locks a grant row.
+  grant only through the revocation trigger after the identity.
+- **The worker's lifecycle holds its grants first (REV-BG R8-1, 2026-12-06).**
+  Each step of the break-glass lifecycle (expiry, system revocations,
+  reviews, escalation, the sweep of plans under ended grants) handles up to
+  100 grants in one transaction. Before its first event insert, plan or
+  operation lock or audit event, a step holds every grant row it will touch
+  for key share in grant-id order through `breakglass.hold_rows` (bundle
+  `breakglass-row-holds`; the worker has no row-lock privilege on grants;
+  serve and the worker may execute it). Before, the
+  event insert of the step's second grant took that grant's key share
+  through its foreign key while the worker already held the audit chain from
+  the first, and an acceptance or a revoke-all holding the second grant for
+  update and then wanting the chain deadlocked with it (detected, the step
+  failed closed and ran again a minute later). Now the worker waits for such
+  a holder before it holds anything the holder wants. `[DECIDED]`
+- **One lock order for identities, grants, work and audit (REV-BG R9-1,
+  2026-12-06).** A row written with a foreign key takes the referenced row's
+  key share, and a key share waits for an update lock. Every path takes its
+  locks in this order, and never takes a lock on an identity or grant row
+  after the audit chain: `[DECIDED]`
+
+  | # | Resource | Locked by (mode) |
+  |---|---|---|
+  | 1 | identity rows (`auth.identities`), id order | update: sign-out everywhere, recovery (self-service, recovery code, recovery link, operator), erasure (all through `end_for_identity` or first in the transaction), identity disable, role-binding create and delete, the binding-expiry sweep (id order). Share: an activation (`lock_active_owner`). Key share: `breakglass.hold_rows` (activation recipients, revoke, revoke-all, approval and batch approval, the worker's system revocations, reviews, escalation and delivery abandonment), and the foreign key of an approval row written before the audit |
+  | 2 | owner bindings, sign-out epoch, session or OAuth grant of one person | share: an activation (`lock_active_owner`), after the person; updated by binding changes and sign-outs after the person |
+  | 3 | grant rows (`breakglass.grants`), id order | update: revoke, revoke-all (all its grants at once), an acceptance under a grant. Share: an approval and a batch approval (after the approver's identity). Key share: `hold_rows` (every worker lifecycle step); the foreign keys of grant events, revocations, notifications, deliveries and uses, all taken after the grant is held. Row update without a lock first: the revocation trigger, after the identity |
+  | 4 | plan and operation rows | update: acceptance, approval, dispatch, `stopWorkUnderGrant` (skip locked) |
+  | 5 | the audit chain (advisory lock) | every audit append; last |
+
+  Tables nobody locks for update (activations, channels, notifications,
+  targets, re-authentication events; sessions only for share) take their
+  key shares at any point. `notify.deliveries` is locked for update only by
+  the worker's claim and abandonment, which hold nothing else first. In
+  code the rule is enforced for the writes that reference identities or
+  grants after an audit event: a notification, a delivery, a grant event and
+  a revocation take a `RowHold` (`holdRows`, `packages/registry`) and throw
+  an invariant error when a referenced row was not held, so a new path
+  cannot skip the hold silently. The grant and activation inserts and the
+  review (which sets `reviewed_by`) take one as well, and a review holds
+  its reviewer before the grant row it updates. A repository check
+  (`tooling/checks/row-holds.ts`, run by `bun run boundaries`, REV-BG R10-1)
+  finds every SQL write, in TypeScript and in the migrations' functions,
+  that sets a column referencing an identity or a grant in a break-glass or
+  notification table (or any table referencing a grant; the tables and
+  columns are read from the migrations). Each must follow a
+  `hold.require…` call in its function or be allowed by name with the
+  reason it is safe by its order. Quoted and spaced identifiers count, and
+  a SQL text kept in a module-level constant is judged at each function of
+  its file that uses it (one used in none needs its own allowance).
+  **Scope:** the check covers the `breakglass` and `notify` tables and any
+  table referencing a grant. Tables outside them that reference an identity
+  (`approvals.plan_approvals`, `auth.role_bindings` and the other `auth`
+  tables) follow the same lock order: their writes come after the identity
+  lock or before the audit chain, as the sweep of REV-BG R9-1 found. The
+  check does not cover them yet; extending it to them is a follow-up.
+  `[PLANNED]`
 - **Role-binding changes (REV-BG N-7, 2026-12-06).** The worker's role-binding
   create and delete (owner removal among them) lock the identity the binding
   concerns `FOR UPDATE` before they write the binding. The frozen revision
@@ -1223,3 +1282,20 @@ cancel stays `none`. The list of operations filters by `planId` (REST
 apply, the plan's operation is found without guessing (the plan read also
 names it, `operationId`). Tested in
 `apps/server/test/mcp-lifecycle.int.test.ts` against PostgreSQL 17.
+
+**[DECIDED]** (maturation AGT, UXT-5 round 2, 2026-12-06) Additive fields and texts
+on the plan and operation reads:
+
+- `actor.agent` (UXT-5 F8): `false` only for a person through the Web App or the
+  CLI, `true` otherwise (an MCP client, a service, a REST API key). It is the
+  policy fact `agent` as the read can state it from stored facts; an approver
+  sees whether a person or an agent asked.
+- `operation_list` items carry no per-migration detail (`migrations`,
+  `verifications`); `operation_get` has it (UXT-5 F16). REST `GET /operations`
+  is unchanged.
+- An operation its requester canceled before it started names that in
+  `failure.remediation` ("Canceled by its requester before it started; nothing
+  ran and the plan is consumed"), not the approval rejection text (UXT-5 N6).
+- `OPERATION_NOT_CANCELABLE` guides by the state it found (`details.state`):
+  already canceled, succeeded, failed or verification-failed each say
+  "nothing to cancel" with resolution `none` (UXT-5 N5).

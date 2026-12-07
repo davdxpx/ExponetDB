@@ -13,6 +13,7 @@ import {
   transitionOperation,
 } from '@exponetdb/operations'
 import type { BreakGlass } from '@exponetdb/policy'
+import type { RowHold } from './holds.ts'
 
 /**
  * Break-glass grants ([operations-engine.md §8](../../../exponetdb-docs/02-control-plane/operations-engine.md#8-break-glass)):
@@ -104,6 +105,7 @@ export function grantUsable(
 
 export async function recordBreakGlassGrant(
   tx: Tx,
+  hold: RowHold,
   input: {
     readonly grantId: string
     readonly identityId: string
@@ -116,6 +118,7 @@ export async function recordBreakGlassGrant(
     readonly activationId?: string
   },
 ): Promise<BreakGlassGrant> {
+  hold.requireIdentity(input.identityId, 'grant')
   const { rows } = await tx.query(
     'registry.breakglass.insert',
     `INSERT INTO breakglass.grants
@@ -136,6 +139,8 @@ export async function recordBreakGlassGrant(
   )
   const row = rows[0]
   if (row === undefined) throw new Error('the grant was not recorded')
+  // The new grant row is this transaction's own: nobody else can lock it before it commits.
+  hold.adoptGrant(input.grantId)
   if (input.activationId !== undefined) {
     await tx.query(
       'registry.breakglass.link_activation',
@@ -459,8 +464,10 @@ export type BreakGlassReviewOutcome = 'reviewed' | 'not_found' | 'already_review
  */
 export async function reviewBreakGlassGrant(
   tx: Tx,
+  hold: RowHold,
   input: { readonly grantId: string; readonly reviewerId: string; readonly note: string },
 ): Promise<BreakGlassReviewOutcome> {
+  hold.requireIdentity(input.reviewerId, 'review')
   const { rows } = await tx.query(
     'registry.breakglass.review',
     `UPDATE breakglass.grants g
@@ -493,6 +500,7 @@ export function planBreakGlass(plan: Pick<PlanRecord, 'body'>): BreakGlass | und
 /** Records an activation (break-glass.md §8.3): insert-only, the time is the database's. */
 export async function recordBreakGlassActivation(
   tx: Tx,
+  hold: RowHold,
   input: {
     readonly activationId: string
     readonly identityId: string
@@ -506,6 +514,7 @@ export async function recordBreakGlassActivation(
     readonly targetCount: number
   },
 ): Promise<void> {
+  hold.requireIdentity(input.identityId, 'activation')
   await tx.query(
     'registry.breakglass.activation',
     `INSERT INTO breakglass.activations (activation_id, identity_id, incident_ref, risk_tier,
@@ -537,6 +546,7 @@ export type BreakGlassRevokeOutcome = 'revoked' | 'not_found' | 'ended'
  */
 export async function revokeBreakGlassGrant(
   tx: Tx,
+  hold: RowHold,
   input: {
     readonly grantId: string
     readonly revokedBy: string | null
@@ -545,6 +555,8 @@ export async function revokeBreakGlassGrant(
     readonly reason: string | null
   },
 ): Promise<BreakGlassRevokeOutcome> {
+  hold.requireGrant(input.grantId, 'revocation')
+  hold.requireIdentity(input.revokedBy, 'revocation')
   const { rows } = await tx.query(
     'registry.breakglass.revoke_lock',
     `SELECT revoked_at IS NULL AND expires_at > clock_timestamp() AS open
@@ -714,10 +726,12 @@ export type BreakGlassEventKind =
 /** Records a lifecycle event; once-only kinds answer false when already recorded. */
 export async function recordBreakGlassEvent(
   tx: Tx,
+  hold: RowHold,
   grantId: string,
   kind: BreakGlassEventKind,
   detail: JsonObject = {},
 ): Promise<boolean> {
+  hold.requireGrant(grantId, 'grant event')
   const { rows } = await tx.query(
     'registry.breakglass.event',
     `INSERT INTO breakglass.events (grant_id, kind, detail) VALUES ($1, $2, $3::jsonb)

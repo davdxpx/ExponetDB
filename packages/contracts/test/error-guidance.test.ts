@@ -164,7 +164,8 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
         const schema = (ERRORS[code] as ErrorDefinition).details
         const accepted =
           schema?.safeParse({ reason }).success === true ||
-          schema?.safeParse({ reason, action: 'plan.apply' }).success === true
+          schema?.safeParse({ reason, action: 'plan.apply' }).success === true ||
+          schema?.safeParse({ state: reason }).success === true
         expect(accepted, `${code}/${reason}`).toBe(true)
       }
     }
@@ -188,5 +189,38 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
       'Ask an administrator for a role with this permission at this scope.',
     ])
     expect(kind()[0]).toBe('ask_admin')
+  })
+
+  it('guides a refused registration and an adoption by their reason (UXT-2 round 2 F-N1, F-N8)', () => {
+    const problem = (
+      code: 'REGISTRY_CONFLICT' | 'TARGET_REGISTRATION_REFUSED',
+      reason?: string,
+    ) => {
+      const built = buildProblem(code, {
+        requestId,
+        ...(reason === undefined ? {} : { details: { reason } }),
+      })
+      return built.ok ? [built.value.resolution?.kind, built.value.remediation] : []
+    }
+    const served = problem('REGISTRY_CONFLICT', 'node_not_served')
+    expect(served[0]).toBe('ask_admin')
+    expect(served[1]).toMatch(/node agent of this cluster's server is not live/)
+    expect(served[1]).not.toMatch(/another name, path or address/)
+    expect(problem('REGISTRY_CONFLICT', 'cluster_unmapped')[1]).toMatch(/Enroll a node agent/)
+    // A naming conflict keeps the naming advice.
+    expect(problem('REGISTRY_CONFLICT', 'path_taken')[1]).toMatch(/another name, path or address/)
+    const grant = problem('TARGET_REGISTRATION_REFUSED', 'ledger_owner_cannot_create')
+    expect(grant[0]).toBe('ask_admin')
+    expect(grant[1]).toMatch(/bootstrap SQL again/)
+  })
+
+  it('guides OPERATION_NOT_CANCELABLE by the state it found (UXT-5 N5)', () => {
+    const text = (state: string) => {
+      const built = buildToolError('OPERATION_NOT_CANCELABLE', { requestId, details: { state } })
+      return built.ok ? built.value.remediation : undefined
+    }
+    expect(text('canceled')).toMatch(/already canceled and never ran/)
+    expect(text('succeeded')).toMatch(/already finished/)
+    expect(text('running')).toMatch(/never interrupted/)
   })
 })
