@@ -23,7 +23,7 @@ const report = (status: ReadinessReport['status']): ReadinessReport => ({
   ],
 })
 
-function apps(status: ReadinessReport['status']) {
+function apps(status: ReadinessReport['status'], publicUrl?: string) {
   const registry = new MetricsRegistry()
   const deps = {
     readiness: () => report(status),
@@ -31,6 +31,7 @@ function apps(status: ReadinessReport['status']) {
     logger: silentLogger,
     metrics: httpMetrics(registry),
     clock: fixedClock(Date.parse('2026-10-05T12:00:00Z')),
+    ...(publicUrl === undefined ? {} : { publicUrl }),
   }
   return {
     registry,
@@ -38,6 +39,30 @@ function apps(status: ReadinessReport['status']) {
     internal: createInternalApp({ ...deps, registry }),
   }
 }
+
+describe('Strict-Transport-Security (SEC-06)', () => {
+  it('is sent on every public response of an https installation, also on errors', async () => {
+    const { pub, internal } = apps('ready', 'https://db.example.test')
+    for (const path of ['/healthz/live', '/healthz/ready', '/no/such/route']) {
+      const response = await pub.request(path)
+      expect(response.headers.get('strict-transport-security'), path).toBe(
+        'max-age=63072000; includeSubDomains',
+      )
+    }
+    // The internal listener (loopback metrics and health) is no browser origin.
+    expect((await internal.request('/healthz/live')).headers.has('strict-transport-security')).toBe(
+      false,
+    )
+  })
+
+  it('is never sent by a plain-HTTP lab or development installation', async () => {
+    for (const origin of ['http://127.0.0.1:8080', 'http://localhost:3000', undefined]) {
+      const { pub } = apps('ready', origin)
+      const response = await pub.request('/healthz/live')
+      expect(response.headers.has('strict-transport-security'), String(origin)).toBe(false)
+    }
+  })
+})
 
 describe('public HTTP interface (serve)', () => {
   it('answers liveness and readiness with the status and request id only', async () => {

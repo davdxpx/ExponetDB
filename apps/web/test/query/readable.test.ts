@@ -25,6 +25,33 @@ describe('toReadable: a failed read is never empty', () => {
     })
   })
 
+  it('carries the remediation and labeled details of a refusal to the failed read (UXT-3 F-6)', () => {
+    const error = new ApiError(
+      'POLICY_DENIED',
+      403,
+      'Denied by the policy.',
+      undefined,
+      { rules: ['access.data-read-safety'], requiredScope: 'access.manage:prod' },
+      'Ask an owner to change the rule or your role.',
+    )
+    const r = toReadable<string[]>(
+      { data: undefined, error, isError: true, dataUpdatedAt: 0 },
+      { now },
+    )
+    expect(r).toMatchObject({
+      state: 'failed',
+      error: {
+        code: 'POLICY_DENIED',
+        message: 'Denied by the policy.',
+        remediation: 'Ask an owner to change the rule or your role.',
+        facts: [
+          { label: 'Rules', value: { kind: 'list' } },
+          { label: 'Required scope', value: { kind: 'text', text: 'access.manage:prod' } },
+        ],
+      },
+    })
+  })
+
   it('keeps an empty list ready only after a successful read', () => {
     const r = toReadable<string[]>(
       { data: [], error: null, isError: false, dataUpdatedAt: NOW - 1_000 },

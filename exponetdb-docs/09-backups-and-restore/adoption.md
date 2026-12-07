@@ -62,6 +62,14 @@ ExponetDB start runs either.
    priority, purpose and lock mode as the operator knows it. It carries no
    secret: the request schema has no field for one (`secretSource` is
    always `host_config`). The plan binds the cluster's `system_identifier`.
+   **[DECIDED]** An endpoint host ending in a reserved or special-use
+   suffix (`.local`, `.localhost`, `.internal`, `.invalid`, `.test`,
+   `.example`) never reaches a real object store and is refused, by the
+   request schema and again by the planner, as `VALIDATION_FAILED` with the
+   field `/location/endpointHost` and the reason in its message (maturation
+   DBX, UXT-2 round 2 F-N3). A lab whose hosts use such names (the
+   walkthrough lab uses `.test` on purpose) adopts a `posix` repository, or
+   names the store by a real host name.
 3. **Apply** (`exponetdb plan apply <plan>`). The record starts as
    `adopted_observed`, state `observing`, revision 1.
 4. **Observe.** A catalog refresh runs on request:

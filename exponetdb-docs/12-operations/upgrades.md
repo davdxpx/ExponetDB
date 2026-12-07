@@ -27,6 +27,20 @@
   re-evaluates the policy and compares the decision and the requirements, not
   the policy version hash. A plan whose kind version the new release does not
   support expires with `PLAN_STALE`.
+- **[DECIDED]** (maturation STB-16, REV-STAB F7, 2026-12-05) **serve and
+  worker run one build.** Some Control Store transaction locks are keyed by
+  `hashtext` and taken by both roles (bundle ingest, the ingest quota, the
+  claim of a migration id, the source check). The release that moved them
+  from the `EXDB` namespace to their own (`EXDH`) changes their `key1`, so a
+  serve and a worker on different builds would take the same logical lock
+  under different keys and not exclude each other. An upgrade therefore stops
+  both roles and starts both on the new build (the upgrade card's order); a
+  rolling upgrade of one role at a time is not supported. For the release
+  that made this change the new Control Store bundle (`operation-expired-lease-cancel`)
+  enforces it already: an old role meets a store a newer build migrated and
+  refuses to start or pauses its claims (VC-064, VC-065). Nothing enforces it
+  for a later release without a bundle; readiness comparing the builds of
+  live serve and worker heartbeats is a possible follow-up.
 
 ### 1.1 The upgrade card
 

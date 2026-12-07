@@ -787,6 +787,33 @@ declared facts stay fixed. Tests: `packages/backups/test/backups.int.test.ts`
 (the guard as `exdb_worker`), `apps/server/test/http-backups.int.test.ts`
 (plan, approval, step-up, worker, audit).
 
+**[DECIDED]** (2026-12-05, maturation STB-02; bundle
+`01M93WHEXTQ6JKYEVVJ236EH20_operation-expired-lease-cancel`, depending on
+`offline-key-attestation`, additive, transactional, not frozen)
+`operations.operation_guard()` replaced with the same signature, owner and
+trigger as the `operation-force-release` bundle and one more case: serve may
+cancel a `queued` operation whose lease has run out
+(`lease_expires_at < clock_timestamp()`), and the guard clears that expired
+lease with the cancel, so serve keeps no grant on the lease columns. A live
+lease still refuses serve (`EXO01`/`EXO02`). Tests:
+`packages/operations/test/start-failures.int.test.ts` (S1a: the claim of a
+worker that died, then the cancel).
+
+**[DECIDED]** (2026-12-05, maturation initiative; bundle
+`01M9426BME9AS2JV2C8Y5PZYD2_role-binding-expiry`, depending on
+`operation-expired-lease-cancel` and `step-up-plan-sets`, additive, transactional, not frozen) Time-bound
+role bindings ([`../08-auth-and-security/authorization.md` §3.2](../08-auth-and-security/authorization.md#32-time-bound-bindings-and-incident-access)):
+`auth.role_bindings.expires_at` (nullable), the revoke-reason check widened
+by `expired`, the constraints `role_bindings_owner_never_expires` and
+`role_bindings_expiry_after_creation`, the partial index
+`role_bindings_expiring` for the sweep, and a new guard
+`auth.role_binding_expiry_guard()` (trigger `role_bindings_expiry_guard`):
+on insert the end lies in the future and at most 366 days ahead; it never
+changes afterwards; the reason `expired` needs a passed end and no operation
+(`EXU06`). The frozen `access-control` guard and grants are unchanged (the
+worker's table-level `INSERT` covers the column; it has no `UPDATE` on it).
+Tests: `packages/auth/test/binding-expiry.int.test.ts`.
+
 ## 6. Self-management boundary
 
 **[DECIDED] V1:**

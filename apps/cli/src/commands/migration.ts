@@ -1128,6 +1128,12 @@ const remoteCommands: readonly CommandSpec[] = [
               } as FlagSpec,
             ]
           : []),
+        {
+          name: 'break-glass',
+          type: 'string',
+          placeholder: 'bgl_…',
+          description: 'Plan under an active break-glass grant of yours.',
+        },
         { name: 'apply', type: 'boolean', description: 'Apply the plan at once and wait.' },
         ...PLAN_WAIT_FLAGS,
       ],
@@ -1142,15 +1148,25 @@ const remoteCommands: readonly CommandSpec[] = [
           target: String(input.flags['target']),
           migrationId: arg(input, 'migration'),
         }
+        const grant = flag(input, 'break-glass')
+        const underGrant = grant === undefined ? {} : { breakGlassGrantId: grant }
         const plan =
           verb === 'resume'
             ? must(
                 await remote.sdk.call('planMigrationResume', {
                   params,
-                  body: input.flags['cleanup'] === true ? { cleanup: true } : {},
+                  body: checkedBody('planMigrationResume', {
+                    ...(input.flags['cleanup'] === true ? { cleanup: true } : {}),
+                    ...underGrant,
+                  }) as never,
                 }),
               )
-            : must(await remote.sdk.call('planMigrationRollback', { params, body: {} }))
+            : must(
+                await remote.sdk.call('planMigrationRollback', {
+                  params,
+                  body: checkedBody('planMigrationRollback', underGrant) as never,
+                }),
+              )
         const name = `migration ${verb}`
         if (input.flags['apply'] !== true || plan.decision === 'deny')
           return planResult(name, remote, plan)

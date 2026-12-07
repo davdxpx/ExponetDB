@@ -131,6 +131,8 @@ export function targetView(
   t: TargetRecord,
   health: HealthSummary | null,
   openFindingCount: number,
+  /** The ledger mirror's summary (maturation F-14); null when none was recorded. */
+  ledger: Target['ledger'] = null,
 ): Target {
   const p = t.placement
   return {
@@ -148,8 +150,7 @@ export function targetView(
             managementMode: p.managementMode,
             postgresVersion: postgresVersion(p.serverVersionNum),
           },
-    // The ledger mirror arrives with the migration engine (Wave 6).
-    ledger: null,
+    ledger,
     openFindingCount,
     mode: t.mode,
   }
@@ -190,7 +191,11 @@ export function databaseView(d: DatabaseRecord): DatabaseView {
     placement:
       d.placedTargetId === null || d.placedGeneration === null
         ? null
-        : { targetId: brand('tgt', d.placedTargetId), generation: d.placedGeneration },
+        : {
+            targetId: brand('tgt', d.placedTargetId),
+            generation: d.placedGeneration,
+            ...(d.placedTargetState === null ? {} : { targetState: d.placedTargetState }),
+          },
     createdAt: d.createdAt,
   }
 }

@@ -52,9 +52,13 @@ start() {
     return
   fi
   if [ "$tls" = "on" ]; then
+    # pg_stat_statements.max: the statistics entries are per database and the server is shared
+    # by every suite of a run (hundreds of test databases); at the default 5000 an eviction
+    # anywhere on the server marks the next sample of every target `entries_deallocated`, which
+    # the sampler tests do not expect. Test-only headroom; a product cluster keeps its own value.
     docker run -d --name "$name" -e POSTGRES_PASSWORD="$password" -v "$out:/certs:ro" \
       -p "127.0.0.1:${port}:5432" --entrypoint bash "$image" -c \
-      'cp /certs/server.crt /certs/server.key /certs/pg_hba.conf /tmp/ && chown postgres /tmp/server.crt /tmp/server.key /tmp/pg_hba.conf && chmod 600 /tmp/server.key && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/server.crt -c ssl_key_file=/tmp/server.key -c hba_file=/tmp/pg_hba.conf -c max_connections=200 -c shared_preload_libraries=pg_stat_statements' \
+      'cp /certs/server.crt /certs/server.key /certs/pg_hba.conf /tmp/ && chown postgres /tmp/server.crt /tmp/server.key /tmp/pg_hba.conf && chmod 600 /tmp/server.key && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/server.crt -c ssl_key_file=/tmp/server.key -c hba_file=/tmp/pg_hba.conf -c max_connections=200 -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.max=50000' \
       >/dev/null
   else
     docker run -d --name "$name" -e POSTGRES_PASSWORD="$password" \

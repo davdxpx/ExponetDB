@@ -65,14 +65,14 @@ natively (Studio's shell is not on the ADR-0030 allowlist):
 | Section | Route | Purpose |
 |---|---|---|
 | **Overview** | `/` | fleet health grid (targets × state), open critical findings, operations running and awaiting approval, backups at risk, Control Plane health |
-| **Projects** | `/projects`, `/p/<product>/<project>` | the portfolio of projects and each project's home ([ADR-0035](../01-architecture/adr/0035-studio-information-architecture.md)); administration of projects stays at `/settings/projects` |
+| **Projects** | `/projects`, `/p/<product>/<project>`, `/p/<product>/<project>/execution-roles` | the portfolio of projects and each project's home ([ADR-0035](../01-architecture/adr/0035-studio-information-architecture.md)); a project's execution roles ([ADR-0034](../01-architecture/adr/0034-execution-roles-for-adopted-schemas.md)); administration of projects stays at `/settings/projects` |
 | **Databases** | `/targets` | all targets, filterable by product, project, environment, tier, cluster, state; register target |
 | **Changes** | `/changes` | plans (awaiting approval, approved, expired), operations (running, failed, needs attention), migration streams per project with environment promotion view (staging ahead of production) |
 | **Infrastructure** | `/infrastructure/servers`, `/clusters`, `/nodes`, `/certificates` | servers, PostgreSQL clusters with placements, node agents (version, capabilities, heartbeat, clock skew), certificates (agent, PostgreSQL server, gateway) with expiry |
 | **Backups** | `/backups` | per cluster: protection state, RPO measured vs objective, last verified backup, PITR window, drills and their evidence |
 | **Access** | `/access/people`, `/roles`, `/service-accounts`, `/oauth-clients`, `/connected-apps`, `/connect` | identities, role bindings, service accounts with their API keys, OAuth/MCP clients, grants per person ("connected applications"), how to connect an MCP client (`/connect`) |
 | **Audit** | `/audit` | audit search, chain verification status, export |
-| **Settings** | `/settings/products`, `/environments`, `/policies`, `/notifications`, `/installation` | registry structure, environment tiers and evidence chain, policy settings, notification channels, installation info |
+| **Settings** | `/settings/products`, `/environments`, `/policies`, `/notifications`, `/installation`, `/break-glass` | registry structure, environment tiers and evidence chain, policy settings, notification inbox and channels, installation info, break-glass grants and review |
 
 **[OBSERVED]** (2026-10-13, Wave 8 Phase 8, `apps/web/src/shell/navigation.ts`,
 `apps/web/src/routes/_app/admin/`) OAuth and MCP clients are administered on
@@ -84,6 +84,41 @@ with their API keys, on **Access → Service accounts**
 server, the CLI and earlier documents link them). **Access → Connect a
 client** (`/connect[?client=<id>]`) explains how to connect an MCP client to
 this installation; it belongs to the Access section menu.
+
+**[OBSERVED]** (maturation, 2026-12) Access resources have pages of their own,
+so audit, approvals and plans can link "the actor" or "the client" to the
+place where it is managed: a service account at
+`/access/service-accounts/<idn_…>` (`GET /service-accounts/{id}`), a person at
+`/access/people/<idn_…>` (`GET /identities/{id}`) and an OAuth client at
+`/access/oauth-clients/<cli_…>` (`GET /oauth-clients/{id}`). Each page has the
+same layout (design-system.md §3 "Detail pages"): the name as the title with
+its state beside it, its key facts, its own sections, and one lifecycle block
+last (disable, enable, revoke, erase). The lists show one row per resource,
+whose name is a whole-row link to the page; the cards that expanded in place
+are gone. An OAuth client's row also shows its `client_id` under the name
+(untrusted text, cut at 64 characters with no "Show all"; whole on its page),
+so clients with look-alike names stay apart. An id outside its grammar is "page not found" without a request;
+the three paths are sign-in return targets
+(`apps/web/src/lib/navigation/links.ts`) and have a breadcrumb trail
+(Access, the list, the id). Erasing a person or a service account is a typed
+confirmation with the name, and the dialog states what the erasure plan
+removes (name, e-mail, profile, sessions, factors and unused links of a
+person; the active role bindings with their count), what the Control Store
+revokes in the same transaction (active grants and API keys, counted, with
+the reason `identity_erased`, and a service account's OAuth client disabled:
+`oauth.identity_left_active()` in the oauth-delegation bundle) and what stays
+(audit, plans and operations with the id and a pseudonymous label; the last
+owner can never be erased). A person's own page offers neither removal of
+their own roles nor disabling or erasing themselves. A new service account is created from the header's "New service
+account" sheet and opens on its page; a person is invited from the header's
+"Invite person" sheet, the one-time link is shown once on the list page, and
+"Assign a role" leads to the new person's page. The people list keeps its
+filters in the address (`/access/people?q=…&state=…`, validated: an unknown
+state or a text with control characters is dropped, never echoed). A CIMD
+client is added from the OAuth clients page's "Add client" sheet; the OAuth
+clients (`?state=`), the API key overview (`/access/service-accounts?keys=`)
+and the connected applications (`?state=`) keep their filters in the address
+too.
 
 **[OBSERVED]** (Wave 8, `apps/web/src/shell/`) The shell's icon rail lists the
 eight sections above (Overview, Databases, Changes, Infrastructure, Backups,
@@ -101,8 +136,24 @@ the shell renders "page not found" inside the shell.
 **Access:** People (`/access/people`, identities of kind `human` with their
 active role bindings; invite with the one-time link shown once and never
 cached; a new invitation link; disable inline with an optional audit reason;
-binding, unbinding, enabling and erasure are plans whose review page opens),
-Roles (`/access/roles`, the catalog and who holds each role where) and
+binding, unbinding, enabling and erasure are plans whose review page opens;
+**[DECIDED]** (maturation F-2) the binding form offers "Access ends" (no end,
+1 hour to 365 days; the end is computed on the server clock and named in the
+plan) and an "Incident access" preset (one target, viewer, operator or
+developer, at most 24 hours, a required reason), and a time-bound binding
+shows its end),
+Roles (`/access/roles`, the catalog and who holds each role where),
+**[DECIDED]** (maturation F-2, 2026-12-05) Access review (`/access/review`,
+`GET /access-review`: the live bindings that reach production, who, role,
+where, granted by, since, until, covered production targets, flags with
+"No end" first, last use shown as "Not recorded"; a switch lists every live
+binding; the audit event details show an "Access change" row with who got
+which role where, until when, which key, label and scopes, and that the
+worker executed it for the actor (F-3); the policies page shows an
+"Approvals" section with who may approve, self-approval, the changes that
+need an approval and who may change them, and plans tightening
+self-approval, loosening only for an owner (F-10); an API key row says the
+using client is not recorded (F-14)) and
 Connected applications (`/access/connected-apps`, `GET /grants` with client,
 person, resource, scopes, tiers, expiry and `lastUsedAt`/`lastUseClass`,
 revoke after a confirmation and re-authentication). The OAuth clients page
@@ -123,11 +174,31 @@ procedure of `audit.md` §5.1 as text). **Settings:** products, environments
 are plans), policies (the `data.read` mode per tier first; changes through
 `POST /policy-settings/plans` for the installation or one target),
 installation and its health (unobserved components listed as not observed),
-notifications as the OD-21 named state, and `/settings/break-glass` for
-`policy.manage` (grants with reason and review as untrusted text; the
-permanent review note after a confirmation and re-authentication; 409 shown
-in the dialog). Every settings page shows a banner while grants wait for
-their review. Break-glass activation is offered nowhere (OD-21).
+the notification inbox (`/settings/notifications`) and, for
+`policy.manage`, the webhook channels (changes only through planned
+operations), and `/settings/break-glass` (grants with reason and review as
+untrusted text; filters by state and review state; revoke and the emergency
+stop; a grant page `/settings/break-glass/<bgl_…>` with the timeline and
+the post-incident review: a checklist built from the record, the
+independence indicator, the permanent note after a confirmation and
+re-authentication; 409 shown in the dialog). Every settings page shows a
+banner while grants wait for their review.
+
+**[IMPLEMENTED, maturation BG-UI]** Break-glass v2
+([report](../14-roadmap/maturation/reports/BG-UI.md)): a denied plan whose
+rule break-glass can override shows a break-glass block that reads
+`GET /me/break-glass-availability?plan=` and either offers the activation
+dialog, re-plans under a grant the person holds, or names each refusal
+with its code and what to do. The activation dialog (also from a target's
+overview for an owner, and from `/settings/break-glass?target=&plan=`, the
+server's `activateUrl`) asks for 1 to 5 targets, the rules with their
+risk tier, an incident reference, the reason (never prefilled), duration
+and uses within the caps, the degraded-notification acknowledgement when
+no external channel is enabled, and the typed path for production, then
+the re-authentication. An app-wide banner under the header shows the
+activator's active grants with Revoke, the unacknowledged notifications of
+owners and admins with Acknowledge, and the active grants of a target on
+its pages for owners and admins; never a reason.
 
 **[OBSERVED]** (Wave 8 Phases 9 to 13, `apps/web/src/routes/_app/**` and
 `apps/web/src/features/`) The remaining screens, one note each. Every list,
@@ -137,19 +208,20 @@ distinct states (§6); a failed read is never an empty list.
 | Route | Source | What the screen is |
 |---|---|---|
 | `/projects`, `/p/<product>/<project>` | `features/projects/` | Projects portfolio and a project's home (§2.5, ADR-0035, proposed) |
+| `/p/<product>/<project>/execution-roles[?show=all]` | `features/projects/execution-roles-page.tsx` | A project's execution roles (ADR-0034): the project map, each environment's bindings with "Change roles", the BYPASSRLS exceptions in force (`show=all` adds revoked ones) with "Declare an exception" and "Revoke"; each a plan that opens its review page |
 | `/` | `features/fleet/` | Fleet overview from one `GET /fleet`: counts across every target the person may see, each with its source, age and a "at least" mark when it is a floor; a part the server could not count says why and is never zero; what needs a person (approvals, findings) and the Control Plane's own health |
 | `/targets` | `features/targets/` | Databases: search, filters and sort kept in the URL (validated), table and grid, cursor followed to a bound with a note when more exist; health per row is the one the list carries |
 | `/targets/register` | `features/targets/register-page.tsx` | Register a target: product, project, environment, cluster and database; shows the cluster's declared tier; creates a registration plan (`POST /targets`) and opens it for review |
 | `/changes` | `features/changes/changes-page.tsx` | Entry page to plans, operations and promotion; reads nothing itself |
-| `/changes/plans`, `/changes/plans/$planId` | `features/plans/` | Plan list and the plan review page (§5) |
+| `/changes/plans`, `/changes/plans/$planId` | `features/plans/` | Plan list and the plan review page (§5). **[DECIDED]** (maturation walkthroughs UXT-2 F5/F10, UXT-3 F-4, UXT-4 F7) the review page renders the server's `confirmation`: "In words" (the change in one sentence with its facts, names as untrusted text; the stored JSON stays under "Technical details: the stored change"), "Before you start" (the applier's proof, approvals, cooling and the approver's own re-authentication, stated before anyone starts), and the production frame and the confirm dialog in terms of the real subject (a person, a server, a cluster or the installation is never called a target; the typed text is the subject's name, never a plan id; an unknown tier says so and stays treated as production). After an apply the page names the operation without a state that would go stale beside its badge |
 | `/changes/operations`, `/changes/operations/$operationId` | `features/changes/` | Operations list; operation page with applied and verified as separate indicators, "Verify again" when `retryable`, cancel where the operation allows it |
 | `/changes/promotion` | `features/changes/promotion-page.tsx` | Migration stream of one project against its environments in evidence order, from the Control Store mirrors (`source: cached`); a missing mirror cell is `unknown`, never "not applied" |
-| `/approvals` | `features/approvals/` | Approvals queue (earlier URL, §2.1 parity) |
-| `/infrastructure`, `/servers`, `/servers/$serverId` | `features/infrastructure/` | Servers of the registry with the agent's last report; register a server by plan; the provider is chosen from a grouped list (cloud platforms, dedicated and hosting, own hardware and other) and shown everywhere with its logo left of its name (`provider.tsx`; **[DECIDED]** 2026-10-21, owner decision S11; [ADR-0033](../01-architecture/adr/0033-provider-glyphs-from-simple-icons.md)) |
-| `/infrastructure/clusters`, `/clusters/$clusterId` | `features/infrastructure/` | PostgreSQL clusters with management mode, declared tier, placements, desired roles; role-verifier hand-off (the browser computes a SCRAM-SHA-256 verifier, never sends a password) |
+| `/approvals` | `features/approvals/` | Approvals queue (earlier URL, §2.1 parity). **[DECIDED]** (maturation D-9, P7) every non-critical item has a "Select for a batch approval" checkbox; the selection shows the server's combined impact (`GET /approvals/impact`: targets, tiers, kinds, classes, lock severities, destructive changes, evidence, requesting actors, plan hashes; untrusted text inert) and, when the server says the set is alike, one "Approve N selected" warning dialog with the checklist (reviewed; own plans; several requesters) that sends the hashes and digest exactly as shown (`POST /approvals/batch-approve`); a critical plan says it is approved on its own page. **[DECIDED]** (maturation D-8) below the queue, "Authorize several of your plans at once": the person's own active non-critical Web App plans with checkboxes, the server's combined impact of the selection (`GET /authorization-windows/preview`), one warning dialog "Authorize N plans for 15 minutes" that re-authenticates once and sends the hashes and digest exactly as shown (`POST /authorization-windows`), and the live windows with their uses, end time and a Revoke action |
+| `/infrastructure`, `/servers`, `/servers/$serverId` | `features/infrastructure/` | Servers of the registry with the agent's last report, page by page ("Load more"), each row a whole-row link to the server's page; "Register server" in the header and in the empty list opens the resource sheet that plans the registration (maturation, 2026-12); the provider is chosen from a grouped list (cloud platforms, dedicated and hosting, own hardware and other) and shown everywhere with its logo left of its name (`provider.tsx`; **[DECIDED]** 2026-10-21, owner decision S11; [ADR-0033](../01-architecture/adr/0033-provider-glyphs-from-simple-icons.md)) |
+| `/infrastructure/clusters`, `/clusters/$clusterId` | `features/infrastructure/` | PostgreSQL clusters with management mode, one tier column (the derived tier as the chip, the declared tier in words beneath), page by page with whole-row links, "Register cluster" opening the resource sheet, with an optional server the cluster runs on, and "Register cluster on this server" on a server's page with that server fixed (maturation, 2026-12; UXT-2 F8); placements, desired roles; role-verifier hand-off (the browser computes a SCRAM-SHA-256 verifier, never sends a password) |
 | `/infrastructure/nodes`, `/nodes/$nodeId` | `features/infrastructure/` | Node agents, capabilities, jobs (never the job envelope), enrollment with a reveal-once token |
 | `/infrastructure/certificates` | `features/infrastructure/certificates-page.tsx` | Certificate authorities of the agent PKI and the PostgreSQL CA with expiry |
-| `/backups` | `features/wave9/` | **[OBSERVED]** (Wave 9 Part B) protection counts per state from `getBackupOverview`, each a link to the filtered list (`?state=`, contract values only), and a paged cluster list |
+| `/backups` | `features/wave9/` | **[OBSERVED]** (Wave 9 Part B) protection counts per state from `getBackupOverview`, each a link to the filtered list (`?state=`, contract values only), and a paged cluster list; **[OBSERVED]** (UXT-2 F3) a short "How a cluster gets backups" with a link to the servers for enrollment and the note that a repository is adopted, not created |
 | `/t/<product>/<project>/<environment>` | `features/target-overview/` | Target overview: health in incident order, health history, migration head against the other environments, recent operations, open findings; each block reads and fails on its own |
 | `…/schema`, `…/schema/$kind` | `features/schema/` | Schema browser (status, fingerprint, object lists by kind from `GET /targets/{id}/schema/objects` with an optional name filter, detail, a read-only row browser, visualizer with a table alternative; §2.4) |
 | `…/migrations` | `features/migrations/` | Ledger from the target, timeline across environments, plans, drift summary, legacy import; no "run now" |
@@ -157,9 +229,9 @@ distinct states (§6); a failed read is never an empty list.
 | `…/drift`, `…/findings` | `features/drift/`, `features/findings/` | Drift: the last recorded check (`GET /targets/{id}/drift-checks`: who or the schedule, status, counts, fingerprints), stored findings, then the result of a check run from the page (expected and actual side by side); "Accept drift" only creates a plan. Findings: filters from the address, keyset "load more" |
 | `…/compare?to=<environment>` | `features/compare/` | Two environments of the project compared by schema (`POST /schema-diffs`), read-only, with named states for a fingerprint mismatch, a stale sample and environments that cannot be compared (§2.4) |
 | `/findings` | `features/global-findings/` | Findings across every target the person may see (`GET /findings`), keyset paging, validated filters; under Overview (§2.4) |
-| `…/performance`, `…/advisors`, `…/backups` | `features/wave9/` | **[OBSERVED]** (Wave 9 Part B) performance: sampled statement statistics (window, order, limit; regressions with a time coincidence, never a cause; resets and gaps) and live table and index statistics; advisors: a run per chosen category, skipped rules listed as not a pass, open advisor findings; backups: protection (RPO with basis and uncertainty, RTO only from a passed drill, PITR window, WAL coverage), repositories (lock green only when proven), policy, paged backups, drills (offline ones labeled attestations), restores, runs and cluster findings, and the actions refresh and verify (inline), run, drill, recovery, discard and policy (plans), the runbook download checked against its sha256 and the offline drill record; a refused activation stays disabled with the server's reason |
+| `…/performance`, `…/advisors`, `…/backups` | `features/wave9/` | **[OBSERVED]** (Wave 9 Part B) performance: sampled statement statistics (window, order, limit; regressions with a time coincidence, never a cause; resets and gaps) and live table and index statistics; advisors: a run per chosen category, skipped rules listed as not a pass, open advisor findings; backups: protection (RPO with basis and uncertainty, RTO only from a passed drill, PITR window, WAL coverage), repositories (lock green only when proven), policy, paged backups, drills (offline ones labeled attestations), restores, runs and cluster findings, and the actions refresh and verify (inline), run, drill, recovery, discard and policy (plans), the runbook download checked against its sha256 and the offline drill record; a refused activation stays disabled with the server's reason. **[DECIDED, maturation WEB-1]** Each live repository row has "Allow runs" (adopted_observed only, with the acknowledgement that the host configuration stays), "Attest offline key" (not for an unencrypted one; a key-like statement is refused before the request) and "Retire" (two acknowledgements, optional reason), each a plan that opens its review page; retired records are hidden by default and listed with `?repositories=all`, without actions **[OBSERVED]** (UXT-2 F3) Above the actions, "Before a backup can run" lists each prerequisite as in place, missing or not known (a word before the line, no badge or box), read now: a node agent serving the cluster's server (link to the server for enrollment, or to the node), its capabilities `backup.run@1`, `run.status@1`, `backup.list@1`, a repository that allows runs (the same `runnableRepositories` rule as "Plan a backup run"; an observed-only one points to "Allow runs", REV-WEB1 R2-2), a repository to restore from (observed), and the server's `EXPONETDB_BACKUP_EXECUTION`, which the Web App cannot read and so never shows as in place; it ends with what the Web App cannot do yet (create a repository, install the agent or engine). A failed read is "not known", never "missing". |
 | `…/connections`, `…/locks` | `features/connections/` | Sessions grouped by role and application, blockers, endpoints with probe results; the lock graph as tree and table; cancel query (inline, bound to backend and query start) and terminate session (a plan with a condition) for a chosen pid, disabled for sessions of an ExponetDB operation and without `connections.operate` (Wave 9 Part B); the raw statement view is human only and re-authenticated |
-| `…/configuration` | `features/configuration/` | Registry facts with copy actions, the data-read policy that applies, PostgreSQL settings as a named state, the cluster's roles; for registry administrators a Connect panel without secrets and the target's lifecycle (suspend, resume, decommission) as plans (§2.4) |
+| `…/configuration` | `features/configuration/` | Registry facts with copy actions, the data-read policy that applies, the PostgreSQL settings and the cluster's roles read live as the observer (source and time shown, secrets withheld, filterable; maturation DBX), ExponetDB's own credentials on the cluster; for registry administrators a Connect panel without secrets and the target's lifecycle (suspend, resume, decommission) as plans (§2.4) |
 | `…/activity` | `features/activity/` | Operations and audit events of the target (`audit.read`) |
 | `/settings/*`, `/access/*`, `/audit`, `/account/*` | see the paragraphs above | Settings, access, audit and the account tabs |
 
@@ -180,6 +252,16 @@ activity (`/account/activity`: `GET /audit-events?actor=self`, which needs
 `audit.read`; without it the tab says so). A recovery session shows Security on
 every path of the area and no tab navigation. The five paths are exact
 `returnTo` targets.
+
+**[OBSERVED]** (UXT-4 e) When a session ends in an open page, the page leaves
+for `/login` with `returnTo` (when the page is an allowlisted target) and
+`ended=1`; the sign-in page then says "Your session ended. Sign in again to
+return to the page you were on." The flag is added only when the page had a
+signed-in session, so a first visit is not told that a session ended. When
+`returnTo` fails the allowlist (the account page follows), the note says only
+"Your session ended. Sign in again." On a phone the target bar shows a
+production target with a compact mark, named for a reader, instead of the full
+chip (REV-WEB1 R2-4).
 
 **[DECIDED]** (owner, 2026-10-21) The account pages are laid out as Studio's:
 the pages are listed in the account's column (§2), not as tabs on the page;
@@ -228,9 +310,27 @@ context.
 `/infrastructure/clusters/<id>`: placements (which targets live here), PostgreSQL
 version and settings, roles (cluster-wide desired state), extensions available,
 WAL and archive status, replication, backups, restart and configuration plans.
+**[DECIDED, maturation WEB-1]** An "Administration" section after the declared
+tier holds "Declare memory limit" (`planClusterMemoryLimit`, OD-68: a service
+limit, strict overcommit or none) and, for an external cluster only, "Adopt
+with the node agent" (`planClusterAgentAdoption`, OD-54: one way, with the
+acknowledgement and an optional node of the cluster's server); both need
+`registry.manage` at production and open the plan's review page. The dialog
+names the value declared today from the cluster read's `memoryLimit` ("no
+memory limit is declared" when it is `null`; a server without the field is
+said not to tell) and preselects nothing
+([report WEB-1](../14-roadmap/maturation/reports/WEB-1.md)).
 
 `/infrastructure/nodes/<id>`: agent status, capabilities, host metrics,
 packages (installed vs available), jobs history, enrollment and certificate.
+**[OBSERVED]** (UXT-2 F2) Each applied enrollment in the token list reads
+its operation: "Reveal token" is offered only when the operation succeeded
+and its 30 minutes have not passed. A failed enrollment shows its state, its
+error code with the catalog text as plain text (a past outcome, not an alert
+per row) and a link to the operation, and no reveal;
+one still at work, one whose window closed and one whose outcome could not
+be read offer no reveal either (the last offers a new read). A refused plan
+or reveal shows the failure report, not a bare line.
 
 ### 2.4 Studio parity (Wave 8 completion, 2026-10-20)
 
@@ -260,9 +360,17 @@ else on this page still holds.
   its findings to `/findings`. The targets list filters by product and
   project on the server, copies a path or a target id, and remembers view and
   sort per browser (the address wins).
-- **Settings and infrastructure.** `/settings/projects` lists projects,
-  creates one (`planProject`) and changes one (`planProjectChange`, with a
-  before/after table). Clusters: register an external cluster, its role
+- **Settings and infrastructure.** `/settings/projects` lists projects
+  page by page ("Load more"), creates one (`planProject`) and changes one
+  (`planProjectChange`, with a before/after table); both open in the resource
+  sheet (design-system.md §3 "Create and edit": "New project" in the header
+  and in the empty list, "Edit project" on a row), and the edit sheet has its
+  own URL `/settings/projects?edit=<projectId>` (read with `getProject`, so a
+  link from the project home or elsewhere opens it) **[OBSERVED]**
+  (maturation, 2026-12). Products ("New product", "Load more") and
+  environments ("New environment" with the product chosen in the sheet, or
+  from a product's empty list; "Edit" on a row) follow the same pattern; no
+  settings page keeps an always-visible create form below its list. Clusters: register an external cluster, its role
   bootstrap SQL as read-only text, register a database, add and retire
   endpoints, rotate an agent-managed credential; each is a plan.
 - **Configuration.** Suspend, resume (suspended targets only) and
@@ -335,6 +443,15 @@ else on this page still holds.
   or divergent, unknown: an unmirrored cell is never "not applied"), and the
   clusters the environments are placed on (from at most twelve cached target
   reads). The environment menu of a target links its project's home.
+  **[DECIDED, maturation WEB-1]** The header of a project's home links its
+  **execution roles** (`/p/<product>/<project>/execution-roles`): the
+  project map (alias → role), per environment the role each alias takes and
+  whether it is bound there, and the BYPASSRLS exceptions (in force by
+  default, revoked ones with `?show=all`). "Change roles", "Declare an
+  exception" and "Revoke" are forms that create a plan
+  (`planExecutionRoleBindings`, `planExecutionRoleException`,
+  `planExecutionRoleExceptionRevocation`) and open its review page; they need
+  `registry.manage` (the server checks the environment's tier).
 - **Target overview** opens with the target's path, tier and lifecycle, the
   first facts (PostgreSQL version, migrations applied and the last one, open
   findings, backups not observed yet) and a card drawing the recorded
@@ -350,6 +467,28 @@ else on this page still holds.
   history (`q`, `origin`, `verification`, `sort`, `page`, `size`, the open SQL
   panel `migration`), the timeline's newest 25 bundles widened by 100 on
   request, the import report summarized and paged with undecided items first.
+  **[DECIDED, maturation WEB-1]** Recovery lives where a person meets the
+  problem: each applied row of the history has an "Actions" menu with
+  "Verify again" (`verifyMigration`, an operation that runs verify.sql after
+  a dialog, then its operation page) and "Plan rollback"
+  (`planMigrationRollback`, created at once: a plan changes nothing and its
+  review page is the confirmation; a refusal such as dependents applied shows
+  its details in the row); the warning about a stopped non-transactional
+  bundle carries "Plan resume of <id>" (`planMigrationResume`, optional
+  cleanup); the warning that the mirror differs carries "Plan ledger
+  reconciliation" (`planLedgerReconcile`, `adopt_target` with a note;
+  `flag_untrusted` is not offered while OD-59 is open). The import view
+  without a report offers "Plan an import analysis" (`planImportAnalysis`:
+  an empty nonprod scratch target of the project, a baseline name, the
+  legacy `.sql` files read in the browser and sent in name order, the legacy
+  ledgers to read). The timeline view ends with "Purge unused revisions"
+  (`planRevisionPurge`, OD-70, `operations.recover`, a reason).
+  **[DECIDED, UXT-1 F-10, F-13]** Each pending bundle has "Revise" beside
+  "View SQL": a sheet that loads the newest stored revision, lets the person
+  edit `up.sql` and `verify.sql` (manifest, id and name stay) and plans the
+  bundle again on this target with the execution role and search path, so the
+  server stores the next revision; the pending view says that a failed or
+  refused bundle is fixed this way, not with a new migration.
 - **Servers and clusters** end with "Remove from ExponetDB"
   ([`registry.md` §4.4](../02-control-plane/registry.md#44-retiring-a-server-or-a-cluster)):
   what removal does and never does, what blocks it now bottom-up with links,
@@ -457,7 +596,16 @@ safe); "Create migration" builds `migration.yaml` from the person's input,
 `up.sql` from the editor and a `verify.sql` skeleton whose checks are
 `SELECT false AS ok` until replaced, lints it (`POST
 /projects/{p}/migrations/lint`) and creates a plan (`POST
-/targets/{t}/migrations/plans`) that opens on the plan page. `?sql=` (at most
+/targets/{t}/migrations/plans`) that opens on the plan page. **[DECIDED,
+maturation WEB-1, UXT-1 F-01, F-11]** The draft sends the project defaults the
+CLI sends from `exponetdb.project.yaml`: the execution role alias (a select over
+the project's execution roles, `migrator` first; a typed alias when they cannot
+be read) and the search path (default `public`), both part of the apply
+checksum; without them the server refuses every draft with
+`unresolved_execution_role`. The form takes focus when it opens, marks its
+required fields with a word, shows a real `verify.sql` example in the
+skeleton, creates the plan without a dialog (P5) and shows a refusal's
+`details.errors` below the button. `?sql=` (at most
 16,384 characters, read as a plain string) and `?mode=draft` open text in a
 new tab with an "opened from a link, not run" note that counts hidden and
 direction characters; history entries and saved queries open the same way.
@@ -470,7 +618,10 @@ Python-2.0 package the shipped-license gate refuses ([OD-48](../00-product/open-
 editor") and appear in the shortcut sheet, with platform-aware hints on the
 buttons. **[OBSERVED]** (Wave 8 completion) A row limit beside Run (100 to
 5,000, kept per browser, sent as `maxRows`); a failed run shows the
-SQLSTATE the server sends and copies code, SQLSTATE and catalog message;
+SQLSTATE the server sends and copies code, SQLSTATE and catalog message
+(a refusal for a table name without its schema says that first, with the
+fix `public.<name>` or `pg_catalog.<name>`; the rule itself is unchanged,
+UXT-2 F4);
 "Copy as" Markdown, CSV or JSON with the export's caps; "Run selected" while
 text is selected and, without a selection, the statement under the cursor
 by the server's offsets (the result names which); a Templates tab of
@@ -483,6 +634,7 @@ never written.
 
 | Step | UI pattern |
 |---|---|
+| Create plan | **[DECIDED, maturation WEB-1, approval-ux P5]** no confirmation dialog: creating a plan is a `record` action that changes nothing, so the button (or the form's submit) asks the server at once and opens the review page; a refusal shows below the control with its details (`FailureReport`). A dialog stays only where creating the plan itself submits or reveals secret material, or where the form needs input (a reason, an acknowledgement the contract requires). Inline operations that start work (a re-verification, a catalog refresh) keep their dialog |
 | Plan created | **Plan review page** (`/changes/plans/<id>`): what will run, analysis (classes, locks, rewrites, blast radius), evidence, policy decision with rule ids, required approvals, expiry countdown; before/after where meaningful (settings, grants, schema diff) |
 | Approve | button only for eligible approvers; a plan created by an AI agent acting for a person can be approved by that person (agent proposes, human approves); a plan created by a person needs a different approver unless the self-approval rule of [OD-9](../00-product/open-decisions.md#od-9-approval-model-for-a-one-person-organization) applies; re-authentication; approval binds to the plan hash shown on the page |
 | Apply | for `high`/`critical` plans: typed confirmation of the **target path** (not a generic word); for `critical` also the effect ("replaces placement of reosa/platform/production"), typed as well (**[DECIDED]** by the Wave 8 order §8) |
@@ -595,6 +747,75 @@ needs a fresh re-authentication and never shows a password. The CLI opens
 it (`exponetdb cluster credential submit <cluster> <role>`) and watches the
 credential until the worker verified it. It survives a sign-in (a safe
 return target with the cluster and role only).
+**[DECIDED]** (maturation DBX, UXT-2 F6/F7) It works without a terminal:
+the cluster's name and a link back to its page, the ordered steps for a
+first password or a staged rotation, the observer-first rule before the
+confirmation, a state line that updates by itself, and after a rotation's
+submission the `ALTER ROLE … PASSWORD '<verifier>'` statement derived in the
+browser. **[OPEN]** It still renders in the interstitial layout without the
+app frame (a route outside `_app`, kept because the CLI and the sign-in
+return target link it); moving it into the frame is a WEB-2 pattern change.
+A fragment changed by an in-app link (router `pushState`, no `hashchange`)
+reloads the page like a typed one, so a role switch by link is never applied
+to the previous role's form; a removed fragment reloads too, and a
+navigation to another page does not (REV-DBX P3-6). The shell's skip link
+focuses `#content` without changing the address, so it never reloads a page
+bound to its fragment.
+
+### 5.1 Migration authoring shapes (maturation MIG, rendered by WEB-1)
+
+**[OBSERVED]** What the Web App draws from the migration authoring fields
+the server added on `feat/maturation-migration-authoring`
+([report MIG](../14-roadmap/maturation/reports/MIG.md#what-web-1-needs-to-render)):
+
+- **Lint findings, on every plan.** Each finding of
+  `change.analysis.perMigration[].lint` shows whether it blocks this plan,
+  "Will block production" when it does not block here but `blocksProduction`
+  is true (a staging plan), its level with "(raised from … for this tier)"
+  when `escalatedFrom` differs, the rule and lint code, the migration, file,
+  statement number, line and column, the message and the remediation as
+  untrusted text. Blocking findings come first, then those that will block
+  production; the summary counts both.
+- **Discard a pending migration.** Each pending row offers "Discard" beside
+  "Revise" to a person who may plan migrations on the target
+  (`POST /projects/{p}/bundles/{m}/discard`, optional reason up to 500
+  characters, re-authentication when asked). The dialog says that nothing runs
+  on a database and that a new revision brings the migration back; a refusal
+  (`MIGRATION_BUNDLE_NOT_DISCARDABLE`) names its reason (applied on a target,
+  used by a plan or operation, depended on) and the ids. Below the pending
+  list, "Discarded migrations" lists `discarded[]` with revision and time.
+- **A failed migration on the operation page.** Besides the error code,
+  statement and SQLSTATE, the row names PostgreSQL's `condition`. The server
+  never keeps PostgreSQL's message on any tier, because it can quote row values
+  (MIG D-MIG-4). So for a failed statement the page says where to read it: run
+  the statement where the person may read the data, such as a SQL editor draft
+  on a nonprod copy. "What to do next" follows the server's `nextSteps` per
+  migration:
+  - `revise` opens the revise sheet;
+  - `discard` opens the discard dialog, only with `migrations.plan` on the
+    project or target;
+  - `retry` links to the pending list to plan the same revision again;
+  - `fix_forward` links to the SQL editor to draft a follow-up migration;
+  - `resume` links to the history, whose warning plans the resume.
+
+  An older server without `nextSteps` keeps the earlier sentences.
+- **Lock on a new table.** A statement's lock with `onNewTable: true` says
+  "on a table this migration creates; waits for nobody" after its mode and
+  severity.
+- **Lineage difference.** When `content.facts.lineageDifference` lists ids,
+  the plan page names those applied on the evidence target but not here (with
+  a link to the project's promotion view) and those applied here only (each
+  ExponetDB id linked to this target's history search); `legacy:` and
+  `baseline:` ids stay untrusted text.
+- **Overview ledger.** The target read's own `ledger` summary
+  (`appliedCount`, `lastAppliedAt`, `source: cached`) is used when the server
+  fills it; the ledger read stays the fallback for an older server.
+- **Connection details without `registry.manage`.** Until OD-41 is decided,
+  the connect panel says that the roles owner and admin can see addresses,
+  and lists the settings that need no address (TLS with `verify-full` and the
+  cluster's CA, the team's login role, direct connections only).
+- **Not done here:** labeling a satisfied `require` rule "required approval:
+  met" needs APR's `requirementMet` field, which is not on this branch.
 
 ## 6. States every page must render
 

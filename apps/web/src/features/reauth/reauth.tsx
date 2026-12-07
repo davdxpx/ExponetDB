@@ -12,7 +12,7 @@ import {
 } from '@exponetdb/ui'
 import { type FormEvent, type ReactNode, useId, useState, useSyncExternalStore } from 'react'
 import type { ApiClient } from '../../lib/api/client.ts'
-import type { ConfirmIdentity } from '../../lib/api/reauth.ts'
+import type { ConfirmIdentity, ProofBinding } from '../../lib/api/reauth.ts'
 import { assertWithPasskey, passkeysSupported } from '../../lib/auth/webauthn.ts'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 
@@ -28,6 +28,8 @@ import { describeError, t } from '../../lib/i18n/i18n.ts'
  */
 interface OpenRequest {
   readonly client: ApiClient
+  /** The content the proof is bound to (a break-glass activation), sent with the proof. */
+  readonly binding: ProofBinding | undefined
   readonly settle: (confirmed: boolean) => void
 }
 
@@ -44,13 +46,14 @@ export function createReauthBridge(): ReauthBridge {
     for (const listener of listeners) listener()
   }
   return {
-    confirmIdentity: (client) =>
+    confirmIdentity: (client, binding) =>
       new Promise<boolean>((resolve) => {
         // A second request while one is open cannot happen behind the exclusive gate; if it
         // ever did, the earlier one is settled as canceled so no promise is left hanging.
         open?.settle(false)
         const request: OpenRequest = {
           client,
+          binding,
           settle: (confirmed) => {
             if (open === request) {
               open = undefined
@@ -118,6 +121,7 @@ function ReauthDialog({ request }: { readonly request: OpenRequest }): ReactNode
       const credential = await assertWithPasskey(options)
       await request.client.ceremonyBypassingGate<ReauthResult>('/auth/reauth/passkey', {
         credential,
+        ...request.binding,
       })
     })
 
@@ -128,6 +132,7 @@ function ReauthDialog({ request }: { readonly request: OpenRequest }): ReactNode
       try {
         await request.client.ceremonyBypassingGate<ReauthResult>('/auth/reauth/totp', {
           code: value,
+          ...request.binding,
         })
       } finally {
         setCode('')
@@ -148,7 +153,13 @@ function ReauthDialog({ request }: { readonly request: OpenRequest }): ReactNode
       <DialogContent data-reauth="" aria-busy={busy}>
         <DialogHeader>
           <DialogTitle>{t('reauth.title')}</DialogTitle>
-          <DialogDescription>{t('reauth.description')}</DialogDescription>
+          <DialogDescription>
+            {request.binding === undefined
+              ? t('reauth.description')
+              : t('reauth.description.breakGlass', {
+                  targets: request.binding.breakGlassActivation.targets.length,
+                })}
+          </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-4 px-5 pb-2">
           <p role="alert" className="text-sm text-destructive empty:hidden">

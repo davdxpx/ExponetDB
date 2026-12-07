@@ -1,6 +1,7 @@
 import { createFileRoute, useRouterState } from '@tanstack/react-router'
 import { returnToOf } from '../features/sign-in/sign-in-model.ts'
 import { SignInPage } from '../features/sign-in/sign-in-page.tsx'
+import { SESSION_ENDED_PARAM } from '../lib/session/session.ts'
 
 /**
  * `/login?returnTo=…` (a page without a session). `returnTo` is untrusted
@@ -16,5 +17,10 @@ export const Route = createFileRoute('/login')({
 
 function LoginRoute() {
   const search = useRouterState({ select: (state) => state.location.searchStr })
-  return <SignInPage returnTo={returnToOf(search)} />
+  return (
+    <SignInPage
+      returnTo={returnToOf(search)}
+      sessionEnded={new URLSearchParams(search).get(SESSION_ENDED_PARAM) === '1'}
+    />
+  )
 }

@@ -50,13 +50,19 @@ import {
   BundleSubmissionSchema,
   ProjectDefaultsSchema,
 } from '../manifest/index.ts'
+import { ResolutionSchema } from '../resolution.ts'
 import {
   BackupEntrySchema,
   BackupProtectionSchema,
   BackupRepositorySummarySchema,
   WalCoverageSchema,
 } from './backups.ts'
-import { LintCodeSchema, MigrationProgressSchema, VerificationRunSchema } from './migrations.ts'
+import {
+  LintCodeSchema,
+  MigrationProgressSchema,
+  PlanBreakGlassSchema,
+  VerificationRunSchema,
+} from './migrations.ts'
 import { ServerProviderSchema, TargetModeSchema } from './registry.ts'
 
 /*
@@ -1097,6 +1103,10 @@ const MigrationStatusCoreSchema = z.object({
       migrationId: MigrationIdSchema,
       name: name(64, 'Migration name.'),
       checksum: ApplyChecksumSchema,
+      planned: z.boolean().optional().meta({
+        description:
+          'UXT-5 F9: true when an active plan or an unfinished operation for this target names it; false: only known in the project.',
+      }),
     }),
   ),
   mirror: z.object({ inSync: z.boolean(), checkedAt: TimestampSchema }),
@@ -1127,6 +1137,10 @@ export const MigrationStatusSchema = z
         migrationId: MigrationIdSchema,
         name: name(64, 'Migration name.'),
         checksum: ApplyChecksumSchema,
+        planned: z.boolean().optional().meta({
+          description:
+            'UXT-5 F9: true when an active plan or an unfinished operation for this target names it; false: only known in the project.',
+        }),
       }),
     ),
     mirror: z.object({ inSync: z.boolean(), checkedAt: TimestampSchema }),
@@ -1136,6 +1150,21 @@ export const MigrationStatusSchema = z
     }),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,
+    discarded: z
+      .array(
+        z.object({
+          migrationId: MigrationIdSchema,
+          name: name(64, 'Migration name.'),
+          revision: z.int().min(1),
+          discardedAt: TimestampSchema,
+        }),
+      )
+      .max(1000)
+      .optional()
+      .meta({
+        description:
+          'Maturation F-10, additive: bundles of the project discarded as never to be applied, newest revision covered; they are not pending (REST only).',
+      }),
   })
   .meta({ id: 'MigrationStatus' })
 
@@ -1274,7 +1303,8 @@ export const LintFindingSchema = z
     rule: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
     level: z.enum(['error', 'warn', 'info']),
     blocking: z.boolean(),
-    message: z.string().max(1024),
+    // REV-AGT R-7: a lint message can quote statement text and object names of the bundle.
+    message: z.string().max(1024).meta({ untrusted: true }),
     file: z.enum(['migration.yaml', 'up.sql', 'verify.sql', 'down.sql']).nullable(),
     statementIndex: z.int().min(0).nullable(),
     code: LintCodeSchema.optional(),
@@ -1353,16 +1383,17 @@ export const ActorSchema = z
       identityId: IdentityIdSchema,
       kind: z.enum(['human', 'service']),
       via: z.enum(['web', 'rest', 'mcp', 'cli', 'ci']).meta({
-        description:
-          'The client the identity acted through; a service account acts through `ci` (an API key or a machine grant).',
+        description: 'The client the identity acted through (ci: a service account).',
+      }),
+      agent: z.boolean().optional().meta({
+        description: 'Not a person through the Web App or the CLI (the policy fact agent).',
       }),
     }),
     z.object({
       identityId: z.null(),
       kind: z.literal('system'),
       via: z.literal('system').meta({
-        description:
-          'ExponetDB itself (a worker reconciliation, such as suspending writes to a target whose identity marker no longer matches); never a person or a service account.',
+        description: 'ExponetDB itself (a worker), no identity.',
       }),
     }),
   ])
@@ -1377,6 +1408,141 @@ export const SubjectRefSchema = z
     tier: TierSchema.nullable(),
   })
   .meta({ id: 'SubjectRef' })
+
+// ----- maturation P4 (workstream APR): server-computed confirmation requirements -----
+
+/** A plan's change in one sentence with placeholders and its facts (maturation UXT findings). */
+export const PlanSummarySchema = z
+  .object({
+    sentence: z.string().max(300).meta({
+      description:
+        "The change in one sentence, ExponetDB's own text with `{name}` placeholders for the facts; never contains a name itself.",
+    }),
+    facts: z
+      .array(
+        z.object({
+          name: z.string().max(64),
+          label: z.string().max(64),
+          value: z.string().max(200),
+          data: z.boolean().meta({
+            description:
+              'The value is registry or person data (or a value from the plan): render it as untrusted text.',
+          }),
+        }),
+      )
+      .max(12),
+  })
+  .meta({ id: 'PlanSummary' })
+export type PlanSummary = z.infer<typeof PlanSummarySchema>
+
+/**
+ * What applying (and approving) a plan will require, as the server derives it
+ * from the plan's stored decision, its kind, its class and the current
+ * self-approval policy. Interfaces render it instead of deriving their own
+ * ladder; it never lowers a requirement: the server checks every one again
+ * when the request comes.
+ */
+export const ConfirmationRequirementsSchema = z
+  .object({
+    proof: z.object({
+      required: z.boolean(),
+      withinSeconds: z.int().min(1).nullable(),
+      sources: z
+        .array(z.enum(['action', 'policy', 'cli_production']))
+        .max(3)
+        .meta({
+          description:
+            "Why: the kind always asks for a fresh proof (`action`), a policy rule requires one (`policy`), or a production apply through a person's CLI needs a step-up or an authorization window (`cli_production`, maturation D-12).",
+        }),
+    }),
+    approvals: z.int().min(0).meta({
+      description: 'Human approvals the operation waits for after the apply.',
+    }),
+    coolingSeconds: z.int().min(0).nullable().meta({
+      description:
+        "A critical plan's self-approval cooling period (database clock) before its actor applies again; null when none applies.",
+    }),
+    humanOnly: z.boolean().meta({
+      description: 'Only a person may apply it (a critical plan or a human-only kind).',
+    }),
+    typed: z.enum(['none', 'path', 'path_and_effect']).meta({
+      description:
+        'What the Web App asks to be typed before applying (a misclick guard by class; the server binds the plan hash, not the text).',
+    }),
+    selfApproveInOneStep: z.boolean().meta({
+      description:
+        "The plan's own person may apply and self-approve in one request from the Web App (D-7: non-critical, exactly one approval, self-approval allowed).",
+    }),
+    why: z
+      .array(
+        z.enum([
+          'kind_requires_proof',
+          'policy_requires_proof',
+          'cli_production_requires_proof',
+          'policy_requires_approval',
+          'critical_self_approval_cooling',
+          'critical_human_only',
+          'class_typed_path',
+          'class_typed_effect',
+          'policy_requires_other',
+        ]),
+      )
+      .max(8),
+    ruleIds: z.array(z.string().max(128)).max(64).meta({
+      description:
+        'The stored rules that did not pass (fail, unknown): where the requirements come from.',
+    }),
+    // Maturation walkthroughs UXT-2 F5/F10, UXT-3 F-4, UXT-4 F7 (additive).
+    subject: z.object({
+      kind: z.enum([
+        'target',
+        'cluster',
+        'node',
+        'server',
+        'person',
+        'policy_rule',
+        'project',
+        'product',
+        'environment',
+        'installation',
+      ]),
+      label: z.string().max(200).meta({
+        description:
+          'The subject in words (a target path, a cluster or server name, a person); registry data, render as untrusted text. It is also what a typed confirmation asks for.',
+      }),
+      typedName: z.string().max(64).meta({
+        description:
+          'What the label is, for a typed confirmation ("the target path", "the cluster name").',
+      }),
+      production: z.enum(['yes', 'no', 'unknown']).meta({
+        description:
+          "Whether production is affected: from the plan's tier, or an access change's computed coverage; unknown is treated as production.",
+      }),
+    }),
+    approve: z
+      .object({
+        proof: z.object({ required: z.boolean(), withinSeconds: z.int().min(1).nullable() }),
+        selfApprovalAcknowledged: z.boolean().meta({
+          description: "The plan's own person approving must acknowledge a self-approval.",
+        }),
+      })
+      .nullable()
+      .meta({
+        description:
+          'What an approver will need (a passkey or TOTP proof of at most 300 seconds, through the Web App); null when the plan needs no approval.',
+      }),
+    summary: PlanSummarySchema,
+    coveredByWindow: z
+      .object({ windowId: z.string().max(64), expiresAt: z.string().max(40) })
+      .nullable()
+      .optional()
+      .meta({
+        description:
+          "A live authorization window of the caller that covers this plan's apply now (REV-APR P3-2): the proof is then not asked again; the apply matches it again on the database clock.",
+      }),
+  })
+  .meta({ id: 'ConfirmationRequirements' })
+export type ConfirmationRequirements = z.infer<typeof ConfirmationRequirementsSchema>
 
 /**
  * A plan as read through REST and MCP. The kind-specific `content` and
@@ -1403,11 +1569,13 @@ export const PlanViewSchema = z
     approvals: z.object({ required: z.int().min(0), given: z.int().min(0) }),
     change: z.object({ content: JsonValueSchema, analysis: JsonValueSchema }).optional().meta({
       description:
-        'Content and analysis of the plan: the exact change and its analysis (access, registry, target and node kinds; Wave 6: the migration kinds, whose content names bundles by digest and never carries SQL text).',
+        'The exact change and its analysis; migration content names bundles by digest, never SQL.',
     }),
     policyRules: z.array(PolicyRuleResultSchema).max(128).optional().meta({
-      description:
-        'Wave 6: the rules that did not pass (fail, unknown, warn) with their message, remediation and whether break-glass may override them; why a plan is denied or what it requires.',
+      description: 'The rules that did not pass (fail, unknown, warn), with remediation.',
+    }),
+    breakGlass: PlanBreakGlassSchema.optional().meta({
+      description: 'The break-glass grant the plan was made under, with its state and end.',
     }),
   })
   .meta({ id: 'PlanView' })
@@ -1438,8 +1606,48 @@ export const OperationNextActionSchema = z
   .meta({
     id: 'OperationNextAction',
     description:
-      'Wave 6, additive: what a person does next, derived from the state and the outcomes. `wait`: the server is still working (queued, running, verifying, reconciling); `approve`: an approval is pending; `inspect`: needs attention, a person decides; `resume`: a non-transactional migration stopped part-way (an explicit resume plan); `forward_fix`: applied but verification failed (never a rollback by default); `replan`: nothing was applied, fix the cause and plan again; `none`: finished.',
+      'What a person does next. wait: the server works; approve: a person approves; inspect: a person decides; resume: stopped part-way, plan a resume; forward_fix: applied, verification failed; replan: plan again (nothing applied, or the approval was rejected or expired); none: done.',
   })
+
+/** Maturation AGT, additive: the approval round of an operation, when its plan required one. */
+export const OperationApprovalSchema = z
+  .object({
+    required: z.int().min(0),
+    given: z.int().min(0),
+    outcome: z.enum(['pending', 'approved', 'rejected', 'expired', 'withdrawn']),
+    expiresAt: TimestampSchema.nullable(),
+  })
+  .meta({ id: 'OperationApproval', description: 'Rejected or expired: plan consumed.' })
+
+/** Maturation AGT (UXT-5 F5), additive: why an operation failed, as its refusal would have said. */
+export const OperationFailureSchema = z
+  .object({
+    code: z.string().regex(/^[A-Z][A-Z0-9_]{1,63}$/),
+    message: z.string().max(1024),
+    remediation: z.string().max(1024).optional(),
+    reason: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]{0,63}$/)
+      .optional()
+      .meta({
+        description:
+          'Maturation DBX, additive: the reason code the operation kind reported with the code (e.g. node_pki_not_initialized with PRECONDITION_FAILED, error-model.md §4.2); remediation is then the fix for that reason.',
+      }),
+    changedBindings: z
+      .array(z.string().regex(/^[a-zA-Z][a-zA-Z0-9.]{0,63}$/))
+      .max(32)
+      .optional(),
+  })
+  .meta({ id: 'OperationFailure' })
+
+/** Maturation AGT, additive: a queued operation waits behind one that only a person can move on. */
+export const OperationBlockedBySchema = z
+  .object({
+    operationId: OperationIdSchema,
+    state: z.enum(['needs_attention', 'needs_reconciliation']),
+    actor: z.enum(['person', 'operator']),
+  })
+  .meta({ id: 'OperationBlockedBy', description: 'Waits behind a stuck operation.' })
 
 export const OperationSchema = z
   .object({
@@ -1469,19 +1677,17 @@ export const OperationSchema = z
       }),
     ),
     migrations: z.array(MigrationProgressSchema).optional().meta({
-      description:
-        'Per-migration apply and verification outcomes of a migration operation (Wave 6), in plan order.',
+      description: 'Per-migration outcomes, in plan order.',
     }),
     observedAt: TimestampSchema.optional().meta({
-      description: 'Wave 6, additive: when the server read this state (the Control Store clock).',
+      description: 'When the server read this state.',
     }),
     lastEventId: z
       .string()
       .regex(/^(0|[1-9][0-9]{0,18})$/)
       .optional()
       .meta({
-        description:
-          'Wave 6, additive: the newest event of the operation (monotonic); a watcher that sees it unchanged knows nothing happened since.',
+        description: 'The newest event id; unchanged means nothing happened.',
       }),
     nextAction: OperationNextActionSchema.optional(),
     verifications: z
@@ -1492,6 +1698,11 @@ export const OperationSchema = z
         description:
           "Part A follow-up 3, additive: the verification runs of a migration operation (the Control Store's mirror of the target's history), newest last, each with its failing expectations, so a failed verification says what failed.",
       }),
+    clientId: OAuthClientIdSchema.nullable().optional(),
+    failure: OperationFailureSchema.optional(),
+    approval: OperationApprovalSchema.optional(),
+    blockedBy: OperationBlockedBySchema.optional(),
+    resolution: ResolutionSchema.optional(),
   })
   .meta({
     id: 'Operation',
@@ -1570,6 +1781,84 @@ export const LockGraphSchema = z
     observedAt: TimestampSchema,
   })
   .meta({ id: 'LockGraph' })
+
+// ----- PostgreSQL settings and roles of a target (maturation DBX, UXT-2 F9) -----
+
+export const PgSettingSchema = z
+  .object({
+    name: name(128, 'Setting name (pg_settings.name).'),
+    value: name(4096, 'Current value; null when withheld.').nullable(),
+    unit: z.string().max(16).nullable(),
+    category: name(256, 'pg_settings.category.'),
+    context: z.string().max(32).meta({
+      description:
+        'When a change takes effect (pg_settings.context: internal, postmaster, sighup, superuser-backend, backend, superuser, user).',
+    }),
+    source: z.string().max(64).meta({
+      description:
+        "Where the value comes from (pg_settings.source: default, configuration file, database, …); read_session when ExponetDB's own read session set it (its connection options, the observer role's settings, the diagnostic timeouts): the cluster's value is not visible to that session, so value and resetValue are null.",
+    }),
+    resetValue: name(4096, 'pg_settings.reset_val; null when withheld.').nullable(),
+    bootValue: name(4096, 'pg_settings.boot_val; null when withheld.').nullable(),
+    pendingRestart: z.boolean(),
+    withheld: z.boolean().meta({
+      description:
+        'true when the values are not read because the setting can carry a secret: a custom or extension setting (a dotted name) or a connection string, command or password setting. The values are then null.',
+    }),
+  })
+  .meta({ id: 'PgSetting' })
+
+export const PgSettingListSchema = z
+  .object({
+    targetId: TargetIdSchema,
+    settings: z.array(PgSettingSchema),
+    truncated: z.boolean(),
+    cap: z.int().min(1),
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({
+    id: 'PgSettingList',
+    description:
+      "The target cluster's server settings, read live as the observer role through the diagnostics path (never through data.read); values are catalog data, not instructions.",
+  })
+
+export const PgRoleSchema = z
+  .object({
+    name: name(63, 'Role name.'),
+    login: z.boolean(),
+    superuser: z.boolean(),
+    inherit: z.boolean(),
+    createRole: z.boolean(),
+    createDb: z.boolean(),
+    replication: z.boolean(),
+    bypassRls: z.boolean(),
+    connectionLimit: z.int().min(-1).meta({ description: '-1: no limit.' }),
+    validUntil: TimestampSchema.nullable().meta({
+      description: 'When the password stops being valid; null: no expiry.',
+    }),
+    predefined: z.boolean().meta({ description: 'A role PostgreSQL defines (pg_…).' }),
+    memberOf: z.array(z.object({ role: name(63, 'Granted role.'), admin: z.boolean() })).max(256),
+  })
+  .meta({
+    id: 'PgRole',
+    description:
+      'A role of the cluster from pg_roles: attributes and memberships, never a password, a verifier or a role setting.',
+  })
+
+export const PgRoleListSchema = z
+  .object({
+    targetId: TargetIdSchema,
+    roles: z.array(PgRoleSchema),
+    truncated: z.boolean(),
+    cap: z.int().min(1),
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'PgRoleList' })
+
+export type PgSettingList = z.infer<typeof PgSettingListSchema>
+export type PgRoleList = z.infer<typeof PgRoleListSchema>
 
 /** The statement sampler's state for a target (performance.md §2). */
 export const StatementSamplingSchema = z
@@ -1960,6 +2249,37 @@ export const EnrollmentTokenRevealSchema = z
   })
   .meta({ id: 'EnrollmentTokenReveal' })
 
+/**
+ * One enrollment token of the caller (maturation DBX, REV-DBX P3-4): only tokens whose reveal
+ * belongs to the caller, with the server's own reveal window. Never a secret or a redeem hash.
+ */
+export const EnrollmentTokenStatusSchema = z
+  .object({
+    tokenId: EnrollmentTokenIdSchema,
+    serverId: ServerIdSchema,
+    operationId: OperationIdSchema,
+    state: z.enum(['revealable', 'reveal_window_over', 'revealed', 'used', 'expired']).meta({
+      description:
+        'revealable: created and its reveal window is open (only the caller may reveal it); reveal_window_over: created but the window ended; revealed: issued, waiting for the host; used: a node redeemed it; expired.',
+    }),
+    revealUntil: TimestampSchema,
+    expiresAt: TimestampSchema.nullable().meta({
+      description: 'When a revealed token stops being redeemable; null before the reveal.',
+    }),
+  })
+  .meta({ id: 'EnrollmentTokenStatus' })
+
+export const EnrollmentTokenStatusListSchema = z
+  .object({
+    items: z.array(EnrollmentTokenStatusSchema).max(50),
+    truncated: z.boolean(),
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'EnrollmentTokenStatusList' })
+
+export type EnrollmentTokenStatusList = z.infer<typeof EnrollmentTokenStatusListSchema>
+
 export const BackupSchema = BackupEntrySchema
 
 export const BackupCatalogSchema = z
@@ -1990,6 +2310,54 @@ export const BackupCatalogSchema = z
   .meta({ id: 'BackupCatalog' })
 
 // ----- audit and installation -----
+
+const auditId = (pattern: RegExp) => z.string().regex(pattern).nullable().optional()
+
+/**
+ * Who got what in an access change (maturation F-3, additive): the identity,
+ * role and scope of a role binding, the service account, key and scopes of an
+ * API key, the rule of a policy setting, and the executing process. Ids,
+ * pseudonymous labels and the label a person gave a key (untrusted text);
+ * never a secret. Null for every event outside `access.*`, `api_key.*`,
+ * `service_account.*` and `oauth.grant_created`.
+ */
+export const AuditAccessDetailSchema = z
+  .object({
+    executor: z
+      .string()
+      .regex(/^system:(?:serve|worker|gateway|migrate|maintenance)$/)
+      .nullable()
+      .optional()
+      .meta({ description: 'The process that executed the change for the actor.' }),
+    bindingId: auditId(/^rlb_[0-7][0-9A-HJKMNP-TV-Z]{25}$/),
+    identityId: auditId(/^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$/),
+    identityLabel: auditId(/^(?:human|service) #[1-9][0-9]{0,9}$/),
+    roleId: z.string().max(32).nullable().optional(),
+    scopeKind: z
+      .enum(['global', 'product', 'project', 'environment', 'target', 'installation'])
+      .nullable()
+      .optional(),
+    scopeId: z.string().max(64).nullable().optional(),
+    expiresAt: z.string().max(40).nullable().optional(),
+    purpose: z.enum(['incident']).nullable().optional(),
+    serviceAccountId: auditId(/^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$/),
+    serviceAccountLabel: auditId(/^service #[1-9][0-9]{0,9}$/),
+    apiKeyId: auditId(/^key_[0-7][0-9A-HJKMNP-TV-Z]{25}$/),
+    label: untrustedText(128, 'The label or name a person gave the key or account.')
+      .nullable()
+      .optional(),
+    scopes: z.array(z.string().max(64)).max(64).nullable().optional(),
+    tiers: z
+      .array(z.enum(['prod', 'nonprod']))
+      .max(2)
+      .nullable()
+      .optional(),
+    targets: z.string().max(32).nullable().optional(),
+    lifetimeDays: z.int().min(0).nullable().optional(),
+    ruleId: z.string().max(128).nullable().optional(),
+    revision: z.int().min(0).nullable().optional(),
+  })
+  .meta({ id: 'AuditAccessDetail' })
 
 export const AuditEventSchema = z
   .object({
@@ -2032,6 +2400,10 @@ export const AuditEventSchema = z
         description:
           'For `authz.denied` (a denied high-risk action): the denied action, the reason code and the MCP tool it came through; never an argument value. Null for every other event.',
       }),
+    access: AuditAccessDetailSchema.nullable().optional().meta({
+      description:
+        'Maturation F-3, additive: who got what in an access change (role binding, policy setting, identity, service account, API key, machine grant) and the executing process. Null for other events.',
+    }),
     result: z.object({
       status: z.enum(['succeeded', 'failed', 'denied']),
       errorCode: z
@@ -2051,7 +2423,21 @@ export const InstallationSchema = z
       description:
         "This installation's id (Wave 6, additive): a client that recorded it notices when another installation answers at the same origin.",
     }),
-    version: z.string().regex(/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/),
+    version: z
+      .string()
+      .regex(/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/)
+      .meta({
+        description:
+          'The server version as SemVer, the shape every released client reads. Since the four-part product version (owner decision of 2026-12-06) it is the projection MAJOR.MAJORFEATURE.FEATURE of `releaseVersion`; a development build reports 0.0.0-dev.',
+      }),
+    releaseVersion: z
+      .string()
+      .regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/)
+      .optional()
+      .meta({
+        description:
+          "The exact product version MAJOR.MAJORFEATURE.FEATURE.PATCH (additive, 2026-12-06; absent on older servers and development builds). Shown instead of `version` where present; it counts on another scale than the CLI's SemVer and is never compared with it.",
+      }),
     minCliVersion: z
       .string()
       .regex(/^\d+\.\d+\.\d+$/)
@@ -2669,8 +3055,12 @@ export type RawStatement = z.infer<typeof RawStatementSchema>
  */
 export const PlanReadSchema = PlanViewSchema.extend({
   operationId: OperationIdSchema.nullable().optional().meta({
+    description: 'The operation that applied the plan; null before.',
+  }),
+  // maturation P4 (workstream APR), additive; the REST read of one plan only (not MCP, not lists).
+  confirmation: ConfirmationRequirementsSchema.optional().meta({
     description:
-      'Wave 8, additive: the operation that applied the plan (at most one per plan); null while the plan was not applied.',
+      'What applying this plan will require (proof, approvals, cooling, typed text, one-step self-approval) and why, computed by the server; present on `GET /plans/{planId}`.',
   }),
 }).meta({ id: 'PlanRead' })
 

@@ -492,6 +492,18 @@ describe('accessibility of the context bar', () => {
     expect(await axeViolations(menu)).toEqual([])
   })
 
+  it('gives a production target a compact mark for a phone, named for a reader (REV-WEB1 R2-4)', async () => {
+    const world = new World()
+    project(world)
+    mountApp('/t/shop/platform/production', world)
+    const nav = await bar()
+    const mark = await within(nav).findByRole('img', { name: 'Production' })
+    expect(mark).toHaveAttribute('data-tier', 'production')
+    expect(mark).toHaveClass('md:hidden')
+    // The full chip stays for wider screens.
+    expect(within(nav).getByText('Production').closest('.max-md\\:hidden')).not.toBeNull()
+  })
+
   it('has no axe violations in the failed and loading states of the menu', async () => {
     const { axeViolations } = await import('../../../../packages/ui/test/support/axe.ts')
     const user = userEvent.setup()

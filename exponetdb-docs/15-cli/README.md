@@ -78,7 +78,7 @@ src/oauth.ts, src/store.ts  the Wave 3B sign-in and token store, unchanged in th
 | `-o`, `--output <table\|json\|ndjson>`, `--json` | output format (`--json` = `--output json`) |
 | `--color <auto\|always\|never>`, `--no-color` | color; `NO_COLOR`, `TERM=dumb` and a non-TTY turn it off in `auto` |
 | `--no-input` | never prompt and never open a browser; a missing input or proof ends with its exit code |
-| `--yes` | skip local, non-security confirmations only; never replaces a permission, approval, re-authentication or evidence |
+| `--yes` | skip local, non-security confirmations only; never replaces a permission, approval, re-authentication or evidence. **[DECIDED]** (maturation D-12) a production apply from the CLI always needs a step-up confirmed in the browser or a matching authorization window; the server refuses it otherwise (`REAUTH_REQUIRED`), whatever `--yes` says. `plan apply` prints what applying needs as the server computed it (`PlanRead.confirmation`) |
 | `-q`, `--quiet` | results only, no hints |
 | `-v`, `--verbose` | safe diagnostics on stderr (request ids, timings); never a secret |
 | `--timeout <duration>` | per-request deadline (default 30s) |
@@ -137,7 +137,13 @@ checked against the person's permissions, the target's tier and policy.
   `restore.execute`, `operations.recover`, `breakglass.activate`,
   `diagnostics.read_sensitive` or `data.read_sensitive`; they are named with
   `--scope`. `--preset` and `--scope` combine (the union), e.g.
-  `--preset admin --scope migrations.apply:prod`.
+  `--preset admin --scope migrations.apply:prod`. Break-glass from the CLI
+  (`exponetdb break-glass …`, an owner) signs in with
+  `--preset admin --scope breakglass.activate` (`admin` holds `policy.manage`
+  for `list`, `show`, `revoke --admin|--all` and the read scopes for
+  `availability`); without `policy.manage`, `--scope "targets.read
+  breakglass.activate"` is enough for `activate`, `availability`,
+  `list --mine` and revoking your own grant. Not with `--device`.
 - **The remembered request.** Without `--scope` or `--preset`, `login` asks
   again for the scopes granted at the last sign-in: those of the profile in
   use (an `oauth` profile records them in `profiles.json`, non-secret, as
@@ -246,7 +252,7 @@ schema before anything is sent.
 | 1 | an operation, verification or domain failure (also `partially_applied`) |
 | 2 | invalid arguments or input (usage) |
 | 3 | sign-in, scope or re-authentication missing or refused |
-| 4 | policy, approval or evidence blocks; a person must act |
+| 4 | policy, approval or evidence blocks; a person must act (also every `BREAK_GLASS_*` refusal: required, unavailable, grant ended, already active, limit reached, review overdue, notification degraded, review not independent, rule not applicable) |
 | 5 | transport failure, server unavailable or incompatible contract |
 | 6 | the observation timed out, or the outcome needs reconciliation |
 | 130 | the person interrupted the local flow (Ctrl-C) |

@@ -105,9 +105,55 @@ Rule table excerpt (PostgreSQL 17):
 | `CREATE POLICY`, `ALTER TABLE … ENABLE ROW LEVEL SECURITY` | `ACCESS EXCLUSIVE` | brief | `high` |
 | `ALTER TYPE … ADD VALUE` | lock on the type | brief; new value unusable until commit | `low`; lint if the same migration uses the value |
 | `ATTACH PARTITION` | `SHARE UPDATE EXCLUSIVE` on parent, `ACCESS EXCLUSIVE` on partition and default partition | scan of partition unless a CHECK proves bounds | `high` |
+| `DETACH PARTITION` | `ACCESS EXCLUSIVE` on parent and partition | brief | `high` |
+| `DETACH PARTITION … CONCURRENTLY` | `SHARE UPDATE EXCLUSIVE` on parent and partition | waits for transactions | `low`; non-transactional |
 | `VACUUM FULL`, `CLUSTER` | `ACCESS EXCLUSIVE` | full rewrite | `critical` |
 | `REFRESH MATERIALIZED VIEW` | `ACCESS EXCLUSIVE` on the view | query duration | `high` |
 | `REFRESH MATERIALIZED VIEW CONCURRENTLY` | `EXCLUSIVE` | query duration | `medium` |
+
+**[DECIDED]** (maturation F-12, 2026-12-05) A lock on a table that a statement
+of the **same transactional bundle** created at or before it does not count
+towards the bundle's lock severity (and so not towards the plan's
+`facts.lockSeverity` and rule `migration.lock-risk`): until `COMMIT` the new
+table is invisible to every other session, so its locks wait for nobody.
+Only an **unconditional** `CREATE TABLE` proves a new table (it fails when
+the table exists); `CREATE TABLE IF NOT EXISTS` and a create inside a
+conditional construct never do, so every later lock on that name counts and
+the size-gated rules treat the table as one of unknown size (review REV-MIG
+P1-1, tested on PostgreSQL 16, 17 and 18).
+A **temporary** table (`CREATE TEMP`/`TEMPORARY`/`LOCAL TEMP TABLE`, `CREATE
+TEMP TABLE … AS`, or a table created in a `pg_temp` schema) is never a
+created persistent table: the analysis records it as an object in `pg_temp`
+with no expectation (it is gone after the session; before, it wrongly
+expected `<search path>.<name>` to exist), it needs no `GRANT` and no
+`verify.sql` coverage, and an unqualified name of it never makes locks on
+the persistent table of that name "new" (review REV-MIG round 2, P1-1b;
+tested on PostgreSQL 16, 17 and 18). Temporary tables stay allowed in
+bundles (data backfills, legacy replays use them).
+Newness is tracked **statement by statement** (review REV-MIG round 3,
+R3-1): a name is new from its unconditional `CREATE TABLE` on, and stops
+being new after a `DROP` of it, after it is renamed or moved away (`RENAME
+TO`, `SET SCHEMA`), when an existing table is renamed or moved onto it, and
+after any procedural statement (a `DO` block or function call can rename or
+move what the analysis cannot see). Renaming the new table carries its
+newness to the new name. The size-gated rules use the same walk.
+`ALTER TABLE … SET SCHEMA` is recorded with its `ACCESS EXCLUSIVE` lock
+(R3-2). **[DECIDED]** (review REV-MIG round 4, R4-1) The partition of
+`ATTACH PARTITION` is recorded with its own `ACCESS EXCLUSIVE` lock and
+validation scan, and the partition of `DETACH PARTITION` with its lock
+(`SHARE UPDATE EXCLUSIVE` with `CONCURRENTLY`), so a parent created in the
+bundle cannot hide the lock on a live table it attaches; a default
+partition, which is locked and scanned too, is not visible to the analysis.
+A bundle whose `execution.searchPath` names `pg_temp` (or
+`pg_temp_N`) is refused by the fixed rule `search_path_temporary_schema`:
+unqualified creates would make session-private tables and resolution would
+depend on the session (a quoted `"PG_TEMP"` is an ordinary schema). The
+statement keeps its lock in the analysis, marked `lock.onNewTable: true`. A
+table created by an **earlier** bundle of the same plan counts in full (that
+bundle committed; other sessions see it), and so does every lock of a
+non-transactional bundle. [OBSERVED] The parser records no lock for the
+referenced table of a `REFERENCES` clause inside `CREATE TABLE`; that is a
+gap of the statement analysis, not of this rule.
 | `GRANT`/`REVOKE` | none on data (catalog) | brief | `none` |
 | `CREATE TABLE`, `CREATE FUNCTION`, `CREATE VIEW` | none on existing relations (for views: `ACCESS SHARE` on referenced) | brief | `none` |
 
@@ -161,6 +207,7 @@ blocker.
 | `nontransactional_statement_in_transactional` | error | yes | `CONCURRENTLY`, `VACUUM` etc. with `transactional: true` |
 | `needless_nontransactional` | error | yes | `transactional: false` without a statement that needs it |
 | `forbidden_statement` | error | yes | transaction control, roles, `ALTER SYSTEM`, psql meta-commands, `exponetdb` schema; **[DECIDED]** (VC-146) calls of `pg_read_file`, `pg_read_binary_file`, `pg_ls_dir`, `pg_stat_file`, the other `pg_ls_*` and `pg_file_*` functions, `lo_import` and `lo_export` (found lexically, also inside `DO` and function bodies and in Unicode-escaped names; a comment, a string or a longer name does not count) and functions in any language but `sql`, `plpgsql`, `plperl`, `pltcl` and `plv8` (`CREATE FUNCTION`, `DO`), refused at plan time and audited. This is a guard for honest authors: a string handed to `EXECUTE`, `EXECUTE format(…)` and a third level of bodies are not scanned, and the barrier remains the migrator role's missing privileges, not left to the migrator role's missing privileges |
+| `search_path_temporary_schema` | error | yes (fixed) | `execution.searchPath` names `pg_temp`/`pg_temp_N` (REV-MIG round 3) |
 | `unknown_dependency` / `dependency_cycle` | error | yes | DAG errors |
 | `parallel_object_overlap` | warn | yes | two unordered migrations touch the same object |
 | `create_index_without_concurrently` | warn | no (yes above size threshold) | blocking index build on a non-trivial table |
@@ -200,7 +247,34 @@ the statement analysis in `packages/postgres/src/parser/migration.ts`):
 - **Blocking.** A finding blocks a plan by its rule: `always`; on a
   production or unknown tier (`prod`); on a production tier when the table
   is non-trivial or its size is not known (`prod_large`, fail closed); or
-  never. Information never blocks. A project may lower a rule
+  never. Information never blocks.
+- **Level and blocking agree** (**[DECIDED]** maturation F-02,
+  2026-12-05, [D-MIG-1](../14-roadmap/maturation/decisions.md)). A finding that
+  blocks on the plan's tier is reported with level `error`, and its
+  configured level is kept in `escalatedFrom` (for example
+  `table_without_grant`: `warn` on staging, `error` with
+  `escalatedFrom: warn` on production). A finding with level `warn` or
+  `info` never blocks. Every finding also carries `blocksProduction`:
+  whether a production plan of the same bundle would refuse it. A staging
+  plan therefore already lists what production will refuse, the plan facts
+  count it (`productionBlockingFindings`, summary
+  `productionBlockingLints`) and rule `migration.lint-errors` passes on
+  staging with a message saying so; it does not deny the staging plan
+  (staging is where a change is tried). The production plan names the
+  blocking rules (`facts.blockingRules`) in the rule's message. For the
+  size-gated rules (`prod_large`) a staging plan's `blocksProduction` uses
+  the **staging** table size, so it is an estimate; the production plan lints
+  again with production's own sizes and decides (decided after review
+  REV-MIG P3-1: no false alarm for every index on a small staging table).
+- **`table_without_grant`** stays blocking on production (consumers
+  require an explicit grant on every new table). A `GRANT` on the table in
+  the same bundle, or in a **later bundle of the same request that depends
+  on it**, satisfies it (maturation F-03): the table exists without grants
+  between the two commits, which denies access rather than widening it. A
+  grant in an unordered bundle, in a bundle the table bundle depends on, or
+  in a bundle applied in a separate plan does not count. The message names
+  the fix (`GRANT … ON <table> TO <application role>;` in up.sql of the same
+  bundle). A project may lower a rule
   (`exponetdb.project.yaml` `lint.rules`); a lowered rule blocks only while
   it stays an error, and plans show the lowering. Rules the engine enforces
   are `fixed` and are never lowered: `forbidden_statement`, `parse_error`,

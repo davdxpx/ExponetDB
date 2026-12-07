@@ -1,6 +1,13 @@
 import type { ComponentId, ComponentSpec, PathRules } from './components.ts'
-import { componentsForPaths } from './components.ts'
-import { isReleaseSubject, parseTitle, type Title, TYPES } from './conventional.ts'
+import { componentSpec, componentsForPaths } from './components.ts'
+import { isReleaseSubject, parseTitle, type Title, type TitleType, TYPES } from './conventional.ts'
+import {
+  applySteps,
+  type FourStep,
+  formatFourPart,
+  maxStep,
+  mustParseFourPart,
+} from './fourpart.ts'
 import { type BumpLevel, bump, formatVersion, maxLevel, mustParseVersion } from './semver.ts'
 
 /**
@@ -36,6 +43,8 @@ export const LABEL = {
   releaseNow: 'release: now',
   releaseHold: 'release: hold',
   skipChangelog: 'changelog: skip',
+  /** A `feat` that opens its own functional area (four-part components only). */
+  majorFeature: 'major-feature',
 } as const
 
 /** `major: <component>`: the deliberate next major of one component (the only way to 1.0.0). */
@@ -43,10 +52,17 @@ export const majorLabel = (c: ComponentId) => `major: ${c}`
 /** `breaking: <component>`: narrows a breaking change to the components named. */
 export const breakingLabel = (c: ComponentId) => `breaking: ${c}`
 
-export type Section = 'Breaking' | 'Security' | 'Features' | 'Fixes' | 'Performance'
+export type Section =
+  | 'Breaking'
+  | 'Security'
+  | 'Major features'
+  | 'Features'
+  | 'Fixes'
+  | 'Performance'
 export const SECTIONS: readonly Section[] = [
   'Breaking',
   'Security',
+  'Major features',
   'Features',
   'Fixes',
   'Performance',
@@ -56,6 +72,8 @@ export interface Classified {
   readonly change: Change
   readonly title: Title | undefined
   readonly level: BumpLevel
+  /** The step of a four-part component (versioning.md §3a); `none` elsewhere. */
+  readonly step: FourStep
   readonly forceMajor: boolean
   readonly section: Section | undefined
   /** Why a change does not count (not a Conventional Commit title, release commit, skip label). */
@@ -77,7 +95,13 @@ const COMPONENT_IDS_FOR_LABELS: readonly ComponentId[] = ['exponetdb', 'cli', 'n
 
 /** How one change moves one component's version. */
 export function classify(change: Change, component?: ComponentId): Classified {
-  const base = { change, forceMajor: false, section: undefined, unattributed: false }
+  const base = {
+    change,
+    forceMajor: false,
+    section: undefined,
+    unattributed: false,
+    step: 'none' as const,
+  }
   if (isReleaseSubject(change.subject)) {
     return { ...base, title: undefined, level: 'none', ignored: 'release commit' }
   }
@@ -127,6 +151,9 @@ export function classify(change: Change, component?: ComponentId): Classified {
             ? 'Performance'
             : undefined
   const forceMajor = component !== undefined && has(majorLabel(component))
+  if (component !== undefined && componentSpec(component).scheme === 'four-part') {
+    return { ...base, title, ...fourPartStep(title.type, breaking, security, has, forceMajor) }
+  }
   return {
     ...base,
     title,
@@ -137,12 +164,52 @@ export function classify(change: Change, component?: ComponentId): Classified {
   }
 }
 
+/**
+ * One merge's step of a four-part version (owner decision of 2026-12-06,
+ * versioning.md §3a): `feat` a feature, `feat` with `major-feature` a major
+ * feature, `fix`/`perf`/`revert`/security a patch; a breaking change and
+ * `version: minor` at least a major feature; only `major: <component>` moves
+ * MAJOR.
+ */
+function fourPartStep(
+  type: TitleType,
+  breaking: boolean,
+  security: boolean,
+  has: (label: string) => boolean,
+  forceMajor: boolean,
+): Pick<Classified, 'level' | 'step' | 'forceMajor' | 'section' | 'ignored'> {
+  const steps: FourStep[] = []
+  if (type === 'feat') steps.push(has(LABEL.majorFeature) ? 'major-feature' : 'feature')
+  if (type === 'fix' || type === 'perf' || type === 'revert' || security) steps.push('patch')
+  if (breaking || has(LABEL.versionMinor)) steps.push('major-feature')
+  if (forceMajor) steps.push('major')
+  const step = maxStep(steps)
+  const section: Section | undefined =
+    step === 'none'
+      ? undefined
+      : breaking
+        ? 'Breaking'
+        : security
+          ? 'Security'
+          : step === 'major-feature' || step === 'major'
+            ? 'Major features'
+            : type === 'feat'
+              ? 'Features'
+              : type === 'perf'
+                ? 'Performance'
+                : 'Fixes'
+  const level: BumpLevel =
+    step === 'major' ? 'major' : step === 'none' ? 'none' : step === 'patch' ? 'patch' : 'minor'
+  return { level, step, forceMajor, section, ignored: undefined }
+}
+
 export interface Pending {
   readonly component: ComponentId
   readonly current: string
   /** Equal to `current` when nothing counts. */
   readonly next: string
-  readonly level: BumpLevel
+  /** SemVer: the bundled level; four-part: the strongest step among the merges. */
+  readonly level: BumpLevel | FourStep
   readonly forceMajor: boolean
   /** Changes that touch the component and count, oldest first. */
   readonly counted: readonly Classified[]
@@ -172,6 +239,20 @@ export function pendingFor(
   const counts = (c: Classified) => c.level !== 'none' || c.forceMajor
   const counted = touching.filter(counts)
   const uncounted = touching.filter((c) => !counts(c))
+  if (componentSpec(component).scheme === 'four-part') {
+    // Per pull request, in merge order: every merge applies its own step.
+    const steps = counted.map((c) => c.step)
+    const next = formatFourPart(applySteps(mustParseFourPart(current, component), steps))
+    return {
+      component,
+      current,
+      next,
+      level: maxStep(steps),
+      forceMajor: steps.includes('major'),
+      counted,
+      uncounted,
+    }
+  }
   const level = maxLevel(counted.map((c) => c.level))
   const forceMajor = counted.some((c) => c.forceMajor)
   const version = mustParseVersion(current, component)

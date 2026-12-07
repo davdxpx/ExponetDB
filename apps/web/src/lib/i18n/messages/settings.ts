@@ -26,15 +26,14 @@ export const settingsMessages = {
   'settings.products.what': 'Product list',
   'settings.products.caption': 'Products of the registry',
   'settings.products.more':
-    'Only the first {count} products are shown. Others exist but are not listed here.',
+    'The first {count} products are shown. More exist: load more to list them.',
+  'settings.products.loadMore': 'Load more products',
   'settings.products.empty.title': 'No products yet',
-  'settings.products.empty.body': 'The read succeeded and found no products.',
+  'settings.products.empty.body':
+    'Products are the first part of every target path. Add one to register projects and targets under it.',
   'settings.products.column.name': 'Name',
   'settings.products.column.slug': 'Slug',
   'settings.products.column.id': 'Product ID',
-  'settings.products.create.title': 'Add a product',
-  'settings.products.create.description':
-    'This creates a plan. Nothing exists until the plan is approved and applied; its review page opens next.',
   'settings.products.create.submit': 'Create plan to add product',
 
   // ----- projects -----
@@ -44,10 +43,11 @@ export const settingsMessages = {
   'settings.projects.list': 'Projects',
   'settings.projects.what': 'Project list',
   'settings.projects.more':
-    'Only the first {count} projects are shown. Others exist but are not listed here.',
+    'The first {count} projects are shown. More exist: load more to list them.',
+  'settings.projects.loadMore': 'Load more projects',
   'settings.projects.empty.title': 'No projects yet',
   'settings.projects.empty.body':
-    'The read succeeded and found no projects. A target needs a project, so add one below.',
+    'Every target belongs to a project. Add one to register targets under it.',
   'settings.projects.revision': 'Revision {revision}',
   'settings.projects.scope': 'Managed schemas',
   'settings.projects.scope.all': 'Every schema except the system schemas',
@@ -65,7 +65,8 @@ export const settingsMessages = {
   'settings.projects.evidence.follows': 'Follows the evidence chain of its product',
   'settings.projects.evidence.skipped': 'Skips the evidence chain for',
   'settings.projects.edit': 'Edit project',
-  'settings.projects.edit.hide': 'Hide the form',
+  'settings.projects.edit.sheet': 'Edit project',
+  'settings.projects.edit.what': 'Project',
   'settings.projects.edit.form': 'Change project {path}',
   'settings.projects.edit.submit': 'Create project change plan',
   'settings.projects.edit.noChange':
@@ -82,9 +83,6 @@ export const settingsMessages = {
   'settings.projects.diff.nothing': 'None',
   'settings.projects.diff.note':
     'This is what you typed against what the registry holds now. The plan review shows what the server decides, including how much approval the change needs.',
-  'settings.projects.create.title': 'Add a project',
-  'settings.projects.create.description':
-    'This creates a plan. Nothing exists until the plan is approved and applied; its review page opens next.',
   'settings.projects.create.product': 'Product',
   'settings.projects.create.product.placeholder': 'Choose a product',
   'settings.projects.create.product.required': 'Choose a product.',
@@ -104,7 +102,7 @@ export const settingsMessages = {
     'Only the first {count} environments are shown. Others exist but are not listed here.',
   'settings.environments.empty.title': 'No environments yet',
   'settings.environments.empty.body':
-    'The read succeeded and found no environments for this product.',
+    'This product has no environments. Add one, such as staging or production, to register targets in it.',
   'settings.environments.chain': 'Evidence chain',
   'settings.environments.chain.none': 'No environment takes evidence from another.',
   'settings.environments.evidence': 'Evidence from',
@@ -118,12 +116,13 @@ export const settingsMessages = {
   'settings.environments.tier.hint': 'Production gets its own scopes, approvals and frame.',
   'settings.environments.tier.prodNote':
     'Production: changes here need verified evidence and, from agents, a human approval. The plan’s review shows what this tier change affects.',
-  'settings.environments.edit': 'Change',
-  'settings.environments.edit.hide': 'Close',
+  'settings.environments.edit': 'Edit',
+  'settings.environments.noProducts':
+    'Environments belong to a product. Add a product first, then its environments.',
   'settings.environments.edit.form': 'Change environment {slug}',
   'settings.environments.edit.submit': 'Create plan to change environment',
   'settings.environments.edit.noChange': 'Nothing was changed. Change a field first.',
-  'settings.environments.create.title': 'Add an environment',
+  'settings.environments.create.title': 'New environment',
   'settings.environments.create.submit': 'Create plan to add environment',
 
   // ----- policies -----
@@ -234,30 +233,14 @@ export const settingsMessages = {
   'settings.installation.unobserved.item': '{component}: not observed ({reason})',
 
   // ----- notifications -----
-  'settings.notifications.title': 'Notifications',
-  'settings.notifications.description':
-    'Where ExponetDB sends invitations and security notifications.',
-  'settings.notifications.what': 'Notification channels',
-  'settings.notifications.consequences':
-    'Until a channel exists, invitation links are passed on by the person who invites, and break-glass activation is refused because the owners could not be notified.',
 
   // ----- break-glass -----
-  'settings.breakGlass.title': 'Break-glass',
-  'settings.breakGlass.description':
-    'Time-boxed overrides of named rules on one target, each with a reason, and their post-incident review. A review is recorded once and kept for good.',
-  'settings.breakGlass.activation': 'Activating break-glass',
-  'settings.breakGlass.activation.reason':
-    'It stays refused until the owner decides the notification channel (OD-21), because the owners must be notified of every activation.',
   'settings.breakGlass.list': 'Break-glass grants',
   'settings.breakGlass.what': 'Break-glass grants',
   'settings.breakGlass.more':
     'Only the first {count} grants are shown. Others exist but are not listed here.',
   'settings.breakGlass.empty.title': 'No break-glass grants',
   'settings.breakGlass.empty.body': 'The read succeeded and found no grants with this filter.',
-  'settings.breakGlass.filter': 'Show',
-  'settings.breakGlass.filter.all': 'All grants',
-  'settings.breakGlass.filter.open': 'Review open',
-  'settings.breakGlass.filter.done': 'Reviewed',
   'settings.breakGlass.target': 'Target',
   'settings.breakGlass.grant': 'Grant ID',
   'settings.breakGlass.activatedBy': 'Activated by',
@@ -267,7 +250,6 @@ export const settingsMessages = {
   'settings.breakGlass.uses': '{uses} of {max} uses',
   'settings.breakGlass.uses.unlimited': '{uses} uses, no limit',
   'settings.breakGlass.rules': 'Overridden rules',
-  'settings.breakGlass.revoked': 'Revoked',
   'settings.breakGlass.reason': 'Reason given at activation',
   'settings.breakGlass.state.active': 'Active',
   'settings.breakGlass.state.expired': 'Ended (time box)',
@@ -275,7 +257,6 @@ export const settingsMessages = {
   'settings.breakGlass.state.used_up': 'Ended (uses)',
   'settings.breakGlass.review.open': 'Review open',
   'settings.breakGlass.review.badgeDone': 'Reviewed',
-  'settings.breakGlass.review.title': 'Review',
   'settings.breakGlass.review.by': 'Reviewed by',
   'settings.breakGlass.review.record': 'Record the post-incident review',
   'settings.breakGlass.review.note': 'Review note',

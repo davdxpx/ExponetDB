@@ -91,6 +91,24 @@ export async function probeTestServer(
   }
 }
 
+/**
+ * The test Control Store server hosts every parallel test installation at once (integration
+ * files in parallel, two packages at a time under turbo), all logging in as the same five roles,
+ * while the product's limits (`ROLE_CONNECTION_LIMITS`) hold per installation: one cluster, one
+ * ExponetDB. The shared runtime roles therefore get room for several installations here, as the
+ * target servers' roles do (`packages/testkit` `SHARED_CONNECTION_LIMIT`). Measured on a full
+ * parallel run (2026-12-06): serve peaked at 24 locally and reached the product's 50 on CI
+ * (`53300 too many connections for role "exdb_serve"`). The migrate and audit roles keep the
+ * product's limits: their suites take turns (`TEST_MIGRATE_LOCK`). The server's
+ * `max_connections` is raised to match (`tooling/dev/control-store.sh`, the CI job). The product
+ * limits are proven where one installation owns its cluster (the host tests, the local lab).
+ */
+export const TEST_CONNECTION_LIMITS: Readonly<Partial<Record<ControlStoreRole, number>>> = {
+  exdb_serve: 120,
+  exdb_worker: 120,
+  exdb_gateway: 60,
+}
+
 /** Creates or updates the five roles with the production role SQL. Serialized across suites. */
 export async function ensureTestRoles(superUrl = testSuperuserUrl()): Promise<void> {
   const verifiers = Object.fromEntries(
@@ -109,9 +127,19 @@ export async function ensureTestRoles(superUrl = testSuperuserUrl()): Promise<vo
         exdb_gateway: verifiers['exdb_gateway'] ?? '',
         exdb_audit_maint: verifiers['exdb_audit_maint'] ?? '',
       })
+      // One transaction: the product's role SQL sets the product limits, the test limits follow,
+      // and no other session sees the product limits in between.
+      await client.query('BEGIN')
       for (const statement of statements) {
         await client.query(statement)
       }
+      for (const [role, limit] of Object.entries(TEST_CONNECTION_LIMITS)) {
+        await client.query(`ALTER ROLE ${role} CONNECTION LIMIT ${limit}`)
+      }
+      await client.query('COMMIT')
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined)
+      throw error
     } finally {
       await client.query('SELECT pg_advisory_unlock($1::int, $2::int)', [
         TEST_ROLES_LOCK.key1,

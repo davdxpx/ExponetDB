@@ -2,6 +2,10 @@
 The title is the changelog entry: `<type>(<scope>)!: <description>`
 (types: feat, fix, perf, security, revert, refactor, docs, test, ci, build,
 chore, style; `!` or the label `breaking` for an incompatible change).
+A `feat` that opens its own functional area (a new product area or Web App
+surface, not just a bigger feature) gets the label `major-feature`: the
+ExponetDB version then counts MAJORFEATURE+1 (versioning.md §3a). The session
+that opens the pull request may set it; the owner removes it on disagreement.
 The PR checks fill the labels and keep one comment with their findings
 (exponetdb-docs/12-operations/pull-requests.md). A draft needs only a valid
 title and clean provenance; "Ready for review" needs the sections below.

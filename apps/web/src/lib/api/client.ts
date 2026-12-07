@@ -39,6 +39,8 @@ export interface OperationInput<Id extends OperationId> {
   readonly query?: Query<Id>
   readonly body?: Body<Id>
   readonly signal?: AbortSignal
+  /** `Idempotency-Key` for a route that honors it (C-12): the same key replays the first answer. */
+  readonly idempotencyKey?: string
 }
 
 /** `/targets/{target}` with each parameter percent-encoded as one path segment. */
@@ -95,7 +97,13 @@ export class ApiClient {
   ): Promise<ResponseOf<Id>> {
     const op = OPERATIONS[id]
     const path = `${API_BASE}${fillPath(op.path, input.params as Readonly<Record<string, string>>)}${queryString(input.query as Readonly<Record<string, unknown>>)}`
-    return this.send<ResponseOf<Id>>(op.method, path, input.body, input.signal)
+    return this.send<ResponseOf<Id>>(
+      op.method,
+      path,
+      input.body,
+      input.signal,
+      input.idempotencyKey,
+    )
   }
 
   /**
@@ -134,8 +142,16 @@ export class ApiClient {
     return this.send<T>(method, path, body, signal)
   }
 
-  send<T>(method: Method, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-    return this.gate.run(() => this.#attempt<T>(method, path, body, signal, true))
+  send<T>(
+    method: Method,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+    idempotencyKey?: string,
+  ): Promise<T> {
+    return this.gate.run(() =>
+      this.#attempt<T>(method, path, body, signal, true, 'json', idempotencyKey),
+    )
   }
 
   async #attempt<T>(
@@ -145,6 +161,7 @@ export class ApiClient {
     signal: AbortSignal | undefined,
     mayRetry: boolean,
     expect: 'json' | 'text' = 'json',
+    idempotencyKey?: string,
   ): Promise<T> {
     const csrf = readCsrf(this.#deps.cookies())
     const headers: Record<string, string> = {
@@ -153,6 +170,7 @@ export class ApiClient {
     if (csrf !== undefined) {
       headers[CSRF_HEADER] = csrf
     }
+    if (idempotencyKey !== undefined) headers['idempotency-key'] = idempotencyKey
     const init: RequestInit = { method, headers, credentials: 'same-origin', cache: 'no-store' }
     if (signal !== undefined) init.signal = signal
     if (method !== 'GET' && method !== 'DELETE') {
@@ -183,7 +201,7 @@ export class ApiClient {
       if (isSessionGone(error)) {
         const now = readCsrf(this.#deps.cookies())
         if (mayRetry && now !== undefined && now !== csrf) {
-          return this.#attempt<T>(method, path, body, signal, false, expect)
+          return this.#attempt<T>(method, path, body, signal, false, expect, idempotencyKey)
         }
         this.#deps.onSessionGone()
       }

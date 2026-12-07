@@ -8,51 +8,95 @@ import {
   TableHeader,
   TableRow,
 } from '@exponetdb/ui'
-import { StateBadge, TierChip, UntrustedName } from '@exponetdb/ui-patterns'
-import { useQuery } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import {
+  ROW_LINK_ABOVE,
+  ROW_LINK_ROW,
+  RowLink,
+  StateBadge,
+  TierChip,
+  UntrustedName,
+} from '@exponetdb/ui-patterns'
+import { useInfiniteQuery } from '@tanstack/react-query'
+import { type ReactNode, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
+import { useMe } from '../../lib/session/guard.tsx'
+import { CreateButton } from '../../lib/ui/create-button.tsx'
+import { holds } from '../access/fields.tsx'
 import { ListView } from '../access/list-view.tsx'
-import { clustersQuery } from './keys.ts'
-import { clusterPath, serverPath } from './model.ts'
-import { InfraPage, InfraSection, ObjectLink } from './parts.tsx'
-import { RegisterClusterSection } from './register-cluster.tsx'
+import { loadedPages } from '../access/paged-list.ts'
+import { LoadMore } from '../target-ops/paged.tsx'
+import { clusterPagesQuery, INFRA_PAGE_LIMIT } from './keys.ts'
+import { clusterPath } from './model.ts'
+import { InfraPage, InfraSection, ServerRef } from './parts.tsx'
+import { RegisterClusterSheet } from './register-cluster.tsx'
+import { RetiredBadge } from './retirement.tsx'
 
 /**
  * `/infrastructure/clusters`: the PostgreSQL clusters of the registry
- * (`GET /clusters`, `nodes.read`) with their management mode, state,
- * version, derived and declared tier (an undeclared cluster is treated as
- * production for registry authority, OD-22) and health with its source, and
- * the form that registers an external cluster as a plan.
+ * (`GET /clusters`, `nodes.read`), page by page ("Load more"), with their
+ * management mode, state, version, tier (derived from the targets placed on
+ * it, and the declared tier beside it as words; an undeclared cluster is
+ * treated as production for registry authority, OD-22) and health with its
+ * source; each row leads to the cluster's page. "Register cluster" in the
+ * header (and in the empty list) opens the resource sheet that registers an
+ * external cluster as a plan.
  */
 export function ClustersPage(): ReactNode {
   const { client } = useApi()
-  const list = useQuery(clustersQuery(client))
+  const me = useMe()
+  const canRegister = holds(me, 'registry.manage')
+  const [registering, setRegistering] = useState(false)
+  const list = useInfiniteQuery(clusterPagesQuery(client))
+  const register = canRegister ? (
+    <CreateButton onClick={() => setRegistering(true)}>{t('infra.clusters.new')}</CreateButton>
+  ) : undefined
   return (
-    <InfraPage title={t('infra.clusters.title')} description={t('infra.clusters.description')}>
+    <InfraPage
+      title={t('infra.clusters.title')}
+      description={t('infra.clusters.description')}
+      actions={register}
+    >
+      {canRegister ? null : (
+        <p id="cluster-register" className="m-0 text-sm text-foreground-light">
+          {t('infra.register.missing')}
+        </p>
+      )}
       <InfraSection id="clusters" title={t('infra.clusters.list.title')}>
         <ListView
-          readable={toReadable(list, {
+          readable={toReadable(loadedPages(list), {
             missing: (value) =>
-              value.nextCursor === null ? undefined : [t('infra.list.more', { count: 200 })],
+              value.nextCursor === null
+                ? undefined
+                : [t('infra.list.more', { count: value.items.length || INFRA_PAGE_LIMIT })],
           })}
           error={list.error}
           what={t('infra.clusters.what')}
           permission="nodes.read"
-          isEmpty={(value) => value.items.length === 0}
+          isEmpty={(value) => value.items.length === 0 && value.nextCursor === null}
           emptyTitle={t('infra.clusters.empty.title')}
           emptyDescription={t('infra.clusters.empty.description')}
+          emptyAction={register}
           onRetry={() => void list.refetch()}
-          busy={list.isFetching}
+          busy={list.isFetching && !list.isFetchingNextPage}
         >
-          {(value) => (value.items.length === 0 ? null : <ClusterTable clusters={value.items} />)}
+          {(value) =>
+            value.items.length === 0 ? null : (
+              <>
+                <ClusterTable clusters={value.items} />
+                <LoadMore
+                  more={value.nextCursor !== null}
+                  loading={list.isFetchingNextPage}
+                  onLoad={() => void list.fetchNextPage()}
+                  label={t('infra.clusters.loadMore')}
+                />
+              </>
+            )
+          }
         </ListView>
       </InfraSection>
-      <InfraSection id="cluster-register" title={t('infra.register.title')}>
-        <RegisterClusterSection />
-      </InfraSection>
+      {registering ? <RegisterClusterSheet onClose={() => setRegistering(false)} /> : null}
     </InfraPage>
   )
 }
@@ -105,6 +149,43 @@ export function ClusterHealth({ cluster }: { readonly cluster: Cluster }): React
   )
 }
 
+/** The cluster's name as the row's one link to its page (the id only builds the path). */
+function ClusterName({ cluster }: { readonly cluster: Cluster }): ReactNode {
+  const name = <UntrustedName name={cluster.displayName} label={t('infra.column.name')} />
+  const href = clusterPath(cluster.id)
+  return href === undefined ? name : <RowLink href={href}>{name}</RowLink>
+}
+
+/**
+ * One tier cell instead of two chip columns: the derived tier as the one chip (or "no target
+ * yet"), the declared tier in words beneath it (OD-22).
+ */
+function ClusterTier({ cluster }: { readonly cluster: Cluster }): ReactNode {
+  const declared = cluster.declaredTier ?? null
+  return (
+    // Two different facts, each labeled: what the placed targets make it, what was declared.
+    <span className="flex flex-col items-start gap-1">
+      <span className="inline-flex flex-wrap items-center gap-1.5 text-sm">
+        <span className="text-xs text-foreground-light">{t('infra.clusters.tier.targets')}</span>
+        {cluster.derivedTier === null ? (
+          <span>{t('infra.tier.noneDerived')}</span>
+        ) : (
+          <span data-derived={cluster.derivedTier}>
+            <TierChip tier={cluster.derivedTier} />
+          </span>
+        )}
+      </span>
+      <span data-declared={declared ?? 'undeclared'} className="text-xs text-foreground-light">
+        {declared === null
+          ? t('infra.clusters.declared.none')
+          : t('infra.clusters.declared', {
+              tier: t(declared === 'prod' ? 'settings.tier.prod' : 'settings.tier.nonprod'),
+            })}
+      </span>
+    </span>
+  )
+}
+
 function ClusterTable({ clusters }: { readonly clusters: readonly Cluster[] }): ReactNode {
   return (
     <Table>
@@ -112,31 +193,31 @@ function ClusterTable({ clusters }: { readonly clusters: readonly Cluster[] }): 
       <TableHeader>
         <TableRow>
           <TableHead scope="col">{t('infra.column.name')}</TableHead>
-          <TableHead scope="col">{t('infra.column.id')}</TableHead>
           <TableHead scope="col">{t('infra.clusters.column.mode')}</TableHead>
           <TableHead scope="col">{t('infra.clusters.column.state')}</TableHead>
           <TableHead scope="col">{t('infra.clusters.column.version')}</TableHead>
           <TableHead scope="col">{t('infra.clusters.column.server')}</TableHead>
-          <TableHead scope="col">{t('infra.clusters.column.derived')}</TableHead>
-          <TableHead scope="col">{t('infra.clusters.column.declared')}</TableHead>
+          <TableHead scope="col">{t('infra.column.tier')}</TableHead>
           <TableHead scope="col">{t('infra.clusters.column.health')}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {clusters.map((cluster) => (
-          <TableRow key={cluster.id} data-cluster={cluster.id}>
+          <TableRow key={cluster.id} data-cluster={cluster.id} className={ROW_LINK_ROW}>
             <TableCell>
-              <UntrustedName name={cluster.displayName} label={t('infra.column.name')} />
-            </TableCell>
-            <TableCell>
-              <ObjectLink
-                href={clusterPath(cluster.id)}
-                text={cluster.id}
-                label={t('infra.column.id')}
-              />
+              <span className="flex flex-col gap-0.5">
+                <ClusterName cluster={cluster} />
+                <code className="font-mono text-xs text-foreground-lighter">{cluster.id}</code>
+              </span>
             </TableCell>
             <TableCell>{t(`infra.cluster.mode.${cluster.managementMode}`)}</TableCell>
-            <TableCell>{t(`infra.cluster.state.${cluster.state}`)}</TableCell>
+            <TableCell>
+              {cluster.state === 'retired' ? (
+                <RetiredBadge />
+              ) : (
+                t(`infra.cluster.state.${cluster.state}`)
+              )}
+            </TableCell>
             <TableCell>
               {cluster.postgresVersion === null ? (
                 t('infra.value.notKnown')
@@ -152,22 +233,17 @@ function ClusterTable({ clusters }: { readonly clusters: readonly Cluster[] }): 
               {cluster.serverId === null ? (
                 t('infra.value.none')
               ) : (
-                <ObjectLink
-                  href={serverPath(cluster.serverId)}
-                  text={cluster.serverId}
-                  label={t('infra.clusters.column.server')}
-                />
+                // A second link in a whole-row link row stays above the row's hit area.
+                <span className={ROW_LINK_ABOVE}>
+                  <ServerRef
+                    serverId={cluster.serverId}
+                    label={t('infra.clusters.column.server')}
+                  />
+                </span>
               )}
             </TableCell>
             <TableCell>
-              {cluster.derivedTier === null ? (
-                t('infra.tier.noneDerived')
-              ) : (
-                <TierChip tier={cluster.derivedTier} />
-              )}
-            </TableCell>
-            <TableCell>
-              <DeclaredTier cluster={cluster} />
+              <ClusterTier cluster={cluster} />
             </TableCell>
             <TableCell>
               <ClusterHealth cluster={cluster} />

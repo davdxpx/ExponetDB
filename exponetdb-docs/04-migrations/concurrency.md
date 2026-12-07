@@ -55,6 +55,13 @@ the standards research of 2026-10-04):
 - `key1 = 1163412546` (`0x45584442`, ASCII `EXDB`): the ExponetDB namespace.
   Fixed forever.
 - `key2 = int4( first 4 bytes, big-endian, of SHA-256("exponetdb/lock/v1/" + lockClass + "/" + targetId) )`.
+- **[DECIDED]** (maturation STB-16, 2026-12-05) The Control Store's own
+  transaction locks keyed by PostgreSQL's `hashtext` (bundle ingest, the
+  ingest quota, the claim of a migration id, the source check) use their own
+  `key1 = 1163412552` (`0x45584448`, `EXDH`), so a 32-bit collision of a
+  hashed key can never serialize them behind a fixed `EXDB` key such as the
+  audit chain lock. `serve` and `worker` take some of the same hashed keys
+  and are deployed as one build.
 - Lock classes:
 
 | Class | Taken by | Conflicts with |

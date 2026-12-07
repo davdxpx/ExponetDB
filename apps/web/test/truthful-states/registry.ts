@@ -64,6 +64,15 @@ const ONE_OBJECT: Partial<Record<State, string>> = {
 }
 
 export const COVERAGE: Record<string, Coverage> = {
+  'src/features/access/detail-frame.tsx': {
+    tests: ['access/detail-pages.test.tsx'],
+    exempt: {
+      partial:
+        'GET /identities/{id}, /service-accounts/{id} and /oauth-clients/{id} answer one object with no cursor or truncation flag, so a resource page read cannot be partial.',
+      empty:
+        'A resource page reads one object by id: a missing one is 404, rendered as "page not found", never an empty value.',
+    },
+  },
   'src/features/access/list-view.tsx': {
     tests: ['access/oauth-clients.test.tsx', 'access/service-accounts.test.tsx', ADMIN],
   },
@@ -80,6 +89,7 @@ export const COVERAGE: Record<string, Coverage> = {
     tests: ['admin/access-pages.test.tsx', 'admin/people-filters.test.tsx'],
   },
   'src/features/access/roles-page.tsx': { tests: ['admin/access-pages.test.tsx'] },
+  'src/features/access/access-review-page.tsx': { tests: ['access/access-lifecycle.test.tsx'] },
   'src/features/account/factors-section.tsx': { tests: ACCOUNT },
   'src/features/account/grants-section.tsx': { tests: ACCOUNT },
   'src/features/account/pages.tsx': { tests: ACCOUNT },
@@ -96,6 +106,12 @@ export const COVERAGE: Record<string, Coverage> = {
         'GET /approvals answers { items } with no cursor or truncation flag (ApprovalQueueItem list), so the queue read cannot be partial.',
     },
   },
+  'src/features/approvals/batch-approve.tsx': {
+    tests: ['approvals/approval-ux-states.test.tsx'],
+  },
+  'src/features/approvals/authorization-windows.tsx': {
+    tests: ['approvals/approval-ux-states.test.tsx'],
+  },
   'src/features/audit/audit-page.tsx': { tests: ['audit/audit-page.test.tsx', SETTINGS_STATES] },
   'src/features/audit/chain-panel.tsx': {
     tests: ['audit/audit-page.test.tsx', 'truthful-states/audit-chain-states.test.tsx'],
@@ -103,6 +119,15 @@ export const COVERAGE: Record<string, Coverage> = {
       partial:
         'GET /audit-events/chain answers one verification object with no cursor or truncation flag, so the chain read cannot be partial.',
     },
+  },
+  'src/features/break-glass/grants-page.tsx': {
+    tests: ['break-glass/grants-page.test.tsx', SETTINGS_STATES],
+  },
+  'src/features/break-glass/grant-detail-page.tsx': {
+    tests: ['break-glass/grant-detail.test.tsx', SETTINGS_STATES],
+  },
+  'src/features/break-glass/inbox-page.tsx': {
+    tests: ['break-glass/inbox.test.tsx', SETTINGS_STATES],
   },
   'src/features/changes/operation-page.tsx': { tests: ['changes/operation-page.test.tsx'] },
   'src/features/changes/operations-page.tsx': { tests: ['changes/operations-page.test.tsx'] },
@@ -154,6 +179,16 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/fleet/findings-triage.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
   'src/features/fleet/fleet-page.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
   'src/features/fleet/work-queue.tsx': { tests: ['fleet/fleet-page.test.tsx'] },
+  'src/features/migrations/revise.tsx': {
+    tests: ['target-pages/migration-recovery.test.tsx'],
+    exempt: {
+      stale:
+        'The sheet reads the bundle when it opens to copy the newest revision into a form; stored revisions never change, so there is no older read to show as stale.',
+    },
+  },
+  'src/features/projects/execution-roles-page.tsx': {
+    tests: ['projects/execution-roles.test.tsx'],
+  },
   'src/features/projects/project-environments.tsx': { tests: ['projects/projects.test.tsx'] },
   'src/features/projects/project-infrastructure.tsx': { tests: ['projects/projects.test.tsx'] },
   'src/features/projects/project-page.tsx': { tests: ['projects/projects.test.tsx'] },
@@ -206,9 +241,6 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/schema/status-block.tsx': { tests: SCHEMA },
   'src/features/schema/tree-panel.tsx': { tests: SCHEMA },
   'src/features/schema/visualizer.tsx': { tests: SCHEMA },
-  'src/features/settings/break-glass-page.tsx': {
-    tests: ['settings/break-glass.test.tsx', SETTINGS_STATES],
-  },
   'src/features/settings/environments-page.tsx': {
     tests: ['settings/settings-pages.test.tsx', SETTINGS_STATES],
   },

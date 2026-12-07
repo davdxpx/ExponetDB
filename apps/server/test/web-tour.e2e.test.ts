@@ -154,7 +154,9 @@ describe('a tour of the Web App', () => {
         await visit(path)
         await shot(`${size}-${name}`)
         if (name === 'servers') {
-          // The provider list open, every provider with its logo (owner decision S11).
+          // The provider list open, every provider with its logo (owner decision S11), in the
+          // "Register server" sheet the page header opens.
+          await page.getByRole('button', { name: 'Register server' }).first().click()
           const provider = page.locator('#server-register-form [role="combobox"]')
           await provider.scrollIntoViewIfNeeded()
           await provider.click()
@@ -171,6 +173,9 @@ describe('a tour of the Web App', () => {
           await shot(`${size}-servers-providers`)
           await page.keyboard.press('Escape')
           await page.locator('[role="listbox"]').waitFor({ state: 'detached' })
+          // The untouched sheet closes with Escape too.
+          await page.keyboard.press('Escape')
+          await page.locator('#server-register-form').waitFor({ state: 'detached' })
         }
       }
     }

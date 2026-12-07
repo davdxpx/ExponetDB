@@ -63,26 +63,55 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // target_memory_unlimited; only the data reader's list holds it.
 // Re-pinned 2026-11-03 (ADR-0039): target_get at toolVersion 2, its result names the target's mode
 // (managed or observed) and its description the refusal TARGET_OBSERVED_ONLY; every list holds it.
+// Re-pinned 2026-12-05 (maturation AGT): the plan and operation tools carry operationId, approval,
+// blockedBy, resolution, operation_get bounded verification results, operation_list a planId filter.
+// Re-pinned 2026-12-05 (maturation AGT, wave M): whoami, plan_explain, findings_list, drift_checks_list
+// for every reader; bundles_list, bundle_ingest and migration_resume_plan where migrations scopes are held
+// (the project tools only for a grant covering both tiers: a restricted grant never covers a project).
+// Re-pinned 2026-12-05 (maturation AGT): migration_plan, plan_apply, operation_get and operation_list
+// describe the recovery path, idempotency keys, resolution and the own pending approvals.
+// Re-pinned 2026-12-05 (maturation AGT, UXT-5 follow-up): plan_list for every plan reader; operations
+// carry failure; shorter descriptions of the wave M tools.
+// Re-pinned 2026-12-05 (REV-AGT, UXT-5 rest): migration_validate, operations carry clientId and filter
+// by client, migration_status marks planned ids, plan_explain approval facts; shorter shared
+// descriptions (timestamps, entity ids, observation source) to keep tool-list headroom (REV-AGT P3-3).
+// Re-pinned 2026-12-05 (REV-AGT addendum): plan_list client filter, untrusted lint messages
+// (migration_lint, migration_validate open-world), nextAction values described again.
+// Re-pinned 2026-12-05 (maturation MIG after REV-MIG): the tools that return an operation carry a
+// failed statement's condition and next steps (fix_forward added), no server message; toolVersion raised.
+// Re-pinned 2026-12-05 (maturation ACC, F-3 and REV-ACC R-4): audit_search at toolVersion 4, its
+// events carry `access` (who got what in an access change) and its description says access
+// completions name the applier as actor; every list holding audit_search changes.
+// Re-pinned 2026-12-06 (merge of maturation ACC into MIG): both changes together; no toolVersion changes.
+// Re-pinned 2026-12-06 (merge of maturation DBX, REV-DBX R2-1): the operation failure carries the kind's
+// reason (failure.reason); operation_get, operation_list, operation_cancel and plan_apply at toolVersion 5,
+// migration_verify at 6, above MIG's pins.
+// Re-pinned 2026-12-06 (maturation AGT, UXT-5 round 2): schema_diff takes a bare target per side,
+// annotations follow what a tool does (advisors_run records, plan_explain carries untrusted text),
+// plans and operations say whether an agent acted, and shared descriptions are shorter; every tool
+// whose definition changed is one toolVersion above main's pins.
+// Re-pinned 2026-12-06 (REV-AGT round 2 P3-3): migration_verify is no longer idempotentHint (a call
+// without an idempotencyKey is a new operation); its unreleased toolVersion 7 carries it.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
-    tools: 15,
-    digest: 'sha256:46d575f7544a053a5b993f9dcc56d855dde3affdbcd1911637c92361f53b95af',
+    tools: 20,
+    digest: 'sha256:834743e9608700fd21834475de37f5a24a763d0f25e3d20070a02a1b9d4802dd',
   },
   'every read, nonprod': {
-    tools: 19,
-    digest: 'sha256:046d87995fc3cdfcf99fe6c053ebc9ce8eefdebd8bad0f9ad87371e36841e385',
+    tools: 25,
+    digest: 'sha256:7b6a3d1cdc614ec0421702fc711e5bcf4eedbb4691e2bbab0216abc83e853c04',
   },
   'agent, nonprod': {
-    tools: 25,
-    digest: 'sha256:0847a9ef57c7bd07d582cd062508ffdf8e0a21f73de274cfc626898fc36d35e8',
+    tools: 32,
+    digest: 'sha256:293c05cddcc0a00ae23bc1f4a6c51c665a3f03b5df76ad680a58eb805857fc68',
   },
   'agent, both tiers': {
-    tools: 26,
-    digest: 'sha256:50fcbdcc122c6adba192d0eb97fff2ce0098a2d935bb50ce6abb7e0596132ffa',
+    tools: 35,
+    digest: 'sha256:6a9691b41e2033d553868b28dcebd54b3d56737702047faa62a1ad6fa6dcddab',
   },
   'data reader, nonprod': {
-    tools: 22,
-    digest: 'sha256:d57c35b6d210680a88b9537c8e5ea60d0b3430f4a7cc5b7be7388dba048c65b1',
+    tools: 28,
+    digest: 'sha256:74510cd826ce08fd9c3e837040b942502759f30b764716a034d92cc3a2a2332c',
   },
 }
 

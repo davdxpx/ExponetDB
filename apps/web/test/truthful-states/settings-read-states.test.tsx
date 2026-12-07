@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
+import { breakGlassKeys } from '../../src/features/break-glass/keys.ts'
 import { settingsKeys } from '../../src/features/settings/keys.ts'
 import { breakGlass, breakGlassList, chain, dataReadRule, event } from '../admin/fixtures.ts'
 import { mountApp, problem, T0, World } from '../admin/support.tsx'
@@ -90,10 +91,61 @@ describe('the settings screens', () => {
       world,
       queryClient,
       ['/api/v1/break-glass-grants'],
-      settingsKeys.breakGlass('all'),
+      breakGlassKeys.grants({ state: 'all', review: 'all' }),
     )
     await expectStaleBanner('Break-glass grants')
     expect(document.querySelector('li[data-grant]')).not.toBeNull()
+  })
+
+  it('shows an old break-glass grant detail as stale with its age and a refresh', async () => {
+    const world = new World()
+    const grant = breakGlass()
+    world.on('GET', `/api/v1/break-glass-grants/${grant.grantId}`, {
+      grant,
+      siblings: [],
+      plans: [],
+      uses: [],
+      deliveries: [],
+      acknowledgements: [],
+      timeline: [],
+      observedAt: T0,
+    })
+    const { queryClient } = mountApp(`/settings/break-glass/${grant.grantId}`, world)
+    await waitFor(() => expect(document.querySelector('[data-grant-detail]')).not.toBeNull())
+    await refetchFailing(
+      world,
+      queryClient,
+      [`/api/v1/break-glass-grants/${grant.grantId}`],
+      breakGlassKeys.grant(grant.grantId),
+    )
+    await expectStaleBanner('Break-glass grant')
+    expect(document.querySelector('[data-grant-detail]')).not.toBeNull()
+  })
+
+  it('shows an old notification inbox as stale with its age and a refresh', async () => {
+    const world = new World()
+    world.on('GET', '/api/v1/me/notifications', {
+      items: [],
+      unacknowledged: 0,
+      nextCursor: null,
+      source: 'live',
+      observedAt: T0,
+    })
+    world.on('GET', '/api/v1/notification-channels', {
+      items: [],
+      enabledExternal: 0,
+      source: 'live',
+      observedAt: T0,
+    })
+    const { queryClient } = mountApp('/settings/notifications', world)
+    await screen.findByText('No notifications')
+    await refetchFailing(
+      world,
+      queryClient,
+      ['/api/v1/me/notifications'],
+      breakGlassKeys.notifications('unacknowledged'),
+    )
+    await expectStaleBanner('Notifications')
   })
 
   it('says a partial break-glass grant list is partial, never complete or empty', async () => {

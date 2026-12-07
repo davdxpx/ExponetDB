@@ -139,6 +139,24 @@ describe('ShortcutProvider', () => {
       expect(onRun).not.toHaveBeenCalled()
     })
 
+    it('ignores a text field inside an open shadow root, like the SQL editor (UXT-1 F-05)', async () => {
+      const onRun = vi.fn()
+      renderWithProvider(<Plans onRun={onRun} />)
+      const host = document.createElement('div')
+      document.body.append(host)
+      const root = host.attachShadow({ mode: 'open' })
+      const editable = document.createElement('div')
+      editable.setAttribute('contenteditable', 'true')
+      editable.tabIndex = 0
+      root.append(editable)
+      editable.focus()
+      // Typed inside the root: the event is composed and reaches the document from the host.
+      for (const key of ['g', 'p']) {
+        editable.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, composed: true }))
+      }
+      expect(onRun).not.toHaveBeenCalled()
+    })
+
     it('ignores a focused menu item', async () => {
       const user = userEvent.setup()
       const onRun = vi.fn()

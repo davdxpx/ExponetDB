@@ -325,7 +325,8 @@ export async function awaitDataRead(
       }
       const { rows } = await store.query(
         'dataread.await.poll',
-        `SELECT r.state, r.result, r.error_code,
+        `SELECT r.state, r.result, r.error_code, r.cancel_requested,
+                r.deadline_at <= clock_timestamp() AS expired,
                 COALESCE(w.heartbeat_at > clock_timestamp() - make_interval(secs => $2), false) AS live
            FROM dataread.reads r
            LEFT JOIN dataread.workers w ON w.worker_id = r.worker_id
@@ -348,9 +349,15 @@ export async function awaitDataRead(
       if (state === 'failed' || state === 'canceled') {
         await drop(store, ticket.queryId)
         const code = row.textOrNull('error_code')
+        // A worker stops a read for one of two reasons and records both as `canceled`: a cancel
+        // someone asked for (`cancel_requested`), or its deadline (by the database clock, which
+        // the worker judges by). A read stopped by its own deadline is QUERY_TIMEOUT whichever
+        // side noticed first; QUERY_CANCELED is only a requested cancel (the CI race of #88).
         throw new DiagnosticsError(
           state === 'canceled'
-            ? 'QUERY_CANCELED'
+            ? row.bool('expired') && !row.bool('cancel_requested')
+              ? 'QUERY_TIMEOUT'
+              : 'QUERY_CANCELED'
             : code !== null && isErrorCode(code)
               ? code
               : 'INTERNAL',

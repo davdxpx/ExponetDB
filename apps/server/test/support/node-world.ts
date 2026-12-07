@@ -114,7 +114,8 @@ export interface Person {
   readonly browser: Browser
   readonly authenticator: SoftAuthenticator
   readonly identityId: string
-  reauth(): Promise<void>
+  /** A fresh proof; with an activation, bound to it (a Web App break-glass activation). */
+  reauth(breakGlassActivation?: unknown): Promise<void>
 }
 
 /** The first owner, enrolled through the Web App with a passkey, a password and TOTP. */
@@ -164,16 +165,21 @@ export async function enrollFromLink(
     browser,
     authenticator,
     identityId: String(done.body.signedIn.identityId),
-    async reauth() {
+    async reauth(breakGlassActivation?: unknown) {
       const o = await browser.call('POST', '/auth/reauth/passkey/options', {})
       const c = authenticator.assert({
         challenge: o.body.challenge,
         origin: site.origin,
         rpId: site.rpId,
       })
-      expect((await browser.call('POST', '/auth/reauth/passkey', { credential: c })).status).toBe(
-        200,
+      const done = await browser.call(
+        'POST',
+        '/auth/reauth/passkey',
+        breakGlassActivation === undefined
+          ? { credential: c }
+          : { credential: c, breakGlassActivation },
       )
+      expect(done.status, done.text).toBe(200)
     },
   }
   return person
@@ -470,7 +476,7 @@ export async function simulatedNode(
       operationId,
     }),
   )
-  const revealed = await db.store('exdb_serve').transaction('test.reveal', (tx) =>
+  const revealed = await storeOf(db, 'exdb_serve').transaction('test.reveal', (tx) =>
     revealEnrollmentToken(tx, keyring, clock, {
       tokenId,
       identityId,

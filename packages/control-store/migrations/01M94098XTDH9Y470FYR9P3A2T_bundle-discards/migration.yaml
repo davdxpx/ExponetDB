@@ -1,0 +1,23 @@
+schema: exponetdb.migration/v1
+id: 01M94098XTDH9Y470FYR9P3A2T
+name: bundle-discards
+description: |
+  Maturation walkthrough UXT-1, findings F-03 and F-10 (2026-12-05): a bundle
+  that failed or was refused and will never be applied had no way out of the
+  pending list. A person with migrations.plan may discard it: an append-only
+  record (project, migration id, the newest revision it covers, who, when, an
+  optional reason) that serve writes with the audit event
+  migration.bundle.discarded, only while no target's ledger mirror lists the
+  id unreverted and no undiscarded bundle depends on it (checked by the
+  application in the same transaction). The bundle's revisions stay; a newer
+  revision of the same id revives it. Additive: one table, its append-only
+  trigger and grants; no earlier object changes.
+dependsOn:
+  - 01M93WHEXTQ6JKYEVVJ236EH20
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql

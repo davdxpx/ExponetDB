@@ -26,11 +26,53 @@ export function registrationTier(
   return environment === 'nonprod' && declaredTierOf(cluster) === 'nonprod' ? 'nonprod' : 'prod'
 }
 
-/** The databases of a cluster that are free to become a target: registered in the cluster, placed nowhere. */
+/**
+ * A database whose target registration was started but not finished (UXT-2 round 2 F-N1): it is
+ * placed for a target that is still `registered`, not active. Planning its registration again with
+ * the same path resumes that target; it is not a real target yet.
+ */
+export function unfinishedRegistration(database: DatabaseView): boolean {
+  return database.placement !== null && database.placement.targetState === 'registered'
+}
+
+/**
+ * The databases of a cluster that can be chosen: registered in the cluster and placed nowhere, or
+ * placed for a registration that is not finished (to resume it).
+ */
 export function freeDatabases(databases: readonly DatabaseView[]): DatabaseView[] {
   return databases.filter(
-    (database) => database.placement === null && database.state === 'registered',
+    (database) =>
+      database.state === 'registered' &&
+      (database.placement === null || unfinishedRegistration(database)),
   )
+}
+
+/** A section of a cluster's page (`#cluster-tier`, `#cluster-placements`), only for a cluster id. */
+export function clusterSectionPath(
+  clusterId: string,
+  section: 'tier' | 'placements',
+): string | undefined {
+  return isClusterId(clusterId)
+    ? `/infrastructure/clusters/${clusterId}#cluster-${section}`
+    : undefined
+}
+
+/**
+ * Why the registration's tier differs from the environment's (UXT-2 F12): a non-production
+ * environment on a cluster declared production, or not declared, is registered with production
+ * authority. `undefined` when the two agree or nothing is chosen yet.
+ */
+export function tierReason(
+  environment: Tier | undefined,
+  cluster: Pick<Cluster, 'declaredTier'> | undefined,
+): 'cluster_undeclared' | 'cluster_prod' | undefined {
+  if (environment !== 'nonprod' || cluster === undefined) return undefined
+  const declared = declaredTierOf(cluster)
+  return declared === 'undeclared'
+    ? 'cluster_undeclared'
+    : declared === 'prod'
+      ? 'cluster_prod'
+      : undefined
 }
 
 /** The credentials hand-off page for a cluster, only for a cluster id (the page reads it from the fragment). */

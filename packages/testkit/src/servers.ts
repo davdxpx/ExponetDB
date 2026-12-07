@@ -178,6 +178,70 @@ export async function withSuperuser<T>(
   }
 }
 
+/**
+ * The test servers are shared by every suite of a run, and CI runs two packages at once
+ * (`turbo --concurrency=2`). `pg_stat_statements_reset()` without arguments clears the statistics
+ * of the whole cluster, so a suite that resets them (the diagnostics sampler's reset case) erased
+ * the counters another suite was sampling between its two samples, which then saw a
+ * `stats_reset` discontinuity, recorded no delta and missed its statement (the flaky
+ * `http-performance` "sampled statement statistics" case). Every suite that samples takes this
+ * lock shared for its sampling window; a full reset takes it exclusively, so it waits for every
+ * window to end and no window starts while it runs. Advisory locks are per database: the lock
+ * lives in each server's `postgres` database.
+ */
+const STATEMENT_STATS_LOCK = 7_270_002
+
+export async function withStatementStatistics<T>(
+  s: TestServer,
+  mode: 'sampling' | 'reset',
+  fn: () => Promise<T>,
+): Promise<T> {
+  return withSuperuser(s, 'postgres', async (c) => {
+    const exclusive = mode === 'reset'
+    await c.query(
+      exclusive
+        ? 'SELECT pg_advisory_lock($1::bigint)'
+        : 'SELECT pg_advisory_lock_shared($1::bigint)',
+      [STATEMENT_STATS_LOCK],
+    )
+    try {
+      return await fn()
+    } finally {
+      await c
+        .query(
+          exclusive
+            ? 'SELECT pg_advisory_unlock($1::bigint)'
+            : 'SELECT pg_advisory_unlock_shared($1::bigint)',
+          [STATEMENT_STATS_LOCK],
+        )
+        .catch(() => undefined)
+    }
+  })
+}
+
+/**
+ * Runs `fn` while no session of the shared test server can change a role, a membership or a role
+ * setting: a superuser transaction holds `SHARE` locks on the shared catalogs the cluster
+ * fingerprint reads (`pg_authid`, `pg_auth_members`, `pg_db_role_setting`), so `CREATE`/`ALTER`/
+ * `DROP ROLE`, `GRANT`/`REVOKE` of a role and `ALTER ROLE … SET` of every other suite wait until it
+ * ends. Reads are not blocked. A test that compares cluster-global state read at two moments
+ * (two cluster fingerprints) takes it, because parallel suites create and drop roles on the same
+ * server all the time; the mutators need no lock of their own.
+ */
+export async function withClusterGlobalsFrozen<T>(s: TestServer, fn: () => Promise<T>): Promise<T> {
+  return withSuperuser(s, 'postgres', async (c) => {
+    await c.query('BEGIN')
+    try {
+      await c.query(
+        'LOCK TABLE pg_catalog.pg_authid, pg_catalog.pg_auth_members, pg_catalog.pg_db_role_setting IN SHARE MODE',
+      )
+      return await fn()
+    } finally {
+      await c.query('ROLLBACK').catch(() => undefined)
+    }
+  })
+}
+
 /** A password for a test login role, derived from the run's superuser secret (stable across suites). */
 export function testRolePassword(role: string): string {
   return createHmac('sha256', testTargets().superuserPassword)

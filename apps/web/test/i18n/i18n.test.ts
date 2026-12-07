@@ -21,6 +21,9 @@ describe('messages', () => {
   it('writes in sentence case without exclamation marks or "Submit"', () => {
     for (const [key, text] of Object.entries(en)) {
       expect(text, key).not.toMatch(/!|\bSubmit\b|\bOK\b/)
+      // The error catalog's messages are copied exactly (test/i18n/error-codes.test.ts); a few
+      // start with a file or field name (`migration.yaml`, `dependsOn`), which keeps its case.
+      if (key.startsWith('errorCode.')) continue
       expect(text.charAt(0), key).toBe(text.charAt(0).toUpperCase())
     }
   })

@@ -1,6 +1,7 @@
 import * as z from 'zod'
 import {
   ApplyChecksumSchema,
+  BreakGlassGrantIdSchema,
   MigrationIdSchema,
   OperationIdSchema,
   PlanIdSchema,
@@ -9,6 +10,7 @@ import {
   TimestampSchema,
   untrustedText,
 } from './common.ts'
+import { ResolutionSchema } from './resolution.ts'
 import { ScopeSchema } from './scopes.ts'
 
 /** Groups of the catalog ([error-model.md §3](../../../exponetdb-docs/02-control-plane/error-model.md#3-catalog)). */
@@ -79,8 +81,7 @@ const RuleResultSchema = z
   })
   .meta({
     id: 'PolicyRuleResult',
-    description:
-      'A rule result without its facts: facts stay in the plan, never in an error (no arbitrary objects on the wire).',
+    description: 'A rule result without its facts.',
   })
 
 const DependencyRefSchema = z.union([
@@ -116,6 +117,66 @@ const VerificationCheckSchema = z.strictObject({
   status: z.enum(['passed', 'failed', 'error', 'no_rows']),
   message: untrustedText(1024, 'Redacted failure description.').optional(),
 })
+
+/** Why a visible request was refused with PERMISSION_DENIED (error-model.md §4.1). */
+export const PERMISSION_DENIED_REASONS = [
+  'human_only',
+  'client_kind',
+  'role',
+  'grant_restriction',
+  'tier_unknown',
+  'other',
+] as const
+
+const PermissionDeniedDetailsSchema = z
+  .strictObject({
+    action: z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/),
+    reason: z.enum(PERMISSION_DENIED_REASONS),
+    permission: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/)
+      .optional(),
+    subjectKind: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]{0,31}$/)
+      .optional(),
+  })
+  .meta({
+    id: 'PermissionDeniedDetails',
+    description:
+      'The action asked for, the class of refusal (human_only: people only; client_kind: not for this client kind; role: no role holds the permission at this scope; grant_restriction: the grant excludes it; tier_unknown: the tier is not known), the permission the action needs and the kind of subject it is checked at. Never the subject, a role binding or another identity.',
+  })
+
+/**
+ * Installation preconditions a PRECONDITION_FAILED can name (maturation DBX,
+ * error-model.md §4.2). Each has one fixed remediation; neither carries data
+ * of the request.
+ */
+export const PRECONDITION_REASONS = ['node_pki_not_initialized', 'job_key_not_active'] as const
+export type PreconditionReason = (typeof PRECONDITION_REASONS)[number]
+
+/** The fixed remediation of each precondition reason (shown by every interface). */
+export const PRECONDITION_REMEDIATIONS: Readonly<Record<PreconditionReason, string>> = {
+  node_pki_not_initialized:
+    'The agent PKI of this installation is not initialized. An operator runs `exponetdb node-pki init --gateway-url <https://host:port> --server-name <dns name> --root-key-out <new file>` once (login exdb_worker), then plans the enrollment again.',
+  job_key_not_active:
+    'No job-signing key is active. An operator lists the keys with `exponetdb node-pki job-key list` and activates the staged one (`node-pki job-key activate <key id>`), then tries again.',
+}
+
+/** The fix of a precondition reason, or `undefined` for a reason this catalog does not know. */
+export function preconditionRemediation(reason: string | undefined): string | undefined {
+  return PRECONDITION_REASONS.some((r) => r === reason)
+    ? PRECONDITION_REMEDIATIONS[reason as PreconditionReason]
+    : undefined
+}
+
+const PreconditionFailedDetailsSchema = z
+  .strictObject({ reason: z.enum(PRECONDITION_REASONS) })
+  .meta({
+    id: 'PreconditionFailedDetails',
+    description:
+      'The installation setup step that is missing; an operation that fails with it names the fix in failure.remediation.',
+  })
 
 /**
  * The stable error catalog. Codes are never renamed or reused; deprecated codes
@@ -180,6 +241,13 @@ export const ERRORS = {
     retryable: false,
     title: 'Plan denied',
     message: 'The policy decision for this plan is deny; the plan exists for explanation only.',
+    // Maturation AGT (UXT-5 F2): the denying rule ids (catalog values) of a plan an MCP tool just
+    // created and stored; its id is the error's planId.
+    details: z
+      .strictObject({
+        rules: z.array(z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9-]+)+$/)).max(32),
+      })
+      .optional(),
   },
   APPROVAL_REQUIRED: {
     group: 'plans_and_operations',
@@ -234,6 +302,77 @@ export const ERRORS = {
     title: 'Self-approval not acknowledged',
     message: 'Approving your own plan must be acknowledged explicitly in the request.',
   },
+  SELF_APPROVAL_TWO_STEP: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Self-approval needs its own step',
+    message:
+      'This plan cannot be applied and self-approved in one request; nothing was applied. The reason is in details.',
+    remediation:
+      'Apply the plan without selfApprove, then approve it from the approval queue (a critical plan keeps its cooling period).',
+    details: z.strictObject({
+      reason: z.enum([
+        'not_own_plan',
+        'no_approval_required',
+        'several_approvals_required',
+        'critical_plan',
+        'web_session_required',
+      ]),
+    }),
+  },
+  APPROVAL_BATCH_REFUSED: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Batch approval refused',
+    message:
+      'The batch was refused as a whole; nothing was approved. Details name the first operation that did not qualify and why.',
+    remediation:
+      'Read the combined impact again, leave out or decide the named operation on its own, and approve the rest again.',
+    details: z.strictObject({
+      operationId: OperationIdSchema.nullable(),
+      reason: z.enum([
+        'digest_mismatch',
+        'critical_plan',
+        'kind_families_differ',
+        'classes_differ',
+        'tiers_differ',
+        'actors_unacknowledged',
+        'not_awaiting_approval',
+        'approval_expired',
+        'plan_stale',
+        'permission_denied',
+        'policy_denied',
+        'self_approval_unacknowledged',
+        'duplicate',
+        'not_found',
+        'break_glass_grant_ended',
+      ]),
+    }),
+  },
+  AUTHORIZATION_WINDOW_REFUSED: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Authorization window refused',
+    message:
+      'No window was created; details name the first plan that cannot be listed (or none for the set) and why.',
+    remediation:
+      "Leave out the named plan (a critical plan, another person's plan, or one that is no longer active), read the combined impact again and create the window anew.",
+    details: z.strictObject({
+      planId: PlanIdSchema.nullable(),
+      reason: z.enum([
+        'digest_mismatch',
+        'critical_plan',
+        'not_own_plan',
+        'not_active',
+        'other_client',
+        'plan_stale',
+        'policy_change',
+      ]),
+    }),
+  },
   APPROVAL_NOT_PENDING: {
     group: 'plans_and_operations',
     status: 409,
@@ -280,6 +419,92 @@ export const ERRORS = {
         'rule_not_overridable',
       ]),
     }),
+  },
+  BREAK_GLASS_GRANT_ENDED: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Break-glass grant ended',
+    message:
+      'The break-glass grant this plan was made under was revoked or expired; nothing further under it starts.',
+    remediation:
+      'Plan the change again without the grant, or have the person activate a new grant if the emergency continues.',
+    details: z.strictObject({
+      grantId: BreakGlassGrantIdSchema,
+      state: z.enum(['revoked', 'expired']),
+    }),
+  },
+  BREAK_GLASS_ALREADY_ACTIVE: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Break-glass already active',
+    message: 'The person already holds an active break-glass grant on a named target.',
+    remediation: 'Use the active grant, or revoke it before activating a new one.',
+    details: z.strictObject({ grantIds: z.array(BreakGlassGrantIdSchema).min(1).max(5) }),
+  },
+  BREAK_GLASS_LIMIT_REACHED: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Break-glass limit reached',
+    message: 'The activation exceeds a break-glass limit of the policy.',
+    remediation:
+      'Ask for less (a shorter duration or fewer uses), wait until the window allows it, or ask an owner; an owner may change the limit (rule parameters).',
+    details: z.strictObject({
+      limit: z.enum([
+        'activations_per_day',
+        'grant_minutes_per_target',
+        'tier_duration',
+        'tier_uses',
+        'degraded_duration',
+        'degraded_uses',
+      ]),
+      max: z.int().min(0),
+      riskTier: z.enum(['elevated', 'high', 'critical']).optional(),
+    }),
+  },
+  BREAK_GLASS_REVIEW_OVERDUE: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Break-glass reviews overdue',
+    message: 'Post-incident reviews of earlier grants of this person are overdue.',
+    remediation:
+      'Have the overdue grants reviewed (Settings, Break-glass) before a new activation.',
+    details: z.strictObject({ grantIds: z.array(BreakGlassGrantIdSchema).min(1).max(32) }),
+  },
+  BREAK_GLASS_NOTIFICATION_DEGRADED: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'No external notification channel',
+    message:
+      'No external notification channel is enabled, so only the in-product notification would tell the owners.',
+    remediation:
+      'Acknowledge the degraded notification in the request (acknowledgeDegradedNotification) to activate with the shorter caps, or have an owner enable a webhook channel; an owner may require a channel (rule breakglass.notification-minimum).',
+    details: z.strictObject({
+      enabledChannels: z.int().min(0),
+      degradedAllowed: z.boolean(),
+    }),
+  },
+  BREAK_GLASS_REVIEW_NOT_INDEPENDENT: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Independent review required',
+    message:
+      'This grant must be reviewed by another owner or admin than the person who activated it.',
+    remediation: 'Ask another owner or admin to record the review.',
+  },
+  BREAK_GLASS_RULE_NOT_APPLICABLE: {
+    group: 'plans_and_operations',
+    status: 409,
+    retryable: false,
+    title: 'Rule does not apply',
+    message: 'A named rule cannot apply to this target, so overriding it would grant nothing.',
+    remediation: 'Name only rules the denied plan shows as overridable for this target.',
+    details: z.strictObject({ rules: z.array(z.string().max(128)).min(1).max(32) }),
   },
   OPERATION_NOT_FOUND: {
     group: 'plans_and_operations',
@@ -382,7 +607,10 @@ export const ERRORS = {
     status: 412,
     retryable: false,
     title: 'Precondition failed',
-    message: 'The object changed since it was observed; the inline precondition no longer matches.',
+    message:
+      'A precondition of this action is not met: the object changed since it was observed, or a setup step of the installation is missing.',
+    // Maturation DBX (error-model.md §4.2): which installation precondition is missing.
+    details: PreconditionFailedDetailsSchema.optional(),
   },
   IDEMPOTENCY_KEY_REUSED: {
     group: 'plans_and_operations',
@@ -586,6 +814,24 @@ export const ERRORS = {
       reason: z.enum(['dependents_applied', 'not_latest', 'no_down_sql']),
     }),
   },
+  // Maturation F-10 (2026-12-05): a pending bundle that cannot be discarded.
+  MIGRATION_BUNDLE_NOT_DISCARDABLE: {
+    group: 'migrations',
+    status: 409,
+    retryable: false,
+    title: 'Bundle cannot be discarded',
+    message:
+      'The bundle is applied on a target, in use by a plan or operation, or needed by another bundle.',
+    remediation:
+      'applied: roll it back there first (an explicit rollback plan) or keep it and fix forward; partially_applied: resume it or clean it up on that target first; in_use: withdraw the plan or let the operation finish; dependents: discard the bundles that depend on it first.',
+    details: z.strictObject({
+      migrationId: MigrationIdSchema,
+      reason: z.enum(['applied', 'partially_applied', 'in_use', 'dependents']),
+      targetIds: z.array(TargetIdSchema).max(20).optional(),
+      planIds: z.array(PlanIdSchema).max(20).optional(),
+      migrationIds: z.array(MigrationIdSchema).max(20).optional(),
+    }),
+  },
   VERIFICATION_FAILED: {
     group: 'migrations',
     status: 409,
@@ -783,6 +1029,10 @@ export const ERRORS = {
     title: 'Permission denied',
     message: 'The identity lacks the permission at this scope.',
     remediation: 'Ask an administrator for a role with this permission at this scope.',
+    // Maturation AGT (error-model.md §4.1): only facts of the public action catalog and the
+    // caller's own grant, never the subject, another identity or a role binding. Sent only
+    // where the engine already answers PERMISSION_DENIED, i.e. after its concealment step.
+    details: PermissionDeniedDetailsSchema.optional(),
   },
   TARGET_NOT_IN_GRANT: {
     group: 'authentication_and_authorization',
@@ -976,7 +1226,7 @@ export const ERRORS = {
     title: 'Target not found',
     message: 'No such target is visible to the caller.',
     remediation:
-      "Use a path or tgt_ id from the target list. A target outside the caller's roles or this client's consent is never visible; ask an administrator for access or give a new consent.",
+      "Use a path or tgt_ id from the target list. A target outside the caller's roles or this client's consent answers exactly like an unknown one: whoami shows this consent's tiers and targets (UXT-5 F4). Access or a wider consent is your human's decision, and only if the task needs it.",
   },
   TARGET_SUSPENDED: {
     group: 'targets_clusters_nodes',
@@ -1090,6 +1340,8 @@ export const ERRORS = {
             'unsupported_version',
             'credential_missing',
             'lock_unavailable',
+            'ledger_owner_cannot_create',
+            'stamp_failed',
           ],
         }),
     }),
@@ -1583,6 +1835,10 @@ const errorBody = {
     .optional()
     .meta({ description: 'Code-specific details; schema per code in the catalog.' }),
   remediation: z.string().max(1024).optional(),
+  resolution: ResolutionSchema.optional().meta({
+    description:
+      'Maturation AGT, additive: who acts next (retry, wait, replan, fix_input, ask_human, ask_admin, none) and when to look again; the catalog class of the code.',
+  }),
   requestId: RequestIdSchema,
   operationId: OperationIdSchema.optional(),
   planId: PlanIdSchema.optional(),
