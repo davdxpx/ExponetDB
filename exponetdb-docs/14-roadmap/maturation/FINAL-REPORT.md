@@ -5,7 +5,7 @@
 | Initiative | Engineering, product-maturation and hardening mandate of the owner, 2026-12-05 ([README](./README.md)) |
 | Period | 2026-12-05 to 2026-12-07 (parallel sessions under one orchestrating session) |
 | Baseline | `main` at `f7e630c4` (`davdxpx/ExponetDB#78`) |
-| State described | **2026-12-07, about 21:25 UTC**: `main` at `f678764f` (#107, row 4a, merged 21:08 UTC). GitHub Actions runs jobs again: the `release` push run for `f678764f` succeeded, and the `ci` push run is in progress. Release 1 is not cut yet. MIG (row 5) is next |
+| State described | **2026-12-07, about 21:35 UTC**: `main` at `f678764f` (#107). Its `ci` push run is green, but the automatic cut released nothing (`release: now` sat on a `test` merge, incident 12). Release 1 is waiting for a manual cut by the owner's local session. MIG (row 5) is next |
 | Version | third version. The first (`a4dfc12a`) and second (`31bec4aa`) described 2026-12-06 morning and 19:00 UTC. A last update follows the last merges; values still open are marked **⟨TO FILL⟩** |
 | Accepts | **nothing**. No gate (G7 to G10 or any other) is passed by this initiative or this report; every gate stays the owner's |
 
@@ -67,18 +67,18 @@ disagree, §11.3 says so.
   (MAJOR.MAJORFEATURE.FEATURE.PATCH, owner decision). The browser walkthrough lab and the
   test-isolation rules made eleven flaky or racing tests deterministic (§8.3).
 
-**Merged** [OBSERVED, `gh api …/pulls`]: 29 pull requests, #79 to #107 (§2.0). #103 to #107 were merged by the owner's local session at their verified heads (2026-12-07, 18:43 to 21:08 UTC). #106 carries `release: now`, but **no release has been cut**: GitHub Actions has started no job in this repository since 19:13 UTC (§9, release train).
+**Merged** [OBSERVED, `gh api …/pulls`]: 29 pull requests, #79 to #107 (§2.0). #103 to #107 were merged by the owner's local session at their verified heads (2026-12-07, 18:43 to 21:08 UTC). #106 carried `release: now`, but **no release has been cut**: the label released nothing on a `test` merge, and Actions stalled from 19:13 UTC (§9, release train). Release 1 is now cut by hand.
 
 **Still to land, in two releases** (decided by the orchestrating session on 2026-12-07,
 orchestrator):
 
-- **Release 1** is rows 1 to 4: BG-UI round 2, APR round 2, ACC round 2 and the CI fix CI-ROOT
-  (#106, `release: now`). GitHub Actions has started no job since 19:13 UTC (§9), so
-  `f8c5bcc5` has no `ci` push run. A documentation-only row 4a, added at the owner's request,
-  lands next. The `ci` push run of that merge is the release's CI gate, and 4a changes no
-  version. The owner's local session deploys release 1 on `reos-01`.
-- **Release 2** is rows 5 to 7: MIG round 2, WEB-1 round 2 and this report (with
-  `release: now`).
+- **Release 1** is rows 1 to 4 (#103 to #106; row 4a, #107, changes no version). Its gate is
+  the green `ci` push run of #107. The owner's local session cuts it by hand (workflow
+  `release`, command `cut`, components `exponetdb,cli,node-agent`, dry run first) and deploys
+  it on `reos-01`.
+- **Release 2** is rows 5 and 6: MIG round 2, and WEB-1 round 2, which carries
+  `release: now` as a `feat` merge. This report (row 7, a `docs` merge, no label) merges after
+  the release-2 cut, with those tags filled in.
 
 All five feature branches have a final independent review verdict of **merge** (§2). CI-ROOT
 was reviewed in two rounds, REV-CIR, with a final verdict of merge (status.md).
@@ -135,14 +135,14 @@ P2 findings are fixed on `main` or on the pending branches; the rest are listed 
 | #100 | `57e6f039` | REL-4 | build(release): four-part MAJOR.MAJORFEATURE.FEATURE.PATCH version for exponetdb |
 | #101 | `9afc6cf0` | records | docs(maturation): reviews, round-2 walkthroughs and status records; test containers restart |
 | #102 | `494093fd` | GW-DEADLOCK | test(node-agent): the fake gateway never holds its lock while reading a request body |
-| #106 | `f8c5bcc5` | CI-ROOT (release 1, `release: now`) | test(testkit): health on a quiet server, kit locks without lock waits, VC-015 measured in pairs |
+| #106 | `f8c5bcc5` | CI-ROOT (release 1; labeled `release: now`, which released nothing on a `test` merge) | test(testkit): health on a quiet server, kit locks without lock waits, VC-015 measured in pairs |
 | #103 | `a3c0bb8c` | BG-UI round 2 (release 1) | fix(web,cli): break-glass grant end on plans and the queue, people as labels, scope-keeping hints |
 | #104 | `6905e5de` | APR round 2 (release 1) | feat(approvals): rejection reasons, cards that tell changes apart, truthful cancel and expiry |
 | #105 | `ceae90ce` | ACC round 2 (release 1) | feat(access): own access and its end, honest lost-access pages, plans that say what a grant allows |
 | #107 | `f678764f` | row 4a: release-1 landing record (docs only, no version effect; the CI gate of release 1) | docs(maturation): release 1 landing status and the missing ci push run of f8c5bcc5 |
 | ⟨TO FILL⟩ | ⟨TO FILL⟩ | MIG round 2 (release 2) | branch `feat/maturation-migration-authoring` at `d130cb89` |
-| ⟨TO FILL⟩ | ⟨TO FILL⟩ | WEB-1 round 2 (release 2) | branch `feat/maturation-web-lifecycle` at `e6de2e63` (plus MIG's fields and the verify-mode prefill, orchestrator) |
-| ⟨TO FILL⟩ | ⟨TO FILL⟩ | FINAL (release 2) | this report, `release: now` |
+| ⟨TO FILL⟩ | ⟨TO FILL⟩ | WEB-1 round 2 (release 2, `release: now`) | branch `feat/maturation-web-lifecycle` at `e6de2e63` (plus MIG's fields and the verify-mode prefill, orchestrator) |
+| ⟨TO FILL⟩ | ⟨TO FILL⟩ | FINAL (after the release-2 cut; no label) | this report |
 
 ### 2.1 Status per workstream
 
@@ -614,8 +614,22 @@ webhook delivery to a real receiver and the emergency stop. No walkthrough has r
     - Release 1 is rows 1 to 4, since 4a has no version effect. Release 2 is rows 5 to 7, as
       first planned.
     - Landing queue: `release/maturation-landing` at `0796dbce`.
-  - **Actions running again** [OBSERVED, 21:25 UTC]: for `f678764f` (#107) the `release` push
-    run succeeded, and the `ci` push run is in progress. That `ci` run is the gate of release 1.
+  - **Actions running again** [OBSERVED]: for `f678764f` (#107), the `ci` push run 47919421522
+    succeeded.
+  - **The label released nothing.** The automatic `release` run that followed, 47923110704,
+    succeeded but cut nothing: "no cut: no pending merge asks for an immediate release
+    (`release: now`, `security`)".
+    - The train honors `release: now` only on a merge counted for a component, that is, one
+      that changes its version (`tooling/release/train.ts:448`, `p.counted.some(isUrgent)`).
+    - #106 is a `test(testkit)` merge, so its label released nothing. Putting the label there
+      was the orchestrating session's mistake, not a train defect (incident 12).
+    - The behavior is now documented in `12-operations/versioning.md` §4, under the trigger
+      table.
+  - **Release 1 is cut by hand:** the owner's local session runs workflow `release`, command
+    `cut`, components `exponetdb,cli,node-agent`, with a dry run first.
+  - **Release 2:** `release: now` moves to row 6 (WEB-1, a `feat`). This report, row 7, is a
+    `docs` merge, carries no label, and merges after the release-2 cut, with its tags filled
+    in. Landing queue: `release/maturation-landing` at `5403a071`.
   - **Released versions: release 1 ⟨TO FILL⟩, release 2 ⟨TO FILL⟩.** Nothing is published
     yet.
   - Nothing has been cut or published yet; only draft releases exist.
@@ -623,7 +637,7 @@ webhook delivery to a real receiver and the emergency stop. No walkthrough has r
   requests from the landing queue `exponetdb-docs/14-roadmap/maturation/landing/READY.md`. The
   queue is on the branch `release/maturation-landing`, which is never merged. A row is merged
   only when the head of its pull request equals the verified head listed in the queue. This
-  report is row 7, the last one, with `release: now`.
+  report is row 7, the last one, without a label (§9, release train).
 - **Pull requests.** Attribution footers are forbidden (owner, 2026-12-05). The session's GitHub
   connection appends one to everything it posts, so the owner opens each pull request from a
   prefilled link. Review, CI and merge stay with the session, and sessions post nothing to
@@ -655,6 +669,11 @@ webhook delivery to a real receiver and the emergency stop. No walkthrough has r
       message turned up on a REOSA job that ran at 15:39 UTC while CI kept running. At the
       owner's request, release 1 got a documentation-only row 4a as its CI gate (§9, release
       train) (orchestrator).
+  12. The orchestrating session put `release: now` on #106, a `test` merge. The train counts
+      that label only on a merge that changes a version, so the automatic run after #107's
+      green CI cut nothing. Release 1 is cut by hand, the label moves to WEB-1 (a `feat`), and
+      `versioning.md` §4 now states the rule. This was the orchestrator's mistake, not a train
+      defect.
 
 ---
 
@@ -763,10 +782,15 @@ has not been planned yet. It is recommended (§11.1).
   not touched, and no ExponetDB, Coolify, Supabase or REOSA connector was used.
 - **First, GitHub Actions must run again.** No job has started since 19:13 UTC on 2026-12-07,
   which coincides with a GitHub Actions disruption, so there is no CI and no release run.
-- **Two cuts:** set `RELEASE_HOLD=false` before each cut. Release 1 is cut by the green `ci`
-  push run of the row-4a merge, and the owner's local session deploys it on `reos-01`. Release 2
-  is cut by the merge of this report. The green CI of each push cuts every automatic component with a
-  pending version. The SDK is cut only by hand.
+- **Two cuts:**
+  - Set `RELEASE_HOLD=false` before each cut.
+  - **Release 1:** a manual cut by the owner's local session (workflow `release`, `cut`,
+    `exponetdb,cli,node-agent`, dry run first). The owner's local session deploys it on
+    `reos-01`.
+  - **Release 2:** cut automatically by the green `ci` push run of the WEB-1 merge, which
+    carries `release: now`.
+  - This report merges after that cut, without a label.
+  - The SDK is cut only by hand.
 - **For the next deploy:**
   - serve and worker must run one build (STB-16).
   - `EXPONETDB_CONTROL_STORE_TLS=disable` removes the transport warning on a private network,
