@@ -83,7 +83,7 @@ export const breakGlassShellMessages = {
   'breakGlass.banner.failed':
     'Could not read the break-glass state: {reason} This does not mean no grant is active.',
   'breakGlass.mode.external': 'External channels told',
-  'breakGlass.mode.degraded_acknowledged': 'In-product only, acknowledged',
+  'breakGlass.mode.degraded_acknowledged': 'In-product only (degraded mode was accepted)',
   'breakGlass.someone': 'A person',
   'breakGlass.you': 'You',
   'breakGlass.list.review.open': 'Review open',
@@ -128,4 +128,28 @@ export const breakGlassShellMessages = {
   'breakGlass.review.check.staging':
     'Bring the evidence environment in line: apply and verify the same bundles there (the staging catch-up).',
   'breakGlass.incident': 'Incident',
+  // The grant a plan was made under, on the plan page and the approvals list (UXT-4 N3).
+  'breakGlass.plan.check': 'Break-glass grant',
+  'breakGlass.plan.active':
+    'Made under break-glass grant {grant}, which ends {until} ({time} left). An approval is accepted only until then.',
+  'breakGlass.plan.usedUp':
+    'Made under break-glass grant {grant}; its uses are counted and this plan still holds until the grant ends {until} ({time} left). An approval is accepted only until then.',
+  'breakGlass.plan.ended':
+    'The break-glass grant {grant} this plan was made under ended {until}. An approval is refused and nothing further under it starts.',
+  'breakGlass.plan.revoked':
+    'The break-glass grant {grant} this plan was made under was revoked. An approval is refused and nothing further under it starts.',
+  'breakGlass.plan.unusable':
+    'The break-glass grant {grant} this plan was made under can no longer be used, although its time box runs until {until} (its holder may no longer hold the owner role). An approval is refused and nothing further under it starts.',
+  'breakGlass.plan.endedFix':
+    'Plan the change again without the grant, or have the person activate a new grant if the emergency continues.',
+  'breakGlass.plan.applied': 'Made under break-glass grant {grant} (it ends {until}).',
+  'breakGlass.plan.openGrant': 'Open the grant',
+  'breakGlass.plan.noApprove':
+    'The break-glass grant this plan was made under has ended, so no approval is offered.',
+  'breakGlass.plan.noApproveUnusable':
+    'The break-glass grant this plan was made under can no longer be used, so no approval is offered.',
+  'breakGlass.approvals.until': 'Break-glass grant ends {until}; approve before then',
+  'breakGlass.approvals.ended': 'Break-glass grant ended; an approval is refused',
+  'breakGlass.approvals.unusable':
+    'Break-glass grant can no longer be used; an approval is refused',
 } as const satisfies Readonly<Record<string, string>>

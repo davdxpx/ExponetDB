@@ -189,7 +189,16 @@ await signIn(adminPage, 'admin')
 await adminPage.goto(`${origin}/`)
 await adminPage.waitForSelector('[data-banner="notification"]', { timeout: 30_000 })
 await shot(adminPage, 'admin-banner-activation')
+// UXT-4 N3: the approver sees the grant's end in the queue and on the plan before approving.
+await adminPage.goto(`${origin}/approvals`)
+await adminPage.waitForSelector('[data-approval-grant="open"]', { timeout: 20_000 })
+await shot(adminPage, 'admin-approvals-grant-end')
 await adminPage.goto(`${origin}/changes/plans/${newPlan}`)
+await adminPage.waitForSelector(
+  '[data-check="break-glass"]:has-text("An approval is accepted only until then")',
+  { timeout: 20_000 },
+)
+await shot(adminPage, 'admin-plan-grant-row')
 await adminPage.click('button:has-text("Approve")', { timeout: 20_000 })
 const adminTyped = await adminPage.$('[role="alertdialog"] input')
 if (adminTyped !== null) await adminTyped.fill(PROD)

@@ -2,6 +2,7 @@ import type { ApprovalQueueItem } from '@exponetdb/sdk/operations'
 import { Checkbox, cn } from '@exponetdb/ui'
 import {
   Admonition,
+  formatUtc,
   ObservedTime,
   PageContainer,
   PageHeader,
@@ -21,8 +22,11 @@ import { useApi } from '../../lib/api/context.tsx'
 import { describeError, type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { operationOf } from '../../lib/navigation/links.ts'
 import { toReadable } from '../../lib/query/readable.ts'
+import { useRenderAt } from '../break-glass/clock.ts'
+import { ApprovalGrantLine, grantApprovable } from '../break-glass/plan-grant.tsx'
 import { approvalQueueQuery, operationQuery } from '../plans/keys.ts'
 import { planPath } from '../plans/plan-model.ts'
+import { SummarySentence } from '../plans/summary-sentence.tsx'
 import { AuthorizationWindows } from './authorization-windows.tsx'
 import { BatchApproval } from './batch-approve.tsx'
 import { useFragmentBinding } from './fragment-binding.ts'
@@ -57,7 +61,15 @@ export function ApprovalsPage(): ReactNode {
   const [selected, setSelected] = useState<readonly string[]>([])
   const [message, setMessage] = useState<{ kind: 'status' | 'alert'; text: string } | null>(null)
   const listed = queue.data?.items ?? []
-  const stillListed = selected.filter((id) => listed.some((i) => i.operationId === id))
+  // A plan made under a break-glass grant can be approved only until the grant ends (UXT-4 N3):
+  // at the end its card stops offering the batch box and it leaves the selection (REV-BGUI R3-1).
+  const now = useRenderAt(
+    listed.flatMap((i) => (i.breakGlass === undefined ? [] : [i.breakGlass.expiresAt])),
+  )
+  const approvable = (i: ApprovalQueueItem): boolean => grantApprovable(i.breakGlass, now)
+  const stillListed = selected.filter((id) =>
+    listed.some((i) => i.operationId === id && approvable(i)),
+  )
   const toggle = (operationId: string, on: boolean) =>
     setSelected((now) =>
       on
@@ -139,6 +151,7 @@ export function ApprovalsPage(): ReactNode {
                   focused={entry.operationId === focus}
                   selected={stillListed.includes(entry.operationId)}
                   onSelect={(on) => toggle(entry.operationId, on)}
+                  grantOpen={approvable(entry)}
                 />
               ))}
             </ul>
@@ -148,6 +161,16 @@ export function ApprovalsPage(): ReactNode {
       </PageContainer>
     </>
   )
+}
+
+/**
+ * Whether an agent proposed the plan: the server's `actor.agent` fact (maturation AGT) when the
+ * review carries it, else, for a server without the fact, a plan made through MCP.
+ */
+function agentProposed(item: ApprovalQueueItem): boolean {
+  const actor = item.review?.plan.actor
+  const agent = actor !== undefined && 'agent' in actor ? actor.agent : undefined
+  return agent ?? item.actorClient === 'mcp'
 }
 
 const CLIENTS: Readonly<Record<ApprovalQueueItem['actorClient'], MessageKey>> = {
@@ -164,16 +187,22 @@ function QueueItem({
   focused,
   selected,
   onSelect,
+  grantOpen,
 }: {
   readonly item: ApprovalQueueItem
   readonly focused: boolean
   readonly selected: boolean
   readonly onSelect: (on: boolean) => void
+  /** The plan's break-glass grant (if any) can still be approved, on the server's word and this clock. */
+  readonly grantOpen: boolean
 }): ReactNode {
   const Link = useLinkComponent()
   const selectId = useId()
   const href = planPath(item.planId)
-  const targetPath = item.review?.plan.subject.targetPath ?? null
+  const targetPath = item.targetPath ?? item.review?.plan.subject.targetPath ?? null
+  // UXT-5 N3: who asked, by the server's label, or the display name where the server gives one.
+  const requester = item.requester
+  const who = requester?.name ?? requester?.label ?? null
   const given = item.approvals.filter((approval) => approval.decision === 'approved').length
   const client = Object.hasOwn(CLIENTS, item.actorClient) ? CLIENTS[item.actorClient] : undefined
   const headingId = `approval-${item.operationId}`
@@ -193,6 +222,7 @@ function QueueItem({
         </span>
         {item.tier === null ? null : <TierChip tier={item.tier} />}
       </h2>
+      {item.summary === undefined ? null : <SummarySentence summary={item.summary} />}
       <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)]">
         <dt className="text-foreground-lighter">{t('approvals.item.target')}</dt>
         <dd className="m-0 min-w-0">
@@ -206,20 +236,68 @@ function QueueItem({
         <dd className="m-0">
           <ObservedTime observedAt={item.requestedAt} withDate />
         </dd>
+        {who === null ? null : (
+          <>
+            <dt className="text-foreground-lighter">{t('approvals.item.requester')}</dt>
+            <dd className="m-0 min-w-0">
+              <UntrustedName name={who} label={t('approvals.item.requester')} />
+            </dd>
+          </>
+        )}
         <dt className="text-foreground-lighter">{t('approvals.item.through')}</dt>
-        <dd className="m-0">
+        <dd className="m-0 min-w-0">
           {client === undefined ? (
             <UntrustedName name={item.actorClient} mono label={t('approvals.item.through')} />
           ) : (
             t(client)
           )}
+          {requester?.clientName == null ? null : (
+            <>
+              {' '}
+              (
+              <UntrustedName name={requester.clientName} label={t('approvals.item.clientName')} />
+              {t('approvals.item.clientUnverified')})
+            </>
+          )}
         </dd>
+        {item.expiresAt == null ? null : (
+          <>
+            <dt className="text-foreground-lighter">{t('approvals.item.decideBy')}</dt>
+            <dd className="m-0">{formatUtc(item.expiresAt) ?? item.expiresAt}</dd>
+          </>
+        )}
         <dt className="text-foreground-lighter">{t('approvals.item.approvals')}</dt>
         <dd className="m-0">{t('approvals.item.count', { given, required: item.required })}</dd>
+        {item.breakGlass === undefined ? null : (
+          // The grant the plan was made under: approvals are accepted only until it ends (UXT-4 N3).
+          <>
+            <dt className="text-foreground-lighter">{t('breakGlass.plan.check')}</dt>
+            <dd className="m-0">
+              <ApprovalGrantLine grant={item.breakGlass} open={grantOpen} />
+            </dd>
+          </>
+        )}
       </dl>
-      {item.actorClient === 'mcp' ? (
+      {/* Maturation AGT: the actor's `agent` fact (not a person in the Web App or the CLI). */}
+      {agentProposed(item) ? (
         <p role="note" className="text-sm text-warning-600">
           {t('approvals.item.agent')}
+        </p>
+      ) : null}
+      {/* UXT round 2 F11: a plan made under break-glass says so, with the grant's end (BG). */}
+      {item.breakGlass !== undefined ? (
+        <p role="note" className="text-sm text-warning-600" data-break-glass="">
+          {item.breakGlass.approvable
+            ? t('approvals.item.breakGlassUntil', {
+                time: formatUtc(item.breakGlass.expiresAt) ?? item.breakGlass.expiresAt,
+              })
+            : t('approvals.item.breakGlassEnded')}
+        </p>
+      ) : (item.review?.plan.overriddenRules.length ?? 0) > 0 ? (
+        <p role="note" className="text-sm text-warning-600" data-break-glass="">
+          {t('approvals.item.breakGlass', {
+            count: item.review?.plan.overriddenRules.length ?? 0,
+          })}
         </p>
       ) : null}
       {item.ownPlan ? (
@@ -227,7 +305,7 @@ function QueueItem({
           {t('approvals.item.own')}
         </p>
       ) : null}
-      {item.class === 'critical' ? (
+      {!grantOpen ? null : item.class === 'critical' ? (
         <p className="text-sm text-foreground-light">{t('approvals.batch.criticalAlone')}</p>
       ) : (
         <div className="flex items-start gap-2 text-sm">

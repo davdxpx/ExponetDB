@@ -236,6 +236,136 @@ describe('a target read that does not succeed', () => {
     expect(screen.getByText(/you may not have access to its environment/)).toBeInTheDocument()
   })
 
+  describe('access that ended (round 2, UXT-3 N-4)', () => {
+    const ENDED_AT = '2026-12-05T10:00:00.000000Z'
+    function ended(over: Record<string, unknown>) {
+      return {
+        id: 'rlb_00000000000000000000000009',
+        identityId: 'idn_00000000000000000000000001',
+        roleId: 'developer',
+        scope: { kind: 'target', targetId: 'tgt_00000000000000000000000009' },
+        state: 'revoked',
+        createdAt: '2026-12-05T06:00:00.000000Z',
+        createdByOperationId: null,
+        revokedAt: ENDED_AT,
+        expiresAt: ENDED_AT,
+        scopeName: 'shop/platform/nowhere',
+        endReason: 'expired',
+        ...over,
+      }
+    }
+
+    it('says "your access ended" for a path the person held a binding on that reached its end', async () => {
+      const world = worldWithProject()
+      world.recentlyEnded = [ended({})]
+      mountApp('/t/shop/platform/nowhere', world)
+      expect(
+        await screen.findByRole('heading', { level: 1, name: 'Your access ended' }),
+      ).toBeInTheDocument()
+      expect(document.body.textContent).toContain(
+        'Your role developer that covered this database reached its end at',
+      )
+      expect(
+        document.querySelector('[data-slot="access-ended"] time')?.getAttribute('datetime'),
+      ).toBe('2026-12-05T10:00:00.000Z')
+      expect(screen.getByRole('link', { name: 'See your access' })).toHaveAttribute(
+        'href',
+        '/account',
+      )
+      expect(screen.queryByRole('heading', { name: 'Page not found' })).not.toBeInTheDocument()
+    })
+
+    it('only hedges under a covering environment, product, project or global binding, which proves no database (R-19)', async () => {
+      for (const scope of [
+        {
+          scope: { kind: 'environment', environmentId: 'env_00000000000000000000000009' },
+          scopeName: 'shop/nowhere',
+        },
+        {
+          scope: { kind: 'project', projectId: 'prj_00000000000000000000000009' },
+          scopeName: 'shop/platform',
+        },
+        {
+          scope: { kind: 'product', productId: 'prd_00000000000000000000000009' },
+          scopeName: 'shop',
+        },
+        { scope: { kind: 'global' }, scopeName: null },
+      ]) {
+        const world = worldWithProject()
+        world.recentlyEnded = [ended({ ...scope, endReason: 'operation', expiresAt: null })]
+        mountApp('/t/shop/platform/nowhere', world)
+        expect(
+          await screen.findByRole('heading', { level: 1, name: 'Your access here may have ended' }),
+        ).toBeInTheDocument()
+        expect(document.body.textContent).toContain(
+          'There is no database to show you at this address.',
+        )
+        expect(document.body.textContent).toContain(`Your role developer on a ${scope.scope.kind}`)
+        expect(document.body.textContent).toContain('was removed at')
+        // The same hint as "page not found": nothing here says the path exists.
+        expect(screen.getByText(/you may not have access to its environment/)).toBeInTheDocument()
+        expect(screen.queryByRole('heading', { name: 'Your access ended' })).not.toBeInTheDocument()
+        cleanup()
+      }
+    })
+
+    it('hedges for a path that never existed under an ended product binding (R-19)', async () => {
+      const world = worldWithProject()
+      world.recentlyEnded = [
+        ended({
+          scope: { kind: 'product', productId: 'prd_00000000000000000000000001' },
+          scopeName: 'shop',
+        }),
+      ]
+      // No target "shop/never/existed" is in the world: the server answers 404 for it.
+      mountApp('/t/shop/never/existed', world)
+      expect(
+        await screen.findByRole('heading', { level: 1, name: 'Your access here may have ended' }),
+      ).toBeInTheDocument()
+      expect(document.body.textContent).toContain('reached its end at')
+      expect(document.querySelector('[data-slot="access-ended"]')).toHaveAttribute(
+        'data-certain',
+        'false',
+      )
+      expect(document.body.textContent).not.toContain('covered this database')
+      expect(screen.getByText(/you may not have access to its environment/)).toBeInTheDocument()
+    })
+
+    it('keeps "page not found" when the ended binding named another path, or a live binding still covers it', async () => {
+      const other = worldWithProject()
+      other.recentlyEnded = [ended({ scopeName: 'shop/platform/elsewhere' })]
+      mountApp('/t/shop/platform/nowhere', other)
+      expect(await pageNotFound()).toBeInTheDocument()
+      expect(screen.queryByText('Your access ended')).not.toBeInTheDocument()
+      cleanup()
+
+      const live = worldWithProject()
+      live.recentlyEnded = [ended({})]
+      live.bindings = [
+        {
+          ...ended({}),
+          id: 'rlb_00000000000000000000000001',
+          state: 'active',
+          revokedAt: null,
+          endReason: null,
+          expiresAt: null,
+          scope: { kind: 'product', productId: 'prd_00000000000000000000000001' },
+          scopeName: 'shop',
+        },
+      ]
+      mountApp('/t/shop/platform/nowhere', live)
+      expect(await pageNotFound()).toBeInTheDocument()
+      expect(screen.queryByText('Your access ended')).not.toBeInTheDocument()
+    })
+
+    it('keeps "page not found" for a server that sends no recent ends', async () => {
+      const world = worldWithProject()
+      mountApp('/t/shop/platform/nowhere', world)
+      expect(await pageNotFound()).toBeInTheDocument()
+      expect(screen.queryByText('Your access ended')).not.toBeInTheDocument()
+    })
+  })
+
   it('keeps the activity of a suspended or decommissioned target readable, under a notice', async () => {
     const world = worldWithProject()
     world.update('shop/platform/staging', { state: 'suspended' })
