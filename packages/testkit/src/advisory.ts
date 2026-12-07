@@ -18,6 +18,18 @@ import type pg from 'pg'
  * number in the two-`int4` key space, which PostgreSQL keeps apart from the `bigint` one) and
  * keeps it until it holds the key; a shared request passes the gate (takes it shared and lets it
  * go) before it tries the key, so no new shared holder enters while an exclusive one waits.
+ *
+ * Limits (REV-CIR P3-2), deliberate for test coordination:
+ * - No order among exclusive waiters: whichever polls first after a release gets the key (a
+ *   blocking wait would have queued them first come, first served); none starves for long with
+ *   the few suites that contend, but no position is promised.
+ * - No deadline: a waiter polls until it gets the lock or its session fails; the test's own
+ *   timeout bounds it.
+ * - No reentrancy: requests for the same key on one session, nested or interleaved (one while
+ *   an exclusive request of the session waits and holds the gate), are not supported; a session's
+ *   own locks never conflict with each other in PostgreSQL, so such a request would pass the gate
+ *   and the key and break the exclusion. Take each key once per session, as every caller does.
+ * - A session that ends releases everything it holds, gate included (session-level locks).
  */
 export type AdvisoryMode = 'exclusive' | 'shared'
 
@@ -57,8 +69,14 @@ export async function acquireAdvisory(
   }
   for (;;) {
     if (await tried(c, 'SELECT pg_try_advisory_lock_shared($1::int, $2::int) AS ok', [hi, lo])) {
-      const held = await tried(c, 'SELECT pg_try_advisory_lock_shared($1::bigint) AS ok', [key])
-      await c.query('SELECT pg_advisory_unlock_shared($1::int, $2::int)', [hi, lo])
+      let held = false
+      try {
+        held = await tried(c, 'SELECT pg_try_advisory_lock_shared($1::bigint) AS ok', [key])
+      } finally {
+        // Also when the try failed on a live session: a gate left held shared would keep every
+        // exclusive request waiting for ever (REV-CIR P3-1).
+        await c.query('SELECT pg_advisory_unlock_shared($1::int, $2::int)', [hi, lo])
+      }
       if (held) return
     }
     await pause()

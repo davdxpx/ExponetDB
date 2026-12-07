@@ -2277,6 +2277,10 @@ History:
   per target, so a condition caused by another database cannot be acted on from the page that
   shows it. On the shared test servers the cluster-wide read made the `http-registry` health
   test flaky; the tests now sample on a quiet server, which is not a product change.
+  **[OBSERVED]** (review REV-CIR P3-4) The session notes a condition lists (pid, user,
+  application, state, ages) carry no database name, so on a server that hosts several targets
+  the operator cannot tell from the page whether a listed session belongs to this target's
+  database or a neighbour's; any option keeps or adds `datname` to the notes.
 - **Options.**
   (a) **Server-wide, as built**: every condition counts every database; the condition says so
   (the scope named in the text and in `values`), so the operator knows it may be a neighbour.
