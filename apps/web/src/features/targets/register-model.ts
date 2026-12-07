@@ -26,10 +26,24 @@ export function registrationTier(
   return environment === 'nonprod' && declaredTierOf(cluster) === 'nonprod' ? 'nonprod' : 'prod'
 }
 
-/** The databases of a cluster that are free to become a target: registered in the cluster, placed nowhere. */
+/**
+ * A database whose target registration was started but not finished (UXT-2 round 2 F-N1): it is
+ * placed for a target that is still `registered`, not active. Planning its registration again with
+ * the same path resumes that target; it is not a real target yet.
+ */
+export function unfinishedRegistration(database: DatabaseView): boolean {
+  return database.placement !== null && database.placement.targetState === 'registered'
+}
+
+/**
+ * The databases of a cluster that can be chosen: registered in the cluster and placed nowhere, or
+ * placed for a registration that is not finished (to resume it).
+ */
 export function freeDatabases(databases: readonly DatabaseView[]): DatabaseView[] {
   return databases.filter(
-    (database) => database.placement === null && database.state === 'registered',
+    (database) =>
+      database.state === 'registered' &&
+      (database.placement === null || unfinishedRegistration(database)),
   )
 }
 

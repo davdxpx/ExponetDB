@@ -577,7 +577,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_plan',
-    toolVersion: 3,
+    toolVersion: 5,
     title: 'Plan migrations',
     description:
       'Plans migrations on a target: inline bundles (migration.yaml, up.sql, verify.sql, optional down.sql) or migrationIds of bundles stored with bundle_ingest (bundles_list lists them). Returns the full plan: analysis per statement, lock levels, evidence, the policy decision with its rules, the required approval, the plan hash and expiry (plan_explain says why). Creates a plan; changes no database. Without idempotencyKey every call is a new, appliable plan: pass one, so a retry after a timeout returns the first plan. Apply it with plan_apply.',
@@ -608,7 +608,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_rollback_plan',
-    toolVersion: 3,
+    toolVersion: 5,
     title: 'Plan a rollback',
     description:
       'Plans the rollback of one applied migration on a target with its down.sql: rollback digest, analysis and dependants. Creates a plan; changes no database. Apply it with plan_apply.',
@@ -646,7 +646,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'plan_get',
-    toolVersion: 3,
+    toolVersion: 5,
     title: 'Get plan',
     description:
       'A plan with its decision, state, requirements and approval status. Readable with the read scope of the plan kind on its subject.',
@@ -682,7 +682,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'plan_withdraw',
-    toolVersion: 3,
+    toolVersion: 5,
     title: 'Withdraw a plan',
     description:
       'Withdraws an active plan the same identity and client created; it can no longer be applied.',
@@ -1089,7 +1089,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_resume_plan',
-    toolVersion: 2,
+    toolVersion: 4,
     title: 'Plan resuming a migration',
     description:
       'Plans continuing a non-transactional migration that stopped part-way, optionally cleaning an invalid concurrent index. Creates a plan; changes no database; apply with plan_apply.',

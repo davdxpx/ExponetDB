@@ -59,12 +59,12 @@ warning; the verdict still counts.
 | frozen history | yes | yes | `golden:history` against the pull request's base commit fails: a frozen Control Store bundle, a locked golden vector, a pinned MCP tool version or the frozen list itself changed (label `frozen-touch`) |
 | sections | no | yes | `Outcome`, `Changes`, `Gates` or `Rollback` is missing or empty; `Database / Control Store bundles` is empty although a bundle is added; `Contracts` is empty although `packages/contracts` changes. The other sections missing is a warning; "None." is a valid content |
 | constitution | yes | yes | a `Constitution-Exception:` line (in any letter case) is not `C-<n>: <reason>; expires: <…>; ADR: <link>` |
-| labels | yes | yes | never (a warning when `security` or `breaking` is set without the matching title, saying what the label still does) |
+| labels | yes | yes | never (a warning when `security` or `breaking` is set without the matching title, or `major-feature` on a title that is not `feat:`, saying what the label does) |
 | stacked | yes | yes | never (a warning) |
 
 ## 4. Labels
 
-`.github/labels.yml` is the single source (74 labels). The workflow
+`.github/labels.yml` is the single source (75 labels). The workflow
 `label-sync` creates and updates them when the file changes on `main`, every
 Monday at 05:23 UTC (a label edited or deleted by hand comes back) and by
 hand (inputs `dry_run`, `prune`; unlisted labels are deleted only with
@@ -77,7 +77,7 @@ hand (inputs `dry_run`, `prune`; unlisted labels are deleted only with
 | `size: …` | XS ≤ 10, S ≤ 100, M ≤ 400, L ≤ 1000, XL changed lines, without `bun.lock`, generated files, snapshots, golden data and images | PR checks |
 | `risk: …` | low (docs, tests, tooling), medium (shipped code), high (auth, policy, secrets, audit, contracts, Control Store bundles, migration engine, node helper and capabilities, gateway, Dockerfile, workflows, or a breaking or security change) | PR checks |
 | flags | `control-store: bundle`, `contracts: change`, `frozen-touch` (always red), `stacked` | PR checks (added and removed) |
-| release | `breaking`, `security` (also added from the title, never removed), `breaking: <component>` (narrows a breaking change), `major: <component>` (the deliberate next major of one component; ends a pre-release), `version: minor`, `release: now`, `release: hold`, `changelog: skip` | people; read by the release train at the cut, so they may be set after the merge ([`versioning.md` §3](./versioning.md#3-version-rules-decided)) |
+| release | `breaking`, `security` (also added from the title, never removed), `breaking: <component>` (narrows a breaking change), `major: <component>` (the deliberate next major of one component; ends a pre-release), `major-feature` (a `feat` that opens its own functional area: `exponetdb` MAJORFEATURE+1; the opening session may set it, the owner removes it on disagreement), `version: minor`, `release: now`, `release: hold`, `changelog: skip` | people; read by the release train at the cut, so they may be set after the merge ([`versioning.md` §3](./versioning.md#3-version-rules-decided)) |
 | process | `blocked`, `needs-decision`, `needs-triage` | people, issue forms |
 | issue kinds | `kind: bug`, `kind: feature`, `kind: open-decision`, `kind: follow-up`, `kind: tech-debt`, `kind: ops` | issue forms |
 
@@ -136,8 +136,12 @@ chooser and the security form point to private reporting
   same name); not strict (a branch need not be up to date: every merge commit
   runs CI on `main` again and the release train refuses a cut while it is
   red);
-- bypass: only exponet-bot, so the release commit can move `main`
-  (`EXPONET_BOT_APP_ID` is a placeholder for the app's numeric ID).
+- bypass: only exponet-bot, so the release commit can move `main`. The
+  file carries no bypass actor: GitHub refuses to import an actor it cannot
+  resolve ("invalid actor"), and the app's numeric ID is specific to the
+  installation. After the import the owner adds exponet-bot under **Bypass
+  list → Add bypass → Apps** and saves; without it the release cut cannot
+  write its commit to `main`.
 
 The required checks are self-attesting like every `pull_request` check: a
 pull request that edits `ci.yml`, `tooling/ci/changes.ts`, `tooling/pr/` or
@@ -145,10 +149,10 @@ adds a workflow with a job of the same name is checked by its own code. The
 mitigation is review: such changes carry `risk: high` (workflows) or
 `area: ci`/`area: tooling`, and the independent review of D-13 reads them.
 
-To apply it, after a first cut by exponet-bot has worked, the owner replaces
-the placeholder and runs
-`gh api -X POST repos/davdxpx/ExponetDB/rulesets --input main.json` (or
-creates it in Settings → Rules). Then the `github.token` fallback of the
+To apply it, the owner imports the file in Settings → Rules → Rulesets →
+New ruleset → Import a ruleset (or runs
+`gh api -X POST repos/davdxpx/ExponetDB/rulesets --input main.json`) and then
+adds exponet-bot to the bypass list as above. Then the `github.token` fallback of the
 release train cannot move `main` any more ([`versioning.md` §6](./versioning.md#6-identity-decided-d-16)).
 
 ## 8. Decisions on further tools
