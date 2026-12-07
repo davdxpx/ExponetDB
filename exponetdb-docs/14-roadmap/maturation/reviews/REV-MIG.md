@@ -1110,3 +1110,95 @@ explicit.
 | `apps/server` unit / integration | 239 / 545 passed (39 files) |
 
 No real host was contacted.
+
+## Round 8: R7 fixes (`d130cb8`)
+
+| | |
+|---|---|
+| Reviewed | `feat/maturation-migration-authoring` at `d130cb8` (one commit on `9b5445a`) |
+| Method | Code read; suites on the branch head; the performance test five times on the branch and five times on `origin/main`; a local trial merge of `origin/main`, not kept |
+
+### Verdict, round 8
+
+**Merge, after bringing the branch up to date with `main`.** No P0, P1 or P2
+in the change. The branch is behind `origin/main` (`9afc6cf`; #99 pinned
+`plan_withdraw` version 5). On the branch as it stands,
+`golden:history origin/main` fails with "plan_withdraw version 5 of the base
+was removed". A trial merge of `origin/main` auto-merges
+`mcp-tool-versions.json`. After it `golden:history` is intact (138 versions
+unchanged, 6 newly pinned) and `verify:generated` is up to date. The one
+conflict is the replay transcript
+`packages/testkit/fixtures/mcp-replay/refusals.legacy.jsonl`, which has to be
+re-recorded after the merge. This is a merge step, not a defect of the commit.
+
+### R7-2: the size read on its own connection
+
+- **Gating unchanged.** `readTargetState(…, { sizes: false })` again feeds
+  every check that gates the rollback: the ledger, `assertWritable`, the
+  latest-migration rule and the dependents. The sizes come from
+  `rollbackSizes` on a second observer connection
+  (`rollback-sizes/<target>`, read-only, 10 s statement timeout), and only
+  `rollbackAnalysis` uses them.
+- **The window between the two reads.** It only matters for the estimate: a
+  relation that grows or shrinks in the seconds between the reads changes a
+  number marked `estimate: true`. Nothing that decides the plan is read
+  twice. The connector checks the target's identity on the second connection
+  as on the first, and a mismatch (`MigrationError`) gives `unknown`.
+- **Unknown is reported as unknown.**
+  - A `TargetError` (timeout, connection, permission) gives
+    `sizes: { status: 'unknown', reason }`, with the reason restricted to
+    `^[a-z][a-z0-9_]{0,63}$`.
+  - `RegistryError` and `MigrationError` give `unreadable`.
+  - Anything else is rethrown, which is correct for a programming error.
+  - Every `rewriteRisk` entry then has `bytes: null, rows: null`.
+  - The Web App renders null as "about an unknown number of rows, size not
+    known (estimate)" (`packages/ui-data/src/plan/plan-analysis-block.tsx:340`),
+    never as zero. It does not show `sizes.reason`, which is acceptable.
+
+### The new contracts
+
+`RollbackMigrationAnalysisSchema` and `RollbackPlanAnalysisSchema` are new
+definitions. No frozen or released schema changes, and plans still serve
+`change.analysis` as `JsonValueSchema`. `verify:generated` is up to date,
+and no MCP tool digest changed in this commit: `golden:history` against the
+merged `main` shows only the 6 versions pinned in earlier rounds.
+
+### R7-1
+
+The condition names for 40002, 40003 and 57P01, and their neighbours, are
+now specific, and the unit tests pin them.
+
+### `http-performance.int.test.ts`
+
+- **Reproduced.** On the branch head it passed 3 times and failed 2 of 5
+  times: "serves the sampled statement statistics with the sampler state",
+  `expected undefined to match object { calls: 12 }`.
+- **Not caused by this branch.** On `origin/main` (`9afc6cf`) the same test
+  then failed 5 of 5. The branch changes neither the diagnostics package nor
+  the test.
+- **Cause.** The shared PostgreSQL 17 test container's
+  `pg_stat_statements` is saturated: 4 789 entries against
+  `pg_stat_statements.max = 5000`, with 139 deallocations since the
+  container's last restart, after the full suites ran. A statement first seen
+  at one call is a prime eviction candidate between the test's two samples.
+  The test takes the `withStatementStatistics` lock against resets, but not
+  against eviction.
+- **Fix, for the test owner.** Call `pg_stat_statements_reset()` at the
+  start of the locked section (the lock already serializes it), or raise
+  `pg_stat_statements.max` in the test container.
+
+### Commands, round 8 (2026-12-07, on `d130cb8`)
+
+| Command | Result |
+|---|---|
+| `bun run typecheck` / `check` / `boundaries` | pass / 2 672 files, no fixes / hold |
+| `bun run golden:check` | 16 files, all locked |
+| `bun run golden:history origin/main` | **fails** on the branch as is (`plan_withdraw` 5 of `main` `9afc6cf` missing: the branch is behind); after a trial merge of `origin/main`: intact, 138 versions unchanged, 6 newly pinned |
+| `bun run verify:generated` / `secrets` | up to date / no secrets in 3 789 tracked files |
+| `packages/migrations-engine` unit / integration | 91 / 303 passed |
+| `packages/operations` unit / integration | 17 / 64 passed |
+| `packages/application` / `contracts` unit | 104 / 236 passed |
+| `apps/server` unit / integration | 239 / 545 passed (39 files) |
+| `http-performance.int.test.ts` × 5 | branch: 3 passed, 2 failed; `origin/main`: 5 failed (environmental, above) |
+
+No real host was contacted.
