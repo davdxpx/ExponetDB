@@ -601,6 +601,15 @@ are specified in [`../07-node-agent/protocol.md`](../07-node-agent/protocol.md).
    key, same request hash: the stored response is replayed. Same key, different
    hash: `IDEMPOTENCY_KEY_REUSED`. MCP tools that create plans accept an optional
    `idempotencyKey` argument with the same semantics.
+   **[DECIDED]** (maturation round 2, UXT-5 N7, 2026-12-06) A refusal binds
+   no key: a request that fails rolls the key back with its transaction, and
+   a plan that is created but **denied** (`decision: deny`, `PLAN_DENIED`)
+   releases its key in the transaction that stores it, as an inline refusal
+   already did. The denied plan is kept; the corrected request may use the
+   same key, and sending the denied request again with that key is decided
+   again (a new denied plan with a new plan id), not replayed: a client that
+   retries after a denial gets a different `planId` each time (review REV-MIG
+   round 5).
 
 Node jobs are idempotent by job id; the agent keeps a local journal so that a
 restarted agent never executes a job twice (see protocol document).

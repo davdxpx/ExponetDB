@@ -94,9 +94,13 @@ export async function completeIdempotent(
 }
 
 /**
- * Drops a key begun in this transaction without a response: for a request
+ * Frees a key begun in this transaction without a response: for a request
  * whose transaction commits a refusal (the refused plan is kept), so a retry
  * with the same key is decided again instead of waiting for 24 hours.
+ * The key is expired, not deleted: the serving role may update a key's
+ * expiry but holds no DELETE (only the worker's retention prune deletes), and
+ * `beginIdempotent` takes an expired key over as new (maturation round 2,
+ * UXT-5 N7; a DELETE here was refused with 42501 for `exdb_serve`).
  */
 export async function releaseIdempotent(
   tx: Tx,
@@ -104,7 +108,7 @@ export async function releaseIdempotent(
 ): Promise<void> {
   await tx.query(
     'operations.idempotency.release',
-    `DELETE FROM operations.idempotency_keys
+    `UPDATE operations.idempotency_keys SET expires_at = created_at
       WHERE principal_key = $1 AND idem_key = $2 AND completed_at IS NULL`,
     [input.principal, input.key],
   )
