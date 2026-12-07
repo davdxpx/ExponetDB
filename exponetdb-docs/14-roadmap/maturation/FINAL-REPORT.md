@@ -5,7 +5,7 @@
 | Initiative | Engineering, product-maturation and hardening mandate of the owner, 2026-12-05 ([README](./README.md)) |
 | Period | 2026-12-05 to 2026-12-07 (parallel sessions under one orchestrating session) |
 | Baseline | `main` at `f7e630c4` (`davdxpx/ExponetDB#78`) |
-| State described | **2026-12-07, about 20:40 UTC**: `main` at `f8c5bcc5` (#106, `release: now`). CI on `ceae90ce` is green. GitHub Actions has started no job since 19:13 UTC (a billing block, owner), so `f8c5bcc5` has no CI run and no release is cut. MIG (row 5) is next |
+| State described | **2026-12-07, about 20:40 UTC**: `main` at `f8c5bcc5` (#106, `release: now`). CI on `ceae90ce` is green. GitHub Actions has started no job in this repository since 19:13 UTC, which coincides with a GitHub Actions disruption; so `f8c5bcc5` has no CI run and no release is cut. Row 4a (docs only) is next |
 | Version | third version. The first (`a4dfc12a`) and second (`31bec4aa`) described 2026-12-06 morning and 19:00 UTC. A last update follows the last merges; values still open are marked **⟨TO FILL⟩** |
 | Accepts | **nothing**. No gate (G7 to G10 or any other) is passed by this initiative or this report; every gate stays the owner's |
 
@@ -72,11 +72,13 @@ disagree, §11.3 says so.
 **Still to land, in two releases** (decided by the orchestrating session on 2026-12-07,
 orchestrator):
 
-- **Release 1** was planned as BG-UI round 2, APR round 2, ACC round 2 and the CI fix
-  CI-ROOT (#106, `release: now`). GitHub Actions has started no job since 19:13 UTC (§9), so
-  release 1 now also contains MIG round 2: the `ci` push run of that merge is the first one
-  the release's CI gate can use. The owner's local session deploys it on `reos-01`.
-- **Release 2:** WEB-1 round 2 and this report (with `release: now`).
+- **Release 1** is rows 1 to 4: BG-UI round 2, APR round 2, ACC round 2 and the CI fix CI-ROOT
+  (#106, `release: now`). GitHub Actions has started no job since 19:13 UTC (§9), so
+  `f8c5bcc5` has no `ci` push run. A documentation-only row 4a, added at the owner's request,
+  lands next. The `ci` push run of that merge is the release's CI gate, and 4a changes no
+  version. The owner's local session deploys release 1 on `reos-01`.
+- **Release 2** is rows 5 to 7: MIG round 2, WEB-1 round 2 and this report (with
+  `release: now`).
 
 All five feature branches have a final independent review verdict of **merge** (§2). CI-ROOT
 was reviewed in two rounds, REV-CIR, with a final verdict of merge (status.md).
@@ -86,9 +88,10 @@ P2 findings are fixed on `main` or on the pending branches; the rest are listed 
 
 **What needs the owner** (§10):
 
-1. Restore GitHub Actions (Settings, Billing and plans): no job has started since 19:13 UTC on
-   2026-12-07, so nothing is tested or released. Then merge the remaining rows of the landing
-   queue, and set `RELEASE_HOLD=false` before each cut.
+1. Make sure GitHub Actions runs again. No job has started in this repository since 19:13 UTC on
+   2026-12-07, which coincides with a GitHub Actions disruption, so nothing is tested or
+   released. Then merge the remaining rows of the landing queue, and set `RELEASE_HOLD=false`
+   before each cut.
 2. Check the provisional decisions (§10.1); D-2 (degraded break-glass), D-12 (CLI step-up) and
    AGT-7 matter most.
 3. The owner delegated the open decisions to the orchestrating session on 2026-12-07, at about
@@ -136,7 +139,8 @@ P2 findings are fixed on `main` or on the pending branches; the rest are listed 
 | #103 | `a3c0bb8c` | BG-UI round 2 (release 1) | fix(web,cli): break-glass grant end on plans and the queue, people as labels, scope-keeping hints |
 | #104 | `6905e5de` | APR round 2 (release 1) | feat(approvals): rejection reasons, cards that tell changes apart, truthful cancel and expiry |
 | #105 | `ceae90ce` | ACC round 2 (release 1) | feat(access): own access and its end, honest lost-access pages, plans that say what a grant allows |
-| ⟨TO FILL⟩ | ⟨TO FILL⟩ | MIG round 2 (release 1, since Actions stopped) | branch `feat/maturation-migration-authoring` at `d130cb89` |
+| ⟨TO FILL⟩ | ⟨TO FILL⟩ | row 4a: release-1 landing record (docs only, no version effect; the CI gate of release 1) | branch `docs/maturation-release-1-landing` at `f89fc852` (`status.md` only) |
+| ⟨TO FILL⟩ | ⟨TO FILL⟩ | MIG round 2 (release 2) | branch `feat/maturation-migration-authoring` at `d130cb89` |
 | ⟨TO FILL⟩ | ⟨TO FILL⟩ | WEB-1 round 2 (release 2) | branch `feat/maturation-web-lifecycle` at `e6de2e63` (plus MIG's fields and the verify-mode prefill, orchestrator) |
 | ⟨TO FILL⟩ | ⟨TO FILL⟩ | FINAL (release 2) | this report, `release: now` |
 
@@ -597,16 +601,19 @@ webhook delivery to a real receiver and the emergency stop. No walkthrough has r
     - No `ci` push run exists for `f8c5bcc5`.
     - Every release is still a draft (`exponetdb@0.10.7.0`, `cli@0.7.0`, `node-agent@0.8.0`,
       `sdk@1.0.0-alpha.2`), and only the four base tags exist.
-  - **The cause** (orchestrator, from a job in another repository of the same account): "The
-    job was not started because recent account payments have failed or your spending limit
-    needs to be increased." Only the owner can fix this, under Settings, Billing and plans,
-    and the owner has been told.
+  - **The cause** (orchestrator, corrected). The stall coincides with a GitHub Actions
+    disruption, as the owner's local session reported. A first diagnosis named a billing block,
+    taken from a message on another repository's job. It was wrong and was withdrawn: the same
+    message had appeared on a REOSA workflow at 15:39 UTC, while REOSA's CI and ExponetDB's CI
+    kept running (ExponetDB's until 18:59 UTC).
   - **Consequence** (orchestrator).
     - `f8c5bcc5` can never get a `ci` push run, because `ci` has no manual trigger.
-    - The release's CI gate (`RELEASE_REQUIRE_CI`, left on so that no untested release is
-      cut) is therefore satisfied by the `ci` push run of the next merge, MIG (row 5).
-    - Release 1 thus contains rows 1 to 5; release 2 is WEB-1 and this report.
-    - Landing queue: `release/maturation-landing` at `a4bf4741`.
+    - At the owner's request, a documentation-only row 4a (`docs/maturation-release-1-landing`,
+      `f89fc852`, `status.md` only) lands before MIG. The `ci` push run of its merge is the
+      release's CI gate (`RELEASE_REQUIRE_CI` stays on, so no untested release is cut).
+    - Release 1 is rows 1 to 4, since 4a has no version effect. Release 2 is rows 5 to 7, as
+      first planned.
+    - Landing queue: `release/maturation-landing` at `0796dbce`.
   - **Released versions: release 1 ⟨TO FILL⟩, release 2 ⟨TO FILL⟩.** Nothing is published
     yet.
   - Nothing has been cut or published yet; only draft releases exist.
@@ -641,6 +648,11 @@ webhook delivery to a real receiver and the emergency stop. No walkthrough has r
      it before the merge (MIG report).
   10. This report's earlier versions relied on `status.md` where it lagged the review files; the
       points are corrected (§11.3).
+  11. GitHub Actions stopped starting jobs at 19:13 UTC on 2026-12-07, during a GitHub Actions
+      disruption. A first diagnosis named a billing block and was withdrawn after the same
+      message turned up on a REOSA job that ran at 15:39 UTC while CI kept running. At the
+      owner's request, release 1 got a documentation-only row 4a as its CI gate (§9, release
+      train) (orchestrator).
 
 ---
 
@@ -744,10 +756,10 @@ has not been planned yet. It is recommended (§11.1).
 - **Nothing was deployed.** Merging never deploys (D-13). Deployments stay the owner's and are
   recorded under `12-operations/deployments/`. `reos-01`, `reos-db-01` and every real target were
   not touched, and no ExponetDB, Coolify, Supabase or REOSA connector was used.
-- **First, restore GitHub Actions** (Settings, Billing and plans). No job has started since
-  19:13 UTC on 2026-12-07, so no CI and no release run.
+- **First, GitHub Actions must run again.** No job has started since 19:13 UTC on 2026-12-07,
+  which coincides with a GitHub Actions disruption, so there is no CI and no release run.
 - **Two cuts:** set `RELEASE_HOLD=false` before each cut. Release 1 is cut by the green `ci`
-  push run of the MIG merge, and the owner's local session deploys it on `reos-01`. Release 2
+  push run of the row-4a merge, and the owner's local session deploys it on `reos-01`. Release 2
   is cut by the merge of this report. The green CI of each push cuts every automatic component with a
   pending version. The SDK is cut only by hand.
 - **For the next deploy:**
@@ -769,7 +781,7 @@ has not been planned yet. It is recommended (§11.1).
 |---|---|---|
 | P0 | None known: no review left a P0 open, and no walkthrough found one. | — |
 | P1 | **Five branches still to land.** Each merges `main` once more, and the MCP tool versions, the bundle `dependsOn` chain (APR's bundle now depends on BG's last one) and the replay transcripts must be re-pinned at each step. A slip breaks `golden:history` or the Control Store upgrade. | Keep the order (BG-UI, APR, ACC, MIG, WEB-1). Before each merge, run `golden:history origin/main`, `registry-schema.int` and the web build with budgets. |
-| P1 | **GitHub Actions starts no job** (since 19:13 UTC on 2026-12-07; a billing block, per the orchestrator). Until it is restored, no merge is tested on `main` and no release can be cut. Merging further rows without CI would land untested code. | The owner restores billing first. Merge the next row only once its `ci` push run can start. |
+| P1 | **GitHub Actions starts no job** (since 19:13 UTC on 2026-12-07; it coincides with a GitHub Actions disruption). Until it runs again, no merge is tested on `main` and no release can be cut. Merging code rows without CI would land untested code. | Merge the docs-only row 4a first, and code rows only once their `ci` push run can start. |
 | P1 | **The release cut is automatic on the last merge.** A red `main` (§8.2 shows four red push runs in two days) blocks or delays the cut, and the four-part version has never been cut for real. | Set `RELEASE_HOLD=false` only after the last branch is green on `main`; check the draft notes before the final merge. |
 | P2 | The merged changes have never run on a real installation. Several provisional decisions become live behavior once deployed. | Owner check of §10.1, then a staged deploy to `reos-01` with a deployment record. |
 | P2 | The incident role that reads rows also writes schemas on production. | Decide OD-96. |
