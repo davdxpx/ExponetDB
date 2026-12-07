@@ -29,15 +29,16 @@ import { NotFoundPage } from '../../shell/not-found.tsx'
 import { CreatePlanButton } from '../plans/create-plan-button.tsx'
 import { usePlanRequest } from './actions.ts'
 import { isNodeId, nodeJobsQuery, nodeQuery, serverQuery } from './keys.ts'
+import { clusterPath, isKeyId, keyList, NODE_CERT_WARNING_HOURS, nodeIsTerminal } from './model.ts'
 import {
-  clusterPath,
-  isKeyId,
-  keyList,
-  NODE_CERT_WARNING_HOURS,
-  nodeIsTerminal,
-  serverPath,
-} from './model.ts'
-import { ClockSkew, Expiry, InfraPage, InfraSection, NodeStateBadge, ObjectLink } from './parts.tsx'
+  ClockSkew,
+  Expiry,
+  InfraPage,
+  InfraSection,
+  NodeStateBadge,
+  ObjectLink,
+  ServerRef,
+} from './parts.tsx'
 
 /**
  * `/infrastructure/nodes/<nod_…>` (information-architecture.md §2.3): the
@@ -163,11 +164,7 @@ function NodeStatusView({
             label: t('infra.nodes.column.server'),
             value: (
               <span className="inline-flex flex-wrap items-center gap-2">
-                <ObjectLink
-                  href={serverPath(node.serverId)}
-                  text={node.serverId}
-                  label={t('infra.nodes.column.server')}
-                />
+                <ServerRef serverId={node.serverId} label={t('infra.nodes.column.server')} />
                 {tier === undefined ? null : tier === null ? (
                   <span className="text-xs text-foreground-light">
                     {t('infra.tier.noneDerived')}

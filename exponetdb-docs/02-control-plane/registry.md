@@ -250,6 +250,26 @@ the adoption is applied, node capabilities stay unavailable for it.
   database through an observer session and refuses every case above before a
   plan exists; production registration requires an approval and
   re-authentication (`target.register-prod-approval`).
+- **[DECIDED]** (maturation DBX, UXT-2 round 2 F-N1) A registration that did
+  not happen is `failed` with its cause, never an unknown outcome. Planning
+  and the stamp's preflight (before step 1) refuse a database where the ledger
+  owner lacks `CREATE` (`TARGET_REGISTRATION_REFUSED`
+  `ledger_owner_cannot_create`: the cluster's bootstrap SQL grants it per
+  registered database, so it is run again after a database is registered);
+  nothing is recorded. A stamp transaction that fails before `COMMIT` was
+  rolled back by the server, so the operation is `failed`/`not_applied` with
+  `stamp_failed`, and the target and its placement stay `registered` on
+  purpose (the remediation says so): planning the same database again with
+  the same path (product, project, environment) resumes it, and another path
+  for that database is refused while it is placed there. Only a failure of
+  `COMMIT` itself leaves the outcome to reconciliation; a failure to release
+  the schema lock after a failed stamp never replaces `stamp_failed` (it is
+  recorded as the step `schema_lock_release_failed`; the server releases the
+  session's advisory lock when the session ends; REV-DBX R3-2). Each reason has its own remediation
+  ([`error-model.md`](./error-model.md)). A database placed for a target that
+  is still `registered` reports `placement.targetState: registered`; the Web
+  App's register page offers it as "registration not finished" with the path
+  it resumes, never as a real target.
 - A target path names one logical target forever: a decommissioned target
   keeps it (the Control Store refuses a new target at that path).
   Decommissioning ends the placement and changes nothing in the database;
@@ -348,7 +368,12 @@ production database is placed. A cluster therefore also carries a
   and the tier of an undeclared cluster is unknown). Every other cluster
   action uses the cluster's registry tier: `nonprod` only when declared
   `nonprod` and hosting no production target
-  ([authorization.md §5.1](../08-auth-and-security/authorization.md#51-the-registry-tier-of-registrymanage-od-22)).
+  ([authorization.md §5.1](../08-auth-and-security/authorization.md#51-the-registry-tier-of-registrymanage-od-22)) A plan of such an action records that registry
+  tier as its subject tier, so the plan shows a cluster declared `nonprod`
+  as non-production and only an undeclared cluster as "tier not known"
+  (maturation DBX, UXT-2 round 2 F-N4; authority is resolved from the
+  registry facts either way). Declaring a tier or a memory limit stays a
+  production decision whichever value is set, so those plans show `prod`.
 - It never changes a target's tier: a staging database on a cluster
   declared `prod` is still a `nonprod` target for migrations, policy and
   data reads (database-level actions use the target's tier, §5 of

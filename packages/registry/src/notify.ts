@@ -10,6 +10,7 @@ import {
 } from '@exponetdb/kernel'
 import { WORKER_ACTOR } from '@exponetdb/operations'
 import { type Keyring, readSecret } from '@exponetdb/secrets'
+import { holdRows, type RowHold } from './holds.ts'
 import { webhookStatusClass } from './webhook-fetch.ts'
 
 /**
@@ -51,7 +52,7 @@ export interface NotificationSubject {
   readonly tier: string | null
   readonly rules: readonly string[]
   readonly expiresAt: string | null
-  readonly activatedBy: { readonly identityId: string } | null
+  readonly activatedBy: { readonly identityId: string; readonly label?: string | null } | null
   readonly riskTier: string | null
   readonly notificationMode: string | null
 }
@@ -73,9 +74,13 @@ export async function ownersAndAdmins(
   return rows.map((r) => r.text('identity_id') as IdentityId)
 }
 
-/** Writes one in-product notification per recipient (deduplicated) in the caller's transaction. */
+/**
+ * Writes one in-product notification per recipient (deduplicated) in the caller's transaction.
+ * Every recipient and the subject's grant must be held (`holdRows`, REV-BG R9-1).
+ */
 export async function recordInProduct(
   tx: Tx,
+  hold: RowHold,
   clock: Clock,
   input: {
     readonly kind: InProductKind
@@ -84,6 +89,8 @@ export async function recordInProduct(
   },
 ): Promise<number> {
   const recipients = [...new Set(input.recipients)].sort()
+  for (const recipient of recipients) hold.requireIdentity(recipient, 'notification')
+  hold.requireGrant(input.subject.grantId, 'notification')
   for (const recipient of recipients) {
     await tx.query(
       'registry.notify.in_product',
@@ -117,6 +124,7 @@ export async function enabledExternalChannels(q: Queryable): Promise<number> {
  */
 export async function queueExternal(
   tx: Tx,
+  hold: RowHold,
   clock: Clock,
   input: {
     readonly event: string
@@ -125,6 +133,7 @@ export async function queueExternal(
     readonly payload: JsonObject
   },
 ): Promise<number> {
+  hold.requireGrant(input.grantId, 'delivery')
   const { rows } = await tx.query(
     'registry.notify.channels_enabled',
     `SELECT channel_id FROM notify.channels WHERE state = 'enabled' AND kind = 'webhook'
@@ -176,7 +185,14 @@ function subjectOf(value: unknown): NotificationSubject {
     expiresAt: text('expiresAt'),
     activatedBy:
       isJsonObject(by as never) && typeof (by as JsonObject)['identityId'] === 'string'
-        ? { identityId: (by as JsonObject)['identityId'] as string }
+        ? {
+            identityId: (by as JsonObject)['identityId'] as string,
+            // UXT-4 N6: the display label stored with the notification (null before it existed).
+            label:
+              typeof (by as JsonObject)['label'] === 'string'
+                ? ((by as JsonObject)['label'] as string)
+                : null,
+          }
         : null,
     riskTier: text('riskTier'),
     notificationMode: text('notificationMode'),
@@ -478,8 +494,16 @@ export async function attemptDueDeliveries(
     )
     if (rows.length === 0) return []
     const everyone = await ownersAndAdmins(tx, { admins: true })
+    // The people told and the grants named, before the first audit event (REV-BG R9-1).
+    const hold = await holdRows(tx, {
+      identities: everyone,
+      grants: rows.flatMap((r) => {
+        const grantId = r.textOrNull('grant_id')
+        return grantId === null ? [] : [grantId]
+      }),
+    })
     for (const row of rows) {
-      await recordInProduct(tx, options.clock, {
+      await recordInProduct(tx, hold, options.clock, {
         kind: 'notification.delivery_abandoned',
         recipients: everyone,
         subject: {

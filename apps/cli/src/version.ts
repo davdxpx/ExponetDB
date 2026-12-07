@@ -18,6 +18,9 @@ export const BUILD: {
     ? { version: CLI_VERSION, commit: 'source', builtAt: null }
     : __EXPONETDB_CLI_BUILD__
 
+/** The server's four-part product version (MAJOR.MAJORFEATURE.FEATURE.PATCH). */
+export const FOUR_PART = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
+
 /** Whether version `a` is older than `b` (`major.minor.patch`; a pre-release suffix is ignored). */
 export function olderThan(a: string, b: string): boolean {
   const part = (v: string) => v.split('-')[0]?.split('.').map(Number) ?? []

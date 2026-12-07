@@ -96,7 +96,7 @@ function About({ installation }: { readonly installation: Installation }): React
       label: t('settings.installation.version'),
       value: (
         <UntrustedName
-          name={installation.version}
+          name={installation.releaseVersion ?? installation.version}
           mono
           label={t('settings.installation.version')}
         />

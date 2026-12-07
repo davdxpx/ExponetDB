@@ -15,10 +15,13 @@ import { join } from 'node:path'
 export type ComponentId = 'exponetdb' | 'cli' | 'node-agent' | 'sdk'
 
 export type VersionFile =
+  /** `"version": "…"` in a JSON file (a package.json or apps/server/version.json). */
   | { readonly kind: 'package-json'; readonly path: string }
   | { readonly kind: 'ts-const'; readonly path: string; readonly name: string }
   | { readonly kind: 'dockerfile-arg'; readonly path: string; readonly name: string }
   | { readonly kind: 'plain'; readonly path: string }
+  /** The `version` Bun records for a workspace in `bun.lock` (kept in step with its package.json). */
+  | { readonly kind: 'bun-lock-workspace'; readonly path: 'bun.lock'; readonly workspace: string }
 
 export interface ComponentSpec {
   readonly id: ComponentId
@@ -35,6 +38,17 @@ export interface ComponentSpec {
   readonly automatic: boolean
   /** Marked as the repository's "Latest" GitHub release. */
   readonly latest: boolean
+  /**
+   * `semver`: MAJOR.MINOR.PATCH, the pending merges bundled to their highest
+   * level. `four-part`: MAJOR.MAJORFEATURE.FEATURE.PATCH, counted per pull
+   * request in merge order (owner decision of 2026-12-06, versioning.md §3a).
+   */
+  readonly scheme: 'semver' | 'four-part'
+  /**
+   * Base tags from before the component's current scheme and the version
+   * each stands for (a documented one-time mapping, versioning.md §3a).
+   */
+  readonly legacyBases?: Readonly<Record<string, string>>
 }
 
 export const COMPONENTS: readonly ComponentSpec[] = [
@@ -47,13 +61,20 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     // Root `package.json` and `bun.lock` are not paths of a component: a
     // lockfile change counts through the packages it changes (lockPackages).
     extraPaths: ['Dockerfile', '.dockerignore', 'THIRD_PARTY_NOTICES.md', 'LICENSE', 'LICENSES/'],
+    // Four parts are no SemVer, so the version lives in version.json, not in
+    // apps/server/package.json (Bun and npm read that one as SemVer).
     versionFiles: [
-      { kind: 'package-json', path: 'apps/server/package.json' },
+      { kind: 'package-json', path: 'apps/server/version.json' },
       { kind: 'dockerfile-arg', path: 'Dockerfile', name: 'EXPONETDB_VERSION' },
     ],
     changelog: 'apps/server/CHANGELOG.md',
     automatic: true,
     latest: true,
+    scheme: 'four-part',
+    // exponetdb@0.2.0 (the bootstrap at 05996307, #80) was the last SemVer tag;
+    // counted with the four-part rules over every merged pull request up to it,
+    // the product stood at 0.9.5.1 there.
+    legacyBases: { 'exponetdb@0.2.0': '0.9.5.1' },
   },
   {
     id: 'cli',
@@ -64,10 +85,12 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     versionFiles: [
       { kind: 'package-json', path: 'apps/cli/package.json' },
       { kind: 'ts-const', path: 'apps/cli/src/version.ts', name: 'CLI_VERSION' },
+      { kind: 'bun-lock-workspace', path: 'bun.lock', workspace: 'apps/cli' },
     ],
     changelog: 'apps/cli/CHANGELOG.md',
     automatic: true,
     latest: false,
+    scheme: 'semver',
   },
   {
     id: 'node-agent',
@@ -80,6 +103,7 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     changelog: 'agent/node/CHANGELOG.md',
     automatic: true,
     latest: false,
+    scheme: 'semver',
   },
   {
     id: 'sdk',
@@ -90,10 +114,12 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     versionFiles: [
       { kind: 'package-json', path: 'packages/sdk/package.json' },
       { kind: 'ts-const', path: 'packages/sdk/src/client.ts', name: 'SDK_VERSION' },
+      { kind: 'bun-lock-workspace', path: 'bun.lock', workspace: 'packages/sdk' },
     ],
     changelog: 'packages/sdk/CHANGELOG.md',
     automatic: false,
     latest: false,
+    scheme: 'semver',
   },
 ]
 

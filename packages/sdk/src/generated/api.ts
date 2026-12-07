@@ -132,6 +132,7 @@ export type ApprovalQueueItem = {
   readonly actorClient: "web" | "rest" | "mcp" | "cli" | "ci" | "system"
   readonly actorIdentityId: string | null
   readonly approvals: readonly Approval[]
+  readonly breakGlass?: PlanBreakGlass
   readonly change?: {
     readonly analysis: JsonValue
     readonly content: JsonValue
@@ -927,6 +928,7 @@ export type BreakGlassGrantList = {
 export type BreakGlassGrantRecord = {
   readonly activatedBy: {
     readonly identityId: string
+    readonly label?: string | null
   }
   readonly activation?: ({
     readonly activationId: string
@@ -947,6 +949,7 @@ export type BreakGlassGrantRecord = {
     readonly reviewedAt: string
     readonly reviewedBy: {
       readonly identityId: string
+      readonly label?: string | null
     }
   }) | null
   readonly reviewOverdueAt?: string | null
@@ -958,6 +961,7 @@ export type BreakGlassGrantRecord = {
     readonly recordedAt: string
     readonly revokedBy: ({
       readonly identityId: string
+      readonly label?: string | null
     }) | null
   }) | null
   readonly revokedAt: string | null
@@ -1003,6 +1007,7 @@ export type BreakGlassRiskTier = "elevated" | "high" | "critical"
 export type BreakGlassTimelineEntry = {
   readonly actor: ({
     readonly identityId: string
+    readonly label?: string | null
   }) | null
   readonly at: string
   readonly detail: {
@@ -1208,6 +1213,7 @@ export type DatabaseView = {
   readonly placement: ({
     readonly generation: number
     readonly targetId: string
+    readonly targetState?: "registered" | "active" | "suspended" | "decommissioned"
   }) | null
   readonly state: "registered" | "retired"
 }
@@ -1790,6 +1796,7 @@ export type Installation = {
   readonly installationId?: string
   readonly minCliVersion?: string
   readonly oauthClientRegistration?: "open" | "review"
+  readonly releaseVersion?: string
   readonly version: string
 }
 
@@ -2505,6 +2512,7 @@ export type Notification = {
   readonly subject: {
     readonly activatedBy: ({
       readonly identityId: string
+      readonly label?: string | null
     }) | null
     readonly activationId: string | null
     readonly expiresAt: string | null
@@ -2869,12 +2877,20 @@ export type PgSettingList = {
   readonly truncated: boolean
 }
 
+export type PlanBreakGlass = {
+  readonly approvable: boolean
+  readonly expiresAt: string
+  readonly grantId: string
+  readonly state: BreakGlassGrantState
+}
+
 export type PlanRead = {
   readonly actor: Actor
   readonly approvals: {
     readonly given: number
     readonly required: number
   }
+  readonly breakGlass?: PlanBreakGlass
   readonly change?: {
     readonly analysis: JsonValue
     readonly content: JsonValue
@@ -2981,6 +2997,7 @@ export type PlanView = {
     readonly given: number
     readonly required: number
   }
+  readonly breakGlass?: PlanBreakGlass
   readonly change?: {
     readonly analysis: JsonValue
     readonly content: JsonValue
