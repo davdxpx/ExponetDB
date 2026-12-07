@@ -57,8 +57,11 @@ export interface DecisionState {
   readonly pending: boolean
   /** Approve and reject are offered (eligible, an operation waits, a current read). */
   readonly offered: boolean
-  /** The break-glass grant the plan was made under has ended: no approval is offered (UXT-4 N3). */
-  readonly grantEnded?: boolean
+  /**
+   * Why no approval is offered for a plan made under a break-glass grant (UXT-4 N3): it ended, or
+   * the server no longer lets it be used while its time box runs (REV-BGUI R4-1).
+   */
+  readonly grantRefused?: 'ended' | 'unusable'
   /** The self-approval acknowledgement, when approving is a self-approval. */
   readonly acknowledgement: {
     readonly checked: boolean
@@ -155,8 +158,14 @@ function EligibilityText({ decision }: { readonly decision: DecisionState }): Re
       </div>
     )
   }
-  if (decision.grantEnded === true) {
-    return <p className="m-0">{t('breakGlass.plan.noApprove')}</p>
+  if (decision.grantRefused !== undefined) {
+    return (
+      <p className="m-0">
+        {decision.grantRefused === 'unusable'
+          ? t('breakGlass.plan.noApproveUnusable')
+          : t('breakGlass.plan.noApprove')}
+      </p>
+    )
   }
   if (!decision.offered) return <p className="m-0">{t('plans.check.approvals.stale')}</p>
   return (

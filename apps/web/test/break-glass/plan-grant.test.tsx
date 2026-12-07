@@ -109,7 +109,14 @@ describe('a plan made under a break-glass grant (UXT-4 N3)', () => {
       () => expect(within(header()).queryByRole('button', { name: 'Approve' })).toBeNull(),
       { timeout: 4_000 },
     )
-    expect(await grantRow()).toHaveTextContent('An approval is refused')
+    // The row and the gate flip on their own timers at the same instant: within one render pass.
+    await waitFor(
+      () =>
+        expect(document.querySelector('[data-check="break-glass"]')).toHaveTextContent(
+          'An approval is refused',
+        ),
+      { timeout: 500 },
+    )
   })
 
   it('shows the remediation and the grant of a late approval the server refuses', async () => {
@@ -208,6 +215,14 @@ describe('a plan made under a break-glass grant (UXT-4 N3)', () => {
     expect(row).not.toHaveTextContent(/ended/)
     expect(row).toHaveTextContent(REMEDIATION)
     expect(within(header()).queryByRole('button', { name: 'Approve' })).toBeNull()
+    // The approvals check says the same, not that the grant ended (REV-BGUI R4-1).
+    const approvals = document.querySelector(
+      '[data-plan-checklist] [data-check="approvals"]',
+    ) as HTMLElement
+    expect(approvals).toHaveTextContent(
+      'The break-glass grant this plan was made under can no longer be used, so no approval is offered.',
+    )
+    expect(approvals).not.toHaveTextContent(/ended/)
     cleanup()
     const world = new World()
     world.queue = [hostileItem({ breakGlass: unusable } as Partial<ApprovalQueueItem>)]

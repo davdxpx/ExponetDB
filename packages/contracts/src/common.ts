@@ -155,7 +155,7 @@ export const SlugSchema = z.string().regex(/^[a-z][a-z0-9-]{0,38}$/)
 export const TargetPathSchema = z
   .string()
   .regex(/^[a-z][a-z0-9-]{0,38}\/[a-z][a-z0-9-]{0,38}\/[a-z][a-z0-9-]{0,38}$/)
-  .meta({ description: 'Target path <product>/<project>/<environment>.' })
+  .meta({ description: '<product>/<project>/<environment>' })
 
 /** A target addressed by id or path (C-4: never by host or connection string). */
 export const TargetRefSchema = z
@@ -165,7 +165,7 @@ export const TargetRefSchema = z
 /** Where an observed state comes from (C-28). */
 export const ObservationSourceSchema = openEnum(
   ['live', 'sampled', 'cached', 'agent_reported', 'inferred'],
-  'Where the state comes from: live (this request), sampled, cached, agent_reported (node) or inferred.',
+  'live, sampled, cached, agent_reported or inferred.',
 )
 
 /** Every observed state carries its source and time (C-28). */
@@ -178,8 +178,7 @@ export const ApplyChecksumSchema = z
   .string()
   .regex(/^sha256:c[1-9][0-9]*:[0-9a-f]{64}$/)
   .meta({
-    description:
-      'Migration apply checksum (sha256:c1:<hex>); the canonicalizer is part of the value.',
+    description: 'Apply checksum sha256:c1:<hex>.',
   })
 export const LedgerStateHashSchema = z.string().regex(/^sha256:ls[1-9][0-9]*:[0-9a-f]{64}$/)
 export const SchemaFingerprintSchema = z

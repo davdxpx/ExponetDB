@@ -191,7 +191,11 @@ export function databaseView(d: DatabaseRecord): DatabaseView {
     placement:
       d.placedTargetId === null || d.placedGeneration === null
         ? null
-        : { targetId: brand('tgt', d.placedTargetId), generation: d.placedGeneration },
+        : {
+            targetId: brand('tgt', d.placedTargetId),
+            generation: d.placedGeneration,
+            ...(d.placedTargetState === null ? {} : { targetState: d.placedTargetState }),
+          },
     createdAt: d.createdAt,
   }
 }

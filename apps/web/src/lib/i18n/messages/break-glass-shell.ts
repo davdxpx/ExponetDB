@@ -146,6 +146,8 @@ export const breakGlassShellMessages = {
   'breakGlass.plan.openGrant': 'Open the grant',
   'breakGlass.plan.noApprove':
     'The break-glass grant this plan was made under has ended, so no approval is offered.',
+  'breakGlass.plan.noApproveUnusable':
+    'The break-glass grant this plan was made under can no longer be used, so no approval is offered.',
   'breakGlass.approvals.until': 'Break-glass grant ends {until}; approve before then',
   'breakGlass.approvals.ended': 'Break-glass grant ended; an approval is refused',
   'breakGlass.approvals.unusable':

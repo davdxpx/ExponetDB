@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { EXIT, exitFor } from '../src/cli/exit.ts'
-import { applyScopeLines, needsManage } from '../src/commands/breakglass.ts'
+import { applyScopeLines, applyScopesFor, needsManage } from '../src/commands/breakglass.ts'
 import { FakeApi, ok, refusal, ulid } from './fake-api.ts'
 
 /**
@@ -123,6 +123,16 @@ describe('break-glass activate', () => {
       `/step-ups/${STEP}`,
       ok('getStepUp', { ...STEP_UP, state: 'confirmed', userCode: null }),
     )
+    api.on(
+      'GET',
+      '/me/break-glass-grants',
+      ok('listMyBreakGlassGrants', {
+        items: [grant()],
+        nextCursor: null,
+        source: 'live',
+        observedAt: T0,
+      }),
+    )
     const opened: string[] = []
     const out = await api.cli(ACTIVATE, { openBrowser: (url: string) => void opened.push(url) })
     expect(out.code, out.stderr).toBe(EXIT.ok)
@@ -143,6 +153,8 @@ describe('break-glass activate', () => {
     expect(out.stdout).toContain(GRANT)
     expect(out.stdout).toContain('in-product only (degraded mode was accepted)')
     expect(out.stdout).toContain(`--break-glass ${GRANT}`)
+    // The tiers come from the person's own active grants: production needs the :prod apply scope.
+    expect(out.stdout).toContain('Applying the plan needs migrations.apply:prod.')
     // An API-key profile: the scope set to keep is not known here, so no login line replaces it.
     expect(out.stdout).toContain('Check your scopes with: exponetdb auth scopes')
     expect(out.stdout).not.toContain('login --scope migrations.apply:prod')
@@ -168,8 +180,25 @@ describe('break-glass activate', () => {
     }
     // Already granted: only the sentence, no sign-in.
     expect(applyScopeLines([...granted, 'migrations.apply:prod'], '')).toEqual([
-      'Applying the plan needs the apply scope of the target (migrations.apply:prod on production).',
+      'Applying the plan needs migrations.apply:prod.',
     ])
+  })
+
+  it('asks for the apply scope of the activated targets’ tiers (REV-BGUI R4-2)', () => {
+    expect(applyScopesFor(['nonprod'])).toEqual(['migrations.apply:nonprod'])
+    expect(applyScopesFor(['prod'])).toEqual(['migrations.apply:prod'])
+    expect(applyScopesFor(['nonprod', 'prod'])).toEqual([
+      'migrations.apply:prod',
+      'migrations.apply:nonprod',
+    ])
+    // A tier that is not exactly nonprod is treated as production; unknown tiers need both.
+    expect(applyScopesFor(['staging-ish'])).toEqual(['migrations.apply:prod'])
+    expect(applyScopesFor(undefined)).toEqual(['migrations.apply:prod', 'migrations.apply:nonprod'])
+    const granted = ['targets.read', 'migrations.plan', 'breakglass.activate']
+    const [nonprod] = applyScopeLines(granted, '', ['migrations.apply:nonprod'])
+    expect(nonprod).toContain('Applying the plan needs migrations.apply:nonprod.')
+    expect(nonprod).toContain('migrations.apply:nonprod')
+    expect(nonprod).not.toContain('migrations.apply:prod')
   })
 
   it('never opens a browser with --no-input and ends with exit 3', async () => {

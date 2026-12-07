@@ -1,5 +1,6 @@
 import { AuthError } from '@exponetdb/auth'
 import type { PlanRead } from '@exponetdb/contracts'
+import { remediationOf } from '@exponetdb/contracts'
 import { describe, expect, it } from 'vitest'
 import { explainedDenial } from '../src/denials.ts'
 import {
@@ -186,6 +187,81 @@ describe('failureOf', () => {
     expect(failureOf('running', 'PLAN_STALE', null)).toEqual({})
     expect(failureOf('failed', null, null)).toEqual({})
     expect(failureOf('failed', 'NOT_A_CATALOG_CODE', null)).toEqual({})
+  })
+
+  it("gives a refused registration its reason's own fix, not the code's general one (UXT-2 round 2 F-N1)", () => {
+    const own = failureOf(
+      'failed',
+      'TARGET_REGISTRATION_REFUSED',
+      null,
+      'ledger_owner_cannot_create',
+    )
+    expect(own.failure?.reason).toBe('ledger_owner_cannot_create')
+    expect(own.failure?.remediation).toMatch(/bootstrap SQL again/)
+    const stamp = failureOf('failed', 'TARGET_REGISTRATION_REFUSED', null, 'stamp_failed')
+    expect(stamp.failure?.remediation).toMatch(/rolled back; nothing in the database changed/)
+    // REV-DBX R3-1: the target stays registered on purpose, and the way back is named.
+    expect(stamp.failure?.remediation).toMatch(
+      /stay recorded as registered \(not active\) on purpose/,
+    )
+    expect(stamp.failure?.remediation).toMatch(/same database with the same .*same target path/)
+    // A reason without its own fix keeps the code's remediation.
+    expect(
+      failureOf('failed', 'TARGET_REGISTRATION_REFUSED', null, 'other_target').failure?.remediation,
+    ).toBe(remediationOf('TARGET_REGISTRATION_REFUSED'))
+  })
+
+  // REV-AGT R2 P2-1: the executor also writes OPERATION_CANCELLED when its lease is lost.
+  it('gives the requester-cancel text only to a cancel its requester made', () => {
+    const text = (...args: Parameters<typeof failureOf>) => failureOf(...args).failure?.remediation
+    const own = /^Canceled by its requester before it started; nothing ran/
+    expect(
+      text('canceled', 'OPERATION_CANCELLED', null, null, {
+        canceledByRequester: true,
+        applyOutcome: 'not_started',
+      }),
+    ).toMatch(own)
+    // An approver's rejection, or a cancel no event names the requester for: the catalog text.
+    for (const context of [
+      { canceledByRequester: true, approvalOutcome: 'rejected' as const },
+      { canceledByRequester: false },
+      {},
+    ]) {
+      const t = text('canceled', 'OPERATION_CANCELLED', null, null, context)
+      expect(t).not.toMatch(own)
+      expect(t).toMatch(/an approver rejected it/)
+    }
+    for (const state of ['failed', 'needs_attention', 'verification_failed'] as const) {
+      for (const applyOutcome of [
+        'not_started',
+        'not_applied',
+        'partially_applied',
+        'applied',
+        'unknown',
+      ] as const) {
+        // Even a stray canceledBy never makes an executor abort the requester's cancel.
+        const t = text(state, 'OPERATION_CANCELLED', null, null, {
+          canceledByRequester: true,
+          applyOutcome,
+        })
+        expect(t, `${state}/${applyOutcome}`).toMatch(/^The worker lost its hold/)
+        expect(t, `${state}/${applyOutcome}`).not.toMatch(own)
+      }
+    }
+    const partial = text('failed', 'OPERATION_CANCELLED', null, null, {
+      applyOutcome: 'partially_applied',
+    })
+    expect(partial).toMatch(/Part of the change was applied .*migration_resume_plan/)
+    expect(partial).not.toMatch(/nothing ran|Nothing was applied/)
+    expect(
+      text('needs_attention', 'OPERATION_CANCELLED', null, null, { applyOutcome: 'unknown' }),
+    ).toMatch(/unknown\. Do not plan it again/)
+    expect(
+      text('failed', 'OPERATION_CANCELLED', null, null, { applyOutcome: 'not_applied' }),
+    ).toMatch(/Nothing was applied .* Plan again/)
+    expect(
+      text('verification_failed', 'OPERATION_CANCELLED', null, null, { applyOutcome: 'applied' }),
+    ).toMatch(/migration_verify/)
   })
 })
 

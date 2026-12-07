@@ -44,6 +44,6 @@ export const ResolutionSchema = z
   .meta({
     id: 'Resolution',
     description:
-      'Next step: retry, wait (observe again after pollAfterSeconds), replan, fix_input, ask_human or ask_admin (stop and report), none. Unknown kind: ask_human.',
+      'Next step: retry, wait (after pollAfterSeconds), replan, fix_input, ask_human or ask_admin (stop, report). Unknown: ask_human.',
   })
 export type Resolution = z.infer<typeof ResolutionSchema>

@@ -321,3 +321,30 @@ The verdict was MERGE, with three confirmed P3s, fixed here, and one noted.
 | R3-2: `approvable: false` with the grant active and its end ahead (its holder lost the owner role) read "ended 2099-… UTC" | That case has its own sentence on the plan ("can no longer be used, although its time box runs until …") and in the queue ("can no longer be used; an approval is refused"). Tests on both. |
 | R3-3: the `activate` hint `exponetdb login --scope migrations.apply:prod` replaced the whole scope set (the responder would lose `breakglass.activate`, needed for their own revoke, and `targets.read`, `migrations.plan`) | The hint is built with `scopeHint(granted, ["migrations.apply:prod"], " --server …")` from the stored sign-in, so it asks for the granted scopes plus the apply scope. Nothing more is said when the scope is already granted. Without an OAuth sign-in (API key), it points to `exponetdb auth scopes` instead of a login line. Tests on both. |
 | R3-4: the grant's end is compared with the browser clock, with no skew correction | Left as is. It follows the plan-expiry pattern of the plan page (`usePlanClock`); the server decides every approval again. Noted, not changed. |
+
+### 11.2 Review REV-BGUI round 4 on `4093ade7`: resolution
+
+The verdict was MERGE, with no P0 to P2. Two confirmed P3s are fixed here.
+`6fe564d5`, after the reviewed commit, made the plan's grant row flip at
+the grant's end together with the Approve gate; the full web run had found
+it a tick behind.
+
+| Finding | Resolution |
+|---|---|
+| R4-1: for a grant that can no longer be used while its time box runs, the approvals check still said "…has ended, so no approval is offered" | `useGrantRefusal` gives `ended` or `unusable`, and `DecisionState.grantRefused` carries it. The approvals check now reads "…can no longer be used, so no approval is offered" for `unusable`. The R3-2 test covers the check too. |
+| R4-2: the CLI apply-scope hint asked for `migrations.apply:prod` on every activation, staging-only ones too | `activate` reads the person's own active grants for the activated targets' tiers and asks for `:nonprod` for `nonprod`, and `:prod` for every other tier (fail closed). If the tiers cannot be read, it asks for both. Tests on the choice of scopes and on the command output. |
+
+### 11.3 On `main` after the backend PR (#99, `a791bf6e`)
+
+Merge `318aa74c`, clean. Run on the merge:
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` (root) | 29 of 29 |
+| `check`, `boundaries`, `verify:generated` | pass |
+| `golden:history origin/main` | intact against `a791bf6e` (453 vectors, 21 frozen bundles, 138 MCP tool versions) |
+| Web App tests | 196 files, 2781 tests |
+| CLI | 256 tests |
+| Build budgets | all green; entry 228.1 of 260.0 kB, catalog-app 35.0 of 40.0 kB, catalog-break-glass 4.2 of 5.0 kB |
+| `bun run test:e2e` | 10 of 10 files, 52 of 52 tests |
+| Lab `up.sh --rebuild` + walk | exit 0; `op_01M96Z5S0VCEEVMQ4C028FQ5KR` succeeded, applied, verification passed (the screenshots in `BG-UI/` stay from the §11 run) |
