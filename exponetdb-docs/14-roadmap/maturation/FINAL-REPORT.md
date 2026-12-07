@@ -5,7 +5,7 @@
 | Initiative | Engineering, product-maturation and hardening mandate of the owner, 2026-12-05 ([README](./README.md)) |
 | Period | 2026-12-05 to 2026-12-07 (parallel sessions under one orchestrating session) |
 | Baseline | `main` at `f7e630c4` (`davdxpx/ExponetDB#78`) |
-| State described | **2026-12-07, about 23:20 UTC**: `main` at `11ec1afe` (#110, MIG round 2, row 5). **Release 1 is published and deployed on `reos-01`** (`exponetdb` 0.10.7.0, and node agent 0.8.0 on `reos-db-01`; record #108, #109). WEB-1 (row 6, `release: now`) is next; release 2 is cut after it |
+| State described | **2026-12-07, about 23:45 UTC**: `main` at `ac6fab9d` (#111, WEB-1 round 2, row 6; #110, MIG round 2, row 5, before it). **Release 1 is published and deployed on `reos-01`** (`exponetdb` 0.10.7.0, and node agent 0.8.0 on `reos-db-01`; record #108, #109). Release 2 is cut after the `ci` push run of `ac6fab9d` |
 | Version | third version. The first (`a4dfc12a`) and second (`31bec4aa`) described 2026-12-06 morning and 19:00 UTC. A last update follows the last merges; values still open are marked **⟨TO FILL⟩** |
 | Accepts | **nothing**. No gate (G7 to G10 or any other) is passed by this initiative or this report; every gate stays the owner's |
 
@@ -53,10 +53,10 @@ disagree, §11.3 says so.
   rotation of ExponetDB's own roles without an outage and without a terminal; PostgreSQL
   settings and roles on target pages; a failed database registration that is truthful and
   recoverable (it was the round-2 administrator walkthrough's only P1).
-- **Web App** (#81, #90, #95): one create pattern, detail pages, typed erasure; the message
+- **Web App** (#81, #90, #95, #111): one create pattern, detail pages, typed erasure; the message
   catalog split by area and loaded beside the page (entry 293.5 → about 228 kB); every backend
   lifecycle action has a page; the SQL editor plans a migration again (the last open round-1
-  P1). A second WEB-1 round is **pending**.
+  P1). The second WEB-1 round merged in #111.
 - **Security** (#84): settings secrets out of data reads (SEC-01, the only P2); node changes
   refused to MCP by the engine; HSTS; no open redirect; Control Store transport warnings.
 - **Stability** (#83, #91): a bad operation can no longer wedge the worker (two P1); audit and
@@ -67,7 +67,7 @@ disagree, §11.3 says so.
   (MAJOR.MAJORFEATURE.FEATURE.PATCH, owner decision). The browser walkthrough lab and the
   test-isolation rules made eleven flaky or racing tests deterministic (§8.3).
 
-**Merged** [OBSERVED, `gh api …/pulls`]: 32 pull requests, #79 to #110 (§2.0; #108 and #109 are the release-1 deployment record, §10.5). #103 to #107 were merged by the owner's local session at their verified heads (2026-12-07, 18:43 to 21:08 UTC). #106 carried `release: now`, but the label released nothing on a `test` merge, and Actions stalled from 19:13 UTC (§9, release train). **Release 1 was cut by hand and published at 21:32 UTC:** `exponetdb@0.10.7.0`, `cli@0.7.0`, `node-agent@0.8.0`. It is deployed on `reos-01` (§10.5). MIG round 2 merged as #110 at 23:13 UTC; it waits for release 2.
+**Merged** [OBSERVED, `gh api …/pulls`]: 33 pull requests, #79 to #111 (§2.0; #108 and #109 are the release-1 deployment record, §10.5). #103 to #107 were merged by the owner's local session at their verified heads (2026-12-07, 18:43 to 21:08 UTC). #106 carried `release: now`, but the label released nothing on a `test` merge, and Actions stalled from 19:13 UTC (§9, release train). **Release 1 was cut by hand and published at 21:32 UTC:** `exponetdb@0.10.7.0`, `cli@0.7.0`, `node-agent@0.8.0`. It is deployed on `reos-01` (§10.5). MIG round 2 (#110, 23:13 UTC) and WEB-1 round 2 (#111, 23:40 UTC, `release: now`) wait for release 2.
 
 **Landed in two releases** (decided by the orchestrating session on 2026-12-07,
 orchestrator):
@@ -75,15 +75,15 @@ orchestrator):
 - **Release 1** is rows 1 to 4 (#103 to #106; row 4a, #107, changes no version). Its gate was
   the green `ci` push run of #107. The owner's local session cut it by hand and deployed it on
   `reos-01` (§10.5).
-- **Release 2** is rows 5 and 6: MIG round 2 (#110, merged 23:13 UTC), and WEB-1 round 2, which
-  carries `release: now` as a `feat` merge (⟨TO FILL⟩). This report (row 7, a `docs` merge, no
+- **Release 2** is rows 5 and 6: MIG round 2 (#110, merged 23:13 UTC), and WEB-1 round 2 (#111, merged
+  23:40 UTC), which carries `release: now` as a `feat` merge. This report (row 7, a `docs` merge, no
   label) merges after the release-2 cut, with those tags filled in.
 
 All five feature branches have a final independent review verdict of **merge** (§2). CI-ROOT
 was reviewed in two rounds, REV-CIR, with a final verdict of merge (status.md).
 
 **Open in the product** (§6.3): no P0. Of the round-2 P1s, UXT-2 F-N1 is fixed (#98). Most round-2
-P2 findings are fixed on `main` or on the pending WEB-1 round-2 branch; the rest are listed in §10.3.
+P2 findings are fixed on `main`; the rest are listed in §10.3.
 
 **What needs the owner** (§10):
 
@@ -142,7 +142,7 @@ P2 findings are fixed on `main` or on the pending WEB-1 round-2 branch; the rest
 | #108 | `87c18206` | release-1 deployment record (docs) | docs: rollout of exponetdb 0.10.7.0 on reos-01 |
 | #109 | `ddab23ea` | release-1 deployment record, node agent (docs) | docs: node agent 0.8.0 on reos-db-01 in the rollout record of 2026-12-07 |
 | #110 | `11ec1afe` | MIG round 2 (release 2; row 5, head `607284af`, 22 of 22 checks green) | feat(migrations): promotion in evidence order, failure kinds, strongest lock, rollback analysis |
-| ⟨TO FILL⟩ | ⟨TO FILL⟩ | WEB-1 round 2 (release 2, `release: now`) | branch `feat/maturation-web-lifecycle` at `e6de2e63` (plus MIG's fields and the verify-mode prefill, orchestrator) |
+| #111 | `ac6fab9d` | WEB-1 round 2 (release 2; row 6, head `52d8627d`, label `release: now`; `ci-ok` green, one superseded `PR checks` run cancelled) | feat(web): lifecycle actions, honest refusals and permission-aware navigation in the Web App |
 | ⟨TO FILL⟩ | ⟨TO FILL⟩ | FINAL (after the release-2 cut; no label) | this report |
 
 ### 2.1 Status per workstream
@@ -164,7 +164,7 @@ The counts are those the workstreams and reviews report, not rerun by this repor
 | WEB-2: resource patterns | create pattern, detail pages, typed erasure, URL state | web 2 539, ui-patterns 1 151 | REV-WEB2 1 round: merge after fixes (F-1 P1 build budget); fixes checked by the orchestrator | #81 |
 | WEB-BUNDLE: catalog beside the page | entry 293.5 → 218.3 kB; entry budget 308 → 260 kB | web 2 546, `test:e2e` 52 | REV-WEB-BUNDLE 2 rounds: **merge** (F-1 P2 module-scope keys fixed) | #90 |
 | WEB-1: lifecycle completeness | refusals, execution roles, repository lifecycle, cluster administration, migration recovery, SQL draft plans, revise/discard, catalog split by area | web 2 762, `test:e2e` 52; a lab crawl of 522 visits by four roles: 0 raw keys | REV-WEB1 rounds 1–2: **merge**; REV-WEB-CATALOG-SPLIT 2 rounds: **merge** (F-1 P2 mixed-case paths fixed) | #95 |
-| WEB-1 round 2 | the round-2 walkthrough fixes: down.sql authoring, verify revisions, failure-kind wording, target role aliases, counters per verification layer, future times as "in …", navigation and SQL actions only where usable, names of servers, Policies button names; rollback plans show their declared safety class and dependents (R5-1) | at `c0082e8d`, verified by the orchestrator: gates, web 2 828, ui-data 781, ui-patterns 1 164, tooling 303, e2e 53, budgets green; at `afdfea6c`, as WEB-1 reports: web 2 829, ui-data 787 | REV-WEB1 round 3: merge after fixes (R3-1 P1 `boundaries` red, fixed). Round 4 at `f18ba850`: **merge**. Round 5 at `c0082e8d`: **merge**, with R5-1 (P2: a rollback plan did not show its declared safety class or dependents) and R5-2 (P3: "agreement not known" printed for a rollback) fixed in `afdfea6c`. Round 6 at `afdfea6c`: **merge**; the tests fail without the fix (2 of 16 and 5 of 15) | **pending** ⟨TO FILL⟩ |
+| WEB-1 round 2 | the round-2 walkthrough fixes: down.sql authoring, verify revisions, failure-kind wording, target role aliases, counters per verification layer, future times as "in …", navigation and SQL actions only where usable, names of servers, Policies button names; rollback plans show their declared safety class and dependents (R5-1) | at `c0082e8d`, verified by the orchestrator: gates, web 2 828, ui-data 781, ui-patterns 1 164, tooling 303, e2e 53, budgets green; at `afdfea6c`, as WEB-1 reports: web 2 829, ui-data 787 | REV-WEB1 round 3: merge after fixes (R3-1 P1 `boundaries` red, fixed). Round 4 at `f18ba850`: **merge**. Round 5 at `c0082e8d`: **merge**, with R5-1 (P2: a rollback plan did not show its declared safety class or dependents) and R5-2 (P3: "agreement not known" printed for a rollback) fixed in `afdfea6c`. Round 6 at `afdfea6c`: **merge**; the tests fail without the fix (2 of 16 and 5 of 15) | #111 (head `52d8627d`) |
 | APR: approvals | D-7, D-8, D-9, D-10, D-12, P4 | `http-approval-ux.int` 22 + 20 more integration files; web 2 529; mutation checks | REV-APR rounds 1–2: **merge** (P1-1 blind CLI window fixed) | #86 |
 | APR round 2 | rejection reason (additive bundle), queue cards with summary, requester, target and deadline, who decided (pseudonym; display name only with `access.read`), expired plans read as expired, canceled-operation plan page, approver sees the change in words | `http-approval-ux` and web suites (APR §9) | REV-APR round 3: merge after one fix (P2: the approver's email reached every reader of an operation; fixed with `approverLabel`), rounds 4 and 5: **merge** | #104 |
 | ACC: access lifecycle | time-bound and incident bindings, sweep, review, attribution, approval rules, target path, key labels; D-25 | auth integration 156–161, control-store 119, server integration 481 | REV-ACC rounds 1–4: **merge** (R-1 P1 lapsed applier, R-2 P1 truncated review, R-9 P1 version collision fixed) | #87 |
@@ -412,7 +412,7 @@ No round-2 walkthrough re-counted rows (a) to (h).
 
 | Walkthrough | New P0 / P1 / P2 / P3 | Main new findings | Fix |
 |---|---|---|---|
-| UXT-1 | 0 / 0 / 5 / 6 | wrong "transient" guidance for `undefined_table`; "0 of 4 failed" over a failed check; project reads refused to a staging developer; no `down.sql` from the Web draft | failure kinds and next steps (MIG round 2, #110); counters per layer and `down.sql` authoring (WEB-1 round 2, pending); project reads: OD-87 |
+| UXT-1 | 0 / 0 / 5 / 6 | wrong "transient" guidance for `undefined_table`; "0 of 4 failed" over a failed check; project reads refused to a staging developer; no `down.sql` from the Web draft | failure kinds and next steps (MIG round 2, #110); counters per layer and `down.sql` authoring (WEB-1 round 2, #111); project reads: OD-87 |
 | UXT-2 | 0 / **1** / 4 / 10 | **F-N1 (P1)**: a failed `target.register` ended `OUTCOME_UNKNOWN` and left the target stuck; "dated in the future"; a `.test` storage host refused without a reason; hidden table columns | F-N1 **fixed in #98** (root cause: a missing `CREATE` grant for the ledger owner; now refused before anything is recorded, and re-plannable); the others in #98 and WEB-1 round 2 |
 | UXT-3 | 0 / 0 / 5 / 8 | N-1 the incident role that reads rows also writes schemas; N-2 a time-bound plan shows no end; N-3 unreadable removal plan; N-4 a person cannot see their own access end | N-2 to N-4 in ACC round 2 (#105); N-1 disclosed (ACC round 2), the role itself is OD-96 |
 | UXT-4 | 0 / 0 / 6 / 9 | `BREAK_GLASS_GRANT_ENDED` not shown; approvers not told a grant ends; time-bound access invisible to its holder; shortest Web end 1 h vs 30 min; raw ids | #99 and BG-UI, ACC round 2 (#103, #105) |
@@ -491,7 +491,7 @@ Security-relevant review findings fixed before their merge:
 | `packages/migrations-engine` integration | 24 files / 292 on PostgreSQL 16, 17, 18 |
 | `packages/auth` integration | 161 |
 | `tooling` unit | 291 (with `row-holds` 11) |
-| `golden:history origin/main` | intact on every branch: 453 vectors unchanged, 21 frozen bundles byte-identical; MCP tool versions only appended (138 at #99, plus 6 per pending branch) |
+| `golden:history origin/main` | intact on every branch: 453 vectors unchanged, 21 frozen bundles byte-identical; MCP tool versions only appended (138 at #99, plus 6 per round-2 branch) |
 
 ### 8.2 CI on `main` [OBSERVED, `gh api …/actions/runs`, `…/jobs/…/logs`]
 
@@ -804,7 +804,7 @@ All are in [`decisions.md`](./decisions.md) on `main`, except where the table sa
 
 ### 10.4 Walkthroughs
 
-Round 2 of all five walkthroughs is done. A run on the final `main`, after the last pending branch (WEB-1 round 2),
+Round 2 of all five walkthroughs is done. A run on the final `main` (after #111),
 has not been planned yet. It is recommended (§11.1).
 
 ### 10.5 Deployment and release (owner)
@@ -872,9 +872,8 @@ agent is installed on, or enrolled for, any real host") has expired: node agent 
   in the TypeScript job on a timing bound (VC-015, 8.05 ms against 8).
 - **Version.** The orchestrator quoted `exponetdb` → 0.10.5.1. `release plan` on `9afc6cf0`
   gives 0.10.5.2, because #99 is a `fix` that landed after that figure.
-- **Pending WEB-1.** The orchestrator lists WEB-1 as still to land. Its first part merged as #95;
-  a second round (from `e6de2e63` on) is pending, and its report has not yet been updated for
-  rounds 3 and 4 (the review file has them).
+- **WEB-1 report.** WEB-1's first part merged as #95 and its second round as #111. Its report
+  (`reports/WEB-1.md`) has not been updated for review rounds 3 to 6; the review file has them.
 - **Range unclear.** The orchestrator lists the REV-ACC rounds of this period as "r5–r6";
   `main` holds both.
 - **OD-99** is reserved in the numbering registry and unused (confirmed by the orchestrator).
@@ -895,7 +894,7 @@ agent is installed on, or enrolled for, any real host") has expired: node agent 
   - [`walkthroughs/`](./walkthroughs/) and [`walkthroughs/round-2/`](./walkthroughs/round-2/)
   - `00-product/open-decisions.md`
 - `status.md` on `origin/xolo/eloquent-archimedes-17t124` at `27851753`.
-- The branches of the landing queue and their reports (merged since as #103, #104, #105 and #110; WEB-1 round 2 is row 6):
+- The branches of the landing queue and their reports (merged since as #103, #104, #105, #110 and #111):
   - `feat/maturation-break-glass-ui` at `73d4011e`
   - `feat/maturation-approvals` at `38682e66`
   - `feat/maturation-access-lifecycle` at `c9494a05`
