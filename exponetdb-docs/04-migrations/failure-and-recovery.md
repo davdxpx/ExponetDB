@@ -208,7 +208,12 @@ For `transactional: false`:
   `rewriteRisk` is estimated from the target's relation sizes like an apply
   plan's; its `compatibility` carries no `agreement` (a rollback declares a
   safety, not a compatibility class, so there is nothing to compare; review
-  REV-MIG round 6).
+  REV-MIG round 6). The sizes are read on their own observer connection with
+  a 10-second budget; a failed or slow read leaves them unknown
+  (`sizes: { status: unknown, reason }`, the rewrite entries without bytes or
+  rows) and the rollback is planned all the same: the sizes inform the
+  analysis and gate nothing (review REV-MIG round 7, R7-2). The shape is the
+  contract's `RollbackPlanAnalysis`.
 - A rollback is refused while any applied, non-reverted migration depends on the
   target migration (roll back dependants first, in reverse topological order,
   each as its own plan or one plan listing them). **[DECIDED]** (round 2,

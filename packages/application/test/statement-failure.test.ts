@@ -172,4 +172,24 @@ describe('statementFailure', () => {
       })
     }
   })
+
+  it('names every condition it classifies by its own name, not its class (review REV-MIG round 7, R7-1)', () => {
+    for (const [code, name] of [
+      ['40002', 'transaction_integrity_constraint_violation'],
+      ['40003', 'statement_completion_unknown'],
+      ['57P01', 'admin_shutdown'],
+      ['57P04', 'database_dropped'],
+      ['57014', 'query_canceled'],
+      ['25006', 'read_only_sql_transaction'],
+      ['53300', 'too_many_connections'],
+      ['53400', 'configuration_limit_exceeded'],
+      ['55006', 'object_in_use'],
+      ['55P03', 'lock_not_available'],
+    ] as const) {
+      expect(
+        statementFailure('not_applied', 'MIGRATION_EXECUTION_FAILED', code, false)?.condition,
+        code,
+      ).toBe(name)
+    }
+  })
 })

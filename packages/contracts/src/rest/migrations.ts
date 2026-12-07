@@ -362,6 +362,76 @@ export const MigrationAnalysisSchema = z.object({
   lint: z.array(LintEntrySchema),
 })
 
+const RewriteRiskSchema = z.array(
+  z.object({
+    relation: z.string().max(300),
+    bytes: z.int().min(0).nullable(),
+    rows: z.int().min(0).nullable(),
+    estimate: z.literal(true),
+  }),
+)
+
+/**
+ * The analysis of `down.sql` in a rollback plan (maturation round 2, UXT-1 N-04; review REV-MIG
+ * round 7): the statements, locks, dropped objects and rewrites of the one migration rolled back.
+ * Its own shape: a rollback declares a safety, not a compatibility class, so there is no
+ * agreement; and the relation sizes behind `rewriteRisk` may be unknown (`sizes`), which never
+ * blocks a rollback.
+ */
+export const RollbackMigrationAnalysisSchema = z
+  .object({
+    migrationId: MigrationIdSchema,
+    statements: z.array(StatementAnalysisSchema),
+    compatibility: z.object({
+      declared: ObservedCompatibilitySchema,
+      observed: ObservedCompatibilitySchema,
+    }),
+    destructive: z.array(z.string().max(300)),
+    lockSeverity: LockSeveritySchema,
+    rewriteRisk: RewriteRiskSchema,
+    sizes: z.union([
+      z.object({ status: z.literal('read') }),
+      z.object({
+        status: z.literal('unknown'),
+        reason: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
+      }),
+    ]),
+    conditionalDdl: z.boolean(),
+    structuralExpectations: z.int().min(0),
+    underivedStatements: z.int().min(0),
+  })
+  .meta({ id: 'RollbackMigrationAnalysis' })
+
+/** The `analysis` of a `migration.rollback` plan: its summary fields and the down.sql analysis. */
+export const RollbackPlanAnalysisSchema = z
+  .object({
+    migrationId: MigrationIdSchema,
+    safety: RollbackSafetySchema.nullable(),
+    statements: z.int().min(0),
+    compatibility: ObservedCompatibilitySchema,
+    dependents: z.int().min(0),
+    perMigration: z.array(RollbackMigrationAnalysisSchema).length(1),
+    summary: z.object({
+      compatibility: ObservedCompatibilitySchema,
+      lockSeverity: LockSeveritySchema,
+      destructive: z.boolean(),
+      nontransactional: z.literal(false),
+      consumerCodeChecks: z.literal(0),
+      blockingLints: z.int().min(0),
+      strongestLock: z
+        .object({
+          migrationId: z.string().min(1).max(210),
+          statement: z.int().min(1),
+          mode: z.string().max(40),
+          severity: LockSeveritySchema,
+          on: z.string().max(130).meta({ untrusted: true }),
+          onNewTable: z.boolean(),
+        })
+        .nullable(),
+    }),
+  })
+  .meta({ id: 'RollbackPlanAnalysis' })
+
 export const MigrationPlanItemSchema = z.object({
   migrationId: MigrationIdSchema,
   name: MigrationNameSchema,
