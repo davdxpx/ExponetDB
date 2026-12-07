@@ -614,6 +614,7 @@ function WhatChanges({
               headingLevel={3}
               overall={analysis.overall}
               migrations={analysis.migrations}
+              {...(analysis.rollback === undefined ? {} : { rollback: analysis.rollback })}
             />
           )}
           <PlanLintBlock plan={plan} />

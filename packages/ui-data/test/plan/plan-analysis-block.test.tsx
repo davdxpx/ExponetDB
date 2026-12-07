@@ -250,4 +250,90 @@ describe('PlanAnalysisBlock', () => {
     renderPlan(<PlanAnalysisBlock overall={null} migrations={[MIGRATION]} />)
     expect(document.querySelector('[data-fact="sizes"]')).toBeNull()
   })
+
+  describe('a rollback plan (REV-WEB1 R5-1, R5-2)', () => {
+    const safetyText = () =>
+      document.querySelector('[data-fact="rollback-safety"] dd') as HTMLElement
+    const dependentsText = () =>
+      document.querySelector('[data-fact="rollback-dependents"] dd') as HTMLElement
+
+    for (const [safety, words] of [
+      ['safe', 'Safe: reverses the structure without losing data'],
+      ['lossy', 'Lossy: reverses the structure but discards data'],
+      ['unsafe', 'Unsafe: cannot restore the previous state'],
+    ] as const) {
+      it(`names the declared safety ${safety} as the approver reads it`, async () => {
+        renderPlan(
+          <PlanAnalysisBlock
+            overall={null}
+            migrations={[MIGRATION]}
+            rollback={{ safety, dependents: 0 }}
+          />,
+        )
+        expect(safetyText()).toHaveTextContent(words)
+        expect(safetyText().querySelector(`[data-rollback-safety="${safety}"]`)).not.toBeNull()
+        expect(await axeViolations()).toEqual([])
+      })
+    }
+
+    it('counts the dependents, and says when there are none or it is not known', () => {
+      renderPlan(
+        <PlanAnalysisBlock
+          overall={null}
+          migrations={[]}
+          rollback={{ safety: null, dependents: 2 }}
+        />,
+      )
+      expect(dependentsText()).toHaveTextContent('2 applied migrations depend on this one')
+      expect(safetyText()).toHaveTextContent('Not declared by the bundle')
+      cleanup()
+      renderPlan(
+        <PlanAnalysisBlock
+          overall={null}
+          migrations={[]}
+          rollback={{ safety: 'safe', dependents: 0 }}
+        />,
+      )
+      expect(dependentsText()).toHaveTextContent('None: no applied migration depends on this one')
+      cleanup()
+      renderPlan(
+        <PlanAnalysisBlock
+          overall={null}
+          migrations={[]}
+          rollback={{ safety: 'safe', dependents: null }}
+        />,
+      )
+      expect(dependentsText()).toHaveTextContent('not known')
+    })
+
+    it('shows no rollback facts on a plan that is not a rollback', () => {
+      renderPlan(<PlanAnalysisBlock overall={null} migrations={[MIGRATION]} />)
+      expect(document.querySelector('[data-fact="rollback-safety"]')).toBeNull()
+      expect(document.querySelector('[data-fact="rollback-dependents"]')).toBeNull()
+    })
+
+    it('says nothing about an agreement the rollback contract does not have', () => {
+      const unknown = {
+        ...MIGRATION,
+        compatibility: { declared: 'destructive', observed: 'destructive', disagree: null },
+      }
+      renderPlan(
+        <PlanAnalysisBlock
+          overall={null}
+          migrations={[
+            { ...unknown, compatibility: { ...unknown.compatibility, agreementApplies: false } },
+          ]}
+          rollback={{ safety: 'lossy', dependents: 0 }}
+        />,
+      )
+      const compatibility = document.querySelector('[data-fact="compatibility"] dd') as HTMLElement
+      expect(compatibility).not.toHaveTextContent('agreement')
+      cleanup()
+      // Other kinds keep the wording.
+      renderPlan(<PlanAnalysisBlock overall={null} migrations={[unknown]} />)
+      expect(document.querySelector('[data-fact="compatibility"] dd')).toHaveTextContent(
+        '(agreement not known)',
+      )
+    })
+  })
 })
