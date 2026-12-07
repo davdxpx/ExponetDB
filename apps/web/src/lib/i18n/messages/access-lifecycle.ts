@@ -11,6 +11,7 @@ export const accessLifecycleMessages = {
     'The end is set on the server clock when the plan is created and named in the plan. Access stops at that moment, also if the plan waits for an approval: a long wait shortens the access, and a plan approved after its end is refused.',
   'access.terms.ends.never': 'No end (stays until removed)',
   'access.terms.ends.hours': 'After {hours} hours',
+  'access.terms.ends.minutes': 'After {minutes} minutes',
   'access.terms.ends.hour': 'After 1 hour',
   'access.terms.ends.days': 'After {days} days',
   'access.terms.ends.ownerNever': 'The owner role never ends.',
@@ -24,6 +25,8 @@ export const accessLifecycleMessages = {
   'access.terms.noEnd.production':
     'Without an end this access stays until someone removes it. It is flagged in the access review.',
   'access.binding.untilLabel': 'Ends',
+  'access.binding.allows': 'What this role allows ({count} permissions)',
+  'access.binding.allows.list': 'Permissions of {role}',
 
   // ----- the access review -----
   'access.review.title': 'Access review',

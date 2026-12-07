@@ -76,7 +76,13 @@ describe('authorization windows: truthful states', () => {
     ]
     const { queryClient } = mountApp('/approvals', world)
     const section = await windowsSection()
-    await within(section).findByRole('list', { name: 'Your active authorization windows' })
+    const live = await within(section).findByRole('list', {
+      name: 'Your active authorization windows',
+    })
+    // A window's end is a deadline ahead ("in …"), never "dated in the future" (WEB-1 round 2).
+    const end = live.querySelector('time')
+    expect(end?.textContent).toMatch(/^in .*\(2099-10-13 08:20 UTC\)$/)
+    expect(live.textContent).not.toMatch(/future/)
     world.failures.set('GET /api/v1/authorization-windows', {
       status: 500,
       code: 'INTERNAL',

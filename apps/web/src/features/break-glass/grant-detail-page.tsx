@@ -37,6 +37,7 @@ import {
 import { grantFacts } from './grants-page.tsx'
 import { breakGlassKeys, type GrantDetail, grantQuery } from './keys.ts'
 import { type CheckItem, GRANT_ID_PATTERN, independenceOf, reviewChecklist } from './model.ts'
+import { Person } from './person.tsx'
 import { RevokeGrantButton } from './revoke.tsx'
 
 /**
@@ -96,6 +97,7 @@ function ValidGrantDetail({ grantId }: { readonly grantId: string }): ReactNode 
 
 function Detail({ detail }: { readonly detail: GrantDetail }): ReactNode {
   const { grant } = detail
+  const me = useMe()
   return (
     <div className="flex flex-col gap-6" data-grant-detail={grant.grantId}>
       <section className="flex flex-col gap-4 rounded-lg border border-default bg-surface-100 p-5">
@@ -116,7 +118,7 @@ function Detail({ detail }: { readonly detail: GrantDetail }): ReactNode {
             ) : null}
           </div>
         </div>
-        <KeyValueList items={grantFacts(grant)} />
+        <KeyValueList items={grantFacts(grant, me.identity.id)} />
         {detail.siblings.length === 0 ? null : (
           <p className="m-0 text-sm">
             {t('breakGlass.detail.siblings')}:{' '}
@@ -244,7 +246,7 @@ function UsesSection({ detail }: { readonly detail: GrantDetail }): ReactNode {
               key={`${a.identityId}-${a.acknowledgedAt}`}
               className="flex flex-wrap items-baseline gap-x-2"
             >
-              <code className="font-mono text-xs">{a.identityId}</code>
+              <Person person={a} />
               <TimestampInfo timestamp={a.acknowledgedAt} />
             </li>
           ))}
@@ -282,7 +284,11 @@ function Timeline({ detail }: { readonly detail: GrantDetail }): ReactNode {
                 <TimestampInfo timestamp={entry.at} />
               </span>
               <span className="text-xs text-foreground-light">
-                {entry.actor === null ? t('breakGlass.detail.system') : entry.actor.identityId}
+                {entry.actor === null ? (
+                  t('breakGlass.detail.system')
+                ) : (
+                  <Person person={entry.actor} />
+                )}
                 {entry.planId === null ? '' : ` · ${t('breakGlass.detail.plan')} ${entry.planId}`}
                 {entry.operationId === null
                   ? ''
@@ -371,7 +377,7 @@ function ReviewSection({ detail }: { readonly detail: GrantDetail }): ReactNode 
         <div className="flex flex-col gap-2">
           <p className="m-0 flex flex-wrap items-baseline gap-x-2 text-sm text-foreground-light">
             {t('settings.breakGlass.review.by')}{' '}
-            <code className="font-mono text-xs">{grant.review.reviewedBy.identityId}</code>
+            <Person person={grant.review.reviewedBy} viewer={me.identity.id} />
             <TimestampInfo timestamp={grant.review.reviewedAt} />
           </p>
           <UntrustedText

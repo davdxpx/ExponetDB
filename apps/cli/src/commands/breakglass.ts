@@ -4,11 +4,12 @@ import { checkedBody } from '../cli/planning.ts'
 import { arg, flag, listCommand } from '../cli/reads.ts'
 import { must } from '../cli/remote.ts'
 import { stepUpHeader } from '../cli/stepup.ts'
-import type { CommandInput, CommandSpec, FlagSpec } from '../cli/types.ts'
+import type { CommandInput, CommandSpec, FlagSpec, Remote, RunContext } from '../cli/types.ts'
 import { UsageError } from '../cli/usage.ts'
 import { CliError } from '../errors.ts'
 import { header } from '../output/format.ts'
 import { type Column, result } from '../output/model.ts'
+import { scopeHint, scopeList } from '../presets.ts'
 
 /**
  * Break-glass v2 from the CLI (maturation BG-UI; discovery report
@@ -34,9 +35,26 @@ const GRANT_COLUMNS: readonly Column[] = [
   { title: 'STATE' },
   { title: 'USES' },
   { title: 'UNTIL' },
+  { title: 'BY' },
   { title: 'REVIEW' },
   { title: 'RULES', flexible: true },
 ]
+
+/** The audit's pseudonym of a person ("human #1"); exactly that shape, else the identity id. */
+const PERSON_LABEL = /^(human|service) #[0-9]{1,12}$/
+
+/**
+ * A person as the audit and the Web App name them (UXT-4 N6): the server's label, and only when
+ * it sent none the raw identity id.
+ */
+export function personOf(
+  person: { readonly identityId: string; readonly label?: string | null } | null | undefined,
+): string {
+  if (person === null || person === undefined) return 'system'
+  return typeof person.label === 'string' && PERSON_LABEL.test(person.label)
+    ? person.label
+    : person.identityId
+}
 
 function grantRow(g: Grant): readonly string[] {
   return [
@@ -45,6 +63,7 @@ function grantRow(g: Grant): readonly string[] {
     g.state,
     g.maxUses === null ? `${g.uses}` : `${g.uses}/${g.maxUses}`,
     g.expiresAt,
+    personOf(g.activatedBy),
     g.reviewState ?? (g.review === null ? 'open' : 'done'),
     g.rules.join(','),
   ]
@@ -60,6 +79,75 @@ export function needsManage<T>(r: Result<T>): Result<T> {
   const details = (r.error.details ?? {}) as Record<string, unknown>
   if (typeof details['requiredScope'] === 'string') return r
   return { ...r, error: { ...r.error, details: { ...details, requiredScope: 'policy.manage' } } }
+}
+
+const APPLY_PROD: string = 'migrations.apply:prod'
+const APPLY_NONPROD: string = 'migrations.apply:nonprod'
+
+/**
+ * The apply scopes the activated targets need (REV-BGUI R4-2): `:nonprod` for a target whose
+ * tier is exactly `nonprod`, `:prod` for every other tier (fail closed). Tiers not known (the
+ * read failed) need both.
+ */
+export function applyScopesFor(tiers: readonly string[] | undefined): string[] {
+  if (tiers === undefined || tiers.length === 0) return [APPLY_PROD, APPLY_NONPROD]
+  const needed = new Set(tiers.map((tier) => (tier === 'nonprod' ? APPLY_NONPROD : APPLY_PROD)))
+  return [APPLY_PROD, APPLY_NONPROD].filter((scope) => needed.has(scope))
+}
+
+/**
+ * What `activate` says about the apply (UXT-4 N8): the activation grants no scope, and applying
+ * needs the apply scope of each activated target's tier (`needed`, R4-2). When the stored
+ * sign-in lacks one, the sign-in hint asks for it together with every scope already granted
+ * (REV-BGUI R3-3): `login --scope` replaces the set, and a responder must not lose
+ * `breakglass.activate` (their own revoke needs it) or `targets.read` and `migrations.plan`.
+ */
+export function applyScopeLines(
+  granted: readonly string[] | undefined,
+  on: string,
+  needed: readonly string[] = [APPLY_PROD],
+): string[] {
+  const sentence = `Applying the plan needs ${needed.join(' and ')}.`
+  const missing = needed.filter((scope) => granted?.includes(scope) !== true)
+  if (granted !== undefined && missing.length === 0) return [sentence]
+  // Without the stored grant (another sign-in method) the set to keep is not known here.
+  if (granted === undefined) return [`${sentence} Check your scopes with: exponetdb auth scopes`]
+  const login = scopeHint(granted, missing, on).at(-1)
+  return login === undefined
+    ? [sentence]
+    : [`${sentence} Your sign-in lacks it; sign in again, keeping your scopes, with: ${login}`]
+}
+
+/** The tiers of the activated grants, from the person's own active grants; undefined if unread. */
+async function activatedTiers(
+  remote: Remote,
+  grantIds: readonly string[],
+): Promise<string[] | undefined> {
+  const read = await remote.sdk
+    .call('listMyBreakGlassGrants', { query: { state: 'active' } as never })
+    .catch(() => undefined)
+  if (read === undefined || !read.ok) return undefined
+  const tiers = grantIds.map(
+    (id) => read.value.items.find((g: Grant) => g.grantId === id)?.target.tier,
+  )
+  return tiers.every((tier) => tier !== undefined) ? (tiers as string[]) : undefined
+}
+
+async function applyScopeHint(
+  ctx: RunContext,
+  remote: Remote,
+  grantIds: readonly string[],
+): Promise<string[]> {
+  const needed = applyScopesFor(await activatedTiers(remote, grantIds))
+  if ((remote.profile?.auth.method ?? 'oauth') !== 'oauth') {
+    return applyScopeLines(undefined, '', needed)
+  }
+  const stored = await ctx.tokens.read(remote.server).catch(() => undefined)
+  return applyScopeLines(
+    stored === undefined ? undefined : scopeList(stored.scope),
+    ` --server ${remote.server}`,
+    needed,
+  )
 }
 
 const STATE_FLAG: FlagSpec = {
@@ -354,6 +442,11 @@ export const breakGlassCommands: readonly CommandSpec[] = [
         }
       }
       const a = must(answer)
+      const applyHint = await applyScopeHint(
+        ctx,
+        remote,
+        a.grants.map((g) => g.grantId),
+      )
       return result({
         command: 'break-glass activate',
         data: a,
@@ -367,7 +460,7 @@ export const breakGlassCommands: readonly CommandSpec[] = [
                 'Notification',
                 a.notificationMode === 'external'
                   ? 'external channels and in-product'
-                  : 'in-product only (degraded, acknowledged)',
+                  : 'in-product only (degraded mode was accepted)',
               ],
               ['Incident', a.incidentRef],
               [
@@ -396,6 +489,8 @@ export const breakGlassCommands: readonly CommandSpec[] = [
             tone: 'warn',
             lines: [
               'Plan the change under the grant, review the plan and apply it. Revoke the grant as soon as the emergency is over.',
+              // UXT-4 N8: the apply needs its own scope, which the activation does not grant.
+              ...applyHint,
             ],
           },
         ],
@@ -444,7 +539,7 @@ export const breakGlassCommands: readonly CommandSpec[] = [
             rows: [
               ['Target', `${g.target.path} (${g.target.tier})`],
               ['State', g.state],
-              ['Activated by', g.activatedBy.identityId],
+              ['Activated by', `${personOf(g.activatedBy)} (${g.activatedBy.identityId})`],
               ['From', g.createdAt],
               ['Until', g.expiresAt],
               ['Uses', g.maxUses === null ? `${g.uses}` : `${g.uses} of ${g.maxUses}`],
@@ -454,11 +549,25 @@ export const breakGlassCommands: readonly CommandSpec[] = [
               ['Incident', g.activation?.incidentRef ?? null],
               [
                 'Revoked',
+                // A grant that was not revoked says so; "unknown" only when the server sent nothing
+                // although the grant is revoked (UXT-4 N12).
                 g.revocation === null || g.revocation === undefined
-                  ? null
-                  : `${g.revocation.recordedAt} (${g.revocation.kind}, ${g.revocation.cause})`,
+                  ? g.state === 'revoked'
+                    ? null
+                    : 'no'
+                  : `${g.revocation.recordedAt} (${g.revocation.kind}, ${g.revocation.cause}${
+                      g.revocation.revokedBy === null
+                        ? ''
+                        : `, by ${personOf(g.revocation.revokedBy)}`
+                    })`,
               ],
               ['Review', g.reviewState ?? (g.review === null ? 'open' : 'done')],
+              [
+                'Reviewed by',
+                g.review === null
+                  ? 'not yet'
+                  : `${personOf(g.review.reviewedBy)} at ${g.review.reviewedAt}`,
+              ],
               ['Independent review', g.independentReviewRequired === true ? 'required' : 'no'],
               ['Reason (data)', g.reason],
             ],
@@ -474,7 +583,7 @@ export const breakGlassCommands: readonly CommandSpec[] = [
             rows: d.timeline.map((e) => [
               e.at,
               e.kind,
-              e.actor?.identityId ?? 'system',
+              personOf(e.actor),
               [e.planId, e.operationId].filter((x) => x !== null).join(' ') || '-',
             ]),
             empty: 'No events.',

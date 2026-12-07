@@ -1,7 +1,15 @@
 import { newId } from '@exponetdb/kernel'
 import { ACCESS_RULES } from '@exponetdb/policy'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { accessReview, isAuthError, policySettingsView, type SessionContext } from '../src/index.ts'
+import {
+  accessReview,
+  isAuthError,
+  me,
+  pageRoleBindings,
+  planRoleBindingCreate,
+  policySettingsView,
+  type SessionContext,
+} from '../src/index.ts'
 import {
   type AccessHarness,
   accessHarness,
@@ -105,10 +113,15 @@ describe('the access review', () => {
       identity: { kind: 'human', state: 'active', label: expect.stringMatching(/^human #\d+$/) },
       binding: { roleId: 'viewer', scope: { kind: 'target', targetId: ids.prodTarget } },
       scopeName: 'demo/app/production',
-      grantedBy: { identityId: owner.identityId, label: 'human #1' },
+      grantedBy: {
+        identityId: owner.identityId,
+        label: 'human #1',
+      },
       productionTargets: { count: 1, paths: ['demo/app/production'] },
       flags: ['no_end'],
     })
+    // Round 2 (UXT-3 N-7): the granter's display name travels with the pseudonym.
+    expect(byIdentity.get(sam.identityId as never)?.grantedBy).toHaveProperty('displayName')
   })
 
   it('reach=all lists every live binding; a time-bound one carries its end and no no_end flag', async () => {
@@ -214,6 +227,99 @@ describe('the access review', () => {
       reach: 'all',
       limit: 2,
       cursor: 'ar1_bm9wZQ',
+    }).catch((e: unknown) => (isAuthError(e) ? e.code : 'other'))
+    expect(refused).toBe('VALIDATION_FAILED')
+  })
+
+  it('a person reads their own bindings with scope names and the access that ended (round 2, UXT-3 N-4)', async () => {
+    const view = await me(h.deps.store, await signIn(h, sam))
+    expect(view.bindings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          roleId: 'viewer',
+          scope: { kind: 'target', targetId: ids.prodTarget },
+          scopeName: 'demo/app/production',
+          expiresAt: null,
+        }),
+      ]),
+    )
+    expect(view.recentlyEnded).toEqual([])
+    const dana2 = await me(h.deps.store, await signIn(h, dana))
+    expect(dana2.bindings.map((b) => b.scopeName)).toEqual(
+      expect.arrayContaining(['demo/staging', 'demo/production']),
+    )
+  })
+
+  it('frames an empty environment as unknown, never as not production (REV-ACC R-16)', async () => {
+    const emptyEnv = newId('env', Date.now() + 7)
+    const reTier = async (tier: 'prod' | 'nonprod') =>
+      h.db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query('UPDATE registry.environments SET tier = $2 WHERE environment_id = $1', [
+          emptyEnv,
+          tier,
+        ])
+        await c.query('SET session_replication_role = DEFAULT')
+      })
+    await h.db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `INSERT INTO registry.environments (environment_id, product_id, slug, display_name, tier, created_at, created_by_operation_id)
+         VALUES ($1, $2, 'qa', 'QA', 'nonprod', now(), $3)`,
+        [emptyEnv, ids.product, ids.op],
+      )
+      await c.query('SET session_replication_role = DEFAULT')
+    })
+    const covers = async (environmentId: string) =>
+      (
+        await h.deps.store.transaction('test.plan', (tx) =>
+          planRoleBindingCreate(tx, a.context, ownerSession, {
+            identityId: sam.identityId as never,
+            roleId: 'viewer',
+            scope: { kind: 'environment', environmentId: environmentId as never },
+          }),
+        )
+      ).body['analysis'] as Record<string, unknown>
+    // An environment with a live target cannot change tier: its tier is the answer.
+    expect((await covers(ids.stageEnv))['coversProduction']).toBe(false)
+    // An empty environment may be re-tiered later: never "not production".
+    expect((await covers(emptyEnv))['coversProduction']).toBe('unknown')
+    await reTier('prod')
+    expect((await covers(emptyEnv))['coversProduction']).toBe('unknown')
+    await reTier('nonprod')
+    expect((await covers(emptyEnv))['coversProduction']).toBe('unknown')
+  })
+
+  it('pages role bindings truthfully, in SQL, with a cursor (REV-ACC round 5)', async () => {
+    const seen = new Set<string>()
+    let cursor: string | undefined
+    let pages = 0
+    do {
+      const page = await pageRoleBindings(h.deps.store, {
+        identityId: sam.identityId as never,
+        state: 'active',
+        limit: 100,
+        cursor,
+      })
+      pages++
+      for (const b of page.items) {
+        expect(b.state).toBe('active')
+        seen.add(b.id)
+      }
+      cursor = page.nextCursor ?? undefined
+    } while (cursor !== undefined)
+    // sam holds the viewer binding and the 520 seeded ones: more than five pages of 100.
+    expect(pages).toBeGreaterThan(5)
+    expect(seen.size).toBeGreaterThan(520)
+    const small = await pageRoleBindings(h.deps.store, { state: 'active', limit: 2 })
+    expect(small.items).toHaveLength(2)
+    expect(small.nextCursor).not.toBeNull()
+    const ended = await pageRoleBindings(h.deps.store, { state: 'revoked', limit: 50 })
+    expect(ended.items.every((b) => b.state === 'revoked')).toBe(true)
+    const refused = await pageRoleBindings(h.deps.store, {
+      state: 'active',
+      limit: 2,
+      cursor: 'rb1_bm9wZQ',
     }).catch((e: unknown) => (isAuthError(e) ? e.code : 'other'))
     expect(refused).toBe('VALIDATION_FAILED')
   })

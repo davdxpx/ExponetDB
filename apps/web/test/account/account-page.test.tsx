@@ -155,6 +155,78 @@ describe('the account area', () => {
     expect(await axeViolations()).toEqual([])
   })
 
+  it('lists the own bindings with where they apply and their ends, and access that ended recently (round 2, UXT-3 N-4)', async () => {
+    const base = meOf()
+    const own = base.bindings[0] as Record<string, unknown>
+    const me = {
+      ...base,
+      bindings: [
+        { ...own, scopeName: null, expiresAt: null, endReason: null },
+        {
+          ...own,
+          id: 'rlb_00000000000000000000000002',
+          roleId: 'developer',
+          scope: { kind: 'target', targetId: 'tgt_00000000000000000000000002' },
+          scopeName: '<b>shop</b>/platform/staging',
+          expiresAt: '2026-12-06T18:00:00.000000Z',
+          endReason: null,
+        },
+      ],
+      recentlyEnded: [
+        {
+          ...own,
+          id: 'rlb_00000000000000000000000003',
+          roleId: 'operator',
+          scope: { kind: 'environment', environmentId: 'env_00000000000000000000000003' },
+          scopeName: 'shop/production',
+          state: 'revoked',
+          revokedAt: '2026-12-05T09:00:00.000000Z',
+          expiresAt: '2026-12-05T09:00:00.000000Z',
+          endReason: 'expired',
+        },
+        {
+          ...own,
+          id: 'rlb_00000000000000000000000004',
+          roleId: 'viewer',
+          scope: { kind: 'project', projectId: 'prj_00000000000000000000000004' },
+          scopeName: null,
+          state: 'revoked',
+          revokedAt: '2026-12-04T09:00:00.000000Z',
+          expiresAt: null,
+          endReason: 'operation',
+        },
+      ],
+    }
+    mountApp('/account', server(world({ me })))
+    await waitFor(() => expect(document.querySelector('#my-access')).not.toBeNull())
+    const live = document.querySelectorAll('#my-access > li')
+    expect(live).toHaveLength(2)
+    expect(live[0]?.textContent).toContain('Everything (global)')
+    expect(live[0]?.textContent).toContain(en['account.access.noEnd'])
+    // The scope name is shown as text, never as markup.
+    expect(live[1]?.textContent).toContain('<b>shop</b>/platform/staging')
+    expect(live[1]?.querySelector('b')).toBeNull()
+    expect(live[1]?.querySelector('time')?.getAttribute('datetime')).toBe(
+      '2026-12-06T18:00:00.000Z',
+    )
+    const ended = document.querySelectorAll('#my-access-ended > li')
+    expect(ended).toHaveLength(2)
+    expect(ended[0]?.textContent).toContain('shop/production')
+    expect(ended[0]?.textContent).toContain(en['account.access.ended.expired'])
+    expect(ended[1]?.textContent).toContain('A project the registry no longer names')
+    expect(ended[1]?.textContent).toContain(en['account.access.ended.removed'])
+    expect(await axeViolations()).toEqual([])
+  })
+
+  it('says when no access ended, and shows no "recently ended" part for a server that does not send it', async () => {
+    mountApp('/account', server(world({ me: { ...meOf(), recentlyEnded: [] } })))
+    await waitFor(() => expect(document.querySelector('#my-access-ended-none')).not.toBeNull())
+    cleanup()
+    mountApp('/account', server(world()))
+    await waitFor(() => expect(document.querySelector('#my-access')).not.toBeNull())
+    expect(screen.queryByText(en['account.access.ended'])).toBeNull()
+  })
+
   it('marks third-party client names as not verified and never as markup', async () => {
     const hostile = 'ExponetDB CLI‮​ <img src=x onerror="document.title=1">'
     const fake = server(world({ grants: [grant(1, { name: hostile })] }))

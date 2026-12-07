@@ -30,7 +30,6 @@ import {
   inviteIdentity,
   isStepUpAction,
   listIdentities,
-  listRoleBindings,
   listRoles,
   listWindows,
   loadSession,
@@ -46,6 +45,7 @@ import {
   type PlanActor,
   type PlanSetEntry,
   type Principal,
+  pageRoleBindings,
   passwordLogin,
   planIdentityChange,
   planPolicySettingsUpdate,
@@ -145,6 +145,7 @@ import {
   type SqlClassificationRequest,
   type StepUpView,
   type StepUpWithPlans,
+  TargetPathSchema,
   type TargetRestriction,
   type Tier,
   type TokenResponse,
@@ -175,7 +176,9 @@ import {
   reviewFiles,
 } from '@exponetdb/migrations-engine'
 import {
+  APPROVAL_WINDOW_SECONDS,
   type AssertedOutcome,
+  approvalWindowStart,
   beginIdempotent,
   completeIdempotent,
   createPlan,
@@ -1632,15 +1635,17 @@ export class Application {
       readonly identity?: IdentityId | undefined
       readonly state?: 'active' | 'revoked' | undefined
       readonly limit: number
+      readonly cursor?: string | undefined
     },
-  ): Promise<{ items: RoleBindingView[]; nextCursor: null }> {
+  ): Promise<{ items: RoleBindingView[]; nextCursor: string | null }> {
     await this.#authorize(this.#d.auth.store, 'role_binding.list', caller, INSTALLATION)
-    const all = await listRoleBindings(this.#d.auth.store, {
-      ...(query.identity === undefined ? {} : { identityId: query.identity }),
-      includeRevoked: query.state === 'revoked',
+    // REV-ACC round 5: a real page (state filtered in SQL, limit + 1, a cursor), never a cut list.
+    return pageRoleBindings(this.#d.auth.store, {
+      identityId: query.identity,
+      state: query.state ?? 'active',
+      limit: query.limit,
+      cursor: query.cursor,
     })
-    const items = all.filter((b) => query.state === undefined || b.state === query.state)
-    return { items: items.slice(0, query.limit), nextCursor: null }
   }
 
   /** The access review (authorization.md §3.3): live bindings reaching production. */
@@ -1683,14 +1688,65 @@ export class Application {
       // Re-authentication is checked last: a decision denied only for it is one the
       // person may take after re-authenticating, so the item belongs in the queue.
       if (decision.allowed || decision.reason === 'reauth') {
+        const review = await this.#review(plan)
         decidable.push({
           ...item,
-          review: await this.#review(plan),
+          review,
           ...(await breakGlassOfPlan(this.#d.auth.store, plan)),
+          ...(await this.#queueCard(item.operationId, plan, review.clientName)),
         })
       }
     }
     return { items: decidable }
+  }
+
+  /**
+   * What tells two waiting operations apart on the queue (maturation round 2,
+   * UXT-5 N3): the change in words (a migration plan names its migrations),
+   * the target, the person behind the request with the client acting for
+   * them, and when the approval round ends (database clock).
+   */
+  async #queueCard(
+    operationId: string,
+    plan: PlanRecord,
+    clientName: string | null,
+  ): Promise<Pick<ApprovalQueueItem, 'summary' | 'targetPath' | 'requester' | 'expiresAt'>> {
+    const store = this.#d.auth.store
+    const { rows } = await store.query(
+      'application.approval.card',
+      `SELECT i.display_name AS name, i.kind || ' #' || i.label_number AS label,
+              to_char((${approvalWindowStart('o')} + make_interval(secs => $2::double precision))
+                        AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS expires_at
+         FROM operations.operations o
+         LEFT JOIN auth.identities i ON i.identity_id = $3
+        WHERE o.operation_id = $1`,
+      [operationId, APPROVAL_WINDOW_SECONDS, plan.actor.identityId],
+    )
+    const row = rows[0]
+    const subject = isJsonObject(plan.body['subject']) ? plan.body['subject'] : {}
+    const path = subject['targetPath']
+    const via = plan.actor.client
+    return {
+      summary: await planSummary(store, plan),
+      targetPath:
+        typeof path === 'string' && TargetPathSchema.safeParse(path).success
+          ? (path as ApprovalQueueItem['targetPath'] & string)
+          : null,
+      requester: {
+        identityId: isId('idn', plan.actor.identityId) ? plan.actor.identityId : null,
+        // REV-APR round 3: never an email; the label always (the queue is for approvers).
+        label: /^(human|service) #[1-9][0-9]{0,9}$/.test(row?.textOrNull('label') ?? '')
+          ? (row?.textOrNull('label') ?? null)
+          : null,
+        name: row?.textOrNull('name')?.slice(0, 128) ?? null,
+        via: (['web', 'rest', 'mcp', 'cli', 'ci', 'system'] as const).includes(via as never)
+          ? (via as NonNullable<ApprovalQueueItem['requester']>['via'])
+          : 'system',
+        clientId: isId('cli', plan.actor.clientId) ? plan.actor.clientId : null,
+        clientName: clientName === null ? null : clientName.slice(0, 100),
+      },
+      expiresAt: row?.textOrNull('expires_at') ?? null,
+    }
   }
 
   /**
@@ -1726,12 +1782,49 @@ export class Application {
    * unless the caller may read the target's rows as sql_query would.
    */
   async #operationFor(q: Queryable, caller: Caller, operationId: string): Promise<OperationView> {
-    const view = await operationView(q, operationId, this.publicOrigin)
+    const read = await operationView(q, operationId, this.publicOrigin)
+    const view =
+      read.approval === undefined
+        ? read
+        : { ...read, approval: await this.#namedApproval(q, caller, read.approval) }
     const runs = view.verifications
     if (runs === undefined || view.subject.tier === 'nonprod' || !hasCheckDetail(runs)) return view
     return (await this.#rowsReadable(caller, view.subject.targetId))
       ? view
       : { ...view, verifications: withholdCheckDetails(runs) }
+  }
+
+  /**
+   * Whether the caller may see people's names (OD-8 (a), REV-APR rounds 3 and 4): a person in a
+   * Web App session who holds `access.read`. Every delegated principal (an agent, a service
+   * account, and also the person's own CLI) sees the pseudonymous label (`human #n`) the audit uses.
+   */
+  async #peopleVisible(q: Queryable, caller: Caller): Promise<boolean> {
+    const principal = principalOf(caller)
+    if (principal.kind !== 'human' || principal.client !== 'web') {
+      return false
+    }
+    const decision = await this.#d.authorizer.authorize(
+      q,
+      {
+        action: 'identity.list',
+        principal,
+        ...(caller.kind === 'bearer' ? { resource: caller.resource } : {}),
+      },
+      INSTALLATION,
+    )
+    return decision.allowed
+  }
+
+  /** An approval round as this caller reads it: deciders' names only for one who may see people. */
+  async #namedApproval(
+    q: Queryable,
+    caller: Caller,
+    approval: NonNullable<OperationView['approval']>,
+  ): Promise<NonNullable<OperationView['approval']>> {
+    const decisions = approval.decisions
+    if (decisions === undefined || (await this.#peopleVisible(q, caller))) return approval
+    return { ...approval, decisions: decisions.map((d) => ({ ...d, approverName: null })) }
   }
 
   /** Whether the caller may read row values of a target (D-MIG-5); an unknown target: no. */
@@ -1775,13 +1868,27 @@ export class Application {
       }
       // The operation that applied the plan, if any: readable under the same rule as the plan.
       const operations = await operationsOfPlans(tx, [plan.planId])
+      const operationId = operations.get(plan.planId)
+      // Round 2 (UXT-5 N2, N10): the approval round of that operation, with a rejection's reason.
+      const round =
+        operationId === undefined
+          ? undefined
+          : (await operationView(tx, operationId, this.publicOrigin)).approval
+      const approval =
+        round === undefined ? undefined : await this.#namedApproval(tx, caller, round)
+      const read = planRead(await planView(tx, plan), operationId)
       return {
-        ...planRead(await planView(tx, plan), operations.get(plan.planId)),
+        ...read,
+        ...(approval === undefined ? {} : { approval }),
         // maturation P4 (workstream APR): what applying it will require, computed by the server,
         // naming a live window of this caller that covers it (REV-APR P3-2).
         confirmation: {
           ...(await confirmationOf(tx, plan)),
-          coveredByWindow: (await this.#coveringWindow(tx, caller, plan)) ?? null,
+          // REV-APR round 3: a plan that can no longer be applied is covered by nothing.
+          coveredByWindow:
+            read.state === 'active'
+              ? ((await this.#coveringWindow(tx, caller, plan)) ?? null)
+              : null,
         },
       }
     })
@@ -2684,6 +2791,7 @@ export class Application {
         `SELECT plan_id FROM operations.plans
           WHERE ($1::text IS NULL OR target_id = $1)
             AND ($2::text IS NULL OR kind = $2)
+            -- UXT-5 N11: filter by the state a read shows (an active plan past its expiry is expired).
             AND ($3::text IS NULL OR (CASE WHEN state = 'active' AND expires_at <= clock_timestamp()
                                            THEN 'expired' ELSE state END) = $3)
             AND ($4::text IS NULL OR actor_id = $4)
@@ -3625,7 +3733,7 @@ export class Application {
   reject(
     caller: Caller,
     operationId: OperationId,
-    body: { readonly planHash: string },
+    body: { readonly planHash: string; readonly reason?: string | undefined },
   ): Promise<ApprovalView> {
     return this.#decide(caller, operationId, 'approval.reject', (tx, session) =>
       reject(tx, this.#d.policy, session, operationId, body),
