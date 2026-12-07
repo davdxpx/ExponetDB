@@ -63,6 +63,8 @@ describe('the clusters page', () => {
     const links = within(first).getAllByRole('link')
     expect(links[0]).toHaveAttribute('href', DETAIL)
     expect(links[0]).toHaveAttribute('data-slot', 'row-link')
+    // The server by its name once the servers are read, not by its id (UXT-2 round 2 F-N7, F13).
+    await waitFor(() => expect(links[0]?.closest('tr')?.textContent).toContain('acme-db-01'))
     expect(table.textContent).toContain('<script>alert(1)</script>')
     expect(table.textContent).toContain('⟨U+202E⟩')
     expect(table.textContent).not.toContain(BIDI)

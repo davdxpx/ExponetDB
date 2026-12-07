@@ -6,6 +6,8 @@ import type { ReactNode } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
+import { useMe } from '../../lib/session/guard.tsx'
+import { holds } from '../access/fields.tsx'
 import { inlineName } from '../consent/inline-name.ts'
 import { HealthChip } from './health.tsx'
 import { controlPlaneQuery } from './keys.ts'
@@ -18,6 +20,25 @@ const CP_CHIP = { operational: 'healthy', degraded: 'degraded', down: 'unhealthy
  * components it could not observe, which are never shown as healthy.
  */
 export function ControlPlane({ className }: { readonly className?: string }): ReactNode {
+  // The health read is a `nodes.read` read: without it the overview says so quietly instead of
+  // a red failure card (UXT-1 round 2 F-16). The server decides every request.
+  const canRead = holds(useMe(), 'nodes.read')
+  if (!canRead) {
+    return (
+      <section aria-labelledby="fleet-cp" className={cn('flex min-w-0 flex-col gap-3', className)}>
+        <h2 id="fleet-cp" className="m-0 text-base font-medium">
+          {t('fleet.cp.title')}
+        </h2>
+        <p className="m-0 text-sm text-foreground-light" data-cp-not-permitted="true">
+          {t('fleet.cp.notPermitted')}
+        </p>
+      </section>
+    )
+  }
+  return <ControlPlaneRead className={className} />
+}
+
+function ControlPlaneRead({ className }: { readonly className?: string }): ReactNode {
   const { client } = useApi()
   const health = useQuery(controlPlaneQuery(client))
   return (

@@ -12,6 +12,7 @@ import {
   TableRow,
 } from '@exponetdb/ui'
 import {
+  DeadlineTime,
   KeyValueList,
   ObservedTime,
   type ReadSource,
@@ -567,7 +568,7 @@ function PgRoleTable({ roles }: { readonly roles: readonly PgRole[] }): ReactNod
                 {role.validUntil === null ? null : (
                   <div>
                     {t('configuration.pgRoles.validUntil')}{' '}
-                    <ObservedTime observedAt={role.validUntil} withDate />
+                    <DeadlineTime at={role.validUntil} withDate />
                   </div>
                 )}
               </TableCell>

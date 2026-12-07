@@ -18,6 +18,28 @@ export const sqlKeys = {
     ['sql', 'completion', path, kinds, q, limit] as const,
   completionObject: (path: string, kind: string, qualifiedName: string) =>
     ['sql', 'completion-object', path, kind, qualifiedName] as const,
+  aliases: (path: string) => ['sql', 'execution-aliases', path] as const,
+}
+
+/**
+ * The execution role aliases this target resolves (`POST …/migrations/validate` without
+ * bundles, UXT-1 round 2 N-03): names only, readable by anyone who may read the target's
+ * migrations. The project's execution roles stay a project read (they show production bindings).
+ */
+export function targetAliasesQuery(client: ApiClient, path: string) {
+  return queryOptions({
+    queryKey: sqlKeys.aliases(path),
+    queryFn: async ({ signal }) => {
+      const value = await client.operation('validateMigrations', {
+        params: { target: path },
+        body: {},
+        signal,
+      })
+      return [...value.executionRoleAliases].sort()
+    },
+    enabled: isTargetPath(path),
+    staleTime: 5 * 60_000,
+  })
 }
 
 export const HISTORY_PAGE_LIMIT = 50

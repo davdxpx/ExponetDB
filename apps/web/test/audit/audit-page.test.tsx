@@ -449,4 +449,17 @@ describe('the audit export', () => {
     ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Download audit export' })).toBeNull()
   })
+
+  it('shows a person without audit.read the refusal and no filters to fill in (F-15)', async () => {
+    const world = auditWorld()
+    world.permissions = []
+    world.on('GET', '/api/v1/audit-events', () =>
+      problem(403, 'PERMISSION_DENIED', 'The identity lacks the permission at this scope.'),
+    )
+    mountApp('/audit', world)
+    expect(
+      await screen.findByText(/Could not read Audit events|audit\.read/, {}, { timeout: 10_000 }),
+    ).toBeInTheDocument()
+    expect(document.getElementById('audit-filters')).toBeNull()
+  })
 })

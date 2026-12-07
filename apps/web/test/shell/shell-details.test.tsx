@@ -49,7 +49,10 @@ describe('the tooltips of the icon rail', () => {
   it('give the keys of every section of the rail', async () => {
     const user = userEvent.setup()
     setSidebarMode('collapsed')
-    mountApp('/audit', new World())
+    const world = new World()
+    // An auditor's permission: the rail offers Audit only to someone who can read it (F-9).
+    world.permissions = ['audit.read', 'nodes.read']
+    mountApp('/audit', world)
     await screen.findByRole('heading', { level: 1, name: 'Audit' })
     const keys: Record<string, string> = {
       Overview: 'G then H',

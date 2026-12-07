@@ -68,6 +68,8 @@ function sideTabOf(value: string): SideTab {
 }
 
 export function SidePanel(props: {
+  /** Whether the person holds `data.read` here; without it the lists are not read (F-9). */
+  readonly canRead: boolean
   readonly path: string
   readonly projectId: string
   readonly onOpenText: (sql: string, origin: 'history') => void
@@ -84,27 +86,43 @@ export function SidePanel(props: {
       data-block="sql-side"
     >
       <Tabs value={tab} onValueChange={(next) => setTab(sideTabOf(next))}>
-        <TabsList>
+        <TabsList aria-label={t('sql.side.tabs')} className="gap-x-5">
           <TabsTrigger value="saved">{t('sql.saved.title')}</TabsTrigger>
           <TabsTrigger value="history">{t('sql.history.title')}</TabsTrigger>
           <TabsTrigger value="templates">{t('sql.templates.title')}</TabsTrigger>
         </TabsList>
         <TabsContent value="saved" className="pt-3">
-          <SavedList
-            path={props.path}
-            projectId={props.projectId}
-            onOpen={props.onOpenSaved}
-            onChanged={props.onSavedChanged}
-          />
+          {props.canRead ? (
+            <SavedList
+              path={props.path}
+              projectId={props.projectId}
+              onOpen={props.onOpenSaved}
+              onChanged={props.onSavedChanged}
+            />
+          ) : (
+            <NotPermittedNote />
+          )}
         </TabsContent>
         <TabsContent value="history" className="pt-3">
-          <HistoryList path={props.path} onOpen={(sql) => props.onOpenText(sql, 'history')} />
+          {props.canRead ? (
+            <HistoryList path={props.path} onOpen={(sql) => props.onOpenText(sql, 'history')} />
+          ) : (
+            <NotPermittedNote />
+          )}
         </TabsContent>
         <TabsContent value="templates" className="pt-3">
           <TemplatesList onOpen={props.onOpenTemplate} />
         </TabsContent>
       </Tabs>
     </aside>
+  )
+}
+
+function NotPermittedNote(): ReactNode {
+  return (
+    <p className="text-xs text-foreground-light" data-read-not-permitted="true">
+      {t('sql.read.notPermittedList')}
+    </p>
   )
 }
 

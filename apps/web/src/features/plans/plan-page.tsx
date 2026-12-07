@@ -180,7 +180,10 @@ function ValidPlanPage({ planId }: { readonly planId: string }): ReactNode {
     notFound = classifyFailure(planRead.error).kind === 'not_found'
     readable = planReadable
   } else {
-    const queueFailed = queueReadable.state === 'failed'
+    // A person who may not read the approvals queue cannot approve either: the plan is whole
+    // without it, so the refusal is no "Showing part of" box (UXT-1 round 2 F-08).
+    const queueFailed =
+      queueReadable.state === 'failed' && classifyFailure(queueRead.error).kind !== 'not_permitted'
     const value: PageData = { plan: planReadable.value, item, queueFailed }
     readable =
       queueFailed && planReadable.state === 'ready'
@@ -611,6 +614,7 @@ function WhatChanges({
               headingLevel={3}
               overall={analysis.overall}
               migrations={analysis.migrations}
+              {...(analysis.rollback === undefined ? {} : { rollback: analysis.rollback })}
             />
           )}
           <PlanLintBlock plan={plan} />

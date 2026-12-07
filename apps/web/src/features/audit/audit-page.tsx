@@ -44,6 +44,17 @@ export function AuditPage({ search }: { readonly search: AuditSearch }): ReactNo
   const chain = useQuery(auditChainQuery(client))
   const events = useInfiniteQuery(auditEventsQuery(client, search))
   const [selected, setSelected] = useState<string | undefined>()
+  // Below the width where the details sit beside the table, they are brought into view.
+  const select = (id: string) => {
+    setSelected(id)
+    requestAnimationFrame(() => {
+      const details = document.getElementById('audit-event-details')
+      if (details !== null && typeof details.scrollIntoView === 'function') {
+        details.scrollIntoView({ block: 'nearest' })
+      }
+    })
+  }
+  const canRead = holds(me, 'audit.read')
   const pages = events.data?.pages
   const readable = toReadable({
     data:
@@ -76,7 +87,9 @@ export function AuditPage({ search }: { readonly search: AuditSearch }): ReactNo
             onRecheck={() => void chain.refetch()}
             busy={chain.isFetching}
           />
-          <FilterForm key={auditHref(search)} search={search} />
+          {/* Filters only for someone who can read the events; the refusal below says why
+              (UXT-3 round 2 F-15). */}
+          {canRead ? <FilterForm key={auditHref(search)} search={search} /> : null}
         </div>
         <section aria-label={t('audit.events.title')} className="flex flex-col gap-4 pt-8 pb-8">
           <ListView
@@ -114,9 +127,11 @@ export function AuditPage({ search }: { readonly search: AuditSearch }): ReactNo
                   <NoMatch onReset={() => navigate('/audit')} />
                 ) : null
               ) : (
-                <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                // The details sit beside the table only where both fit (UXT-3 round 2 F-15: at
+                // 1440 px the table scrolled sideways and clipped the actor); below, under it.
+                <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                   <div className="flex min-w-0 flex-col gap-3">
-                    <EventTable events={value.items} selected={selected} onSelect={setSelected} />
+                    <EventTable events={value.items} selected={selected} onSelect={select} />
                     <p className="text-sm text-foreground-light">
                       {value.nextCursor === null
                         ? t('audit.events.all', { count: value.items.length })

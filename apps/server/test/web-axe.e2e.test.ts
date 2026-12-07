@@ -271,6 +271,21 @@ describe('the axe sweep of the Web App (WCAG 2.2 AA)', () => {
     expect(measured.height).toBeLessThan(3500)
   })
 
+  it('names every button of /settings/policies in the browser accessibility tree (UXT-2 F14)', async () => {
+    await page.goto(`${origin}/settings/policies`)
+    await page.waitForSelector('#policy-rules')
+    const cdp = await context.newCDPSession(page)
+    const { nodes } = (await cdp.send('Accessibility.getFullAXTree')) as {
+      nodes: { ignored?: boolean; role?: { value?: string }; name?: { value?: string } }[]
+    }
+    await cdp.detach()
+    const buttons = nodes.filter(
+      (n) => n.ignored !== true && ['button', 'DisclosureTriangle'].includes(n.role?.value ?? ''),
+    )
+    expect(buttons.length).toBeGreaterThan(5)
+    expect(buttons.filter((n) => (n.name?.value ?? '').trim() === '')).toEqual([])
+  })
+
   for (const theme of ['light', 'dark'] as const) {
     it(`has no WCAG 2.2 AA violation on any page in the ${theme} theme`, async () => {
       const violations: string[] = []
