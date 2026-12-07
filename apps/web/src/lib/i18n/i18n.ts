@@ -1,15 +1,78 @@
 import { ApiError, CLIENT_CODES } from '../api/errors.ts'
-import { type Catalog, en, type MessageKey } from './en.ts'
+import { CHUNK_LOADERS, CHUNK_NAMES, type ChunkName, chunksForPath } from './chunks.ts'
+import type { Catalog, MessageKey } from './en.ts'
+import { coreMessages } from './messages/core.ts'
 
 export type { MessageKey } from './en.ts'
 
 export type MessageParams = Readonly<Record<string, string | number>>
 
-let catalog: Catalog = en
+/**
+ * The active catalog. The entry chunk holds only the core messages (the crash page, the
+ * re-authentication dialog, errors); the rest of the catalog is split into chunks by feature
+ * (`chunks.ts`), and the root route loads the chunks a path needs before its page renders
+ * (`loadCatalog`), beside the page's own code. Keeping them out of the entry, and each under its
+ * own ceiling, is what keeps the bundle budgets (`scripts/budgets.ts`).
+ */
+let catalog: Readonly<Partial<Record<MessageKey, string>>> = coreMessages
+/** The chunks merged into `catalog`, and the loads in flight. */
+const loaded = new Set<ChunkName>()
+const inFlight = new Map<ChunkName, Promise<void>>()
+/**
+ * The chunks the page being navigated to needs (the last `loadCatalog` that was not a preload);
+ * `undefined` means all. A preload of a hovered link never changes it (REV-WEB-CATALOG-SPLIT F-3).
+ */
+let needed: readonly ChunkName[] | undefined
+let installed = false
+
+/**
+ * Whether the words of the page are installed: every chunk its path needs (or, without a path,
+ * the whole catalog). Before they are, or when a chunk failed to load, only the core messages
+ * exist; the crash page then says that the page's words could not be loaded instead of claiming
+ * the page failed to draw (review REV-WEB-BUNDLE).
+ */
+export function catalogLoaded(): boolean {
+  if (installed) return true
+  return (needed ?? CHUNK_NAMES).every((name) => loaded.has(name))
+}
 
 /** Replaces the active catalog (a later German catalog; tests). */
-export function useCatalog(next: Catalog): void {
+export function installCatalog(next: Catalog): void {
   catalog = next
+  installed = true
+}
+
+/** The earlier name of `installCatalog`, kept for callers on other branches. */
+export const useCatalog = installCatalog
+
+function loadChunk(name: ChunkName): Promise<void> {
+  if (installed || loaded.has(name)) return Promise.resolve()
+  let pending = inFlight.get(name)
+  if (pending === undefined) {
+    pending = CHUNK_LOADERS[name]()
+      .then((module) => {
+        catalog = { ...catalog, ...module.messages }
+        loaded.add(name)
+      })
+      .finally(() => inFlight.delete(name))
+    inFlight.set(name, pending)
+  }
+  return pending
+}
+
+/**
+ * Loads the chunks `pathname` needs (`chunksForPath`), or every chunk without a path. Each chunk
+ * loads once; a failed one rejects, so the root route shows the crash page with the truthful
+ * "words could not be loaded" text, and is tried again on the next navigation. A preload
+ * (`preload: true`) loads the chunks but leaves `catalogLoaded()` answering for the page shown.
+ */
+export function loadCatalog(
+  pathname?: string,
+  options: { readonly preload?: boolean } = {},
+): Promise<void> {
+  const names = pathname === undefined ? CHUNK_NAMES : chunksForPath(pathname)
+  if (options.preload !== true) needed = pathname === undefined ? undefined : names
+  return Promise.all(names.map(loadChunk)).then(() => undefined)
 }
 
 const PLURAL_RULES = new Intl.PluralRules('en')
@@ -25,7 +88,9 @@ const PLURAL = /\{([A-Za-z]+), plural, one \{([^{}]*)\} other \{([^{}]*)\}\}/g
  * that shows, never a silent blank). The result is plain text; React renders it as text.
  */
 export function t(key: MessageKey, params: MessageParams = {}): string {
-  return catalog[key]
+  // Before the catalog loaded only the core keys exist; any other key shows as itself, a bug
+  // that is visible rather than a crash.
+  return (catalog[key] ?? key)
     .replace(PLURAL, (whole, name: string, one: string, other: string) => {
       const value = params[name]
       if (typeof value !== 'number') return whole

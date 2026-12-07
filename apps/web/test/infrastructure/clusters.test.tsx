@@ -48,7 +48,21 @@ describe('the clusters page', () => {
     ]
     const { container } = mountApp('/infrastructure/clusters', world)
     const table = await screen.findByRole('table', { name: 'Clusters' })
-    expect(within(table).getByText('Undeclared, treated as production')).toBeInTheDocument()
+    expect(within(table).getByText('Declared: none, treated as production')).toBeInTheDocument()
+    // One tier column: the derived tier is the one chip, the declared tier is words beneath it.
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent),
+    ).not.toContain('Declared tier')
+    const first = table.querySelector(`[data-cluster="${CLUSTER}"]`) as HTMLElement
+    expect(first.querySelector('[data-declared]')?.textContent).toMatch(/^Declared: /)
+    // The derived tier is labeled too, so the two facts never read as one contradicting another.
+    expect(first.textContent).toContain('Targets:')
+    // The name is the row's link to the cluster page; the server stays its own link above it.
+    const links = within(first).getAllByRole('link')
+    expect(links[0]).toHaveAttribute('href', DETAIL)
+    expect(links[0]).toHaveAttribute('data-slot', 'row-link')
     expect(table.textContent).toContain('<script>alert(1)</script>')
     expect(table.textContent).toContain('⟨U+202E⟩')
     expect(table.textContent).not.toContain(BIDI)
@@ -58,6 +72,28 @@ describe('the clusters page', () => {
     expect(row?.querySelector('[data-health="healthy"]')).toBeNull()
     expect(row?.querySelector('[data-health="unknown"]')).not.toBeNull()
     expect(await axeViolations(container)).toEqual([])
+  })
+
+  it("names a cluster's server by its name, the id as a fallback (UXT-2 round 2 F-N7)", async () => {
+    const world = new World()
+    mountApp('/infrastructure/clusters', world)
+    const table = await screen.findByRole('table', { name: 'Clusters' })
+    const ref = await waitFor(() => {
+      const found = table.querySelector('[data-server-ref]')
+      if (!(found instanceof HTMLElement)) throw new Error('no server name yet')
+      return found
+    })
+    expect(ref).toHaveTextContent('acme-db-01')
+    expect(ref).not.toHaveTextContent(/srv_/)
+    expect(ref.getAttribute('title')).toMatch(/^srv_/)
+    cleanup()
+    // Without a readable server list the id stays, never a blank.
+    const unread = new World()
+    unread.failures.set('GET /api/v1/servers', { status: 403, code: 'PERMISSION_DENIED' })
+    mountApp('/infrastructure/clusters', unread)
+    const again = await screen.findByRole('table', { name: 'Clusters' })
+    await waitFor(() => expect(again).toHaveTextContent(/srv_/))
+    expect(again.querySelector('[data-server-ref]')).toBeNull()
   })
 
   it('shows a failed read as failed, never as an empty list', async () => {
@@ -81,8 +117,8 @@ describe('the clusters page', () => {
     world.hang.add('GET /api/v1/clusters')
     mountApp('/infrastructure/clusters', world, (queryClient) =>
       queryClient.setQueryData(
-        infraKeys.clusters(),
-        { items: [cluster()], nextCursor: null },
+        [...infraKeys.clusters(), 'pages'],
+        { pages: [{ items: [cluster()], nextCursor: null }], pageParams: [undefined] },
         { updatedAt: Date.now() - 5 * 60_000 },
       ),
     )
@@ -101,6 +137,28 @@ describe('the clusters page', () => {
     mountApp('/infrastructure/clusters', world)
     expect(await screen.findByText('Items after the first 200')).toBeInTheDocument()
     expect(screen.queryByText('No clusters yet')).toBeNull()
+  })
+
+  it('reads the next page with "Load more"', async () => {
+    const world = new World()
+    world.clustersNextCursor = 'next'
+    world.clustersNextPage = [cluster({ id: 'cls_01M4S9000000000000000000C2', displayName: 'two' })]
+    mountApp('/infrastructure/clusters', world)
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Load more clusters' }))
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-cluster="cls_01M4S9000000000000000000C2"]'),
+      ).not.toBeNull(),
+    )
+    expect(screen.queryByRole('button', { name: 'Load more clusters' })).toBeNull()
+  })
+
+  it('offers "Register cluster" in the empty list too', async () => {
+    const world = new World()
+    world.clusters = []
+    mountApp('/infrastructure/clusters', world)
+    expect(await screen.findByText('No clusters yet')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Register cluster' })).toHaveLength(2)
   })
 })
 
@@ -204,7 +262,7 @@ describe('the cluster page', () => {
     ])
   })
 
-  it('needs the cluster name typed before granting BYPASSRLS, REPLICATION or CREATEROLE', async () => {
+  it('names the powerful grants before the plan is made, then creates it (Apply types the effect)', async () => {
     const user = userEvent.setup()
     const world = new World()
     world.clusters = [cluster({ displayName: `shop-main${BIDI}` })]
@@ -214,28 +272,18 @@ describe('the cluster page', () => {
       target: { value: 'shop_service' },
     })
     fireEvent.change(within(rolesForm).getByLabelText('BYPASSRLS'), { target: { value: 'grant' } })
-    await user.click(within(rolesForm).getByRole('button', { name: 'Plan role changes' }))
-
-    const dialog = await screen.findByRole('alertdialog', {
-      name: 'Grant powerful role attributes?',
+    const warning = await waitFor(() => {
+      const found = rolesForm.querySelector<HTMLElement>('[data-dangerous-grants]')
+      if (found === null) throw new Error('no warning')
+      return found
     })
-    expect(dialog.textContent).toContain('Grants BYPASSRLS to')
-    expect(dialog.textContent).toContain('shop_service')
-    // The expected text shows the direction override as a code point.
-    expect(dialog.textContent).toContain('shop-main⟨U+202E⟩')
-    const action = within(dialog).getByRole('button', { name: 'Plan role changes' })
-    expect(action).toHaveAttribute('aria-disabled', 'true')
-    await user.click(action)
+    expect(warning.textContent).toContain('These changes grant powerful role attributes')
+    expect(warning.textContent).toContain('Grants BYPASSRLS to')
+    expect(warning.textContent).toContain('shop_service')
     expect(world.changes).toEqual([])
-
-    const field = within(dialog).getByRole('textbox')
-    fireEvent.change(field, { target: { value: 'shop-main' } })
-    await user.click(action)
-    expect(world.changes).toEqual([])
-
-    fireEvent.change(field, { target: { value: `shop-main${BIDI}` } })
-    await waitFor(() => expect(action).not.toHaveAttribute('aria-disabled', 'true'))
-    await user.click(action)
+    // Creating the plan changes nothing (approval-ux P5): no typed dialog before it.
+    await user.click(within(rolesForm).getByRole('button', { name: 'Plan role changes' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
     expect(world.changes).toHaveLength(1)
     expect(world.changes[0]).toMatchObject({
@@ -361,6 +409,75 @@ describe('the cluster page', () => {
     mountApp(DETAIL, world)
     const link = await screen.findByRole('link', { name: 'Set the reader password' })
     expect(link).toHaveAttribute('href', `/credentials#cluster=${CLUSTER}&role=reader`)
+  })
+
+  it('offers "Rotate" for a role with an active password and "Set" for the others (UXT-2 F7)', async () => {
+    const world = new World()
+    world.clusters = [cluster({ managementMode: 'external', serverId: null })]
+    world.credentialItems = [
+      {
+        id: 'crd_01M4S9000000000000000000AK',
+        clusterId: CLUSTER,
+        accessRole: 'observer',
+        roleName: 'exponetdb_observer',
+        version: 1,
+        state: 'active',
+        failureCode: null,
+        submittedAt: '2026-10-12T08:00:00.000Z',
+        submittedBy: null,
+        stateChangedAt: '2026-10-12T08:01:00.000Z',
+        verifiedAt: '2026-10-12T08:01:00.000Z',
+      },
+    ]
+    mountApp(DETAIL, world)
+    expect(
+      await screen.findByRole('link', { name: 'Rotate the observer password' }),
+    ).toHaveAttribute('href', `/credentials#cluster=${CLUSTER}&role=observer`)
+    expect(screen.getByRole('link', { name: 'Set the reader password' })).toBeInTheDocument()
+  })
+
+  it('offers no hand-over link for an active role of an agent-managed cluster, only the node rotation (REV-DBX P2-1)', async () => {
+    const world = new World()
+    world.credentialItems = [
+      {
+        id: 'crd_01M4S9000000000000000000AK',
+        clusterId: CLUSTER,
+        accessRole: 'observer',
+        roleName: 'exponetdb_observer',
+        version: 1,
+        state: 'active',
+        failureCode: null,
+        submittedAt: '2026-10-12T08:00:00.000Z',
+        submittedBy: null,
+        stateChangedAt: '2026-10-12T08:01:00.000Z',
+        verifiedAt: '2026-10-12T08:01:00.000Z',
+      },
+    ]
+    mountApp(DETAIL, world)
+    const item = await waitFor(() => {
+      const found = document.querySelector('[data-credential-role="observer"]')
+      if (!(found instanceof HTMLElement)) throw new Error('no role row')
+      return found
+    })
+    await waitFor(() =>
+      expect(
+        within(item).getByRole('button', { name: 'Rotate the observer password' }),
+      ).toBeInTheDocument(),
+    )
+    expect(within(item).queryByRole('link', { name: /Rotate the observer password/ })).toBeNull()
+  })
+
+  it('offers only the observer before an external cluster is confirmed, and says the order', async () => {
+    const world = new World()
+    world.clusters = [cluster({ managementMode: 'external', serverId: null, state: 'pending' })]
+    mountApp(DETAIL, world)
+    expect(
+      await screen.findByRole('link', { name: 'Set the observer password' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Set the reader password' })).toBeNull()
+    expect(document.querySelector('[data-credential-order]')).toHaveTextContent(
+      /First set the observer password, then confirm the cluster/,
+    )
   })
 
   it('says the roles of an external cluster are not managed', async () => {

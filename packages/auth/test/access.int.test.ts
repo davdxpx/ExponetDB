@@ -49,6 +49,7 @@ import {
   signIn,
   work,
 } from './support/access.ts'
+import { breakGlassAfter, openBreakGlassGrant } from './support/breakglass.ts'
 import {
   age,
   type Enrolled,
@@ -158,11 +159,27 @@ describe('role bindings through the Operations Engine', () => {
       async (c) =>
         (
           await c.query(
-            `SELECT event::jsonb->'actor'->>'label' AS label FROM audit.audit_events WHERE action = 'access.role_binding.create'`,
+            `SELECT event::jsonb AS e FROM audit.audit_events WHERE action = 'access.role_binding.create'`,
           )
         ).rows,
     )
-    expect(audit).toEqual([{ label: 'system:worker' }])
+    // Maturation F-3: the person who applied is the actor, the worker the executor,
+    // and the event names who got which role where.
+    expect(audit).toHaveLength(1)
+    expect(audit[0]?.e).toMatchObject({
+      actor: { kind: 'human', identityId: owner.identityId, label: 'human #1' },
+      client: { kind: 'web', clientId: null },
+      changes: {
+        executor: 'system:worker',
+        identityId: admin.identityId,
+        identityLabel: expect.stringMatching(/^human #\d+$/),
+        roleId: 'admin',
+        scopeKind: 'global',
+        scopeId: null,
+        expiresAt: null,
+      },
+      refs: { operationId: op.operationId },
+    })
     const view = await me(h.deps.store, await signIn(h, admin))
     expect(view.bindings.map((b) => b.roleId)).toEqual(['admin'])
     expect(view.effectivePermissions.map((p) => p.permission)).not.toContain('breakglass.activate')
@@ -702,9 +719,16 @@ describe('OD-9 approvals', () => {
     const released = await apply(h, a, s, erase)
     expect(released).toMatchObject({ status: 'accepted', alreadyAccepted: true })
     expect(await state(operationId)).toBe('queued')
+    // REV-BG N-5: erase ends the person's break-glass grants first, under the identity lock.
+    const held = await openBreakGlassGrant(h, victim.identityId)
     expect(await work(h, a, operationId)).toMatchObject({
       state: 'succeeded',
       verificationOutcome: 'passed',
+    })
+    expect(await breakGlassAfter(h, held, victim.identityId)).toMatchObject({
+      revoked: true,
+      cause: 'identity_erased',
+      epoch: 1,
     })
     const erased = await h.db.asSuperuser(
       async (c) =>

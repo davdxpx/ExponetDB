@@ -37,7 +37,6 @@ import { SCHEMA_KINDS, type TARGET_SECTIONS } from '../lib/navigation/links.ts'
 export type Requirement =
   | 'target.reachable'
   | 'node.online'
-  | 'wave9'
   | 'od21'
   | 'permission:access.read'
   | 'permission:audit.read'
@@ -254,6 +253,13 @@ export const GLOBAL_NAV: readonly NavItem[] = [
     requires: ['permission:access.read'],
   },
   {
+    id: 'access-review',
+    label: 'Access review',
+    path: '/access/review',
+    section: 'access',
+    requires: ['permission:access.read'],
+  },
+  {
     id: 'service-accounts',
     label: 'Service accounts',
     path: '/access/service-accounts',
@@ -318,7 +324,7 @@ export const GLOBAL_NAV: readonly NavItem[] = [
     label: 'Notifications',
     path: '/settings/notifications',
     section: 'settings',
-    requires: ['od21'],
+    requires: [],
   },
   {
     id: 'installation',

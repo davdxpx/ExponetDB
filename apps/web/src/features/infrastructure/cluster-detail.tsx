@@ -31,9 +31,10 @@ import { useMe } from '../../lib/session/guard.tsx'
 import { targetHref } from '../../shell/navigation.ts'
 import { NotFoundPage } from '../../shell/not-found.tsx'
 import { holds } from '../access/fields.tsx'
-import { ACCESS_ROLES } from '../credentials/keys.ts'
+import { ACCESS_ROLES, credentialListQuery } from '../credentials/keys.ts'
 import { usePlanRequest } from './actions.ts'
 import { BootstrapSql } from './bootstrap-sql.tsx'
+import { ClusterAdministration } from './cluster-admin.tsx'
 import { DesiredRolesForm, ObservedRoles, RoleVerifierForm } from './cluster-roles.tsx'
 import { ClusterHealth, DeclaredTier } from './clusters-page.tsx'
 import { RegisterDatabase } from './database-registration.tsx'
@@ -46,8 +47,8 @@ import {
   isClusterId,
   nodesQuery,
 } from './keys.ts'
-import { credentialsPath, nodePath, serverPath, servingNode } from './model.ts'
-import { InfraPage, InfraSection, NodeStateBadge, ObjectLink } from './parts.tsx'
+import { credentialsPath, nodePath, servingNode } from './model.ts'
+import { InfraPage, InfraSection, NodeStateBadge, ObjectLink, ServerRef } from './parts.tsx'
 import { RetireDatabaseButton, RetiredBadge, RetirementSection } from './retirement.tsx'
 import { RotateCredential } from './rotate-credential.tsx'
 
@@ -179,11 +180,7 @@ function ClusterFacts({ cluster }: { readonly cluster: Cluster }): ReactNode {
             cluster.serverId === null ? (
               t('infra.value.none')
             ) : (
-              <ObjectLink
-                href={serverPath(cluster.serverId)}
-                text={cluster.serverId}
-                label={t('infra.clusters.column.server')}
-              />
+              <ServerRef serverId={cluster.serverId} label={t('infra.clusters.column.server')} />
             ),
         },
         {
@@ -248,6 +245,13 @@ function ClusterSections({
         description={t('infra.cluster.tier.description')}
       >
         <DeclareTierForm cluster={cluster} />
+      </InfraSection>
+      <InfraSection
+        id="cluster-administration"
+        title={t('clusterAdmin.title')}
+        description={t('clusterAdmin.description')}
+      >
+        <ClusterAdministration cluster={cluster} />
       </InfraSection>
       <InfraSection id="cluster-placements" title={t('infra.cluster.placements.title')}>
         <Placements cluster={cluster} />
@@ -758,16 +762,36 @@ function CredentialsHandOff({
   readonly tier: 'prod' | 'nonprod'
 }): ReactNode {
   const Link = useLinkComponent()
+  const { client } = useApi()
+  // Which roles already have an active password (maturation DBX, UXT-2 F6/F7): those are rotated,
+  // the others set for the first time, and before the confirmation only the observer.
+  const credentials = useQuery(credentialListQuery(client, cluster.id))
+  const activeRoles = new Set(
+    (credentials.data?.items ?? []).filter((c) => c.state === 'active').map((c) => c.accessRole),
+  )
+  const confirmed = cluster.state === 'active'
   return (
     <ul className="flex flex-col gap-1 text-sm">
+      {!confirmed && cluster.managementMode !== 'agent' ? (
+        <li className="text-foreground-light" data-credential-order="">
+          {t('infra.cluster.credentials.order')}
+        </li>
+      ) : null}
       {ACCESS_ROLES.map((role: AccessRole) => {
         const href = credentialsPath(cluster.id, role)
+        const waits = !confirmed && role !== 'observer'
         return (
-          <li key={role} className="flex flex-wrap items-center gap-2">
+          <li key={role} className="flex flex-wrap items-center gap-2" data-credential-role={role}>
             <code className="font-mono text-xs">{`exponetdb_${role}`}</code>
-            {href === undefined ? null : (
+            {href === undefined ? null : waits ? (
+              <span className="text-xs text-foreground-light">
+                {t('infra.cluster.credentials.afterConfirm')}
+              </span>
+            ) : activeRoles.has(role) && credentials.data?.handOver?.mode !== 'staged' ? null : (
               <Link href={href} className="text-primary underline focus-ring">
-                {t('infra.cluster.credentials.link', { role })}
+                {activeRoles.has(role)
+                  ? t('infra.cluster.credentials.rotateLink', { role })
+                  : t('infra.cluster.credentials.link', { role })}
               </Link>
             )}
             <RotateCredential cluster={cluster} role={role} tier={tier} />

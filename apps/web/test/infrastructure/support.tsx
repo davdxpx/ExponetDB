@@ -41,6 +41,7 @@ export const NODE = 'nod_01M4S9000000000000000000N1'
 export const PLAN = 'pln_01M4S9000000000000000000P1'
 export const ENROLL_PLAN = 'pln_01M4S9000000000000000000P2'
 export const TOKEN_ID = 'ent_01M4S9000000000000000000E1'
+export const ENROLL_OP = 'op_01M4S9000000000000000000Q1'
 export const TARGET = 'tgt_01M4S9000000000000000000T1'
 export const OP = 'op_01M4S9000000000000000000O1'
 export const TOKEN = `exdbt1.${'Q'.repeat(60)}`
@@ -238,8 +239,30 @@ export function enrollPlan(over: Partial<PlanRead> = {}): PlanRead {
     approvals: { given: 0, required: 0 },
     overriddenRules: [],
     change: { content: { serverId: SERVER, tokenId: TOKEN_ID }, analysis: {} },
+    operationId: ENROLL_OP,
     ...over,
   } as PlanRead
+}
+
+/** The `node.enroll` operation of `enrollPlan` (succeeded just now unless `over` says otherwise). */
+export function enrollOperation(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: ENROLL_OP,
+    kind: 'node.enroll',
+    planId: ENROLL_PLAN,
+    state: 'succeeded',
+    applyOutcome: 'applied',
+    verificationOutcome: 'passed',
+    subject: { targetId: null, targetPath: null, clusterId: null, nodeId: null, tier: null },
+    actor: { identityId: IDENTITY, kind: 'human', via: 'web' },
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    waitingFor: null,
+    approvalUrl: null,
+    errorCode: null,
+    steps: [],
+    ...over,
+  }
 }
 
 export interface Sent {
@@ -280,8 +303,14 @@ export class World {
   bootstrap: ClusterBootstrapSql = bootstrapSql()
   servers: Server[] = [server()]
   serversNextCursor: string | null = null
+  /** The page after `serversNextCursor` (asked for with `cursor=`). */
+  serversNextPage: Server[] = []
   clustersNextCursor: string | null = null
+  /** The page after `clustersNextCursor`. */
+  clustersNextPage: Cluster[] = []
   nodesNextCursor: string | null = null
+  /** The page after `nodesNextCursor`. */
+  nodesNextPage: Node[] = []
   databasesTruncated = false
   endpointsTruncated = false
   clusters: Cluster[] = [cluster()]
@@ -291,6 +320,12 @@ export class World {
   jobsNextCursor: string | null = null
   certs: NodeCertificates = certificates()
   enrollPlans: PlanRead[] = []
+  /** The scopes of a permission in `me`; a permission not here is held globally. */
+  readonly permissionScopes = new Map<Permission, unknown[]>()
+  /** `GET /clusters/{id}/credentials`: versions and states only. */
+  credentialItems: Record<string, unknown>[] = []
+  /** Operations by id (`GET /operations/{id}`); the enrollment's succeeded one by default. */
+  readonly operations = new Map<string, Record<string, unknown>>([[ENROLL_OP, enrollOperation()]])
   databases: DatabaseView[] = []
   endpoints: EndpointView[] = []
   targets: TargetSummary[] = []
@@ -299,6 +334,12 @@ export class World {
   readonly retirements = new Map<string, unknown>()
   /** The reveal answers once; a second reveal is refused like an unknown token. */
   revealed = false
+  /**
+   * `GET /enrollment-tokens` (maturation DBX): the token of `enrollPlan` as the server lists it.
+   * `auto` follows the reveal (revealable, then revealed); `none` lists no token of the caller.
+   */
+  tokenState: 'auto' | 'none' | 'revealable' | 'reveal_window_over' | 'used' | 'expired' = 'auto'
+  tokenRevealUntil = new Date(Date.now() + 20 * 60_000).toISOString()
   /** Answers that fail, by a substring of `METHOD path` (first match wins). */
   readonly failures = new Map<string, FailureSpec>()
   /** Paths (`METHOD /api/v1/...`, exact) that never answer. */
@@ -344,7 +385,7 @@ function me(world: World) {
     bindings: [],
     effectivePermissions: world.permissions.map((permission) => ({
       permission,
-      scopes: [{ kind: 'global' }],
+      scopes: world.permissionScopes.get(permission) ?? [{ kind: 'global' }],
     })),
   }
 }
@@ -378,6 +419,12 @@ export function answer(world: World, sent: Sent): Response | Promise<Response> {
 
 function read(world: World, p: string, url: URL): Response {
   if (p === '/api/v1/servers') {
+    if (
+      world.serversNextCursor !== null &&
+      url.searchParams.get('cursor') === world.serversNextCursor
+    ) {
+      return json(200, { items: world.serversNextPage, nextCursor: null })
+    }
     return json(200, { items: world.servers, nextCursor: world.serversNextCursor })
   }
   let m = /^\/api\/v1\/servers\/([^/]+)$/.exec(p)
@@ -385,8 +432,15 @@ function read(world: World, p: string, url: URL): Response {
     const found = world.servers.find((s) => s.id === m?.[1])
     return found === undefined ? problem(404, 'NOT_FOUND', 'Not found.') : json(200, found)
   }
-  if (p === '/api/v1/clusters')
+  if (p === '/api/v1/clusters') {
+    if (
+      world.clustersNextCursor !== null &&
+      url.searchParams.get('cursor') === world.clustersNextCursor
+    ) {
+      return json(200, { items: world.clustersNextPage, nextCursor: null })
+    }
     return json(200, { items: world.clusters, nextCursor: world.clustersNextCursor })
+  }
   m = /^\/api\/v1\/clusters\/([^/]+)$/.exec(p)
   if (m !== null) {
     const found = world.clusters.find((c) => c.id === m?.[1])
@@ -405,8 +459,15 @@ function read(world: World, p: string, url: URL): Response {
     return json(200, { items: world.endpoints, truncated: world.endpointsTruncated })
   }
   if (p === '/api/v1/targets') return json(200, { items: world.targets, nextCursor: null })
-  if (p === '/api/v1/nodes')
+  if (p === '/api/v1/nodes') {
+    if (
+      world.nodesNextCursor !== null &&
+      url.searchParams.get('cursor') === world.nodesNextCursor
+    ) {
+      return json(200, { items: world.nodesNextPage, nextCursor: null })
+    }
     return json(200, { items: world.nodes, nextCursor: world.nodesNextCursor })
+  }
   if (p === '/api/v1/nodes/certificates') return json(200, world.certs)
   m = /^\/api\/v1\/nodes\/([^/]+)$/.exec(p)
   if (m !== null) {
@@ -420,6 +481,41 @@ function read(world: World, p: string, url: URL): Response {
   if (/^\/api\/v1\/nodes\/[^/]+\/observations$/.test(p)) {
     return json(200, { items: world.observations })
   }
+  if (/^\/api\/v1\/clusters\/[^/]+\/credentials$/.test(p)) {
+    const mode = world.clusters[0]?.managementMode === 'agent' ? 'node' : 'staged'
+    return json(200, {
+      items: world.credentialItems,
+      truncated: false,
+      handOver: { mode, waitSeconds: 86_400, fastCheckSeconds: 600, slowCheckSeconds: 300 },
+    })
+  }
+  if (p === '/api/v1/enrollment-tokens') {
+    const state =
+      world.tokenState === 'auto' ? (world.revealed ? 'revealed' : 'revealable') : world.tokenState
+    return json(200, {
+      items:
+        state === 'none'
+          ? []
+          : [
+              {
+                tokenId: TOKEN_ID,
+                serverId: SERVER,
+                operationId: ENROLL_OP,
+                state,
+                revealUntil: world.tokenRevealUntil,
+                expiresAt: null,
+              },
+            ],
+      truncated: false,
+      source: 'live',
+      observedAt: new Date().toISOString(),
+    })
+  }
+  m = /^\/api\/v1\/operations\/([^/]+)$/.exec(p)
+  if (m !== null) {
+    const op = world.operations.get(m[1] ?? '')
+    return op === undefined ? problem(404, 'NOT_FOUND', 'Not found.') : json(200, op)
+  }
   if (p === '/api/v1/plans' && url.searchParams.get('kind') === 'node.enroll') {
     return json(200, { items: world.enrollPlans, nextCursor: null })
   }
@@ -429,6 +525,12 @@ function read(world: World, p: string, url: URL): Response {
 function change(world: World, p: string): Response {
   if (p === '/api/v1/servers') return json(201, planView('registry.server.create'))
   if (p === '/api/v1/clusters') return json(201, planView('registry.cluster.register'))
+  if (/^\/api\/v1\/clusters\/[^/]+\/memory-limit$/.test(p)) {
+    return json(201, planView('registry.cluster.declare_memory_limit'))
+  }
+  if (/^\/api\/v1\/clusters\/[^/]+\/agent-adoption$/.test(p)) {
+    return json(201, planView('registry.cluster.adopt_agent'))
+  }
   if (/^\/api\/v1\/clusters\/[^/]+\/databases$/.test(p)) {
     return json(201, planView('registry.database.register'))
   }

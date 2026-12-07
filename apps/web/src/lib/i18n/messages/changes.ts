@@ -120,6 +120,13 @@ export const changesMessages = {
   'changes.error.title': 'Error code',
   'changes.error.unknownCode':
     'This version of the Web App does not know this code. Look it up in the error catalog.',
+  'changes.error.reason': 'Why:',
+  'changes.error.remediation': 'What to do:',
+  'changes.error.openCertificates': 'Open the certificates page (agent PKI state)',
+  'changes.reason.node_pki_not_initialized':
+    'The agent PKI of this installation is not initialized, so no enrollment token can be created.',
+  'changes.reason.job_key_not_active': 'No job-signing key of the agent PKI is active.',
+  'changes.reason.server_retired': 'The server was retired.',
   'changes.migrations.title': 'Migrations of this operation',
   'changes.migrations.migration': 'Migration',
   'changes.migrations.error': 'Error',
@@ -275,14 +282,8 @@ export const changesMessages = {
   'promote.evidence.noEnvironment':
     '{destination} has no evidence environment: it refuses the plan unless break-glass applies.',
   'promote.plan.button': 'Plan on {environment}',
-  'promote.plan.title': 'Plan on {environment}?',
-  'promote.plan.description':
-    'ExponetDB creates a plan for the selected bundles ({count}) on this target, orders them by their dependencies and opens the plan for review. Nothing runs until the plan is approved and applied.',
-  'promote.plan.action': 'Create plan',
   'promote.plan.warnings':
     '{count} of these bundles have no verified evidence for {environment} in the mirror. The plan shows the policy decision.',
-  'promote.plan.serverDecides':
-    'From the Control Store mirror. The server reads the target and the evidence environment again when it plans, and decides.',
   'promote.plan.none': 'Select the bundles to plan.',
   'promote.plan.count': '{count} selected.',
   'promote.plan.tooMany': 'At most {max} bundles go into one plan. Select fewer.',

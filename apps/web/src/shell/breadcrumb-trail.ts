@@ -1,7 +1,8 @@
 import type { PageBreadcrumbItem } from '@exponetdb/ui-patterns'
 import { isSchemaKind, isSlug, parseTargetParams } from '../features/target/params.ts'
+import { t } from '../lib/i18n/i18n.ts'
 import { ULID } from '../lib/navigation/links.ts'
-import { GLOBAL_NAV, NAV_SECTIONS, TARGET_NAV, targetHref } from './navigation.ts'
+import { GLOBAL_NAV, NAV_SECTIONS, projectHref, TARGET_NAV, targetHref } from './navigation.ts'
 
 /**
  * The breadcrumb trail of a detail page, derived from the route that is
@@ -58,6 +59,24 @@ const ID_TRAILS: ReadonlyMap<string, IdTrail> = new Map<string, IdTrail>(
       section: { label: sectionLabel('infrastructure'), href: '/infrastructure/servers' },
       list: { label: pageLabel('clusters'), href: '/infrastructure/clusters' },
     },
+    '/_app/access/people/$identityId': {
+      param: 'identityId',
+      prefix: 'idn',
+      section: { label: sectionLabel('access'), href: '/access/people' },
+      list: { label: pageLabel('people'), href: '/access/people' },
+    },
+    '/_app/access/service-accounts/$identityId': {
+      param: 'identityId',
+      prefix: 'idn',
+      section: { label: sectionLabel('access'), href: '/access/people' },
+      list: { label: pageLabel('service-accounts'), href: '/access/service-accounts' },
+    },
+    '/_app/access/oauth-clients/$oauthClientId': {
+      param: 'oauthClientId',
+      prefix: 'cli',
+      section: { label: sectionLabel('access'), href: '/access/people' },
+      list: { label: pageLabel('oauth-clients'), href: '/access/oauth-clients' },
+    },
     '/_app/infrastructure/nodes/$nodeId': {
       param: 'nodeId',
       prefix: 'nod',
@@ -68,7 +87,8 @@ const ID_TRAILS: ReadonlyMap<string, IdTrail> = new Map<string, IdTrail>(
 )
 
 const TARGET_KIND_ROUTE = '/_app/t/$product/$project/$environment/schema/$kind'
-const PROJECT_ROUTE = '/_app/p/$product/$project'
+const PROJECT_ROUTE = '/_app/p/$product/$project/'
+const EXECUTION_ROLES_ROUTE = '/_app/p/$product/$project/execution-roles'
 
 function idOf(prefix: string, value: unknown): string | undefined {
   return typeof value === 'string' && new RegExp(`^${prefix}_${ULID}$`).test(value)
@@ -101,13 +121,16 @@ export function breadcrumbTrail(
     if (id === undefined) return undefined
     return withoutRepeatedLinks([idTrail.section, idTrail.list, { label: id }])
   }
-  if (routeId === PROJECT_ROUTE) {
+  if (routeId === PROJECT_ROUTE || routeId === EXECUTION_ROLES_ROUTE) {
     const product = params['product']
     const project = params['project']
     if (!isSlug(product) || !isSlug(project)) return undefined
+    const projects = { label: sectionLabel('projects'), href: '/projects' }
+    if (routeId === PROJECT_ROUTE) return [projects, { label: `${product}/${project}` }]
     return [
-      { label: sectionLabel('projects'), href: '/projects' },
-      { label: `${product}/${project}` },
+      projects,
+      { label: `${product}/${project}`, href: projectHref(product, project) },
+      { label: t('executionRoles.title') },
     ]
   }
   if (routeId === TARGET_KIND_ROUTE) {

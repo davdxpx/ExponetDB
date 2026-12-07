@@ -9,26 +9,29 @@ import {
   s3CheckpointExporter,
   verifyAuditChain,
 } from '@exponetdb/audit'
-import { oauth, pruneAuthState } from '@exponetdb/auth'
+import { expireRoleBindings, oauth, pruneAuthState } from '@exponetdb/auth'
 import { maintainDrillFindings } from '@exponetdb/backups'
 import {
   type ControlStore,
   claimDueTask,
   finishTask,
+  overdueTasks,
   pruneHeartbeats,
   registerTasks,
   releaseTasks,
+  renewTask,
   taskStates,
 } from '@exponetdb/control-store'
 import type { InstallationId, ProcessInstanceId, SecretId } from '@exponetdb/kernel'
 import { bindPendingNodes, judgeCompletions, sweepJobs } from '@exponetdb/nodes'
-import { type Gauge, type HealthCheck, pass, warn } from '@exponetdb/observability'
+import { describeError, type Gauge, type HealthCheck, pass, warn } from '@exponetdb/observability'
 import {
   expireAwaitingApprovals,
   expirePlans,
   pruneIdempotencyKeys,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
+import { attemptDueDeliveries, runBreakGlassLifecycle, webhookFetch } from '@exponetdb/registry'
 import { type Keyring, rewrapBatch } from '@exponetdb/secrets'
 import type { AuditExportConfig } from '../config/env.ts'
 import { type OperationalCounts, operationalGauges, readOperationalCounts } from './ops-metrics.ts'
@@ -52,6 +55,11 @@ export interface TaskContext {
   readonly state: WorkerTaskState
   /** Wave 4: credential verification, health sampling, scheduled drift checks, sample partitions. */
   readonly observation?: ObservationTasks
+  /**
+   * Aborted when the running task's lease was lost (REV-STAB F5): another worker may run the task
+   * now, so a task that can stop part-way (the audit chain verification) stops at its next batch.
+   */
+  readonly signal?: AbortSignal
 }
 
 export interface WorkerTaskState {
@@ -67,6 +75,23 @@ interface TaskDefinition {
 
 const MINUTE = 60
 const HOUR = 3600
+
+/** The lease a maintenance task is claimed with, renewed while it runs (STB-08). */
+export const TASK_LEASE_SECONDS = 300
+const TASK_RENEW_MS = 60_000
+/**
+ * How long a task may run before readiness says it hangs (STB-08). A task is never abandoned or
+ * run twice for running long: its lease is renewed while its worker lives, and the overrun is
+ * reported (`maintenance_task_overdue`, `maintenance.task_overdue`,
+ * `exdb_maintenance_task_running_seconds`).
+ */
+const TASK_BUDGET_SECONDS: Readonly<Record<string, number>> = {
+  'audit.verify_full': 2 * HOUR,
+  'audit.verify_incremental': 30 * MINUTE,
+}
+export function taskBudgetSeconds(task: string): number {
+  return TASK_BUDGET_SECONDS[task] ?? 15 * MINUTE
+}
 
 export function checkpointExporter(config: AuditExportConfig): CheckpointExporter | undefined {
   switch (config.kind) {
@@ -116,10 +141,10 @@ async function verify(
     )
     fromCheckpointSeq = rows[0]?.intOrNull('seq') ?? undefined
   }
-  const result = await verifyAuditChain(
-    ctx.store,
-    fromCheckpointSeq === undefined ? {} : { fromCheckpointSeq },
-  )
+  const result = await verifyAuditChain(ctx.store, {
+    ...(fromCheckpointSeq === undefined ? {} : { fromCheckpointSeq }),
+    ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+  })
   const ok = result.ok || (!result.ok && result.reason === 'empty_chain')
   ctx.state.lastVerification = { scope, ok }
   verifiedGauge(ctx).set({ scope }, ok ? 1 : 0)
@@ -273,6 +298,16 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
     },
   },
   {
+    // Maturation F-2 (authorization.md §3.2): a lapsed binding already grants nothing;
+    // the sweep marks it revoked (reason expired) and audits it.
+    name: 'access.bindings_expire',
+    intervalSeconds: MINUTE,
+    run: async (ctx) => {
+      await expireRoleBindings(ctx.store, ctx.runtime.clock, { limit: 500 })
+      return undefined
+    },
+  },
+  {
     name: 'idempotency.prune',
     intervalSeconds: HOUR,
     run: async (ctx) => {
@@ -305,6 +340,37 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
     },
   },
   { name: 'secrets.rewrap', intervalSeconds: 10 * MINUTE, run: rewrap },
+  // ----- break-glass v2 (maturation BG; break-glass.md §8.5, §8.8) -----
+  {
+    name: 'breakglass.lifecycle',
+    intervalSeconds: MINUTE,
+    run: async (ctx) => {
+      const run = await runBreakGlassLifecycle(ctx.store, ctx.runtime.clock)
+      if (run.escalated > 0 || run.reviewsOverdue > 0) {
+        ctx.runtime.logger.warn('breakglass.lifecycle.attention', { ...run })
+      }
+      return undefined
+    },
+  },
+  {
+    // The notification outbox: external deliveries are attempted here only, retried with backoff.
+    name: 'notify.deliver',
+    intervalSeconds: 15,
+    run: async (ctx) => {
+      const run = await attemptDueDeliveries(ctx.store, ctx.keyring, {
+        // Resolved, checked and pinned to a public address (REV-BG F-5).
+        fetch: webhookFetch,
+        clock: ctx.runtime.clock,
+      })
+      if (run.failed > 0 || run.abandoned.length > 0) {
+        ctx.runtime.logger.warn('notify.deliveries_failed', {
+          failed: run.failed,
+          abandoned: run.abandoned.length,
+        })
+      }
+      return undefined
+    },
+  },
   // ----- Wave 4: observation of registered targets -----
   {
     name: 'registry.credentials.verify',
@@ -407,15 +473,39 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
         if (stopped) {
           return
         }
-        const name = await claimDueTask(ctx.store, workerId, names, 300)
+        const name = await claimDueTask(ctx.store, workerId, names, TASK_LEASE_SECONDS)
         const task = WORKER_TASKS.find((t) => t.name === name)
         if (task === undefined) {
           return
         }
         let outcome: 'succeeded' | 'failed' | 'skipped' = 'succeeded'
         let reason: string | null = null
+        // STB-08: the lease is renewed while the task runs, so no other worker runs it a second
+        // time; past its budget the overrun is logged once (readiness reports it as well).
+        const started = performance.now()
+        let overdueLogged = false
+        // REV-STAB F5: a renewal the store refuses means the lease is gone (another worker may
+        // run the task now): the task is told through its signal and stops where it can.
+        const lease = new AbortController()
+        const renewal = setInterval(() => {
+          void renewTask(ctx.store, task.name, workerId, TASK_LEASE_SECONDS)
+            .catch(() => true)
+            .then((held) => {
+              if (!held && !lease.signal.aborted) {
+                ctx.runtime.logger.warn('maintenance.lease_lost', { task: task.name })
+                lease.abort(new TaskFailure('lease_lost'))
+              }
+            })
+          if (!overdueLogged && performance.now() - started > taskBudgetSeconds(task.name) * 1000) {
+            overdueLogged = true
+            ctx.runtime.logger.warn('maintenance.task_overdue', {
+              task: task.name,
+              durationMs: Math.round(performance.now() - started),
+            })
+          }
+        }, TASK_RENEW_MS)
         try {
-          const skipped = await task.run(ctx)
+          const skipped = await task.run({ ...ctx, signal: lease.signal })
           if (skipped !== undefined) {
             outcome = 'skipped'
             reason = skipped
@@ -424,6 +514,8 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
           outcome = 'failed'
           reason = error instanceof TaskFailure ? error.reason : 'task_failed'
           ctx.runtime.logger.warn('maintenance.task_failed', { task: task.name, reason })
+        } finally {
+          clearInterval(renewal)
         }
         runs.inc({ task: task.name, outcome })
         const next =
@@ -431,9 +523,7 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
         await finishTask(ctx.store, task.name, workerId, outcome, reason, next)
       }
     } catch (error) {
-      ctx.runtime.logger.warn('maintenance.loop_failed', {
-        code: error instanceof Error ? error.name : 'unknown',
-      })
+      ctx.runtime.logger.warn('maintenance.loop_failed', { ...describeError(error) })
     }
   }
 
@@ -487,7 +577,10 @@ export function workerChecks(ctx: TaskContext): readonly HealthCheck[] {
       severity: 'degrading',
       run: async () => {
         const failing = (await taskStates(ctx.store)).filter((t) => t.consecutiveFailures >= 3)
-        return failing.length > 0 ? warn('maintenance_failing') : pass()
+        if (failing.length > 0) return warn('maintenance_failing')
+        // STB-08: a task that hangs is not a failure until it ends; it is visible here meanwhile.
+        const overdue = await overdueTasks(ctx.store, taskBudgetSeconds)
+        return overdue.length > 0 ? warn('maintenance_task_overdue') : pass()
       },
     },
   ]

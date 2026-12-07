@@ -60,10 +60,14 @@ export interface Sent {
 export class World {
   readonly plans = new Map<string, PlanRead>()
   queue: ApprovalQueueItem[] = []
+  /** Permissions of the signed-in person, each held globally. */
+  permissions: string[] = []
   readonly operations = new Map<string, OperationRead>()
   readonly stepUps = new Map<string, StepUp>()
   readonly credentials = new Map<string, CredentialView[]>()
   credentialsTruncated = false
+  /** The hand-over rule the credential list names (maturation DBX): staged unless a test says node. */
+  handOverMode: 'staged' | 'node' | undefined = 'staged'
   /** The cursor the plan list answers with (a longer list than one read returns). */
   plansNextCursor: string | null = null
   /** Pages of `GET /plans` by cursor (`''` is the first page); when empty, `plans` answers. */
@@ -103,6 +107,12 @@ export class World {
     notBefore: '2026-10-13T08:05:00.000Z',
   })
   submitVersion = 2
+  /** What `GET /approvals/impact` answers (maturation P7); a 404 when unset. */
+  impact: ((operationIds: readonly string[]) => unknown) | undefined = undefined
+  /** Authorization windows (maturation D-8) the fake answers with. */
+  windows: Record<string, unknown>[] = []
+  /** What `GET /authorization-windows/preview` answers; a 404 when unset. */
+  windowPreview: ((planIds: readonly string[]) => unknown) | undefined = undefined
 
   /** The requests that were not the session read. */
   get apiRequests(): Sent[] {
@@ -138,7 +148,7 @@ function json(status: number, body: unknown): Response {
 
 const NOT_FOUND = (code = 'NOT_FOUND') => json(404, { code, message: 'Not found.' })
 
-function me() {
+function me(world: World) {
   return {
     identity: {
       id: IDENTITY,
@@ -150,7 +160,10 @@ function me() {
     },
     session: {},
     bindings: [],
-    effectivePermissions: [],
+    effectivePermissions: world.permissions.map((permission) => ({
+      permission,
+      scopes: [{ kind: 'global' }],
+    })),
   }
 }
 
@@ -166,7 +179,7 @@ export function answer(world: World, sent: Sent): Response {
   }
   const url = new URL(path, 'http://localhost')
   const p = url.pathname
-  if (p === '/api/v1/me') return json(200, me())
+  if (p === '/api/v1/me') return json(200, me(world))
   if (p === '/auth/reauth/totp' && method === 'POST') {
     const code = (sent.body as { code?: string } | undefined)?.code ?? ''
     return world.proof(code)
@@ -177,6 +190,58 @@ export function answer(world: World, sent: Sent): Response {
     return json(403, { code: 'REAUTH_REQUIRED', message: 'Confirm it is you.' })
   }
   if (p === '/api/v1/approvals' && method === 'GET') return json(200, { items: world.queue })
+  if (p === '/api/v1/authorization-windows' && method === 'GET') {
+    return json(200, { items: world.windows })
+  }
+  if (p === '/api/v1/authorization-windows/preview' && method === 'GET') {
+    const answer = world.windowPreview?.((url.searchParams.get('plans') ?? '').split(','))
+    return answer === undefined ? NOT_FOUND('PLAN_NOT_FOUND') : json(200, answer)
+  }
+  if (p === '/api/v1/authorization-windows' && method === 'POST') {
+    const body = sent.body as { plans: { planId: string; planHash: string }[]; digest: string }
+    const created = {
+      id: 'awn_01M4S9000000000000000000WW',
+      client: 'web',
+      maxClass: 'high',
+      tiers: ['prod'],
+      actions: ['plan.apply'],
+      digest: body.digest,
+      createdAt: '2026-10-13T08:05:00.000Z',
+      expiresAt: '2026-10-13T08:20:00.000Z',
+      revokedAt: null,
+      maxUses: body.plans.length,
+      uses: 0,
+      state: 'active',
+      plans: body.plans.map((p2) => ({ ...p2, usedAt: null })),
+    }
+    world.windows = [created, ...world.windows]
+    return json(201, created)
+  }
+  const revokeMatch = /^\/api\/v1\/authorization-windows\/([^/]+)\/revoke$/.exec(p)
+  if (revokeMatch !== null && method === 'POST') {
+    const id = revokeMatch[1]
+    world.windows = world.windows.map((w2) =>
+      w2['id'] === id ? { ...w2, state: 'revoked', revokedAt: '2026-10-13T08:06:00.000Z' } : w2,
+    )
+    const found = world.windows.find((w2) => w2['id'] === id)
+    return found === undefined ? NOT_FOUND() : json(200, found)
+  }
+  if (p === '/api/v1/approvals/impact' && method === 'GET') {
+    const ids = (url.searchParams.get('operations') ?? '').split(',')
+    const answer = world.impact?.(ids)
+    return answer === undefined ? NOT_FOUND() : json(200, answer)
+  }
+  if (p === '/api/v1/approvals/batch-approve' && method === 'POST') {
+    const body = sent.body as { items: { operationId: string; planHash: string }[]; digest: string }
+    return json(200, {
+      digest: body.digest,
+      items: body.items.map((item) => ({
+        operationId: item.operationId,
+        state: 'queued',
+        approval: world.approvalAnswer(item.operationId, item),
+      })),
+    })
+  }
   let m = /^\/api\/v1\/approvals\/([^/]+)\/(approve|reject)$/.exec(p)
   if (m !== null && method === 'POST') {
     const body = sent.body as { planHash: string }
@@ -265,7 +330,20 @@ export function answer(world: World, sent: Sent): Response {
     const items = world.credentials.get(decodeURIComponent(m[1] ?? ''))
     return items === undefined
       ? NOT_FOUND('CLUSTER_NOT_FOUND')
-      : json(200, { items, truncated: world.credentialsTruncated })
+      : json(200, {
+          items,
+          truncated: world.credentialsTruncated,
+          ...(world.handOverMode === undefined
+            ? {}
+            : {
+                handOver: {
+                  mode: world.handOverMode,
+                  waitSeconds: 86_400,
+                  fastCheckSeconds: 600,
+                  slowCheckSeconds: 300,
+                },
+              }),
+        })
   }
   m = /^\/api\/v1\/clusters\/([^/]+)\/credentials\/([^/]+)$/.exec(p)
   if (m !== null && method === 'POST') {

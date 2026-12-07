@@ -18,10 +18,18 @@ import {
   registerProcess,
 } from '@exponetdb/control-store'
 import { newId, type ProcessInstanceId } from '@exponetdb/kernel'
-import { fail, type HealthCheck, pass, Readiness, SafeError, warn } from '@exponetdb/observability'
+import {
+  fail,
+  type HealthCheck,
+  type MetricsRegistry,
+  pass,
+  Readiness,
+  SafeError,
+  warn,
+} from '@exponetdb/observability'
 import { type Keyring, keyringStatus, loadKeyring } from '@exponetdb/secrets'
 import { BUILD } from '../config/build-info.ts'
-import type { RoleConfig } from '../config/env.ts'
+import { controlStoreTransportFinding, type RoleConfig } from '../config/env.ts'
 import { openStore, type Runtime } from './runtime.ts'
 
 /**
@@ -78,6 +86,15 @@ export async function composeRole(
   }
   const bundles = await loadBundleSet()
   const store = openStore(runtime, config.controlStoreUrl, PROCESS_ROLE_LOGIN[config.role])
+  // SEC-07 (staged): an unverified connection to a Control Store on another host still starts,
+  // told once at startup and kept as a readiness finding until it is fixed or acknowledged.
+  const transportFinding = controlStoreTransportFinding(config.controlStoreTransport)
+  if (transportFinding !== undefined) {
+    runtime.logger.warn('startup.control_store_transport', {
+      component: 'control_store',
+      reason: transportFinding,
+    })
+  }
   const processId = newId('prc', runtime.clock.nowMs())
   const readiness = new Readiness(runtime.clock)
   const expected = expectedMigrations(bundles)
@@ -94,6 +111,12 @@ export async function composeRole(
         await store.query('readiness.ping', 'SELECT 1 AS one')
         return pass()
       },
+    },
+    {
+      // SEC-07: plaintext or unverified TLS to another host: degraded, never not ready.
+      name: 'control_store_transport',
+      severity: 'degrading',
+      run: async () => (transportFinding === undefined ? pass() : warn(transportFinding)),
     },
     {
       name: 'role_credential',
@@ -302,13 +325,30 @@ export async function composeRole(
 }
 
 /** serve: is any worker alive? (degrading: serve stays ready, operations would not progress). */
-export function liveWorkerCheck(store: ControlStore): HealthCheck {
+export function liveWorkerCheck(store: ControlStore, metrics?: MetricsRegistry): HealthCheck {
+  // STB-09: the worker refreshes the operational gauges itself, so they freeze with it; serve
+  // exports the age of the newest worker heartbeat (-1 when no worker ever beat) on its own.
+  const age = metrics?.gauge(
+    'exdb_worker_heartbeat_age_seconds',
+    'Seconds since the newest heartbeat of a running worker, as serve reads it (-1 for none).',
+    {},
+  )
   return {
     name: 'workers',
     severity: 'degrading',
-    run: async () =>
-      (await liveProcesses(store)).some((p) => p.role === 'worker')
+    run: async () => {
+      if (age !== undefined) {
+        const { rows } = await store.query(
+          'heartbeat.worker_age',
+          `SELECT floor(extract(epoch FROM clock_timestamp() - max(heartbeat_at)))::bigint AS s
+             FROM control.process_heartbeats WHERE role = 'worker' AND stopped_at IS NULL`,
+        )
+        const s = rows[0]?.textOrNull('s')
+        age.set({}, s === null || s === undefined ? -1 : Number(s))
+      }
+      return (await liveProcesses(store)).some((p) => p.role === 'worker')
         ? pass()
-        : warn('no_live_worker'),
+        : warn('no_live_worker')
+    },
   }
 }

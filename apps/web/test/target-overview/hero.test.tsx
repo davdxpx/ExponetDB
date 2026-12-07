@@ -26,7 +26,7 @@ describe('the top of a target overview', () => {
     mountApp(OVERVIEW, world)
     const block = await hero()
     expect(block).toHaveTextContent('17.2')
-    expect(within(block).getByRole('link', { name: /applied|No ledger/ })).toHaveAttribute(
+    expect(within(block).getByRole('link', { name: /applied|ledger/ })).toHaveAttribute(
       'href',
       '/t/shop/platform/staging/migrations',
     )

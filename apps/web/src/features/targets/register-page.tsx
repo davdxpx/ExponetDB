@@ -51,10 +51,12 @@ import {
   projectsQuery,
 } from './keys.ts'
 import {
-  credentialsPath,
+  clusterSectionPath,
   declaredTierOf,
   freeDatabases,
   registrationTier,
+  tierReason,
+  unfinishedRegistration,
 } from './register-model.ts'
 
 interface Values {
@@ -225,9 +227,9 @@ export function RegisterTargetPage(): ReactNode {
                   hint={
                     environment === undefined
                       ? undefined
-                      : t('register.environment.tier', {
-                          tier: environment.tier === 'prod' ? 'production' : 'non-production',
-                        })
+                      : environment.tier === 'prod'
+                        ? t('register.environment.tier', { tier: 'production' })
+                        : t('register.environment.tierNonprod')
                   }
                 />
               </CardContent>
@@ -256,16 +258,38 @@ export function RegisterTargetPage(): ReactNode {
                   label={t('register.database')}
                   placeholder={t('register.database.placeholder')}
                   none={t('register.database.none')}
+                  noneAction={
+                    cluster === undefined ? undefined : (
+                      <FreeDatabaseHint
+                        cluster={cluster}
+                        registered={(databases.data?.items ?? []).length}
+                      />
+                    )
+                  }
                   what={t('register.database')}
                   query={databases}
                   options={freeDatabases(databases.data?.items ?? []).map((d: DatabaseView) => ({
                     id: d.id,
-                    label: d.name,
+                    label: unfinishedRegistration(d)
+                      ? t('register.database.unfinishedOption', { name: d.name })
+                      : d.name,
                   }))}
                   form={form}
                   disabled={values.clusterId === ''}
                   partial={databases.data?.truncated === true}
                 />
+                {database !== undefined &&
+                database.placement !== null &&
+                unfinishedRegistration(database) ? (
+                  <UnfinishedRegistration
+                    targetId={database.placement.targetId}
+                    chosenPath={
+                      product !== undefined && project !== undefined && environment !== undefined
+                        ? `${product.slug}/${project.slug}/${environment.slug}`
+                        : undefined
+                    }
+                  />
+                ) : null}
                 <p className="text-sm text-foreground-light">{t('register.authority')}</p>
               </CardContent>
             </Card>
@@ -283,6 +307,13 @@ export function RegisterTargetPage(): ReactNode {
                       <UntrustedName name={environment.slug} mono label="environment" />
                       <TierChip tier={tier} />
                     </dd>
+                    {tierReason(environment.tier, cluster) === undefined ? null : (
+                      <dd className="col-span-2 text-foreground-light" data-tier-reason="">
+                        {tierReason(environment.tier, cluster) === 'cluster_prod'
+                          ? t('register.summary.tierClusterProd')
+                          : t('register.summary.tierClusterUndeclared')}
+                      </dd>
+                    )}
                     <dt className="text-foreground-light">{t('register.cluster')}</dt>
                     <dd>
                       <UntrustedName name={cluster.displayName} label="cluster" />
@@ -324,7 +355,7 @@ export function RegisterTargetPage(): ReactNode {
 function ClusterTier({ cluster }: { readonly cluster: Cluster }): ReactNode {
   const Link = useLinkComponent()
   const declared = declaredTierOf(cluster)
-  const credentials = credentialsPath(cluster.id)
+  const tierHref = clusterSectionPath(cluster.id, 'tier')
   return (
     <div data-declared={declared} className="flex flex-col gap-1 text-sm">
       <p className="flex flex-wrap items-center gap-2">
@@ -341,20 +372,78 @@ function ClusterTier({ cluster }: { readonly cluster: Cluster }): ReactNode {
           </>
         )}
       </p>
+      {/* The link opens the cluster's own tier section, not the list (UXT-2 F12). */}
       <p>
-        <Link href="/infrastructure/clusters" className="underline focus-ring">
-          {t('register.cluster.declare')}
+        <Link href={tierHref ?? '/infrastructure/clusters'} className="underline focus-ring">
+          {declared === 'undeclared'
+            ? t('register.cluster.declare')
+            : t('register.cluster.changeDeclaration')}
         </Link>
-        {credentials === undefined ? null : (
-          <>
-            {' · '}
-            <Link href={credentials} className="underline focus-ring">
-              {t('register.hint.credentialsLink')}
-            </Link>
-          </>
-        )}
       </p>
     </div>
+  )
+}
+
+/**
+ * A database placed for a registration that was not finished (UXT-2 round 2 F-N1): which target it
+ * resumes (its path when this person may read it) and that another path is refused.
+ */
+function UnfinishedRegistration({
+  targetId,
+  chosenPath,
+}: {
+  readonly targetId: string
+  readonly chosenPath: string | undefined
+}): ReactNode {
+  const { client } = useApi()
+  const target = useQuery({
+    queryKey: ['register', 'unfinished-target', targetId],
+    queryFn: ({ signal }) =>
+      client.operation('getTarget', { params: { target: targetId }, signal }),
+    enabled: /^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(targetId),
+    retry: false,
+  })
+  const path = target.data?.path
+  return (
+    <div role="note" className="flex flex-col gap-1 text-sm" data-unfinished-registration="">
+      <p>
+        {path === undefined
+          ? t('register.database.unfinishedUnknownPath')
+          : t('register.database.unfinished', { path })}
+      </p>
+      {path !== undefined && chosenPath !== undefined && chosenPath !== path ? (
+        <p className="text-warning">{t('register.database.unfinishedOtherPath', { path })}</p>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * What to do when a cluster has no database free to register (UXT-2 F12): databases are first
+ * registered on the cluster's page (a plan), and one already placed is a target. Links there.
+ */
+function FreeDatabaseHint({
+  cluster,
+  registered,
+}: {
+  readonly cluster: Cluster
+  readonly registered: number
+}): ReactNode {
+  const Link = useLinkComponent()
+  const href = clusterSectionPath(cluster.id, 'placements')
+  return (
+    <span className="flex flex-col gap-1" data-free-database-hint="">
+      <span>
+        {registered === 0
+          ? t('register.database.noneRegistered')
+          : t('register.database.allPlaced')}
+      </span>
+      {href === undefined ? null : (
+        <Link href={href} className="underline focus-ring">
+          {t('register.database.registerOnCluster')}
+        </Link>
+      )}
+    </span>
   )
 }
 

@@ -258,11 +258,16 @@ export async function acceptPlan(
       const code = REQUIREMENT_ERRORS[requirement.kind]
       // BACKUP_REQUIRED's catalog details name the age the policy asked for (VC-066); without them
       // the interface could not build the answer and replied 500.
+      // BREAK_GLASS_REQUIRED's catalog details name the rules to override: a concurrent acceptance
+      // that finds the grant used up by another one meanwhile is refused here, and without them it
+      // was answered 500 instead of BREAK_GLASS_REQUIRED.
       const details =
         requirement.kind === 'backup' &&
         /^P(?!$)(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+S)?)?$/.test(requirement.newerThan)
           ? { details: { newerThan: requirement.newerThan } }
-          : {}
+          : requirement.kind === 'break_glass' && requirement.rules.length > 0
+            ? { details: { rules: [...requirement.rules].slice(0, 32) } }
+            : {}
       return { status: 'refused', error: new OperationError(code, details) }
     }
   }

@@ -150,7 +150,10 @@ describe('ContentWrapper: the target read', () => {
 
 describe('ContentWrapper: the lifecycle of the target', () => {
   it('names a decommissioned target and offers the list of databases', () => {
-    showPlain({ target: ready(target({ state: 'decommissioned' })), requires: ['wave9'] })
+    showPlain({
+      target: ready(target({ state: 'decommissioned' })),
+      requires: ['target.reachable'],
+    })
     expect(
       screen.getByRole('heading', { level: 2, name: 'This target is decommissioned' }),
     ).toBeInTheDocument()
@@ -162,7 +165,7 @@ describe('ContentWrapper: the lifecycle of the target', () => {
   })
 
   it('names a suspended target before anything else the page needs', () => {
-    showPlain({ target: ready(target({ state: 'suspended' })), requires: ['wave9', 'od21'] })
+    showPlain({ target: ready(target({ state: 'suspended' })), requires: ['node.online', 'od21'] })
     expect(
       screen.getByRole('heading', { level: 2, name: 'This target is suspended' }),
     ).toBeInTheDocument()
@@ -175,15 +178,6 @@ describe('ContentWrapper: the lifecycle of the target', () => {
 })
 
 describe('ContentWrapper: pages that wait', () => {
-  it('shows "not available yet" for a page of Wave 9, with the page name', () => {
-    showPlain({ target: ready(target()), requires: ['wave9'], feature: 'Performance' })
-    expect(
-      screen.getByRole('heading', { level: 2, name: 'Performance is not available yet' }),
-    ).toBeInTheDocument()
-    expect(screen.getByText(/arrives with Wave 9/)).toBeInTheDocument()
-    expect(screen.queryByText(PAGE)).not.toBeInTheDocument()
-  })
-
   it('shows "not available yet" with the OD-21 copy for a page that waits for the decision', () => {
     showPlain({ target: ready(target()), requires: ['od21'], feature: 'Notifications' })
     expect(
@@ -436,7 +430,6 @@ describe('ContentWrapper: accessibility', () => {
       'suspended',
       { target: ready(target({ state: 'suspended' })), requires: ['target.reachable'] },
     ],
-    ['wave9', { target: ready(target()), requires: ['wave9'] }],
     ['od21', { target: ready(target()), requires: ['od21'] }],
     [
       'unreachable',

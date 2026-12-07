@@ -573,7 +573,17 @@ export const DatabaseViewSchema = z
       })
       .nullable(),
     placement: z
-      .object({ targetId: TargetIdSchema, generation: z.int().min(1) })
+      .object({
+        targetId: TargetIdSchema,
+        generation: z.int().min(1),
+        targetState: z
+          .enum(['registered', 'active', 'suspended', 'decommissioned'])
+          .optional()
+          .meta({
+            description:
+              'The lifecycle state of the placed target: `registered` means its registration is not finished (planning the registration of this database again with the same path resumes it); the other states are a real target.',
+          }),
+      })
       .nullable()
       .meta({ description: 'The target placed on this database now, if any.' }),
     createdAt: TimestampSchema,
@@ -609,14 +619,37 @@ export const CredentialViewSchema = z
           'cluster_identity_mismatch',
           'not_verified',
           'not_applied',
+          'cluster_change_not_seen',
         ],
       }),
     stateChangedAt: TimestampSchema,
+    waitUntil: TimestampSchema.nullable().optional().meta({
+      description:
+        'Maturation DBX, additive: for a pending version of a staged rotation (another version of the role is active, the cluster is external), when it stops waiting for the change on the cluster and fails with cluster_change_not_seen; null otherwise.',
+    }),
   })
   .meta({
     id: 'CredentialView',
     description: 'Credential metadata only: no password, no secret reference, no ciphertext.',
   })
+
+/** How a new password of an ExponetDB role reaches a cluster (maturation DBX, REV-DBX P2-1). */
+export const CredentialHandOverSchema = z
+  .object({
+    mode: z.enum(['staged', 'node']).meta({
+      description:
+        'staged (external cluster): hand the new password over first, it waits while the active one keeps working, then change it on the cluster; node (agent-managed): a rotation is the plan credential.rotate, the node sets the password; a person hands over only a first password.',
+    }),
+    waitSeconds: z.int().min(0).meta({ description: 'How long a staged version waits.' }),
+    fastCheckSeconds: z.int().min(0).meta({
+      description: 'A staged version is tried at every round this long after it was handed over…',
+    }),
+    slowCheckSeconds: z
+      .int()
+      .min(1)
+      .meta({ description: '…then once in each window of this length.' }),
+  })
+  .meta({ id: 'CredentialHandOver' })
 
 export const ClusterBootstrapSqlSchema = z
   .object({
@@ -805,6 +838,7 @@ export type DriftAcceptRequest = z.infer<typeof DriftAcceptRequestSchema>
 export type EndpointView = z.infer<typeof EndpointViewSchema>
 export type DatabaseView = z.infer<typeof DatabaseViewSchema>
 export type CredentialView = z.infer<typeof CredentialViewSchema>
+export type CredentialHandOver = z.infer<typeof CredentialHandOverSchema>
 export type ClusterBootstrapSql = z.infer<typeof ClusterBootstrapSqlSchema>
 export type ExecutionRoleBindingsRequest = z.infer<typeof ExecutionRoleBindingsRequestSchema>
 export type ExecutionRoleExceptionDeclareRequest = z.infer<

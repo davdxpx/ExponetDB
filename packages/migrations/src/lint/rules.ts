@@ -52,6 +52,14 @@ export const LINT_RULES = {
     'Remove the statement; cluster-level changes are node operations (postgres.roles.apply, postgres.extensions.apply, postgres.config.apply).',
     true,
   ),
+  search_path_temporary_schema: rule(
+    'search_path_temporary_schema',
+    'error',
+    'always',
+    'execution.searchPath names pg_temp: unqualified names then resolve to, and CREATE makes, session-private temporary objects that vanish after the apply (review REV-MIG round 3).',
+    'Remove pg_temp from execution.searchPath; qualify a temporary table you need (CREATE TEMP TABLE name …).',
+    true,
+  ),
   parse_error: rule(
     'parse_error',
     'error',
@@ -326,8 +334,8 @@ export const LINT_RULES = {
     'table_without_grant',
     'warn',
     'prod',
-    'A new table without an explicit GRANT in the same migration.',
-    'Grant exactly the privileges the application roles need; do not rely on default privileges.',
+    'A new table without an explicit GRANT in the same migration (or a later bundle of the same plan that depends on it).',
+    'Add GRANT … ON the table TO the application roles in up.sql of the same bundle (revise it: same id, next revision, if it is not applied anywhere yet), or in a dependent bundle planned together with it; do not rely on default privileges.',
   ),
   forbidden_schema: rule(
     'forbidden_schema',

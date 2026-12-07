@@ -48,7 +48,11 @@ the tier declaration): the CLI prints the address and a code and waits;
 confirm only commands you started. A change the CLI sees as production (on
 an undeclared cluster, everything is) also asks for a confirmation on the
 terminal, which `--yes` gives; `--yes` never replaces the browser
-confirmation.
+confirmation. **[DECIDED]** (maturation D-12, 2026-12-05) every apply the
+server sees as production (a production tier, or a target, cluster, node or
+server of unknown tier) asks for that browser confirmation when it comes
+from the CLI, or is covered by an authorization window the person created
+for it; several plans can share one confirmation through a window.
 
 ## 1. The server and the cluster
 
@@ -332,5 +336,5 @@ exponetdb cluster show cls_…  # mode agent
 | `REGISTRY_CONFLICT` `cluster_not_confirmed` | the cluster is still pending | `cluster confirm` first |
 | `REGISTRY_CONFLICT` `cluster_unmapped` | no node of the cluster's server reports its `system_identifier`, or the named node is on another server | check `node show`: is the agent on this host and does its report list the cluster? |
 | `REGISTRY_CONFLICT` `cluster_ambiguous` | the identifier is reported more than once (a standby, a copied data directory, two hosts) | remove the duplicate instance from the agent's configuration, or name the node |
-| `REGISTRY_CONFLICT` `node_not_served` | the node is revoked, not bound or without a heartbeat for four intervals | bring the agent back, then plan again |
+| `REGISTRY_CONFLICT` `node_not_served` | the node is revoked, not bound or without a heartbeat for four intervals | bring the agent back, then plan again (the refusal's remediation says this, not the naming advice of other registry conflicts; maturation DBX, UXT-2 round 2 F-N8) |
 | `PLAN_STALE` | the cluster or the node's report changed between plan and apply | plan again |

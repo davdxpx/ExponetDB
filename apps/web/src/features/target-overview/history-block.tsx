@@ -63,15 +63,18 @@ export function gapWords(gap: TargetHealthHistory['gaps'][number]): string {
   return gap.reason === null ? cause : `${cause} (${t(gapReasonKey(gap.reason)).toLowerCase()})`
 }
 
-const SERIES: readonly TimeSeriesSeries[] = SERIES_KEYS.map((key) => ({
-  key,
-  label: t(seriesLabelKey(key)),
-}))
+/**
+ * The chart's series and the breakdown's segments, labelled when they are drawn: a label made
+ * at module scope would read the message catalog before it is loaded (it loads beside the
+ * page, WEB-BUNDLE) and keep the raw key.
+ */
+function historySeries(): readonly TimeSeriesSeries[] {
+  return SERIES_KEYS.map((key) => ({ key, label: t(seriesLabelKey(key)) }))
+}
 
-const SEGMENTS: readonly BreakdownSegment[] = SERIES_KEYS.map((key) => ({
-  key,
-  label: t(seriesLabelKey(key)),
-}))
+function historySegments(): readonly BreakdownSegment[] {
+  return SERIES_KEYS.map((key) => ({ key, label: t(seriesLabelKey(key)) }))
+}
 
 /**
  * The health history: buckets with their worst state and counts as a chart, a
@@ -213,7 +216,7 @@ function HistoryBody({ history }: { readonly history: TargetHealthHistory }): Re
           source: 'sampled',
           observedAt: history.observedAt,
         }}
-        series={SERIES}
+        series={historySeries()}
         variant="line"
         emptyTitle={t('overview.history.chart.empty')}
         emptyDescription={t('overview.history.chart.emptyDescription')}
@@ -226,7 +229,7 @@ function HistoryBody({ history }: { readonly history: TargetHealthHistory }): Re
           source: 'sampled',
           observedAt: history.observedAt,
         }}
-        segments={SEGMENTS}
+        segments={historySegments()}
         height={120}
       />
       {history.firstSampleAt === null ? (

@@ -12,10 +12,11 @@ import {
   CollapsibleCardSection,
   readableValue,
   UntrustedName,
+  useLinkComponent,
   useResolvedNow,
 } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
-import { type ReactNode, useId, useState } from 'react'
+import { type ReactNode, useId } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
@@ -51,28 +52,37 @@ import { targetChoicesQuery } from './scope-reads.ts'
  */
 export function ApiKeysOverview({
   accounts,
+  filter = 'all',
+  onFilter = () => undefined,
 }: {
   /** The service accounts as the page read them, to name the accounts; undefined when that read gave none. */
   readonly accounts: readonly ServiceAccount[] | undefined
+  /** The state filter, from the page's address (`?keys=`); a set filter opens the section. */
+  readonly filter?: KeyStateFilter
+  readonly onFilter?: (next: KeyStateFilter) => void
 }): ReactNode {
   return (
     <CollapsibleCardSection
+      defaultOpen={filter !== 'all'}
       title={t('access.apiKeys.overview.title')}
       description={t('access.apiKeys.overview.description')}
     >
-      <ApiKeysTable accounts={accounts} />
+      <ApiKeysTable accounts={accounts} filter={filter} onFilter={onFilter} />
     </CollapsibleCardSection>
   )
 }
 
 function ApiKeysTable({
   accounts,
+  filter,
+  onFilter: setFilter,
 }: {
   readonly accounts: readonly ServiceAccount[] | undefined
+  readonly filter: KeyStateFilter
+  readonly onFilter: (next: KeyStateFilter) => void
 }): ReactNode {
   const { client } = useApi()
   const filterId = useId()
-  const [filter, setFilter] = useState<KeyStateFilter>('all')
   const now = useResolvedNow()
   const query = useQuery(apiKeysQuery(client))
   const readable = toReadable(query, {
@@ -173,16 +183,23 @@ function KeyRow({
   readonly paths: ReadonlyMap<string, string>
   readonly nowMs: number
 }): ReactNode {
+  const Link = useLinkComponent()
   const flags = keyFlags(apiKey, nowMs)
   const targets = apiKey.restrictions.targets
   return (
     <TableRow data-api-key={apiKey.id} data-state={apiKey.state}>
       <TableCell>
-        {account === undefined ? (
-          <code className="font-mono text-xs">{apiKey.serviceAccountId}</code>
-        ) : (
-          <UntrustedName name={accountName(account)} label={t('access.apiKeys.account.name')} />
-        )}
+        {/* The key is managed on its account's page. */}
+        <Link
+          href={`/access/service-accounts/${apiKey.serviceAccountId}`}
+          className="text-foreground underline-offset-2 hover:underline focus-ring"
+        >
+          {account === undefined ? (
+            <code className="font-mono text-xs">{apiKey.serviceAccountId}</code>
+          ) : (
+            <UntrustedName name={accountName(account)} label={t('access.apiKeys.account.name')} />
+          )}
+        </Link>
       </TableCell>
       <TableCell>
         <span className="flex flex-col gap-0.5">
@@ -237,6 +254,12 @@ function KeyRow({
           <span className="text-foreground-lighter">{t('access.apiKeys.neverUsed')}</span>
         ) : (
           utc(apiKey.lastUsedAt)
+        )}
+        {/* Maturation F-14: what the last-use record covers, and that the client is not in it. */}
+        {apiKey.lastUse === undefined ? null : (
+          <span className="block text-xs whitespace-normal text-foreground-lighter">
+            {t('access.keys.lastUse.client')}
+          </span>
         )}
       </TableCell>
       <TableCell>

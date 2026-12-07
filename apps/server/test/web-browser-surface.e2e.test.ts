@@ -360,13 +360,21 @@ describe('tokens in a fragment', () => {
   })
 })
 
+/** Opens the "Invite person" sheet from the page header and sends an invitation for `address`. */
+async function invite(address: string): Promise<void> {
+  await page.getByRole('button', { name: 'Invite person' }).first().click()
+  const form = page.locator('#invite-person')
+  await form.waitFor()
+  await form.getByLabel('Address').fill(address)
+  await form.getByRole('button', { name: 'Invite person' }).click()
+}
+
 describe('secrets shown once', () => {
   it('an invitation link is in one element while it is shown, and nowhere once hidden or left', async () => {
     await signIn()
     await page.goto(`${ORIGIN}/access/people`)
-    await page.locator('#invite-person').waitFor()
-    await page.getByLabel('Address').fill('reveal@example.test')
-    await page.getByRole('button', { name: 'Invite person' }).click()
+    // "Invite person" in the page header opens the invitation sheet (design-system.md §3).
+    await invite('reveal@example.test')
     const shown = page.locator('#invitation-link')
     await withPasskeyIfAsked(shown)
     const link = (await shown.textContent()) ?? ''
@@ -386,15 +394,14 @@ describe('secrets shown once', () => {
     expect(await page.content()).not.toContain(token)
 
     // Shown again by a new invitation, then left through the app: gone for good.
-    await page.getByLabel('Address').fill('reveal-two@example.test')
-    await page.getByRole('button', { name: 'Invite person' }).click()
+    await invite('reveal-two@example.test')
     await withPasskeyIfAsked(shown)
     const second = new URL((await shown.textContent()) ?? '').hash.replace('#token=', '')
     await page.locator('a[href="/audit"]').first().click()
     await page.waitForURL(`${ORIGIN}/audit`)
     await page.goBack()
     await page.waitForURL(`${ORIGIN}/access/people`)
-    await page.locator('#invite-person').waitFor()
+    await page.getByRole('button', { name: 'Invite person' }).first().waitFor()
     expect(await page.locator('#invitation-link').count()).toBe(0)
     expect(await exposure(second, '#none')).toEqual([])
     expect(await exposure(token, '#none')).toEqual([])
@@ -403,10 +410,15 @@ describe('secrets shown once', () => {
   it('an API key is in one element while it is shown, and nowhere once hidden, left or reloaded', async () => {
     await signIn()
     await page.goto(`${ORIGIN}/admin/service-accounts`)
-    await page.fill('#service-create input[name="name"]', 'Surface checks')
-    await page.click('#service-create button[type="submit"]')
-    const card = page.locator('li[data-service]', { hasText: 'Surface checks' })
+    // "New service account" in the header opens the sheet; the new account opens on its page.
+    await page.getByRole('button', { name: 'New service account' }).first().click()
+    const create = page.locator('#service-create')
+    await create.getByLabel('Name').fill('Surface checks')
+    await create.getByRole('button', { name: 'Create service account' }).click()
+    const card = page.locator('article[data-service]')
     await withPasskeyIfAsked(card)
+    await page.waitForURL(/\/access\/service-accounts\/idn_/)
+    expect(await page.locator('h1').textContent()).toContain('Surface checks')
     const { publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
     const jwk = {
       ...publicKey.export({ format: 'jwk' }),
@@ -442,12 +454,12 @@ describe('secrets shown once', () => {
     await page.locator('a[href="/audit"]').first().click()
     await page.waitForURL(`${ORIGIN}/audit`)
     await page.goBack()
-    await page.waitForURL(/\/service-accounts$/)
-    await page.locator('li[data-service]', { hasText: 'Surface checks' }).waitFor()
+    await page.waitForURL(/\/service-accounts\/idn_[0-9A-Z]{26}$/)
+    await page.locator('article[data-service]').waitFor()
     expect(await page.locator('#api-key-secret').count()).toBe(0)
     expect(await exposure(next, '#none')).toEqual([])
     await page.reload()
-    await page.locator('li[data-service]', { hasText: 'Surface checks' }).waitFor()
+    await page.locator('article[data-service]').waitFor()
     expect(await exposure(next, '#none')).toEqual([])
     expect(await exposure(secret, '#none')).toEqual([])
   })

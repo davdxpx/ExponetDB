@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -84,16 +85,35 @@ type Gateway struct {
 	// claiming: the start times of the claims being answered, by number.
 	claiming  map[int]time.Time
 	nextClaim int
+	// conns are the open client connections by remote address; retired are
+	// those of a stopped agent, whose claims never get a job (DrainClaims).
+	// They have their own lock: the HTTP/2 serve loop calls the ConnState
+	// hook, and the hook must never wait for mu, which a handler may hold.
+	connMu  sync.Mutex
+	conns   map[string]bool
+	retired map[string]bool
 	// SlowHeartbeat delays each heartbeat answer (an HTTP/2 stream kept open).
 	SlowHeartbeat time.Duration
 }
 
-// DrainClaims waits until every claim that began before since has been
-// answered or abandoned. A test calls it after stopping an agent: until
-// then a long poll of that agent may still be open on the gateway and would
-// take a job enqueued for the next agent, and the job would be lost with
-// the answer nobody reads.
+// DrainClaims retires every connection open now and waits until every
+// claim that began before since has been answered or abandoned. A test
+// calls it after stopping an agent: until then a long poll of that agent
+// may still be open on the gateway and would take a job enqueued for the
+// next agent, and the job would be lost with the answer nobody reads.
+//
+// Waiting alone is not enough: a claim the stopped agent wrote before it
+// was cancelled can reach the handler after since (under -race and CPU
+// load, observed 7 ms after the drain), on the stopped agent's connection,
+// before the server has seen the cancellation. Its connection is retired,
+// so that claim is answered without a job. The next agent dials its own
+// connections, which are not retired.
 func (g *Gateway) DrainClaims(since time.Time) {
+	g.connMu.Lock()
+	for addr := range g.conns {
+		g.retired[addr] = true
+	}
+	g.connMu.Unlock()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		g.mu.Lock()
@@ -124,6 +144,7 @@ func New(t *testing.T, now time.Time) *Gateway {
 		completions: map[string]Completion{}, cancel: map[string]bool{}, refuseStart: map[string]bool{},
 		progress: map[string]int{}, arrived: make(chan string, 64), received: map[string]int{},
 		bodies: map[string][][]byte{}, refuseFor: map[string]bool{},
+		conns: map[string]bool{}, retired: map[string]bool{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/agent/v1/enroll", g.enroll)
@@ -134,6 +155,25 @@ func New(t *testing.T, now time.Time) *Gateway {
 	mux.HandleFunc("/agent/v1/jobs/", g.job)
 	g.srv = httptest.NewUnstartedServer(mux)
 	g.srv.EnableHTTP2 = true
+	// The serve loop calls the hook (HTTP/2: in closeStream, before the
+	// stream's body is closed): it takes only connMu, and only for the states
+	// it records, so it never waits for a handler (CI of #99, 2026-12-06).
+	g.srv.Config.ConnState = func(c net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			addr := c.RemoteAddr().String()
+			g.connMu.Lock()
+			g.conns[addr] = true
+			g.connMu.Unlock()
+		case http.StateClosed, http.StateHijacked:
+			// A later connection may reuse the address; it is not retired.
+			addr := c.RemoteAddr().String()
+			g.connMu.Lock()
+			delete(g.conns, addr)
+			delete(g.retired, addr)
+			g.connMu.Unlock()
+		}
+	}
 	g.srv.TLS = &tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{g.PKI.GatewayTLS()},
@@ -269,10 +309,13 @@ func (g *Gateway) claim(w http.ResponseWriter, r *http.Request) {
 	}()
 	deadline := time.Now().Add(50 * time.Millisecond)
 	for {
+		g.connMu.Lock()
+		retired := g.retired[r.RemoteAddr]
+		g.connMu.Unlock()
 		g.mu.Lock()
-		if r.Context().Err() != nil {
-			// The agent gave up this claim (it stopped): never hand it a job,
-			// which would be lost with the answer.
+		if r.Context().Err() != nil || retired {
+			// The agent gave up this claim or was stopped (DrainClaims):
+			// never hand it a job, which would be lost with the answer.
 			g.mu.Unlock()
 			return
 		}
@@ -323,13 +366,37 @@ func (g *Gateway) job(w http.ResponseWriter, r *http.Request) {
 	}
 	rest := strings.TrimPrefix(r.URL.Path, "/agent/v1/jobs/")
 	jobID, action, _ := strings.Cut(rest, "/")
+	// Never hold mu while reading the body or writing the answer: both wait
+	// for the connection's serve loop, which may be waiting for mu itself.
+	var data []byte
+	if action == "complete" {
+		data, _ = io.ReadAll(r.Body)
+	}
+	answer := httptest.NewRecorder()
+	arrived := g.decide(answer, jobID, action, data)
+	for k, v := range answer.Header() {
+		w.Header()[k] = v
+	}
+	w.WriteHeader(answer.Code)
+	_, _ = w.Write(answer.Body.Bytes())
+	if arrived {
+		select {
+		case g.arrived <- jobID:
+		default:
+		}
+	}
+}
+
+// decide records a job call and writes its answer to w, under mu; true when
+// a completion was answered.
+func (g *Gateway) decide(w http.ResponseWriter, jobID, action string, data []byte) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	switch action {
 	case "start":
 		if g.refuseStart[jobID] {
 			g.fail(w, 409, "JOB_EXPIRED", false)
-			return
+			return false
 		}
 		g.starts = append(g.starts, jobID)
 		g.answer(w, protocol.JobStartResponse{LeaseExpiresAt: time.Now().Add(time.Minute).UTC().Format(time.RFC3339)})
@@ -338,23 +405,22 @@ func (g *Gateway) job(w http.ResponseWriter, r *http.Request) {
 		g.answer(w, protocol.JobProgressResponse{LeaseExpiresAt: time.Now().Add(time.Minute).UTC().Format(time.RFC3339), CancelRequested: g.cancel[jobID]})
 	case "complete":
 		g.received[jobID]++
-		data, _ := io.ReadAll(r.Body)
 		g.bodies[jobID] = append(g.bodies[jobID], data)
 		if g.failComplete > 0 {
 			g.failComplete--
 			g.fail(w, 503, "NODE_OFFLINE", true)
-			return
+			return false
 		}
 		if g.refuseFor[jobID] {
 			g.fail(w, 400, "NODE_PROOF_INVALID", false)
-			return
+			return false
 		}
 		v, err := canon.Parse(data)
 		o, _ := v.(canon.Object)
 		var req protocol.JobCompleteRequest
 		if err != nil || json.Unmarshal(data, &req) != nil {
 			g.fail(w, 400, "NODE_PROOF_INVALID", false)
-			return
+			return false
 		}
 		_, dup := g.completions[jobID]
 		valid := nodecrypto.VerifyResult(g.nsk, nodecrypto.ResultContext{
@@ -367,16 +433,14 @@ func (g *Gateway) job(w http.ResponseWriter, r *http.Request) {
 			// Recorded, but the answer never reaches the agent.
 			g.loseAcks--
 			g.fail(w, 503, "NODE_OFFLINE", true)
-			return
+			return false
 		}
 		g.answer(w, protocol.JobCompleteResponse{Accepted: !dup, Duplicate: dup})
-		select {
-		case g.arrived <- jobID:
-		default:
-		}
+		return true
 	default:
 		g.fail(w, 404, "NOT_FOUND", false)
 	}
+	return false
 }
 
 // Enqueue hands out an envelope at the next claim; argsHash is what the

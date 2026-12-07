@@ -10,7 +10,7 @@ import {
 } from '@tanstack/react-router'
 import { type ReactNode, useEffect, useId, useState } from 'react'
 import { type Installation, settingsKeys } from '../features/settings/keys.ts'
-import { t } from '../lib/i18n/i18n.ts'
+import { catalogLoaded, t } from '../lib/i18n/i18n.ts'
 
 /**
  * What the page does when a route fails to render (an exception while React
@@ -105,7 +105,7 @@ export function RouteErrorPage({ reset }: ErrorComponentProps): ReactNode {
         tabIndex={-1}
         data-state="render-failed"
         icon={<AlertTriangle aria-hidden className="size-5 text-foreground-light" />}
-        title={t('crash.title')}
+        title={catalogLoaded() ? t('crash.title') : t('crash.catalog.title')}
         headingLevel={2}
         className="focus-ring"
         actions={
@@ -119,7 +119,7 @@ export function RouteErrorPage({ reset }: ErrorComponentProps): ReactNode {
           </div>
         }
       >
-        <p>{t('crash.body')}</p>
+        <p>{catalogLoaded() ? t('crash.body') : t('crash.catalog.body')}</p>
       </StateMessage>
       <section
         aria-labelledby={detailsId}

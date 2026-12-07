@@ -66,6 +66,8 @@ export type RegistrationRefusal =
   | 'unsupported_version'
   | 'credential_missing'
   | 'lock_unavailable'
+  | 'ledger_owner_cannot_create'
+  | 'stamp_failed'
 
 export function registrationRefused(reason: RegistrationRefusal): RegistryError {
   return new RegistryError('TARGET_REGISTRATION_REFUSED', { reason })

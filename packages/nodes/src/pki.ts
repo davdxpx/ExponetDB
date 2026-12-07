@@ -265,7 +265,7 @@ export async function stageJobKey(tx: Tx, keyring: Keyring, clock: Clock): Promi
     `SELECT state FROM nodes.job_keys WHERE state IN ('staged', 'active') FOR UPDATE`,
   )
   if (!rows.some((r) => r.text('state') === 'active')) {
-    throw new NodeError('PRECONDITION_FAILED')
+    throw new NodeError('PRECONDITION_FAILED', { reason: 'job_key_not_active' })
   }
   if (rows.some((r) => r.text('state') === 'staged')) {
     throw new NodeError('REGISTRY_CONFLICT', { reason: 'job_key_already_staged' })

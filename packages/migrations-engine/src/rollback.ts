@@ -48,7 +48,7 @@ import {
   roleUnder,
 } from './execution-roles.ts'
 import { executionRolesChanged, runTransactional } from './executor.ts'
-import type { MigrationPlanContext } from './planner.ts'
+import { type MigrationPlanContext, planGrant } from './planner.ts'
 import {
   type Fence,
   fenced,
@@ -99,6 +99,7 @@ export async function planMigrationRollback(
   actor: RegistryActor,
   targetRef: string,
   migrationId: string,
+  request: { readonly breakGlassGrantId?: string | undefined } = {},
 ): Promise<PlanRecord> {
   const target = await findTarget(tx, targetRef)
   if (target === undefined) throw new MigrationError('TARGET_NOT_FOUND')
@@ -263,6 +264,8 @@ export async function planMigrationRollback(
     procedural: proceduralReasons(analysis.statements).length > 0,
     proceduralReasons: proceduralReasons(analysis.statements),
   }
+  // A lossy rollback without a fresh backup can go under a break-glass grant (rollback.ts §77).
+  const breakGlass = await planGrant(tx, ctx, actor, target.targetId, request.breakGlassGrantId)
   const content: RollbackContent = {
     projectId: target.projectId,
     migrations: [item],
@@ -289,9 +292,11 @@ export async function planMigrationRollback(
     facts,
     safety,
     fingerprintBeforeMigration: row.fingerprintBefore,
+    ...(breakGlass === undefined ? {} : { breakGlass }),
   }
   const policy = await evaluateRegistryPolicy(tx, ctx.policy, {
     kind: 'migration.rollback',
+    ...(breakGlass === undefined ? {} : { breakGlass }),
     actor,
     subject: {
       productId: target.productId,
@@ -384,7 +389,10 @@ export class MigrationRollbackKind implements OperationKind {
     return { opened, project }
   }
 
-  async checkBindings(plan: PlanRecord): Promise<readonly ChangedBinding[]> {
+  async checkBindings(
+    plan: PlanRecord,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<readonly ChangedBinding[]> {
     let c: RollbackContent
     try {
       c = contentOf(plan)
@@ -406,6 +414,10 @@ export class MigrationRollbackKind implements OperationKind {
       'observer',
       `bindings/${target.targetId}`,
     )
+    // REV-STAB F4: a check the start abandoned (its deadline) stops reading the target.
+    const stop = () => void opened.session.close().catch(() => undefined)
+    if (options.signal?.aborted === true) stop()
+    options.signal?.addEventListener('abort', stop, { once: true })
     try {
       const state = await opened.session.readOnly((tx) =>
         readTargetState(

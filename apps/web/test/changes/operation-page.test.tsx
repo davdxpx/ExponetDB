@@ -426,6 +426,44 @@ describe('the operation page', () => {
     expect(within(error).getByText(/does not know this code/)).toBeInTheDocument()
   })
 
+  it('names the missing precondition of a failed enrollment, its remediation and where to look (UXT-2 F2)', async () => {
+    const world = worldWith({
+      state: 'failed',
+      applyOutcome: 'not_applied',
+      errorCode: 'PRECONDITION_FAILED',
+      failure: {
+        code: 'PRECONDITION_FAILED',
+        message: 'A precondition of this action is not met.',
+        reason: 'node_pki_not_initialized',
+        remediation: 'An operator runs `exponetdb node-pki init` once.',
+      },
+    })
+    const { frame } = await openOperation(world)
+    const error = frame.querySelector('[data-operation-block="error"]') as HTMLElement
+    expect(error.querySelector('[data-error-reason]')).toHaveTextContent(
+      /agent PKI of this installation is not initialized/,
+    )
+    expect(error.querySelector('[data-error-remediation]')).toHaveTextContent(/node-pki init/)
+    expect(within(error).getByRole('link', { name: /certificates page/ })).toHaveAttribute(
+      'href',
+      '/infrastructure/certificates',
+    )
+  })
+
+  it('shows an unknown reason as its code, never as text it is not', async () => {
+    const world = worldWith({
+      state: 'failed',
+      applyOutcome: 'not_applied',
+      errorCode: 'CONFLICT',
+      failure: { code: 'CONFLICT', message: 'Conflict.', reason: 'brand_new_reason' },
+    })
+    const { frame } = await openOperation(world)
+    const error = frame.querySelector('[data-operation-block="error"]') as HTMLElement
+    expect(error.querySelector('[data-error-reason]')).toHaveTextContent('brand_new_reason')
+    expect(error.querySelector('[data-error-remediation]')).toBeNull()
+    expect(within(error).queryByRole('link', { name: /certificates page/ })).toBeNull()
+  })
+
   it('shows a stale reading with a note and withholds Verify again until it is read again', async () => {
     const world = worldWith({
       state: 'needs_attention',
@@ -487,6 +525,154 @@ describe('the operation page', () => {
       'pending',
     )
     expect(document.querySelector('script')).toBeNull()
+  })
+
+  it('says what the SQLSTATE of a failed statement means and what to do next (UXT-1 F-09)', async () => {
+    const world = worldWith({
+      state: 'failed',
+      applyOutcome: 'not_applied',
+      migrations: [
+        {
+          migrationId: '01M4S9000000000000000000AB',
+          name: 'bad_refunds',
+          applyOutcome: 'not_applied',
+          verificationOutcome: 'not_applicable',
+          errorCode: 'MIGRATION_EXECUTION_FAILED',
+          sqlstate: '42P01',
+          statementIndex: 0,
+        },
+      ],
+    })
+    const { frame } = await openOperation(world)
+    const row = frame.querySelector('[data-operation-block="migrations"] tr[data-migration]')
+    expect(row?.querySelector('[data-sqlstate-meaning]')?.textContent).toContain('undefined table')
+    const next = frame.querySelector('[data-operation-block="next"]') as HTMLElement
+    expect(next.textContent).toContain('did not change the target')
+    const link = within(next).getByRole('link', {
+      name: 'Open the pending migrations of this target',
+    })
+    expect(link.getAttribute('href')).toMatch(/\/migrations\?view=pending$/)
+    // When the plan names its project, "Revise" starts right here (UXT-4 (c)).
+    const revise = await waitFor(() => {
+      const found = next.querySelector<HTMLElement>('[data-revise-from-operation]')
+      if (found === null) throw new Error('no revise')
+      return found
+    })
+    expect(
+      within(revise).getByRole('button', { name: 'Revise migration 01M4S9000000000000000000AB' }),
+    ).toBeInTheDocument()
+  })
+
+  it("shows the condition, the redacted message on staging and the server's next steps (MIG F-09)", async () => {
+    const world = worldWith({
+      state: 'failed',
+      applyOutcome: 'not_applied',
+      subject: {
+        ...operationFor(OP).subject,
+        targetPath: 'shop/platform/staging',
+        tier: 'nonprod',
+      },
+      migrations: [
+        {
+          migrationId: '01M4S9000000000000000000AB',
+          name: 'bad_refunds',
+          applyOutcome: 'not_applied',
+          verificationOutcome: 'not_applicable',
+          errorCode: 'MIGRATION_EXECUTION_FAILED',
+          sqlstate: '42P01',
+          statementIndex: 1,
+          condition: 'undefined_table',
+          nextSteps: ['revise', 'discard'],
+        },
+      ],
+    })
+    world.permissions = ['migrations.plan']
+    const { frame } = await openOperation(world)
+    const row = frame.querySelector(
+      '[data-operation-block="migrations"] tr[data-migration]',
+    ) as HTMLElement
+    expect(row.querySelector('[data-condition]')).toHaveTextContent('Condition undefined_table')
+    // The message is never kept on any tier (it can quote row values): the page says where to read it.
+    expect(row.querySelector('[data-server-message]')).toBeNull()
+    expect(row.querySelector('[data-server-message-withheld]')).toHaveTextContent(
+      'PostgreSQL’s message is not kept, because it can quote row values.',
+    )
+    const next = frame.querySelector('[data-operation-block="next"]') as HTMLElement
+    const steps = next.querySelector(
+      '[data-next-steps="01M4S9000000000000000000AB"]',
+    ) as HTMLElement
+    expect(steps.querySelector('[data-step="retry"]')).toBeNull()
+    const revise = await waitFor(() => {
+      const found = steps.querySelector<HTMLElement>('[data-step="revise"]')
+      if (found === null) throw new Error('no revise')
+      return found
+    })
+    expect(
+      within(revise).getByRole('button', { name: 'Revise migration 01M4S9000000000000000000AB' }),
+    ).toBeInTheDocument()
+    expect(
+      within(steps.querySelector('[data-step="discard"]') as HTMLElement).getByRole('button', {
+        name: 'Discard',
+      }),
+    ).toBeInTheDocument()
+    expect(await axeViolations()).toEqual([])
+  })
+
+  it('offers retry, resume and a follow-up migration as links, and no discard without the permission', async () => {
+    const world = worldWith({
+      state: 'failed',
+      applyOutcome: 'partially_applied',
+      migrations: [
+        {
+          migrationId: '01M4S9000000000000000000AB',
+          name: 'locked_out',
+          applyOutcome: 'not_applied',
+          verificationOutcome: 'not_applicable',
+          errorCode: 'MIGRATION_EXECUTION_FAILED',
+          sqlstate: '55P03',
+          statementIndex: 0,
+          condition: 'lock_not_available',
+          nextSteps: ['retry', 'revise', 'discard', 'fix_forward'],
+        },
+        {
+          migrationId: '01M4S9000000000000000000AC',
+          name: 'half_done',
+          applyOutcome: 'partially_applied',
+          verificationOutcome: 'not_applicable',
+          errorCode: 'MIGRATION_EXECUTION_FAILED',
+          sqlstate: '57014',
+          statementIndex: 2,
+          nextSteps: ['resume'],
+        },
+      ],
+    })
+    const { frame } = await openOperation(world)
+    const rows = frame.querySelectorAll('[data-operation-block="migrations"] tr[data-migration]')
+    expect(rows[0]?.querySelector('[data-server-message-withheld]')).not.toBeNull()
+    const next = frame.querySelector('[data-operation-block="next"]') as HTMLElement
+    const first = next.querySelector(
+      '[data-next-steps="01M4S9000000000000000000AB"]',
+    ) as HTMLElement
+    expect(
+      within(first.querySelector('[data-step="retry"]') as HTMLElement).getByRole('link', {
+        name: 'Open the pending migrations',
+      }),
+    ).toHaveAttribute('href', expect.stringMatching(/\/migrations\?view=pending$/))
+    expect(first.querySelector('[data-step="discard"]')).toBeNull()
+    expect(
+      within(first.querySelector('[data-step="fix_forward"]') as HTMLElement).getByRole('link', {
+        name: 'Draft it in the SQL editor',
+      }),
+    ).toHaveAttribute('href', expect.stringMatching(/\/sql$/))
+    const second = next.querySelector(
+      '[data-next-steps="01M4S9000000000000000000AC"]',
+    ) as HTMLElement
+    expect(
+      within(second.querySelector('[data-step="resume"]') as HTMLElement).getByRole('link', {
+        name: 'Open the migration history',
+      }),
+    ).toHaveAttribute('href', expect.stringMatching(/\/migrations\?view=history$/))
+    expect(second.querySelector('[data-step="revise"]')).toBeNull()
   })
 
   it('renders a hostile client name as marked text with "name not verified", and a hostile path unlinked', async () => {

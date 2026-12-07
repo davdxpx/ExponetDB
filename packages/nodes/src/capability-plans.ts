@@ -20,7 +20,6 @@ import {
   EXPECTED_REACH,
   evaluateRegistryPolicy,
   getCluster,
-  getServer,
   operationActor,
   type RegistryActor,
   type RegistryPolicyContext,
@@ -240,40 +239,72 @@ const LIVE_TIER_KINDS: ReadonlySet<string> = new Set<string>([
 ])
 
 /**
+ * The tier of one cluster for the node rules (D-10 of the 2026-12 maturation
+ * initiative, OD-22): production when a live target or the declaration says
+ * so (the stricter of the two), nonprod when the targets or, for a cluster
+ * without a live target, the declaration say nonprod, unknown otherwise. A
+ * declaration needs production authority (`registry.manage:prod`), so
+ * declaring `nonprod` cannot be done with nonprod authority alone; a
+ * production target placed later makes the cluster production again, and
+ * the live re-check at acceptance and dispatch sees it.
+ */
+export function effectiveClusterTier(
+  derived: string | null | undefined,
+  declared: string | null | undefined,
+): 'prod' | 'nonprod' | undefined {
+  if (derived === 'prod' || declared === 'prod') return 'prod'
+  if (derived === 'nonprod' || declared === 'nonprod') return 'nonprod'
+  return undefined
+}
+
+/**
  * The policy subject of a node or cluster change as the registry derives it
- * now: the derived tier of the affected cluster, or, for a node-wide kind,
- * of the node's server. A cluster or server without a derived tier (or no
- * longer registered) has none: the rules treat the tier as unknown and
- * require what production requires (fail closed).
+ * now: the effective tier of the affected cluster ({@link effectiveClusterTier}),
+ * or, for a node-wide kind, of the node's server (production when any of its
+ * clusters is; nonprod only when every one is). A cluster or server whose
+ * tier is unknown (or no longer registered) has none: the rules treat the
+ * tier as unknown and require what production requires (fail closed).
  */
 export async function nodePolicySubject(
   q: Queryable,
   subject: { readonly clusterId?: string | undefined; readonly serverId?: string | undefined },
 ): Promise<{ readonly tier?: 'prod' | 'nonprod' }> {
   if (subject.clusterId !== undefined) {
-    const tier = (await getCluster(q, subject.clusterId))?.derivedTier
-    return tier === 'prod' || tier === 'nonprod' ? { tier } : {}
+    const cluster = await getCluster(q, subject.clusterId)
+    const tier =
+      cluster === undefined
+        ? undefined
+        : effectiveClusterTier(cluster.derivedTier, cluster.declaredTier)
+    return tier === undefined ? {} : { tier }
   }
   if (subject.serverId === undefined) {
     return {}
   }
   // A node-wide change affects every cluster of the server: one whose tier
-  // is unknown (no live target yet) makes the server's unknown too, never
-  // nonprod (correction review; the frozen view skips such clusters).
+  // is unknown (no live target and no declaration) makes the server's
+  // unknown too, never nonprod (correction review; the frozen view skips
+  // such clusters).
   const { rows } = await q.query(
     'nodes.policy.server_tier',
     `SELECT st.derived_tier,
-            EXISTS (SELECT FROM registry.clusters c JOIN registry.cluster_tiers ct ON ct.cluster_id = c.cluster_id
-                     WHERE c.server_id = st.server_id AND c.state <> 'retired' AND ct.derived_tier IS NULL) AS unknown
+            (SELECT coalesce(json_agg(json_build_array(ct.derived_tier, c.declared_tier)), '[]'::json)::text
+               FROM registry.clusters c JOIN registry.cluster_tiers ct ON ct.cluster_id = c.cluster_id
+              WHERE c.server_id = st.server_id AND c.state <> 'retired') AS clusters
        FROM registry.server_tiers st WHERE st.server_id = $1`,
     [subject.serverId],
   )
   const row = rows[0]
-  const tier = row?.textOrNull('derived_tier')
-  if (row === undefined || row.bool('unknown')) {
-    return tier === 'prod' ? { tier } : {}
+  if (row === undefined) {
+    return {}
   }
-  return tier === 'prod' || tier === 'nonprod' ? { tier } : {}
+  if (row.textOrNull('derived_tier') === 'prod') {
+    return { tier: 'prod' }
+  }
+  const clusters = JSON.parse(row.text('clusters')) as [string | null, string | null][]
+  const tiers = clusters.map(([derived, declared]) => effectiveClusterTier(derived, declared))
+  if (tiers.includes('prod')) return { tier: 'prod' }
+  if (tiers.length === 0 || tiers.includes(undefined)) return {}
+  return { tier: 'nonprod' }
 }
 
 /**
@@ -304,9 +335,9 @@ export async function livePolicySubject(
 
 // ----- node.inspect -----
 
-/** The tier of a server's clusters, production when unknown. */
+/** The tier of a server's clusters as the node rules see it (D-10), production when unknown. */
 async function serverTier(q: Queryable, serverId: string): Promise<'prod' | 'nonprod'> {
-  return (await getServer(q, serverId))?.derivedTier ?? 'prod'
+  return (await nodePolicySubject(q, { serverId })).tier ?? 'prod'
 }
 
 /** `node.inspect`: one read or plan capability on a node (§9.2); accepted by the caller in the same transaction. */
@@ -1054,7 +1085,7 @@ export async function planNodeConfigUpdate(
   )
   const active = rows.find((r) => r.text('state') === 'active')?.text('key_id')
   if (active === undefined) {
-    throw new NodeError('PRECONDITION_FAILED')
+    throw new NodeError('PRECONDITION_FAILED', { reason: 'job_key_not_active' })
   }
   const add = request.addJobKeys.map((keyId) => {
     const key = keys.get(keyId)

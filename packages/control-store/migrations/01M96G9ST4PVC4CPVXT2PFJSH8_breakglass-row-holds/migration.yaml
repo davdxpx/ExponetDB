@@ -1,0 +1,24 @@
+schema: exponetdb.migration/v1
+id: 01M96G9ST4PVC4CPVXT2PFJSH8
+name: breakglass-row-holds
+description: |
+  Maturation review REV-BG R8-1 and R9-1 (2026-12-06): break-glass and
+  notification writes took a row's key share through a foreign key (an event,
+  a revocation, a notification) after the transaction already held the audit
+  chain, while other paths lock that row for update before they want the chain
+  (a revocation or an acceptance its grant, a sign-out everywhere, a recovery,
+  an erasure or a role-binding change its identity), so the two deadlocked.
+  This function holds the given identity rows and then the given grant rows
+  for key share, each in id order, so a transaction takes every row its
+  writes will reference before its first audit event. serve and the worker
+  call it; neither may lock these rows itself. Additive: one function; the
+  earlier verify.sql files stay true.
+dependsOn:
+  - 01M93WN1ZZDNKQ52TNYJ73X5JG
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql

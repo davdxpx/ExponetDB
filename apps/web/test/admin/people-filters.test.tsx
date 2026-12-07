@@ -42,19 +42,27 @@ function peopleWorld(items = people()): World {
   return world
 }
 
+/** A person's row in the list, or the body of their page when it is open. */
 function card(id: string): HTMLElement | null {
-  return document.querySelector<HTMLElement>(`li[data-identity="${id}"]`)
+  return document.querySelector<HTMLElement>(`[data-identity="${id}"]`)
 }
 
 const cards = (): string[] =>
-  [...document.querySelectorAll<HTMLElement>('li[data-identity]')].map(
-    (li) => li.getAttribute('data-identity') ?? '',
+  [...document.querySelectorAll<HTMLElement>('tr[data-identity]')].map(
+    (row) => row.getAttribute('data-identity') ?? '',
   )
+
+/** Opens the "Invite person" sheet from the page header and returns its form. */
+async function openInvite(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+  await user.click(screen.getAllByRole('button', { name: 'Invite person' })[0] as HTMLElement)
+  await screen.findByRole('dialog', { name: 'Invite a person' })
+  return document.getElementById('invite-person') as HTMLElement
+}
 
 describe('the People list filter', () => {
   it('filters by name, address or ID in the page and says how many are shown', async () => {
     const world = peopleWorld()
-    const { container } = mountApp('/access/people', world)
+    const { container, router } = mountApp('/access/people', world)
     await waitFor(() => expect(cards()).toHaveLength(4))
     expect(screen.queryByText(/^Showing \d+ of \d+ people\.$/)).toBeNull()
     const filter = screen.getByLabelText('Filter people')
@@ -64,6 +72,8 @@ describe('the People list filter', () => {
     fireEvent.change(filter, { target: { value: 'HEID' } })
     await waitFor(() => expect(cards()).toEqual([HEIDI]))
     expect(screen.getByText('Showing 1 of 4 people.')).toBeInTheDocument()
+    // The filter is in the address, so the filtered list can be linked and Back restores it.
+    await waitFor(() => expect(router.state.location.search).toEqual({ q: 'HEID' }))
 
     fireEvent.change(filter, { target: { value: 'ivan@example' } })
     await waitFor(() => expect(cards()).toEqual([IVAN]))
@@ -73,6 +83,7 @@ describe('the People list filter', () => {
 
     fireEvent.change(filter, { target: { value: '' } })
     await waitFor(() => expect(cards()).toHaveLength(4))
+    await waitFor(() => expect(router.state.location.search).toEqual({}))
     // The filter works on the read already made: no request goes out for it.
     expect(world.reads('/api/v1/identities').every((r) => !r.search.has('state'))).toBe(true)
     expect(await axeViolations(container)).toEqual([])
@@ -119,6 +130,23 @@ describe('the People list filter', () => {
     expect(screen.getByLabelText('State')).toHaveValue('all')
   })
 
+  it('restores both filters from the address and drops a value of the wrong shape', async () => {
+    const world = peopleWorld()
+    mountApp('/access/people?state=disabled&q=iv', world)
+    await waitFor(() => expect(cards()).toEqual([IVAN]))
+    expect(screen.getByLabelText('Filter people')).toHaveValue('iv')
+    expect(screen.getByLabelText('State')).toHaveValue('disabled')
+    expect(world.reads('/api/v1/identities').at(-1)?.search.get('state')).toBe('disabled')
+    cleanup()
+
+    const other = peopleWorld()
+    mountApp('/access/people?state=gone&q=%07x', other)
+    await waitFor(() => expect(cards()).toHaveLength(4))
+    expect(screen.getByLabelText('State')).toHaveValue('all')
+    expect(screen.getByLabelText('Filter people')).toHaveValue('')
+    expect(other.reads('/api/v1/identities').every((r) => !r.search.has('state'))).toBe(true)
+  })
+
   it('shows a failed read as failed under a filter, never as "No match"', async () => {
     const user = userEvent.setup()
     const world = peopleWorld()
@@ -131,7 +159,7 @@ describe('the People list filter', () => {
   })
 })
 
-describe('a person’s card', () => {
+describe('a person’s row and page', () => {
   it('marks the signed-in person’s own card with "You" and no other', async () => {
     const world = peopleWorld()
     mountApp('/access/people', world)
@@ -186,11 +214,14 @@ describe('a person’s card', () => {
       identity({ state: 'invited', activatedAt: null }),
       identity({ id: IVAN, displayName: 'Ivan', state: 'disabled' }),
     ])
-    mountApp('/access/people', world)
-    await waitFor(() => expect(cards()).toHaveLength(2))
+    mountApp(`/access/people/${OTHER}`, world)
+    await waitFor(() => expect(card(OTHER)).not.toBeNull())
     expect(
       within(card(OTHER) as HTMLElement).getByRole('form', { name: 'Plan a role binding' }),
     ).toBeInTheDocument()
+    cleanup()
+    mountApp(`/access/people/${IVAN}`, world)
+    await waitFor(() => expect(card(IVAN)).not.toBeNull())
     expect(
       within(card(IVAN) as HTMLElement).queryByRole('form', { name: 'Plan a role binding' }),
     ).toBeNull()
@@ -198,23 +229,36 @@ describe('a person’s card', () => {
 })
 
 describe('after an invitation', () => {
-  it('offers "Assign a role", which opens the binding form for the new person', async () => {
-    const user = userEvent.setup()
-    const world = peopleWorld()
-    world.on('POST', '/api/v1/identities', {
-      identity: identity({
+  function inviteWorld(displayName: string | null): World {
+    const items = people()
+    const world = peopleWorld(items)
+    world.on('POST', '/api/v1/identities', () => {
+      const created = identity({
         id: NEW,
-        displayName: 'Judy',
+        displayName,
         email: 'judy@example.test',
         state: 'invited',
         activatedAt: null,
-      }),
-      invitation: {
-        delivery: { channel: 'none', status: 'not_configured' },
-        expiresAt: '2026-10-20T09:00:00Z',
-        link: LINK,
-      },
+      })
+      items.push(created)
+      return {
+        status: 201,
+        json: {
+          identity: created,
+          invitation: {
+            delivery: { channel: 'none', status: 'not_configured' },
+            expiresAt: '2026-10-20T09:00:00Z',
+            link: LINK,
+          },
+        },
+      }
     })
+    return world
+  }
+
+  it('offers "Assign a role", which opens the new person\'s page with the binding form', async () => {
+    const user = userEvent.setup()
+    const world = inviteWorld('Judy')
     world.on('POST', '/api/v1/role-bindings', (request) => {
       expect(request.body).toEqual({
         identityId: NEW,
@@ -227,20 +271,22 @@ describe('after an invitation', () => {
     await waitFor(() => expect(cards()).toHaveLength(4))
     expect(screen.queryByRole('button', { name: 'Assign a role' })).toBeNull()
 
-    fireEvent.change(screen.getByLabelText('Address'), { target: { value: 'judy@example.test' } })
-    await user.click(screen.getByRole('button', { name: 'Invite person' }))
+    const invite = await openInvite(user)
+    fireEvent.change(within(invite).getByLabelText('Address'), {
+      target: { value: 'judy@example.test' },
+    })
+    await user.click(within(invite).getByRole('button', { name: 'Invite person' }))
     expect(await screen.findByText(LINK)).toBeInTheDocument()
+    expect(await axeViolations(container)).toEqual([])
 
     await user.click(screen.getByRole('button', { name: 'Assign a role' }))
-    const panel = await waitFor(() => {
-      const found = document.getElementById('assign-role')
-      if (found === null) throw new Error('no panel')
-      return found
-    })
-    expect(panel).toHaveTextContent('Assign a role to')
-    expect(panel).toHaveTextContent('Judy')
-    expect(await axeViolations(container)).toEqual([])
-    const form = within(panel).getByRole('form', { name: 'Plan a role binding' })
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/access/people/${NEW}`))
+    expect(await screen.findByRole('heading', { level: 1, name: /Judy/ })).toBeInTheDocument()
+    // Leaving the list page ended the one-time link.
+    expect(document.body.innerHTML).not.toContain('exiv_')
+    const form = await waitFor(() =>
+      within(card(NEW) as HTMLElement).getByRole('form', { name: 'Plan a role binding' }),
+    )
     await user.selectOptions(within(form).getByLabelText('Role'), 'developer')
     await user.click(within(form).getByRole('button', { name: 'Create plan to bind role' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
@@ -250,30 +296,19 @@ describe('after an invitation', () => {
     ])
   })
 
-  it('closes the role form without sending anything', async () => {
+  it('sends nothing more when the link is hidden', async () => {
     const user = userEvent.setup()
-    const world = peopleWorld()
-    world.on('POST', '/api/v1/identities', {
-      identity: identity({
-        id: NEW,
-        displayName: null,
-        email: 'judy@example.test',
-        state: 'invited',
-      }),
-      invitation: {
-        delivery: { channel: 'none', status: 'not_configured' },
-        expiresAt: '2026-10-20T09:00:00Z',
-        link: LINK,
-      },
-    })
+    const world = inviteWorld(null)
     mountApp('/access/people', world)
     await waitFor(() => expect(cards()).toHaveLength(4))
-    fireEvent.change(screen.getByLabelText('Address'), { target: { value: 'judy@example.test' } })
-    await user.click(screen.getByRole('button', { name: 'Invite person' }))
-    await user.click(await screen.findByRole('button', { name: 'Assign a role' }))
-    expect(document.getElementById('assign-role')).not.toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Close role form' }))
-    expect(document.getElementById('assign-role')).toBeNull()
+    const invite = await openInvite(user)
+    fireEvent.change(within(invite).getByLabelText('Address'), {
+      target: { value: 'judy@example.test' },
+    })
+    await user.click(within(invite).getByRole('button', { name: 'Invite person' }))
+    expect(await screen.findByText(LINK)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Hide link' }))
+    expect(screen.queryByText(LINK)).toBeNull()
     expect(world.changes.map((r) => r.path)).toEqual(['/api/v1/identities'])
   })
 })

@@ -1,3 +1,4 @@
+import { renamesColumns } from './admission.ts'
 import type { SupportedMajor } from './majors.ts'
 import { type JsonNode, nodeType, parseWith, walk } from './parse.ts'
 
@@ -10,8 +11,10 @@ import { type JsonNode, nodeType, parseWith, walk } from './parse.ts'
  * expression, a subquery, a CTE, a set operation) it would answer a
  * question about the value through the rows returned, their order, their
  * count or an error. A whole-row reference, a `*` outside the top level,
- * a `USING` list naming the column, a `NATURAL` join, `DISTINCT` and
- * positional `ORDER BY`/`GROUP BY` are refused for the same reason.
+ * a `USING` list naming the column, a `NATURAL` join, `DISTINCT`,
+ * positional `ORDER BY`/`GROUP BY` and a column alias list (which renames a
+ * column by position, so a check by name cannot follow it) are refused for
+ * the same reason.
  *
  * `columns` are the names of the masked columns of the relations read;
  * the check is by name, so a column of another relation with the same
@@ -89,6 +92,12 @@ function offending(
   let found: string | undefined
   walk(root, (type, body) => {
     if (found !== undefined) return false
+    // A column alias list renames a masked column by position; the checks below go by name
+    // (REV-SEC R-01, the same class as the role-settings bypass).
+    if (renamesColumns(body)) {
+      found = 'column alias list'
+      return false
+    }
     if (type === 'ResTarget' && allowed.has(body['val'])) {
       // A bare top-level output column: masked by its origin. Its own name is not a reference.
       return false

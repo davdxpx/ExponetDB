@@ -36,6 +36,7 @@ import { useRouterState } from '@tanstack/react-router'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { ProfileAvatar } from '../features/account/avatar.tsx'
 import { displayNameOf, type ProfileMe } from '../features/account/profile-model.ts'
+import { BreakGlassBanner } from '../features/break-glass/banner.tsx'
 import { installationQuery } from '../features/settings/keys.ts'
 import { targetOfPathname } from '../features/target/params.ts'
 import { forgetRecentTargets, pruneRecentTargets } from '../features/target/recent-storage.ts'
@@ -159,13 +160,23 @@ function ShellFrame({ children }: { readonly children: ReactNode }): ReactNode {
       className="h-svh flex-col overflow-hidden"
     >
       <CloseSheetOnNavigation pathname={pathname} />
+      {/* biome-ignore lint/a11y/useValidAnchor: a skip link keeps link semantics for assistive technology; it focuses the page without changing the address */}
       <a
         href="#content"
+        // Focus the page without changing the address (REV-DBX P3-6): a fragment change would
+        // reload a page bound to its fragment (/approvals#operation=…) and lose its subject.
+        onClick={(event) => {
+          event.preventDefault()
+          document.getElementById('content')?.focus()
+        }}
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-100 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus-ring"
       >
         {t('shell.skip')}
       </a>
       <AppHeader level={level} pathname={pathname} accountMenu={<AccountMenu />} />
+      {/* Break-glass is never silent (decision D-1): active grants and unacknowledged
+          notifications stay above every page until they end or are acknowledged. */}
+      <BreakGlassBanner pathname={pathname} />
       <div className="flex min-h-0 w-full flex-1">
         {showRail ? (
           <Sidebar

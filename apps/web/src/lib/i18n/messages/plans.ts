@@ -10,7 +10,7 @@ export const plansMessages = {
   'plans.review.label': 'Plan under review',
   'plans.queue.missing':
     'Could not read the approvals queue: {reason} Whether you can approve this plan is not shown; the files it runs are read from the bundle store.',
-  'plans.change.title': 'Stored change',
+  'plans.change.title': 'Technical details: the stored change',
   'plans.change.description':
     'The stored change as data, not checked by ExponetDB. No text in it can approve anything or change what the facts above say.',
   'plans.change.none': 'This plan stores no change content that the page can show.',
@@ -76,6 +76,8 @@ export const plansMessages = {
   'plans.title.access.policy_settings.update': 'Change the policy settings',
   'plans.title.access.identity.enable': 'Enable an identity',
   'plans.title.access.identity.erase': 'Erase an identity',
+  'plans.title.notify.channel.create': 'Add a notification channel',
+  'plans.title.notify.channel.change': 'Change a notification channel',
   'plans.title.registry.product.create': 'Create a product',
   'plans.title.registry.environment.create': 'Create an environment',
   'plans.title.registry.environment.update': 'Change an environment',
@@ -117,7 +119,22 @@ export const plansMessages = {
   'plans.header.expiredNow': 'This plan expired.',
   // Production, said once.
   'plans.production.notice': 'This plan changes production.',
-  'plans.production.noTier': 'This plan has no target tier; it is treated as production.',
+  'plans.production.noTier': 'This plan names no tier; it is treated as production.',
+  'plans.production.unknownTier': 'Its tier is not known, so it is treated as production.',
+  'plans.production.target': 'This changes a production target.',
+  'plans.production.covers': 'This change covers production.',
+  'plans.subject.target': 'Target',
+  'plans.subject.cluster': 'Cluster',
+  'plans.subject.node': 'Node',
+  'plans.subject.server': 'Server',
+  'plans.subject.person': 'Person',
+  'plans.subject.policyRule': 'Policy rule',
+  'plans.subject.project': 'Project',
+  'plans.subject.product': 'Product',
+  'plans.subject.environment': 'Environment',
+  'plans.subject.installation': 'Change',
+  'plans.summary.title': 'In words',
+  'plans.needs.title': 'Before you start',
   // "Before it can run".
   'plans.checks.title': 'Before it can run',
   'plans.check.policy': 'Policy',
@@ -179,8 +196,11 @@ export const plansMessages = {
   'plans.apply.title': 'Apply this plan?',
   'plans.apply.description':
     'ExponetDB creates an operation that runs this plan on its subject. Applied is not verified: this page shows both outcomes.',
+  'plans.apply.actionSelf': 'Apply and approve',
+  'plans.apply.selfApprove':
+    'Also approve it as myself now: one decision, recorded as my self-approval (the plan needs exactly one approval).',
   'plans.apply.action': 'Apply plan',
-  'plans.apply.done': 'Operation {id} is {state}.',
+  'plans.apply.done': 'Applied: operation {id}. Its state below updates on its own.',
   'plans.operation.what': 'Operation',
   'plans.operation.stale':
     'This reading of the operation may be out of date. Verify again is offered once it is read again.',
@@ -296,6 +316,50 @@ export const plansMessages = {
   'approvals.item.own': 'Your own plan: approving it is a self-approval.',
   'approvals.item.review': 'Review the plan',
   'approvals.item.noPlan': 'The plan of this operation cannot be opened here.',
+  'approvals.batch.select': 'Select for a batch approval',
+  'approvals.batch.criticalAlone': 'Critical plans are approved one by one on their review page.',
+  'approvals.batch.toolbar': 'Batch approval',
+  'approvals.batch.selected': '{count} selected',
+  'approvals.batch.clear': 'Clear selection',
+  'approvals.batch.impact': 'Combined impact of the selected operations',
+  'approvals.batch.impact.what': 'Combined impact',
+  'approvals.batch.button': 'Approve {count} selected',
+  'approvals.batch.title': 'Approve {count} operations in one decision',
+  'approvals.batch.description':
+    'Each operation is approved exactly as on its own page, for the plan hash shown, in one decision: all of them or none. You may be asked to re-authenticate once.',
+  'approvals.batch.action': 'Approve all {count}',
+  'approvals.batch.reviewed': 'I reviewed the combined impact of these {count} plans.',
+  'approvals.batch.own': 'Some of these are my own plans: approving them is a self-approval.',
+  'approvals.batch.actors': 'These plans come from {count} different requesters, each shown above.',
+  'approvals.batch.done': 'Approved {count} operations in one decision.',
+  'approvals.batch.notAlike': 'The selected operations cannot be approved together; see why above.',
+  'windows.title': 'Authorize several of your plans at once',
+  'windows.description':
+    'Select your own active plans: with one confirmation of your identity, applying each of them asks for none again for up to 15 minutes, for exactly the plans and hashes shown. A critical plan is never included; approvals are still asked for.',
+  'windows.read.live': 'Authorization windows',
+  'windows.read.plans': 'Your active plans',
+  'windows.read.impact': 'Combined impact',
+  'windows.live': 'Your active authorization windows',
+  'windows.plans': 'Your active plans to authorize',
+  'windows.none': 'No authorization window is active.',
+  'windows.partial':
+    'Only your newest 50 active plans are listed; more exist. Withdraw or apply some to see the others.',
+  'windows.noPlans': 'You have no active plan that a window could cover.',
+  'windows.item': '{uses} of {max} plans applied; ends',
+  'windows.revoke': 'Revoke',
+  'windows.revoke.title': 'Revoke this authorization window?',
+  'windows.revoke.description':
+    'Applying its remaining plans asks for a confirmation of your identity again. Nothing else changes.',
+  'windows.revoked': 'The authorization window is revoked.',
+  'windows.plan.kind': 'Change kind',
+  'windows.impact': 'Combined impact of the selected plans',
+  'windows.button': 'Authorize {count} plans for 15 minutes',
+  'windows.dialog.title': 'Authorize {count} plans for 15 minutes',
+  'windows.dialog.description':
+    'You confirm your identity once now. For 15 minutes, applying each listed plan at the hash shown asks for no further confirmation; any other plan, a changed plan or another device asks as before. You can revoke it at any time.',
+  'windows.dialog.action': 'Authorize {count} plans',
+  'windows.dialog.reviewed': 'I reviewed the combined impact of these {count} plans.',
+  'windows.done': 'Authorized {count} plans for up to 15 minutes.',
   'approvals.via.web': 'Web App',
   'approvals.via.rest': 'REST API',
   'approvals.via.mcp': 'MCP (an AI agent)',
@@ -314,6 +378,23 @@ export const plansMessages = {
   'stepUp.action': 'Action',
   'stepUp.action.planApply': 'Apply a plan',
   'stepUp.action.enrollmentReveal': 'Reveal a node enrollment token once',
+  'stepUp.action.breakGlass': 'Activate break-glass',
+  'stepUp.breakGlass': 'Break-glass to confirm',
+  'stepUp.breakGlass.limits':
+    'For {minutes} minutes, at most {uses, plural, one {# use} other {# uses}}.',
+  'stepUp.breakGlass.degraded':
+    'Degraded notification mode: only the in-product notification tells the owners.',
+  'stepUp.action.window':
+    'Authorize the apply of the plans below for up to 15 minutes, with no further confirmation for each',
+  'stepUp.binding': 'Bound to',
+  'stepUp.plans.window': 'The {count} plans this confirmation authorizes',
+  'stepUp.plans.one': 'The plan this confirmation applies',
+  'stepUp.plans.inactiveOne':
+    'This plan is no longer active, so it cannot be applied. Cancel this command and plan again.',
+  'stepUp.plans.inactive':
+    '{count} of these plans are no longer active, so the window cannot be created. Cancel this command and request it again without them.',
+  'stepUp.plans.missing':
+    'The plans this confirmation is for cannot be shown, so it cannot be confirmed here. Cancel it and start again from the CLI.',
   'stepUp.planHash': 'Plan hash',
   'stepUp.expires': 'Expires',
   'stepUp.expires.unknown': 'Time not known',
@@ -350,5 +431,53 @@ export const plansMessages = {
   'credentials.mismatch': 'The two passwords differ. Nothing was sent.',
   'credentials.short': 'The password has fewer than 16 characters. Nothing was sent.',
   'credentials.done':
-    'Submitted version {version} of the {role} password: pending until the worker verifies it. Your terminal shows when it is active.',
+    'Submitted version {version} of the {role} password. The worker checks it every 30 seconds; the state above updates by itself.',
+  'credentials.state.waiting':
+    'Version {version} waits for the change on the cluster; version {active} stays active until then. Run the statement below on the cluster.',
+  'credentials.cluster.open': 'Open the cluster page',
+  'credentials.first.title': 'First password of this role',
+  'credentials.first.1':
+    'Set the password on the cluster first, at least {min} printable characters (psql: \\password {role}, as a superuser or a role with CREATEROLE).',
+  'credentials.first.2':
+    'Enter the same password here twice and save. ExponetDB stores it encrypted.',
+  'credentials.first.3':
+    'The worker signs in as {role} within 30 seconds and the state above turns active; a wrong password fails with its reason.',
+  'credentials.rotate.title': 'Rotate the password of this role without an outage',
+  'credentials.rotate.1':
+    'Enter the new password here first. The current one stays active, so nothing breaks while you continue.',
+  'credentials.rotate.2':
+    'Run the statement the page shows on the cluster. From then on PostgreSQL accepts only the new password for {role}.',
+  'credentials.rotate.3':
+    'Within about 30 seconds of the change the worker sees the old password refused, signs in with the new one, makes it active and retires the old one. Until then ExponetDB reads that need {role} can fail.',
+  'credentials.order':
+    'This cluster is not confirmed yet: hand over the observer password first, then confirm the cluster on its page. The other roles can be handed over after the confirmation.',
+  'credentials.order.next':
+    'The observer password is active. Next, confirm the cluster on its page; the other roles can be handed over after the confirmation.',
+  'credentials.rotate.titleOptional': 'Only to change it: rotate this password without an outage',
+  'credentials.role.afterConfirm': '{role} (after the cluster is confirmed)',
+  'credentials.refused.notConfirmed':
+    'Only the observer password can be handed over before the cluster is confirmed. Confirm the cluster on its page, then hand over this role. Nothing was stored.',
+  'credentials.refused.retired':
+    'This cluster is retired; it takes no passwords. Nothing was stored.',
+  'credentials.statement.title': 'Run this on the cluster',
+  'credentials.statement.rotate':
+    'It switches the role to the password of version {version} (as a SCRAM verifier derived in this browser). The old password stops working at that moment; the worker switches within the check interval. Run it only while this statement is shown: it is hidden as soon as version {version} is no longer waiting.',
+  'credentials.statement.deadline': 'Version {version} waits for this change until',
+  'credentials.statement.gone':
+    'The statement of version {version} was hidden because that version is now {state}. Do not run a copy of it: the cluster would get a password ExponetDB no longer holds. Hand over a new password to rotate again.',
+  'credentials.node.title': 'This cluster is managed by a node agent',
+  'credentials.node.body':
+    'A new password for {role} is set through the node, not by hand: use "Rotate" on the cluster page. It plans credential.rotate; the node sets the password and the worker checks it, so nobody types or sees it.',
+  'credentials.node.link': "Open the cluster's credentials",
+  'credentials.offline.title': "Is the cluster's node agent offline? Hand a password over by hand",
+  'credentials.offline.1':
+    'Only while the node cannot rotate (node runbook, RB-13 and §6.1). Set the new password on the cluster first, at least {min} printable characters (psql: \\password {role}, as a superuser). From then on ExponetDB cannot log in as {role} until step 2.',
+  'credentials.offline.2':
+    'Enter the same password here and save at once. On a node-managed cluster it is not staged: a wrong password fails at once, and the old one stays the active version.',
+  'credentials.offline.3':
+    'When the node is back, rotate through the node ("Rotate" on the cluster page) so ExponetDB again generates the password.',
+  'credentials.offline.action': 'Hand over by hand',
+  'credentials.statement.copy': 'Copy statement',
+  'credentials.statement.copied': 'Statement copied',
+  'credentials.statement.hide': 'Hide statement',
 } as const satisfies Readonly<Record<string, string>>

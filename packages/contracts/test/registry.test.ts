@@ -203,6 +203,8 @@ describe('Wave 4 registry contracts', () => {
       'node.decommission.plan',
       'node.enroll',
       'node.enroll.plan',
+      // Maturation DBX: the caller's own tokens and their reveal window (REV-DBX P3-4).
+      'node.enrollment_token.list',
       'node.enrollment_token.reveal',
       'node.revoke',
       'node.revoke.plan',

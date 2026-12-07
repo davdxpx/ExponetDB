@@ -49,6 +49,25 @@ export function formatAge(
 }
 
 /**
+ * How long until a deadline ("in 29 min", "in 3 h", "in 2 d"), for times that
+ * are meant to lie ahead (an expiry, a wait limit). A deadline that has passed
+ * says so ("passed 4 min ago"); within a minute either way it is "now".
+ * `undefined` when either time is not a date (maturation DBX, UXT-2 round 2
+ * F-N2: a future deadline is never shown as "dated in the future").
+ */
+export function formatUntil(deadline: string, now: NowInput): string | undefined {
+  const at = Date.parse(deadline)
+  const current = toMillis(now)
+  if (Number.isNaN(at) || Number.isNaN(current)) return undefined
+  const ahead = at - current
+  if (Math.abs(ahead) < MINUTE) return 'now'
+  if (ahead < 0) return `passed ${formatAge(deadline, current)}`
+  if (ahead < HOUR) return `in ${Math.floor(ahead / MINUTE)} min`
+  if (ahead < DAY) return `in ${Math.floor(ahead / HOUR)} h`
+  return `in ${Math.floor(ahead / DAY)} d`
+}
+
+/**
  * An absolute time in UTC, `2026-10-13 14:03 UTC`, or `undefined` when the text
  * is not a date in the years 0000 to 9999. UTC and a fixed shape keep the text
  * stable across locales and test runs.
