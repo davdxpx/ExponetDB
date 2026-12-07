@@ -28,7 +28,7 @@ None. No Control Store bundle and no target ledger change.
 - check, typecheck (29/29), boundaries, golden:check, golden:history origin/main (144 unchanged, 6 newly pinned; 21 frozen bundles byte-identical), verify:generated, secrets: green
 - Unit: application 116, contracts 239, operations 17, migrations-engine 91, migrations 464, policy 142, apps/server 239
 - Integration (PostgreSQL 17): migrations-engine 303, operations 64, whole apps/server 561, auth 165, control-store 119
-- Verified again by the orchestrating session on this head.
+- Verified again by the orchestrating session on this head (`607284af`, main `f335113d` merged): check, typecheck, boundaries, golden:history, verify:generated, secrets; migrations-engine 303, operations 64, apps/server 561 (integration), contracts 239.
 
 ## Docs
 
