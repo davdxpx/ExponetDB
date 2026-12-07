@@ -136,8 +136,12 @@ chooser and the security form point to private reporting
   same name); not strict (a branch need not be up to date: every merge commit
   runs CI on `main` again and the release train refuses a cut while it is
   red);
-- bypass: only exponet-bot, so the release commit can move `main`
-  (`EXPONET_BOT_APP_ID` is a placeholder for the app's numeric ID).
+- bypass: only exponet-bot, so the release commit can move `main`. The
+  file carries no bypass actor: GitHub refuses to import an actor it cannot
+  resolve ("invalid actor"), and the app's numeric ID is specific to the
+  installation. After the import the owner adds exponet-bot under **Bypass
+  list → Add bypass → Apps** and saves; without it the release cut cannot
+  write its commit to `main`.
 
 The required checks are self-attesting like every `pull_request` check: a
 pull request that edits `ci.yml`, `tooling/ci/changes.ts`, `tooling/pr/` or
@@ -145,10 +149,10 @@ adds a workflow with a job of the same name is checked by its own code. The
 mitigation is review: such changes carry `risk: high` (workflows) or
 `area: ci`/`area: tooling`, and the independent review of D-13 reads them.
 
-To apply it, after a first cut by exponet-bot has worked, the owner replaces
-the placeholder and runs
-`gh api -X POST repos/davdxpx/ExponetDB/rulesets --input main.json` (or
-creates it in Settings → Rules). Then the `github.token` fallback of the
+To apply it, the owner imports the file in Settings → Rules → Rulesets →
+New ruleset → Import a ruleset (or runs
+`gh api -X POST repos/davdxpx/ExponetDB/rulesets --input main.json`) and then
+adds exponet-bot to the bypass list as above. Then the `github.token` fallback of the
 release train cannot move `main` any more ([`versioning.md` §6](./versioning.md#6-identity-decided-d-16)).
 
 ## 8. Decisions on further tools
