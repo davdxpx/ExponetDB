@@ -90,11 +90,12 @@ P2 findings are fixed on `main` or on the pending branches; the rest are listed 
    merge, set `RELEASE_HOLD=false`.
 2. Check the provisional decisions (§10.1); D-2 (degraded break-glass), D-12 (CLI step-up) and
    AGT-7 matter most.
-3. The orchestrating session reports that the owner delegated the open decisions to it on
-   2026-12-07 ("entscheide du all das"). On that basis it decided OD-87, OD-94, OD-96, OD-97,
-   OD-98, OD-100 and OD-101 (D-26 to D-32, §10.2). The owner's message itself is not in the
-   repository records; the owner may want to confirm the delegation. Still open: OD-74 to OD-86,
-   OD-90 to OD-93, OD-95, and OD-4-storage, which still blocks the full G9 acceptance.
+3. The owner delegated the open decisions to the orchestrating session on 2026-12-07, at about
+   17:30 UTC ("entscheide du all das", "you decide all of that"). The owner's words are recorded
+   with time and source in `status.md` on the session branch (`fc0e5c95`). Under that delegation
+   the orchestrating session decided OD-87, OD-94, OD-96, OD-97, OD-98, OD-100 and OD-101 (D-26
+   to D-32, §10.2). Still open: OD-74 to OD-86, OD-90 to OD-93, OD-95, and OD-4-storage, which
+   still blocks the full G9 acceptance.
 4. Deploy, when wanted: **nothing was deployed**; merging never deploys. The SDK is cut only by
    hand.
 
@@ -591,6 +592,11 @@ webhook delivery to a real receiver and the emergency stop. No walkthrough has r
     `exponetdb` 0.10.7.0, `cli` 0.7.0, `node-agent` 0.8.0); release 2 after MIG, WEB-1 and this
     report. **Released versions: release 1 ⟨TO FILL⟩, release 2 ⟨TO FILL⟩.**
   - Nothing has been cut or published yet; only draft releases exist.
+- **Landing (from 2026-12-07).** The owner's local session opens and merges the remaining pull
+  requests from the landing queue `exponetdb-docs/14-roadmap/maturation/landing/READY.md`. The
+  queue is on the branch `release/maturation-landing`, which is never merged. A row is merged
+  only when the head of its pull request equals the verified head listed in the queue. This
+  report is row 7, the last one, with `release: now`.
 - **Pull requests.** Attribution footers are forbidden (owner, 2026-12-05). The session's GitHub
   connection appends one to everything it posts, so the owner opens each pull request from a
   prefilled link. Review, CI and merge stay with the session, and sessions post nothing to
