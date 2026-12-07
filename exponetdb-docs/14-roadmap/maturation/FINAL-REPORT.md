@@ -5,7 +5,7 @@
 | Initiative | Engineering, product-maturation and hardening mandate of the owner, 2026-12-05 ([README](./README.md)) |
 | Period | 2026-12-05 to 2026-12-07 (parallel sessions under one orchestrating session) |
 | Baseline | `main` at `f7e630c4` (`davdxpx/ExponetDB#78`) |
-| State described | **2026-12-07, about 20:40 UTC**: `main` at `f8c5bcc5` (#106, `release: now`). CI on `ceae90ce` is green. GitHub Actions has started no job in this repository since 19:13 UTC, which coincides with a GitHub Actions disruption; so `f8c5bcc5` has no CI run and no release is cut. Row 4a (docs only) is next |
+| State described | **2026-12-07, about 21:25 UTC**: `main` at `f678764f` (#107, row 4a, merged 21:08 UTC). GitHub Actions runs jobs again: the `release` push run for `f678764f` succeeded, and the `ci` push run is in progress. Release 1 is not cut yet. MIG (row 5) is next |
 | Version | third version. The first (`a4dfc12a`) and second (`31bec4aa`) described 2026-12-06 morning and 19:00 UTC. A last update follows the last merges; values still open are marked **⟨TO FILL⟩** |
 | Accepts | **nothing**. No gate (G7 to G10 or any other) is passed by this initiative or this report; every gate stays the owner's |
 
@@ -67,7 +67,7 @@ disagree, §11.3 says so.
   (MAJOR.MAJORFEATURE.FEATURE.PATCH, owner decision). The browser walkthrough lab and the
   test-isolation rules made eleven flaky or racing tests deterministic (§8.3).
 
-**Merged** [OBSERVED, `gh api …/pulls`]: 28 pull requests, #79 to #106 (§2.0). #103 to #106 were merged by the owner's local session at their verified heads (2026-12-07, 18:43 to 19:12 UTC). #106 carries `release: now`, but **no release has been cut**: GitHub Actions has started no job in this repository since 19:13 UTC (§9, release train).
+**Merged** [OBSERVED, `gh api …/pulls`]: 29 pull requests, #79 to #107 (§2.0). #103 to #107 were merged by the owner's local session at their verified heads (2026-12-07, 18:43 to 21:08 UTC). #106 carries `release: now`, but **no release has been cut**: GitHub Actions has started no job in this repository since 19:13 UTC (§9, release train).
 
 **Still to land, in two releases** (decided by the orchestrating session on 2026-12-07,
 orchestrator):
@@ -139,7 +139,7 @@ P2 findings are fixed on `main` or on the pending branches; the rest are listed 
 | #103 | `a3c0bb8c` | BG-UI round 2 (release 1) | fix(web,cli): break-glass grant end on plans and the queue, people as labels, scope-keeping hints |
 | #104 | `6905e5de` | APR round 2 (release 1) | feat(approvals): rejection reasons, cards that tell changes apart, truthful cancel and expiry |
 | #105 | `ceae90ce` | ACC round 2 (release 1) | feat(access): own access and its end, honest lost-access pages, plans that say what a grant allows |
-| ⟨TO FILL⟩ | ⟨TO FILL⟩ | row 4a: release-1 landing record (docs only, no version effect; the CI gate of release 1) | branch `docs/maturation-release-1-landing` at `f89fc852` (`status.md` only) |
+| #107 | `f678764f` | row 4a: release-1 landing record (docs only, no version effect; the CI gate of release 1) | docs(maturation): release 1 landing status and the missing ci push run of f8c5bcc5 |
 | ⟨TO FILL⟩ | ⟨TO FILL⟩ | MIG round 2 (release 2) | branch `feat/maturation-migration-authoring` at `d130cb89` |
 | ⟨TO FILL⟩ | ⟨TO FILL⟩ | WEB-1 round 2 (release 2) | branch `feat/maturation-web-lifecycle` at `e6de2e63` (plus MIG's fields and the verify-mode prefill, orchestrator) |
 | ⟨TO FILL⟩ | ⟨TO FILL⟩ | FINAL (release 2) | this report, `release: now` |
@@ -614,6 +614,8 @@ webhook delivery to a real receiver and the emergency stop. No walkthrough has r
     - Release 1 is rows 1 to 4, since 4a has no version effect. Release 2 is rows 5 to 7, as
       first planned.
     - Landing queue: `release/maturation-landing` at `0796dbce`.
+  - **Actions running again** [OBSERVED, 21:25 UTC]: for `f678764f` (#107) the `release` push
+    run succeeded, and the `ci` push run is in progress. That `ci` run is the gate of release 1.
   - **Released versions: release 1 ⟨TO FILL⟩, release 2 ⟨TO FILL⟩.** Nothing is published
     yet.
   - Nothing has been cut or published yet; only draft releases exist.
