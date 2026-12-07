@@ -22,10 +22,25 @@ export function grantApprovable(grant: PlanBreakGlass | undefined, now: number):
   return !Number.isFinite(end) || end > now
 }
 
-/** `grantApprovable` that re-renders its caller at the grant's end. */
-export function useGrantApprovable(grant: PlanBreakGlass | undefined): boolean {
+/**
+ * Why no approval is offered for a plan made under a grant, or undefined while one can be given:
+ * `ended` (revoked or past its end) or `unusable` (the server refuses it while its time box still
+ * runs, such as when its holder lost the owner role; REV-BGUI R3-2, R4-1).
+ */
+export type GrantRefusal = 'ended' | 'unusable'
+
+export function grantRefusal(
+  grant: PlanBreakGlass | undefined,
+  now: number,
+): GrantRefusal | undefined {
+  if (grant === undefined || grantApprovable(grant, now)) return undefined
+  return stillRunning(grant, now) ? 'unusable' : 'ended'
+}
+
+/** `grantRefusal` that re-renders its caller at the grant's end. */
+export function useGrantRefusal(grant: PlanBreakGlass | undefined): GrantRefusal | undefined {
   const now = useRenderAt(grant === undefined ? [] : [grant.expiresAt])
-  return grantApprovable(grant, now)
+  return grantRefusal(grant, now)
 }
 
 function until(grant: PlanBreakGlass): string {
@@ -114,7 +129,7 @@ export function useBreakGlassGrantCheck(
 ): PlanCheck | undefined {
   const end = grant === undefined ? Number.NaN : Date.parse(grant.expiresAt)
   const tick = usePlanClock(undefined, Number.isFinite(end) ? end : null)
-  // The row flips at the end itself, with the Approve gate (`useGrantApprovable`), not up to a
+  // The row flips at the end itself, with the Approve gate (`useGrantRefusal`), not up to a
   // tick of the per-second clock later.
   const flip = useRenderAt(grant === undefined ? [] : [grant.expiresAt])
   return breakGlassGrantCheck(grant, Math.max(tick, flip), progressed)
