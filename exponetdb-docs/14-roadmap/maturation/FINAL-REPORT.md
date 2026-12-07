@@ -163,7 +163,7 @@ The counts are those the workstreams and reviews report, not rerun by this repor
 | WEB-2: resource patterns | create pattern, detail pages, typed erasure, URL state | web 2 539, ui-patterns 1 151 | REV-WEB2 1 round: merge after fixes (F-1 P1 build budget); fixes checked by the orchestrator | #81 |
 | WEB-BUNDLE: catalog beside the page | entry 293.5 → 218.3 kB; entry budget 308 → 260 kB | web 2 546, `test:e2e` 52 | REV-WEB-BUNDLE 2 rounds: **merge** (F-1 P2 module-scope keys fixed) | #90 |
 | WEB-1: lifecycle completeness | refusals, execution roles, repository lifecycle, cluster administration, migration recovery, SQL draft plans, revise/discard, catalog split by area | web 2 762, `test:e2e` 52; a lab crawl of 522 visits by four roles: 0 raw keys | REV-WEB1 rounds 1–2: **merge**; REV-WEB-CATALOG-SPLIT 2 rounds: **merge** (F-1 P2 mixed-case paths fixed) | #95 |
-| WEB-1 round 2 | the round-2 walkthrough fixes: down.sql authoring, verify revisions, failure-kind wording, target role aliases, counters per verification layer, future times as "in …", navigation and SQL actions only where usable, names of servers, Policies button names | web suites per commit (report not yet updated for this round) | REV-WEB1 round 3: merge after fixes (R3-1 P1 `boundaries` red, fixed); round 4 at `f18ba850`: **merge**, no P0–P2 | **pending** ⟨TO FILL⟩ |
+| WEB-1 round 2 | the round-2 walkthrough fixes: down.sql authoring, verify revisions, failure-kind wording, target role aliases, counters per verification layer, future times as "in …", navigation and SQL actions only where usable, names of servers, Policies button names; rollback plans show their declared safety class and dependents (R5-1) | at `c0082e8d`, verified by the orchestrator: gates, web 2 828, ui-data 781, ui-patterns 1 164, tooling 303, e2e 53, budgets green; at `afdfea6c`, as WEB-1 reports: web 2 829, ui-data 787 | REV-WEB1 round 3: merge after fixes (R3-1 P1 `boundaries` red, fixed). Round 4 at `f18ba850`: **merge**. Round 5 at `c0082e8d`: **merge**, with R5-1 (P2: a rollback plan did not show its declared safety class or dependents) and R5-2 (P3: "agreement not known" printed for a rollback) fixed in `afdfea6c`. Round 6 at `afdfea6c`: **merge**; the tests fail without the fix (2 of 16 and 5 of 15) | **pending** ⟨TO FILL⟩ |
 | APR: approvals | D-7, D-8, D-9, D-10, D-12, P4 | `http-approval-ux.int` 22 + 20 more integration files; web 2 529; mutation checks | REV-APR rounds 1–2: **merge** (P1-1 blind CLI window fixed) | #86 |
 | APR round 2 | rejection reason (additive bundle), queue cards with summary, requester, target and deadline, who decided (pseudonym; display name only with `access.read`), expired plans read as expired, canceled-operation plan page, approver sees the change in words | `http-approval-ux` and web suites (APR §9) | REV-APR round 3: merge after one fix (P2: the approver's email reached every reader of an operation; fixed with `approverLabel`), rounds 4 and 5: **merge** | #104 |
 | ACC: access lifecycle | time-bound and incident bindings, sweep, review, attribution, approval rules, target path, key labels; D-25 | auth integration 156–161, control-store 119, server integration 481 | REV-ACC rounds 1–4: **merge** (R-1 P1 lapsed applier, R-2 P1 truncated review, R-9 P1 version collision fixed) | #87 |
@@ -550,7 +550,7 @@ webhook delivery to a real receiver and the emergency stop. No walkthrough has r
   | AGT | 2, plus REV-AGT-R2 (2) |
   | WEB-2 | 1 |
   | WEB-BUNDLE | 2 |
-  | WEB-1 | 4, plus REV-WEB-CATALOG-SPLIT (2) |
+  | WEB-1 | 6, plus REV-WEB-CATALOG-SPLIT (2) |
   | APR | 5 |
   | MIG | 8 |
   | ACC | 6 |
@@ -731,6 +731,9 @@ All are in [`decisions.md`](./decisions.md) on `main`, except where the table sa
 - **Stability:** STB-18; a per-task abort; a fast lane; real admission in the test `drive()`
   helpers; the STB-15 crash test.
 - **Web:**
+  - REV-WEB1 R6-1 (P3): a rollback plan from a server older than MIG's `d130cb89` reads "Not
+    declared" instead of "not known". There is no practical version skew, since serve and the
+    Web App ship in one image.
   - One page frame, breadcrumbs with names, list search.
   - A plan page without its break-glass block when only that chunk fails.
   - Lower the entry budget to the measured size plus 15 % now that the branches have landed.
@@ -815,9 +818,9 @@ agent is installed on, or enrolled for, any real host") has expired: node agent 
 - **Corrected since earlier versions:**
   - OD-74 to OD-77 are now in `open-decisions.md`.
   - `decisions.md` on `main` now holds everything except AGT-1 to AGT-6.
-  - The review files are on `main` (#101). The latest rounds of REV-BGUI and REV-APR are copied
-    into this branch file by file (never by merging a review branch); REV-MIG and REV-WEB1 follow
-    with release 2.
+  - The review files are on `main` (#101). The latest rounds of REV-BGUI, REV-APR and REV-WEB1
+    (`266a01a0`) are copied into this branch file by file, never by merging a review branch.
+    REV-MIG follows with its merge.
 
 ---
 
