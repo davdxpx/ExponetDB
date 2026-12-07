@@ -48,7 +48,9 @@ two packages at once. Two sources put the server into a condition while `http-re
 Whether health should judge the sessions of other databases is a product question, not decided
 here: connections are cluster-wide, and a long transaction in another database holds back the
 horizon of shared catalogs, so the cluster-wide read is defensible; health.md §3 does not state
-the scope. It is noted for the owner, not changed.
+the scope. It is recorded for the owner as
+[OD-101](../../../00-product/open-decisions.md#od-101-scope-of-the-session-conditions-of-target-health)
+(`[OPEN: OD-101]` in health.md §3); nothing is changed.
 
 **Fix — IMPLEMENTED, TESTED LOCALLY (PostgreSQL 16, 17, 18).**
 
