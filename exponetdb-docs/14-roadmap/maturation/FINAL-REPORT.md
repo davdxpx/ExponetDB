@@ -880,9 +880,9 @@ agent is installed on, or enrolled for, any real host") has expired: node agent 
 - **Corrected since earlier versions:**
   - OD-74 to OD-77 are now in `open-decisions.md`.
   - `decisions.md` on `main` now holds everything except AGT-1 to AGT-6.
-  - The review files are on `main` (#101). The latest rounds of REV-BGUI, REV-APR and REV-WEB1
-    (`266a01a0`) are copied into this branch file by file, never by merging a review branch.
-    REV-MIG follows with its merge.
+  - The review files are on `main` (#101). The latest rounds of REV-BGUI, REV-APR, REV-WEB1
+    (`266a01a0`) and REV-MIG (`9036b7d5`), and REV-CIR (`29ad86be`, until now on no path to
+    `main`), are copied into this branch file by file, never by merging a review branch.
 
 ---
 
