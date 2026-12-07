@@ -5,8 +5,10 @@ import {
   GLOBAL_NAV,
   isCurrent,
   NAV_SECTIONS,
+  navItemShown,
   sectionMenu,
   sectionOf,
+  shownSections,
   switchEnvironment,
   switchTarget,
   TARGET_NAV,
@@ -76,7 +78,10 @@ describe('the navigation model', () => {
     expect(TARGET_NAV.find((i) => i.id === 'advisors')?.requires).toEqual(['target.reachable'])
     expect(TARGET_NAV.find((i) => i.id === 'performance')?.requires).toEqual([])
     expect(TARGET_NAV.find((i) => i.id === 'backups')?.requires).toEqual([])
-    expect(GLOBAL_NAV.find((i) => i.id === 'notifications')?.requires).toEqual([])
+    // No OD-21 requirement; the page reads `policy.manage` data (UXT-3 round 2 F-9).
+    expect(GLOBAL_NAV.find((i) => i.id === 'notifications')?.requires).toEqual([
+      'permission:policy.manage',
+    ])
   })
 
   it('gives every rail section an icon, a shortcut and a page of its own', () => {
@@ -242,5 +247,31 @@ describe('switching to another database', () => {
         environment: 'c/../d',
       }),
     ).toBe('/t/a/b/c%2F..%2Fd/sql')
+  })
+})
+
+describe('what the navigation offers a person (UXT-3 round 2 F-9)', () => {
+  const page = (id: string) =>
+    GLOBAL_NAV.find((item) => item.id === id) as (typeof GLOBAL_NAV)[number]
+
+  it('offers a page whose permissions the person holds, or any of its shownWith', () => {
+    expect(navItemShown(page('audit'), new Set())).toBe(false)
+    expect(navItemShown(page('audit'), new Set(['audit.read']))).toBe(true)
+    expect(navItemShown(page('break-glass'), new Set(['breakglass.activate']))).toBe(true)
+    expect(navItemShown(page('break-glass'), new Set(['access.read']))).toBe(false)
+    expect(navItemShown(page('audit'), undefined)).toBe(true)
+  })
+
+  it('leaves out a section without a page for the person and keeps the others whole', () => {
+    const viewer = shownSections(new Set())
+    expect(viewer.map((section) => section.id)).not.toContain('audit')
+    expect(viewer.find((section) => section.id === 'access')?.path).toBe('/access/connected-apps')
+    expect(shownSections(undefined)).toEqual(NAV_SECTIONS)
+    expect(sectionMenu('settings', new Set()).map((item) => item.id)).toEqual([
+      'products',
+      'projects',
+      'environments',
+      'installation',
+    ])
   })
 })

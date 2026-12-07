@@ -31,6 +31,8 @@ export function ClassificationPanel(props: {
   readonly view: ClassificationView
   readonly onGoTo: (line: number, column: number) => void
   readonly headingLevel?: 2 | 3
+  /** In Draft mode a text that writes is the point, not a refusal (UXT-4 round 2 F13). */
+  readonly mode?: 'query' | 'draft'
 }): ReactNode {
   const Heading = props.headingLevel === 2 ? 'h2' : 'h3'
   return (
@@ -43,7 +45,7 @@ export function ClassificationPanel(props: {
       <Heading id="sql-classification-title" className="text-sm font-medium">
         {t('sql.class.title')}
       </Heading>
-      <ClassificationBody view={props.view} onGoTo={props.onGoTo} />
+      <ClassificationBody view={props.view} onGoTo={props.onGoTo} mode={props.mode ?? 'query'} />
     </section>
   )
 }
@@ -51,6 +53,7 @@ export function ClassificationPanel(props: {
 function ClassificationBody(props: {
   readonly view: ClassificationView
   readonly onGoTo: (line: number, column: number) => void
+  readonly mode: 'query' | 'draft'
 }): ReactNode {
   const { view } = props
   switch (view.state) {
@@ -76,7 +79,14 @@ function ClassificationBody(props: {
         </FailedReadState>
       )
     case 'ready':
-      return <ClassificationReady text={view.text} value={view.value} onGoTo={props.onGoTo} />
+      return (
+        <ClassificationReady
+          text={view.text}
+          value={view.value}
+          onGoTo={props.onGoTo}
+          mode={props.mode}
+        />
+      )
   }
 }
 
@@ -84,6 +94,7 @@ function ClassificationReady(props: {
   readonly text: string
   readonly value: SqlClassification
   readonly onGoTo: (line: number, column: number) => void
+  readonly mode: 'query' | 'draft'
 }): ReactNode {
   const { value, text } = props
   const grammar = t('sql.class.grammar', { major: value.postgresMajor })
@@ -121,11 +132,15 @@ function ClassificationReady(props: {
   return (
     <div className="flex flex-col gap-3 text-sm">
       <p data-read-path={value.readOnlyPath.admitted ? 'admitted' : 'refused'}>
-        {value.readOnlyPath.admitted
-          ? t('sql.class.readPathAdmitted')
-          : refusal === null
-            ? t('sql.class.readPathRefusedNoReason')
-            : t('sql.class.readPathRefused', { code: refusal.code, reason: refusal.reason })}
+        {props.mode === 'draft'
+          ? value.readOnlyPath.admitted
+            ? t('sql.class.draftReadsOnly')
+            : t('sql.class.draftChanges')
+          : value.readOnlyPath.admitted
+            ? t('sql.class.readPathAdmitted')
+            : refusal === null
+              ? t('sql.class.readPathRefusedNoReason')
+              : t('sql.class.readPathRefused', { code: refusal.code, reason: refusal.reason })}
       </p>
       <p className="text-foreground-lighter">
         {t('sql.class.counts', { count: value.statementCount })} {grammar}
@@ -161,16 +176,19 @@ function ClassificationReady(props: {
               {statement.procedural ? (
                 <p className="text-foreground-light">{t('sql.class.procedural')}</p>
               ) : null}
-              <p className="text-foreground-light">
-                {statement.readOnlyPath
-                  ? t('sql.class.statementReadable')
-                  : statement.readOnlyRefusal === null
-                    ? t('sql.class.statementNotReadable')
-                    : t('sql.class.statementRefused', {
-                        code: statement.readOnlyRefusal.code,
-                        reason: statement.readOnlyRefusal.reason,
-                      })}
-              </p>
+              {/* Whether a statement may run on the read path says nothing about a draft. */}
+              {props.mode === 'draft' ? null : (
+                <p className="text-foreground-light">
+                  {statement.readOnlyPath
+                    ? t('sql.class.statementReadable')
+                    : statement.readOnlyRefusal === null
+                      ? t('sql.class.statementNotReadable')
+                      : t('sql.class.statementRefused', {
+                          code: statement.readOnlyRefusal.code,
+                          reason: statement.readOnlyRefusal.reason,
+                        })}
+                </p>
+              )}
               {statement.migrationRefusal === null ? null : (
                 <p className="text-foreground-light">
                   {t('sql.class.migrationRefusal', { reason: statement.migrationRefusal })}

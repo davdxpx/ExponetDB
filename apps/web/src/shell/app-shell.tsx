@@ -33,7 +33,7 @@ import {
 } from '@exponetdb/ui-patterns'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { ProfileAvatar } from '../features/account/avatar.tsx'
 import { displayNameOf, type ProfileMe } from '../features/account/profile-model.ts'
 import { BreakGlassBanner } from '../features/break-glass/banner.tsx'
@@ -61,6 +61,7 @@ import {
   useThemePreference,
 } from '../lib/preferences/theme.ts'
 import { useMe } from '../lib/session/guard.tsx'
+import { heldPermissions } from '../lib/session/holds-at.ts'
 import { forgetSqlTabs } from '../lib/storage/sql-tabs.ts'
 import { AppHeader } from './app-header.tsx'
 import { ShellBreadcrumbs } from './breadcrumbs.tsx'
@@ -119,8 +120,10 @@ function ShellFrame({ children }: { readonly children: ReactNode }): ReactNode {
   const level = shellLevel(pathname)
   const target = level === 'target' ? targetOfPathname(pathname) : undefined
   const section = level === 'fleet' ? sectionOf(pathname) : undefined
-  const menu = section === undefined ? [] : sectionMenu(section.id)
-  const identityId = useMe().identity.id
+  const me = useMe()
+  const held = useMemo(() => heldPermissions(me), [me])
+  const menu = section === undefined ? [] : sectionMenu(section.id, held)
+  const identityId = me.identity.id
   const pageScroller = useRef<HTMLElement>(null)
   // A recent-databases list belongs to the person who opened the databases: another person's
   // list, left by a session that ended without a sign-out, goes when this person's page opens.

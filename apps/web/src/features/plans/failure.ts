@@ -1,6 +1,6 @@
 import type { ActionFailure, FailureFact, FailureValue } from '@exponetdb/ui-patterns'
 import { actionFailureOf } from '@exponetdb/ui-patterns'
-import { ApiError, CLIENT_CODES } from '../../lib/api/errors.ts'
+import { ApiError, type ApiResolution, CLIENT_CODES } from '../../lib/api/errors.ts'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { refusalMessages } from '../../lib/i18n/messages/refusals.ts'
 import { grantPath } from '../break-glass/model.ts'
@@ -25,6 +25,7 @@ export class ExplainedApiError extends ApiError {
       error.retryAfterSeconds,
       error.details,
       error.remediation,
+      error.resolution,
     )
     this.facts = facts
   }
@@ -62,7 +63,10 @@ export function actionError(error: unknown): ApiError {
       default:
         return error instanceof ExplainedApiError
           ? error
-          : new ExplainedApiError(error, refusalFacts(error.details))
+          : new ExplainedApiError(error, [
+              ...refusalFacts(error.details),
+              ...resolutionFacts(error.resolution),
+            ])
     }
   }
   if (error instanceof Error && error.name === 'PasskeyCanceled') {
@@ -151,6 +155,36 @@ const MACHINE_WORD = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/
  * plan or operation id becomes a link only when it is one by the contract's
  * grammar. Anything that is not a plain object gives no facts.
  */
+/** The words of each resolution kind; an unknown kind reads as "a person must continue". */
+const RESOLUTION_TEXT: Readonly<Record<string, () => string>> = {
+  retry: () => t('refusal.next.retry'),
+  wait: () => t('refusal.next.wait'),
+  replan: () => t('refusal.next.replan'),
+  fix_input: () => t('refusal.next.fixInput'),
+  ask_human: () => t('refusal.next.askHuman'),
+  ask_admin: () => t('refusal.next.askAdmin'),
+}
+
+/**
+ * The server's next step of a refusal (`Problem.resolution`) as one labeled fact, for every code
+ * (UXT-4 round 2 N4): its kind in words, the wait when it names one, and its reason as server
+ * text. `none` adds nothing.
+ */
+export function resolutionFacts(resolution: ApiResolution | undefined): readonly FailureFact[] {
+  if (resolution === undefined || resolution.kind === 'none') return []
+  const kind = Object.hasOwn(RESOLUTION_TEXT, resolution.kind) ? resolution.kind : 'ask_human'
+  const words = [
+    (RESOLUTION_TEXT[kind] as () => string)(),
+    resolution.pollAfterSeconds === undefined
+      ? ''
+      : t('refusal.next.after', { seconds: resolution.pollAfterSeconds }),
+    resolution.reason ?? '',
+  ]
+    .filter((part) => part !== '')
+    .join(' ')
+  return [{ label: t('refusal.next.label'), value: { kind: 'text', text: words } }]
+}
+
 export function refusalFacts(details: unknown): readonly FailureFact[] {
   return isRecord(details) ? factsOf(details, 0) : []
 }

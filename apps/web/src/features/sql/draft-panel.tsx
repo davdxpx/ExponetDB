@@ -27,8 +27,9 @@ import { withReauth } from '../../lib/api/reauth.ts'
 import { t } from '../../lib/i18n/i18n.ts'
 import { actionError, failureOf as actionFailureOf } from '../plans/failure.ts'
 import { planPath } from '../plans/plan-model.ts'
-import { executionRolesQuery } from '../projects/execution-roles-page.tsx'
 import { nounPhrase } from '../target/phrases.ts'
+import { targetAliasesQuery } from './keys.ts'
+import { RollbackFields, rollbackOutcome, useRollbackState } from './rollback-fields.tsx'
 import {
   allClasses,
   type BundleDraftInput,
@@ -98,14 +99,16 @@ export function DraftPanel(props: {
   )
   const [notes, setNotes] = useState('')
   const [verify, setVerify] = useState(() => verifySkeleton(props.classification))
+  const [rollbackState, changeRollback] = useRollbackState()
+  const rollback = rollbackOutcome(rollbackState)
   const [lint, setLint] = useState<LintState>({ state: 'idle' })
   const [planning, setPlanning] = useState(false)
   const [planFailure, setPlanFailure] = useState<ActionFailure | undefined>(undefined)
   // The execution role and search path the migration runs with: the project defaults the CLI
   // sends from exponetdb.project.yaml (they are part of the apply checksum). The aliases come
   // from the project's execution roles; the server resolves the alias through that map only.
-  const roles = useQuery(executionRolesQuery(client, props.projectId))
-  const aliases = Object.keys(roles.data?.defaults ?? {}).sort()
+  const roles = useQuery(targetAliasesQuery(client, props.path))
+  const aliases = roles.data ?? []
   const [chosenAlias, setAlias] = useState<string | undefined>(undefined)
   const alias = chosenAlias ?? defaultAlias(aliases) ?? ''
   const [searchPath, setSearchPath] = useState('public')
@@ -129,6 +132,7 @@ export function DraftPanel(props: {
     !notesNeeded &&
     aliasOk &&
     schemas !== undefined &&
+    rollback.kind !== 'incomplete' &&
     props.upSql.trim().length > 0
   const defaults = draftDefaults(alias, schemas)
 
@@ -140,15 +144,22 @@ export function DraftPanel(props: {
     transactional,
     compatibility,
     notes: notes.trim(),
+    ...(rollback.kind === 'ready' ? { rollback: rollback.rollback } : {}),
   }
   const manifest = manifestText(input)
   const directory = bundleDirectory(migrationId, name)
+  const downSql = rollback.kind === 'ready' ? rollback.downSql : undefined
   const bundle = useMemo(
     () => ({
       directory,
-      files: { 'migration.yaml': manifest, 'up.sql': props.upSql, 'verify.sql': verify },
+      files: {
+        'migration.yaml': manifest,
+        'up.sql': props.upSql,
+        'verify.sql': verify,
+        ...(downSql === undefined ? {} : { 'down.sql': downSql }),
+      },
     }),
-    [directory, manifest, props.upSql, verify],
+    [directory, manifest, props.upSql, verify, downSql],
   )
   const signature = JSON.stringify(bundle)
 
@@ -316,7 +327,7 @@ export function DraftPanel(props: {
             >
               {aliases.map((candidate) => (
                 <option key={candidate} value={candidate}>
-                  {candidate} → {roles.data?.defaults[candidate]}
+                  {candidate}
                 </option>
               ))}
             </select>
@@ -403,6 +414,8 @@ export function DraftPanel(props: {
           />
         </Suspense>
       </div>
+
+      <RollbackFields state={rollbackState} onChange={changeRollback} />
 
       <details className="text-sm">
         <summary className="cursor-pointer">{t('sql.draft.manifestTitle')}</summary>

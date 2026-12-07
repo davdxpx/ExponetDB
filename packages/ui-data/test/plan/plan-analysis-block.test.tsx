@@ -197,4 +197,143 @@ describe('PlanAnalysisBlock', () => {
     const drops = document.querySelector('[data-fact="drops"] dd')
     expect(drops).toHaveTextContent('Nothing')
   })
+
+  it('names the lock behind the strongest lock, and why one on a new table does not count (N-07)', async () => {
+    const overall = {
+      compatibility: 'additive',
+      lockSeverity: 'none',
+      destructive: false,
+      nontransactional: false,
+      strongestLock: {
+        migrationId: MIGRATION.migrationId,
+        statement: 2,
+        mode: 'SHARE',
+        severity: 'high',
+        on: `public.notes${RLO}`,
+        onNewTable: true,
+      },
+    }
+    renderPlan(<PlanAnalysisBlock overall={overall} migrations={[MIGRATION]} />)
+    const taken = document.querySelector('[data-fact="overall-lock-taken"] dd') as HTMLElement
+    expect(taken).toHaveTextContent('SHARE')
+    expect(taken).toHaveTextContent('statement 2')
+    expect(taken).toHaveTextContent('does not count toward the strongest lock')
+    expect(taken.querySelector('[data-strongest-lock="new-table"]')).not.toBeNull()
+    expect(taken.textContent).not.toContain(RLO)
+    expect(await axeViolations()).toEqual([])
+    cleanup()
+
+    renderPlan(
+      <PlanAnalysisBlock overall={{ ...overall, strongestLock: null }} migrations={[MIGRATION]} />,
+    )
+    expect(document.querySelector('[data-fact="overall-lock-taken"] dd')).toHaveTextContent(
+      'No statement takes a lock',
+    )
+    cleanup()
+    // A plan made before carries no strongestLock: no row at all.
+    const { strongestLock: _omit, ...older } = overall
+    renderPlan(<PlanAnalysisBlock overall={older} migrations={[MIGRATION]} />)
+    expect(document.querySelector('[data-fact="overall-lock-taken"]')).toBeNull()
+  })
+
+  it('says when the relation sizes were not read, so a missing estimate is not "no rewrite"', () => {
+    renderPlan(
+      <PlanAnalysisBlock
+        overall={null}
+        migrations={[{ ...MIGRATION, sizes: { read: false, reason: 'size_read_failed' } }]}
+      />,
+    )
+    const sizes = document.querySelector('[data-fact="sizes"] dd') as HTMLElement
+    expect(sizes).toHaveTextContent('not known')
+    expect(sizes).toHaveTextContent('size_read_failed')
+    cleanup()
+    renderPlan(<PlanAnalysisBlock overall={null} migrations={[MIGRATION]} />)
+    expect(document.querySelector('[data-fact="sizes"]')).toBeNull()
+  })
+
+  describe('a rollback plan (REV-WEB1 R5-1, R5-2)', () => {
+    const safetyText = () =>
+      document.querySelector('[data-fact="rollback-safety"] dd') as HTMLElement
+    const dependentsText = () =>
+      document.querySelector('[data-fact="rollback-dependents"] dd') as HTMLElement
+
+    for (const [safety, words] of [
+      ['safe', 'Safe: reverses the structure without losing data'],
+      ['lossy', 'Lossy: reverses the structure but discards data'],
+      ['unsafe', 'Unsafe: cannot restore the previous state'],
+    ] as const) {
+      it(`names the declared safety ${safety} as the approver reads it`, async () => {
+        renderPlan(
+          <PlanAnalysisBlock
+            overall={null}
+            migrations={[MIGRATION]}
+            rollback={{ safety, dependents: 0 }}
+          />,
+        )
+        expect(safetyText()).toHaveTextContent(words)
+        expect(safetyText().querySelector(`[data-rollback-safety="${safety}"]`)).not.toBeNull()
+        expect(await axeViolations()).toEqual([])
+      })
+    }
+
+    it('counts the dependents, and says when there are none or it is not known', () => {
+      renderPlan(
+        <PlanAnalysisBlock
+          overall={null}
+          migrations={[]}
+          rollback={{ safety: null, dependents: 2 }}
+        />,
+      )
+      expect(dependentsText()).toHaveTextContent('2 applied migrations depend on this one')
+      expect(safetyText()).toHaveTextContent('Not declared by the bundle')
+      cleanup()
+      renderPlan(
+        <PlanAnalysisBlock
+          overall={null}
+          migrations={[]}
+          rollback={{ safety: 'safe', dependents: 0 }}
+        />,
+      )
+      expect(dependentsText()).toHaveTextContent('None: no applied migration depends on this one')
+      cleanup()
+      renderPlan(
+        <PlanAnalysisBlock
+          overall={null}
+          migrations={[]}
+          rollback={{ safety: 'safe', dependents: null }}
+        />,
+      )
+      expect(dependentsText()).toHaveTextContent('not known')
+    })
+
+    it('shows no rollback facts on a plan that is not a rollback', () => {
+      renderPlan(<PlanAnalysisBlock overall={null} migrations={[MIGRATION]} />)
+      expect(document.querySelector('[data-fact="rollback-safety"]')).toBeNull()
+      expect(document.querySelector('[data-fact="rollback-dependents"]')).toBeNull()
+    })
+
+    it('says nothing about an agreement the rollback contract does not have', () => {
+      const unknown = {
+        ...MIGRATION,
+        compatibility: { declared: 'destructive', observed: 'destructive', disagree: null },
+      }
+      renderPlan(
+        <PlanAnalysisBlock
+          overall={null}
+          migrations={[
+            { ...unknown, compatibility: { ...unknown.compatibility, agreementApplies: false } },
+          ]}
+          rollback={{ safety: 'lossy', dependents: 0 }}
+        />,
+      )
+      const compatibility = document.querySelector('[data-fact="compatibility"] dd') as HTMLElement
+      expect(compatibility).not.toHaveTextContent('agreement')
+      cleanup()
+      // Other kinds keep the wording.
+      renderPlan(<PlanAnalysisBlock overall={null} migrations={[unknown]} />)
+      expect(document.querySelector('[data-fact="compatibility"] dd')).toHaveTextContent(
+        '(agreement not known)',
+      )
+    })
+  })
 })

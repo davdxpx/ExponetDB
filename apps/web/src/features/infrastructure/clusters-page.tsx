@@ -207,7 +207,9 @@ function ClusterTable({ clusters }: { readonly clusters: readonly Cluster[] }): 
             <TableCell>
               <span className="flex flex-col gap-0.5">
                 <ClusterName cluster={cluster} />
-                <code className="font-mono text-xs text-foreground-lighter">{cluster.id}</code>
+                <code className="font-mono text-xs break-all text-foreground-lighter">
+                  {cluster.id}
+                </code>
               </span>
             </TableCell>
             <TableCell>{t(`infra.cluster.mode.${cluster.managementMode}`)}</TableCell>

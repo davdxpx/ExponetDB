@@ -44,6 +44,7 @@ import {
   saveRowLimit,
 } from '../../lib/storage/sql-prefs.ts'
 import { actionError } from '../plans/failure.ts'
+import { holdsDataRead } from '../schema/browse-gate.ts'
 import type { TargetRoute } from '../target/params.ts'
 import { nounPhrase } from '../target/phrases.ts'
 import type { Target } from '../target/queries.ts'
@@ -196,7 +197,11 @@ export function SqlBody(props: {
   const queryClient = useQueryClient()
   const search = useRouterState({ select: (state) => state.location.searchStr })
   // The tabs are kept per person and target: another person on this browser never sees them.
-  const identityId = useMe().identity.id
+  const me = useMe()
+  const identityId = me.identity.id
+  // Running, explaining, the saved queries and the history are `data.read` reads: a person
+  // without it here is not offered them (UXT-3 round 2 F-9). The server decides every request.
+  const canRead = holdsDataRead(me.effectivePermissions, target)
   const [initial] = useState(() => initialState(identityId, target.id, search))
   const [tabs, setTabs] = useState<TabsState>(initial.tabs)
   const [linkNote, setLinkNote] = useState<LinkNote>(initial.note)
@@ -304,7 +309,14 @@ export function SqlBody(props: {
 
   // --- Run, explain and cancel (Query mode only). ---------------------------------------------
   const startRun = async (what: RunWhat): Promise<void> => {
-    if (tab.mode !== 'query' || run.kind === 'running' || inFlight.current.has(tab.id)) return
+    if (
+      !canRead ||
+      tab.mode !== 'query' ||
+      run.kind === 'running' ||
+      inFlight.current.has(tab.id)
+    ) {
+      return
+    }
     const selected = editorRef.current?.getSelectionText() ?? ''
     const cursor = editorRef.current?.getCursorOffset() ?? 0
     const maxRows = rowLimit
@@ -552,6 +564,7 @@ export function SqlBody(props: {
       data-mode={tab.mode}
     >
       <SidePanel
+        canRead={canRead}
         path={route.path}
         projectId={target.projectId}
         onOpenText={(sql, origin) => openTab(newTab('query', normalizeBreaks(sql), origin))}
@@ -604,7 +617,7 @@ export function SqlBody(props: {
                 variant="primary"
                 size="tiny"
                 onClick={() => void startRun('query')}
-                disabled={run.kind === 'running'}
+                disabled={!canRead || run.kind === 'running'}
                 iconRight={<ShortcutHint shortcut="sql.run" />}
                 aria-keyshortcuts={runKeys}
               >
@@ -614,7 +627,7 @@ export function SqlBody(props: {
                 variant="default"
                 size="tiny"
                 onClick={() => void startRun('explain')}
-                disabled={run.kind === 'running'}
+                disabled={!canRead || run.kind === 'running'}
               >
                 {t('sql.run.explain')}
               </Button>
@@ -675,6 +688,11 @@ export function SqlBody(props: {
             {tab.saved?.owned === true ? t('sql.save.update') : t('sql.save.open')}
           </Button>
         </div>
+        {tab.mode === 'query' && !canRead ? (
+          <p className="text-xs text-foreground-light" data-read-not-permitted="true">
+            {t('sql.read.notPermitted', { tier: target.tier })}
+          </p>
+        ) : null}
         {tab.mode === 'query' &&
         !hasSelection &&
         classView.state === 'ready' &&
@@ -756,6 +774,7 @@ export function SqlBody(props: {
               view={classView}
               onGoTo={(line, column) => editorRef.current?.setSelection(line, column)}
               headingLevel={2}
+              mode="draft"
             />
             {draftOpen === tab.id ? (
               <DraftPanel

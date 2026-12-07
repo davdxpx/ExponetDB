@@ -92,6 +92,27 @@ describe('the SQL workspace', () => {
     expect(await axeViolations()).toEqual([])
   })
 
+  it('offers no run, explain or lists to a person without data.read, and reads none (F-9)', async () => {
+    const w = world()
+    w.permissions = []
+    mountSql(SQL, w)
+    const area = await editor()
+    expect(screen.getByRole('button', { name: /^Run/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Explain' })).toBeDisabled()
+    expect(
+      screen.getByText(/needs the permission data\.read on this database \(nonprod\)/),
+    ).toBeVisible()
+    // The saved list says why instead of a red failure, and nothing is asked of the server.
+    expect(screen.getByText(/saved queries and the history of this database need/)).toBeVisible()
+    type(area, 'select 1')
+    fireEvent.keyDown(area, { key: 'Enter', ctrlKey: true })
+    expect(w.calls('POST', '/queries')).toEqual([])
+    expect(w.sent.filter((s) => /saved-queries|queries\/history/.test(s.path))).toEqual([])
+    // Writing and saving SQL stay open: saving is the person's own record.
+    expect(screen.getByRole('button', { name: /^Save/ })).toBeInTheDocument()
+    expect(await axeViolations()).toEqual([])
+  })
+
   it('shows the production cue on a production target', async () => {
     const w = world()
     mountSql(PROD_SQL, w)
@@ -565,6 +586,23 @@ describe('the migration draft', () => {
     })
   }
 
+  it('says a write in Draft mode becomes a plan, without the read-path refusal code (F13)', async () => {
+    const w = world()
+    mountSql(`${SQL}?mode=draft`, w)
+    const area = await editor()
+    type(area, 'ALTER TABLE public.orders ADD COLUMN note text')
+    await classified(w)
+    const panel = await waitFor(() => {
+      const found = document.querySelector('[data-block="sql-classification"] [data-read-path]')
+      if (found === null) throw new Error('no read-path line')
+      return found
+    })
+    expect(panel.textContent).toBe(
+      'This text changes the database: it becomes a migration plan and never runs from here.',
+    )
+    expect(document.body.textContent).not.toContain('QUERY_NOT_READ_ONLY')
+  })
+
   it('lints a bundle draft with a failing verify skeleton and creates a plan, never applying', async () => {
     const w = world()
     const { router } = mountSql(`${SQL}?mode=draft`, w)
@@ -664,6 +702,35 @@ describe('the migration draft', () => {
     expect(plan).toBeDisabled()
     await userEvent.type(within(draft).getByLabelText(/^Execution role/), 'migrator')
     expect(plan).toBeEnabled()
+  })
+
+  it('sends an optional down.sql with its declared safety, only once both are given (UXT-1 round 2 N-04)', async () => {
+    const w = world()
+    mountSql(`${SQL}?mode=draft`, w)
+    const draft = await openDraft(w)
+    await userEvent.type(within(draft).getByLabelText(/^Name/), 'add-orders-user-index')
+    await userEvent.type(within(draft).getByLabelText(/^Description/), 'Index.')
+    const plan = within(draft).getByRole('button', { name: 'Create plan' })
+    await waitFor(() => expect(plan).toBeEnabled())
+    expect(within(draft).getByText(/down\.sql never runs by itself/)).toBeInTheDocument()
+    await userEvent.click(within(draft).getByLabelText('Include a rollback script (down.sql)'))
+    // Switched on, the rollback needs its statements and its safety before a plan.
+    expect(plan).toBeDisabled()
+    fireEvent.change(within(draft).getByLabelText('Rollback script (down.sql)'), {
+      target: { value: 'DROP INDEX public.orders_user_idx;' },
+    })
+    expect(plan).toBeDisabled()
+    await userEvent.click(within(draft).getByLabelText(/^Safe: /))
+    expect(plan).toBeEnabled()
+    await userEvent.click(plan)
+    await waitFor(() => expect(w.calls('POST', '/migrations/plans')).toHaveLength(1))
+    const planned = w.calls('POST', '/migrations/plans')[0]?.body as {
+      bundles: { files: Record<string, string> }[]
+    }
+    const files = planned.bundles[0]?.files ?? {}
+    expect(files['down.sql']).toBe('DROP INDEX public.orders_user_idx;')
+    expect(files['migration.yaml']).toContain('rollback:\n  script: down.sql\n  safety: safe\n')
+    expect(await axeViolations()).toEqual([])
   })
 })
 

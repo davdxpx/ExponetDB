@@ -1,0 +1,59 @@
+{
+  "$comment": "Bundles the Web App draft and Revise write (test/sql/sql-model.test.ts keeps this equal to them); tooling/test/web-draft-bundles.test.ts runs the server validation over them (REV-WEB1 R3-1).",
+  "bundles": [
+    {
+      "name": "without a rollback",
+      "directory": "01M4V3RV9F5XM2TB8KC6QZJ0NS_add-notes",
+      "projectDefaults": {
+        "role": "migrator",
+        "searchPath": ["public"]
+      },
+      "files": {
+        "migration.yaml": "schema: exponetdb.migration/v1\nid: 01M4V3RV9F5XM2TB8KC6QZJ0NS\nname: add-notes\ndescription: |\n  Adds the notes table.\ndependsOn: []\nexecution:\n  transactional: true\ncompatibility:\n  declared: additive\nverification:\n  expectations: auto\n  runtimeChecks: verify.sql\n",
+        "up.sql": "CREATE TABLE public.notes (id bigint);\n",
+        "verify.sql": "SELECT to_regclass('public.notes') IS NOT NULL AS ok;\n"
+      }
+    },
+    {
+      "name": "with a lossy rollback and notes",
+      "directory": "01M4V3RV9F5XM2TB8KC6QZJ0NS_add-notes",
+      "projectDefaults": {
+        "role": "migrator",
+        "searchPath": ["public"]
+      },
+      "files": {
+        "migration.yaml": "schema: exponetdb.migration/v1\nid: 01M4V3RV9F5XM2TB8KC6QZJ0NS\nname: add-notes\ndescription: |\n  Adds the notes table.\ndependsOn: []\nexecution:\n  transactional: true\ncompatibility:\n  declared: additive\nverification:\n  expectations: auto\n  runtimeChecks: verify.sql\nrollback:\n  script: down.sql\n  safety: lossy\n  notes: |\n    Rows written to notes are lost.\n",
+        "up.sql": "CREATE TABLE public.notes (id bigint);\n",
+        "verify.sql": "SELECT to_regclass('public.notes') IS NOT NULL AS ok;\n",
+        "down.sql": "DROP TABLE public.notes;\n"
+      }
+    },
+    {
+      "name": "a revision that changes the rollback",
+      "directory": "01M4V3RV9F5XM2TB8KC6QZJ0NS_add-notes",
+      "projectDefaults": {
+        "role": "migrator",
+        "searchPath": ["public"]
+      },
+      "files": {
+        "migration.yaml": "schema: exponetdb.migration/v1\nid: 01M4V3RV9F5XM2TB8KC6QZJ0NS\nname: add-notes\ndescription: |\n  Adds the notes table.\ndependsOn: []\nexecution:\n  transactional: true\ncompatibility:\n  declared: additive\nverification:\n  expectations: auto\n  runtimeChecks: verify.sql\nrollback:\n  script: down.sql\n  safety: unsafe\n  notes: |\n    Cannot restore.\n",
+        "up.sql": "CREATE TABLE public.notes (id bigint);\n",
+        "verify.sql": "SELECT to_regclass('public.notes') IS NOT NULL AS ok;\n",
+        "down.sql": "DROP TABLE public.notes;\n"
+      }
+    },
+    {
+      "name": "a revision that removes the rollback",
+      "directory": "01M4V3RV9F5XM2TB8KC6QZJ0NS_add-notes",
+      "projectDefaults": {
+        "role": "migrator",
+        "searchPath": ["public"]
+      },
+      "files": {
+        "migration.yaml": "schema: exponetdb.migration/v1\nid: 01M4V3RV9F5XM2TB8KC6QZJ0NS\nname: add-notes\ndescription: |\n  Adds the notes table.\ndependsOn: []\nexecution:\n  transactional: true\ncompatibility:\n  declared: additive\nverification:\n  expectations: auto\n  runtimeChecks: verify.sql\n",
+        "up.sql": "CREATE TABLE public.notes (id bigint);\n",
+        "verify.sql": "SELECT to_regclass('public.notes') IS NOT NULL AS ok;\n"
+      }
+    }
+  ]
+}

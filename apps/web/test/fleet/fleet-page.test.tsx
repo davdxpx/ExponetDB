@@ -321,9 +321,24 @@ describe('the newest critical findings', () => {
   })
 })
 
+/** A person who may read the infrastructure, so the overview reads the Control Plane's health. */
+function cpWorld(): World {
+  const world = new World()
+  world.permissions = ['nodes.read']
+  return world
+}
+
 describe('the Control Plane health', () => {
-  it('lists the components with state, source and age', async () => {
+  it('says quietly that the health needs nodes.read, and reads nothing (UXT-1 round 2 F-16)', async () => {
     mountApp('/', new World())
+    expect(
+      await screen.findByText(/shown to people who may read the infrastructure \(nodes\.read\)/),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Control Plane components' })).toBeNull()
+  })
+
+  it('lists the components with state, source and age', async () => {
+    mountApp('/', cpWorld())
     const list = await screen.findByRole('list', { name: 'Control Plane components' })
     expect(within(list).getByText('control-store')).toBeInTheDocument()
     expect(within(list).getByText('live')).toBeInTheDocument()
@@ -331,7 +346,7 @@ describe('the Control Plane health', () => {
   })
 
   it('lists unobserved components as not observed, never green', async () => {
-    const world = new World()
+    const world = cpWorld()
     world.controlPlane = healthFixture({
       unobserved: [
         { component: 'audit-export', reason: 'No export is configured.' },
@@ -350,7 +365,7 @@ describe('the Control Plane health', () => {
   })
 
   it('shows a failed read as failed', async () => {
-    const world = new World()
+    const world = cpWorld()
     world.failures.set('GET /api/v1/installation/health', {
       status: 500,
       code: 'INTERNAL',
@@ -367,6 +382,7 @@ describe('accessibility', () => {
     const world = new World()
     world.findings = [findingFixture('shop/platform/production')]
     world.controlPlane = healthFixture({ unobserved: [{ component: 'worker', reason: 'None.' }] })
+    world.permissions = ['nodes.read']
     mountApp('/', world)
     world.operations = [operationFixture()]
     await screen.findByRole('list', { name: 'Control Plane components' })

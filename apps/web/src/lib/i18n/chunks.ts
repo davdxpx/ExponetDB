@@ -43,7 +43,15 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
     'dialogs',
   ],
   // Plans, operations and their failures: every signed-in page can open one.
-  changes: ['changes', 'errorCodes', 'sqlstate', 'migrationFailure', 'planLint', 'planLineage'],
+  changes: [
+    'changes',
+    'errorCodes',
+    'sqlstate',
+    'migrationFailure',
+    'planLint',
+    'planLineage',
+    'operationFailure',
+  ],
   // A database's own pages: schema, SQL, overview, connections, migrations.
   data: [
     'schema',
@@ -53,6 +61,7 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
     'draftExecution',
     'migrationRecovery',
     'migrationRevise',
+    'rollbackDraft',
     'bundleDiscard',
   ],
   // Backups, restores, performance and the infrastructure administration plans.

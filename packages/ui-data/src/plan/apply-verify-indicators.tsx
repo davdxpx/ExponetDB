@@ -159,6 +159,21 @@ const NOT_RUN: OutcomeText = {
   meaning: 'Nothing was applied, so the checks did not run.',
 }
 
+/** Apply outcomes after which nothing changed, so a verification cannot have run. */
+const NOTHING_APPLIED: ReadonlySet<string> = new Set(['not_applied', 'failed'])
+/** Operation states that end an operation; with no apply started, the checks never ran. */
+const ENDED: ReadonlySet<string> = new Set(['failed', 'canceled', 'verification_failed'])
+
+/**
+ * Whether "not applicable" means the checks never ran (UXT-4 F4): nothing was applied, or the
+ * operation ended (canceled, failed) before its apply started. Then the page says "Not run",
+ * never that the change has no verification.
+ */
+function checksDidNotRun(apply: string, operationState: string | null | undefined): boolean {
+  if (NOTHING_APPLIED.has(apply)) return true
+  return apply === 'not_started' && operationState != null && ENDED.has(operationState)
+}
+
 /**
  * The apply and verification outcomes to show. A canceled operation that never started
  * (UXT-4 N5: rejected, expired or canceled by its requester) waits for nothing: its apply
@@ -325,7 +340,7 @@ export function applyVerifyChecks({
   // "Not applicable" after an apply that changed nothing means the checks never ran, not that the
   // change has none (UXT-4 F4): say exactly that.
   const verification =
-    verified.key === 'not_applicable' && (apply.key === 'not_applied' || apply.key === 'failed')
+    verified.key === 'not_applicable' && checksDidNotRun(apply.key, operationState)
       ? { key: 'not_applicable', text: NOT_RUN }
       : verified
   return [
@@ -500,7 +515,7 @@ export function ApplyVerifyIndicators({
   // "Not applicable" after an apply that changed nothing means the checks never ran, not that the
   // change has none (UXT-4 F4): say exactly that.
   const verification =
-    verified.key === 'not_applicable' && (apply.key === 'not_applied' || apply.key === 'failed')
+    verified.key === 'not_applicable' && checksDidNotRun(apply.key, operationState)
       ? { key: 'not_applicable', text: NOT_RUN }
       : verified
   const attention = needsAttention ?? null

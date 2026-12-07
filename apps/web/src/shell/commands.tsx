@@ -11,7 +11,9 @@ import { type ReactNode, useLayoutEffect, useMemo, useRef } from 'react'
 import { SwitchDatabasePage } from '../features/target/switch-database-page.tsx'
 import { t } from '../lib/i18n/i18n.ts'
 import { setThemePreference } from '../lib/preferences/theme.ts'
-import { GLOBAL_NAV, NAV_SECTIONS } from './navigation.ts'
+import { useMe } from '../lib/session/guard.tsx'
+import { heldPermissions } from '../lib/session/holds-at.ts'
+import { GLOBAL_NAV, navItemShown, shownSections } from './navigation.ts'
 
 /**
  * The commands of every signed-in page: "Go to" for each section of the
@@ -31,21 +33,29 @@ export function ShellCommands(): ReactNode {
     help.current = openHelp
     openPage.current = setPage
   })
-  const goTo = useMemo<ICommand[]>(
-    () => [
-      ...NAV_SECTIONS.filter((section) => isAppPath(section.path)).map(
-        (section): ICommand => ({
-          id: `nav.${section.id}`,
-          name: `Go to ${section.label.toLowerCase()}`,
-          keywords: [section.label],
-          href: section.path as `/${string}`,
-          shortcut: section.shortcut,
-        }),
-      ),
+  const me = useMe()
+  // Only what the navigation offers this person (UXT-3 round 2 F-9).
+  const goTo = useMemo<ICommand[]>(() => {
+    const held = heldPermissions(me)
+    const sections = shownSections(held)
+    return [
+      ...sections
+        .filter((section) => isAppPath(section.path))
+        .map(
+          (section): ICommand => ({
+            id: `nav.${section.id}`,
+            name: `Go to ${section.label.toLowerCase()}`,
+            keywords: [section.label],
+            href: section.path as `/${string}`,
+            shortcut: section.shortcut,
+          }),
+        ),
       // The pages of section menus, except the page a section itself goes to.
       ...GLOBAL_NAV.filter(
         (item) =>
-          isAppPath(item.path) && !NAV_SECTIONS.some((section) => section.path === item.path),
+          isAppPath(item.path) &&
+          navItemShown(item, held) &&
+          !sections.some((section) => section.path === item.path),
       ).map(
         (item): ICommand => ({
           id: `nav.page.${item.id}`,
@@ -55,9 +65,8 @@ export function ShellCommands(): ReactNode {
           ...(item.shortcut === undefined ? {} : { shortcut: item.shortcut }),
         }),
       ),
-    ],
-    [],
-  )
+    ]
+  }, [me])
   const general = useMemo<ICommand[]>(
     () => [
       {

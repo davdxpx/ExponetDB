@@ -477,15 +477,12 @@ function OperationView({
       <ErrorCodeBlock
         code={operation.errorCode}
         reason={operation.failure?.reason}
-        remediation={
-          operation.failure?.reason === undefined && !breakGlassCode(operation.errorCode)
+        remediation={operation.failure?.remediation}
+        message={operation.failure?.message}
+        nextAction={
+          attention || operation.nextAction === 'none'
             ? undefined
-            : operation.failure?.remediation
-        }
-        next={
-          attention || !breakGlassCode(operation.errorCode)
-            ? undefined
-            : (nextActionText(operation.nextAction) ?? undefined)
+            : nextActionText(operation.nextAction)
         }
       />
       {attention ? (
@@ -512,7 +509,15 @@ function OperationView({
           />
         </>
       )}
-      <VerificationFailuresBlock runs={operation.verifications ?? []} />
+      <VerificationFailuresBlock
+        runs={operation.verifications ?? []}
+        targetPath={operation.subject.targetPath}
+        targetId={operation.subject.targetId}
+        // The verify revision takes its execution from the plan that applied the migration.
+        appliedOperationId={operation.kind === 'migration.apply' ? operation.id : null}
+        projectId={plan === undefined ? undefined : planBundlesOf(plan)?.projectId}
+        names={new Map((operation.migrations ?? []).map((m) => [m.migrationId, m.name] as const))}
+      />
       <OperationFacts operation={operation} plan={plan} clientName={clientName} />
     </PlanFrame>
   )
@@ -526,8 +531,19 @@ function stepsOf(operation: OperationRead): readonly PlanStep[] {
       label: t('changes.step.label'),
       name: step.name,
       state: step.state,
-      detail: stepTimes(step.startedAt, step.finishedAt),
+      detail:
+        [stepMeaning(step.name), stepTimes(step.startedAt, step.finishedAt)]
+          .filter((part) => part !== null)
+          .join(' · ') || null,
     }))
+}
+
+/**
+ * What a step does, for the step names whose name alone misleads (UXT-1 round 2 N-11): the first
+ * step of "Verify again" is `prepare`, which reads the bundle and the target and never runs up.sql.
+ */
+function stepMeaning(name: string | null | undefined): string | null {
+  return name === 'prepare' ? t('changes.step.meaning.prepare') : null
 }
 
 function stepTimes(startedAt: string | null, finishedAt: string | null): string | null {
@@ -643,30 +659,26 @@ function OperationFacts({
 }
 
 /**
- * A break-glass refusal at dispatch (`BREAK_GLASS_GRANT_ENDED` when the grant was revoked or
- * expired before the operation started, UXT-4 N4): the server's remediation is the fix for the
- * code itself, so it is shown with the code, with the server's next step.
- */
-function breakGlassCode(code: string | null): boolean {
-  return code?.startsWith('BREAK_GLASS_') === true
-}
-
-/**
- * The error code of the operation with the catalog's text; an unknown code says so. A reason the
- * kind reported (maturation DBX, UXT-2 F2) is named in words with the server's fixed remediation
- * and, for the agent PKI, a link to the page that shows its state.
+ * The error code of the operation with the catalog's text. A reason the kind reported (maturation
+ * DBX, UXT-2 F2) is named in words, and for the agent PKI a link goes to the page that shows its
+ * state. Whatever the code (UXT-4 round 2 N4): the server's remediation and its next step are
+ * shown when it sends them, and for a code this Web App has no words for, the server's own
+ * message instead of only "does not know this code".
  */
 export function ErrorCodeBlock({
   code,
   reason,
   remediation,
-  next,
+  message,
+  nextAction,
 }: {
   readonly code: string | null
   readonly reason?: string | undefined
   readonly remediation?: string | undefined
-  /** The server's next step in words (`nextAction`), when the page has no other place for it. */
-  readonly next?: string | undefined
+  /** The server's message for the code (`failure.message`), shown when the catalog has none. */
+  readonly message?: string | undefined
+  /** The server's next step in words (`nextAction`), or `null` when it names none. */
+  readonly nextAction?: string | null | undefined
 }): ReactNode {
   const Link = useLinkComponent()
   if (code === null) return null
@@ -678,7 +690,16 @@ export function ErrorCodeBlock({
         <UntrustedName name={code} mono label={t('plans.operation.errorCode')} />
       </p>
       <p className="text-sm text-foreground-light" data-error-text="">
-        {key === undefined ? t('changes.error.unknownCode') : t(key)}
+        {key !== undefined ? (
+          t(key)
+        ) : message !== undefined && message !== '' ? (
+          <>
+            {t('operationFailure.serverSays')}{' '}
+            <UntrustedName name={message} label={t('operationFailure.serverSays')} />
+          </>
+        ) : (
+          t('changes.error.unknownCode')
+        )}
       </p>
       {reason === undefined ? null : (
         <p className="text-sm" data-error-reason={reason}>
@@ -696,9 +717,9 @@ export function ErrorCodeBlock({
           <UntrustedName name={remediation} label={t('changes.error.remediation')} />
         </p>
       )}
-      {next === undefined ? null : (
+      {nextAction === undefined || nextAction === null ? null : (
         <p className="text-sm" data-error-next="">
-          {next}
+          <span className="font-medium">{t('operationFailure.next')}</span> {nextAction}
         </p>
       )}
       {reason === 'node_pki_not_initialized' || reason === 'job_key_not_active' ? (
@@ -917,6 +938,22 @@ function MigrationNextSteps({
   )
 }
 
+/**
+ * The wording of a retry by the failure kind the server sends (`MigrationProgress.failureKind`,
+ * failure-and-recovery.md §1.1; UXT-1 round 2 N-02): a transient failure clears by itself, an
+ * environment one needs the database server fixed first, and any other kind (or none, from an
+ * older server) gets the neutral text. The server decides whether retry is offered at all.
+ */
+const RETRY_TEXT: Readonly<Record<string, () => string>> = {
+  transient: () => t('migrationFailure.step.retryTransient'),
+  environment: () => t('migrationFailure.step.retryEnvironment'),
+}
+
+function retryText(kind: string | undefined): string {
+  const text = kind === undefined || !Object.hasOwn(RETRY_TEXT, kind) ? undefined : RETRY_TEXT[kind]
+  return text === undefined ? t('migrationFailure.step.retry') : text()
+}
+
 /** The server's next steps of each failed migration, each as the action or link that does it. */
 function ServerNextSteps({
   failed,
@@ -962,9 +999,8 @@ function ServerNextSteps({
                 <UntrustedName name={m.name} label={t('changes.migrations.migration')} />
               </span>
               {steps.includes('retry') ? (
-                <p className="m-0" data-step="retry">
-                  {t('migrationFailure.step.retry')}{' '}
-                  {link(pending, 'migrationFailure.step.retryLink')}
+                <p className="m-0" data-step="retry" data-failure-kind={m.failureKind ?? 'unknown'}>
+                  {retryText(m.failureKind)} {link(pending, 'migrationFailure.step.retryLink')}
                 </p>
               ) : null}
               {steps.includes('fix_forward') ? (
@@ -1025,11 +1061,71 @@ const FAILURES_SHOWN = 50
  * expectations, the open ones first. Names from the catalog and the files
  * are shown as untrusted text.
  */
+/**
+ * Each layer of a run that checked something, with its own counts (UXT-1 round 2 N-01: the
+ * structural counts alone read "0 of 4 failed" beside a failed verify.sql check).
+ */
+function layerLines(run: VerificationRun): readonly { layer: string; text: string }[] {
+  const ran = (l: VerificationRun['structural']) => l.status !== 'skipped' && l.checks > 0
+  return [
+    ran(run.structural)
+      ? {
+          layer: 'structural',
+          text: t('changes.verification.layer.structural', {
+            failed: run.structural.failed,
+            checks: run.structural.checks,
+            excused: run.structural.excused ?? 0,
+          }),
+        }
+      : null,
+    ran(run.runtime)
+      ? {
+          layer: 'runtime',
+          text: t('changes.verification.layer.runtime', {
+            failed: run.runtime.failed,
+            checks: run.runtime.checks,
+          }),
+        }
+      : null,
+    ran(run.engine)
+      ? {
+          layer: 'engine',
+          text: t('changes.verification.layer.engine', {
+            failed: run.engine.failed,
+            checks: run.engine.checks,
+          }),
+        }
+      : null,
+  ].filter((line) => line !== null)
+}
+
 function VerificationFailuresBlock({
   runs,
+  targetPath,
+  targetId,
+  appliedOperationId,
+  projectId,
+  names,
 }: {
   readonly runs: readonly VerificationRun[]
+  readonly targetPath: string | null
+  readonly targetId: string | null
+  readonly appliedOperationId: string | null
+  /** The plan's project, when the plan was read: "Correct verify.sql" stores there. */
+  readonly projectId: string | undefined
+  /** The names of the operation's migrations, by id. */
+  readonly names: ReadonlyMap<string, string>
 }): ReactNode {
+  const Link = useLinkComponent()
+  const me = useMe()
+  const environment = targetPath === null ? undefined : targetPathParts(targetPath)?.environment
+  // Storing a verify revision is a migrations.plan record, as in the ledger (REV-WEB1 R3-3).
+  const mayPlan =
+    projectId !== undefined &&
+    holdsAt(me, 'migrations.plan', { projectId, ...(targetId === null ? {} : { targetId }) })
+  const history =
+    targetPath === null ? undefined : targetHrefOf(targetPath, '/migrations?view=history')
+  const draft = targetPath === null ? undefined : targetHrefOf(targetPath, '/sql?mode=draft')
   const shown = runs.filter(
     (r) =>
       r.status !== 'passed' ||
@@ -1061,14 +1157,16 @@ function VerificationFailuresBlock({
             className="flex flex-col gap-2"
             data-verification={run.verificationId}
           >
-            <p className="m-0 text-sm">
-              {t('changes.verification.summary', {
-                migration: run.migrationId,
-                failed: run.structural.failed,
-                checks: run.structural.checks,
-                excused: run.structural.excused ?? 0,
-              })}
+            <p className="m-0 text-sm font-medium">
+              {t('changes.verification.of', { migration: run.migrationId })}
             </p>
+            <ul className="m-0 flex list-none flex-col gap-1 p-0 text-sm">
+              {layerLines(run).map((line) => (
+                <li key={line.layer} data-verification-layer={line.layer}>
+                  {line.text}
+                </li>
+              ))}
+            </ul>
             {run.engine.status === 'failed' && run.engine.firstFailure !== null ? (
               <p className="m-0 text-sm text-foreground-light">
                 {t('changes.verification.engineFailed', { name: run.engine.firstFailure.name })}
@@ -1143,6 +1241,45 @@ function VerificationFailuresBlock({
           </div>
         )
       })}
+      {shown.some((run) => run.status !== 'passed') ? (
+        <p className="m-0 text-sm" data-verification-next="true">
+          {t('changes.verification.next')}{' '}
+          {history === undefined ? null : (
+            <Link href={history} className="text-primary underline focus-ring">
+              {t('changes.verification.nextHistory')}
+            </Link>
+          )}
+          {history === undefined || draft === undefined ? null : ' · '}
+          {draft === undefined ? null : (
+            <Link href={draft} className="text-primary underline focus-ring">
+              {t('changes.verification.nextDraft')}
+            </Link>
+          )}
+        </p>
+      ) : null}
+      {!mayPlan ||
+      projectId === undefined ||
+      targetPath === null ||
+      environment === undefined ? null : (
+        <div className="flex flex-wrap gap-2" data-verify-revision="">
+          {shown
+            // Only a verification that ran and found its checks failing: not a pending run, not
+            // an error (a timeout is retried, not corrected) (REV-WEB1 R3-3).
+            .filter((run) => run.status === 'failed' && names.has(run.migrationId))
+            .map((run) => (
+              <ReviseButton
+                key={run.verificationId}
+                mode="verify"
+                appliedOperationId={appliedOperationId}
+                projectId={projectId}
+                migrationId={run.migrationId}
+                name={names.get(run.migrationId) ?? ''}
+                targetPath={targetPath}
+                environment={environment}
+              />
+            ))}
+        </div>
+      )}
     </PlanBlock>
   )
 }

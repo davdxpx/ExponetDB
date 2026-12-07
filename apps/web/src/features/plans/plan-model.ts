@@ -14,9 +14,11 @@ import type {
   PolicyRequirementView,
   PolicyRuleView,
   RawPlanFile,
+  RollbackPlanView,
   RollbackView,
   StatementAnalysisView,
   StatementLock,
+  StrongestLockView,
 } from '@exponetdb/ui-data'
 import type { PlanClass, PlanConfirmFacts } from '@exponetdb/ui-patterns'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
@@ -153,11 +155,44 @@ export function migrationAnalysisOf(item: Json, analysis: Json | undefined): Mig
           }),
     rollback: rollbackOf(analysis['rollback']),
     checksum,
+    ...sizesOf(analysis['sizes']),
+  }
+}
+
+/** Whether the relation sizes were read (`sizes`); nothing on plans made before. */
+function sizesOf(raw: unknown): Pick<MigrationAnalysisView, 'sizes'> {
+  const sizes = obj(raw)
+  if (sizes['status'] === 'read') return { sizes: { read: true } }
+  if (sizes['status'] === 'unknown') {
+    return { sizes: { read: false, reason: str(sizes['reason']) ?? 'not_known' } }
+  }
+  return {}
+}
+
+/** The lock behind the strongest lock (`summary.strongestLock`); undefined when not sent. */
+function strongestLockOf(raw: unknown): StrongestLockView | null | undefined {
+  if (raw === undefined) return undefined
+  if (raw === null) return null
+  const lock = obj(raw)
+  const statement = num(lock['statement'])
+  const mode = str(lock['mode'])
+  const on = str(lock['on'])
+  const migrationId = str(lock['migrationId'])
+  if (statement === null || mode === null || on === null || migrationId === null) return undefined
+  return {
+    migrationId,
+    statement,
+    mode,
+    severity: str(lock['severity']),
+    on,
+    onNewTable: lock['onNewTable'] === true,
   }
 }
 
 /** The analysis of a migration plan, per migration in plan order, and the overall summary. */
 export interface PlanAnalysis {
+  /** Only on a `migration.rollback` plan (REV-WEB1 R5-1). */
+  readonly rollback?: RollbackPlanView
   readonly overall: AnalysisOverallView | null
   readonly migrations: readonly MigrationAnalysisView[] | null
   /** Statement classes found by the analysis; `null` when not all facts are known. */
@@ -190,8 +225,29 @@ export function analysisOf(plan: PlanView): PlanAnalysis | undefined {
           lockSeverity: str(summary['lockSeverity']),
           destructive: bool(summary['destructive']),
           nontransactional: bool(summary['nontransactional']),
+          ...(strongestLockOf(summary['strongestLock']) === undefined
+            ? {}
+            : { strongestLock: strongestLockOf(summary['strongestLock']) }),
         }
-  return { overall, migrations, classifications: classificationsOf(overall, migrations) }
+  if (plan.kind !== 'migration.rollback') {
+    return { overall, migrations, classifications: classificationsOf(overall, migrations) }
+  }
+  // A rollback's analysis of down.sql has no declared/observed agreement (R5-2), and the plan
+  // declares the safety class and the dependents beside it (R5-1).
+  const rollbackMigrations =
+    migrations === null
+      ? null
+      : migrations.map((m) =>
+          m.compatibility === null
+            ? m
+            : { ...m, compatibility: { ...m.compatibility, agreementApplies: false } },
+        )
+  return {
+    rollback: { safety: str(analysis['safety']), dependents: num(analysis['dependents']) },
+    overall,
+    migrations: rollbackMigrations,
+    classifications: classificationsOf(overall, rollbackMigrations),
+  }
 }
 
 /**

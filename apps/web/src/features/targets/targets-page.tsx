@@ -38,7 +38,9 @@ import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { readTargetsPreferences, writeTargetsPreferences } from '../../lib/preferences/targets.ts'
 import { toReadable } from '../../lib/query/readable.ts'
+import { useMe } from '../../lib/session/guard.tsx'
 import { TOOLBAR_CONTROL, ToolbarField } from '../../lib/ui/toolbar.tsx'
+import { holds } from '../access/fields.tsx'
 import { HEALTH_STATES, HealthCell } from '../fleet/health.tsx'
 import { copyText } from './copy.tsx'
 import {
@@ -91,6 +93,9 @@ export function TargetsPage(props: {
 }): ReactNode {
   const { client } = useApi()
   const { search, onSearch } = props
+  // Registering targets, servers and clusters and enrolling nodes are `registry.manage` plans: a
+  // person without it is not offered them (UXT-1 round 2 F-16). The server decides every request.
+  const canRegister = holds(useMe(), 'registry.manage')
   const list = useQuery(
     targetListQuery(client, { product: search.product, project: search.project }),
   )
@@ -123,15 +128,17 @@ export function TargetsPage(props: {
             <PageHeaderTitle>{t('targets.title')}</PageHeaderTitle>
             <PageHeaderDescription>{t('targets.description')}</PageHeaderDescription>
           </PageHeaderSummary>
-          <PageHeaderAside>
-            <Button asChild size="small" variant="default" icon={<Plus aria-hidden="true" />}>
-              <Link href={REGISTER_PATH}>{t('targets.register.action')}</Link>
-            </Button>
-          </PageHeaderAside>
+          {canRegister ? (
+            <PageHeaderAside>
+              <Button asChild size="small" variant="default" icon={<Plus aria-hidden="true" />}>
+                <Link href={REGISTER_PATH}>{t('targets.register.action')}</Link>
+              </Button>
+            </PageHeaderAside>
+          ) : null}
         </PageHeaderMeta>
       </PageHeader>
       <PageContainer size="large" className="flex flex-col gap-4 py-6">
-        <InfrastructureEntries />
+        {canRegister ? <InfrastructureEntries /> : null}
         {/* The toolbar stays while the list is read again (a new product filter reads again), so
             the control that was just used keeps keyboard focus. */}
         <Toolbar search={search} sort={sort} view={view} change={change} />
@@ -156,9 +163,11 @@ export function TargetsPage(props: {
                 description={t('targets.empty.body')}
                 headingLevel={2}
               >
-                <Button asChild size="small" variant="default">
-                  <Link href={REGISTER_PATH}>{t('targets.register.action')}</Link>
-                </Button>
+                {canRegister ? (
+                  <Button asChild size="small" variant="default">
+                    <Link href={REGISTER_PATH}>{t('targets.register.action')}</Link>
+                  </Button>
+                ) : null}
               </EmptyState>
             ),
           }}
@@ -184,24 +193,22 @@ export function TargetsPage(props: {
  */
 function InfrastructureEntries(): ReactNode {
   const Link = useLinkComponent()
+  const entries = [
+    ['/infrastructure/servers', t('targets.entry.server')],
+    ['/infrastructure/clusters', t('targets.entry.cluster')],
+    ['/infrastructure/nodes', t('targets.entry.node')],
+  ] as const
+  // Small outline buttons, not bare underlined text above the filters (UXT-2 round 2 F18).
   return (
     <nav aria-label={t('targets.entry.title')} className="text-sm">
-      <ul className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <li>
-          <Link href="/infrastructure/servers" className="underline focus-ring">
-            {t('targets.entry.server')}
-          </Link>
-        </li>
-        <li>
-          <Link href="/infrastructure/clusters" className="underline focus-ring">
-            {t('targets.entry.cluster')}
-          </Link>
-        </li>
-        <li>
-          <Link href="/infrastructure/nodes" className="underline focus-ring">
-            {t('targets.entry.node')}
-          </Link>
-        </li>
+      <ul className="m-0 flex list-none flex-wrap items-center gap-2 p-0">
+        {entries.map(([href, label]) => (
+          <li key={href}>
+            <Button asChild size="tiny" variant="outline">
+              <Link href={href}>{label}</Link>
+            </Button>
+          </li>
+        ))}
       </ul>
     </nav>
   )
