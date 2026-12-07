@@ -378,7 +378,16 @@ what is wrong but who acts next:
   `target_memory_unlimited` (OD-68 (b)) is `ask_admin`: an administrator
   declares the cluster's memory limit; without a reason it stays the
   `data.read` rule's refusal (`ask_human`). The error-codes resource lists
-  `byReason`.
+  `byReason`. **[DECIDED]** (maturation round 2, 2026-12-06) A guidance may
+  read its cause elsewhere (`reasonFrom`): `OPERATION_NOT_CANCELABLE` by
+  `details.state` (an operation already `canceled` says "already canceled;
+  nothing to do", a finished one "already finished", a started one keeps "never
+  interrupted"; UXT-5 N5), and `MIGRATION_MANIFEST_INVALID` by the first
+  `details.errors[].code` with guidance (`unresolved_execution_role`,
+  `unresolved_search_path`: the remediation names the project defaults
+  `defaults.role` and `defaults.searchPath`, how REST, MCP and the CLI send
+  them, and `execution.role` in migration.yaml; a SQL draft has no manifest of
+  its own; UXT-4 F1). The issue's own message names the missing value too.
 - The same `Resolution` structure is the `resolution` of an operation
   (`OperationView`, [`operations-engine.md`](./operations-engine.md)), so a
   client reads one field for refusals and for terminal or blocked states.

@@ -91,7 +91,7 @@ Rule table excerpt (PostgreSQL 17):
 | `CREATE INDEX CONCURRENTLY` | `SHARE UPDATE EXCLUSIVE` | two scans, waits for old transactions | `low`; non-transactional |
 | `DROP INDEX` | `ACCESS EXCLUSIVE` on table | brief | `high` |
 | `DROP INDEX CONCURRENTLY` | `SHARE UPDATE EXCLUSIVE` | waits for transactions | `low`; non-transactional |
-| `ADD COLUMN` (no default or non-volatile default) | `ACCESS EXCLUSIVE` | metadata only | `high` (brief, but queues) |
+| `ADD COLUMN` (no default or non-volatile default) | `ACCESS EXCLUSIVE` | metadata only | `high` (brief, but queues; see below) |
 | `ADD COLUMN … DEFAULT volatile()` | `ACCESS EXCLUSIVE` | full rewrite | `critical` |
 | `ALTER COLUMN TYPE` (binary coercible, no `USING` content change) | `ACCESS EXCLUSIVE` | no rewrite; indexes may rebuild | `high` |
 | `ALTER COLUMN TYPE` (otherwise) | `ACCESS EXCLUSIVE` | rewrite + index rebuild | `critical` |
@@ -110,6 +110,31 @@ Rule table excerpt (PostgreSQL 17):
 | `VACUUM FULL`, `CLUSTER` | `ACCESS EXCLUSIVE` | full rewrite | `critical` |
 | `REFRESH MATERIALIZED VIEW` | `ACCESS EXCLUSIVE` on the view | query duration | `high` |
 | `REFRESH MATERIALIZED VIEW CONCURRENTLY` | `EXCLUSIVE` | query duration | `medium` |
+
+**[DECIDED]** (maturation round 2, UXT-5 N8, 2026-12-06) The severity of a
+metadata-only `ADD COLUMN` stays `high`: PostgreSQL takes `ACCESS EXCLUSIVE`
+for every `ADD COLUMN` variant (16 to 18), and while that lock waits behind
+an open transaction every later reader and writer of the table queues behind
+it, so a production plan with it keeps the `migration.lock-risk` approval
+(lowering a requirement is an owner decision, D-20). What changed is the
+explanation: the plan carries `facts.lockDetail` (the migration, the
+statement, the lock mode, the relation, and what the duration depends on:
+`brief`, `scan`, `rewrite`, `query`) for the first lock with the plan's
+severity, and the rule's message names it, for example "Lock severity high:
+statement 1 of 01J… takes ACCESS EXCLUSIVE on public.customers (brief: a
+catalog change, no rewrite or scan). Even a brief ACCESS EXCLUSIVE lock waits
+behind open transactions and blocks every read and write of the table while
+it waits, up to the bundle's lockTimeout." A plan made before reads "Lock
+severity high." as before.
+
+**[DECIDED]** (maturation round 2, UXT-1 N-07, 2026-12-06) The plan summary
+carries `strongestLock` beside the counted `lockSeverity`: the strongest lock
+any statement takes (migration, statement, mode, severity, relation) and
+`onNewTable` when it is on a table the same transactional bundle created. A
+plan whose only strong lock is a `SHARE` from an index on its own new table
+reads `lockSeverity: none` with `strongestLock` `SHARE`, `high`,
+`onNewTable: true`; the same `CREATE INDEX` on an existing table counts
+(`high`).
 
 **[DECIDED]** (maturation F-12, 2026-12-05) A lock on a table that a statement
 of the **same transactional bundle** created at or before it does not count
@@ -209,7 +234,7 @@ blocker.
 | `forbidden_statement` | error | yes | transaction control, roles, `ALTER SYSTEM`, psql meta-commands, `exponetdb` schema; **[DECIDED]** (VC-146) calls of `pg_read_file`, `pg_read_binary_file`, `pg_ls_dir`, `pg_stat_file`, the other `pg_ls_*` and `pg_file_*` functions, `lo_import` and `lo_export` (found lexically, also inside `DO` and function bodies and in Unicode-escaped names; a comment, a string or a longer name does not count) and functions in any language but `sql`, `plpgsql`, `plperl`, `pltcl` and `plv8` (`CREATE FUNCTION`, `DO`), refused at plan time and audited. This is a guard for honest authors: a string handed to `EXECUTE`, `EXECUTE format(…)` and a third level of bodies are not scanned, and the barrier remains the migrator role's missing privileges, not left to the migrator role's missing privileges |
 | `search_path_temporary_schema` | error | yes (fixed) | `execution.searchPath` names `pg_temp`/`pg_temp_N` (REV-MIG round 3) |
 | `unknown_dependency` / `dependency_cycle` | error | yes | DAG errors |
-| `parallel_object_overlap` | warn | yes | two unordered migrations touch the same object |
+| `parallel_object_overlap` | warn | yes | two unordered migrations touch the same object; not when both are applied on the evidence target, whose order the plan follows (round 2, UXT-5 N4, [dependency-graph.md §5](./dependency-graph.md#5-target-specific-state)) |
 | `create_index_without_concurrently` | warn | no (yes above size threshold) | blocking index build on a non-trivial table |
 | `unsafe_not_null` | warn | yes above size threshold | `SET NOT NULL` without a validated proving CHECK; **[DECIDED]** (VC-030) a validated `CHECK (column IS NOT NULL)` counts when the target already has it (read from the catalog at plan time) or an earlier statement of the same request added it valid, or added it `NOT VALID` and validated it (and no statement dropped it since); the recipe is three bundles (add `NOT VALID`, `VALIDATE`, `SET NOT NULL`), because `lock_held_across_slow_statement` names the single-bundle form |
 | `add_constraint_without_not_valid` | warn | yes above size threshold | validated constraint added to a non-trivial table |

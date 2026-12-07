@@ -96,26 +96,27 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // operation carries a rejection's reason (untrusted) but no deciders over MCP; plan_get carries the
 // round; operation_get, operation_list, operation_cancel and plan_apply at 7, migration_verify at 8,
 // plan_get at 6, one above BG's and AGT's pins.
+// Re-pinned 2026-12-07 (merge of APR and ACC into MIG): MIG's changed tools one above main's pins.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:8cabca5ca8106c00219b482110878a9616ba5c8126762392a8fddc393098698e',
+    digest: 'sha256:4cb8b961b873944aff390a57d6fed57eb37f43990583965b956312a9a07e6a81',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:6d00a1245ba2e4c02bde97ae1c360451941c04d52b7e2e093a5c7f0c12db2085',
+    digest: 'sha256:1dd1246db7be2fb4d68157c5e4958cd79248c3f75b80d90ec1e43d4bd19c73c9',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:8752e3d4be7526bac49404012d2c18df4fe68064cb2dce226b1c547a3a5abd54',
+    digest: 'sha256:4e2f62450e8d0181f22b5772cfffacdb258772d2f3dd430bf9df2f4e4adadd0a',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:965f481f35e116c0604cd1dd7358c2d1e31daff575a907712efc3fc02c4e226e',
+    digest: 'sha256:7aa4821a3d9f1556bc7a94725c381a5ad79dc0e77d2a5e9e702986ca906a4637',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:dfb8da26a9a9f91496f91ee3b66e8ff1bd5acb2fef1b48a1d13762d9f9a3de89',
+    digest: 'sha256:addbcbe340e20af29e5d996ae69192e8610345f5b641f02267fd95390e593cd5',
   },
 }
 
