@@ -110,7 +110,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-91 | Class of decommissioning a **non-production** target (UXT-2 F5) | **open**, proposal | `target.decommission` is `critical` (two typed strings, human only) on every tier although its page says it changes nothing in the database; proposal: `high` for a nonprod target, `critical` stays for production. Lowers a requirement: owner only, not done | nothing blocked | yes |
 | OD-92 | A plan for credential submissions (UXT-2 F5) | **open**, proposal | submitting a role password through the write-only endpoint needs no plan and no confirmation although a wrong value can cut the worker off; proposal: show what it replaces and confirm in the Web App (raising only; a plan would change the write-only flow, so it is asked first) | nothing blocked | yes |
 | OD-93 | Typing the same subject at apply and at approve (UXT-4 F10) | **open**, proposal | two persons each type the target path; the server binds the plan hash, the typed text is a misclick guard; proposal: the approver confirms with the checklist and the shown hash and types nothing when the approver is not the applier. Lowers a UI guard: owner only, not done | nothing blocked | yes |
-| OD-94 | Recovery after a failed or expired approved operation (UXT-4 task 3) | **open**, proposal | after a failure the whole ceremony repeats (new plan, new approval, new typed confirmation); the approval cannot carry over to a new plan hash (operations-engine.md §6). Proposal: a "Plan this again" action that re-plans the same content against the current state; the person may apply and self-approve in one step (D-7) and use one authorization window (D-8) for several re-plans; a second approver still decides anew | nothing blocked | yes |
+| OD-94 | Recovery after a failed or expired approved operation (UXT-4 task 3) | **decided** 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 ([D-27](../14-roadmap/maturation/decisions.md)): yes, the proposal; implementation is a follow-up | after a failure the whole ceremony repeats (new plan, new approval, new typed confirmation); the approval cannot carry over to a new plan hash (operations-engine.md §6). Proposal: a "Plan this again" action that re-plans the same content against the current state; the person may apply and self-approve in one step (D-7) and use one authorization window (D-8) for several re-plans; a second approver still decides anew | nothing blocked | yes |
 
 ---
 
@@ -2228,8 +2228,11 @@ History:
 
 ## OD-100. Rotation of ExponetDB's own password on an external cluster
 
-- **Status.** OPEN (maturation DBX, 2026-12-05). A default is built (option (a)); (b) waits for
-  the owner.
+- **Status.** DECIDED 2026-12-07 by the orchestrating session under the owner's delegation of
+  2026-12-07 ([D-31](../14-roadmap/maturation/decisions.md)): option (a), as built. Reason: (b),
+  self-rotation by the worker, would add a network write path (role DDL) from the Control Plane
+  to targets, which is declined for V1 (C-4); the staged rotation already removes the outage
+  window for ExponetDB's own reads to at most one verification round.
 - **Question.** **[OBSERVED]** (UXT-2 F7) On an external cluster (no node agent) a person
   rotates the password of an ExponetDB role by hand in two steps (change it in PostgreSQL, then
   hand it over), and ExponetDB's logins as that role fail in between. The role's password is a
