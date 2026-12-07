@@ -65,9 +65,33 @@ MCP) explains a statement that failed with `MIGRATION_EXECUTION_FAILED` or
   ([`migration-bundles.md`](./migration-bundles.md#revising-and-discarding-a-pending-bundle)),
   `retry`. On production, or once any target has the id applied, its text
   can no longer change: `fix_forward` (a later bundle that depends on it) and
-  `retry`. `retry` comes first for a lock timeout, a deadlock or a
-  serialization failure. Only `resume` when a non-transactional bundle
-  stopped part-way (§2).
+  `retry`. Only `resume` when a non-transactional bundle stopped part-way
+  (§2).
+  **[DECIDED]** (maturation round 2, UXT-1 N-02, 2026-12-06) `retry` is
+  offered only where running the same statement again can succeed, by the
+  SQLSTATE's kind (`failureKindOf`, one kind per class of PostgreSQL's
+  appendix "PostgreSQL Error Codes", 16 to 18, each class tested):
+
+  | Kind | Classes | `retry` |
+  |---|---|---|
+  | transient | `08` connection, `40` transaction rollback (serialization, deadlock; not `40002`, `40003`), `57` operator intervention (shutdown; not `57014`, `57P04`), `72` snapshot too old; and `55P03` lock not available, `55006` object in use, `MIGRATION_LOCK_TIMEOUT` (a lock wait, whether PostgreSQL reports it as `55P03` or as a lock-timeout `57014`) | first |
+  | environment | `53` insufficient resources (disk, memory, connections), `58` system error (I/O), `F0` configuration file, `57P04` database dropped, `25006` read-only transaction (a standby) | first (once the cause is fixed; the bundle is not at fault) |
+  | environment, statement timeout | `57014` reported as `MIGRATION_EXECUTION_FAILED`: the statement ran out of its `statementTimeout` (review REV-MIG round 6, R6-1) | last: run unchanged it meets the same budget while it holds its locks; first a revision with a larger `statementTimeout` or a smaller step |
+  | definition | `03`, `09`, `0A`, `0B`, `0F`, `0L`, `0P`, `0Z`, `20`, `24`, `25`, `26`, `28`, `2B`, `2D`, `2F`, `34`, `38`, `39`, `3B`, `3D`, `3F`, `42` (for example `42P01` undefined_table), `54`, `55` (other than above), `HV` | not offered: it fails the same way; revise or discard, or fix forward |
+  | data | `21`, `22`, `23`, `27`, `44`, `P0` (a `RAISE` or `ASSERT` in the bundle), `40002` (a deferred constraint failing at commit) | not offered: it fails until the bundle handles the target's rows |
+  | unknown | `XX` internal error, `40003` statement completion unknown, any other code | last |
+
+  The operation's `migrations[].failureKind` carries the kind (one of
+  `transient`, `environment`, `definition`, `data`, `unknown`; the contract's
+  `FAILURE_KINDS`), so a client shows the server's one classification
+  instead of keeping its own table (round 2, WEB-1).
+
+  An applied bundle whose **verification** failed (state
+  `verification_failed`) is never revised; its resolution names both ways
+  out: if `verify.sql` is wrong, a **verify revision** (the same id and
+  `up.sql` with a corrected `verify.sql`, stored with the bundle ingest)
+  and `migration.verify`; if the change is wrong, a forward fix (round 2,
+  UXT-1 N-01; §E2).
 
 **PostgreSQL's message, hint and DETAIL are never read into the record.**
 A message can quote row values (an invalid cast of existing data quotes the
@@ -174,11 +198,38 @@ For `transactional: false`:
   digest, the analysis of `down.sql` itself, and the migrations that depend on
   the one being rolled back), approval (always on prod tier, `critical` class if
   the rollback is `lossy` or `unsafe`), apply, verify.
+- **[DECIDED]** (maturation round 2, UXT-1 N-04, 2026-12-06) The rollback
+  plan's analysis has the shape of an apply plan's: `perMigration` (one entry:
+  the statements of `down.sql` with their locks, `destructive` objects such as
+  `table public.scratch` for a `DROP TABLE`, `compatibility`, `lockSeverity`)
+  and `summary` (`destructive`, `lockSeverity`, `strongestLock`, …), beside its
+  earlier fields (`safety`, a statement count, `dependents`). A rollback
+  declared `lossy` or `unsafe` is `destructive` whatever its statements. Its
+  `rewriteRisk` is estimated from the target's relation sizes like an apply
+  plan's; its `compatibility` carries no `agreement` (a rollback declares a
+  safety, not a compatibility class, so there is nothing to compare; review
+  REV-MIG round 6). The sizes are read on their own observer connection with
+  a 10-second budget; a failed or slow read leaves them unknown
+  (`sizes: { status: unknown, reason }`, the rewrite entries without bytes or
+  rows) and the rollback is planned all the same: the sizes inform the
+  analysis and gate nothing (review REV-MIG round 7, R7-2). The shape is the
+  contract's `RollbackPlanAnalysis`.
 - A rollback is refused while any applied, non-reverted migration depends on the
   target migration (roll back dependants first, in reverse topological order,
-  each as its own plan or one plan listing them).
+  each as its own plan or one plan listing them). **[DECIDED]** (round 2,
+  UXT-1 N-09) The refusal `MIGRATION_ROLLBACK_BLOCKED` has a remediation per
+  `details.reason`: `dependents_applied` (roll the dependants back first),
+  `not_latest` (only the newest applied migration), `no_down_sql`
+  (`fix_input`: no stored revision with the applied checksum has a
+  `down.sql`; `down.sql` is not part of the apply checksum, so the same id
+  with a `down.sql` and its `rollback` section is stored as a new revision
+  and the rollback can be planned; or a forward migration).
 - Effect on the ledger: the migration's row receives `reverted_at` and
   `reverted_by_op` (the only permitted update); a `reverted` event is appended.
+- **[DECIDED]** (round 2, UXT-1 N-11) A re-verification (`migration.verify`)
+  runs no `up.sql`: its operation's first step is called `prepare` (it records
+  which migration it verifies), then `verify`. Other kinds keep `execute`
+  (`OperationKind.executeStep`).
   The migration id **cannot be applied again** on that target; the fix is a new
   migration with a new id.
 - Verification of a rollback: L1 derived from the parse of `down.sql`, L3 (in

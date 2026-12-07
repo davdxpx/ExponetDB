@@ -164,6 +164,103 @@ describe('lifecycle signals for agents', () => {
     })
   })
 
+  it('names the missing execution value and where it is set (round 2, UXT-1 N-05, UXT-4 F1)', async () => {
+    // The walkthrough's request: execution.role in the manifest, no searchPath anywhere.
+    const id = newUlid(Date.now())
+    const withRole = columnBundle(id, 'no_path_col')
+    withRole.files['migration.yaml'] = withRole.files['migration.yaml'].replace(
+      '  transactional: true\n',
+      '  transactional: true\n  role: owner\n',
+    )
+    const { searchPath: _path, role: _role, ...noPath } = DEFAULTS
+    const refused = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [withRole],
+      defaults: noPath,
+    })
+    const text = refused.content[0]?.text ?? ''
+    expect(text).toMatch(/^Refused: MIGRATION_MANIFEST_INVALID\. Next step: Give a search path/)
+    const body = JSON.parse(text.split('\n').find((l) => l.startsWith('{')) ?? '{}') as {
+      details?: { errors?: { path: string; code: string; message: string }[] }
+      remediation?: string
+    }
+    expect(body.details?.errors?.[0]).toMatchObject({
+      path: '/execution/searchPath',
+      code: 'unresolved_search_path',
+      message: expect.stringContaining('defaults.searchPath'),
+    })
+    expect(body.remediation).toMatch(/defaults\.searchPath/)
+    // Without a role either: the role is named first.
+    const noRole = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(newUlid(Date.now() + 1), 'no_role_col')],
+      defaults: noPath,
+    })
+    expect(noRole.content[0]?.text).toMatch(/"path":"\/execution\/role"/)
+    expect(noRole.content[0]?.text).toMatch(/Next step: Name an execution role alias/)
+  })
+
+  it('a denied plan names its findings and does not bind the idempotency key (round 2, UXT-5 N7, N9, N1)', async () => {
+    const id = newUlid(Date.now())
+    const wrong = { ...DEFAULTS, role: 'app_migrator' }
+    // N1: validation reports the alias the plan would be denied for, with the known aliases.
+    const validated = await agent.call('migration_validate', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(id, 'keyed_col')],
+      defaults: wrong,
+    })
+    expect(validated.isError, validated.content[0]?.text.slice(0, 300)).toBeUndefined()
+    const aliases = validated.structuredContent?.['executionRoleAliases'] as string[]
+    const lint = validated.structuredContent?.['lint'] as
+      | { bundles: { findings: { rule: string }[] }[] }
+      | undefined
+    const found = (lint?.bundles[0]?.findings ?? []).find((f) => f.rule === 'execution_role')
+    expect(found).toMatchObject({
+      blocking: true,
+      message: `Execution role alias app_migrator is not resolved on this target (unmapped_alias). Known aliases: ${aliases.join(', ')}.`,
+    })
+
+    const denied = await agent.call('migration_plan', {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(id, 'keyed_col')],
+      defaults: wrong,
+      idempotencyKey: 'r2-keyed-1',
+    })
+    expect(denied.content[0]?.text).toMatch(/^Refused: PLAN_DENIED\./)
+    const planId = (
+      JSON.parse(
+        (denied.content[0]?.text ?? '').split('\n').find((l) => l.startsWith('{')) ?? '{}',
+      ) as { planId?: string }
+    ).planId
+    // N9: plan_explain names the finding, not only the rule.
+    const why = await agent.call('plan_explain', { planId })
+    const findings = why.structuredContent?.['findings'] as
+      | { migrationId: string; rule: string; message: string }[]
+      | undefined
+    expect(findings).toEqual([
+      expect.objectContaining({
+        migrationId: id,
+        rule: 'execution_role',
+        message: expect.stringContaining('app_migrator'),
+        file: 'migration.yaml',
+        statementIndex: null,
+      }),
+    ])
+    // N7: the corrected request may use the same key; then the key replays that plan.
+    const corrected = {
+      target: w.ids.stagingTarget,
+      bundles: [columnBundle(id, 'keyed_col')],
+      defaults: DEFAULTS,
+      idempotencyKey: 'r2-keyed-1',
+    }
+    const fixed = await agent.call('migration_plan', corrected)
+    expect(fixed.isError, fixed.content[0]?.text.slice(0, 300)).toBeUndefined()
+    expect(fixed.structuredContent?.['decision']).toBe('allow')
+    const replay = await agent.call('migration_plan', corrected)
+    expect(replay.structuredContent?.['id']).toBe(fixed.structuredContent?.['id'])
+    await agent.call('plan_withdraw', { planId: fixed.structuredContent?.['id'] })
+  })
+
   it('a plan without an idempotency key is a new plan every call; with a key it is the first one', async () => {
     const id = newUlid(Date.now())
     const request = {

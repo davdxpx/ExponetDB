@@ -97,6 +97,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-76 | The set of rules break-glass may override (maturation BG) | **open**; provisional decision D-4 built | (a) the code's set (five tagged rules), never an approval requirement, never the critical cooling period, the documents corrected to the code; within it D-19: no grant for connection plans, the terminate statement never ends replication or backup sessions; (b) a wider set | nothing blocked; default (a) is built | yes, (a) recommended |
 | OD-77 | Numeric defaults of break-glass (maturation BG) | **open**; provisional decision D-5 built as policy parameters | (a) as built: risk tiers elevated 120 min / 10 uses, high 60 / 5, critical 30 / 3, degraded 30 / 3; default 1 use (D-17); one active grant per person and target; 4 activations and 360 grant-minutes per day; review due at the end, overdue after 7 days; escalation after 15 minutes; (b) other values (owner-only parameter changes) | nothing blocked; default (a) is built | yes |
 | OD-86 | Verify-check details are target data | **open** (provisional default taken 2026-12-05, D-MIG-5) | on production a failing check's `detail` only for a person who may read production rows (`data.read`, `humans_only` for agents, no sensitive columns on the target); a marker for everyone else; nonprod unchanged | nothing (the default is built) | yes |
+| OD-87 | The promotion stream for a person bound to one target | **open** (2026-12-06, maturation round 2, UXT-1 N-03) | (a) as built: a project read, NOT_FOUND without project access, the Web App explains; (b) the stream filtered to the targets the caller reads; (c) PERMISSION_DENIED with who may promote, for a caller who reads a target of the project | nothing | yes |
 | OD-70 | Control Store disk and bundle ingest | **decided** 2026-11-02, see the section (verification campaign VC-001, S6-D2, C1-D2) | built for confirmation: every ingest audited, 64 MiB per identity per 24 h; open: the quota value, disk thresholds and a disk component in installation health, restart policy and a WAL volume, an audited purge of never-planned revisions despite the append-only rule, a general REST rate limit, P0 or P1 | confirm the built part; warn at 80 % and refuse ingest at 90 % from a configured volume size; purge only revisions no plan references, human-only with re-authentication; P1 |
 | OD-78 | Four eyes through one's own agent (maturation SEC-03) | open (2026-12-05); nothing is built | (a) with `approval.self-approval` set to `allowed: false`, the plan's person counts as self whatever client proposed the plan (a new `same_person` column in an additive bundle, rule version 2); the default `allowed: true` and OD-9 stay as they are | nothing (only an owner who sets `allowed: false` is affected) | yes |
 | OD-79 | Targeted lockout of a known account (maturation SEC-09) | open (2026-12-05); nothing is built | (b) a lockout bars only the password factor: an enrolled passkey still signs in during the 15 minutes; recheck with OD-21 | nothing | yes |
@@ -112,6 +113,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-93 | Typing the same subject at apply and at approve (UXT-4 F10) | **open**, proposal | two persons each type the target path; the server binds the plan hash, the typed text is a misclick guard; proposal: the approver confirms with the checklist and the shown hash and types nothing when the approver is not the applier. Lowers a UI guard: owner only, not done | nothing blocked | yes |
 | OD-94 | Recovery after a failed or expired approved operation (UXT-4 task 3) | **open**, proposal | after a failure the whole ceremony repeats (new plan, new approval, new typed confirmation); the approval cannot carry over to a new plan hash (operations-engine.md §6). Proposal: a "Plan this again" action that re-plans the same content against the current state; the person may apply and self-approve in one step (D-7) and use one authorization window (D-8) for several re-plans; a second approver still decides anew | nothing blocked | yes |
 | OD-97 | The requester's display name on the approval queue for approvers without `access.read` (OD-8 (a); REV-APR round 4) | **open**, owner question | `GET /approvals` gives every approver (`plans.approve`, Web App session) the requester's display name (never an email) beside the pseudonym `human #n`, also an approver who lacks `access.read`; every other read shows names only with `access.read` in a Web App session. Options: (a) keep the name for approvers, (b) label only, like the other reads. **Default (a), as built**: an approver must know whose change they approve. Not changed silently; see [§ OD-97](#od-97-the-requesters-name-on-the-approval-queue) | nothing blocked | yes |
+| OD-98 | Lock risk of a metadata-only `ADD COLUMN` on production | **open** (2026-12-06, maturation round 2, UXT-5 N8; D-MIG-7) | (a) keep `high` and the approval (default, built); (b) `medium` when the column is metadata-only and the bundle's `lockTimeout` is short; (c) `medium` for every metadata-only `ADD COLUMN` | nothing | yes |
 | OD-101 | Scope of the session conditions of target health (maturation CI-ROOT) | **open** (2026-12-07) | conditions from the sessions of the whole server, as built; recommendation (b): judge `idle_in_transaction`, `long_running`, `stalled_sessions` and `lock_waits` on the target's own database and keep the server-wide ones (connections, a transaction that holds back the server's horizon) as their own conditions; `xid_age_high` is already per database | nothing | yes |
 
 ---
@@ -2574,6 +2576,35 @@ History:
   real data.
 - **Blocks.** Nothing.
 - **Owner decision needed.** Yes.
+
+## OD-87. The promotion stream for a person bound to one target
+
+- **Added.** 2026-12-06 (maturation round 2, walkthrough UXT-1 N-03).
+- **Question.** A developer bound to the staging target only gets
+  `NOT_FOUND` for the project's promotion stream
+  (`GET /projects/{id}/migrations`), so the Web App's Promotion page cannot
+  show what is ready for production or who can promote it. The rule is a
+  pinned spec (`http-wave8.int.test.ts`: a person who reads one target only
+  does not see the stream; restored on 2026-12-06 after PR #88): the stream
+  names every environment of the project and its migration state.
+- **Options.** (a) as built: the stream stays a read of the project; the Web
+  App says the page needs access to the whole project and names who can
+  promote from what it can read; (b) the stream for any caller who reads a
+  target of the project, filtered to those targets (the stream is already
+  filtered per target; environments without a visible target read as
+  having none, without a count); (c) (a), but `PERMISSION_DENIED` with a
+  hand-off for a caller who reads a target of the project (its existence is
+  no secret to them).
+- **Not part of it.** The draft form's execution role: the aliases a target
+  resolves are already readable on the target (`POST
+  /targets/{id}/migrations/validate`, `executionRoleAliases`, names only),
+  so the Web App can fill the field without the project's execution-roles
+  read, which shows every environment's bindings and exceptions and stays a
+  project read.
+- **Recommendation.** (b): it gives the staging developer their own column
+  and reveals nothing about environments they cannot read.
+- **Blocks.** Nothing.
+- **Owner decision needed.** Yes.
 ## Decisions of the verification campaign fixes (2026-11-02, under the owner's delegation)
 
 On 2026-11-02 the owner told the fix session of the verification campaign of 2026-10-28
@@ -2797,3 +2828,26 @@ other reads would withhold.
 The behavior was not changed silently; it stays (a) until the owner decides.
 Nothing is blocked.
 
+## OD-98. Lock risk of a metadata-only `ADD COLUMN` on production
+
+- **Added.** 2026-12-06 (maturation round 2, walkthrough UXT-5 N8;
+  [D-MIG-7](../14-roadmap/maturation/decisions.md)).
+- **Context.** Every `ADD COLUMN` on production is lock severity `high` and
+  so needs an approval (`migration.lock-risk`). PostgreSQL 16 to 18 take
+  `ACCESS EXCLUSIVE` for every `ADD COLUMN` variant; a nullable column, or
+  one with a non-volatile default, is a catalog change only and holds the
+  lock briefly, but while it waits behind an open transaction every later
+  reader and writer of the table queues behind it, bounded by the bundle's
+  `lockTimeout`. The plan now names the statement, lock and duration
+  (`facts.lockDetail`), so the approver sees why; the requirement is
+  unchanged.
+- **Options.** (a) keep `high` and the approval for every `ADD COLUMN`;
+  (b) `medium` (no approval) when the column is metadata-only (no volatile
+  default, not serial or identity, no stored generated column) and the
+  bundle's `lockTimeout` is at most a set value (for example 5 s), so the
+  queue it can cause is bounded; (c) `medium` for every metadata-only
+  `ADD COLUMN`, whatever the lock timeout.
+- **Default.** (a), built: lowering an approval requirement is the owner's
+  decision (D-20).
+- **Blocks.** Nothing.
+- **Owner decision needed.** Yes.

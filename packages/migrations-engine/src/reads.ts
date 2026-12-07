@@ -546,6 +546,40 @@ export async function reviewFiles(
   return out
 }
 
+/**
+ * The plan's `execution_role` finding for an alias the target does not resolve (round-2 UXT-5 N1),
+ * as `migration_validate` reports it before planning. The alias is the materialized one
+ * (`execution.role`, else `defaults.role`); a bundle that does not materialize already has its
+ * manifest finding. Names come from the registry (aliases are `[a-z][a-z0-9_]*`), not the caller.
+ */
+function aliasFinding(
+  canonical: Readonly<Record<string, unknown>> | null,
+  aliases: readonly string[] | undefined,
+) {
+  if (aliases === undefined || canonical === null) return []
+  const execution = canonical['execution']
+  const role =
+    typeof execution === 'object' && execution !== null
+      ? (execution as Record<string, unknown>)['role']
+      : undefined
+  if (typeof role !== 'string' || aliases.includes(role)) return []
+  const known = aliases.length === 0 ? 'none' : aliases.join(', ')
+  return [
+    {
+      rule: 'execution_role',
+      level: 'error' as const,
+      blocking: true,
+      message:
+        `Execution role alias ${role.slice(0, 64)} is not resolved on this target (unmapped_alias). Known aliases: ${known}.`.slice(
+          0,
+          1024,
+        ),
+      file: 'migration.yaml' as const,
+      statementIndex: null,
+    },
+  ]
+}
+
 /** `migration.lint`: the shared linter on submitted bundles, offline facts, the project's stream. */
 export async function lintProject(
   q: Queryable,
@@ -555,6 +589,11 @@ export async function lintProject(
     readonly defaults?: unknown
     readonly postgresMajor?: 16 | 17 | 18 | undefined
   },
+  /**
+   * The execution role aliases one target resolves (`migration.validate`, round-2 UXT-5 N1): a
+   * bundle naming another alias gets the plan's `execution_role` finding here, with the aliases.
+   */
+  targetAliases?: readonly string[],
 ) {
   const { rows } = await q.query(
     'migrations.reads.project',
@@ -614,15 +653,18 @@ export async function lintProject(
       rollbackDigest: b.rollbackDigest,
       bundleDigest: b.bundleDigest,
       sourceDigest: b.sourceDigest,
-      findings: b.findings.map((f) => ({
-        rule: f.rule,
-        level: f.level,
-        blocking: f.blocking,
-        message: f.message.slice(0, 1024),
-        file: f.file,
-        statementIndex: f.statementIndex,
-        ...(f.code === undefined ? {} : { code: f.code }),
-      })),
+      findings: [
+        ...b.findings.map((f) => ({
+          rule: f.rule,
+          level: f.level,
+          blocking: f.blocking,
+          message: f.message.slice(0, 1024),
+          file: f.file,
+          statementIndex: f.statementIndex,
+          ...(f.code === undefined ? {} : { code: f.code }),
+        })),
+        ...aliasFinding(b.canonicalManifest, targetAliases),
+      ],
     })),
     graph: {
       valid: report.graph.valid,
