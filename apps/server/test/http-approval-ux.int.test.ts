@@ -1362,7 +1362,9 @@ describe('maturation round 2: rejection reason, queue cards, who canceled, expir
     ] as const) {
       const result = await agent.call(tool, args)
       const text = JSON.stringify(result)
-      expect(text, tool).toContain('human #')
+      // MCP carries the outcome and a rejection's reason, never who decided (round-2 merge).
+      expect(text, tool).toContain('Not now.')
+      expect(text, tool).not.toContain('"decisions"')
       expect(text, tool).not.toContain('Owner Person')
       expect(text, tool).not.toMatch(/@example\.test/)
     }

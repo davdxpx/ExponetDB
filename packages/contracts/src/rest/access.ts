@@ -21,6 +21,7 @@ import {
 } from '../common.ts'
 import { PermissionSchema } from '../permissions.ts'
 import { BINDING_SCOPE_KINDS, RoleIdSchema } from '../roles.ts'
+import { PlanBreakGlassSchema } from './migrations.ts'
 import { PlanSummarySchema, PlanViewSchema } from './resources.ts'
 
 /*
@@ -501,6 +502,10 @@ export const ApprovalQueueItemSchema = z
     review: ApprovalReviewSchema.optional().meta({
       description:
         'Wave 7: the server-computed review of the plan (facts, rules, creator, statements verbatim).',
+    }),
+    breakGlass: PlanBreakGlassSchema.optional().meta({
+      description:
+        'The break-glass grant the plan was made under, with its state and end: an approval is refused once it was revoked or expired (UXT-4 N3).',
     }),
     // Maturation round 2 (UXT-5 N3), additive: what tells two cards apart without opening them.
     summary: PlanSummarySchema.optional().meta({

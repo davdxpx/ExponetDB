@@ -174,3 +174,20 @@ Review: `exponetdb-docs/14-roadmap/maturation/reviews/REV-REL.md` (branch
 | N-4 (re-review) one pulls call per pending commit | **Documented** (versioning.md §3) | — |
 | Go fuzz "context deadline exceeded" on #80 | **Left unchanged.** `go help testflag` (Go 1.24) describes `-fuzzminimizetime` as the duration of each minimization attempt and does not say that the coordinator's deadline error comes from minimization or that the flag prevents it; without that justification ci.yml is not changed | — |
 | P3-5 ruleset path in pr-quality.yml; lowercase exception line; version tag overwritten; deployment noise; build.sh override; `%`/CR escaping | **Fixed**, except the deployment records (documented): comment corrected, case-insensitive check, publish-image refuses a published version tag, build.sh refuses a release version other than `VERSION`, workflow command escaping | `pr-quality.yml`, `quality.ts`, `publish-image.yml`, `build.sh`, `main.ts` |
+
+## 8. Four-part version of exponetdb (owner decision of 2026-12-06)
+
+Ordered through the orchestrating session; REOSA could not be read in this
+session (attaching it was refused again), so the rules come from the order,
+which states them in full.
+
+| Item | Where |
+|---|---|
+| MAJOR.MAJORFEATURE.FEATURE.PATCH for `exponetdb`, counted per pull request in merge order; `cli`, `node-agent`, `sdk` unchanged SemVer | `tooling/release/fourpart.ts`, `scheme.ts`, `train.ts` (`fourPartStep`, `pendingFor`) |
+| Label `major-feature` (read at the cut, unlike REOSA); `version: minor` = at least a major feature; breaking = major feature; MAJOR only by `major: exponetdb` | `train.ts`, `.github/labels.yml` (75 labels), PR template, PR checks warning on a non-`feat` title |
+| Version source `apps/server/version.json` (`0.9.5.1`), `Dockerfile` ARG in step; `apps/server/package.json` is `0.0.0`; the bundler refuses a malformed version | `components.ts`, `apps/server/scripts/bundle.ts` |
+| Legacy base `exponetdb@0.2.0` → 0.9.5.1 (one-time table); #81 to #95 with `major-feature` on #89 → 0.10.4.0 (unit test over the real titles) | `components.ts` `legacyBases`, `tooling/test/release-train.test.ts` |
+| `bun.lock` workspace versions of `cli` and `sdk` written by a cut (a stale lock after a release was a latent defect) | `files.ts` `bun-lock-workspace` |
+| REST `Installation.version` stays SemVer (projection MAJOR.MAJORFEATURE.FEATURE); the exact value is the new optional `releaseVersion` (additive; OpenAPI and SDK regenerated). Released CLIs keep working: a test runs CLI 0.6.0's validation (a frozen verbatim fixture from `05996307`, compared with the originals where the commit is present, so shallow clones pass too) on the new answer. The Web App and the CLI show `releaseVersion`; the CLI never compares it with its SemVer. (A first version widened `version` itself, which would have broken released CLIs; changed after the orchestrator's review.) | `packages/application` `installationVersions`, `packages/contracts/src/rest/resources.ts`, `apps/cli/src/cli/*`, `apps/web/.../installation-page.tsx`, `packages/application/test/installation-version.test.ts` |
+| `publish-image` accepts only `exponetdb@<four parts>` and checks `version.json` | `.github/workflows/publish-image.yml` |
+| Docs | `versioning.md` §2, §3a; `decisions.md` D-14, D-16; `pull-requests.md` §3, §4 |

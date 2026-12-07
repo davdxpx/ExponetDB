@@ -29,6 +29,7 @@ import {
   approvalWindowStart,
   type PlanRecord,
 } from '@exponetdb/operations'
+import { planBreakGlass, planGrantStatus } from '@exponetdb/registry'
 
 /**
  * Read projections of plans and operations for the REST contract
@@ -151,6 +152,17 @@ function subjectOf(body: JsonValue | undefined): PlanView['subject'] {
   }
 }
 
+/** The break-glass grant of a plan as the plan and approval reads show it (UXT-4 N3). */
+export async function breakGlassOfPlan(
+  q: Queryable,
+  plan: PlanRecord,
+): Promise<{ breakGlass?: NonNullable<PlanView['breakGlass']> }> {
+  const grant = planBreakGlass(plan)
+  if (grant === undefined) return {}
+  const status = await planGrantStatus(q, grant.grantId)
+  return status === undefined ? {} : { breakGlass: status as NonNullable<PlanView['breakGlass']> }
+}
+
 export async function planView(q: Queryable, plan: PlanRecord): Promise<PlanView> {
   const { rows } = await q.query(
     'application.plan.view',
@@ -204,6 +216,8 @@ export async function planView(q: Queryable, plan: PlanRecord): Promise<PlanView
     requirements,
     overriddenRules: isJsonArray(overridden) ? overridden.map(String) : [],
     approvals: { required, given: row.int('given') },
+    // UXT-4 N3: the grant the plan was made under, with its state and end on the database clock.
+    ...(await breakGlassOfPlan(q, plan)),
     // The planner sees what the plan will write (a registry plan's planner holds registry.manage).
     ...((kind.startsWith('access.') ||
       kind.startsWith('registry.') ||
@@ -1294,7 +1308,8 @@ export function failureOf(
   }
   const def = ERRORS[errorCode]
   // A reason the kind reported (maturation DBX, error-model.md §4.2): a snake_case token only, and
-  // for a known setup step its own fix instead of the code's general remediation.
+  // for a known setup step or a reason the guidance names (byReason) its own fix instead of the
+  // code's general remediation.
   const reason = reported !== null && /^[a-z][a-z0-9_]{0,63}$/.test(reported) ? reported : undefined
   const remediation =
     (errorCode === 'PRECONDITION_FAILED' ? preconditionRemediation(reason) : undefined) ??

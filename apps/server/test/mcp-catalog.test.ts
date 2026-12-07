@@ -92,30 +92,30 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // whose definition changed is one toolVersion above main's pins.
 // Re-pinned 2026-12-06 (REV-AGT round 2 P3-3): migration_verify is no longer idempotentHint (a call
 // without an idempotencyKey is a new operation); its unreleased toolVersion 7 carries it.
-// Re-pinned 2026-12-06 (merge of maturation AGT into APR round 2): an operation's approval round
-// carries a rejection's reason and who decided (pseudonym; the name only in a Web App session with
-// access.read); plan_get carries that round; operation_get, operation_list, operation_cancel and
-// plan_apply at toolVersion 7, migration_verify at 8, plan_get at 4, above AGT's pins.
+// Re-pinned 2026-12-07 (merge of main with BG into maturation APR, round 2): the approval round of an
+// operation carries a rejection's reason (untrusted) but no deciders over MCP; plan_get carries the
+// round; operation_get, operation_list, operation_cancel and plan_apply at 7, migration_verify at 8,
+// plan_get at 6, one above BG's and AGT's pins.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:deb4292d38684e582bdcfc44e8511b8e121e5365c4c1367526acdc50131f6f1c',
+    digest: 'sha256:8cabca5ca8106c00219b482110878a9616ba5c8126762392a8fddc393098698e',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:0ce177a3b15bfaacecb11df581d46a38727806d00b943e740e10923e841b762d',
+    digest: 'sha256:6d00a1245ba2e4c02bde97ae1c360451941c04d52b7e2e093a5c7f0c12db2085',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:ccc55c1557e2e49e8ce804025e5a1783688c200ee5760d0b02f467bbf7411638',
+    digest: 'sha256:8752e3d4be7526bac49404012d2c18df4fe68064cb2dce226b1c547a3a5abd54',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:7cafa7c0ff1ba8acb5e44a628bcce1a84c0d7b75b940e7797fbc8a40bcdb4476',
+    digest: 'sha256:965f481f35e116c0604cd1dd7358c2d1e31daff575a907712efc3fc02c4e226e',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:78cb682f2f518d0d2f4f63da7d20c554a76eca7ae41450442aff68a26fe138a2',
+    digest: 'sha256:dfb8da26a9a9f91496f91ee3b66e8ff1bd5acb2fef1b48a1d13762d9f9a3de89',
   },
 }
 

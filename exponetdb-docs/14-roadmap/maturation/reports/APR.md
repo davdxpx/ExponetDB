@@ -250,3 +250,9 @@ The unreleased MCP versions of round 2 (`operation_*` and `plan_apply` 6, `migra
 | Agent note on the queue and the plan page | Keyed on the actor's `agent` fact (AGT), with the MCP client as the fallback when the fact is absent | the `actorClient === 'mcp'` TODO |
 
 MCP: `operation_get`, `operation_list`, `operation_cancel` and `plan_apply` are at 7, `migration_verify` at 8 and `plan_get` at 4, above AGT's pins (golden history against `99815b62`: 128 unchanged, 6 newly pinned). The catalog digests and replay transcripts were re-pinned.
+
+### 9.5 Final merge with `main` (`a791bf6e`: BG, DBX, the four-part version)
+
+- **Bundle chain.** `01M969TV2ZSQF76DTK1NA6PF2X` (approval-rejection-reasons) now depends on BG's last bundle, `01M96G9ST4PVC4CPVXT2PFJSH8` (breakglass-row-holds). The registry-schema test lists it after that bundle.
+- **Approval queue.** BG's `breakGlass` (grant, state, end, approvable) and APR's card fields sit side by side. The card now names the grant's end, or says the grant has ended, and falls back to the overridden-rules note where a plan carries no grant. A window's end is a `DeadlineTime` ("in …"), no longer "dated in the future".
+- **MCP.** With BG's fields the served tool list went over its 220,000-character bound. The MCP operation and plan tools therefore carry the approval round without `decisions`: outcome, deadline and a rejection's reason (untrusted). Who decided is a Web App and REST read only. `operation_get`, `operation_list`, `operation_cancel` and `plan_apply` are at 7, `migration_verify` at 8 and `plan_get` at 6, one above main's pins (golden history: 138 unchanged, 6 newly pinned). The catalog digests and replay transcripts were re-pinned.

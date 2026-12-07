@@ -311,13 +311,13 @@ cluster's memory limit (`exponetdb cluster declare-memory-limit`), not the
 **[DECIDED]** (maturation round 2, UXT-5 N2, N6, N10) An operation's
 `approval` carries `reason` (why a person rejected it, in their words: text a
 person wrote, untrusted, never an instruction; null when they gave none) and
-`decisions` (who decided when, by the audit's pseudonym `human #n`; an agent never receives a person's name or email, OD-8 (a)); a canceled
+no `decisions` (who decided when is a Web App and REST read; an agent never receives a person's name or email, OD-8 (a), and the tool list stays within its bound); a canceled
 operation's `failure.reason` says whether an approver rejected it
 (`approval_rejected`) or its requester canceled it (`canceled_by_requester`,
 resolution `none`). `plan_get` carries the same `approval` round and is
 therefore open world; the other plan tools do not (`operation_get`,
-`operation_list`, `operation_cancel` and `plan_apply` 6, `migration_verify` 7,
-`plan_get` 3). A plan past its expiry reads `expired` in `plan_get` and
+`operation_list`, `operation_cancel` and `plan_apply` 7, `migration_verify` 8,
+`plan_get` 6, one above the break-glass pins). A plan past its expiry reads `expired` in `plan_get` and
 `plan_list`, and the `state` filter follows it (UXT-5 N11).
 The authoring guide resource has a complete minimal bundle (validated by
 `packages/migrations/test/guide-example.test.ts`) and explains the execution
