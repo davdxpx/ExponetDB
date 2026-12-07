@@ -25,6 +25,7 @@ import {
   runAsSuperuser,
   serverFor,
   testTargets,
+  waitForQuietServer,
 } from '@exponetdb/testkit'
 import * as oauth4 from 'oauth4webapi'
 import { Secret } from 'otpauth'
@@ -467,6 +468,9 @@ describe('registry over REST', () => {
     expect(target.text).not.toContain(String(pg17.port))
     ids.target = target.body.id
 
+    // The activity probe reads the whole shared server: sample when no other suite's session is
+    // near a condition, or this target is degraded by sessions that are not its own.
+    await waitForQuietServer(pg17)
     await observation.sampleHealth()
     const health = await owner.browser.call('GET', `/api/v1/targets/${ids.target}/health`)
     expect(health.body).toMatchObject({ state: 'healthy', source: 'sampled', lifecycle: 'active' })

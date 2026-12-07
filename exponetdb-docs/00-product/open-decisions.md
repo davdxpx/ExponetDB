@@ -112,6 +112,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-93 | Typing the same subject at apply and at approve (UXT-4 F10) | **open**, proposal | two persons each type the target path; the server binds the plan hash, the typed text is a misclick guard; proposal: the approver confirms with the checklist and the shown hash and types nothing when the approver is not the applier. Lowers a UI guard: owner only, not done | nothing blocked | yes |
 | OD-94 | Recovery after a failed or expired approved operation (UXT-4 task 3) | **decided** 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 ([D-27](../14-roadmap/maturation/decisions.md)): yes, the proposal; implementation is a follow-up | after a failure the whole ceremony repeats (new plan, new approval, new typed confirmation); the approval cannot carry over to a new plan hash (operations-engine.md §6). Proposal: a "Plan this again" action that re-plans the same content against the current state; the person may apply and self-approve in one step (D-7) and use one authorization window (D-8) for several re-plans; a second approver still decides anew | nothing blocked | yes |
 | OD-97 | The requester's display name on the approval queue for approvers without `access.read` (OD-8 (a); REV-APR round 4) | **decided** 2026-12-07 by the orchestrating session under the owner's delegation ([D-29](../14-roadmap/maturation/decisions.md)): (a), as built | `GET /approvals` gives every approver (`plans.approve`, Web App session) the requester's display name (never an email) beside the pseudonym `human #n`, also an approver who lacks `access.read`; every other read shows names only with `access.read` in a Web App session. Options: (a) keep the name for approvers, (b) label only, like the other reads. **Default (a), as built**: an approver must know whose change they approve. Not changed silently; see [§ OD-97](#od-97-the-requesters-name-on-the-approval-queue) | nothing blocked | yes |
+| OD-101 | Scope of the session conditions of target health (maturation CI-ROOT) | **decided** 2026-12-07 by the orchestrating session under the owner's delegation ([D-32](../14-roadmap/maturation/decisions.md)): (b); implementation is a follow-up | conditions from the sessions of the whole server, as built; recommendation (b): judge `idle_in_transaction`, `long_running`, `stalled_sessions` and `lock_waits` on the target's own database and keep the server-wide ones (connections, a transaction that holds back the server's horizon) as their own conditions; `xid_age_high` is already per database | nothing | yes |
 
 ---
 
@@ -2286,6 +2287,56 @@ History:
   A first password (no active one) still fails at once when it is wrong.
 - **Consequence.** Rotations of external clusters need a person with a superuser or `CREATEROLE`
   login to run one statement; ExponetDB's reads as the role can fail for up to 30 s after it.
+## OD-101. Scope of the session conditions of target health
+
+- **Status.** DECIDED 2026-12-07 by the orchestrating session under the owner's delegation of
+  2026-12-07 ([D-32](../14-roadmap/maturation/decisions.md); the owner's words in the
+  initiative's `status.md`): option (b). `idle_in_transaction`, `long_running`,
+  `stalled_sessions` and `lock_waits` are judged on the target's own database; connections and a
+  horizon-holding session stay server-scoped, as their own condition; `datname` is added to the
+  session notes. Reason: a target's page must point at its own database, while connection slots
+  and the cleanup horizon really are the server's. Until it is implemented (a follow-up), (a)
+  applies with the scope named. (Raised 2026-12-07 by the maturation workstream CI-ROOT,
+  [report](../14-roadmap/maturation/reports/CI-ROOT.md) §1.)
+- **Question.** **[OBSERVED]** The activity read of the health sampler
+  (`packages/postgres/src/probes.ts`, `ACTIVITY`) reads `pg_stat_activity` of the whole server,
+  every database. A target is a database, but `idle_in_transaction`, `long_running`,
+  `stalled_sessions`, `lock_waits` and `connections_high`/`connections_critical` count the
+  sessions of every database on its server ([`health.md` §3](../10-observability/health.md#3-named-conditions)
+  does not state the scope). Should a target's health judge the sessions of other databases on
+  the same server?
+- **Why it matters.** A busy neighbor database makes every target on the server `degraded`
+  (or `unhealthy`), with the same condition on each. For an operator that can be right (the
+  connection slots are the server's; a long transaction in any database holds back the cleanup
+  horizon of the shared catalogs; a lock wait on a shared object reaches every database) or
+  wrong (a long-running report in another product's database is not this target's problem, and
+  the target's page sends the operator to look in the wrong place). The terminate action is
+  per target, so a condition caused by another database cannot be acted on from the page that
+  shows it. On the shared test servers the cluster-wide read made the `http-registry` health
+  test flaky; the tests now sample on a quiet server, which is not a product change.
+  **[OBSERVED]** (review REV-CIR P3-4) The session notes a condition lists (pid, user,
+  application, state, ages) carry no database name, so on a server that hosts several targets
+  the operator cannot tell from the page whether a listed session belongs to this target's
+  database or a neighbor's; any option keeps or adds `datname` to the notes.
+- **Options.**
+  (a) **Server-wide, as built**: every condition counts every database; the condition says so
+  (the scope named in the text and in `values`), so the operator knows it may be a neighbor.
+  (b) **Split by nature**: `idle_in_transaction`, `long_running`, `stalled_sessions` and
+  `lock_waits` count only sessions connected to the target's database; `connections_high`,
+  `connections_critical` stay server-wide (they are); `xid_age_high` already reads only the
+  target's database (`age(datfrozenxid)` of `current_database()`) and stays so; a session of another
+  database that holds back the server's horizon (an old `backend_xmin`) becomes its own
+  server-scoped condition, shown on the cluster and, as a warning, on its targets.
+  (c) **Per database, with a cluster view**: the target judges only its own database; every
+  server-wide condition moves to the cluster's health (`health.md` §1 already names a cluster
+  level), and the target shows "cluster degraded" as a link instead of degrading itself.
+- **Recommendation.** (b): it keeps what is truly shared on every target and stops a
+  neighbor's work from reading as this target's fault; (c) is cleaner but needs the cluster
+  health view first.
+- **Default if undecided.** (a), unchanged.
+- **Blocks.** Nothing.
+- **Owner decision needed.** Yes.
+
 ## OD-74. Break-glass without an external notification channel
 
 - **Status.** OPEN (raised 2026-12-05 by the maturation workstream BG; discovery report
