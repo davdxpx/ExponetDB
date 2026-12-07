@@ -478,7 +478,14 @@ function OperationView({
         code={operation.errorCode}
         reason={operation.failure?.reason}
         remediation={
-          operation.failure?.reason === undefined ? undefined : operation.failure.remediation
+          operation.failure?.reason === undefined && !breakGlassCode(operation.errorCode)
+            ? undefined
+            : operation.failure?.remediation
+        }
+        next={
+          attention || !breakGlassCode(operation.errorCode)
+            ? undefined
+            : (nextActionText(operation.nextAction) ?? undefined)
         }
       />
       {attention ? (
@@ -636,6 +643,15 @@ function OperationFacts({
 }
 
 /**
+ * A break-glass refusal at dispatch (`BREAK_GLASS_GRANT_ENDED` when the grant was revoked or
+ * expired before the operation started, UXT-4 N4): the server's remediation is the fix for the
+ * code itself, so it is shown with the code, with the server's next step.
+ */
+function breakGlassCode(code: string | null): boolean {
+  return code?.startsWith('BREAK_GLASS_') === true
+}
+
+/**
  * The error code of the operation with the catalog's text; an unknown code says so. A reason the
  * kind reported (maturation DBX, UXT-2 F2) is named in words with the server's fixed remediation
  * and, for the agent PKI, a link to the page that shows its state.
@@ -644,10 +660,13 @@ export function ErrorCodeBlock({
   code,
   reason,
   remediation,
+  next,
 }: {
   readonly code: string | null
   readonly reason?: string | undefined
   readonly remediation?: string | undefined
+  /** The server's next step in words (`nextAction`), when the page has no other place for it. */
+  readonly next?: string | undefined
 }): ReactNode {
   const Link = useLinkComponent()
   if (code === null) return null
@@ -675,6 +694,11 @@ export function ErrorCodeBlock({
         <p className="text-sm" data-error-remediation="">
           <span className="font-medium">{t('changes.error.remediation')}</span>{' '}
           <UntrustedName name={remediation} label={t('changes.error.remediation')} />
+        </p>
+      )}
+      {next === undefined ? null : (
+        <p className="text-sm" data-error-next="">
+          {next}
         </p>
       )}
       {reason === 'node_pki_not_initialized' || reason === 'job_key_not_active' ? (

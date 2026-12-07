@@ -1,16 +1,18 @@
 import { Button } from '@exponetdb/ui'
 import { formatUtc, useLinkComponent } from '@exponetdb/ui-patterns'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { useMe } from '../../lib/session/guard.tsx'
 import { holds } from '../access/fields.tsx'
 import { targetOfPathname } from '../target/params.ts'
+import { useRenderAt } from './clock.ts'
 import {
   BANNER_REFRESH_MS,
   breakGlassKeys,
+  type InProductNotification,
   myGrantsQuery,
   notificationsQuery,
   targetGrantsQuery,
@@ -85,27 +87,6 @@ function focusPage(): void {
   document.getElementById('content')?.focus()
 }
 
-/**
- * Re-renders at the earliest of the given instants, so a strip leaves at its grant's end
- * instead of up to one refresh period later; the server decides the state on every read.
- */
-function useRenderAt(instants: readonly string[]): number {
-  const [now, setNow] = useState(() => Date.now())
-  const next = instants
-    .map((instant) => Date.parse(instant))
-    .filter((at) => Number.isFinite(at) && at > now)
-    .sort((a, b) => a - b)[0]
-  useEffect(() => {
-    if (next === undefined) return
-    const timer = setTimeout(
-      () => setNow(Date.now()),
-      Math.min(next - Date.now() + 50, 2 ** 31 - 1),
-    )
-    return () => clearTimeout(timer)
-  }, [next])
-  return now
-}
-
 function OwnGrants(): ReactNode {
   const { client } = useApi()
   const read = useQuery({ ...myGrantsQuery(client, 'active'), refetchInterval: BANNER_REFRESH_MS })
@@ -140,6 +121,11 @@ function OwnGrants(): ReactNode {
   )
 }
 
+/** An activation notice about the viewer's own activation. */
+function ownActivation(n: InProductNotification, viewer: string): boolean {
+  return n.kind === 'breakglass.activated' && n.subject.activatedBy?.identityId === viewer
+}
+
 function Notifications({ manager }: { readonly manager: boolean }): ReactNode {
   const { client } = useApi()
   const me = useMe()
@@ -152,10 +138,14 @@ function Notifications({ manager }: { readonly manager: boolean }): ReactNode {
     refetchInterval: BANNER_REFRESH_MS,
   })
   if (read.isError) return <Failed error={read.error} />
-  const items = bannerOrder((read.data?.items ?? []).filter((n) => n.acknowledgedAt === null))
+  const unread = (read.data?.items ?? []).filter((n) => n.acknowledgedAt === null)
+  // The activator's own activation notice is not stacked under their own grant's strip (UXT-4
+  // N10): the strip says the same; the notice stays in the inbox to acknowledge there.
+  const items = bannerOrder(unread.filter((n) => !ownActivation(n, me.identity.id)))
   const first = items[0]
   if (first === undefined) return null
-  const more = Math.max(read.data?.unacknowledged ?? items.length, items.length) - 1
+  const hidden = unread.length - items.length
+  const more = Math.max((read.data?.unacknowledged ?? unread.length) - hidden, items.length) - 1
   const grant = first.subject.grantId === null ? undefined : grantPath(first.subject.grantId)
   const urgent = first.kind === 'breakglass.activated' || first.kind === 'breakglass.escalated'
   const acknowledge = (): void => {
