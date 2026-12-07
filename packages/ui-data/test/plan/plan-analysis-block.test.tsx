@@ -197,4 +197,57 @@ describe('PlanAnalysisBlock', () => {
     const drops = document.querySelector('[data-fact="drops"] dd')
     expect(drops).toHaveTextContent('Nothing')
   })
+
+  it('names the lock behind the strongest lock, and why one on a new table does not count (N-07)', async () => {
+    const overall = {
+      compatibility: 'additive',
+      lockSeverity: 'none',
+      destructive: false,
+      nontransactional: false,
+      strongestLock: {
+        migrationId: MIGRATION.migrationId,
+        statement: 2,
+        mode: 'SHARE',
+        severity: 'high',
+        on: `public.notes${RLO}`,
+        onNewTable: true,
+      },
+    }
+    renderPlan(<PlanAnalysisBlock overall={overall} migrations={[MIGRATION]} />)
+    const taken = document.querySelector('[data-fact="overall-lock-taken"] dd') as HTMLElement
+    expect(taken).toHaveTextContent('SHARE')
+    expect(taken).toHaveTextContent('statement 2')
+    expect(taken).toHaveTextContent('does not count toward the strongest lock')
+    expect(taken.querySelector('[data-strongest-lock="new-table"]')).not.toBeNull()
+    expect(taken.textContent).not.toContain(RLO)
+    expect(await axeViolations()).toEqual([])
+    cleanup()
+
+    renderPlan(
+      <PlanAnalysisBlock overall={{ ...overall, strongestLock: null }} migrations={[MIGRATION]} />,
+    )
+    expect(document.querySelector('[data-fact="overall-lock-taken"] dd')).toHaveTextContent(
+      'No statement takes a lock',
+    )
+    cleanup()
+    // A plan made before carries no strongestLock: no row at all.
+    const { strongestLock: _omit, ...older } = overall
+    renderPlan(<PlanAnalysisBlock overall={older} migrations={[MIGRATION]} />)
+    expect(document.querySelector('[data-fact="overall-lock-taken"]')).toBeNull()
+  })
+
+  it('says when the relation sizes were not read, so a missing estimate is not "no rewrite"', () => {
+    renderPlan(
+      <PlanAnalysisBlock
+        overall={null}
+        migrations={[{ ...MIGRATION, sizes: { read: false, reason: 'size_read_failed' } }]}
+      />,
+    )
+    const sizes = document.querySelector('[data-fact="sizes"] dd') as HTMLElement
+    expect(sizes).toHaveTextContent('not known')
+    expect(sizes).toHaveTextContent('size_read_failed')
+    cleanup()
+    renderPlan(<PlanAnalysisBlock overall={null} migrations={[MIGRATION]} />)
+    expect(document.querySelector('[data-fact="sizes"]')).toBeNull()
+  })
 })

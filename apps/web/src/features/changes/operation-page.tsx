@@ -531,8 +531,19 @@ function stepsOf(operation: OperationRead): readonly PlanStep[] {
       label: t('changes.step.label'),
       name: step.name,
       state: step.state,
-      detail: stepTimes(step.startedAt, step.finishedAt),
+      detail:
+        [stepMeaning(step.name), stepTimes(step.startedAt, step.finishedAt)]
+          .filter((part) => part !== null)
+          .join(' · ') || null,
     }))
+}
+
+/**
+ * What a step does, for the step names whose name alone misleads (UXT-1 round 2 N-11): the first
+ * step of "Verify again" is `prepare`, which reads the bundle and the target and never runs up.sql.
+ */
+function stepMeaning(name: string | null | undefined): string | null {
+  return name === 'prepare' ? t('changes.step.meaning.prepare') : null
 }
 
 function stepTimes(startedAt: string | null, finishedAt: string | null): string | null {
@@ -928,34 +939,19 @@ function MigrationNextSteps({
 }
 
 /**
- * The failures the server calls transient (`statementFailure` in packages/application/src/views.ts
- * on main): a lock timeout, SQLSTATE class 40 and 55P03 (UXT-1 round 2 N-02, REV-WEB1 R3-2). The
- * same set, exactly, so a retry reads "clears by itself" only where the server offers retry first.
- * `test/changes/retry-kind.test.ts` reads the server's rule and fails when the two differ. It goes
- * once the server sends the failure kind itself (MIG's `MigrationProgress.failureKind`).
+ * The wording of a retry by the failure kind the server sends (`MigrationProgress.failureKind`,
+ * failure-and-recovery.md §1.1; UXT-1 round 2 N-02): a transient failure clears by itself, an
+ * environment one needs the database server fixed first, and any other kind (or none, from an
+ * older server) gets the neutral text. The server decides whether retry is offered at all.
  */
-export const TRANSIENT_FAILURE = {
-  errorCodes: ['MIGRATION_LOCK_TIMEOUT'],
-  sqlstateClasses: ['40'],
-  sqlstates: ['55P03'],
-} as const
-
-export function retryKind(m: {
-  readonly errorCode: string | null
-  readonly sqlstate: string | null
-}): 'transient' | 'other' {
-  if (TRANSIENT_FAILURE.errorCodes.some((code) => code === m.errorCode)) return 'transient'
-  const sqlstate = m.sqlstate
-  if (sqlstate === null) return 'other'
-  if (TRANSIENT_FAILURE.sqlstates.some((code) => code === sqlstate)) return 'transient'
-  return TRANSIENT_FAILURE.sqlstateClasses.some((c) => sqlstate.startsWith(c))
-    ? 'transient'
-    : 'other'
+const RETRY_TEXT: Readonly<Record<string, () => string>> = {
+  transient: () => t('migrationFailure.step.retryTransient'),
+  environment: () => t('migrationFailure.step.retryEnvironment'),
 }
 
-const RETRY_TEXT: Readonly<Record<ReturnType<typeof retryKind>, () => string>> = {
-  transient: () => t('migrationFailure.step.retryTransient'),
-  other: () => t('migrationFailure.step.retry'),
+function retryText(kind: string | undefined): string {
+  const text = kind === undefined || !Object.hasOwn(RETRY_TEXT, kind) ? undefined : RETRY_TEXT[kind]
+  return text === undefined ? t('migrationFailure.step.retry') : text()
 }
 
 /** The server's next steps of each failed migration, each as the action or link that does it. */
@@ -1003,8 +999,8 @@ function ServerNextSteps({
                 <UntrustedName name={m.name} label={t('changes.migrations.migration')} />
               </span>
               {steps.includes('retry') ? (
-                <p className="m-0" data-step="retry" data-failure-kind={retryKind(m)}>
-                  {RETRY_TEXT[retryKind(m)]()} {link(pending, 'migrationFailure.step.retryLink')}
+                <p className="m-0" data-step="retry" data-failure-kind={m.failureKind ?? 'unknown'}>
+                  {retryText(m.failureKind)} {link(pending, 'migrationFailure.step.retryLink')}
                 </p>
               ) : null}
               {steps.includes('fix_forward') ? (

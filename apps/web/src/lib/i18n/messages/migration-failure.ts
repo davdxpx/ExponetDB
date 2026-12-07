@@ -10,7 +10,9 @@ export const migrationFailureMessages = {
   'migrationFailure.step.retry':
     'The same revision can run again once the cause is gone: what it needs must be in place first (a table it uses, free disk on the server). Then plan it again from the pending migrations.',
   'migrationFailure.step.retryTransient':
-    'The failure is transient (a lock timeout, a lock that was not free, a deadlock or a serialization failure): plan the same revision again from the pending migrations.',
+    'The failure is transient (a lock that was not free, a deadlock, a serialization failure or a lost connection): plan the same revision again from the pending migrations.',
+  'migrationFailure.step.retryEnvironment':
+    'The database server could not do it (out of disk, memory or connections, or a system or configuration error): once that is fixed on the server, plan the same revision again from the pending migrations.',
   'migrationFailure.step.retryLink': 'Open the pending migrations',
   'migrationFailure.step.resume':
     'It stopped part-way: plan its resume from the warning in the migration history.',

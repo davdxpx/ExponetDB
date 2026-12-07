@@ -513,11 +513,20 @@ else on this page still holds.
   `verify_revision`) and then points to "Verify again". A wrong change is
   fixed with a follow-up migration, which the page says too.
   **[DECIDED, UXT-1 round 2 N-02]** A retry the server offers is worded by
-  the SQLSTATE's kind as the server sorts it: transient (a
-  lock timeout, SQLSTATE class 40, `55P03`: exactly the server's current
-  rule, which `test/changes/retry-kind.test.ts` reads from
-  `packages/application/src/views.ts` and compares; REV-WEB1 R3-2), otherwise
-  neutral. The table goes once the server sends the failure kind.
+  the failure kind the server sends (`MigrationProgress.failureKind`,
+  failure-and-recovery.md §1.1): `transient` clears by itself,
+  `environment` needs the database server fixed first, and every other kind
+  (or none, from an older server) gets the neutral text. The Web App keeps no
+  SQLSTATE table of its own.
+  **[DECIDED, UXT-1 round 2 N-07, N-04, N-11]** The plan analysis names the
+  lock behind "Strongest lock" (`summary.strongestLock`: mode, relation,
+  statement and migration); a lock on a table the same transactional bundle
+  creates says it waits for nobody and does not count, so "None" beside a
+  SHARE lock is explained. Each migration says whether the relation sizes
+  behind the rewrite estimates were read (`sizes`), so a missing estimate never
+  reads as "no rewrite". A rollback plan shows the same analysis as an apply
+  plan. The `prepare` step of "Verify again" says that it reads the stored
+  bundle and the target and that up.sql never runs.
   "Correct verify.sql" on the operation page needs `migrations.plan`, as in
   the ledger, and appears only for a run whose status is `failed` (R3-3); the
   sheet says what the bundle store answered, so an `unchanged` ingest never

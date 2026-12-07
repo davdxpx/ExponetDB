@@ -17,6 +17,7 @@ import type {
   RollbackView,
   StatementAnalysisView,
   StatementLock,
+  StrongestLockView,
 } from '@exponetdb/ui-data'
 import type { PlanClass, PlanConfirmFacts } from '@exponetdb/ui-patterns'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
@@ -153,6 +154,37 @@ export function migrationAnalysisOf(item: Json, analysis: Json | undefined): Mig
           }),
     rollback: rollbackOf(analysis['rollback']),
     checksum,
+    ...sizesOf(analysis['sizes']),
+  }
+}
+
+/** Whether the relation sizes were read (`sizes`); nothing on plans made before. */
+function sizesOf(raw: unknown): Pick<MigrationAnalysisView, 'sizes'> {
+  const sizes = obj(raw)
+  if (sizes['status'] === 'read') return { sizes: { read: true } }
+  if (sizes['status'] === 'unknown') {
+    return { sizes: { read: false, reason: str(sizes['reason']) ?? 'not_known' } }
+  }
+  return {}
+}
+
+/** The lock behind the strongest lock (`summary.strongestLock`); undefined when not sent. */
+function strongestLockOf(raw: unknown): StrongestLockView | null | undefined {
+  if (raw === undefined) return undefined
+  if (raw === null) return null
+  const lock = obj(raw)
+  const statement = num(lock['statement'])
+  const mode = str(lock['mode'])
+  const on = str(lock['on'])
+  const migrationId = str(lock['migrationId'])
+  if (statement === null || mode === null || on === null || migrationId === null) return undefined
+  return {
+    migrationId,
+    statement,
+    mode,
+    severity: str(lock['severity']),
+    on,
+    onNewTable: lock['onNewTable'] === true,
   }
 }
 
@@ -190,6 +222,9 @@ export function analysisOf(plan: PlanView): PlanAnalysis | undefined {
           lockSeverity: str(summary['lockSeverity']),
           destructive: bool(summary['destructive']),
           nontransactional: bool(summary['nontransactional']),
+          ...(strongestLockOf(summary['strongestLock']) === undefined
+            ? {}
+            : { strongestLock: strongestLockOf(summary['strongestLock']) }),
         }
   return { overall, migrations, classifications: classificationsOf(overall, migrations) }
 }

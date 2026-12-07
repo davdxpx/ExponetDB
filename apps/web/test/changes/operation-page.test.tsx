@@ -661,6 +661,7 @@ describe('the operation page', () => {
           statementIndex: 0,
           condition: 'lock_not_available',
           nextSteps: ['retry', 'revise', 'discard', 'fix_forward'],
+          failureKind: 'transient',
         },
         {
           migrationId: '01M4S9000000000000000000AC',
@@ -686,11 +687,10 @@ describe('the operation page', () => {
         name: 'Open the pending migrations',
       }),
     ).toHaveAttribute('href', expect.stringMatching(/\/migrations\?view=pending$/))
-    // 55P03 is a lock that was not free: the retry is worded as transient (UXT-1 round 2 N-02).
-    expect(first.querySelector('[data-step="retry"]')).toHaveAttribute(
-      'data-failure-kind',
-      'transient',
-    )
+    // The server's failure kind words the retry (UXT-1 round 2 N-02): transient clears by itself.
+    const retry = first.querySelector('[data-step="retry"]') as HTMLElement
+    expect(retry).toHaveAttribute('data-failure-kind', 'transient')
+    expect(retry).toHaveTextContent('The failure is transient')
     expect(first.querySelector('[data-step="discard"]')).toBeNull()
     expect(
       within(first.querySelector('[data-step="fix_forward"]') as HTMLElement).getByRole('link', {
@@ -706,6 +706,45 @@ describe('the operation page', () => {
       }),
     ).toHaveAttribute('href', expect.stringMatching(/\/migrations\?view=history$/))
     expect(second.querySelector('[data-step="revise"]')).toBeNull()
+  })
+
+  it('says what the prepare step of Verify again does: up.sql never runs (UXT-1 round 2 N-11)', async () => {
+    const world = worldWith({
+      kind: 'migration.verify',
+      steps: [{ index: 0, name: 'prepare', state: 'succeeded', startedAt: null, finishedAt: null }],
+    } as never)
+    const { frame } = await openOperation(world)
+    expect(frame.textContent).toContain('up.sql never runs here')
+  })
+
+  it('words a retry by the failure kind the server sends, never transient for a server problem (N-02)', async () => {
+    const failed = (failureKind?: string) => ({
+      migrationId: '01M4S9000000000000000000AB',
+      name: 'disk_full',
+      applyOutcome: 'not_applied',
+      verificationOutcome: 'not_applicable',
+      errorCode: 'MIGRATION_EXECUTION_FAILED',
+      sqlstate: '53100',
+      statementIndex: 0,
+      nextSteps: ['retry', 'revise', 'discard'],
+      ...(failureKind === undefined ? {} : { failureKind }),
+    })
+    for (const [kind, text] of [
+      ['environment', 'once that is fixed on the server'],
+      ['unknown', 'once the cause is gone'],
+      [undefined, 'once the cause is gone'],
+    ] as const) {
+      const world = worldWith({
+        state: 'failed',
+        applyOutcome: 'not_applied',
+        migrations: [failed(kind)],
+      } as never)
+      const { frame } = await openOperation(world)
+      const retry = frame.querySelector('[data-step="retry"]') as HTMLElement
+      expect(retry, String(kind)).toHaveTextContent(text)
+      expect(retry).not.toHaveTextContent('transient')
+      cleanup()
+    }
   })
 
   it("shows the server's message, remediation and next step for a code it has no words for (UXT-4 round 2 N4)", async () => {
