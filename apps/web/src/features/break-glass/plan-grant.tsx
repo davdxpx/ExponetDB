@@ -113,8 +113,11 @@ export function useBreakGlassGrantCheck(
   progressed: boolean,
 ): PlanCheck | undefined {
   const end = grant === undefined ? Number.NaN : Date.parse(grant.expiresAt)
-  const now = usePlanClock(undefined, Number.isFinite(end) ? end : null)
-  return breakGlassGrantCheck(grant, now, progressed)
+  const tick = usePlanClock(undefined, Number.isFinite(end) ? end : null)
+  // The row flips at the end itself, with the Approve gate (`useGrantApprovable`), not up to a
+  // tick of the per-second clock later.
+  const flip = useRenderAt(grant === undefined ? [] : [grant.expiresAt])
+  return breakGlassGrantCheck(grant, Math.max(tick, flip), progressed)
 }
 
 /** The approvals row's line for a plan made under a grant (UXT-4 N3, F11). */
