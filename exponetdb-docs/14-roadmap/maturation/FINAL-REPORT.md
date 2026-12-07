@@ -5,7 +5,7 @@
 | Initiative | Engineering, product-maturation and hardening mandate of the owner, 2026-12-05 ([README](./README.md)) |
 | Period | 2026-12-05 to 2026-12-07 (parallel sessions under one orchestrating session) |
 | Baseline | `main` at `f7e630c4` (`davdxpx/ExponetDB#78`) |
-| State described | **2026-12-07, about 22:40 UTC**: `main` at `ddab23ea` (#109). **Release 1 is published and deployed on `reos-01`** (`exponetdb` 0.10.7.0, and node agent 0.8.0 on `reos-db-01`; record #108, #109). MIG (row 5) is next |
+| State described | **2026-12-07, about 23:20 UTC**: `main` at `11ec1afe` (#110, MIG round 2, row 5). **Release 1 is published and deployed on `reos-01`** (`exponetdb` 0.10.7.0, and node agent 0.8.0 on `reos-db-01`; record #108, #109). WEB-1 (row 6, `release: now`) is next; release 2 is cut after it |
 | Version | third version. The first (`a4dfc12a`) and second (`31bec4aa`) described 2026-12-06 morning and 19:00 UTC. A last update follows the last merges; values still open are marked **⟨TO FILL⟩** |
 | Accepts | **nothing**. No gate (G7 to G10 or any other) is passed by this initiative or this report; every gate stays the owner's |
 
@@ -24,7 +24,7 @@ disagree, §11.3 says so.
 
 **What changed in the product** (all on `main` unless marked pending):
 
-- **Break-glass v2** (#89, #93, #99): usable on a real installation without a mail server, in an
+- **Break-glass v2** (#89, #93, #99, #103): usable on a real installation without a mail server, in an
   acknowledged degraded mode capped at 30 minutes and 3 uses. A grant can be revoked by its
   holder, by an owner or admin, or by an emergency stop. It ends by itself when its holder is
   disabled, erased, loses the owner role or goes through an account recovery. Expiry or
@@ -33,22 +33,22 @@ disagree, §11.3 says so.
   in-product and atomic with the grant, plus signed webhooks with retries. One lock order is
   enforced by a repository check. The round-2 incident walkthrough ran the whole night in the
   Web App and the CLI.
-- **Approvals with less work, not less security** (#86): apply and self-approve in one step;
+- **Approvals with less work, not less security** (#86, #104): apply and self-approve in one step;
   one proof for a reviewed set of up to 25 own plans; batch approval of up to 25 alike
   operations; every plan says up front what it will ask for. A person's CLI without a proof of
   presence no longer counts as the person for production writes. Round-2 additions (rejection
-  reasons, readable queue cards, who decided) are **pending**.
-- **Agents** (#82, #88, #91, #97): a resolution class and a remediation on every error code;
+  reasons, readable queue cards, who decided) merged in #104.
+- **Agents** (#82, #88, #91, #97, #110): a resolution class and a remediation on every error code;
   nine new MCP tools (39 served); truthful tool annotations enforced by a contract test; an
   `agent` fact on plans and operations. The round-2 agent walkthrough took a change to
   production, human approval included, through `/mcp` alone.
-- **Access lifecycle** (#87): time-bound and incident role bindings, an access review, and an
+- **Access lifecycle** (#87, #105): time-bound and incident role bindings, an access review, and an
   audit that names who got what and who applied it. Round-2 additions ("Your access" with its
-  end, "Your access ended" instead of "Page not found", the role's permissions shown) are
-  **pending**.
-- **Migration authoring** (#88): readable lint and lock facts; failures explained without row
+  end, "Your access ended" instead of "Page not found", the role's permissions shown) merged
+  in #105.
+- **Migration authoring** (#88, #110): readable lint and lock facts; failures explained without row
   values; discard of a dead bundle. Round-2 additions (failure kinds, the strongest lock, a
-  rollback analysis, ordered promotion of applied bundles) are **pending**.
+  rollback analysis, ordered promotion of applied bundles) merged in #110.
 - **Database and node operations** (#92, #98): enrollment failures with a reason; password
   rotation of ExponetDB's own roles without an outage and without a terminal; PostgreSQL
   settings and roles on target pages; a failed database registration that is truthful and
@@ -67,24 +67,23 @@ disagree, §11.3 says so.
   (MAJOR.MAJORFEATURE.FEATURE.PATCH, owner decision). The browser walkthrough lab and the
   test-isolation rules made eleven flaky or racing tests deterministic (§8.3).
 
-**Merged** [OBSERVED, `gh api …/pulls`]: 29 pull requests, #79 to #107 (§2.0). #103 to #107 were merged by the owner's local session at their verified heads (2026-12-07, 18:43 to 21:08 UTC). #106 carried `release: now`, but the label released nothing on a `test` merge, and Actions stalled from 19:13 UTC (§9, release train). **Release 1 was cut by hand and published at 21:32 UTC:** `exponetdb@0.10.7.0`, `cli@0.7.0`, `node-agent@0.8.0`. It is not deployed yet.
+**Merged** [OBSERVED, `gh api …/pulls`]: 32 pull requests, #79 to #110 (§2.0; #108 and #109 are the release-1 deployment record, §10.5). #103 to #107 were merged by the owner's local session at their verified heads (2026-12-07, 18:43 to 21:08 UTC). #106 carried `release: now`, but the label released nothing on a `test` merge, and Actions stalled from 19:13 UTC (§9, release train). **Release 1 was cut by hand and published at 21:32 UTC:** `exponetdb@0.10.7.0`, `cli@0.7.0`, `node-agent@0.8.0`. It is deployed on `reos-01` (§10.5). MIG round 2 merged as #110 at 23:13 UTC; it waits for release 2.
 
-**Still to land, in two releases** (decided by the orchestrating session on 2026-12-07,
+**Landed in two releases** (decided by the orchestrating session on 2026-12-07,
 orchestrator):
 
-- **Release 1** is rows 1 to 4 (#103 to #106; row 4a, #107, changes no version). Its gate is
-  the green `ci` push run of #107. The owner's local session cuts it by hand (workflow
-  `release`, command `cut`, components `exponetdb,cli,node-agent`, dry run first) and deploys
-  it on `reos-01`.
-- **Release 2** is rows 5 and 6: MIG round 2, and WEB-1 round 2, which carries
-  `release: now` as a `feat` merge. This report (row 7, a `docs` merge, no label) merges after
-  the release-2 cut, with those tags filled in.
+- **Release 1** is rows 1 to 4 (#103 to #106; row 4a, #107, changes no version). Its gate was
+  the green `ci` push run of #107. The owner's local session cut it by hand and deployed it on
+  `reos-01` (§10.5).
+- **Release 2** is rows 5 and 6: MIG round 2 (#110, merged 23:13 UTC), and WEB-1 round 2, which
+  carries `release: now` as a `feat` merge (⟨TO FILL⟩). This report (row 7, a `docs` merge, no
+  label) merges after the release-2 cut, with those tags filled in.
 
 All five feature branches have a final independent review verdict of **merge** (§2). CI-ROOT
 was reviewed in two rounds, REV-CIR, with a final verdict of merge (status.md).
 
 **Open in the product** (§6.3): no P0. Of the round-2 P1s, UXT-2 F-N1 is fixed (#98). Most round-2
-P2 findings are fixed on `main` or on the pending branches; the rest are listed in §10.3.
+P2 findings are fixed on `main` or on the pending WEB-1 round-2 branch; the rest are listed in §10.3.
 
 **What needs the owner** (§10):
 
@@ -140,7 +139,9 @@ P2 findings are fixed on `main` or on the pending branches; the rest are listed 
 | #104 | `6905e5de` | APR round 2 (release 1) | feat(approvals): rejection reasons, cards that tell changes apart, truthful cancel and expiry |
 | #105 | `ceae90ce` | ACC round 2 (release 1) | feat(access): own access and its end, honest lost-access pages, plans that say what a grant allows |
 | #107 | `f678764f` | row 4a: release-1 landing record (docs only, no version effect; the CI gate of release 1) | docs(maturation): release 1 landing status and the missing ci push run of f8c5bcc5 |
-| ⟨TO FILL⟩ | ⟨TO FILL⟩ | MIG round 2 (release 2) | branch `feat/maturation-migration-authoring` at `d130cb89` |
+| #108 | `87c18206` | release-1 deployment record (docs) | docs: rollout of exponetdb 0.10.7.0 on reos-01 |
+| #109 | `ddab23ea` | release-1 deployment record, node agent (docs) | docs: node agent 0.8.0 on reos-db-01 in the rollout record of 2026-12-07 |
+| #110 | `11ec1afe` | MIG round 2 (release 2; row 5, head `607284af`, 22 of 22 checks green) | feat(migrations): promotion in evidence order, failure kinds, strongest lock, rollback analysis |
 | ⟨TO FILL⟩ | ⟨TO FILL⟩ | WEB-1 round 2 (release 2, `release: now`) | branch `feat/maturation-web-lifecycle` at `e6de2e63` (plus MIG's fields and the verify-mode prefill, orchestrator) |
 | ⟨TO FILL⟩ | ⟨TO FILL⟩ | FINAL (after the release-2 cut; no label) | this report |
 
@@ -169,7 +170,7 @@ The counts are those the workstreams and reviews report, not rerun by this repor
 | ACC: access lifecycle | time-bound and incident bindings, sweep, review, attribution, approval rules, target path, key labels; D-25 | auth integration 156–161, control-store 119, server integration 481 | REV-ACC rounds 1–4: **merge** (R-1 P1 lapsed applier, R-2 P1 truncated review, R-9 P1 version collision fixed) | #87 |
 | ACC round 2 | role permissions shown, a time-bound plan names its end, readable removal plan, `GET /me` own bindings and `recentlyEnded`, "Your access ended", one 30-minute minimum, staging grants not framed as production, granter's name, role-binding paging (pre-existing Wave 3A defect) | auth, server and web suites (ACC §8 to §10) | REV-ACC rounds 5 and 6: **merge**, no P0–P2 | #105 |
 | MIG: migration authoring | D-MIG-1 to D-MIG-5; parser lock fixes | real PostgreSQL 16/17/18: migrations-engine 292, `authoring-majors.int` | REV-MIG rounds 1–4: **merge** (P1-1, P1-1b lock risk hidden from an approval; P1-2, PRE-1 row values exposed; fixed) | #88 |
-| MIG round 2 | `migration_validate` flags an unknown role alias; D-MIG-6 ordered promotion of applied bundles; D-MIG-7 lock detail; D-MIG-8 a denied plan releases its idempotency key; failure kinds per SQLSTATE; `strongestLock`; rollback analysis contracts with sizes unknown on a failed size read | engine `round2.int`, application unit, server suites (MIG round 2 sections) | REV-MIG rounds 5–8: **merge** (R6-1 P2 statement timeout classified transient, fixed); round 8: merge after bringing the branch up to date with `main` | **pending** ⟨TO FILL⟩ |
+| MIG round 2 | `migration_validate` flags an unknown role alias; D-MIG-6 ordered promotion of applied bundles; D-MIG-7 lock detail; D-MIG-8 a denied plan releases its idempotency key; failure kinds per SQLSTATE; `strongestLock`; rollback analysis contracts with sizes unknown on a failed size read | engine `round2.int`, application unit, server suites (MIG round 2 sections) | REV-MIG rounds 5–8: **merge** (R6-1 P2 statement timeout classified transient, fixed); round 8: merge after bringing the branch up to date with `main` | #110 |
 | BG: break-glass backend | BG-1 to BG-10, D-17 to D-19 | real PostgreSQL: `http-breakglass` 50, auth 146, control-store 119; deadlock tests fail with `40P01` on the old order | REV-BG rounds 1–6: **merge** (F-1 P1, N-1 P1 fixed) | #89 |
 | BG round 2 | late approval refused, labels, review waits for open work, agent guidance, one lock order with `breakglass.hold_rows` and the repository row-hold check (bundle `breakglass-row-holds`) | whole server integration 547–548, registry 64–67, auth 161, tooling 291 (row-holds 11) | REV-BG rounds 7–11: **merge**; P3 notes fixed (`b1f1127c`) | #99 |
 | BG-UI: break-glass Web App and CLI | activation, banner, grants, review, inbox, channels, CLI commands | web 2 592, CLI 249, `test:e2e` 52; executed end to end on the lab | REV-BGUI rounds 1–2: **merge** | #93 |
@@ -263,7 +264,7 @@ accountability: the hash-chained audit, whose off-host export is still open unde
 
 - **In-product.** The activator and every active owner and admin are notified in the grant's
   own transaction. A banner shows on every page, and people appear as labels such as `human #n`
-  (#99, #93; the pending BG-UI round 2 adds more). If only the activator acknowledges, the
+  (#99, #93; BG-UI round 2, #103, adds more). If only the activator acknowledges, the
   notice escalates after 15 minutes.
 - **Webhook channels.** Channels are created and changed only through planned, audited
   operations, and every change is announced on the channels that were enabled before it.
@@ -295,7 +296,7 @@ accountability: the hash-chained audit, whose off-host export is still open unde
   applies, the admin approves, and the operation ends `succeeded`, `applied`, `passed`.
 - **The CLI.** The same path works end to end.
 - **Round 2 found:** N3 (approvers not told the grant ends), N4 (the server's remediation not
-  shown) and N6 (raw ids). These are fixed in #99 and in the pending BG-UI round 2.
+  shown) and N6 (raw ids). These are fixed in #99 and in BG-UI round 2 (#103).
 - **Planning through REST.** The walkthrough planned through REST because the Web App's SQL
   draft could not plan; #95 has since fixed that.
 
@@ -355,7 +356,7 @@ No round-2 walkthrough re-counted rows (a) to (h).
 - **Before** [OBSERVED]: 30 tools; 90 of 136 codes without remediation; no `whoami`; four failed
   plans to learn the bundle format; a denied plan was a success; the production half of the
   round-1 walkthrough was NOT EXECUTED.
-- **After** (#82, #88, #91, #97, and the pending MIG round 2):
+- **After** (#82, #88, #91, #97 and #110, MIG round 2):
   - **Guidance.** A resolution and a remediation come with every refusal and operation. Denial
     details are given without breaking existence concealment.
   - **New tools and results.**
@@ -374,10 +375,10 @@ No round-2 walkthrough re-counted rows (a) to (h).
   - Of 16 round-1 findings: 10 fixed, 1 no longer applicable, 3 partly fixed, 2 not fixed.
   - New findings: 0 P0, 0 P1, 4 P2, 7 P3.
   - The P2s and their state:
-    - N1 (unknown alias not flagged): fixed in the pending MIG round 2.
-    - N2 (no rejection reason): fixed in the pending APR round 2.
-    - N3 (identical queue cards): fixed in the pending APR round 2.
-    - N4 (applied bundles could not be promoted together): fixed in the pending MIG round 2,
+    - N1 (unknown alias not flagged): fixed in MIG round 2 (#110).
+    - N2 (no rejection reason): fixed in APR round 2 (#104).
+    - N3 (identical queue cards): fixed in APR round 2 (#104).
+    - N4 (applied bundles could not be promoted together): fixed in MIG round 2 (#110),
       D-MIG-6.
   - F13 (`schema_diff` shapes) and F14 (annotations): fixed in #97.
 - **Never added:** no tool for writing SQL, approvals, break-glass, credentials or node changes.
@@ -411,11 +412,11 @@ No round-2 walkthrough re-counted rows (a) to (h).
 
 | Walkthrough | New P0 / P1 / P2 / P3 | Main new findings | Fix |
 |---|---|---|---|
-| UXT-1 | 0 / 0 / 5 / 6 | wrong "transient" guidance for `undefined_table`; "0 of 4 failed" over a failed check; project reads refused to a staging developer; no `down.sql` from the Web draft | failure kinds and next steps (MIG round 2, pending); counters per layer and `down.sql` authoring (WEB-1 round 2, pending); project reads: OD-87 |
+| UXT-1 | 0 / 0 / 5 / 6 | wrong "transient" guidance for `undefined_table`; "0 of 4 failed" over a failed check; project reads refused to a staging developer; no `down.sql` from the Web draft | failure kinds and next steps (MIG round 2, #110); counters per layer and `down.sql` authoring (WEB-1 round 2, pending); project reads: OD-87 |
 | UXT-2 | 0 / **1** / 4 / 10 | **F-N1 (P1)**: a failed `target.register` ended `OUTCOME_UNKNOWN` and left the target stuck; "dated in the future"; a `.test` storage host refused without a reason; hidden table columns | F-N1 **fixed in #98** (root cause: a missing `CREATE` grant for the ledger owner; now refused before anything is recorded, and re-plannable); the others in #98 and WEB-1 round 2 |
-| UXT-3 | 0 / 0 / 5 / 8 | N-1 the incident role that reads rows also writes schemas; N-2 a time-bound plan shows no end; N-3 unreadable removal plan; N-4 a person cannot see their own access end | N-2 to N-4 in ACC round 2 (pending); N-1 disclosed (ACC round 2), the role itself is OD-96 |
-| UXT-4 | 0 / 0 / 6 / 9 | `BREAK_GLASS_GRANT_ENDED` not shown; approvers not told a grant ends; time-bound access invisible to its holder; shortest Web end 1 h vs 30 min; raw ids | #99 and BG-UI, ACC round 2 (pending) |
-| UXT-5 | 0 / 0 / 4 / 7 | see §5 | MIG and APR round 2 (pending), #97 |
+| UXT-3 | 0 / 0 / 5 / 8 | N-1 the incident role that reads rows also writes schemas; N-2 a time-bound plan shows no end; N-3 unreadable removal plan; N-4 a person cannot see their own access end | N-2 to N-4 in ACC round 2 (#105); N-1 disclosed (ACC round 2), the role itself is OD-96 |
+| UXT-4 | 0 / 0 / 6 / 9 | `BREAK_GLASS_GRANT_ENDED` not shown; approvers not told a grant ends; time-bound access invisible to its holder; shortest Web end 1 h vs 30 min; raw ids | #99 and BG-UI, ACC round 2 (#103, #105) |
+| UXT-5 | 0 / 0 / 4 / 7 | see §5 | MIG and APR round 2 (#110, #104), #97 |
 
 No authorization hole and no access leak was found in round 2. The fix wave (round 2 of ACC, BG,
 BG-UI, APR, MIG, AGT, DBX, WEB-1) is merged for AGT, DBX and BG and reviewed **merge** for the
@@ -724,9 +725,9 @@ All are in [`decisions.md`](./decisions.md) on `main`, except where the table sa
 | D-25 | access kinds re-checked at dispatch | — |
 | D-SEC-1 to D-SEC-5 | HSTS, `node.inspect`, transport staging, verify profile, `pg_settings` refused | D-SEC-5 |
 | D-MIG-1 to D-MIG-5 | lint semantics, project reads, discard, failure facts, verify details | D-MIG-2, D-MIG-3 |
-| D-MIG-6 to D-MIG-8 | ordered promotion of applied bundles, `ADD COLUMN` lock detail, a denied plan releases its key | on the MIG branch, **pending** |
+| D-MIG-6 to D-MIG-8 | ordered promotion of applied bundles, `ADD COLUMN` lock detail, a denied plan releases its key | `main` (#110) |
 | AGT-1 to AGT-7 | agent tool decisions | **AGT-7**; AGT-1 to AGT-6 only in the AGT report |
-| D-26 to D-32 | OD-87, OD-94, OD-96, OD-97, OD-98, OD-100, OD-101, decided by the orchestrating session under the owner's delegation of 2026-12-07 (§10.2) | D-27, D-28, D-29, D-31 and D-32 are in `decisions.md` on this branch; D-26 and D-30 (MIG) follow when their entries are on `main` |
+| D-26 to D-32 | OD-87, OD-94, OD-96, OD-97, OD-98, OD-100, OD-101, decided by the orchestrating session under the owner's delegation of 2026-12-07 (§10.2) | all seven are in `decisions.md` on this branch; OD-87 and OD-98 are marked decided in `open-decisions.md` after #110 brought their MIG entries to `main` |
 
 ### 10.2 Owner decisions: open decisions written or touched by the initiative
 
@@ -737,13 +738,13 @@ All are in [`decisions.md`](./decisions.md) on `main`, except where the table sa
 | OD-83, OD-84 | worker lanes, refresh retention (ADR-0041 proposed) | `main` | open |
 | OD-85 | dispatch re-check of access kinds | `main` | option (a) built (D-25); R-11 open |
 | OD-86 | verify-check details are target data | `main` | built as D-MIG-5 |
-| OD-87 | promotion stream for a person bound to one target | MIG branch (pending) | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-26): (b), the stream filtered to the targets the caller reads; environments without a visible target read as having none, without a count. Follow-up |
+| OD-87 | promotion stream for a person bound to one target | `main` (#110) | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-26): (b), the stream filtered to the targets the caller reads; environments without a visible target read as having none, without a count. Follow-up |
 | OD-90 to OD-93 | class calibrations, credential submission confirmation, second typed path | `main` | proposals, nothing built |
 | OD-94 | "Plan this again" after a failure | `main` | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-27): yes; same content against the current state, D-7 and D-8 apply, an approval never carries over. Follow-up |
 | OD-95 | time-bound access defaults | `main` | defaults taken |
 | OD-96 | an incident role that reads rows and nothing more | `main` (#105) | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-28): (a), a built-in `data_reader` role (targets, schema, diagnostics and data reads) in an additive bundle, offered by the incident preset; (b) with the disclosure until it ships. Follow-up |
 | OD-97 | the requester's name on the approval queue for approvers without `access.read` | `main` (#104) | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-29): (a), as built; the display name, never an e-mail |
-| OD-98 | lock risk of a metadata-only `ADD COLUMN` on production | MIG branch (pending) | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-30): (a), as built; `high` with an approval |
+| OD-98 | lock risk of a metadata-only `ADD COLUMN` on production | `main` (#110) | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-30): (a), as built; `high` with an approval |
 | OD-99 | reserved for database operations round 2 | — | reserved and unused: no question was opened under it |
 | OD-100 | worker self-rotation of ExponetDB's own password | `main` | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-31): (a), as built; (b) declined for V1 (C-4) |
 | OD-101 | health check scope on a shared server | `main` (#106) | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-32): (b), session-based findings judged on the target's own database, connections and horizon-holding sessions stay server-scoped, `datname` in the session notes; (a) with the scope named until then. Follow-up |
@@ -803,7 +804,7 @@ All are in [`decisions.md`](./decisions.md) on `main`, except where the table sa
 
 ### 10.4 Walkthroughs
 
-Round 2 of all five walkthroughs is done. A run on the final `main`, after the pending branches,
+Round 2 of all five walkthroughs is done. A run on the final `main`, after the last pending branch (WEB-1 round 2),
 has not been planned yet. It is recommended (§11.1).
 
 ### 10.5 Deployment and release (owner)
@@ -894,7 +895,7 @@ agent is installed on, or enrolled for, any real host") has expired: node agent 
   - [`walkthroughs/`](./walkthroughs/) and [`walkthroughs/round-2/`](./walkthroughs/round-2/)
   - `00-product/open-decisions.md`
 - `status.md` on `origin/xolo/eloquent-archimedes-17t124` at `27851753`.
-- The pending branches and their reports:
+- The branches of the landing queue and their reports (merged since as #103, #104, #105 and #110; WEB-1 round 2 is row 6):
   - `feat/maturation-break-glass-ui` at `73d4011e`
   - `feat/maturation-approvals` at `38682e66`
   - `feat/maturation-access-lifecycle` at `c9494a05`

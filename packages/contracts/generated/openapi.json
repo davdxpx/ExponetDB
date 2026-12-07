@@ -14175,6 +14175,17 @@
               }
             ]
           },
+          "failureKind": {
+            "description": "Kind of the SQLSTATE (failure-and-recovery.md §1.1); nextSteps follows it.",
+            "enum": [
+              "transient",
+              "environment",
+              "definition",
+              "data",
+              "unknown"
+            ],
+            "type": "string"
+          },
           "gate": {
             "$ref": "#/components/schemas/MigrationGate",
             "description": "What the pre-commit gate (L0) found when it rolled the migration back."

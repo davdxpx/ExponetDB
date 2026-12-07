@@ -2119,6 +2119,7 @@ export type MigrationProgress = {
   readonly applyOutcome: "not_started" | "applied" | "not_applied" | "partially_applied" | "unknown"
   readonly condition?: string
   readonly errorCode: string | null
+  readonly failureKind?: "transient" | "environment" | "definition" | "data" | "unknown"
   readonly gate?: MigrationGate
   readonly migrationId: string
   readonly name: string

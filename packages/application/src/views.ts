@@ -23,7 +23,13 @@ import {
   type JsonValue,
   type MigrationId,
 } from '@exponetdb/kernel'
-import { conditionOf, type Layer, layerFrom } from '@exponetdb/migrations-engine'
+import {
+  conditionOf,
+  type FailureKind,
+  failureKindOf,
+  type Layer,
+  layerFrom,
+} from '@exponetdb/migrations-engine'
 import {
   APPROVAL_WINDOW_SECONDS,
   approvalWindowStart,
@@ -1049,8 +1055,9 @@ export function resolutionOfOperation(o: {
           }
         : {
             kind: 'ask_human',
+            // Round-2 UXT-1 N-01: an applied bundle is never revised, but its verify.sql may be.
             reason:
-              'Applied, but verification failed. Report the failing expectations; a forward fix is a new migration. Nothing is rolled back automatically.',
+              'Applied, but verification failed; nothing is rolled back automatically. If verify.sql is wrong, store a verify revision (the same migration id and up.sql with a corrected verify.sql) and verify again (migration_verify); if the change itself is wrong, a forward fix is a new migration that depends on it. Report the failing expectations to your human.',
           }
     case 'failed':
       if (o.applyOutcome === 'not_applied' || o.applyOutcome === 'not_started') {
@@ -1239,6 +1246,11 @@ function blockingFindings(
         rule: f['rule'].slice(0, 64),
         message: String(f['message'] ?? '').slice(0, 1024),
         remediation: typeof f['remediation'] === 'string' ? f['remediation'].slice(0, 512) : null,
+        file: typeof f['file'] === 'string' ? f['file'].slice(0, 32) : null,
+        statementIndex:
+          typeof f['statementIndex'] === 'number' && Number.isInteger(f['statementIndex'])
+            ? Math.max(0, f['statementIndex'])
+            : null,
       })
     }
   }
@@ -1364,27 +1376,35 @@ export function statementFailure(
   | {
       condition?: string
       nextSteps: ('revise' | 'discard' | 'retry' | 'resume' | 'fix_forward')[]
+      failureKind: FailureKind
     }
   | undefined {
   if (errorCode !== 'MIGRATION_EXECUTION_FAILED' && errorCode !== 'MIGRATION_LOCK_TIMEOUT') {
     return undefined
   }
   const condition = conditionOf(sqlstate)
-  const transient =
-    errorCode === 'MIGRATION_LOCK_TIMEOUT' ||
-    (sqlstate !== null && (sqlstate.startsWith('40') || sqlstate === '55P03'))
+  // Round-2 UXT-1 N-02: retry is a way forward only where running the same statement again can
+  // succeed (transient, or after the server's resource problem is fixed); for a definition or
+  // data error it fails the same way, so it is not offered. Unknown kinds keep it, last.
+  const kind = errorCode === 'MIGRATION_LOCK_TIMEOUT' ? 'transient' : failureKindOf(sqlstate)
+  const change: ('revise' | 'discard' | 'fix_forward')[] = fixedText
+    ? ['fix_forward']
+    : ['revise', 'discard']
+  // REV-MIG round 6 (R6-1): a statement timeout (57014 without a lock timeout) meets the same
+  // budget when run again unchanged: the change (a larger statementTimeout, a smaller step) first.
+  const retryLast =
+    kind === 'unknown' || (errorCode === 'MIGRATION_EXECUTION_FAILED' && sqlstate === '57014')
   return {
     ...(condition === null ? {} : { condition }),
+    failureKind: kind,
     nextSteps:
       apply === 'partially_applied'
         ? ['resume']
-        : fixedText
-          ? transient
-            ? ['retry', 'fix_forward']
-            : ['fix_forward', 'retry']
-          : transient
-            ? ['retry', 'revise', 'discard']
-            : ['revise', 'discard', 'retry'],
+        : retryLast
+          ? [...change, 'retry']
+          : kind === 'transient' || kind === 'environment'
+            ? ['retry', ...change]
+            : change,
   }
 }
 

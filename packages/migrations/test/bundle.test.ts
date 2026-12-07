@@ -150,6 +150,31 @@ describe('strict YAML', () => {
 })
 
 describe('bundle validation', () => {
+  it('names the missing execution default and where it is set (round 2, UXT-4 F1)', () => {
+    const { role: _role, ...noRole } = defaults
+    const { searchPath: _path, ...noPath } = defaults
+    // The manifest names neither: the project defaults have to (a SQL draft has no manifest).
+    const bare = MANIFEST.replace('  role: owner\n', '').replace('  searchPath: ["public"]\n', '')
+    const issue = (projectDefaults: object) => {
+      const r = validateBundle({
+        directory: DIR,
+        files: files({ 'migration.yaml': bare }),
+        projectDefaults,
+      })
+      return r.ok ? undefined : (r.error.details as { errors: object[] }).errors[0]
+    }
+    expect(issue(noRole)).toEqual({
+      path: '/execution/role',
+      code: 'unresolved_execution_role',
+      message:
+        'No execution role: neither execution.role in migration.yaml nor the project defaults (defaults.role) name an execution role alias.',
+    })
+    expect(issue(noPath)).toMatchObject({
+      path: '/execution/searchPath',
+      code: 'unresolved_search_path',
+    })
+  })
+
   it('accepts the reference bundle and returns its digests', () => {
     const result = validateBundle({ directory: DIR, files: files(), projectDefaults: defaults })
     expect(reason(result)).toBe('ok')

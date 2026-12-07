@@ -649,6 +649,46 @@ describe('lint and lineage messages (maturation F-02, F-12)', () => {
     ).toBe('No blocking finding.')
   })
 
+  it('names the statement and the lock behind a lock-risk approval (round 2, UXT-5 N8)', async () => {
+    const id = '01M76JKS9J8RSPSP0861X70T1P'
+    const lock = {
+      migrationId: id,
+      statement: 2,
+      mode: 'ACCESS EXCLUSIVE',
+      on: 'public.orders',
+      duration: 'brief' as const,
+    }
+    const named = await rule(
+      'prod',
+      { lockSeverity: 'high', lockDetail: lock },
+      'migration.lock-risk',
+    )
+    expect(named).toMatchObject({ result: 'fail' })
+    expect(named?.message).toBe(
+      `Lock severity high: statement 2 of ${id} takes ACCESS EXCLUSIVE on public.orders (brief: a catalog change, no rewrite or scan). Even a brief ACCESS EXCLUSIVE lock waits behind open transactions and blocks every read and write of the table while it waits, up to the bundle's lockTimeout.`,
+    )
+    const rewrite = await rule(
+      'prod',
+      { lockSeverity: 'critical', lockDetail: { ...lock, duration: 'rewrite' } },
+      'migration.lock-risk',
+    )
+    expect(rewrite?.message).toContain('(held while the table is rewritten)')
+    // The approval itself is unchanged; a plan made before has no detail and the old text.
+    expect((await decide('prod', { lockSeverity: 'high', lockDetail: lock })).decision).toBe(
+      'require',
+    )
+    expect((await rule('prod', { lockSeverity: 'high' }, 'migration.lock-risk'))?.message).toBe(
+      'Lock severity high.',
+    )
+    // A malformed detail is ignored, never read as something else.
+    const bad = await rule(
+      'prod',
+      { lockSeverity: 'high', lockDetail: { ...lock, duration: 'forever' } as never },
+      'migration.lock-risk',
+    )
+    expect(bad?.message).toBe('Lock severity high.')
+  })
+
   it('names the migrations production lacks on a lineage mismatch', async () => {
     const r = await rule(
       'prod',

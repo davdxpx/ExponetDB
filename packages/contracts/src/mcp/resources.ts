@@ -161,8 +161,10 @@ same \`bundles\` and \`defaults\`):
   \`exponetdb.project.yaml\` and part of the apply checksum: send the same
   block for every target of the project. \`role\` names an **execution role
   alias** the project defines (\`executionRoles\`, a NOLOGIN owner);
-  \`migration_validate\` lists the aliases a target resolves. An unknown alias
-  is \`unresolved_execution_role\`.
+  \`migration_validate\` lists the aliases a target resolves and reports an
+  alias it does not resolve as the finding \`execution_role\`. No alias at
+  all (no \`defaults.role\`, no \`execution.role\`) is
+  \`MIGRATION_MANIFEST_INVALID\` with the issue \`unresolved_execution_role\`.
 - \`migration_validate\` (any grant that covers the target) and
   \`migration_lint\` (a grant covering both tiers) report every lint finding
   of a set of bundles at once without planning; a denied plan is refused
