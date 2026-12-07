@@ -8,6 +8,7 @@ import {
   serverFor,
   type TestServer,
   testTargets,
+  withRolesHeld,
   withSuperuser,
 } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -33,7 +34,11 @@ import {
   type RegistryActor,
   RegistryError,
   registryChains,
+  STAGED_FAST_MS,
+  STAGED_SLOW_MS,
+  stagedCheckDue,
   verifyCredentialLogin,
+  verifyPendingCredentials,
 } from '../src/index.ts'
 import {
   accept,
@@ -262,6 +267,150 @@ describe('external cluster: register, observer credential, confirmation', () => 
     )
   })
 
+  it('stages a rotation: the new password waits for the cluster change, the old one stays active (UXT-2 F7)', () =>
+    // Changes a shared login role on the shared server: hold the role lock (REV-DBX CI race).
+    withRolesHeld(pg17, async () => {
+      const before = (await listCredentials(h.worker, ids.cluster)).find(
+        (c) => c.accessRole === 'reader' && c.state === 'active',
+      )
+      if (before === undefined) throw new Error('no active reader credential')
+      const setOnCluster = (pw: string) =>
+        withSuperuser(pg17, 'postgres', (c) =>
+          c.query(`ALTER ROLE exponetdb_reader PASSWORD ${c.escapeLiteral(pw)}`),
+        )
+      const next = 'rotated-reader-password-0123456789'
+      // Handed over first: the login is refused (the cluster still has the old password), so it
+      // waits, and the old credential stays the active one.
+      const staged = await submit(h, a, ids.cluster, 'reader', next)
+      expect(await verifyCredentials(h)).toContainEqual({
+        credentialId: staged.credentialId,
+        state: 'pending',
+      })
+      let list = await listCredentials(h.worker, ids.cluster)
+      expect(list.find((c) => c.credentialId === before.credentialId)?.state).toBe('active')
+      expect(list.find((c) => c.credentialId === staged.credentialId)?.state).toBe('pending')
+      // The person changes it on the cluster: the next round switches and retires the old one.
+      await setOnCluster(next)
+      try {
+        expect(await verifyCredentials(h)).toContainEqual({
+          credentialId: staged.credentialId,
+          state: 'active',
+        })
+        list = await listCredentials(h.worker, ids.cluster)
+        expect(list.find((c) => c.credentialId === before.credentialId)?.state).toBe('retired')
+      } finally {
+        // Back to the harness's password, the same staged way, for the tests after this one.
+        const back = await submit(h, a, ids.cluster, 'reader')
+        await setOnCluster(password('reader'))
+        expect(await verifyCredentials(h)).toContainEqual({
+          credentialId: back.credentialId,
+          state: 'active',
+        })
+      }
+    }))
+
+  it('tries a staged version at every round for 10 minutes, then about every 5 (REV-DBX P3-1)', () => {
+    const round = 30_000
+    expect(stagedCheckDue(0, round)).toBe(true)
+    expect(stagedCheckDue(STAGED_FAST_MS, round)).toBe(true)
+    const later = Array.from({ length: 120 }, (_, i) => STAGED_FAST_MS + (i + 1) * round)
+    const due = later.filter((age) => stagedCheckDue(age, round)).length
+    // One hour of rounds after the first 10 minutes: one try per 5-minute window.
+    expect(due).toBe((120 * round) / STAGED_SLOW_MS)
+  })
+
+  it('switches at the next round after a late change, between backoff windows (REV-DBX R2-2)', () =>
+    // Changes a shared login role on the shared server: hold the role lock (REV-DBX CI race).
+    withRolesHeld(pg17, async () => {
+      const setOnCluster = (pw: string) =>
+        withSuperuser(pg17, 'postgres', (c) =>
+          c.query(`ALTER ROLE exponetdb_reader PASSWORD ${c.escapeLiteral(pw)}`),
+        )
+      // 12 minutes after the hand-over: outside the first 10 minutes and 2 minutes into a 5-minute
+      // window, so the backoff alone would not try the waiting version in this round.
+      const late = { nowMs: () => Date.now() + 12 * 60_000 }
+      const round = () =>
+        verifyPendingCredentials({ store: h.worker, connector: h.workerConnector, clock: late })
+      expect(stagedCheckDue(12 * 60_000 + 5_000, 30_000)).toBe(false)
+      const next = 'late-change-reader-password-0123456789'
+      const staged = await submit(h, a, ids.cluster, 'reader', next)
+      try {
+        // The active password still works: the waiting version stays pending, untried.
+        expect(await round()).toContainEqual({
+          credentialId: staged.credentialId,
+          state: 'pending',
+        })
+        await setOnCluster(next)
+        // The active login is refused now: the waiting version is tried at once and activated.
+        expect(await round()).toContainEqual({ credentialId: staged.credentialId, state: 'active' })
+      } finally {
+        const back = await submit(h, a, ids.cluster, 'reader')
+        await setOnCluster(password('reader'))
+        expect(await verifyCredentials(h)).toContainEqual({
+          credentialId: back.credentialId,
+          state: 'active',
+        })
+      }
+    }))
+
+  it('leaves a recourse when an expired staged version is set on the cluster after all (REV-DBX P2-2)', () =>
+    // Changes a shared login role on the shared server: hold the role lock (REV-DBX CI race).
+    withRolesHeld(pg17, async () => {
+      const setOnCluster = (pw: string) =>
+        withSuperuser(pg17, 'postgres', (c) =>
+          c.query(`ALTER ROLE exponetdb_reader PASSWORD ${c.escapeLiteral(pw)}`),
+        )
+      const round = (maxPendingMs?: number) =>
+        verifyPendingCredentials({
+          store: h.worker,
+          connector: h.workerConnector,
+          clock: { nowMs: () => Date.now() },
+          ...(maxPendingMs === undefined ? {} : { maxPendingMs }),
+        })
+      const late = 'late-staged-password-0123456789'
+      const expired = await submit(h, a, ids.cluster, 'reader', late)
+      // The wait ends without the change: a distinct code, the active version kept.
+      expect(await round(0)).toContainEqual({ credentialId: expired.credentialId, state: 'failed' })
+      let list = await listCredentials(h.worker, ids.cluster)
+      expect(list.find((c) => c.credentialId === expired.credentialId)?.failureCode).toBe(
+        'cluster_change_not_seen',
+      )
+      try {
+        // The hazard: the expired version's statement is run anyway; the active password breaks.
+        await setOnCluster(late)
+        const active = list.find((c) => c.accessRole === 'reader' && c.state === 'active')
+        if (active === undefined) throw new Error('no active reader')
+        expect(await verifyCredentialLogin(h.workerConnector, h.worker, active)).toEqual({
+          status: 'failed',
+          failureCode: 'authentication_failed',
+        })
+        // The recourse: a new staged hand-over waits although the active one is broken, and its
+        // statement repairs the role at the next round.
+        const fresh = 'recourse-reader-password-0123456789'
+        const repair = await submit(h, a, ids.cluster, 'reader', fresh)
+        expect(await round()).toContainEqual({
+          credentialId: repair.credentialId,
+          state: 'pending',
+        })
+        await setOnCluster(fresh)
+        expect(await round()).toContainEqual({ credentialId: repair.credentialId, state: 'active' })
+        list = await listCredentials(h.worker, ids.cluster)
+        expect(list.find((c) => c.credentialId === active.credentialId)?.state).toBe('retired')
+      } finally {
+        const back = await submit(h, a, ids.cluster, 'reader')
+        await setOnCluster(password('reader'))
+        expect(await round()).toContainEqual({ credentialId: back.credentialId, state: 'active' })
+      }
+    }))
+
+  it('still fails a wrong first password at once, with nothing active to keep (UXT-2 F7)', async () => {
+    const wrong = await submit(h, a, ids.cluster, 'verifier', 'not-the-password-0123456789')
+    expect(await verifyCredentials(h)).toContainEqual({
+      credentialId: wrong.credentialId,
+      state: 'failed',
+    })
+  })
+
   it('fails a role that reaches more than its documented roles through its memberships', async () => {
     // What a login sees when someone granted pg_write_all_data to pg_monitor:
     // the observer's direct memberships are unchanged, its reach is not.
@@ -478,6 +627,141 @@ describe('target.register (the only data-plane write)', () => {
       c.query('SELECT count(*)::int AS n FROM exponetdb.target_identity'),
     )
     expect(markers.rows[0]?.n).toBe(1)
+  })
+
+  it('refuses a database without the ledger owner grant, at planning and at apply, recording nothing (UXT-2 round 2 F-N1)', async () => {
+    const env = await run(h, a, (tx) =>
+      planEnvironmentCreate(tx, h.context, a, ids.product, {
+        slug: 'nogrant',
+        displayName: 'No grant',
+        tier: 'nonprod',
+      }),
+    )
+    const environmentId = (await content(env.plan.planId))['environmentId'] as string
+    // The walkthrough: the database is registered, the bootstrap SQL is not run again for it.
+    const name = await targetDatabase(pg17, 'nogrant')
+    await runAsSuperuser(pg17, name, [
+      `REVOKE CREATE ON DATABASE "${name}" FROM exponetdb_ledger_owner`,
+    ])
+    const dbId = await registerDatabase(ids.cluster, name)
+    const input = {
+      projectId: ids.project as never,
+      environmentId: environmentId as never,
+      databaseId: dbId as never,
+    }
+    const refused = await refusedWith(plan(h, (tx) => planTargetRegister(tx, h.context, a, input)))
+    expect(refused.code).toBe('TARGET_REGISTRATION_REFUSED')
+    expect(refused.details).toEqual({ reason: 'ledger_owner_cannot_create' })
+    // Revoked between plan and apply: refused by the target before anything is recorded.
+    await runAsSuperuser(pg17, name, [
+      `GRANT CREATE ON DATABASE "${name}" TO exponetdb_ledger_owner`,
+    ])
+    const p = await plan(h, (tx) => planTargetRegister(tx, h.context, a, input))
+    await runAsSuperuser(pg17, name, [
+      `REVOKE CREATE ON DATABASE "${name}" FROM exponetdb_ledger_owner`,
+    ])
+    const accepted = await accept(h, p, a)
+    await drive(h)
+    expect(await readOperation(h.worker, accepted.operationId)).toMatchObject({
+      state: 'failed',
+      applyOutcome: 'not_applied',
+    })
+    expect(await operationError(h, accepted.operationId)).toEqual({
+      code: 'TARGET_REGISTRATION_REFUSED',
+      reason: 'ledger_owner_cannot_create',
+    })
+    const path = `${slug}/platform/nogrant`
+    expect(await findTarget(h.worker, path)).toBeUndefined()
+    // The fix the remediation names: run the bootstrap SQL again, plan again.
+    await runAsSuperuser(pg17, name, databaseBootstrapStatements(name))
+    const done = await run(h, a, (tx) => planTargetRegister(tx, h.context, a, input))
+    expect(done.operation).toMatchObject({ state: 'succeeded', verificationOutcome: 'passed' })
+    expect((await findTarget(h.worker, path))?.state).toBe('active')
+  })
+
+  it('fails a stamp that breaks before COMMIT with its cause, not unknown, and resumes the registered target (UXT-2 round 2 F-N1)', async () => {
+    const env = await run(h, a, (tx) =>
+      planEnvironmentCreate(tx, h.context, a, ids.product, {
+        slug: 'stampfail',
+        displayName: 'Stamp fail',
+        tier: 'nonprod',
+      }),
+    )
+    const environmentId = (await content(env.plan.planId))['environmentId'] as string
+    const name = await targetDatabase(pg17, 'stampfail')
+    const dbId = await registerDatabase(ids.cluster, name)
+    const input = {
+      projectId: ids.project as never,
+      environmentId: environmentId as never,
+      databaseId: dbId as never,
+    }
+    // Any error inside the stamp transaction: an event trigger refuses CREATE SCHEMA.
+    await runAsSuperuser(pg17, name, [
+      `CREATE FUNCTION public.refuse_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by test'; END $$`,
+      'CREATE EVENT TRIGGER refuse_ddl ON ddl_command_start EXECUTE FUNCTION public.refuse_ddl()',
+    ])
+    const first = await run(h, a, (tx) => planTargetRegister(tx, h.context, a, input))
+    expect(first.operation).toMatchObject({ state: 'failed', applyOutcome: 'not_applied' })
+    expect(await operationError(h, first.operation.operationId)).toEqual({
+      code: 'TARGET_REGISTRATION_REFUSED',
+      reason: 'stamp_failed',
+    })
+    // Rolled back: no schema, no marker; the target is registered, not active.
+    const schema = await withSuperuser(pg17, name, (c) =>
+      c.query(`SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'exponetdb') AS present`),
+    )
+    expect(schema.rows[0]?.present).toBe(false)
+    const path = `${slug}/platform/stampfail`
+    const registered = await findTarget(h.worker, path)
+    expect(registered?.state).toBe('registered')
+    // The cause removed, planning the same database again resumes the same target.
+    await runAsSuperuser(pg17, name, [
+      'DROP EVENT TRIGGER refuse_ddl',
+      'DROP FUNCTION public.refuse_ddl()',
+    ])
+    const second = await run(h, a, (tx) => planTargetRegister(tx, h.context, a, input))
+    expect((await content(second.plan.planId))['targetId']).toBe(registered?.targetId)
+    expect(second.operation).toMatchObject({ state: 'succeeded', verificationOutcome: 'passed' })
+    expect((await findTarget(h.worker, path))?.state).toBe('active')
+  })
+
+  it('keeps stamp_failed when the connection drops before COMMIT (REV-DBX R3-2)', async () => {
+    const env = await run(h, a, (tx) =>
+      planEnvironmentCreate(tx, h.context, a, ids.product, {
+        slug: 'dropped',
+        displayName: 'Dropped',
+        tier: 'nonprod',
+      }),
+    )
+    const environmentId = (await content(env.plan.planId))['environmentId'] as string
+    const name = await targetDatabase(pg17, 'dropped')
+    const dbId = await registerDatabase(ids.cluster, name)
+    const input = {
+      projectId: ids.project as never,
+      environmentId: environmentId as never,
+      databaseId: dbId as never,
+    }
+    // The stamp's own session is terminated inside the transaction: the socket drops before COMMIT,
+    // so the rollback and the advisory-lock release after it cannot reach the server either.
+    await runAsSuperuser(pg17, name, [
+      `CREATE FUNCTION public.drop_session() RETURNS event_trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); END $$`,
+      'CREATE EVENT TRIGGER drop_session ON ddl_command_start EXECUTE FUNCTION public.drop_session()',
+    ])
+    const first = await run(h, a, (tx) => planTargetRegister(tx, h.context, a, input))
+    expect(first.operation).toMatchObject({ state: 'failed', applyOutcome: 'not_applied' })
+    expect(await operationError(h, first.operation.operationId)).toEqual({
+      code: 'TARGET_REGISTRATION_REFUSED',
+      reason: 'stamp_failed',
+    })
+    const path = `${slug}/platform/dropped`
+    expect((await findTarget(h.worker, path))?.state).toBe('registered')
+    await runAsSuperuser(pg17, name, [
+      'DROP EVENT TRIGGER drop_session',
+      'DROP FUNCTION public.drop_session()',
+    ])
+    const second = await run(h, a, (tx) => planTargetRegister(tx, h.context, a, input))
+    expect(second.operation).toMatchObject({ state: 'succeeded', verificationOutcome: 'passed' })
+    expect((await findTarget(h.worker, path))?.state).toBe('active')
   })
 
   it('requires approval and re-authentication for a production target', async () => {

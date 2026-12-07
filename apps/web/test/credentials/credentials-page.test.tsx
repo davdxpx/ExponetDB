@@ -19,7 +19,7 @@ function credential(over: Partial<CredentialView> = {}): CredentialView {
     id: 'crd_01M4S9000000000000000000AK',
     clusterId: CLUSTER,
     accessRole: 'reader',
-    roleName: 'exdb_reader',
+    roleName: 'exponetdb_reader',
     version: 1,
     state: 'active',
     failureCode: null,
@@ -149,9 +149,11 @@ describe('the credentials hand-off', () => {
     await user.type(field('credential-password'), PASSWORD)
     await user.type(field('credential-confirm'), PASSWORD)
     await user.click(screen.getByRole('button', { name: 'Save password' }))
-    expect(await screen.findByText(/^Submitted version 2 of the reader password/)).toHaveClass(
-      'status',
-    )
+    const done = await screen.findByText(/^Submitted version 2 of the reader password/)
+    expect(done).toHaveClass('status')
+    // The Web App names what it shows itself, not a terminal (UXT-2 F2).
+    expect(done.textContent).not.toMatch(/terminal/i)
+    expect(done).toHaveTextContent('the state above updates by itself')
     expect(atSend).toEqual(['', ''])
     expect(w.posts('/credentials/')).toEqual([
       expect.objectContaining({
@@ -168,7 +170,190 @@ describe('the credentials hand-off', () => {
           .map((q) => q.state.data),
       ),
     ).not.toContain(PASSWORD)
-    expect(document.getElementById('credential-state')).toHaveTextContent(/^Version 2 is pending/)
+    // A staged rotation: version 1 is active, so version 2 waits for the change on the cluster.
+    expect(document.getElementById('credential-state')).toHaveTextContent(
+      /^Version 2 waits for the change on the cluster; version 1 stays active until then/,
+    )
+  })
+
+  it('guides a rotation and shows the cluster statement with a browser-derived verifier only (UXT-2 F7)', async () => {
+    const user = userEvent.setup()
+    const w = world([credential()])
+    await open(w)
+    await waitFor(() =>
+      expect(document.querySelector('[data-credential-steps]')).toHaveAttribute(
+        'data-credential-steps',
+        'rotate',
+      ),
+    )
+    expect(
+      screen.getByRole('heading', { name: 'Rotate the password of this role without an outage' }),
+    ).toBeInTheDocument()
+    await user.type(field('credential-password'), PASSWORD)
+    await user.type(field('credential-confirm'), PASSWORD)
+    await user.click(screen.getByRole('button', { name: 'Save password' }))
+    const statement = await waitFor(() => {
+      const found = document.querySelector('[data-credential-statement] pre')
+      if (!(found instanceof HTMLElement)) throw new Error('no statement yet')
+      return found
+    })
+    expect(statement.textContent).toMatch(
+      /^ALTER ROLE exponetdb_reader PASSWORD 'SCRAM-SHA-256\$4096:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+';$/,
+    )
+    expect(document.body.innerHTML).not.toContain(PASSWORD)
+    await user.click(screen.getByRole('button', { name: 'Hide statement' }))
+    expect(document.querySelector('[data-credential-statement]')).toBeNull()
+  })
+
+  it('hides the statement once its version is no longer pending and says not to run it (REV-DBX P2-2)', async () => {
+    const user = userEvent.setup()
+    const w = world([credential()])
+    const { queryClient } = await open(w)
+    await waitFor(() =>
+      expect(document.querySelector('[data-credential-steps]')).toHaveAttribute(
+        'data-credential-steps',
+        'rotate',
+      ),
+    )
+    await user.type(field('credential-password'), PASSWORD)
+    await user.type(field('credential-confirm'), PASSWORD)
+    // The list now holds the new version as pending with its deadline.
+    w.credentials.set(CLUSTER, [
+      credential(),
+      credential({
+        id: 'crd_01M4S9000000000000000000AJ',
+        version: 2,
+        state: 'pending',
+        verifiedAt: null,
+        waitUntil: '2026-10-14T08:06:00.000Z',
+      }),
+    ])
+    await user.click(screen.getByRole('button', { name: 'Save password' }))
+    await waitFor(() =>
+      expect(document.querySelector('[data-credential-statement] pre')).not.toBeNull(),
+    )
+    expect(document.querySelector('[data-statement-deadline]')).toHaveTextContent('2026-10-14')
+    // A deadline ahead reads as a remainder with its version, never "dated in the future" (UXT-2 round 2 F-N2).
+    const deadline = document.querySelector('[data-statement-deadline]')
+    expect(deadline).toHaveTextContent(
+      /^Version 2 waits for this change until (in \d+ (min|h|d)|passed .+|now) \(2026-10-14 08:06 UTC\)$/,
+    )
+    expect(deadline).not.toHaveTextContent('dated in the future')
+    // Superseded by another hand-over: the statement goes, with a warning.
+    w.credentials.set(CLUSTER, [
+      credential(),
+      credential({
+        id: 'crd_01M4S9000000000000000000AJ',
+        version: 2,
+        state: 'failed',
+        failureCode: 'superseded',
+        verifiedAt: null,
+      }),
+    ])
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(document.querySelector('[data-credential-statement]')).toBeNull())
+    expect(document.querySelector('[data-statement-gone]')).toHaveTextContent(
+      /version 2 was hidden because that version is now failed. Do not run a copy/,
+    )
+  })
+
+  it('sends an agent-managed cluster to the node rotation, with no hand-over form (REV-DBX P2-1)', async () => {
+    const w = world([credential()])
+    w.handOverMode = 'node'
+    await open(w)
+    await waitFor(() =>
+      expect(document.querySelector('[data-credential-steps]')).toHaveAttribute(
+        'data-credential-steps',
+        'node',
+      ),
+    )
+    expect(
+      screen.getByText(/A new password for exponetdb_reader is set through the node/),
+    ).toBeInTheDocument()
+    expect(document.getElementById('credential-password')).toBeNull()
+    expect(document.querySelector('[data-credential-statement]')).toBeNull()
+  })
+
+  it('lets a person hand over by hand while the node is offline, in the first-password order (REV-DBX R2-3)', async () => {
+    const user = userEvent.setup()
+    const w = world([credential()])
+    w.handOverMode = 'node'
+    await open(w)
+    const offline = await waitFor(() => {
+      const found = document.querySelector('[data-node-offline]')
+      if (!(found instanceof HTMLElement)) throw new Error('no offline note yet')
+      return found
+    })
+    expect(offline).toHaveTextContent(/Set the new password on the cluster first/)
+    expect(offline).toHaveTextContent(/node runbook/)
+    expect(document.getElementById('credential-password')).toBeNull()
+    await user.click(within(offline).getByRole('button', { name: 'Hand over by hand' }))
+    await user.type(field('credential-password'), PASSWORD)
+    await user.type(field('credential-confirm'), PASSWORD)
+    await user.click(screen.getByRole('button', { name: 'Save password' }))
+    await screen.findByText(/^Submitted version 2 of the reader password/)
+    // Not staged on a node-managed cluster: no statement.
+    expect(document.querySelector('[data-credential-statement]')).toBeNull()
+  })
+
+  it('offers no rotation while the server has not said how the cluster takes a password', async () => {
+    const w = world([credential()])
+    w.handOverMode = undefined
+    await open(w)
+    await screen.findByText(/Version 1 is active/)
+    expect(document.querySelector('[data-credential-steps]')).toBeNull()
+    expect(document.getElementById('credential-password')).toBeNull()
+  })
+
+  it('asks for the cluster first on a first password and shows no statement', async () => {
+    const user = userEvent.setup()
+    const w = world([])
+    await open(w)
+    expect(document.querySelector('[data-credential-steps]')).toHaveAttribute(
+      'data-credential-steps',
+      'first',
+    )
+    expect(screen.getByText(/Set the password on the cluster first/)).toBeInTheDocument()
+    await user.type(field('credential-password'), PASSWORD)
+    await user.type(field('credential-confirm'), PASSWORD)
+    await user.click(screen.getByRole('button', { name: 'Save password' }))
+    await screen.findByText(/^Submitted version 2 of the reader password/)
+    expect(document.querySelector('[data-credential-statement]')).toBeNull()
+  })
+
+  it('names the cluster, links its page and says observer goes first before the confirmation', async () => {
+    const w = world([])
+    w.clusters.set(CLUSTER, {
+      id: CLUSTER,
+      displayName: 'lab staging',
+      state: 'pending',
+    })
+    await open(w, `#cluster=${CLUSTER}&role=observer`)
+    expect(await screen.findByText('lab staging')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open the cluster page' })).toHaveAttribute(
+      'href',
+      `/infrastructure/clusters/${CLUSTER}`,
+    )
+    expect(document.querySelector('[data-credential-order]')).toHaveTextContent(
+      /hand over the observer password first/,
+    )
+  })
+
+  it('after the first observer password points to the confirmation, the rotation only optional (UXT-2 round 2 F-N5)', async () => {
+    const w = world([credential({ accessRole: 'observer', roleName: 'exponetdb_observer' })])
+    w.clusters.set(CLUSTER, { id: CLUSTER, displayName: 'lab staging', state: 'pending' })
+    await open(w, `#cluster=${CLUSTER}&role=observer`)
+    await waitFor(() =>
+      expect(document.querySelector('[data-credential-order]')).toHaveTextContent(
+        /^The observer password is active\. Next, confirm the cluster on its page/,
+      ),
+    )
+    expect(document.querySelector('[data-credential-order]')).not.toHaveTextContent(
+      /hand over the observer password first/,
+    )
+    expect(
+      screen.queryByRole('heading', { name: 'Rotate the password of this role without an outage' }),
+    ).toBeNull()
   })
 
   it('asks for a fresh proof and sends the same password once more, with the fields still empty', async () => {
@@ -238,6 +423,35 @@ describe('the credentials hand-off', () => {
     await open(world())
     window.dispatchEvent(new HashChangeEvent('hashchange'))
     expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('reloads the page when an in-app link changes only the fragment (no hashchange, UXT-2 F6)', async () => {
+    const reload = vi.spyOn(pageReload, 'reload').mockImplementation(() => {})
+    const { router } = await open(world())
+    expect(reload).not.toHaveBeenCalled()
+    await (router as unknown as { navigate: (o: { href: string }) => Promise<void> }).navigate({
+      href: `/credentials#cluster=${CLUSTER}&role=observer`,
+    })
+    await waitFor(() => expect(reload).toHaveBeenCalled())
+  })
+
+  it('reloads when an in-app link removes the fragment (REV-DBX P3-6)', async () => {
+    const reload = vi.spyOn(pageReload, 'reload').mockImplementation(() => {})
+    const { router } = await open(world())
+    await (router as unknown as { navigate: (o: { href: string }) => Promise<void> }).navigate({
+      href: '/credentials',
+    })
+    await waitFor(() => expect(reload).toHaveBeenCalled())
+  })
+
+  it('never reloads when a navigation leaves the page (the approvals redirect)', async () => {
+    const reload = vi.spyOn(pageReload, 'reload').mockImplementation(() => {})
+    const { router } = await open(world())
+    await (router as unknown as { navigate: (o: { href: string }) => Promise<void> }).navigate({
+      href: '/targets',
+    })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(reload).not.toHaveBeenCalled()
   })
 
   it('has no accessibility violations', async () => {

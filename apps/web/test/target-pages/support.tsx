@@ -440,7 +440,89 @@ export function withDefaults(world: OpsWorld, path = TARGET): OpsWorld {
   world.on('GET', /\/api\/v1\/findings\?/, { items: [], nextCursor: null })
   world.on('GET', /\/api\/v1\/operations\?/, { items: [operation(1)], nextCursor: null })
   world.on('GET', /\/api\/v1\/audit-events\?/, { items: [auditEvent(1)], nextCursor: null })
+  world.on('GET', new RegExp(`/api/v1/targets/${encoded}/settings$`), pgSettings())
+  world.on('GET', new RegExp(`/api/v1/targets/${encoded}/roles$`), pgRoles())
   return world
+}
+
+/** `GET /targets/{t}/settings` (maturation DBX): one changed, one default, one withheld setting. */
+export function pgSettings(over: Record<string, unknown> = {}): Record<string, unknown> {
+  const setting = (name: string, extra: Record<string, unknown>) => ({
+    name,
+    value: null,
+    unit: null,
+    category: 'Resource Usage / Memory',
+    context: 'user',
+    source: 'default',
+    resetValue: null,
+    bootValue: null,
+    pendingRestart: false,
+    withheld: false,
+    ...extra,
+  })
+  return {
+    targetId: 'tgt_01M4S9000000000000000000T1',
+    settings: [
+      setting('work_mem', { value: '8192', unit: 'kB', source: 'configuration file' }),
+      setting('shared_buffers', {
+        value: '16384',
+        unit: '8kB',
+        context: 'postmaster',
+        pendingRestart: true,
+        source: 'configuration file',
+      }),
+      setting('max_connections', { value: '100', context: 'postmaster' }),
+      setting('lock_timeout', { source: 'read_session' }),
+      setting('primary_conninfo', {
+        category: 'Replication / Standby Servers',
+        context: 'sighup',
+        withheld: true,
+        source: 'configuration file',
+      }),
+    ],
+    truncated: false,
+    cap: 1000,
+    source: 'live',
+    observedAt: new Date().toISOString(),
+    ...over,
+  }
+}
+
+/** `GET /targets/{t}/roles` (maturation DBX). */
+export function pgRoles(over: Record<string, unknown> = {}): Record<string, unknown> {
+  const role = (name: string, extra: Record<string, unknown>) => ({
+    name,
+    login: false,
+    superuser: false,
+    inherit: true,
+    createRole: false,
+    createDb: false,
+    replication: false,
+    bypassRls: false,
+    connectionLimit: -1,
+    validUntil: null,
+    predefined: false,
+    memberOf: [],
+    ...extra,
+  })
+  return {
+    targetId: 'tgt_01M4S9000000000000000000T1',
+    roles: [
+      role('app_owner', { createDb: true }),
+      role('exponetdb_observer', {
+        login: true,
+        connectionLimit: 5,
+        memberOf: [{ role: 'pg_monitor', admin: false }],
+      }),
+      role('postgres', { login: true, superuser: true, createRole: true, replication: true }),
+      role('pg_monitor', { predefined: true }),
+    ],
+    truncated: false,
+    cap: 1000,
+    source: 'live',
+    observedAt: new Date().toISOString(),
+    ...over,
+  }
 }
 
 /** The item at `index`, or a failure the test shows (no non-null assertion). */

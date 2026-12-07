@@ -1,6 +1,4 @@
 import {
-  Alert,
-  AlertDescription,
   AlertDialog,
   AlertDialogAction,
   AlertDialogBody,
@@ -11,7 +9,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-  AlertTitle,
   Button,
   cn,
 } from '@exponetdb/ui'
@@ -25,6 +22,10 @@ import {
   useRef,
   useState,
 } from 'react'
+
+import { type ActionFailure, actionFailureOf, FailureReport } from './failure-report.tsx'
+
+export { actionFailureOf }
 
 /**
  * The shared machinery of the confirmation ladder (design-system.md §3):
@@ -71,31 +72,9 @@ export interface ConfirmAlternative {
   readonly onSelect: () => unknown
 }
 
-/** What the dialog shows when the action fails: a stable code and catalog text. */
-export interface ActionFailure {
-  readonly code: string
-  readonly message: string
-}
-
-const ERROR_CODE = /^[A-Z][A-Z0-9_]{1,63}$/
-
-/**
- * The failure to show for a rejection: an error with a stable code and a
- * message (the Web App's API errors carry catalog text) is shown as it is;
- * anything else gets fixed text, never an exception message.
- */
-export function actionFailureOf(error: unknown): ActionFailure {
-  if (typeof error === 'object' && error !== null && 'code' in error && 'message' in error) {
-    const { code, message } = error
-    if (typeof code === 'string' && ERROR_CODE.test(code) && typeof message === 'string') {
-      if (message.trim().length > 0) return { code, message }
-    }
-  }
-  return {
-    code: 'UNKNOWN',
-    message: 'The request did not complete. Check the current state before you try again.',
-  }
-}
+// The failure a dialog shows (code, catalog message, remediation, labeled facts) and how a
+// rejection becomes one live in `failure-report.tsx`, shared with forms that plan inline.
+export type { ActionFailure } from './failure-report.tsx'
 
 /** Props every dialog of the ladder takes. */
 export interface ConfirmDialogBaseProps {
@@ -118,6 +97,17 @@ export interface ConfirmDialogBaseProps {
   readonly alternative?: ConfirmAlternative
   /** The tier the change applies to: production gets the reserved production frame and cue. */
   readonly tier?: PlanTier
+  /**
+   * Where focus goes when the dialog closes. By default it returns to the trigger; a caller whose
+   * trigger leaves with the action (a banner strip that a revocation removes) prevents that and
+   * moves focus itself, so it never falls to the document body.
+   */
+  readonly onCloseAutoFocus?: (event: Event) => void
+  /**
+   * The sentence beside the production cue, in the server's terms of the real subject
+   * (maturation UXT findings); "This changes a production target." when left out.
+   */
+  readonly productionCue?: string
 }
 
 type ContentSize = 'small' | 'medium' | 'large'
@@ -130,7 +120,11 @@ export function ConfirmRoot({
   trigger,
   size,
   children,
-}: Pick<ConfirmDialogBaseProps, 'open' | 'defaultOpen' | 'onOpenChange' | 'trigger'> & {
+  onCloseAutoFocus,
+}: Pick<
+  ConfirmDialogBaseProps,
+  'open' | 'defaultOpen' | 'onOpenChange' | 'trigger' | 'onCloseAutoFocus'
+> & {
   readonly size: ContentSize
   readonly children: ReactNode
 }): ReactNode {
@@ -141,6 +135,7 @@ export function ConfirmRoot({
       <AlertDialogContent
         ref={contentRef}
         size={size}
+        {...(onCloseAutoFocus === undefined ? {} : { onCloseAutoFocus })}
         onOpenAutoFocus={(event) => {
           // A typed confirmation starts in its field; every other dialog on Cancel
           // (the alert dialog's own default, the least destructive control).
@@ -284,6 +279,7 @@ export function ConfirmLayout({
   destructive = false,
   alternative,
   tier,
+  productionCue,
   action,
   onConfirm,
   gate = READY,
@@ -329,7 +325,7 @@ export function ConfirmLayout({
                 <span className="rounded-full bg-production px-2 py-0.5 text-xs font-medium text-production-foreground">
                   Production
                 </span>{' '}
-                <span>This changes a production target.</span>
+                <span>{productionCue ?? 'This changes a production target.'}</span>
               </p>
             ) : null}
             <div>{description}</div>
@@ -343,18 +339,7 @@ export function ConfirmLayout({
             {gate.reason}
           </p>
         )}
-        {action.failure === null ? null : (
-          <Alert variant="destructive">
-            <AlertTitle>The request failed</AlertTitle>
-            <AlertDescription>
-              {/* Catalog text or fixed text, rendered as text. */}
-              <p>{action.failure.message}</p>
-              <p>
-                Error code <code className="font-mono">{action.failure.code}</code>
-              </p>
-            </AlertDescription>
-          </Alert>
-        )}
+        {action.failure === null ? null : <FailureReport failure={action.failure} />}
         <p role="status" className="sr-only">
           {action.pending !== null ? 'In progress.' : action.done ? 'Done.' : ''}
         </p>

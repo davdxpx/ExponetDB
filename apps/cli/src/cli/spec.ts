@@ -19,6 +19,7 @@ export const GROUP_TITLES: Record<Group, string> = {
   plan: 'Plans',
   operation: 'Operations',
   approval: 'Approvals',
+  breakglass: 'Break-glass',
   diagnose: 'Diagnostics',
   backup: 'Backups and restores',
   access: 'Access and audit',

@@ -1,5 +1,6 @@
 import { Button } from '@exponetdb/ui'
 import type { ReactNode } from 'react'
+import { FailureFacts } from '../confirmations/failure-report.tsx'
 import { ErrorDisplay } from '../error-display/error-display.tsx'
 import type { ReadFailure } from '../readable.ts'
 import type { HeadingLevel } from './heading.tsx'
@@ -54,6 +55,16 @@ export function FailedReadState({
       }
     >
       <p className="px-4 py-3 text-sm text-foreground-light">{`This does not mean there is no ${what}.`}</p>
+      {/* The refusal's labeled details and the catalog's next step: one pattern for dialogs and reads. */}
+      {error.facts === undefined || error.facts.length === 0 ? null : (
+        <FailureFacts facts={error.facts} className="px-4 pb-3" />
+      )}
+      {error.remediation === undefined || error.remediation.trim() === '' ? null : (
+        <p className="px-4 pb-3 text-sm" data-remediation="">
+          <span className="font-medium text-foreground">Next step: </span>
+          {error.remediation}
+        </p>
+      )}
       {children}
     </ErrorDisplay>
   )

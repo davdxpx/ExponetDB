@@ -21,11 +21,13 @@ import { BUILD } from '../config/build-info.ts'
 import {
   authOperatorConfig,
   ConfigError,
+  controlStoreTransportFinding,
   type Env,
   gatewayConfig,
   keyringCommandConfig,
   nodePkiCommandConfig,
   plainCommandConfig,
+  type StoreConfig,
   serveConfig,
   storeCommandConfig,
   workerConfig,
@@ -110,13 +112,28 @@ function json(io: Io, value: unknown): void {
   io.stdout(`${JSON.stringify(value, null, 2)}\n`)
 }
 
-function commandRuntime(io: Io, level: 'debug' | 'info' | 'warn' | 'error', otlp?: string) {
-  return createRuntime({
+function commandRuntime(
+  io: Io,
+  config: StoreConfig,
+  level: 'debug' | 'info' | 'warn' | 'error',
+  otlp?: string,
+) {
+  const runtime = createRuntime({
     role: 'cli',
     logLevel: level,
     otlpEndpoint: otlp,
     write: (line) => io.stderr(`${line}\n`),
   })
+  // SEC-07, REV-SEC R-04: a one-shot program (migrate as exdb_migrate above all) warns like the
+  // roles when it reaches a Control Store on another host without verified TLS.
+  const finding = controlStoreTransportFinding(config.controlStoreTransport)
+  if (finding !== undefined) {
+    runtime.logger.warn('startup.control_store_transport', {
+      component: 'control_store',
+      reason: finding,
+    })
+  }
+  return runtime
 }
 
 export async function runCommand(argv: readonly string[], io: Io): Promise<number> {
@@ -192,7 +209,7 @@ async function nodePki(sub: string | undefined, rest: readonly string[], io: Io)
   if (sub === 'job-key') {
     const [step, ...args] = rest
     const config = nodePkiCommandConfig(io.env)
-    const runtime = commandRuntime(io, config.logLevel)
+    const runtime = commandRuntime(io, config, config.logLevel)
     if (step === 'retire') {
       const [keyId, ...extra] = args
       if (keyId === undefined || extra.length > 0 || !/^[a-z][a-z0-9_]{0,63}$/.test(keyId)) {
@@ -210,7 +227,7 @@ async function nodePki(sub: string | undefined, rest: readonly string[], io: Io)
   if (sub === 'postgres-ca') {
     expectNone(undefined, rest)
     const config = nodePkiCommandConfig(io.env)
-    json(io, await nodePkiPostgresCa(config, commandRuntime(io, config.logLevel)))
+    json(io, await nodePkiPostgresCa(config, commandRuntime(io, config, config.logLevel)))
     return 0
   }
   if (sub !== 'init') {
@@ -226,7 +243,7 @@ async function nodePki(sub: string | undefined, rest: readonly string[], io: Io)
   const config = nodePkiCommandConfig(io.env)
   json(
     io,
-    await nodePkiInit(config, commandRuntime(io, config.logLevel), {
+    await nodePkiInit(config, commandRuntime(io, config, config.logLevel), {
       gatewayUrl,
       serverName,
       rootKeyOut,
@@ -250,7 +267,7 @@ async function controlStore(
     case 'migrate': {
       flags(rest, [])
       const config = storeCommandConfig(io.env, 'migrate')
-      const runtime = commandRuntime(io, config.logLevel, config.otlpEndpoint)
+      const runtime = commandRuntime(io, config, config.logLevel, config.otlpEndpoint)
       const report = await migrate(config, runtime)
       json(io, report)
       return report.state.status === 'current' ? 0 : 1
@@ -258,7 +275,7 @@ async function controlStore(
     case 'status': {
       flags(rest, [])
       const config = storeCommandConfig(io.env, 'readonly_store')
-      const status = await schemaStatus(config, commandRuntime(io, config.logLevel))
+      const status = await schemaStatus(config, commandRuntime(io, config, config.logLevel))
       json(io, status)
       return status.status === 'current' ? 0 : 1
     }
@@ -318,7 +335,7 @@ async function keyring(sub: string | undefined, rest: readonly string[], io: Io)
     case 'status': {
       flags(rest, [])
       const config = keyringCommandConfig(io.env)
-      const report = await keyringReport(config, commandRuntime(io, config.logLevel))
+      const report = await keyringReport(config, commandRuntime(io, config, config.logLevel))
       json(io, report)
       return report.missing.length === 0 && report.mismatched.length === 0 ? 0 : 1
     }
@@ -329,7 +346,10 @@ async function keyring(sub: string | undefined, rest: readonly string[], io: Io)
         throw new UsageError('--purpose')
       }
       const config = keyringCommandConfig(io.env)
-      json(io, await rotateMcpKeyCommand(config, commandRuntime(io, config.logLevel), purpose))
+      json(
+        io,
+        await rotateMcpKeyCommand(config, commandRuntime(io, config, config.logLevel), purpose),
+      )
       return 0
     }
     default:
@@ -356,7 +376,7 @@ async function bootstrap(
   }
   const config = authOperatorConfig(io.env)
   const displayName = f.get('--display-name')
-  const result = await bootstrapOwnerCommand(config, commandRuntime(io, config.logLevel), {
+  const result = await bootstrapOwnerCommand(config, commandRuntime(io, config, config.logLevel), {
     email,
     ...(displayName === undefined ? {} : { displayName }),
     reissue,
@@ -386,7 +406,7 @@ async function authCommand(
     throw new UsageError('recover-owner')
   }
   const config = authOperatorConfig(io.env)
-  const result = await recoverOwnerCommand(config, commandRuntime(io, config.logLevel), {
+  const result = await recoverOwnerCommand(config, commandRuntime(io, config, config.logLevel), {
     email,
     reasonFile,
   })
@@ -419,7 +439,7 @@ async function audit(sub: string | undefined, rest: readonly string[], io: Io): 
       const config = storeCommandConfig(io.env, 'readonly_store')
       const result = await auditVerify(
         config,
-        commandRuntime(io, config.logLevel),
+        commandRuntime(io, config, config.logLevel),
         positiveInt(f.get('--from-checkpoint'), undefined),
       )
       json(io, result)
@@ -430,7 +450,7 @@ async function audit(sub: string | undefined, rest: readonly string[], io: Io): 
       const config = storeCommandConfig(io.env, 'audit_maint')
       const report = await auditPrune(
         config,
-        commandRuntime(io, config.logLevel, config.otlpEndpoint),
+        commandRuntime(io, config, config.logLevel, config.otlpEndpoint),
         positiveInt(f.get('--max-partitions'), 1) ?? 1,
       )
       json(io, report)

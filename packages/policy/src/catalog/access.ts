@@ -294,6 +294,108 @@ export const accessEraseApproval: Rule = {
   },
 }
 
+/**
+ * Maturation D-9 (2026-12-05): an approver may decide several operations
+ * awaiting approval in one action, at most `maxItems` (default and ceiling
+ * 25). The approvals service checks everything else per operation (hash,
+ * permission, self-approval, class); this rule only bounds the set.
+ */
+export const approvalBatchLimits: Rule = {
+  id: 'approval.batch-limits',
+  version: 1,
+  description: 'A batch approval decides at most maxItems operations (default 25).',
+  appliesTo: ['approval.approve_batch'],
+  severity: 'deny',
+  overridableByBreakGlass: false,
+  facts: [],
+  defaults: { maxItems: 25 },
+  requirements: none,
+  evaluate({ request, params }) {
+    const content: JsonObject | undefined = isJsonObject(request.content)
+      ? request.content
+      : undefined
+    const count = content?.['count']
+    const max = params['maxItems']
+    if (
+      typeof count !== 'number' ||
+      typeof max !== 'number' ||
+      !Number.isSafeInteger(max) ||
+      max < 1 ||
+      max > 25
+    ) {
+      return { result: 'unknown', message: 'The batch facts or parameters are malformed.' }
+    }
+    return count <= max
+      ? { result: 'pass', message: 'The batch is within its size limit.', facts: { count, max } }
+      : {
+          result: 'fail',
+          message: `A batch approval decides at most ${max} operations.`,
+          facts: { count, max },
+        }
+  },
+}
+
+/**
+ * Maturation D-8 (2026-12-05): an authorization window lets one fresh proof
+ * cover the apply of an explicit set of the person's own plans; it lasts at
+ * most `maxMinutes` (default and ceiling 15) and lists at most `maxPlans`
+ * plans (default and ceiling 25).
+ */
+export const authorizationWindowLimits: Rule = {
+  id: 'authorization.window-limits',
+  version: 1,
+  description:
+    'An authorization window lasts at most maxMinutes (default 15) and lists at most maxPlans plans (default 25).',
+  appliesTo: ['authorization_window.create'],
+  severity: 'deny',
+  overridableByBreakGlass: false,
+  facts: [],
+  defaults: { maxMinutes: 15, maxPlans: 25 },
+  requirements: none,
+  evaluate({ request, params }) {
+    const content: JsonObject | undefined = isJsonObject(request.content)
+      ? request.content
+      : undefined
+    const plans = content?.['plans']
+    const minutes = content?.['minutes']
+    const maxPlans = params['maxPlans']
+    const maxMinutes = params['maxMinutes']
+    if (
+      typeof plans !== 'number' ||
+      typeof minutes !== 'number' ||
+      typeof maxPlans !== 'number' ||
+      typeof maxMinutes !== 'number' ||
+      !Number.isSafeInteger(maxPlans) ||
+      !Number.isSafeInteger(maxMinutes) ||
+      maxPlans < 1 ||
+      maxPlans > 25 ||
+      maxMinutes < 1 ||
+      maxMinutes > 15
+    ) {
+      return { result: 'unknown', message: 'The window facts or parameters are malformed.' }
+    }
+    if (plans > maxPlans) {
+      return {
+        result: 'fail',
+        message: `An authorization window lists at most ${maxPlans} plans.`,
+        facts: { plans, maxPlans },
+      }
+    }
+    if (minutes > maxMinutes) {
+      return {
+        result: 'fail',
+        message: `An authorization window lasts at most ${maxMinutes} minutes.`,
+        facts: { minutes, maxMinutes },
+      }
+    }
+    return {
+      result: 'pass',
+      message: 'The window is within its limits.',
+      facts: { plans, minutes, maxPlans, maxMinutes },
+    }
+  },
+}
+
 export const ACCESS_RULES: readonly Rule[] = [
   accessNoSelfEscalation,
   accessOwnerOnly,
@@ -301,6 +403,8 @@ export const ACCESS_RULES: readonly Rule[] = [
   accessPolicySafety,
   accessEraseApproval,
   approvalSelfApproval,
+  approvalBatchLimits,
+  authorizationWindowLimits,
 ]
 
 /**
@@ -330,6 +434,24 @@ export function lowersSafety(
       } else {
         return null
       }
+    }
+    return lowers
+  }
+  if (ruleId === approvalBatchLimits.id || ruleId === authorizationWindowLimits.id) {
+    // Larger caps loosen; every key is a numeric cap.
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)])
+    let lowers = false
+    for (const key of keys) {
+      const was = before[key]
+      const now = after[key]
+      if (
+        !['maxItems', 'maxMinutes', 'maxPlans'].includes(key) ||
+        typeof was !== 'number' ||
+        typeof now !== 'number'
+      ) {
+        return null
+      }
+      lowers ||= now > was
     }
     return lowers
   }

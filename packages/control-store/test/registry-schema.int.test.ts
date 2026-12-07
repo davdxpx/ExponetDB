@@ -902,6 +902,21 @@ describe('upgrade from the accepted G3B schema', () => {
         '01M6HQW7JQYHC8YR9KNTQ4PFFZ',
         // The offline key attestation (ADR-0036 §4, 2026-11-07).
         '01M6VGR6HJW1C82CC3N1ADVWVK',
+        // STB-02 (maturation, 2026-12-05): serve cancels a queued operation whose lease ran out.
+        '01M93WHEXTQ6JKYEVVJ236EH20',
+        // Authorization windows (maturation D-8, 2026-12-05).
+        '01M93Y8Y45Z9G5RCGX6NM0VH4E',
+        // Maturation F-10 (2026-12-05): a pending bundle that will never be applied is discarded.
+        '01M94098XTDH9Y470FYR9P3A2T',
+        // The plan set of a window step-up (maturation review REV-APR P1-1).
+        '01M9448J7KT2DYMG3G1RGW5ASH',
+        // Maturation initiative, UXT-3 F-2 (2026-12-05): time-bound role bindings.
+        '01M9426BME9AS2JV2C8Y5PZYD2',
+        // Break-glass v2 (maturation BG, 2026-12): the lifecycle and the notification outbox.
+        '01M93WN10PSR255YCCAVMG5VK7',
+        '01M93WN1ZZDNKQ52TNYJ73X5JG',
+        // Row holds before any audit lock (maturation review REV-BG R8-1, R9-1).
+        '01M96G9ST4PVC4CPVXT2PFJSH8',
       ])
       expect(after.verifications.every((v) => v.status === 'passed')).toBe(true)
       expect(after.state.status).toBe('current')

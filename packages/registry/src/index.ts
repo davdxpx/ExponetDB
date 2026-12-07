@@ -2,6 +2,7 @@
 export type { Keyring } from '@exponetdb/secrets'
 export {
   applyRegistryPlan,
+  BREAK_GLASS_USE_PROOF_SECONDS,
   type RegistryAcceptContext,
   recheckAtDispatch,
   recheckRegistryPolicy,
@@ -11,19 +12,48 @@ export {
 } from './apply.ts'
 export { type BootstrapRequest, clusterBootstrapSql } from './bootstrap.ts'
 export {
+  type BreakGlassEventKind,
   type BreakGlassGrant,
   type BreakGlassGrantRecord,
   type BreakGlassGrantState,
+  type BreakGlassNotificationMode,
   type BreakGlassReviewOutcome,
+  type BreakGlassReviewState,
+  type BreakGlassRevocationCause,
+  type BreakGlassRevocationKind,
+  type BreakGlassRevokeOutcome,
+  type BreakGlassRiskTier,
+  breakGlassGrantEnded,
+  countBreakGlassUse,
+  eventsOfGrant,
   grantUsable,
+  grantUsableNow,
   listBreakGlassGrants,
+  lockBreakGlassGrants,
+  openBreakGlassGrants,
   planBreakGlass,
+  planGrantStatus,
+  plansUnderGrant,
+  proofFreshNow,
+  REVIEW_OVERDUE_DAYS,
   readBreakGlassGrant,
   readBreakGlassRecord,
+  recordBreakGlassActivation,
+  recordBreakGlassEvent,
   recordBreakGlassGrant,
   reviewBreakGlassGrant,
+  revokeBreakGlassGrant,
+  siblingGrants,
+  stopWorkUnderGrant,
   useBreakGlassGrant,
+  usesOfGrant,
 } from './breakglass.ts'
+export {
+  announceAbandoned,
+  type LifecycleRun,
+  reviewOverdueDays,
+  runBreakGlassLifecycle,
+} from './breakglass-lifecycle.ts'
 export {
   Connector,
   type ConnectorOptions,
@@ -36,13 +66,21 @@ export {
 } from './connect.ts'
 export { Body, ContentInvalid } from './content.ts'
 export {
+  CREDENTIAL_ROUND_MS,
   EXPECTED_MEMBERSHIPS,
   EXPECTED_REACH,
+  type HandOverMode,
+  handOverMode,
   recordActivation,
   recordVerification,
   refusedLogin,
+  STAGED_FAST_MS,
+  STAGED_SLOW_MS,
+  STAGED_WAIT_MS,
   type SubmissionDeps,
   type SubmissionInput,
+  stagedCheckDue,
+  stagedWaitUntil,
   submitCredential,
   type VerificationResult,
   type VerificationTaskDeps,
@@ -77,6 +115,7 @@ export {
   projectDefaultRoles,
   projectExecutionRoles,
 } from './execution-roles.ts'
+export { holdRows, RowHold } from './holds.ts'
 export { inspectDatabase, type ObservedDatabase } from './inspect.ts'
 export {
   type RegistrationSnapshots,
@@ -105,6 +144,38 @@ export {
   ServerRetireKind,
   TargetStateKind,
 } from './kinds.ts'
+export {
+  acknowledgeNotification,
+  attemptDueDeliveries,
+  type ChannelView,
+  DELIVERY_ABANDON_HOURS,
+  DELIVERY_BACKOFF_SECONDS,
+  type DeliveryRun,
+  deliveriesOf,
+  ESCALATION_MINUTES,
+  enabledExternalChannels,
+  type Fetcher,
+  type InboxItem,
+  type InProductKind,
+  listChannels,
+  listInbox,
+  type NotificationSubject,
+  ownersAndAdmins,
+  parseWebhookSecret,
+  queueExternal,
+  recordInProduct,
+  retryDelaySeconds,
+  WEBHOOK_SECRET_PURPOSE,
+  webhookSignature,
+} from './notify.ts'
+export {
+  CHANNEL_CHANGE_KIND,
+  CHANNEL_CREATE_KIND,
+  NotificationChannelChangeKind,
+  NotificationChannelCreateKind,
+  planChannelChange,
+  planChannelCreate,
+} from './notify-kinds.ts'
 export {
   type AdoptionNode,
   adoptionNode,
@@ -173,6 +244,7 @@ export {
   type PageRequest,
   type TargetFilter,
   type TargetVisibility,
+  targetIdsOf,
   targetVisibilitySql,
 } from './reads.ts'
 export type {
@@ -227,3 +299,12 @@ export {
   targetSummaryView,
   targetView,
 } from './views.ts'
+export {
+  createWebhookFetch,
+  WebhookAddressRefused,
+  type WebhookAnswer,
+  type WebhookNetwork,
+  webhookAddressRefused,
+  webhookFetch,
+  webhookStatusClass,
+} from './webhook-fetch.ts'

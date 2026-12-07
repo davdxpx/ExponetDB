@@ -1,21 +1,23 @@
-import { Badge, Button } from '@exponetdb/ui'
+import { Button } from '@exponetdb/ui'
 import {
   ConfirmDialog,
   type KeyValueItem,
   KeyValueList,
+  LifecycleAction,
+  LifecycleSection,
   TimestampInfo,
   UntrustedName,
 } from '@exponetdb/ui-patterns'
 import { type ReactNode, useState } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
 import { useAccessAction } from './actions.ts'
+import { DetailSection } from './detail-frame.tsx'
 import { accessKeys } from './keys.ts'
 import {
   approvedAutomatically,
   authMethodLabel,
   clientDecisions,
   clientKindLabel,
-  clientStateLabel,
   type OAuthClient,
   redirectHosts,
   registrationLabel,
@@ -23,7 +25,9 @@ import {
 import { actionFailed, type StatusLine } from './status.tsx'
 
 /**
- * One OAuth client (`li.card.state-<state>`, oauth.md §3). Everything the
+ * The body of one OAuth client's page (`article.state-<state>[data-client]`, oauth.md §3): its
+ * facts, then the review and lifecycle block (approve, reject, disable; fetching CIMD metadata
+ * again sits with the facts it changes). Everything the
  * client declared about itself (its name, redirect URIs) is untrusted text:
  * shown through the untrusted-text patterns, never a link, never a logo; the
  * name carries "name not verified" unless the client is first party. Each
@@ -40,7 +44,7 @@ import { actionFailed, type StatusLine } from './status.tsx'
  */
 const IDENTIFIER_MAX = 512
 
-export function ClientCard({
+export function ClientDetail({
   client,
   line,
   canManage,
@@ -153,30 +157,60 @@ export function ClientCard({
   ]
 
   return (
-    <li
-      className={`card state-${client.state} flex flex-col gap-4 rounded-lg border border-default bg-surface-100 p-5`}
-      data-client={client.id}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <h2 className="min-w-0 text-base font-medium text-foreground">
-          <UntrustedName
-            name={client.name}
-            unverified={!client.firstParty}
-            label={t('access.client.name')}
-          />
-        </h2>
-        <div className="flex flex-wrap items-center gap-2">
-          {client.firstParty ? <Badge>{t('access.client.firstParty')}</Badge> : null}
-          <Badge variant={stateVariant(client.state)} data-state={client.state}>
-            {clientStateLabel(client.state)}
-          </Badge>
-        </div>
-      </div>
-      <KeyValueList items={facts} />
+    <article className={`state-${client.state} flex flex-col gap-10`} data-client={client.id}>
+      <DetailSection id="client-facts" title={t('access.detail.facts')}>
+        <KeyValueList items={facts} />
+        {canManage && decisions.refresh ? <RefreshMetadata client={client} line={line} /> : null}
+      </DetailSection>
       {canManage ? (
         <ClientActions client={client} decisions={decisions} line={line} hosts={hosts} />
       ) : null}
-    </li>
+    </article>
+  )
+}
+
+/** Fetches the CIMD metadata of the client again; the facts above show what it gave. */
+function RefreshMetadata({
+  client,
+  line,
+}: {
+  readonly client: OAuthClient
+  readonly line: StatusLine
+}): ReactNode {
+  const action = useAccessAction()
+  const [refreshing, setRefreshing] = useState(false)
+  const refresh = async (): Promise<void> => {
+    if (refreshing) return
+    setRefreshing(true)
+    line.clear()
+    try {
+      await action.run(
+        () =>
+          action.client.operation('refreshOAuthClientMetadata', {
+            params: { oauthClientId: client.id },
+            body: {},
+          }),
+        accessKeys.oauthClients,
+      )
+      line.say(t('access.client.refresh.done'))
+    } catch (error) {
+      line.fail(error)
+    } finally {
+      setRefreshing(false)
+    }
+  }
+  return (
+    <div>
+      <Button
+        type="button"
+        variant="default"
+        size="small"
+        loading={refreshing}
+        onClick={() => void refresh()}
+      >
+        {t('access.client.refresh')}
+      </Button>
+    </div>
   )
 }
 
@@ -217,7 +251,7 @@ function UseSummary({ client }: { readonly client: OAuthClient }): ReactNode {
   )
 }
 
-function stateVariant(
+export function stateVariant(
   state: OAuthClient['state'],
 ): 'success' | 'warning' | 'destructive' | 'default' {
   switch (state) {
@@ -269,6 +303,12 @@ function keyed(names: readonly string[]): { key: string; name: string }[] {
   })
 }
 
+/**
+ * The review and lifecycle block of a client: approve the exact client (its client_id, redirect
+ * hosts and metadata fingerprint are restated in the confirmation), reject a pending one, disable
+ * an active third-party one (every grant and token ends; the number of active grants is said).
+ * A first-party client has no action here.
+ */
 function ClientActions({
   client,
   decisions,
@@ -281,7 +321,6 @@ function ClientActions({
   readonly hosts: readonly string[]
 }): ReactNode {
   const action = useAccessAction()
-  const [refreshing, setRefreshing] = useState(false)
   const params = { oauthClientId: client.id }
 
   /** Runs a decision from a confirmation: the dialog shows a failure, the page says the outcome. */
@@ -295,127 +334,132 @@ function ClientActions({
     line.say(done)
   }
 
-  const refresh = async (): Promise<void> => {
-    if (refreshing) return
-    setRefreshing(true)
-    line.clear()
-    try {
-      await action.run(
-        () => action.client.operation('refreshOAuthClientMetadata', { params, body: {} }),
-        accessKeys.oauthClients,
-      )
-      line.say(t('access.client.refresh.done'))
-    } catch (error) {
-      line.fail(error)
-    } finally {
-      setRefreshing(false)
-    }
-  }
-
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <LifecycleSection
+      id="client-lifecycle"
+      title={t('access.client.lifecycle.title')}
+      empty={t('access.client.lifecycle.none')}
+    >
       {decisions.approve ? (
-        <ConfirmDialog
-          trigger={
-            <Button type="button" variant="primary" size="small">
-              {t('access.client.approve')}
-            </Button>
-          }
-          title={t('access.client.approve.title')}
+        <LifecycleAction
+          title={t('access.client.approve')}
           description={t('access.client.approve.body')}
-          actionLabel={t('access.client.approve')}
-          onConfirm={() =>
-            decide(
-              () =>
-                action.client.operation('approveOAuthClient', {
-                  params,
-                  // The exact metadata this card shows: a different current fingerprint is PLAN_STALE.
-                  body: { fingerprint: client.metadataFingerprint },
-                }),
-              t('access.client.approve.done'),
-            )
+          action={
+            <ConfirmDialog
+              trigger={
+                <Button type="button" variant="primary" size="small">
+                  {t('access.client.approve')}
+                </Button>
+              }
+              title={t('access.client.approve.title')}
+              description={t('access.client.approve.body')}
+              actionLabel={t('access.client.approve')}
+              onConfirm={() =>
+                decide(
+                  () =>
+                    action.client.operation('approveOAuthClient', {
+                      params,
+                      // The exact metadata this page shows: a different current fingerprint is PLAN_STALE.
+                      body: { fingerprint: client.metadataFingerprint },
+                    }),
+                  t('access.client.approve.done'),
+                )
+              }
+            >
+              <KeyValueList
+                layout="stacked"
+                items={[
+                  {
+                    id: 'client-id',
+                    label: t('access.client.clientId'),
+                    value: (
+                      <UntrustedName
+                        name={client.clientId}
+                        mono
+                        maxCodePoints={IDENTIFIER_MAX}
+                        label={t('access.client.clientId')}
+                      />
+                    ),
+                  },
+                  {
+                    id: 'redirect-hosts',
+                    label: t('access.client.redirectHosts'),
+                    value: <NameList names={hosts} label={t('access.client.redirectHosts')} />,
+                  },
+                  {
+                    id: 'fingerprint',
+                    label: t('access.client.fingerprint'),
+                    value: (
+                      <code className="break-all font-mono text-xs">
+                        {client.metadataFingerprint}
+                      </code>
+                    ),
+                  },
+                ]}
+              />
+            </ConfirmDialog>
           }
-        >
-          <KeyValueList
-            layout="stacked"
-            items={[
-              {
-                id: 'client-id',
-                label: t('access.client.clientId'),
-                value: (
-                  <UntrustedName
-                    name={client.clientId}
-                    mono
-                    maxCodePoints={IDENTIFIER_MAX}
-                    label={t('access.client.clientId')}
-                  />
-                ),
-              },
-              {
-                id: 'redirect-hosts',
-                label: t('access.client.redirectHosts'),
-                value: <NameList names={hosts} label={t('access.client.redirectHosts')} />,
-              },
-              {
-                id: 'fingerprint',
-                label: t('access.client.fingerprint'),
-                value: (
-                  <code className="break-all font-mono text-xs">{client.metadataFingerprint}</code>
-                ),
-              },
-            ]}
-          />
-        </ConfirmDialog>
+        />
       ) : null}
       {decisions.reject ? (
-        <ConfirmDialog
-          trigger={
-            <Button type="button" variant="default" size="small">
-              {t('access.client.reject')}
-            </Button>
-          }
-          title={t('access.client.reject.title')}
+        <LifecycleAction
+          title={t('access.client.reject')}
           description={t('access.client.reject.body')}
-          actionLabel={t('access.client.reject.action')}
-          destructive
-          onConfirm={() =>
-            decide(
-              () => action.client.operation('rejectOAuthClient', { params, body: {} }),
-              t('access.client.reject.done'),
-            )
+          action={
+            <ConfirmDialog
+              trigger={
+                <Button type="button" variant="default" size="small">
+                  {t('access.client.reject')}
+                </Button>
+              }
+              title={t('access.client.reject.title')}
+              description={t('access.client.reject.body')}
+              actionLabel={t('access.client.reject.action')}
+              destructive
+              onConfirm={() =>
+                decide(
+                  () => action.client.operation('rejectOAuthClient', { params, body: {} }),
+                  t('access.client.reject.done'),
+                )
+              }
+            />
           }
         />
       ) : null}
       {decisions.disable ? (
-        <ConfirmDialog
-          trigger={
-            <Button type="button" variant="danger" size="small">
-              {t('access.client.disable')}
-            </Button>
+        <LifecycleAction
+          title={t('access.client.disable')}
+          description={
+            <>
+              {t('access.client.disable.body')}{' '}
+              <span data-slot="disable-grants">
+                {client.activeGrantCount === undefined
+                  ? t('access.client.disable.grants.notReported')
+                  : t('access.client.disable.grants', { count: client.activeGrantCount })}
+              </span>
+            </>
           }
-          title={t('access.client.disable.title')}
-          description={t('access.client.disable.body')}
-          actionLabel={t('access.client.disable.action')}
-          destructive
-          onConfirm={() =>
-            decide(
-              () => action.client.operation('disableOAuthClient', { params, body: {} }),
-              t('access.client.disable.done'),
-            )
+          action={
+            <ConfirmDialog
+              trigger={
+                <Button type="button" variant="danger" size="small">
+                  {t('access.client.disable')}
+                </Button>
+              }
+              title={t('access.client.disable.title')}
+              description={t('access.client.disable.body')}
+              actionLabel={t('access.client.disable.action')}
+              destructive
+              onConfirm={() =>
+                decide(
+                  () => action.client.operation('disableOAuthClient', { params, body: {} }),
+                  t('access.client.disable.done'),
+                )
+              }
+            />
           }
         />
       ) : null}
-      {decisions.refresh ? (
-        <Button
-          type="button"
-          variant="text"
-          size="small"
-          loading={refreshing}
-          onClick={() => void refresh()}
-        >
-          {t('access.client.refresh')}
-        </Button>
-      ) : null}
-    </div>
+    </LifecycleSection>
   )
 }

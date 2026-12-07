@@ -47,6 +47,8 @@ function restAsMcp(value: unknown): unknown {
     const {
       retryable: _retryable,
       operationId: _operationId,
+      // Maturation P4: the REST plan read states what applying will require; MCP does not.
+      confirmation: _confirmation,
       ...rest
     } = view as Record<string, unknown>
     return rest
@@ -195,10 +197,14 @@ describe('read tools answer what their REST route answers', () => {
     )
     const plan = await reader.call('plan_get', { planId: first.planId })
     const restPlan = (await w.rest(cli, 'GET', `/api/v1/plans/${first.planId}`)).body
-    // REST links the plan to the operation that applied it; the MCP tool does not carry the field.
-    expect(plan.structuredContent).not.toHaveProperty('operationId')
+    // Both link the plan to the operation that applied it (maturation AGT: a lost plan_apply
+    // answer is recovered from the plan).
+    expect(plan.structuredContent).toHaveProperty('operationId', first.id)
     expect(restPlan).toHaveProperty('operationId', first.id)
-    expect(plan.structuredContent).toEqual(restAsMcp(restPlan))
+    expect(plan.structuredContent).not.toHaveProperty('confirmation')
+    expect(restPlan).toHaveProperty('confirmation.proof')
+    const { retryable: _r, confirmation: _c, ...restPlanView } = restPlan as Record<string, unknown>
+    expect(plan.structuredContent).toEqual(restPlanView)
   })
 
   it('sessions and locks: live reads; an agent reads at most 500 characters of a statement', async () => {

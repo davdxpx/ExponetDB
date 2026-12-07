@@ -53,6 +53,17 @@ const REFUSED: readonly (readonly [string, string])[] = [
   ],
   ['SELECT * FROM (SELECT * FROM public.accounts) s', '*'],
   ["EXPLAIN ANALYZE SELECT id FROM public.accounts WHERE password = 'x'", 'password'],
+  // A column alias list renames a masked column by position (REV-SEC R-01).
+  ["SELECT id FROM public.accounts AS a(id, e) WHERE e LIKE 'a%'", 'column alias list'],
+  ['SELECT e FROM public.accounts AS a(i, e) ORDER BY e', 'column alias list'],
+  [
+    "SELECT j.id FROM (public.accounts a JOIN public.other o ON true) AS j(id, p) WHERE p = 'x'",
+    'column alias list',
+  ],
+  [
+    "SELECT s.i FROM (SELECT id FROM public.accounts) s(i), public.accounts AS a(x, y) WHERE y > ''",
+    'column alias list',
+  ],
 ]
 
 describe.each(SUPPORTED_MAJORS.map((m) => [m]))('sensitive references on %i', (major) => {

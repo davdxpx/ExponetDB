@@ -2,6 +2,7 @@ import type {
   ApprovalQueueItem,
   ApprovalReview,
   OperationRead,
+  PlanRead,
   PlanView,
 } from '@exponetdb/sdk/operations'
 import type {
@@ -18,6 +19,7 @@ import type {
   StatementLock,
 } from '@exponetdb/ui-data'
 import type { PlanClass, PlanConfirmFacts } from '@exponetdb/ui-patterns'
+import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { reviewModel } from './review-model.ts'
 
 /**
@@ -56,7 +58,11 @@ export function planPath(planId: unknown): string | undefined {
 }
 
 /** A plan view as the page reads it: the REST plan read carries the operation that applies it. */
-export type PlanSource = PlanView & { readonly operationId?: string | null }
+export type PlanSource = PlanView & {
+  readonly operationId?: string | null
+  /** The server's confirmation requirements of a plan read (maturation P4). */
+  readonly confirmation?: PlanRead['confirmation']
+}
 
 /** The lock of one analyzed statement: `none` only for an explicit `lock: null`. */
 function lockOf(statement: Json): StatementLock {
@@ -64,7 +70,12 @@ function lockOf(statement: Json): StatementLock {
   const lock = obj(statement['lock'])
   const mode = str(lock['mode'])
   if (mode === null) return null
-  return { mode, severity: str(lock['severity']) }
+  return {
+    mode,
+    severity: str(lock['severity']),
+    // MIG F-12: a lock on a table the same migration created does not count as a lock risk.
+    ...(lock['onNewTable'] === true ? { onNewTable: true } : {}),
+  }
 }
 
 function statementOf(raw: unknown): StatementAnalysisView {
@@ -347,16 +358,54 @@ export function subjectTextOf(plan: PlanView): string {
  * the class and the subject to type. The effect a `critical` plan needs typed
  * as well is the plan's kind and its subject, in the server's own words.
  */
-export function confirmFactsOf(plan: PlanView): PlanConfirmFacts {
+export function confirmFactsOf(plan: PlanView | PlanRead): PlanConfirmFacts {
   const planClass = confirmClassOf(plan.class)
-  const subject = subjectTextOf(plan)
+  // The server names the real subject (maturation UXT findings): a person, a server or the
+  // installation is never called a target, and a plan id is never what a person types.
+  const named = 'confirmation' in plan ? plan.confirmation?.subject : undefined
+  const subject = named?.label ?? subjectTextOf(plan)
   return {
     planHash: plan.planHash,
-    tier: plan.subject.tier === 'nonprod' ? 'nonprod' : 'prod',
+    tier:
+      named !== undefined
+        ? named.production === 'no'
+          ? 'nonprod'
+          : 'prod'
+        : plan.subject.tier === 'nonprod'
+          ? 'nonprod'
+          : 'prod',
     planClass,
     targetPath: subject,
     ...(planClass === 'critical' ? { effect: `${plan.kind} ${subject}` } : {}),
+    ...(named === undefined
+      ? {}
+      : {
+          subjectLabel: t(SUBJECT_LABEL_KEYS[named.kind]),
+          typedName: named.typedName,
+          productionCue: productionCueOf(named),
+        }),
   }
+}
+
+type NamedSubject = NonNullable<NonNullable<PlanRead['confirmation']>['subject']>
+
+const SUBJECT_LABEL_KEYS: Readonly<Record<NamedSubject['kind'], MessageKey>> = {
+  target: 'plans.subject.target',
+  cluster: 'plans.subject.cluster',
+  node: 'plans.subject.node',
+  server: 'plans.subject.server',
+  person: 'plans.subject.person',
+  policy_rule: 'plans.subject.policyRule',
+  project: 'plans.subject.project',
+  product: 'plans.subject.product',
+  environment: 'plans.subject.environment',
+  installation: 'plans.subject.installation',
+}
+
+/** The production sentence in terms of the real subject (never "a production target" for a person). */
+export function productionCueOf(subject: Pick<NamedSubject, 'kind' | 'production'>): string {
+  if (subject.production === 'unknown') return t('plans.production.unknownTier')
+  return subject.kind === 'target' ? t('plans.production.target') : t('plans.production.covers')
 }
 
 /** Operation states in which the operation is still at work: the page reads it more often. */

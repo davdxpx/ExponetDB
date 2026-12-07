@@ -67,6 +67,9 @@ allowlist per event and a pattern denylist as a second line
 | `exdb_audit_chain_verified` | scope (`incremental`, `full`) | integrity checks |
 | `exdb_operations`, `exdb_operation_oldest_waiting_seconds` | state (the six that have not finished) | **[OBSERVED]** (VC-037) refreshed by the worker task `metrics.refresh` every 30 s from the Control Store: operations waiting, running or needing attention, and how long the oldest one has waited |
 | `exdb_nodes`, `exdb_node_certificate_not_after_timestamp_seconds` | state (`pending_binding`, `active`, `degraded`, `offline`, `binding_failed`, `revoked`, `decommissioned`) | **[OBSERVED]** (VC-037, VC-039) nodes by state with `offline` judged by the heartbeat, and when the soonest certificate of a node that can connect ends, as a Unix time (the year 2100 when none): alert when it minus `time()` is below 86,400. `exdb_metrics_refreshed_timestamp_seconds` is when the worker last set the gauges; alert when it stops advancing, because they are then stale |
+| `exdb_operation_oldest_seconds`, `exdb_operation_leases_expired` | state (the six that have not finished) | **[OBSERVED]** (maturation STB-09, 2026-12-05) refreshed by `metrics.refresh`: per state, how long its oldest operation has been in it since its last transition (a lease renewal does not count); and how many operations hold a worker lease that ran out (a lost or stuck worker). Alert on `running`, `verifying` or `needs_reconciliation` older than the longest job window, and on any expired lease that persists |
+| `exdb_backup_catalog_refresh_failed_24h`, `exdb_maintenance_task_running_seconds` | none | **[OBSERVED]** (STB-09, STB-08) catalog refresh operations that ended without success in the last 24 hours; how long the longest-running maintenance task has been running. A cluster no node serves is not planned and stays a `backups.system_refresh_unreachable` warning (nothing was refreshed, nothing failed) |
+| `exdb_worker_heartbeat_age_seconds` | none | **[OBSERVED]** (STB-09) exported by `serve` from its `workers` readiness check: seconds since the newest heartbeat of a running worker (-1 for none). The worker's own gauges freeze with a dead worker; this one does not |
 | `exdb_targets` | state (the six health states) | **[OBSERVED]** (VC-037) registered targets by health state
 
 Labels never contain target names, user ids or other high-cardinality or
@@ -136,6 +139,15 @@ judgement and an enrollment token's reveal window are taken from the database's 
 worker keeps its belief about its operation lease on the monotonic clock, so a stepped or
 skewed process clock neither stretches a plan's life nor flaps the nodes nor decides the lease.
 
+**[OPEN: D-SEC-3]** (maturation SEC-07, staged; built, a provisional [decision](../14-roadmap/maturation/decisions.md) the owner confirms) Every role's readiness has the degrading check
+`control_store_transport`: it warns `control_store_plaintext` (no TLS) or
+`control_store_unverified` (TLS that skips the certificate or name check, as the `pg` driver reads the URL) when the role reaches a Control
+Store on another host without verifying the server and without
+`EXPONETDB_CONTROL_STORE_TLS=disable`; the role also logs `startup.control_store_transport`
+once at startup with the same reason (never the URL). The role stays `degraded`, never
+`not_ready`, so the finding cannot take an installation down
+([deployment.md §2](../12-operations/deployment.md#2-configuration)).
+
 ## 6. What happens when observability is down
 
 Nothing in ExponetDB's correctness depends on telemetry. If the log shipper,
@@ -179,7 +191,10 @@ cause of a 500 could not be found. The redaction corpus
   `exdb_http_requests_total` and `exdb_http_request_duration_seconds`
   (route template, never the raw path), `exdb_control_store_query_duration_seconds`,
   `exdb_audit_chain_verified`, `exdb_maintenance_task_runs_total` (task,
-  outcome) and `exdb_operations_loop_total` (outcome). The other metrics of
+  outcome) and `exdb_operations_loop_total` (outcome: `idle`, `waiting`,
+  `lease_lost`, `start_failed` (STB-01, 2026-12-05), `done`, `error`; a loop
+  failure is logged as `operations.loop_failed` with the error's class, its
+  stable code and its cause's code, never a message). The other metrics of
   §3 come with the waves that build their subjects.
 - **Tracing.** W3C trace context always; OTLP/HTTP export only when
   `EXPONETDB_OTLP_ENDPOINT` is set; span attributes allowlisted; SQL spans
@@ -190,7 +205,19 @@ cause of a 500 could not be found. The redaction corpus
   `control_store`, `role_credential`, `installation`, `schema`, `keyring`
   and `heartbeat` (critical); for `serve`, `workers` (a live worker,
   degrading); for `worker`, `audit_export`, `audit_chain` and `maintenance`
-  (degrading).
+  (degrading). (STB-08, 2026-12-05) `maintenance` also warns
+  `maintenance_task_overdue` while a task runs past its budget (15 minutes;
+  30 minutes for `audit.verify_incremental`, 2 hours for `audit.verify_full`);
+  the worker renews a running task's 300 s lease every minute, so a long task
+  is never claimed and run a second time by another worker, and logs
+  `maintenance.task_overdue` once. A task is never abandoned for running long.
+  When a renewal is refused (the lease ran out, for example after a Control
+  Store outage longer than 300 s), the worker logs `maintenance.lease_lost`
+  and aborts the task's signal: the audit chain verification stops at its
+  next batch; the other tasks are short and idempotent and finish their run
+  (REV-STAB F5).
+  `maintenance.loop_failed` and `operations.loop_failed` carry the error's
+  class and codes (`describeError`).
 - **Self-checks** (§5) run as worker maintenance tasks under leases, one
   worker per task: audit partitions (6 h), checkpoint and export (hourly,
   export retries every 5 min), incremental (hourly) and full (daily) chain

@@ -30,7 +30,10 @@ export const BUDGETS: Budgets = {
   // command pages, the crash page and the copy of every new screen in the eagerly loaded
   // message catalog, 62 kB of it); measured plus 15 percent. Splitting the catalog by area
   // is the next way to shrink the entry. Was 268 kB, set from 232.7 kB on 2026-10-13.
-  entryJs: 308_000,
+  // 2026-12-06 (WEB-BUNDLE, review REV-WEB-BUNDLE): the catalog beyond its core loads beside
+  // the page; 218.2 kB measured on main, lowered to 260 kB (measured plus about 15 percent and
+  // room for the web branches of the maturation initiative still to land), was 308 kB.
+  entryJs: 260_000,
   largestChunk: 190_000, // overview-page with the charts, 143.4 kB (was section-page, 165.1 kB)
   css: 35_000, // 29.8 kB
   lazyChunk: 51_000, // largest unnamed lazy chunk, app-*, 43.9 kB
@@ -45,6 +48,22 @@ export const BUDGETS: Budgets = {
     // `sql-editor` at 138.0 kB; the same library, 134.7 kB, so the ceiling is unchanged.
     'cm-untrusted': 159_000,
     'schema-erd': 85_000, // @xyflow/react and the schema diagram, 73.1 kB
+    // 2026-12-06: the message catalog beyond its core, split by feature (`src/lib/i18n/chunks.ts`)
+    // so no chunk carries every feature's copy (the single chunk was 88.6 of 89 kB). The root
+    // route loads the chunks a path needs beside the page. Each ceiling is the chunk's measured
+    // size plus 15 percent, rounded up to a whole kB (REV-WEB-CATALOG-SPLIT F-2); a feature's copy
+    // goes into one chunk, and a ceiling moves only with that reason.
+    'catalog-auth': 8_000, // sign-in, OAuth, the account: 6.2 kB
+    // The shell of a signed-in page: 30.0 kB, then 34.4 kB on 2026-12-06 with the break-glass
+    // banner copy (BG-UI, `breakGlassShell`) and the credentials hand-over copy (DBX).
+    'catalog-app': 40_000,
+    'catalog-changes': 10_000, // plans, operations, error codes: 8.3 kB
+    'catalog-data': 23_000, // schema, SQL, overview, connections, migrations: 19.6 kB
+    'catalog-ops': 13_000, // backups, restores, infrastructure plans: 11.0 kB
+    'catalog-admin': 20_000, // access, settings, audit: 17.0 kB
+    // The break-glass pages: grants, activation, review, the inbox (BG-UI's page-only copy,
+    // `breakGlass`): 4.2 kB on 2026-12-06. Its banner copy is in `catalog-app`.
+    'catalog-break-glass': 5_000,
   },
 }
 

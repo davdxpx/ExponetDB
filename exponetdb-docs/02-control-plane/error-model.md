@@ -71,7 +71,7 @@ the full situation table is
 | `UNAUTHENTICATED` (no token, unknown, expired, revoked, other audience, disabled client) | HTTP 401, `WWW-Authenticate` (`error="invalid_token"` when a token was sent; without one the baseline `scope`); JSON-RPC error without `id`, `data.code` `UNAUTHENTICATED`. `TOKEN_EXPIRED` and `GRANT_REVOKED` are never told apart |
 | `INSUFFICIENT_SCOPE` | HTTP 403 with `error="insufficient_scope"` and `scope` = the held scopes plus the missing one (some clients replace rather than merge); `data` = the tool error with `requiredScope` |
 | `RATE_LIMITED` | HTTP 429, `Retry-After`; `data.code` `RATE_LIMITED`, `data.retryAfterSeconds` |
-| `CONTROL_PLANE_DEGRADED` | HTTP 503, `Retry-After` |
+| `CONTROL_PLANE_DEGRADED` | Outside a tool's use case (authentication, the readiness denial, `tools/list`, the endpoint's own Control Store reads; `53300` included): HTTP 503, `Retry-After: 5`, JSON-RPC `-32603`, `data.code` `CONTROL_PLANE_DEGRADED`. Inside a tool's use case the tool host turns it into a tool error: HTTP 200, `isError: true`, code `CONTROL_PLANE_DEGRADED`, no `Retry-After` header (2026-12-06, [OBSERVED]) |
 | `PERMISSION_DENIED`, `TARGET_NOT_FOUND`, `TARGET_NOT_IN_GRANT`, `TIER_NOT_PERMITTED`, `PLAN_DENIED`, `PLAN_STALE`, `PLAN_ALREADY_USED`, `APPROVAL_REQUIRED`, `IDEMPOTENCY_KEY_REUSED`, `CLIENT_NOT_APPROVED`, `CAPABILITY_UNAVAILABLE`, the `QUERY_*` codes, `DATA_READ_NOT_PERMITTED`, every other catalog code | HTTP 200, `isError: true`, the problem body in the text; never an HTTP 403 (a policy or RBAC refusal is a tool error) |
 | `VALIDATION_FAILED` (invalid tool arguments, an unknown or expired list cursor) | HTTP 200, `isError: true` with the issue paths, so the model can correct its call |
 | `INTERNAL` | HTTP 200, `isError: true`, code only; the cause stays in the server log under the request id (a `resources/read` that fails this way, or with `CONTROL_PLANE_DEGRADED`, is JSON-RPC `-32603` without text) |
@@ -110,7 +110,9 @@ class, so it reveals nothing the caller could not do otherwise).
 - `/oauth/authorize` redirects errors to the matched redirect URI with
   `error`, `state` and `iss`; until the client and its exact redirect URI
   are established it never redirects there and sends the browser to
-  `/oauth/error?reason=<fixed reason>` (no open redirector).
+  `/oauth/error?reason=<fixed reason>` (no open redirector). For a client
+  approved automatically under open registration it never redirects errors
+  at all (`reason=request_invalid`; maturation SEC-05, [oauth.md §4](../05-mcp/oauth.md)).
 - At `/api/v1` a bearer credential that is unknown, expired, revoked, of a
   disabled client or identity, or for the other resource is one answer:
   `UNAUTHENTICATED` (401) with `WWW-Authenticate: Bearer
@@ -148,19 +150,29 @@ later without changes).
 | `REAUTH_REQUIRED` | 401 | no | Fresh passkey/TOTP proof needed. |
 | `APPROVAL_COOLING_PERIOD` | 409 | yes | A `critical` self-approval is in its cooling period ([OD-9](../00-product/open-decisions.md#od-9-approval-model-for-a-one-person-organization)); apply again after `details.notBefore` with a fresh re-authentication (Wave 3A). |
 | `SELF_APPROVAL_UNACKNOWLEDGED` | 422 | no | An approval of one's own plan must carry the explicit acknowledgement (Wave 3A). |
+| `AUTHORIZATION_WINDOW_REFUSED` | 409 | no | No authorization window was created; details name the first plan (or none for the set) and the reason (`digest_mismatch`, `critical_plan`, `not_own_plan`, `not_active`, `other_client`, `plan_stale`, `policy_change`) (maturation D-8). |
+| `APPROVAL_BATCH_REFUSED` | 409 | no | A batch approval was refused as a whole, nothing approved; details name the first operation (or none for the set) and the reason (`digest_mismatch`, `critical_plan`, `kind_families_differ`, `classes_differ`, `tiers_differ`, `actors_unacknowledged`, `not_awaiting_approval`, `approval_expired`, `plan_stale`, `permission_denied`, `policy_denied`, `self_approval_unacknowledged`, `duplicate`, `not_found`) (maturation D-9). |
+| `SELF_APPROVAL_TWO_STEP` | 409 | no | An apply with `selfApprove` for a plan that cannot be self-approved in one step (details `reason`: `not_own_plan`, `no_approval_required`, `several_approvals_required`, `critical_plan`, `web_session_required`); nothing was applied (maturation D-7). |
 | `APPROVAL_EXPIRED` | 409 | no | [DECIDED] (VC-057, OD-64, 2026-11-02): the operation waited for an approval longer than the approval window (4 hours from the apply request); it is canceled by the worker and an approval is refused. |
 | `APPROVAL_NOT_PENDING` | 409 | no | Approving or rejecting an operation that does not await approval (Wave 3A). |
 | `APPROVAL_DUPLICATE` | 409 | no | The same person decides twice on one operation (Wave 3A). |
 | `BREAK_GLASS_REQUIRED` | 403 | no | Only a break-glass grant can override `details.rules`. |
 | `BREAK_GLASS_UNAVAILABLE` | 409 | no | `details.reason`: `notification_channel_not_configured` (an activation needs a channel that tells the owners; OD-21), `grant_not_usable` (the plan names a grant that is not the caller's, not on this target, expired, revoked or used up), `rule_not_overridable` (an activation names a rule break-glass cannot override). |
+| `BREAK_GLASS_GRANT_ENDED` | 409 | no | The grant a plan was made under was revoked or expired: an operation awaiting approval or queued is canceled or fails before it starts, the next migration of a running multi-migration operation does not start; `details.grantId`, `details.state` (maturation BG, 2026-12). |
+| `BREAK_GLASS_ALREADY_ACTIVE` | 409 | no | Rule `breakglass.one-active`: the person holds an active grant on a named target; `details.grantIds`. |
+| `BREAK_GLASS_LIMIT_REACHED` | 409 | no | Rules `breakglass.rate` and `breakglass.scope`: `details.limit` (`activations_per_day`, `grant_minutes_per_target`, `tier_duration`, `tier_uses`, `degraded_duration`, `degraded_uses`), `details.max`, `details.riskTier`. |
+| `BREAK_GLASS_REVIEW_OVERDUE` | 409 | no | Rule `breakglass.review-backlog`: reviews of the person's earlier grants are overdue; `details.grantIds`. |
+| `BREAK_GLASS_NOTIFICATION_DEGRADED` | 409 | no | Rule `breakglass.notification-minimum`: no external channel is enabled and the request did not acknowledge the degraded mode, or the policy requires a channel; `details.enabledChannels`, `details.degradedAllowed` (decision D-2). |
+| `BREAK_GLASS_REVIEW_NOT_INDEPENDENT` | 409 | no | A grant activated in degraded mode, or any grant while another owner or admin exists, is reviewed by someone other than its activator. |
+| `BREAK_GLASS_RULE_NOT_APPLICABLE` | 409 | no | An activation names a rule that cannot apply to the target (a production-only rule on a nonprod target); `details.rules`. |
 | `OPERATION_NOT_FOUND` | 404 | no | |
 | `OPERATION_CONFLICT` | 409 | yes | Exclusivity domain held by `details.blockingOperationId` and the request asked not to wait (`wait: false`, used by inline-plan actions); by default an accepted operation waits in `queued` with `waitingFor` instead. |
-| `OPERATION_NOT_CANCELABLE` | 409 | no | Wave 6: only an operation that has not started (`awaiting_approval`, `queued`) can be canceled; `details.state` names the state it is in. A running operation is never interrupted. |
+| `OPERATION_NOT_CANCELABLE` | 409 | no | Wave 6: only an operation that has not started (`awaiting_approval`, `queued`) can be canceled; `details.state` names the state it is in, and the remediation follows it: an operation already canceled, succeeded, failed or verification-failed has nothing to cancel (resolution `none`, maturation AGT, UXT-5 N5). A running operation is never interrupted. |
 | `OPERATION_NOT_RETRYABLE` | 409 | no | Wave 6: only an operation in `needs_attention` whose change was applied and whose verification errored or never finished (`error`, `pending`) can be verified again; `details.state` names the state it is in. |
 | `OPERATION_NOT_RELEASABLE` | 409 | no | [DECIDED] (VC-006, 2026-11-02): only an operation in `needs_attention` can be force-released (`operation.force_release`); `details.state` names the state it is in. |
 | `OPERATION_CANCELLED` | 409 | no | |
 | `OUTCOME_UNKNOWN` | 409 | no | Operation in `needs_reconciliation`; do not retry, wait for reconciliation. |
-| `PRECONDITION_FAILED` | 412 | no | Inline-plan precondition token no longer matches (object changed). |
+| `PRECONDITION_FAILED` | 412 | no | Inline-plan precondition token no longer matches (object changed), or an installation precondition is missing; `details.reason` names it then (§4.2). |
 | `IDEMPOTENCY_KEY_REUSED` | 422 | no | Same key, different request. |
 
 ### Migrations
@@ -176,6 +188,7 @@ later without changes).
 | `MIGRATION_BUNDLE_INVALID` | 422 | no | Missing files, bad encoding, name/id mismatch; `details.reason`, `details.file` (reason codes in `packages/contracts`). |
 | `MIGRATION_LINT_BLOCKED` | 422 | no | Blocking lint findings in `details.findings[]`. |
 | `MIGRATION_ALREADY_APPLIED` | 409 | no | Same id and checksum already applied on this target. |
+| `MIGRATION_BUNDLE_NOT_DISCARDABLE` | 409 | no | A bundle discard is refused (maturation F-10): `details.reason` `applied` or `partially_applied` (`details.targetIds`), `in_use` (`details.planIds`) or `dependents` (`details.migrationIds`). |
 | `VERIFY_CONSTRUCT_UNSUPPORTED` | 422 | no | `verify.sql` uses a function, operator, cast, relation or output column the admission cannot classify (or is too large or does not parse); `details.construct`, `details.check`. Rewrite with allowlisted built-ins or declare a consumer check. A statement form is `MIGRATION_STATEMENT_FORBIDDEN` instead. |
 | `MIGRATION_STATEMENT_FORBIDDEN` | 422 | no | Statement class not allowed in this context (e.g. `COMMIT` in `up.sql`, `CREATE INDEX CONCURRENTLY` with `transactional: true`, and in `verify.sql` anything but a `SELECT` check: DML, `DO`, `CALL`, DDL, `SELECT … INTO`, a locking clause, a data-modifying CTE). For a verify plan `details.construct` and `details.check` name it ([`../04-migrations/verification.md` §4.2](../04-migrations/verification.md#42-admission-plan-time)). |
 | `MIGRATION_LOCK_TIMEOUT` | 409 | no | Advisory lock or `lock_timeout` hit; nothing applied; the plan is consumed, so retrying means re-planning. |
@@ -243,7 +256,7 @@ later without changes).
 
 | Code | Status | R | Meaning |
 |---|---|---|---|
-| `TARGET_NOT_FOUND` | 404 | no | |
+| `TARGET_NOT_FOUND` | 404 | no | The remediation names `whoami`, which shows the consent's tiers and targets: a target outside the caller's roles or consent answers exactly like an unknown one (maturation AGT, UXT-5 F4). |
 | `TARGET_SUSPENDED` | 409 | no | Writes blocked; reason in details. |
 | `TARGET_OBSERVED_ONLY` | 409 | no | [DECIDED] (ADR-0039) The target is observed: catalog, statistics, session and drift reads only, as the observer. Data reads, raw statements and every plan that writes (migrations, diagnostics actions, a managed registration of the same target) are refused at plan time. |
 | `TARGET_UNAVAILABLE` | 503 | yes | Cannot connect (network, server down). Never reported as empty data. |
@@ -251,8 +264,8 @@ later without changes).
 | `TARGET_TLS_FAILED` | 503 | no | TLS verification failed (expired, wrong name, unknown CA). |
 | `TARGET_IDENTITY_MISMATCH` | 409 | no | Identity marker ≠ expected target/generation; target auto-suspended. A copy of the registered database that carries the same marker (another database oid) is refused with `details.reason: database_oid`, naming `recordedOid` and `observedOid` (VC-071). An observed target (ADR-0039) has no marker: its identity is the cluster's `system_identifier` and the database oid, and a different oid is refused with the same details; an observed target is never suspended. |
 | `CLUSTER_IDENTITY_MISMATCH` | 409 | no | `system_identifier` ≠ pinned value; planning an endpoint of another instance (VC-074) names both identifiers in `details` (`pinned`, `observed`). |
-| `TARGET_REGISTRATION_REFUSED` | 409 | no | Wave 4: `target.register` found a database it never adopts; nothing in it changed. `details.reason`: `control_store` (the Control Store's own schema signs), `cluster_hosts_control_store`, `foreign_installation`, `other_target`, `generation_mismatch`, `schema_exists_without_marker`, `marker_unreadable`, `database_mismatch`, `unsupported_version`, `credential_missing`, `lock_unavailable` (open enum). |
-| `REGISTRY_CONFLICT` | 409 | no | Wave 4: the registry refuses the change in its current state (`details.reason`: `slug_taken`, `path_taken`, `address_taken`, `database_taken`, `cluster_not_confirmed`, `cluster_already_confirmed`, `cluster_retired`, `evidence_cycle`, `evidence_other_product`, `tier_in_use`, `target_state`, `endpoint_retired`, `database_not_found`, `no_active_endpoint`, `observer_credential_missing`, `system_identifier_taken`, `credential_missing`; Wave 5: `cluster_unmapped`, `cluster_not_agent_managed`, `cluster_ambiguous` (two local instances with the cluster's system identifier), `postgres_ca_missing`, `ca_bundle_lacks_postgres_ca`, `role_missing`, `role_privileges` (the role is not at its documented least privilege), `egress_addresses_unknown`, `tls_name_not_registered`; Wave 8: `role_superuser` (a role verifier for a superuser role, which the agent never changes); Wave 10 (ADR-0039): `cluster_pooler_only` (the cluster is reachable through session poolers only, which serve observer sessions only); open enum). |
+| `TARGET_REGISTRATION_REFUSED` | 409 | no | Wave 4: `target.register` found a database it never adopts; nothing in it changed. `details.reason`: `control_store` (the Control Store's own schema signs), `cluster_hosts_control_store`, `foreign_installation`, `other_target`, `generation_mismatch`, `schema_exists_without_marker`, `marker_unreadable`, `database_mismatch`, `unsupported_version`, `credential_missing`, `lock_unavailable`, `ledger_owner_cannot_create` (the ledger owner lacks `CREATE` on the database: run the cluster's bootstrap SQL again; maturation DBX), `stamp_failed` (the stamp transaction failed before `COMMIT` and was rolled back; the target and its placement stay `registered` on purpose and planning the same database with the same path again resumes it) (open enum). Both carry their own remediation (`byReason` in `error-guidance.ts`). |
+| `REGISTRY_CONFLICT` | 409 | no | Wave 4: the registry refuses the change in its current state (`details.reason`: `slug_taken`, `path_taken`, `address_taken`, `database_taken`, `cluster_not_confirmed`, `cluster_already_confirmed`, `cluster_retired`, `evidence_cycle`, `evidence_other_product`, `tier_in_use`, `target_state`, `endpoint_retired`, `database_not_found`, `no_active_endpoint`, `observer_credential_missing`, `system_identifier_taken`, `credential_missing`; Wave 5: `cluster_unmapped`, `cluster_not_agent_managed`, `cluster_ambiguous` (two local instances with the cluster's system identifier), `postgres_ca_missing`, `ca_bundle_lacks_postgres_ca`, `role_missing`, `role_privileges` (the role is not at its documented least privilege), `egress_addresses_unknown`, `tls_name_not_registered`; Wave 8: `role_superuser` (a role verifier for a superuser role, which the agent never changes); Wave 10 (ADR-0039): `cluster_pooler_only` (the cluster is reachable through session poolers only, which serve observer sessions only); open enum). The adoption's reasons `node_not_served`, `cluster_unmapped`, `cluster_ambiguous` and `cluster_not_confirmed` carry their own remediation instead of the naming advice (maturation DBX, UXT-2 round 2 F-N8). |
 | `NODE_OFFLINE` | 503 | yes | No heartbeat within threshold. |
 | `NODE_REVOKED` | 409 | no | |
 | `CAPABILITY_UNAVAILABLE` | 409 | no | Node does not report the capability/version, the cluster is external, or a required extension is missing. **[DECIDED]** (test campaign TC-015) Optional `details`: `{ reason: 'extension_missing', extension: 'pg_stat_statements' }` for `query_stats` on a target whose last sample found the extension missing (it was answered with the node/external message, which named the wrong cause); the catalog remediation says to add it to `shared_preload_libraries`, restart and `CREATE EXTENSION`. The CLI prints `reason:` and `extension:` lines. |
@@ -328,6 +341,48 @@ request id) on MCP and REST. **[ASSUMPTION]** The wording is for the
 owner's review; a change of wording changes the replay transcripts
 (`packages/testkit/fixtures/mcp-replay/`), not the tool digests.
 
+### 3.1 Resolution class and remediation of every code (maturation AGT, 2026-12-05)
+
+**[DECIDED]** (maturation initiative, workstream AGT; provisional per
+[`decisions.md`](../14-roadmap/maturation/decisions.md)) Every catalog code
+has a **resolution class** and a **remediation**, so a refusal says not only
+what is wrong but who acts next:
+
+| Kind | Meaning for a client |
+|---|---|
+| `retry` | the same request may succeed later unchanged (after `pollAfterSeconds`) |
+| `wait` | the server or another operation is still working: observe, do not repeat |
+| `replan` | the plan or operation can no longer run: make a new plan |
+| `fix_input` | change the request (arguments, bundle, filters) and send it again |
+| `ask_human` | only a person can continue (an approval, a human-only step, a stuck operation): stop and tell your human |
+| `ask_admin` | an administrator must change configuration, roles, grants or the installation |
+| `none` | nothing to do |
+
+- The class and the remediation texts that the catalog entries lacked live
+  in `packages/contracts/src/error-guidance.ts` (`ERROR_GUIDANCE`,
+  `satisfies Record<ErrorCode, …>`, so a new code without guidance does not
+  compile); the catalog entries of `errors.ts` are unchanged. A code has
+  exactly one remediation source (`remediationOf`), checked by
+  `packages/contracts/test/error-guidance.test.ts`, which also requires a
+  `retry` or `wait` class for every `retryable` code (except
+  `AUDIT_CLOCK_SKEW`, which an administrator resolves).
+- **Wire, additive in v1:** every problem document and MCP tool error
+  carries `resolution: {kind, pollAfterSeconds?}` (schema `Resolution`) next
+  to `remediation`; `pollAfterSeconds` comes from `details.retryAfterSeconds`
+  where the code has it, else from a catalog default. `internalProblem`
+  carries both as well. The `exponetdb://guides/error-codes` resource lists
+  the class per code. Kinds are an open set: a client treats an unknown kind
+  as `ask_human`.
+- A code may guide by `details.reason` (`byReason`): the cause's own
+  remediation and class replace the code's. `DATA_READ_NOT_PERMITTED` with
+  `target_memory_unlimited` (OD-68 (b)) is `ask_admin`: an administrator
+  declares the cluster's memory limit; without a reason it stays the
+  `data.read` rule's refusal (`ask_human`). The error-codes resource lists
+  `byReason`.
+- The same `Resolution` structure is the `resolution` of an operation
+  (`OperationView`, [`operations-engine.md`](./operations-engine.md)), so a
+  client reads one field for refusals and for terminal or blocked states.
+
 ## 4. Visibility rule
 
 **[DECIDED]** To avoid leaking existence, a caller who may not see a resource
@@ -390,3 +445,47 @@ Measured before (2026-10-13, in process against PostgreSQL 17): an unknown
 target p50 6.1 ms, a target outside the grant 8.4 ms; after: 54.2 ms and
 54.3 ms. A path slower than the floor (a slow database) still differs; the
 rate limits bound how many samples a caller gets.
+
+### 4.1 Details of `PERMISSION_DENIED` (maturation AGT, 2026-12-05)
+
+**[DECIDED]** (provisional, maturation AGT) `PERMISSION_DENIED` carries
+optional `details` `{action, reason, permission?, subjectKind?}`:
+`reason` is one of `human_only`, `client_kind`, `role`,
+`grant_restriction`, `tier_unknown`, `other`. **Concealment rule:** the
+details are attached in the application at the two points where an engine
+denial becomes an error (`#admit`, `#authorize`; `packages/application/src/denials.ts`),
+only to a `PERMISSION_DENIED` without a `concealed` reason, i.e. after the
+engine already decided that the caller may learn of the subject (a hidden
+subject is a `*_NOT_FOUND` before this point). They name only facts of the
+public action catalog (the action the caller asked for, its permission, its
+subject kind) and the class of the caller's own refusal; never the subject,
+its id or path, a role binding, a tier of a subject the caller cannot read,
+or another identity. At admission (before any lookup) the details are the
+same for an existing and an unknown path, so they reveal nothing the
+answer did not. A code-built `PERMISSION_DENIED` elsewhere (a use case's own
+`throw`) carries no details.
+
+### 4.2 Installation preconditions of `PRECONDITION_FAILED` (maturation DBX, 2026-12-05)
+
+**[DECIDED]** (maturation DBX, UXT-2 F2; unified with AGT's `failure` after
+REV-DBX P2-3) The catalog message of `PRECONDITION_FAILED` covers both of
+its meanings: an object changed since it was observed, or a setup step of
+the installation is missing. In the second case the error carries
+`details.reason`, and every reason has one fixed remediation
+(`packages/contracts/src/errors.ts`):
+
+| `reason` | Raised by | Remediation |
+|---|---|---|
+| `node_pki_not_initialized` | the `node.enroll` operation (the token record needs a job key) | an operator runs `exponetdb node-pki init` once (login `exdb_worker`), then plans the enrollment again |
+| `job_key_not_active` | job creation, job-key activation, a node configuration change | an operator activates a job-signing key (`node-pki job-key list`, `activate`) |
+
+A failing operation keeps the reason with its code: the operation kind
+returns `{outcome: 'not_applied', errorCode, detail}`, the driver writes the
+detail into the transition event, and the operation read carries it in the
+one failure object every interface reads (AGT's `failure`, also MCP's
+`operation_get`): `failure.reason` is the reason code and
+`failure.remediation` is that reason's fix instead of the code's general
+one. There is no second remediation field. The Web App names the reason in
+words, shows the remediation and links the Certificates page for the agent
+PKI. Neither field carries request data.
+

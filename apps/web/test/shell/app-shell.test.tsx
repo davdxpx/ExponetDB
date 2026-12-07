@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
@@ -74,6 +74,16 @@ describe('the shell of signed-in pages', () => {
       '#content',
     )
     expect(screen.getByRole('main')).toHaveAttribute('id', 'content')
+  })
+
+  it('focuses the page from the skip link without changing the address (REV-DBX P3-6)', async () => {
+    mount('/')
+    const skip = await screen.findByRole('link', { name: 'Skip to content' })
+    const before = window.location.href
+    fireEvent.click(skip)
+    expect(document.activeElement).toBe(screen.getByRole('main'))
+    expect(window.location.href).toBe(before)
+    expect(window.location.hash).not.toBe('#content')
   })
 
   it('renders "page not found" for a path no route knows, without echoing it', async () => {

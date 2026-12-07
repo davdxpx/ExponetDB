@@ -28,10 +28,8 @@ import { Route as SessionCredentialsRouteImport } from './routes/_session/creden
 import { Route as SessionStepUpRouteImport } from './routes/_session/step-up'
 import { Route as OauthErrorRouteImport } from './routes/oauth/error'
 import { Route as AppAccessConnectedAppsRouteImport } from './routes/_app/access/connected-apps'
-import { Route as AppAccessOauthClientsRouteImport } from './routes/_app/access/oauth-clients'
-import { Route as AppAccessPeopleRouteImport } from './routes/_app/access/people'
+import { Route as AppAccessReviewRouteImport } from './routes/_app/access/review'
 import { Route as AppAccessRolesRouteImport } from './routes/_app/access/roles'
-import { Route as AppAccessServiceAccountsRouteImport } from './routes/_app/access/service-accounts'
 import { Route as AppAccountIndexRouteImport } from './routes/_app/account/index'
 import { Route as AppAccountActivityRouteImport } from './routes/_app/account/activity'
 import { Route as AppAccountApplicationsRouteImport } from './routes/_app/account/applications'
@@ -43,7 +41,6 @@ import { Route as AppChangesIndexRouteImport } from './routes/_app/changes/index
 import { Route as AppChangesPromotionRouteImport } from './routes/_app/changes/promotion'
 import { Route as AppInfrastructureIndexRouteImport } from './routes/_app/infrastructure/index'
 import { Route as AppInfrastructureCertificatesRouteImport } from './routes/_app/infrastructure/certificates'
-import { Route as AppSettingsBreakGlassRouteImport } from './routes/_app/settings/break-glass'
 import { Route as AppSettingsEnvironmentsRouteImport } from './routes/_app/settings/environments'
 import { Route as AppSettingsInstallationRouteImport } from './routes/_app/settings/installation'
 import { Route as AppSettingsNotificationsRouteImport } from './routes/_app/settings/notifications'
@@ -54,6 +51,12 @@ import { Route as AppTargetsIndexRouteImport } from './routes/_app/targets/index
 import { Route as AppTargetsRegisterRouteImport } from './routes/_app/targets/register'
 import { Route as SessionOauthConsentRouteImport } from './routes/_session/oauth/consent'
 import { Route as SessionOauthDeviceRouteImport } from './routes/_session/oauth/device'
+import { Route as AppAccessOauthClientsIndexRouteImport } from './routes/_app/access/oauth-clients/index'
+import { Route as AppAccessOauthClientsOauthClientIdRouteImport } from './routes/_app/access/oauth-clients/$oauthClientId'
+import { Route as AppAccessPeopleIndexRouteImport } from './routes/_app/access/people/index'
+import { Route as AppAccessPeopleIdentityIdRouteImport } from './routes/_app/access/people/$identityId'
+import { Route as AppAccessServiceAccountsIndexRouteImport } from './routes/_app/access/service-accounts/index'
+import { Route as AppAccessServiceAccountsIdentityIdRouteImport } from './routes/_app/access/service-accounts/$identityId'
 import { Route as AppChangesOperationsIndexRouteImport } from './routes/_app/changes/operations/index'
 import { Route as AppChangesOperationsOperationIdRouteImport } from './routes/_app/changes/operations/$operationId'
 import { Route as AppChangesPlansIndexRouteImport } from './routes/_app/changes/plans/index'
@@ -64,7 +67,10 @@ import { Route as AppInfrastructureNodesIndexRouteImport } from './routes/_app/i
 import { Route as AppInfrastructureNodesNodeIdRouteImport } from './routes/_app/infrastructure/nodes/$nodeId'
 import { Route as AppInfrastructureServersIndexRouteImport } from './routes/_app/infrastructure/servers/index'
 import { Route as AppInfrastructureServersServerIdRouteImport } from './routes/_app/infrastructure/servers/$serverId'
-import { Route as AppPProductProjectRouteImport } from './routes/_app/p/$product/$project'
+import { Route as AppSettingsBreakGlassIndexRouteImport } from './routes/_app/settings/break-glass/index'
+import { Route as AppSettingsBreakGlassGrantIdRouteImport } from './routes/_app/settings/break-glass/$grantId'
+import { Route as AppPProductProjectIndexRouteImport } from './routes/_app/p/$product/$project/index'
+import { Route as AppPProductProjectExecutionRolesRouteImport } from './routes/_app/p/$product/$project/execution-roles'
 import { Route as AppTProductProjectEnvironmentRouteImport } from './routes/_app/t/$product/$project/$environment'
 import { Route as AppTProductProjectEnvironmentIndexRouteImport } from './routes/_app/t/$product/$project/$environment/index'
 import { Route as AppTProductProjectEnvironmentActivityRouteImport } from './routes/_app/t/$product/$project/$environment/activity'
@@ -175,14 +181,9 @@ const AppAccessConnectedAppsRoute = AppAccessConnectedAppsRouteImport.update({
   path: '/access/connected-apps',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAccessOauthClientsRoute = AppAccessOauthClientsRouteImport.update({
-  id: '/access/oauth-clients',
-  path: '/access/oauth-clients',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppAccessPeopleRoute = AppAccessPeopleRouteImport.update({
-  id: '/access/people',
-  path: '/access/people',
+const AppAccessReviewRoute = AppAccessReviewRouteImport.update({
+  id: '/access/review',
+  path: '/access/review',
   getParentRoute: () => AppRoute,
 } as any)
 const AppAccessRolesRoute = AppAccessRolesRouteImport.update({
@@ -190,12 +191,6 @@ const AppAccessRolesRoute = AppAccessRolesRouteImport.update({
   path: '/access/roles',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAccessServiceAccountsRoute =
-  AppAccessServiceAccountsRouteImport.update({
-    id: '/access/service-accounts',
-    path: '/access/service-accounts',
-    getParentRoute: () => AppRoute,
-  } as any)
 const AppAccountIndexRoute = AppAccountIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -252,11 +247,6 @@ const AppInfrastructureCertificatesRoute =
     path: '/infrastructure/certificates',
     getParentRoute: () => AppRoute,
   } as any)
-const AppSettingsBreakGlassRoute = AppSettingsBreakGlassRouteImport.update({
-  id: '/settings/break-glass',
-  path: '/settings/break-glass',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppSettingsEnvironmentsRoute = AppSettingsEnvironmentsRouteImport.update({
   id: '/settings/environments',
   path: '/settings/environments',
@@ -308,6 +298,41 @@ const SessionOauthDeviceRoute = SessionOauthDeviceRouteImport.update({
   path: '/oauth/device',
   getParentRoute: () => SessionRoute,
 } as any)
+const AppAccessOauthClientsIndexRoute =
+  AppAccessOauthClientsIndexRouteImport.update({
+    id: '/access/oauth-clients/',
+    path: '/access/oauth-clients/',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppAccessOauthClientsOauthClientIdRoute =
+  AppAccessOauthClientsOauthClientIdRouteImport.update({
+    id: '/access/oauth-clients/$oauthClientId',
+    path: '/access/oauth-clients/$oauthClientId',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppAccessPeopleIndexRoute = AppAccessPeopleIndexRouteImport.update({
+  id: '/access/people/',
+  path: '/access/people/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAccessPeopleIdentityIdRoute =
+  AppAccessPeopleIdentityIdRouteImport.update({
+    id: '/access/people/$identityId',
+    path: '/access/people/$identityId',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppAccessServiceAccountsIndexRoute =
+  AppAccessServiceAccountsIndexRouteImport.update({
+    id: '/access/service-accounts/',
+    path: '/access/service-accounts/',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppAccessServiceAccountsIdentityIdRoute =
+  AppAccessServiceAccountsIdentityIdRouteImport.update({
+    id: '/access/service-accounts/$identityId',
+    path: '/access/service-accounts/$identityId',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppChangesOperationsIndexRoute =
   AppChangesOperationsIndexRouteImport.update({
     id: '/changes/operations/',
@@ -366,11 +391,29 @@ const AppInfrastructureServersServerIdRoute =
     path: '/infrastructure/servers/$serverId',
     getParentRoute: () => AppRoute,
   } as any)
-const AppPProductProjectRoute = AppPProductProjectRouteImport.update({
-  id: '/p/$product/$project',
-  path: '/p/$product/$project',
+const AppSettingsBreakGlassIndexRoute =
+  AppSettingsBreakGlassIndexRouteImport.update({
+    id: '/settings/break-glass/',
+    path: '/settings/break-glass/',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppSettingsBreakGlassGrantIdRoute =
+  AppSettingsBreakGlassGrantIdRouteImport.update({
+    id: '/settings/break-glass/$grantId',
+    path: '/settings/break-glass/$grantId',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppPProductProjectIndexRoute = AppPProductProjectIndexRouteImport.update({
+  id: '/p/$product/$project/',
+  path: '/p/$product/$project/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppPProductProjectExecutionRolesRoute =
+  AppPProductProjectExecutionRolesRouteImport.update({
+    id: '/p/$product/$project/execution-roles',
+    path: '/p/$product/$project/execution-roles',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppTProductProjectEnvironmentRoute =
   AppTProductProjectEnvironmentRouteImport.update({
     id: '/t/$product/$project/$environment',
@@ -486,10 +529,8 @@ export interface FileRoutesByFullPath {
   '/step-up': typeof SessionStepUpRoute
   '/oauth/error': typeof OauthErrorRoute
   '/access/connected-apps': typeof AppAccessConnectedAppsRoute
-  '/access/oauth-clients': typeof AppAccessOauthClientsRoute
-  '/access/people': typeof AppAccessPeopleRoute
+  '/access/review': typeof AppAccessReviewRoute
   '/access/roles': typeof AppAccessRolesRoute
-  '/access/service-accounts': typeof AppAccessServiceAccountsRoute
   '/account/activity': typeof AppAccountActivityRoute
   '/account/applications': typeof AppAccountApplicationsRoute
   '/account/preferences': typeof AppAccountPreferencesRoute
@@ -498,7 +539,6 @@ export interface FileRoutesByFullPath {
   '/admin/service-accounts': typeof AppAdminServiceAccountsRoute
   '/changes/promotion': typeof AppChangesPromotionRoute
   '/infrastructure/certificates': typeof AppInfrastructureCertificatesRoute
-  '/settings/break-glass': typeof AppSettingsBreakGlassRoute
   '/settings/environments': typeof AppSettingsEnvironmentsRoute
   '/settings/installation': typeof AppSettingsInstallationRoute
   '/settings/notifications': typeof AppSettingsNotificationsRoute
@@ -512,18 +552,27 @@ export interface FileRoutesByFullPath {
   '/changes/': typeof AppChangesIndexRoute
   '/infrastructure/': typeof AppInfrastructureIndexRoute
   '/targets/': typeof AppTargetsIndexRoute
+  '/access/oauth-clients/$oauthClientId': typeof AppAccessOauthClientsOauthClientIdRoute
+  '/access/people/$identityId': typeof AppAccessPeopleIdentityIdRoute
+  '/access/service-accounts/$identityId': typeof AppAccessServiceAccountsIdentityIdRoute
   '/changes/operations/$operationId': typeof AppChangesOperationsOperationIdRoute
   '/changes/plans/$planId': typeof AppChangesPlansPlanIdRoute
   '/infrastructure/clusters/$clusterId': typeof AppInfrastructureClustersClusterIdRoute
   '/infrastructure/nodes/$nodeId': typeof AppInfrastructureNodesNodeIdRoute
   '/infrastructure/servers/$serverId': typeof AppInfrastructureServersServerIdRoute
-  '/p/$product/$project': typeof AppPProductProjectRoute
+  '/settings/break-glass/$grantId': typeof AppSettingsBreakGlassGrantIdRoute
+  '/access/oauth-clients/': typeof AppAccessOauthClientsIndexRoute
+  '/access/people/': typeof AppAccessPeopleIndexRoute
+  '/access/service-accounts/': typeof AppAccessServiceAccountsIndexRoute
   '/changes/operations/': typeof AppChangesOperationsIndexRoute
   '/changes/plans/': typeof AppChangesPlansIndexRoute
   '/infrastructure/clusters/': typeof AppInfrastructureClustersIndexRoute
   '/infrastructure/nodes/': typeof AppInfrastructureNodesIndexRoute
   '/infrastructure/servers/': typeof AppInfrastructureServersIndexRoute
+  '/settings/break-glass/': typeof AppSettingsBreakGlassIndexRoute
+  '/p/$product/$project/execution-roles': typeof AppPProductProjectExecutionRolesRoute
   '/t/$product/$project/$environment': typeof AppTProductProjectEnvironmentRouteWithChildren
+  '/p/$product/$project/': typeof AppPProductProjectIndexRoute
   '/t/$product/$project/$environment/activity': typeof AppTProductProjectEnvironmentActivityRoute
   '/t/$product/$project/$environment/advisors': typeof AppTProductProjectEnvironmentAdvisorsRoute
   '/t/$product/$project/$environment/backups': typeof AppTProductProjectEnvironmentBackupsRoute
@@ -557,10 +606,8 @@ export interface FileRoutesByTo {
   '/step-up': typeof SessionStepUpRoute
   '/oauth/error': typeof OauthErrorRoute
   '/access/connected-apps': typeof AppAccessConnectedAppsRoute
-  '/access/oauth-clients': typeof AppAccessOauthClientsRoute
-  '/access/people': typeof AppAccessPeopleRoute
+  '/access/review': typeof AppAccessReviewRoute
   '/access/roles': typeof AppAccessRolesRoute
-  '/access/service-accounts': typeof AppAccessServiceAccountsRoute
   '/account/activity': typeof AppAccountActivityRoute
   '/account/applications': typeof AppAccountApplicationsRoute
   '/account/preferences': typeof AppAccountPreferencesRoute
@@ -569,7 +616,6 @@ export interface FileRoutesByTo {
   '/admin/service-accounts': typeof AppAdminServiceAccountsRoute
   '/changes/promotion': typeof AppChangesPromotionRoute
   '/infrastructure/certificates': typeof AppInfrastructureCertificatesRoute
-  '/settings/break-glass': typeof AppSettingsBreakGlassRoute
   '/settings/environments': typeof AppSettingsEnvironmentsRoute
   '/settings/installation': typeof AppSettingsInstallationRoute
   '/settings/notifications': typeof AppSettingsNotificationsRoute
@@ -583,17 +629,26 @@ export interface FileRoutesByTo {
   '/changes': typeof AppChangesIndexRoute
   '/infrastructure': typeof AppInfrastructureIndexRoute
   '/targets': typeof AppTargetsIndexRoute
+  '/access/oauth-clients/$oauthClientId': typeof AppAccessOauthClientsOauthClientIdRoute
+  '/access/people/$identityId': typeof AppAccessPeopleIdentityIdRoute
+  '/access/service-accounts/$identityId': typeof AppAccessServiceAccountsIdentityIdRoute
   '/changes/operations/$operationId': typeof AppChangesOperationsOperationIdRoute
   '/changes/plans/$planId': typeof AppChangesPlansPlanIdRoute
   '/infrastructure/clusters/$clusterId': typeof AppInfrastructureClustersClusterIdRoute
   '/infrastructure/nodes/$nodeId': typeof AppInfrastructureNodesNodeIdRoute
   '/infrastructure/servers/$serverId': typeof AppInfrastructureServersServerIdRoute
-  '/p/$product/$project': typeof AppPProductProjectRoute
+  '/settings/break-glass/$grantId': typeof AppSettingsBreakGlassGrantIdRoute
+  '/access/oauth-clients': typeof AppAccessOauthClientsIndexRoute
+  '/access/people': typeof AppAccessPeopleIndexRoute
+  '/access/service-accounts': typeof AppAccessServiceAccountsIndexRoute
   '/changes/operations': typeof AppChangesOperationsIndexRoute
   '/changes/plans': typeof AppChangesPlansIndexRoute
   '/infrastructure/clusters': typeof AppInfrastructureClustersIndexRoute
   '/infrastructure/nodes': typeof AppInfrastructureNodesIndexRoute
   '/infrastructure/servers': typeof AppInfrastructureServersIndexRoute
+  '/settings/break-glass': typeof AppSettingsBreakGlassIndexRoute
+  '/p/$product/$project/execution-roles': typeof AppPProductProjectExecutionRolesRoute
+  '/p/$product/$project': typeof AppPProductProjectIndexRoute
   '/t/$product/$project/$environment/activity': typeof AppTProductProjectEnvironmentActivityRoute
   '/t/$product/$project/$environment/advisors': typeof AppTProductProjectEnvironmentAdvisorsRoute
   '/t/$product/$project/$environment/backups': typeof AppTProductProjectEnvironmentBackupsRoute
@@ -631,10 +686,8 @@ export interface FileRoutesById {
   '/oauth/error': typeof OauthErrorRoute
   '/_app/': typeof AppIndexRoute
   '/_app/access/connected-apps': typeof AppAccessConnectedAppsRoute
-  '/_app/access/oauth-clients': typeof AppAccessOauthClientsRoute
-  '/_app/access/people': typeof AppAccessPeopleRoute
+  '/_app/access/review': typeof AppAccessReviewRoute
   '/_app/access/roles': typeof AppAccessRolesRoute
-  '/_app/access/service-accounts': typeof AppAccessServiceAccountsRoute
   '/_app/account/activity': typeof AppAccountActivityRoute
   '/_app/account/applications': typeof AppAccountApplicationsRoute
   '/_app/account/preferences': typeof AppAccountPreferencesRoute
@@ -643,7 +696,6 @@ export interface FileRoutesById {
   '/_app/admin/service-accounts': typeof AppAdminServiceAccountsRoute
   '/_app/changes/promotion': typeof AppChangesPromotionRoute
   '/_app/infrastructure/certificates': typeof AppInfrastructureCertificatesRoute
-  '/_app/settings/break-glass': typeof AppSettingsBreakGlassRoute
   '/_app/settings/environments': typeof AppSettingsEnvironmentsRoute
   '/_app/settings/installation': typeof AppSettingsInstallationRoute
   '/_app/settings/notifications': typeof AppSettingsNotificationsRoute
@@ -657,18 +709,27 @@ export interface FileRoutesById {
   '/_app/changes/': typeof AppChangesIndexRoute
   '/_app/infrastructure/': typeof AppInfrastructureIndexRoute
   '/_app/targets/': typeof AppTargetsIndexRoute
+  '/_app/access/oauth-clients/$oauthClientId': typeof AppAccessOauthClientsOauthClientIdRoute
+  '/_app/access/people/$identityId': typeof AppAccessPeopleIdentityIdRoute
+  '/_app/access/service-accounts/$identityId': typeof AppAccessServiceAccountsIdentityIdRoute
   '/_app/changes/operations/$operationId': typeof AppChangesOperationsOperationIdRoute
   '/_app/changes/plans/$planId': typeof AppChangesPlansPlanIdRoute
   '/_app/infrastructure/clusters/$clusterId': typeof AppInfrastructureClustersClusterIdRoute
   '/_app/infrastructure/nodes/$nodeId': typeof AppInfrastructureNodesNodeIdRoute
   '/_app/infrastructure/servers/$serverId': typeof AppInfrastructureServersServerIdRoute
-  '/_app/p/$product/$project': typeof AppPProductProjectRoute
+  '/_app/settings/break-glass/$grantId': typeof AppSettingsBreakGlassGrantIdRoute
+  '/_app/access/oauth-clients/': typeof AppAccessOauthClientsIndexRoute
+  '/_app/access/people/': typeof AppAccessPeopleIndexRoute
+  '/_app/access/service-accounts/': typeof AppAccessServiceAccountsIndexRoute
   '/_app/changes/operations/': typeof AppChangesOperationsIndexRoute
   '/_app/changes/plans/': typeof AppChangesPlansIndexRoute
   '/_app/infrastructure/clusters/': typeof AppInfrastructureClustersIndexRoute
   '/_app/infrastructure/nodes/': typeof AppInfrastructureNodesIndexRoute
   '/_app/infrastructure/servers/': typeof AppInfrastructureServersIndexRoute
+  '/_app/settings/break-glass/': typeof AppSettingsBreakGlassIndexRoute
+  '/_app/p/$product/$project/execution-roles': typeof AppPProductProjectExecutionRolesRoute
   '/_app/t/$product/$project/$environment': typeof AppTProductProjectEnvironmentRouteWithChildren
+  '/_app/p/$product/$project/': typeof AppPProductProjectIndexRoute
   '/_app/t/$product/$project/$environment/activity': typeof AppTProductProjectEnvironmentActivityRoute
   '/_app/t/$product/$project/$environment/advisors': typeof AppTProductProjectEnvironmentAdvisorsRoute
   '/_app/t/$product/$project/$environment/backups': typeof AppTProductProjectEnvironmentBackupsRoute
@@ -705,10 +766,8 @@ export interface FileRouteTypes {
     | '/step-up'
     | '/oauth/error'
     | '/access/connected-apps'
-    | '/access/oauth-clients'
-    | '/access/people'
+    | '/access/review'
     | '/access/roles'
-    | '/access/service-accounts'
     | '/account/activity'
     | '/account/applications'
     | '/account/preferences'
@@ -717,7 +776,6 @@ export interface FileRouteTypes {
     | '/admin/service-accounts'
     | '/changes/promotion'
     | '/infrastructure/certificates'
-    | '/settings/break-glass'
     | '/settings/environments'
     | '/settings/installation'
     | '/settings/notifications'
@@ -731,18 +789,27 @@ export interface FileRouteTypes {
     | '/changes/'
     | '/infrastructure/'
     | '/targets/'
+    | '/access/oauth-clients/$oauthClientId'
+    | '/access/people/$identityId'
+    | '/access/service-accounts/$identityId'
     | '/changes/operations/$operationId'
     | '/changes/plans/$planId'
     | '/infrastructure/clusters/$clusterId'
     | '/infrastructure/nodes/$nodeId'
     | '/infrastructure/servers/$serverId'
-    | '/p/$product/$project'
+    | '/settings/break-glass/$grantId'
+    | '/access/oauth-clients/'
+    | '/access/people/'
+    | '/access/service-accounts/'
     | '/changes/operations/'
     | '/changes/plans/'
     | '/infrastructure/clusters/'
     | '/infrastructure/nodes/'
     | '/infrastructure/servers/'
+    | '/settings/break-glass/'
+    | '/p/$product/$project/execution-roles'
     | '/t/$product/$project/$environment'
+    | '/p/$product/$project/'
     | '/t/$product/$project/$environment/activity'
     | '/t/$product/$project/$environment/advisors'
     | '/t/$product/$project/$environment/backups'
@@ -776,10 +843,8 @@ export interface FileRouteTypes {
     | '/step-up'
     | '/oauth/error'
     | '/access/connected-apps'
-    | '/access/oauth-clients'
-    | '/access/people'
+    | '/access/review'
     | '/access/roles'
-    | '/access/service-accounts'
     | '/account/activity'
     | '/account/applications'
     | '/account/preferences'
@@ -788,7 +853,6 @@ export interface FileRouteTypes {
     | '/admin/service-accounts'
     | '/changes/promotion'
     | '/infrastructure/certificates'
-    | '/settings/break-glass'
     | '/settings/environments'
     | '/settings/installation'
     | '/settings/notifications'
@@ -802,17 +866,26 @@ export interface FileRouteTypes {
     | '/changes'
     | '/infrastructure'
     | '/targets'
+    | '/access/oauth-clients/$oauthClientId'
+    | '/access/people/$identityId'
+    | '/access/service-accounts/$identityId'
     | '/changes/operations/$operationId'
     | '/changes/plans/$planId'
     | '/infrastructure/clusters/$clusterId'
     | '/infrastructure/nodes/$nodeId'
     | '/infrastructure/servers/$serverId'
-    | '/p/$product/$project'
+    | '/settings/break-glass/$grantId'
+    | '/access/oauth-clients'
+    | '/access/people'
+    | '/access/service-accounts'
     | '/changes/operations'
     | '/changes/plans'
     | '/infrastructure/clusters'
     | '/infrastructure/nodes'
     | '/infrastructure/servers'
+    | '/settings/break-glass'
+    | '/p/$product/$project/execution-roles'
+    | '/p/$product/$project'
     | '/t/$product/$project/$environment/activity'
     | '/t/$product/$project/$environment/advisors'
     | '/t/$product/$project/$environment/backups'
@@ -849,10 +922,8 @@ export interface FileRouteTypes {
     | '/oauth/error'
     | '/_app/'
     | '/_app/access/connected-apps'
-    | '/_app/access/oauth-clients'
-    | '/_app/access/people'
+    | '/_app/access/review'
     | '/_app/access/roles'
-    | '/_app/access/service-accounts'
     | '/_app/account/activity'
     | '/_app/account/applications'
     | '/_app/account/preferences'
@@ -861,7 +932,6 @@ export interface FileRouteTypes {
     | '/_app/admin/service-accounts'
     | '/_app/changes/promotion'
     | '/_app/infrastructure/certificates'
-    | '/_app/settings/break-glass'
     | '/_app/settings/environments'
     | '/_app/settings/installation'
     | '/_app/settings/notifications'
@@ -875,18 +945,27 @@ export interface FileRouteTypes {
     | '/_app/changes/'
     | '/_app/infrastructure/'
     | '/_app/targets/'
+    | '/_app/access/oauth-clients/$oauthClientId'
+    | '/_app/access/people/$identityId'
+    | '/_app/access/service-accounts/$identityId'
     | '/_app/changes/operations/$operationId'
     | '/_app/changes/plans/$planId'
     | '/_app/infrastructure/clusters/$clusterId'
     | '/_app/infrastructure/nodes/$nodeId'
     | '/_app/infrastructure/servers/$serverId'
-    | '/_app/p/$product/$project'
+    | '/_app/settings/break-glass/$grantId'
+    | '/_app/access/oauth-clients/'
+    | '/_app/access/people/'
+    | '/_app/access/service-accounts/'
     | '/_app/changes/operations/'
     | '/_app/changes/plans/'
     | '/_app/infrastructure/clusters/'
     | '/_app/infrastructure/nodes/'
     | '/_app/infrastructure/servers/'
+    | '/_app/settings/break-glass/'
+    | '/_app/p/$product/$project/execution-roles'
     | '/_app/t/$product/$project/$environment'
+    | '/_app/p/$product/$project/'
     | '/_app/t/$product/$project/$environment/activity'
     | '/_app/t/$product/$project/$environment/advisors'
     | '/_app/t/$product/$project/$environment/backups'
@@ -1049,18 +1128,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAccessConnectedAppsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/access/oauth-clients': {
-      id: '/_app/access/oauth-clients'
-      path: '/access/oauth-clients'
-      fullPath: '/access/oauth-clients'
-      preLoaderRoute: typeof AppAccessOauthClientsRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/access/people': {
-      id: '/_app/access/people'
-      path: '/access/people'
-      fullPath: '/access/people'
-      preLoaderRoute: typeof AppAccessPeopleRouteImport
+    '/_app/access/review': {
+      id: '/_app/access/review'
+      path: '/access/review'
+      fullPath: '/access/review'
+      preLoaderRoute: typeof AppAccessReviewRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/access/roles': {
@@ -1068,13 +1140,6 @@ declare module '@tanstack/react-router' {
       path: '/access/roles'
       fullPath: '/access/roles'
       preLoaderRoute: typeof AppAccessRolesRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/access/service-accounts': {
-      id: '/_app/access/service-accounts'
-      path: '/access/service-accounts'
-      fullPath: '/access/service-accounts'
-      preLoaderRoute: typeof AppAccessServiceAccountsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/account/': {
@@ -1154,13 +1219,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppInfrastructureCertificatesRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/settings/break-glass': {
-      id: '/_app/settings/break-glass'
-      path: '/settings/break-glass'
-      fullPath: '/settings/break-glass'
-      preLoaderRoute: typeof AppSettingsBreakGlassRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/_app/settings/environments': {
       id: '/_app/settings/environments'
       path: '/settings/environments'
@@ -1230,6 +1288,48 @@ declare module '@tanstack/react-router' {
       fullPath: '/oauth/device'
       preLoaderRoute: typeof SessionOauthDeviceRouteImport
       parentRoute: typeof SessionRoute
+    }
+    '/_app/access/oauth-clients/': {
+      id: '/_app/access/oauth-clients/'
+      path: '/access/oauth-clients'
+      fullPath: '/access/oauth-clients/'
+      preLoaderRoute: typeof AppAccessOauthClientsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/access/oauth-clients/$oauthClientId': {
+      id: '/_app/access/oauth-clients/$oauthClientId'
+      path: '/access/oauth-clients/$oauthClientId'
+      fullPath: '/access/oauth-clients/$oauthClientId'
+      preLoaderRoute: typeof AppAccessOauthClientsOauthClientIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/access/people/': {
+      id: '/_app/access/people/'
+      path: '/access/people'
+      fullPath: '/access/people/'
+      preLoaderRoute: typeof AppAccessPeopleIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/access/people/$identityId': {
+      id: '/_app/access/people/$identityId'
+      path: '/access/people/$identityId'
+      fullPath: '/access/people/$identityId'
+      preLoaderRoute: typeof AppAccessPeopleIdentityIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/access/service-accounts/': {
+      id: '/_app/access/service-accounts/'
+      path: '/access/service-accounts'
+      fullPath: '/access/service-accounts/'
+      preLoaderRoute: typeof AppAccessServiceAccountsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/access/service-accounts/$identityId': {
+      id: '/_app/access/service-accounts/$identityId'
+      path: '/access/service-accounts/$identityId'
+      fullPath: '/access/service-accounts/$identityId'
+      preLoaderRoute: typeof AppAccessServiceAccountsIdentityIdRouteImport
+      parentRoute: typeof AppRoute
     }
     '/_app/changes/operations/': {
       id: '/_app/changes/operations/'
@@ -1301,11 +1401,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppInfrastructureServersServerIdRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/p/$product/$project': {
-      id: '/_app/p/$product/$project'
+    '/_app/settings/break-glass/': {
+      id: '/_app/settings/break-glass/'
+      path: '/settings/break-glass'
+      fullPath: '/settings/break-glass/'
+      preLoaderRoute: typeof AppSettingsBreakGlassIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/settings/break-glass/$grantId': {
+      id: '/_app/settings/break-glass/$grantId'
+      path: '/settings/break-glass/$grantId'
+      fullPath: '/settings/break-glass/$grantId'
+      preLoaderRoute: typeof AppSettingsBreakGlassGrantIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/p/$product/$project/': {
+      id: '/_app/p/$product/$project/'
       path: '/p/$product/$project'
-      fullPath: '/p/$product/$project'
-      preLoaderRoute: typeof AppPProductProjectRouteImport
+      fullPath: '/p/$product/$project/'
+      preLoaderRoute: typeof AppPProductProjectIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/p/$product/$project/execution-roles': {
+      id: '/_app/p/$product/$project/execution-roles'
+      path: '/p/$product/$project/execution-roles'
+      fullPath: '/p/$product/$project/execution-roles'
+      preLoaderRoute: typeof AppPProductProjectExecutionRolesRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/t/$product/$project/$environment': {
@@ -1511,15 +1632,12 @@ interface AppRouteChildren {
   AppProjectsRoute: typeof AppProjectsRoute
   AppIndexRoute: typeof AppIndexRoute
   AppAccessConnectedAppsRoute: typeof AppAccessConnectedAppsRoute
-  AppAccessOauthClientsRoute: typeof AppAccessOauthClientsRoute
-  AppAccessPeopleRoute: typeof AppAccessPeopleRoute
+  AppAccessReviewRoute: typeof AppAccessReviewRoute
   AppAccessRolesRoute: typeof AppAccessRolesRoute
-  AppAccessServiceAccountsRoute: typeof AppAccessServiceAccountsRoute
   AppAdminClientsRoute: typeof AppAdminClientsRoute
   AppAdminServiceAccountsRoute: typeof AppAdminServiceAccountsRoute
   AppChangesPromotionRoute: typeof AppChangesPromotionRoute
   AppInfrastructureCertificatesRoute: typeof AppInfrastructureCertificatesRoute
-  AppSettingsBreakGlassRoute: typeof AppSettingsBreakGlassRoute
   AppSettingsEnvironmentsRoute: typeof AppSettingsEnvironmentsRoute
   AppSettingsInstallationRoute: typeof AppSettingsInstallationRoute
   AppSettingsNotificationsRoute: typeof AppSettingsNotificationsRoute
@@ -1530,18 +1648,27 @@ interface AppRouteChildren {
   AppChangesIndexRoute: typeof AppChangesIndexRoute
   AppInfrastructureIndexRoute: typeof AppInfrastructureIndexRoute
   AppTargetsIndexRoute: typeof AppTargetsIndexRoute
+  AppAccessOauthClientsOauthClientIdRoute: typeof AppAccessOauthClientsOauthClientIdRoute
+  AppAccessPeopleIdentityIdRoute: typeof AppAccessPeopleIdentityIdRoute
+  AppAccessServiceAccountsIdentityIdRoute: typeof AppAccessServiceAccountsIdentityIdRoute
   AppChangesOperationsOperationIdRoute: typeof AppChangesOperationsOperationIdRoute
   AppChangesPlansPlanIdRoute: typeof AppChangesPlansPlanIdRoute
   AppInfrastructureClustersClusterIdRoute: typeof AppInfrastructureClustersClusterIdRoute
   AppInfrastructureNodesNodeIdRoute: typeof AppInfrastructureNodesNodeIdRoute
   AppInfrastructureServersServerIdRoute: typeof AppInfrastructureServersServerIdRoute
-  AppPProductProjectRoute: typeof AppPProductProjectRoute
+  AppSettingsBreakGlassGrantIdRoute: typeof AppSettingsBreakGlassGrantIdRoute
+  AppAccessOauthClientsIndexRoute: typeof AppAccessOauthClientsIndexRoute
+  AppAccessPeopleIndexRoute: typeof AppAccessPeopleIndexRoute
+  AppAccessServiceAccountsIndexRoute: typeof AppAccessServiceAccountsIndexRoute
   AppChangesOperationsIndexRoute: typeof AppChangesOperationsIndexRoute
   AppChangesPlansIndexRoute: typeof AppChangesPlansIndexRoute
   AppInfrastructureClustersIndexRoute: typeof AppInfrastructureClustersIndexRoute
   AppInfrastructureNodesIndexRoute: typeof AppInfrastructureNodesIndexRoute
   AppInfrastructureServersIndexRoute: typeof AppInfrastructureServersIndexRoute
+  AppSettingsBreakGlassIndexRoute: typeof AppSettingsBreakGlassIndexRoute
+  AppPProductProjectExecutionRolesRoute: typeof AppPProductProjectExecutionRolesRoute
   AppTProductProjectEnvironmentRoute: typeof AppTProductProjectEnvironmentRouteWithChildren
+  AppPProductProjectIndexRoute: typeof AppPProductProjectIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -1555,15 +1682,12 @@ const AppRouteChildren: AppRouteChildren = {
   AppProjectsRoute: AppProjectsRoute,
   AppIndexRoute: AppIndexRoute,
   AppAccessConnectedAppsRoute: AppAccessConnectedAppsRoute,
-  AppAccessOauthClientsRoute: AppAccessOauthClientsRoute,
-  AppAccessPeopleRoute: AppAccessPeopleRoute,
+  AppAccessReviewRoute: AppAccessReviewRoute,
   AppAccessRolesRoute: AppAccessRolesRoute,
-  AppAccessServiceAccountsRoute: AppAccessServiceAccountsRoute,
   AppAdminClientsRoute: AppAdminClientsRoute,
   AppAdminServiceAccountsRoute: AppAdminServiceAccountsRoute,
   AppChangesPromotionRoute: AppChangesPromotionRoute,
   AppInfrastructureCertificatesRoute: AppInfrastructureCertificatesRoute,
-  AppSettingsBreakGlassRoute: AppSettingsBreakGlassRoute,
   AppSettingsEnvironmentsRoute: AppSettingsEnvironmentsRoute,
   AppSettingsInstallationRoute: AppSettingsInstallationRoute,
   AppSettingsNotificationsRoute: AppSettingsNotificationsRoute,
@@ -1574,20 +1698,31 @@ const AppRouteChildren: AppRouteChildren = {
   AppChangesIndexRoute: AppChangesIndexRoute,
   AppInfrastructureIndexRoute: AppInfrastructureIndexRoute,
   AppTargetsIndexRoute: AppTargetsIndexRoute,
+  AppAccessOauthClientsOauthClientIdRoute:
+    AppAccessOauthClientsOauthClientIdRoute,
+  AppAccessPeopleIdentityIdRoute: AppAccessPeopleIdentityIdRoute,
+  AppAccessServiceAccountsIdentityIdRoute:
+    AppAccessServiceAccountsIdentityIdRoute,
   AppChangesOperationsOperationIdRoute: AppChangesOperationsOperationIdRoute,
   AppChangesPlansPlanIdRoute: AppChangesPlansPlanIdRoute,
   AppInfrastructureClustersClusterIdRoute:
     AppInfrastructureClustersClusterIdRoute,
   AppInfrastructureNodesNodeIdRoute: AppInfrastructureNodesNodeIdRoute,
   AppInfrastructureServersServerIdRoute: AppInfrastructureServersServerIdRoute,
-  AppPProductProjectRoute: AppPProductProjectRoute,
+  AppSettingsBreakGlassGrantIdRoute: AppSettingsBreakGlassGrantIdRoute,
+  AppAccessOauthClientsIndexRoute: AppAccessOauthClientsIndexRoute,
+  AppAccessPeopleIndexRoute: AppAccessPeopleIndexRoute,
+  AppAccessServiceAccountsIndexRoute: AppAccessServiceAccountsIndexRoute,
   AppChangesOperationsIndexRoute: AppChangesOperationsIndexRoute,
   AppChangesPlansIndexRoute: AppChangesPlansIndexRoute,
   AppInfrastructureClustersIndexRoute: AppInfrastructureClustersIndexRoute,
   AppInfrastructureNodesIndexRoute: AppInfrastructureNodesIndexRoute,
   AppInfrastructureServersIndexRoute: AppInfrastructureServersIndexRoute,
+  AppSettingsBreakGlassIndexRoute: AppSettingsBreakGlassIndexRoute,
+  AppPProductProjectExecutionRolesRoute: AppPProductProjectExecutionRolesRoute,
   AppTProductProjectEnvironmentRoute:
     AppTProductProjectEnvironmentRouteWithChildren,
+  AppPProductProjectIndexRoute: AppPProductProjectIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

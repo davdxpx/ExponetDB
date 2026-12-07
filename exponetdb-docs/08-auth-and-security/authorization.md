@@ -59,7 +59,11 @@ times themselves.
   session on the database clock.
 - **Policy** runs last and can only take away: `deny` or an evaluation
   error denies, a `reauth` requirement is met by a fresh proof of the
-  session, anything else remains as `require` (an approval is then given
+  session (**[DECIDED]** maturation SEC-04, 2026-12-05: also when a
+  registry or node plan is accepted, the age of the person's
+  re-authentication is measured on the database clock, in the accept
+  transaction; before, the serve process's clock decided, so a serve host
+  lagging the Control Store stretched the window), anything else remains as `require` (an approval is then given
   through the approval flow). The result is structured `allow`,
   `require` or `deny` with a reason.
 - **Sessions and scopes.** A Web App session is no OAuth grant: it has no
@@ -293,6 +297,84 @@ A test keeps this table, the code and the seeded rows equal.
 (the last is how "developer on all non-production environments of reosa" is
 expressed). Bindings are planned operations (`access.*`) with re-authentication.
 
+### 3.2 Time-bound bindings and incident access
+
+**[DECIDED]** (maturation initiative, 2026-12-05, finding F-2 of the
+[UXT-3 walkthrough](../14-roadmap/maturation/walkthroughs/UXT-3.md); bundle
+`role-binding-expiry`; default of [OD-95](../00-product/open-decisions.md#od-95-time-bound-access-defaults))
+A role binding may carry an **end** (`expiresAt`):
+
+- **Set at planning.** The binding plan (`POST /role-bindings`) takes
+  `validForMinutes` (30 minutes to 365 days: strictly longer than the
+  15 minutes an access plan lives, so a binding applied at the last moment
+  of its plan still lasts at least 15 minutes; REV-ACC R-7); the server computes the end on
+  the database clock at planning and stores it in the plan content, so the
+  plan hash, the reviewer and the audit name the exact instant. Absent: no
+  end. The owner role never ends (refused at planning and by a Control Store
+  constraint), because the last-owner invariant must not lapse on a clock.
+- **Ignored at once.** Every reader of authority (`loadGrants`, the
+  binding-exists check, the binding list) treats a binding whose end has
+  passed (`expires_at <= clock_timestamp()`) as ended from that instant; the
+  list shows it `revoked` with `endReason: expired` and `revokedAt` equal to
+  its end, also before it is marked.
+- **Marked and audited by the worker.** The maintenance task
+  `access.bindings_expire` (every minute, at most 500 per run) marks lapsed
+  bindings `revoked` with reason `expired` and writes one
+  `access.role_binding.expired` event per binding (`system:worker`; the
+  identity, its pseudonymous label, role, scope, end; the target as subject
+  for a target scope) in the same transaction. A new binding planned into the
+  slot of a lapsed one marks it first, in the creating transaction.
+- **Guarded by the Control Store.** The end is written once by the creating
+  operation, lies after the creation time and at most 366 days ahead, and
+  never changes; the reason `expired` is admitted only once the end has
+  passed (trigger `role_bindings_expiry_guard`, `EXU06`).
+- **A plan that outlives its end** (applied after it) is stale: the binding
+  check `expiresAt` fails and apply answers `PLAN_STALE`. The end counts from
+  planning, also while the operation waits for an approval (REV-ACC R-13): a
+  long wait shortens the access, and an operation released after the end does
+  not create the binding (the binding check fails at dispatch, and the
+  Control Store refuses a past end). The Web App's hint says so.
+- **Incident preset** (`purpose: incident`, server-enforced): one target, the
+  role `viewer`, `operator` or `developer` (the only built-in roles below
+  `admin`; `developer` is the one that reads rows), an end within 24 hours and
+  a `reason` (at most 500 characters, untrusted, stored in the plan and its
+  audit) that holds a letter or digit once white space and format characters
+  such as zero-width spaces are removed (`meaningfulText`, the same check in
+  the server and the Web App; REV-ACC R-5). Anything else is `VALIDATION_FAILED`. A narrower "read rows
+  only" role does not exist yet ([OD-95](../00-product/open-decisions.md#od-95-time-bound-access-defaults)).
+- **The applier at dispatch.** An access operation re-checks the live
+  authority of the person who applied it before it starts (D-25, OD-85
+  option (a) provisionally): an applier whose time-bound binding lapsed while
+  the operation waited (queued or awaiting an approval) gets `GRANT_REVOKED`
+  and nothing runs ([`operations-engine.md`](../02-control-plane/operations-engine.md)).
+- **Without an end** a binding that reaches production stays possible (owner
+  decision of the maturation order) and is flagged in the access review
+  ([§3.3](#33-access-review)).
+
+### 3.3 Access review
+
+**[DECIDED]** (maturation initiative, 2026-12-05, UXT-3 F-2) `GET
+/api/v1/access-review` (action `access_review.list`, permission
+`access.read`, people only) lists the **live** role bindings that reach
+production, each page read in one statement at one database instant
+(`observedAt`; REV-ACC R-3): who holds the
+binding (identity id, kind, pseudonymous label, display name, state), the
+role and scope with the scope's registry name, who granted it (the actor of
+the creating operation; none for the bootstrap owner), since (`createdAt`)
+and until (`expiresAt`, null without an end), the production targets it
+covers now (count and up to 50 paths) and flags for a reviewer: `no_end`,
+`global_scope`, `owner_role`, `service_account`. Bindings without an end come
+first. A binding reaches production when its scope is global, a product or
+project whose product has a production environment, a production
+environment, or a production target (live, not decommissioned).
+`reach=all` lists every live binding. Pages: `limit` 1 to 500 (default
+200); the server reads `limit + 1` rows, and `nextCursor` is set exactly when
+more exist (REV-ACC R-2; the Web App shows "more exist" and loads the next
+page). A later page is its own instant. **Use of a binding is not recorded**:
+`lastUsedAt` is always null and `lastUseRecorded` false, so the page says
+"not recorded" instead of inventing a time (a per-binding use record would be
+a write on every authorized request; not built, [OD-95](../00-product/open-decisions.md#od-95-time-bound-access-defaults)).
+
 ## 4. OAuth scopes
 
 **[DECIDED]** Scopes are what a **client** may do on the identity's behalf. They
@@ -440,7 +522,7 @@ global binding and a two-tier CLI grant).
 | Action | Allowed client kinds |
 |---|---|
 | Approve plans | Web App session (with re-auth) |
-| Activate break-glass, apply break-glass plans | Web App or first-party CLI with human session (re-auth) |
+| Activate break-glass, apply break-glass plans | Web App or first-party CLI with human session (re-auth within 120 s to activate; a re-authentication or CLI step-up within 300 s to accept a plan under a grant). **[IMPLEMENTED]** (maturation BG) the CLI activates through a browser-confirmed step-up (`POST /step-ups` with `action: breakglass.activate`, ADR-0026), bound to the person, the client and the grant and redeemed once; revocation (`breakglass.revoke_own`, `breakglass.revoke`) needs no re-authentication |
 | Force-release a lock domain (`operation.force_release`, permission `operations.recover`) | Web App or first-party CLI with human session (re-auth); never MCP, never a service account |
 | Apply `critical` plans (restore, decommission, placement move, and every plan whose kind decides its class by content and stored `critical`) | Web App or CLI, human |
 | Raw statement view | Web App |
@@ -481,6 +563,13 @@ How it is implemented:
 - Approving needs the plan hash the person reviewed (another hash refuses
   with `PLAN_STALE`); a self-approval needs `acknowledgeSelfApproval: true`
   (`SELF_APPROVAL_UNACKNOWLEDGED`); `approval.self-approval` may forbid it.
+- **[DECIDED]** (maturation D-7) The plan's own person may give the
+  self-approval with the apply (`selfApprove` on `plan.apply`): one request,
+  one proof, one transaction; `approval.approve` is authorized for the same
+  caller and subject, and the approval guard checks the row as for a
+  separate approval. Web App session, non-critical plan, exactly one
+  approval required; otherwise `SELF_APPROVAL_TWO_STEP` and nothing applied
+  ([operations-engine.md §6](../02-control-plane/operations-engine.md#6-approvals-and-re-authentication)).
 - Enough live approvals queue the operation at once, unless one of them is
   a cooling `critical` self-approval: then the actor applies again after
   `not_before` (`APPROVAL_COOLING_PERIOD` before), in the Web App also for a
@@ -496,6 +585,63 @@ How it is implemented:
   covering the plan's subject count; an approver who lost the role no
   longer counts. Approvals never override `deny`.
 - A rejection cancels the operation; one decision per person and operation.
+- **[DECIDED]** (maturation D-9) Batch approval: up to 25 alike operations
+  (one kind family, class and tier, never `critical`) in one Web App
+  decision with one proof; each is authorized with `approval.approve_batch`
+  at its plan's subject and inserted through the approval guard as a single
+  approval; all or nothing ([operations-engine.md §6](../02-control-plane/operations-engine.md#6-approvals-and-re-authentication)).
+
+### 6.2 Authorization windows (maturation D-8, 2026-12-05)
+
+**[DECIDED]** With one fresh proof a person authorizes the apply of an
+explicit set of their own active plans (`POST /authorization-windows`):
+
+- **Bound to** the identity; the Web App session and its passkey or TOTP
+  re-authentication event (at most 300 s old, checked again by the Control
+  Store guard on the database clock), or the person's own first-party CLI
+  grant and a step-up confirmed for exactly this set (binding version 2,
+  `exponetdb/step-up/v2`, which adds the set's digest; version 1 is
+  unchanged); the list of `(planId, planHash)`; the strongest class of the
+  set (never `critical`); the set's tiers; the action `plan.apply`; at most
+  15 minutes and 25 plans (rule `authorization.window-limits`, raising a
+  cap lowers safety, owner-only); one use per listed plan.
+- **Consumed** by `plan.apply` only when the request carries no fresh proof
+  of its own and the plan's apply needs one: the window must list the plan
+  at its current hash, cover its class and tier, be unrevoked, unexpired and
+  not used up (database clock), and belong to the same identity and the
+  same session or CLI grant. It then stands for the proof in the central
+  engine (`freshProof`) and in the accept step's `requirementMet`; the use
+  is counted in the same transaction (`authorization_window.used`, besides
+  `operation.accepted`). Anything that does not match asks for a proof as
+  before. It never satisfies an approval, never a cooling period, never a
+  critical plan, and never another person's plan.
+- **Revocable** at once (`POST /authorization-windows/{id}/revoke`);
+  creation, use and revocation are audited. MCP and REST clients other than
+  the person's own CLI never create or use one.
+- The plan list is written only in the window's creating transaction; a
+  window never changes what it was created with, is never deleted, and its
+  plans are each marked used once (bundle `authorization-windows`).
+
+### 6.3 Unattended CLI grants (maturation D-12, 2026-12-05)
+
+**[DECIDED]** A person's first-party CLI grant used without a proof of
+presence is treated as **unattended** for production writes: the server
+refuses `plan.apply` of an active plan whose recorded tier is production,
+or which names a target, cluster, node or server of unknown tier, from the
+person's CLI grant unless the request redeems a step-up receipt (ADR-0026)
+or a matching authorization window (§6.2) stands for the proof
+(`REAUTH_REQUIRED`); `--yes` is a local prompt and never suffices. The step
+-up request accepts such plans (`plan.apply` binding v1). Nonprod CLI
+applies are unchanged. A repeat of an already accepted plan only answers its
+operation and needs nothing. `PlanRead.confirmation` names the source
+`cli_production` and, when a live window covers the plan, the window.
+**Scope** (review REV-APR P3-1): the rule covers applies of stored plans;
+an inline production action such as `connections.cancel` (class `low`, one
+running statement) is outside it, a known limit proposed to the owner in
+the APR report. A window step-up from the CLI shows the person the plans it
+authorizes in the browser (§6.2, ADR-0026 addendum), and a policy change
+is never covered by a window. This closes the gap where a coding agent driving a
+person's logged-in CLI counted as the person (approval-ux §5.1).
 
 ## 7. Tests
 

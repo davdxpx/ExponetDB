@@ -92,8 +92,13 @@ export interface OperationKind {
   ): Promise<readonly ChangedBinding[]>
   execute(ctx: ExecutionContext): Promise<ExecutionOutcome>
   verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'>
-  /** After a lost worker: what really happened? Never re-executes. */
-  reconcile(ctx: ExecutionContext): Promise<'applied' | 'not_applied' | 'unknown'>
+  /**
+   * After a lost worker: what really happened? Never re-executes. `partially_applied` when only
+   * part of the plan's work is there (STB-13), so the outcome is never overstated.
+   */
+  reconcile(
+    ctx: ExecutionContext,
+  ): Promise<'applied' | 'partially_applied' | 'not_applied' | 'unknown'>
   /** Optional summary of the plan content for audit `changes` (never secrets, never SQL text). */
   auditSummary?(plan: PlanRecord): JsonObject
 }

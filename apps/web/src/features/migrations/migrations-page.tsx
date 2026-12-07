@@ -22,6 +22,7 @@ import {
 import { LedgerSection, PendingSection } from './ledger-section.tsx'
 import { LegacyImportSection } from './legacy-import.tsx'
 import { PlansSection } from './plans-section.tsx'
+import { RevisionPurgeAction } from './recovery.tsx'
 import { PromoteSection, TimelineSection } from './timeline-section.tsx'
 
 const VIEW_LABEL: Readonly<Record<MigrationView, MessageKey>> = {
@@ -102,7 +103,10 @@ function MigrationCentre({
         ) : null}
         {view === 'pending' ? <PendingSection target={target} /> : null}
         {view === 'timeline' ? (
-          <TimelineSection projectId={target.projectId} environment={route.environment} />
+          <>
+            <TimelineSection projectId={target.projectId} environment={route.environment} />
+            <RevisionPurgeAction projectId={target.projectId} />
+          </>
         ) : null}
         {view === 'promote' ? (
           <PromoteSection projectId={target.projectId} environment={route.environment} />

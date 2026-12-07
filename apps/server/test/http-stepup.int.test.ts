@@ -1,5 +1,6 @@
 import { bootstrapOwner, totpCodeAt } from '@exponetdb/auth'
 import { SoftAuthenticator } from '@exponetdb/auth/testing'
+import { EXDB_LOCK_NAMESPACE, lockKey2 } from '@exponetdb/control-store'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { newId, systemClock } from '@exponetdb/kernel'
 import { initPki } from '@exponetdb/nodes'
@@ -16,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { composeAccess, workerKinds } from '../src/composition/access.ts'
 import type { ServeConfig } from '../src/config/env.ts'
 import { createPublicApp, httpMetrics } from '../src/interfaces/http/app.ts'
+import { placeTarget, registryWorld } from './support/node-world.ts'
 
 /**
  * CLI step-ups over HTTP (ADR-0026), real PostgreSQL 17: a person's
@@ -238,7 +240,7 @@ async function form(path: string, fields: Record<string, string>) {
 }
 
 /** The first-party CLI's loopback sign-in, driven through the owner's browser. */
-async function cliToken(): Promise<string> {
+async function cliToken(scopes: string = SCOPES): Promise<string> {
   await reauth()
   const verifier =
     'v'.repeat(20) + Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')
@@ -249,7 +251,7 @@ async function cliToken(): Promise<string> {
     response_type: 'code',
     client_id: 'exponetdb-cli',
     redirect_uri: CLI_REDIRECT,
-    scope: SCOPES,
+    scope: scopes,
     state: 'cli-state',
     code_challenge: challenge,
     code_challenge_method: 'S256',
@@ -264,7 +266,7 @@ async function cliToken(): Promise<string> {
   const decided = await owner.browser.call('POST', '/auth/oauth/consent', {
     request,
     decision: 'allow',
-    scopes: SCOPES.split(' '),
+    scopes: scopes.split(' '),
     tiers: ['nonprod', 'prod'],
     lifetimeDays: 30,
     acknowledgeProduction: true,
@@ -621,5 +623,171 @@ describe('CLI step-up (ADR-0026)', () => {
     const fresh = await cliToken()
     const refused = await cli(fresh, 'GET', '/api/v1/audit-events')
     expect([refused.status, refused.body.code]).toEqual([403, 'INSUFFICIENT_SCOPE'])
+  })
+})
+
+describe('break-glass activation from the CLI (maturation BG)', () => {
+  it('needs a browser-confirmed step-up bound to the person and the grant, redeemed once', async () => {
+    const world = await registryWorld(db)
+    const target = await placeTarget(db, world, 'prod')
+    const token = await cliToken(`${SCOPES} breakglass.activate policy.manage`)
+    const body = {
+      rules: ['migration.staging-evidence'],
+      reason: 'Staging is unreachable; the hotfix is planned from the CLI.',
+      acknowledgeDegradedNotification: true,
+    }
+    const bare = await cli(token, 'POST', `/api/v1/targets/${target}/break-glass-grants`, body)
+    expect(bare.body.code).toBe('REAUTH_REQUIRED')
+    // A step-up for an activation must name the activation it confirms (REV-BG F-3).
+    const unbound = await cli(token, 'POST', '/api/v1/step-ups', { action: 'breakglass.activate' })
+    expect([unbound.status, unbound.body.code]).toEqual([422, 'VALIDATION_FAILED'])
+    const requested = await cli(token, 'POST', '/api/v1/step-ups', {
+      action: 'breakglass.activate',
+      activation: { targets: [target], request: body },
+    })
+    expect(requested.status, JSON.stringify(requested.body)).toBe(201)
+    // The confirmation page sees what is confirmed, never the reason.
+    const shown = await owner.browser.call('GET', `/api/v1/step-ups/${requested.body.id}`)
+    expect(shown.body.activation).toMatchObject({
+      targets: [{ targetId: target, tier: 'prod' }],
+      rules: ['migration.staging-evidence'],
+      durationMinutes: 30,
+      maxUses: 1,
+      basedOnPlanId: null,
+      degraded: true,
+      reasonLength: body.reason.length,
+    })
+    expect(JSON.stringify(shown.body)).not.toContain(body.reason)
+    await reauth()
+    expect((await confirm(requested.body.id, requested.body.userCode)).status).toBe(200)
+    // Other content than confirmed (here more uses) finds no receipt: an agent driving the CLI
+    // cannot choose what is activated after the person confirmed.
+    const swapped = await cli(
+      token,
+      'POST',
+      `/api/v1/targets/${target}/break-glass-grants`,
+      { ...body, maxUses: 3 },
+      requested.body.id,
+    )
+    expect(swapped.body.code).toBe('REAUTH_REQUIRED')
+    const granted = await cli(
+      token,
+      'POST',
+      `/api/v1/targets/${target}/break-glass-grants`,
+      body,
+      requested.body.id,
+    )
+    expect(granted.status, JSON.stringify(granted.body)).toBe(201)
+    expect(granted.body).toMatchObject({ notificationMode: 'degraded_acknowledged' })
+    const activation = await db.asSuperuser((c) =>
+      c.query('SELECT client_kind FROM breakglass.activations WHERE activation_id = $1', [
+        granted.body.activationId,
+      ]),
+    )
+    expect(activation.rows[0]?.client_kind).toBe('cli')
+    // The receipt is spent.
+    const again = await cli(
+      token,
+      'POST',
+      `/api/v1/targets/${target}/break-glass-grants`,
+      body,
+      requested.body.id,
+    )
+    expect(again.body.code).toBe('REAUTH_REQUIRED')
+    // The person's own reads work from the CLI (break-glass list, availability, notifications).
+    const own = await cli(token, 'GET', '/api/v1/me/break-glass-grants')
+    expect(own.status, JSON.stringify(own.body)).toBe(200)
+    expect(own.body.items.map((g: { grantId: string }) => g.grantId)).toContain(
+      granted.body.grantId,
+    )
+    const availability = await cli(
+      token,
+      'GET',
+      `/api/v1/me/break-glass-availability?target=${target}`,
+    )
+    expect(availability.status, JSON.stringify(availability.body)).toBe(200)
+    expect(availability.body.permitted).toBe(true)
+    const inbox = await cli(token, 'GET', '/api/v1/me/notifications')
+    expect(inbox.status, JSON.stringify(inbox.body)).toBe(200)
+    const mine = inbox.body.items.find(
+      (n: { subject: { grantId: string } }) => n.subject.grantId === granted.body.grantId,
+    )
+    expect(mine).toBeDefined()
+    expect(
+      (await cli(token, 'POST', `/api/v1/me/notifications/${mine.notificationId}/acknowledge`))
+        .status,
+    ).toBe(200)
+    // Revoking the own grant needs no step-up.
+    const revoked = await cli(
+      token,
+      'POST',
+      `/api/v1/me/break-glass-grants/${granted.body.grantId}/revoke`,
+      {},
+    )
+    expect([revoked.status, revoked.body.state]).toEqual([200, 'revoked'])
+  })
+  it('N-2: a CLI activation whose grant is revoked before its lock check refuses, and leaves no grant', async () => {
+    const world = await registryWorld(db)
+    const target = await placeTarget(db, world, 'prod')
+    const token = await cliToken(`${SCOPES} breakglass.activate policy.manage`)
+    const grant = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT grant_id, identity_id FROM oauth.grants
+          WHERE kind = 'delegated' AND client_kind = 'cli' AND state = 'active'
+          ORDER BY created_at DESC LIMIT 1`,
+      ),
+    )
+    const grantId = grant.rows[0]?.grant_id as string
+    const identityId = grant.rows[0]?.identity_id as string
+    const body = {
+      rules: ['migration.staging-evidence'],
+      reason: 'Staging is unreachable; the hotfix is planned from the CLI under a race.',
+      acknowledgeDegradedNotification: true,
+    }
+    const requested = await cli(token, 'POST', '/api/v1/step-ups', {
+      action: 'breakglass.activate',
+      activation: { targets: [target], request: body },
+    })
+    expect(requested.status, JSON.stringify(requested.body)).toBe(201)
+    await reauth()
+    expect((await confirm(requested.body.id, requested.body.userCode)).status).toBe(200)
+    const before = await db.asSuperuser((c) =>
+      c.query('SELECT count(*)::int AS n FROM breakglass.grants WHERE identity_id = $1', [
+        identityId,
+      ]),
+    )
+    await db.asSuperuser(async (c) => {
+      await c.query('SELECT pg_advisory_lock($1::int, $2::int)', [
+        EXDB_LOCK_NAMESPACE,
+        lockKey2(`breakglass/activate/${identityId}`),
+      ])
+      const pending = cli(
+        token,
+        'POST',
+        `/api/v1/targets/${target}/break-glass-grants`,
+        body,
+        requested.body.id,
+      )
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      // The person revokes the CLI's grant elsewhere; it commits while the activation waits.
+      await c.query(
+        `UPDATE oauth.grants SET state = 'revoked', revoked_at = clock_timestamp(),
+                revoke_reason = 'owner', revoked_by_identity_id = identity_id
+          WHERE grant_id = $1`,
+        [grantId],
+      )
+      await c.query('SELECT pg_advisory_unlock($1::int, $2::int)', [
+        EXDB_LOCK_NAMESPACE,
+        lockKey2(`breakglass/activate/${identityId}`),
+      ])
+      const result = await pending
+      expect([result.status, result.body.code]).toEqual([403, 'PERMISSION_DENIED'])
+    })
+    const after = await db.asSuperuser((c) =>
+      c.query('SELECT count(*)::int AS n FROM breakglass.grants WHERE identity_id = $1', [
+        identityId,
+      ]),
+    )
+    expect(after.rows[0]?.n).toBe(before.rows[0]?.n)
   })
 })

@@ -95,6 +95,18 @@ export interface LintFinding {
   readonly factsUnavailable: boolean
   /** The project lowered the rule's level (shown in plans). */
   readonly lowered: { readonly from: LintLevel; readonly to: LintLevel } | null
+  /**
+   * The finding blocks a production plan of the same bundle (maturation F-02):
+   * equal to `blocking` on a production lint, and the warning a staging plan
+   * carries so a production-only refusal is never a surprise.
+   */
+  readonly blocksProduction: boolean
+  /**
+   * The rule's configured level when this tier escalated it to `error`
+   * (maturation F-02: a blocking finding is always an error; a `warn` is
+   * never blocking); null otherwise.
+   */
+  readonly escalatedFrom: LintLevel | null
 }
 
 export interface VerifyCheck {
@@ -308,19 +320,22 @@ class Rules {
         if (level === 'off') return
         const lowered = levelRank(level) < levelRank(r.level) ? { from: r.level, to: level } : null
         const large = at.large ?? null
-        const blocking =
+        const blocksOn = (tier: Tier): boolean =>
           level === 'info' || (lowered !== null && level !== 'error')
             ? false
             : r.blocking === 'always'
               ? true
               : r.blocking === 'prod'
-                ? this.#tier === 'prod'
+                ? tier === 'prod'
                 : r.blocking === 'prod_large'
-                  ? this.#tier === 'prod' && large !== false
+                  ? tier === 'prod' && large !== false
                   : false
+        const blocking = blocksOn(this.#tier)
+        // A blocking finding is an error on this tier; the configured level is kept beside it.
+        const escalatedFrom: LintLevel | null = blocking && level !== 'error' ? level : null
         out.push({
           rule: id,
-          level,
+          level: escalatedFrom === null ? level : 'error',
           blocking,
           message,
           remediation: r.remediation,
@@ -332,6 +347,8 @@ class Rules {
           ...(at.code === undefined ? {} : { code: at.code }),
           factsUnavailable: at.factsUnavailable ?? (r.blocking === 'prod_large' && large === null),
           lowered,
+          blocksProduction: blocksOn('prod'),
+          escalatedFrom,
         })
       },
     }
@@ -368,7 +385,7 @@ function isLarge(
   searchPath: readonly string[],
   createdHere: ReadonlySet<string>,
 ): boolean | null {
-  if (createdHere.has(key(ref.schema, ref.name)) || createdHere.has(ref.name)) return false
+  if (createdHere.has(key(ref.schema ?? searchPath[0] ?? null, ref.name))) return false
   const facts = relationFacts(ctx.catalog, ref, searchPath)
   if (facts === undefined) return null
   const bytes = ctx.project?.lint?.sizeThreshold?.bytes ?? DEFAULT_THRESHOLD.bytes
@@ -437,6 +454,15 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
   const forbiddenSchemas = new Set(ctx.project?.lint?.forbiddenSchemas ?? [])
   const forbiddenFunctions = new Set(ctx.project?.lint?.forbiddenFunctions ?? [])
 
+  // New tables without a GRANT in their own bundle, and the tables each bundle grants on.
+  const ungranted: {
+    migrationId: string
+    findings: LintFinding[]
+    table: string
+    statement: StatementFacts
+  }[] = []
+  const grantsBy = new Map<string, ReadonlySet<string>>()
+
   for (const input of inputs) {
     const findings: LintFinding[] = []
     const result = validateBundle(input)
@@ -466,6 +492,13 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       execution?: { searchPath?: string[]; lockTimeout?: number }
     }
     const searchPath = canonical.execution?.searchPath ?? []
+    // pg_temp (pg_temp_N) in the search path makes creates and resolution session-private.
+    const tempEntry = searchPath.find((p) => /^pg_temp(_\d+)?$/.test(p))
+    if (tempEntry !== undefined) {
+      emit('search_path_temporary_schema', `execution.searchPath names ${tempEntry}.`, {
+        file: 'migration.yaml',
+      })
+    }
     const up = normalizeSqlSource(input.files.get('up.sql') ?? new Uint8Array())
     const upText = up.ok ? up.value : ''
     // The bundles of a request share one parse budget (VC-014): each analysis is kept in the report.
@@ -538,14 +571,19 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
     }
 
     // ----- statements of up.sql -----
-    const created = new Set<string>(createdInRequest)
-    for (const s of statements) {
-      if (s.details.createdTable !== undefined) {
-        created.add(key(s.details.createdTable.schema, s.details.createdTable.name))
-        created.add(s.details.createdTable.name)
-      }
-    }
-    for (const c of created) createdInRequest.add(c)
+    // Tables new as each statement runs (REV-MIG P1-1, round 3 R3-1): only an unconditional
+    // CREATE TABLE makes a name new; a DROP, a rename or move away, a table moved in and a
+    // procedural statement end it. `created` is replaced per statement in the loop below.
+    const requestCreated = [...createdInRequest]
+    let created: ReadonlySet<string> = new Set(requestCreated)
+    const finalCreated = newTablesAt(
+      statements,
+      searchPath,
+      Number.MAX_SAFE_INTEGER,
+      requestCreated,
+    )
+    createdInRequest.clear()
+    for (const c of finalCreated) createdInRequest.add(c)
     const transactional = m.execution.transactional
     const autocommit = statements.filter((s) => s.autocommitOnly)
     // Tables whose ACCESS EXCLUSIVE or SHARE ROW EXCLUSIVE lock an earlier statement of this
@@ -564,6 +602,7 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
           { statement: s },
         )
       }
+      created = newTablesAt(statements, searchPath, s.index, requestCreated)
       const table = tableOf(s)
       const large = table === null ? null : isLarge(ctx, table, searchPath, created)
       // Columns of this statement's SET NOT NULL that nothing proves (also used by unsafe_not_null).
@@ -673,7 +712,7 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       if (
         s.details.constraintValidated === true &&
         table !== null &&
-        !created.has(key(table.schema, table.name)) &&
+        !created.has(key(table.schema ?? searchPath[0] ?? null, table.name)) &&
         large !== false
       ) {
         emit(
@@ -826,13 +865,10 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       }
       const granted = statements.some((x) => (x.details.grantOnTables ?? []).some((g) => same(g)))
       if (!granted && (grantSchemas.size === 0 || (schema !== null && grantSchemas.has(schema)))) {
-        emit(
-          'table_without_grant',
-          `${key(schema, t.name)} has no explicit GRANT in this migration.`,
-          {
-            statement: s,
-          },
-        )
+        // Decided after the graph: a GRANT in a later bundle of this request that depends on this
+        // one also counts (maturation F-03); until then the table exists without grants, which
+        // denies access rather than widening it.
+        ungranted.push({ migrationId: m.id, findings, table: key(schema, t.name), statement: s })
       }
     }
     // Transactional mode against the content.
@@ -1009,7 +1045,15 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       statements,
       rollbackStatements,
       compatibility: { declared: declaredClass, observed, flags },
-      lockSeverity: worstSeverity(statements.flatMap((s) => s.locks.map((l) => l.severity))),
+      // Maturation F-12: a lock on a table this transaction created is invisible to every other
+      // session until COMMIT, so it does not count towards the bundle's lock severity.
+      lockSeverity: worstSeverity(
+        statements.flatMap((s) =>
+          s.locks
+            .filter((l) => !(transactional && onNewTable(statements, searchPath, s.index, l.on)))
+            .map((l) => l.severity),
+        ),
+      ),
       autocommitStatements: autocommit.length,
       coverage: {
         derived: statements.filter((s) => s.coverage === 'derived').length,
@@ -1026,6 +1070,16 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
       findings,
     }
     validated.push({ report, bundle, findings })
+    grantsBy.set(
+      m.id,
+      new Set(
+        statements.flatMap((x) =>
+          (x.details.grantOnTables ?? []).map((g) =>
+            key(g.schema ?? searchPath[0] ?? null, g.name),
+          ),
+        ),
+      ),
+    )
   }
 
   // ----- the graph over the submitted bundles and the known stream -----
@@ -1123,6 +1177,25 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
     }
   }
 
+  // ----- new tables without a grant: a later, dependent bundle of the request may grant -----
+  for (const u of ungranted) {
+    const g = graph
+    const grantedLater =
+      g !== undefined &&
+      [...grantsBy].some(
+        ([id, tables]) =>
+          id !== u.migrationId && tables.has(u.table) && g.ancestors(id).includes(u.migrationId),
+      )
+    if (grantedLater) continue
+    rules
+      .emitter(u.migrationId, u.findings)
+      .emit(
+        'table_without_grant',
+        `${u.table} is created without an explicit GRANT. Add the GRANT to up.sql of this same bundle (for example GRANT SELECT, INSERT, UPDATE, DELETE ON ${u.table} TO <application role>;), or to a later bundle that depends on this one and is planned together with it. A bundle applied on its own later does not clear this finding.`,
+        { statement: u.statement },
+      )
+  }
+
   for (const v of validated) reports.push(v.report)
   const all = [...graphFindings, ...reports.flatMap((r) => r.findings)]
   return {
@@ -1142,6 +1215,73 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
     warnings: all.filter((f) => f.level === 'warn').length,
     blocking: all.some((f) => f.blocking),
   }
+}
+
+/**
+ * Whether a lock of statement `index` is on a table an unconditional CREATE TABLE of the same
+ * bundle created at or before it (maturation F-12; IF NOT EXISTS never counts, REV-MIG P1-1). Only meaningful for a transactional bundle: there the new table is
+ * invisible to other sessions until COMMIT, so its locks wait for nobody.
+ */
+export function onNewTable(
+  statements: readonly StatementFacts[],
+  searchPath: readonly string[],
+  index: number,
+  on: string,
+): boolean {
+  const [a, b] = on.includes('.') ? (on.split('.', 2) as [string, string]) : [null, on]
+  return newTablesAt(statements, searchPath, index).has(key(a ?? searchPath[0] ?? null, b))
+}
+
+/**
+ * The tables (normalized `schema.name`) that are new as statement `index` runs (review REV-MIG
+ * round 3, R3-1), walking the bundle in order from `initial` (tables earlier bundles of the
+ * request created): an unconditional, persistent CREATE TABLE makes its name new, also for its
+ * own statement; after a statement, a DROP of the name or a rename or move away (RENAME TO, SET
+ * SCHEMA) ends it, a rename or move onto a name carries the moved table's newness there (an
+ * existing table moved in is not new), and a procedural statement (a DO block, a function call)
+ * ends every newness, because it can rename or move anything the analysis cannot see.
+ */
+export function newTablesAt(
+  statements: readonly StatementFacts[],
+  searchPath: readonly string[],
+  index: number,
+  initial: Iterable<string> = [],
+): Set<string> {
+  const norm = (schema: string | null, name: string) => key(schema ?? searchPath[0] ?? null, name)
+  const fresh = new Set<string>(initial)
+  for (const s of statements) {
+    if (s.index > index) break
+    const c = s.details.createdTable
+    if (c !== undefined && createsNewTable(s)) fresh.add(norm(c.schema, c.name))
+    if (s.index === index) break
+    if (s.procedural) {
+      fresh.clear()
+      continue
+    }
+    const moved = s.details.renamedTo
+    let carried = false
+    for (const o of s.objects) {
+      if (o.table !== undefined || (o.kind !== 'table' && o.kind !== 'relation')) continue
+      if (o.action !== 'drop' && o.action !== 'rename') continue
+      const was = fresh.delete(norm(o.schema, o.name))
+      if (o.action === 'rename') carried = carried || was
+    }
+    if (moved !== undefined) {
+      const to = norm(moved.schema, moved.name)
+      if (carried) fresh.add(to)
+      else fresh.delete(to)
+    }
+  }
+  return fresh
+}
+
+/**
+ * Whether a CREATE TABLE statement certainly creates a new table: an unconditional one (it fails
+ * when the table exists). `IF NOT EXISTS` and a create inside a conditional construct do not
+ * prove it: the table may exist, be visible and be large (review REV-MIG P1-1).
+ */
+function createsNewTable(s: StatementFacts): boolean {
+  return s.details.createdTable !== undefined && !s.conditionalForm && !s.conditional
 }
 
 function coveredByObject(s: StatementFacts, covered: ReadonlySet<string>): boolean {

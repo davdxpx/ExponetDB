@@ -77,6 +77,8 @@ export interface QueryHost {
     subject: SubjectRef,
     error: { readonly code: string },
   ): void
+  /** The engine's decision without throwing or auditing (D-MIG-5); absent: nothing is readable. */
+  allowed?(q: Queryable, action: string, caller: CallerLike, subject: SubjectRef): Promise<boolean>
 }
 
 export interface ReadParties {
@@ -278,6 +280,44 @@ export class QueryUseCases {
     return Array.isArray(sensitive)
       ? sensitive.filter((c): c is string => typeof c === 'string')
       : []
+  }
+
+  /**
+   * Whether this caller may read row values of this target as `sql_query` would (D-MIG-5,
+   * review REV-MIG round 2): the `query.run` authorization (permission and `data.read:<tier>`
+   * scope, a restricted grant's targets) and an allowing `data.read` rule (OD-13 (a):
+   * `humans_only` on production by default). A target with columns marked sensitive is never
+   * readable this way: a free-text value cannot be attributed to a column, so the masking could
+   * not be applied. No side effect: nothing is audited, nothing thrown; anything unknown is `false`.
+   */
+  async rowsReadable(caller: CallerLike, target: TargetRecord): Promise<boolean> {
+    if (isObserved(target) || this.#h.allowed === undefined) return false
+    const subject = { kind: 'target', targetId: target.targetId } as const
+    if (!(await this.#h.allowed(this.#h.store, 'query.run', caller, subject))) return false
+    const context = this.#h.policy()
+    if (context === undefined) return false
+    const parties = this.#h.parties(caller)
+    const decision = await evaluateRegistryPolicy(this.#h.store, context, {
+      kind: 'query.run',
+      actor: {
+        kind: parties.actor.kind,
+        identityId: parties.actor.identityId,
+        reauthAt: null,
+        client: parties.client.kind,
+      },
+      subject: {
+        targetId: target.targetId,
+        tier: target.tier,
+        productId: target.productId,
+        projectId: target.projectId,
+        environmentId: target.environmentId,
+      },
+      content: {},
+    })
+    const rule = decision.rules.find((r) => r.id === 'data.read')
+    if (rule === undefined || decision.decision !== 'allow' || rule.result !== 'pass') return false
+    const sensitive = rule.facts['sensitiveColumns']
+    return !(Array.isArray(sensitive) && sensitive.length > 0)
   }
 
   /** The `data.read` audit event; it must be written before anything is returned. */

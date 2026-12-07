@@ -1,15 +1,21 @@
 import { Button, Input } from '@exponetdb/ui'
-import { TierChip, UntrustedName } from '@exponetdb/ui-patterns'
+import {
+  ReadableView,
+  ResourceSheet,
+  ResourceSheetAlert,
+  TierChip,
+  UntrustedName,
+} from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
-import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
+import { type ReactNode, useId, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { usePlanAction } from '../../lib/api/plan-action.ts'
-import { t } from '../../lib/i18n/i18n.ts'
+import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { CreateButton } from '../../lib/ui/create-button.tsx'
 import { Field, holds, NativeSelect } from '../access/fields.tsx'
 import { ListView } from '../access/list-view.tsx'
-import { type StatusLine, StatusLines, useStatusLine } from '../access/status.tsx'
 import {
   byRank,
   changeOf,
@@ -25,21 +31,27 @@ import {
   productsQuery,
   SETTINGS_PAGE_LIMIT,
 } from './keys.ts'
-import { DISPLAY_NAME, SLUG } from './products-page.tsx'
+import { DISPLAY_NAME, SLUG } from './registry-names.ts'
 import { SettingsFrame } from './settings-frame.tsx'
 
 /**
  * `/settings/environments`: the environments of each product with their tier
  * (taken from the contract, never from a slug), their order and the evidence
- * chain a production change follows. A change of tier, evidence, order or
- * name, and a new environment, are plans (`registry.manage`); the review page
- * opens. A production environment carries the production chip.
+ * chain a production change follows. "New environment" in the header (and in
+ * a product's empty list, there with that product chosen) and a row's "Edit"
+ * open the resource sheet. A change of tier, evidence, order or name, and a
+ * new environment, are plans (`registry.manage`); the review page opens. A
+ * production environment carries the production chip.
  */
+type Sheet =
+  | { readonly kind: 'new'; readonly product: Product | undefined }
+  | { readonly kind: 'edit'; readonly product: Product; readonly environment: Environment }
+
 export function EnvironmentsPage(): ReactNode {
   const { client } = useApi()
   const me = useMe()
   const canManage = holds(me, 'registry.manage')
-  const line = useStatusLine()
+  const [sheet, setSheet] = useState<Sheet | undefined>(undefined)
   const products = useQuery(productsQuery(client))
   const readable = toReadable(products, {
     missing: (page) =>
@@ -51,8 +63,14 @@ export function EnvironmentsPage(): ReactNode {
     <SettingsFrame
       title={t('settings.environments.title')}
       description={t('settings.environments.description')}
+      actions={
+        canManage ? (
+          <CreateButton onClick={() => setSheet({ kind: 'new', product: undefined })}>
+            {t('settings.environments.new')}
+          </CreateButton>
+        ) : undefined
+      }
     >
-      <StatusLines line={line} />
       {canManage ? null : (
         <p className="text-sm text-foreground-light">{t('settings.registry.missing')}</p>
       )}
@@ -63,35 +81,47 @@ export function EnvironmentsPage(): ReactNode {
         permission="targets.read"
         isEmpty={(page) => page.items.length === 0}
         emptyTitle={t('settings.products.empty.title')}
-        emptyDescription={t('settings.products.empty.body')}
+        emptyDescription={t('settings.environments.noProducts')}
         onRetry={() => void products.refetch()}
         busy={products.isFetching}
       >
         {(page) => (
-          <div className="flex flex-col gap-8">
+          <div className="flex flex-col gap-10">
             {page.items.map((product) => (
               <ProductEnvironments
                 key={product.id}
                 product={product}
-                line={line}
                 canManage={canManage}
+                onNew={() => setSheet({ kind: 'new', product })}
+                onEdit={(environment) => setSheet({ kind: 'edit', product, environment })}
               />
             ))}
           </div>
         )}
       </ListView>
+      {sheet === undefined ? null : sheet.kind === 'edit' ? (
+        <EnvironmentSheet
+          product={sheet.product}
+          environment={sheet.environment}
+          onClose={() => setSheet(undefined)}
+        />
+      ) : (
+        <NewEnvironmentSheet initial={sheet.product} onClose={() => setSheet(undefined)} />
+      )}
     </SettingsFrame>
   )
 }
 
 function ProductEnvironments({
   product,
-  line,
   canManage,
+  onNew,
+  onEdit,
 }: {
   readonly product: Product
-  readonly line: StatusLine
   readonly canManage: boolean
+  readonly onNew: () => void
+  readonly onEdit: (environment: Environment) => void
 }): ReactNode {
   const { client } = useApi()
   const environments = useQuery(environmentsQuery(client, product.id))
@@ -120,31 +150,30 @@ function ProductEnvironments({
         isEmpty={(page) => page.items.length === 0}
         emptyTitle={t('settings.environments.empty.title')}
         emptyDescription={t('settings.environments.empty.body')}
+        emptyAction={
+          canManage ? (
+            <CreateButton onClick={onNew}>{t('settings.environments.new')}</CreateButton>
+          ) : undefined
+        }
         onRetry={() => void environments.refetch()}
         busy={environments.isFetching}
       >
-        {(page) => (
-          <div className="flex flex-col gap-3">
-            <Chains environments={page.items} />
-            {page.items.length === 0 ? null : (
-              <ul className="environment-list flex flex-col gap-2">
+        {(page) =>
+          page.items.length === 0 ? null : (
+            <div className="flex flex-col gap-3">
+              <Chains environments={page.items} />
+              <ul className="environment-list m-0 flex list-none flex-col divide-y divide-border p-0">
                 {byRank(page.items).map((environment) => (
                   <EnvironmentRow
                     key={environment.id}
-                    product={product}
                     environment={environment}
-                    siblings={page.items}
-                    line={line}
-                    canManage={canManage}
+                    onEdit={canManage ? () => onEdit(environment) : undefined}
                   />
                 ))}
               </ul>
-            )}
-            {canManage ? (
-              <EnvironmentForm product={product} siblings={page.items} line={line} />
-            ) : null}
-          </div>
-        )}
+            </div>
+          )
+        }
       </ListView>
     </section>
   )
@@ -170,94 +199,134 @@ function Chains({ environments }: { readonly environments: readonly Environment[
 }
 
 function EnvironmentRow({
-  product,
   environment,
-  siblings,
-  line,
-  canManage,
+  onEdit,
 }: {
-  readonly product: Product
   readonly environment: Environment
-  readonly siblings: readonly Environment[]
-  readonly line: StatusLine
-  readonly canManage: boolean
+  readonly onEdit: (() => void) | undefined
 }): ReactNode {
-  const [editing, setEditing] = useState(false)
-  const formId = useId()
   return (
     <li
-      className="flex flex-col gap-2 rounded-md border border-default p-3"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3 text-sm"
       data-environment={environment.id}
       data-tier={environment.tier}
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-        <span className="font-medium text-foreground">
-          <UntrustedName name={environment.displayName} label={t('settings.displayName')} />
-        </span>
-        <code className="font-mono text-xs text-foreground-light">{environment.slug}</code>
-        <TierChip tier={environment.tier} />
-        <span className="text-foreground-light">
-          {environment.evidenceFrom === null
-            ? t('settings.environments.evidence.none')
-            : t('settings.environments.evidence.from', { slug: environment.evidenceFrom })}
-        </span>
-        <span className="text-foreground-lighter">
-          {t('settings.environments.rank', { rank: environment.rank })}
-        </span>
-        <span className="text-foreground-lighter">
-          {t('settings.environments.revision', { revision: environment.revision })}
-        </span>
-        {canManage ? (
-          <Button
-            type="button"
-            variant="text"
-            size="tiny"
-            aria-expanded={editing}
-            aria-controls={formId}
-            onClick={() => setEditing((value) => !value)}
-          >
-            {editing ? t('settings.environments.edit.hide') : t('settings.environments.edit')}
-          </Button>
-        ) : null}
-      </div>
-      <div id={formId} hidden={!editing}>
-        {editing ? (
-          <EnvironmentForm
-            product={product}
-            siblings={siblings}
-            line={line}
-            environment={environment}
-          />
-        ) : null}
-      </div>
+      <span className="font-medium text-foreground">
+        <UntrustedName name={environment.displayName} label={t('settings.displayName')} />
+      </span>
+      <code className="font-mono text-xs text-foreground-light">{environment.slug}</code>
+      <TierChip tier={environment.tier} />
+      <span className="text-foreground-light">
+        {environment.evidenceFrom === null
+          ? t('settings.environments.evidence.none')
+          : t('settings.environments.evidence.from', { slug: environment.evidenceFrom })}
+      </span>
+      <span className="text-foreground-lighter">
+        {t('settings.environments.rank', { rank: environment.rank })}
+      </span>
+      <span className="text-foreground-lighter">
+        {t('settings.environments.revision', { revision: environment.revision })}
+      </span>
+      {onEdit === undefined ? null : (
+        <Button
+          type="button"
+          variant="default"
+          size="tiny"
+          className="ml-auto"
+          aria-haspopup="dialog"
+          aria-label={t('settings.environments.edit.label', { slug: environment.slug })}
+          onClick={onEdit}
+        >
+          {t('settings.environments.edit')}
+        </Button>
+      )}
     </li>
+  )
+}
+
+/**
+ * "New environment" from the header: the product is chosen in the sheet (or comes from the
+ * product's empty list); its environments are read for the evidence choices.
+ */
+function NewEnvironmentSheet({
+  initial,
+  onClose,
+}: {
+  readonly initial: Product | undefined
+  readonly onClose: () => void
+}): ReactNode {
+  const { client } = useApi()
+  const products = useQuery(productsQuery(client))
+  const [productId, setProductId] = useState(initial?.id ?? '')
+  const product = products.data?.items.find((item) => item.id === productId) ?? initial
+  const id = useId()
+  return (
+    <EnvironmentSheet
+      product={product}
+      onClose={onClose}
+      productField={(error, onChoose) => (
+        <ReadableView
+          readable={toReadable(products)}
+          what={t('settings.products.what')}
+          onRetry={() => void products.refetch()}
+          busy={products.isFetching}
+          headingLevel={3}
+          ready={(page) => (
+            <Field
+              id={`${id}-product`}
+              label={t('settings.environments.sheet.product')}
+              error={error}
+            >
+              <NativeSelect
+                id={`${id}-product`}
+                value={productId}
+                aria-invalid={error !== undefined}
+                options={[
+                  { value: '', label: t('settings.environments.sheet.product.placeholder') },
+                  ...page.items.map((item) => ({ value: item.id, label: item.slug })),
+                ]}
+                onChange={(event) => {
+                  setProductId(event.target.value)
+                  onChoose()
+                }}
+              />
+            </Field>
+          )}
+        />
+      )}
+    />
   )
 }
 
 const EMPTY: EnvironmentDraft = { displayName: '', tier: 'nonprod', evidenceFrom: '', rank: '' }
 
-/** A new environment (without `environment`) or a change of one, as a plan. */
-function EnvironmentForm({
+type Problems = Partial<Record<'product' | 'slug' | 'name' | 'rank' | 'form', string>>
+
+/** A new environment (without `environment`) or a change of one, as a plan, in the sheet. */
+function EnvironmentSheet({
   product,
-  siblings,
-  line,
   environment,
+  productField,
+  onClose,
 }: {
-  readonly product: Product
-  readonly siblings: readonly Environment[]
-  readonly line: StatusLine
+  readonly product: Product | undefined
   readonly environment?: Environment
+  /** The product choice of a new environment from the header (its error, and a reset hook). */
+  readonly productField?: (error: string | undefined, onChoose: () => void) => ReactNode
+  readonly onClose: () => void
 }): ReactNode {
   const { client } = useApi()
   const createPlan = usePlanAction()
   const id = useId()
+  const siblingsQuery = useQuery({
+    ...environmentsQuery(client, product?.id ?? ''),
+    enabled: product !== undefined,
+  })
+  const siblings = siblingsQuery.data?.items ?? []
   const [slug, setSlug] = useState('')
-  const [draft, setDraft] = useState<EnvironmentDraft>(
-    environment === undefined ? EMPTY : draftOf(environment),
-  )
-  const [errors, setErrors] = useState<Partial<Record<'slug' | 'name' | 'rank' | 'form', string>>>(
-    {},
-  )
+  const start = environment === undefined ? EMPTY : draftOf(environment)
+  const [draft, setDraft] = useState<EnvironmentDraft>(start)
+  const [errors, setErrors] = useState<Problems>({})
   const [busy, setBusy] = useState(false)
   const inFlight = useRef(false)
   const evidenceOptions = [
@@ -266,10 +335,16 @@ function EnvironmentForm({
       .filter((sibling) => sibling.id !== environment?.id)
       .map((sibling) => ({ value: sibling.slug, label: sibling.slug })),
   ]
+  const dirty =
+    slug !== '' ||
+    draft.displayName !== start.displayName ||
+    draft.tier !== start.tier ||
+    draft.evidenceFrom !== start.evidenceFrom ||
+    draft.rank !== start.rank
 
-  const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault()
-    const next: Partial<Record<'slug' | 'name' | 'rank' | 'form', string>> = {}
+  const submit = async (): Promise<void> => {
+    const next: Problems = {}
+    if (product === undefined) next.product = t('settings.environments.sheet.product.required')
     if (environment === undefined && !SLUG.test(slug.trim())) next.slug = t('settings.slug.invalid')
     if (!DISPLAY_NAME.test(draft.displayName.trim())) next.name = t('settings.displayName.invalid')
     if (draft.rank.trim() !== '' && !validRank(draft.rank)) next.rank = t('settings.rank.invalid')
@@ -284,10 +359,9 @@ function EnvironmentForm({
       next.form = t('settings.environments.edit.noChange')
     }
     setErrors(next)
-    if (Object.keys(next).length > 0 || inFlight.current) return
+    if (Object.keys(next).length > 0 || inFlight.current || product === undefined) return
     inFlight.current = true
     setBusy(true)
-    line.clear()
     try {
       if (environment === undefined || change === undefined) {
         const rank = draft.rank.trim()
@@ -312,7 +386,7 @@ function EnvironmentForm({
         )
       }
     } catch (error) {
-      line.fail(error)
+      setErrors({ form: describeError(error) })
     } finally {
       inFlight.current = false
       setBusy(false)
@@ -320,22 +394,43 @@ function EnvironmentForm({
   }
 
   return (
-    <form
-      className="environment-form flex flex-col gap-3"
-      noValidate
-      onSubmit={submit}
-      aria-label={
+    <ResourceSheet
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+      title={
+        environment === undefined
+          ? t('settings.environments.sheet.title')
+          : t('settings.environments.edit.title', { slug: environment.slug })
+      }
+      description={
+        environment === undefined
+          ? t('settings.environments.sheet.description')
+          : t('settings.environments.edit.description')
+      }
+      formLabel={
         environment === undefined
           ? t('settings.environments.create.title')
           : t('settings.environments.edit.form', { slug: environment.slug })
       }
+      submitLabel={
+        environment === undefined
+          ? t('settings.environments.create.submit')
+          : t('settings.environments.edit.submit')
+      }
+      onSubmit={submit}
+      pending={busy}
+      dirty={dirty}
+      formId={environment === undefined ? 'environment-create' : 'environment-edit'}
     >
-      {environment === undefined ? (
-        <h3 className="text-sm font-medium text-foreground">
-          {t('settings.environments.create.title')}
-        </h3>
-      ) : null}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="environment-form flex flex-col gap-4">
+        {productField === undefined
+          ? null
+          : productField(errors.product, () => {
+              setErrors((current) => ({ ...current, product: undefined }))
+              setDraft((current) => ({ ...current, evidenceFrom: '' }))
+            })}
         {environment === undefined ? (
           <Field
             id={`${id}-slug`}
@@ -384,6 +479,11 @@ function EnvironmentForm({
             }
           />
         </Field>
+        {draft.tier === 'prod' && environment?.tier !== 'prod' ? (
+          <p className="m-0 text-sm text-foreground-light">
+            {t('settings.environments.tier.prodNote')}
+          </p>
+        ) : null}
         <Field id={`${id}-evidence`} label={t('settings.environments.evidence')}>
           <NativeSelect
             id={`${id}-evidence`}
@@ -410,21 +510,10 @@ function EnvironmentForm({
           />
         </Field>
       </div>
-      {draft.tier === 'prod' && environment?.tier !== 'prod' ? (
-        <p className="text-sm text-foreground-light">{t('settings.environments.tier.prodNote')}</p>
+      {environment === undefined ? (
+        <p className="m-0 text-sm text-foreground-light">{t('resource.plan.note')}</p>
       ) : null}
-      {errors.form === undefined ? null : (
-        <p className="text-sm text-destructive" role="alert">
-          {errors.form}
-        </p>
-      )}
-      <div>
-        <Button type="submit" variant="default" size="small" loading={busy}>
-          {environment === undefined
-            ? t('settings.environments.create.submit')
-            : t('settings.environments.edit.submit')}
-        </Button>
-      </div>
-    </form>
+      <ResourceSheetAlert>{errors.form}</ResourceSheetAlert>
+    </ResourceSheet>
   )
 }

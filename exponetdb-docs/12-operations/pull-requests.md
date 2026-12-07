@@ -59,12 +59,12 @@ warning; the verdict still counts.
 | frozen history | yes | yes | `golden:history` against the pull request's base commit fails: a frozen Control Store bundle, a locked golden vector, a pinned MCP tool version or the frozen list itself changed (label `frozen-touch`) |
 | sections | no | yes | `Outcome`, `Changes`, `Gates` or `Rollback` is missing or empty; `Database / Control Store bundles` is empty although a bundle is added; `Contracts` is empty although `packages/contracts` changes. The other sections missing is a warning; "None." is a valid content |
 | constitution | yes | yes | a `Constitution-Exception:` line (in any letter case) is not `C-<n>: <reason>; expires: <…>; ADR: <link>` |
-| labels | yes | yes | never (a warning when `security` or `breaking` is set without the matching title, saying what the label still does) |
+| labels | yes | yes | never (a warning when `security` or `breaking` is set without the matching title, or `major-feature` on a title that is not `feat:`, saying what the label does) |
 | stacked | yes | yes | never (a warning) |
 
 ## 4. Labels
 
-`.github/labels.yml` is the single source (74 labels). The workflow
+`.github/labels.yml` is the single source (75 labels). The workflow
 `label-sync` creates and updates them when the file changes on `main`, every
 Monday at 05:23 UTC (a label edited or deleted by hand comes back) and by
 hand (inputs `dry_run`, `prune`; unlisted labels are deleted only with
@@ -77,7 +77,7 @@ hand (inputs `dry_run`, `prune`; unlisted labels are deleted only with
 | `size: …` | XS ≤ 10, S ≤ 100, M ≤ 400, L ≤ 1000, XL changed lines, without `bun.lock`, generated files, snapshots, golden data and images | PR checks |
 | `risk: …` | low (docs, tests, tooling), medium (shipped code), high (auth, policy, secrets, audit, contracts, Control Store bundles, migration engine, node helper and capabilities, gateway, Dockerfile, workflows, or a breaking or security change) | PR checks |
 | flags | `control-store: bundle`, `contracts: change`, `frozen-touch` (always red), `stacked` | PR checks (added and removed) |
-| release | `breaking`, `security` (also added from the title, never removed), `breaking: <component>` (narrows a breaking change), `major: <component>` (the deliberate next major of one component; ends a pre-release), `version: minor`, `release: now`, `release: hold`, `changelog: skip` | people; read by the release train at the cut, so they may be set after the merge ([`versioning.md` §3](./versioning.md#3-version-rules-decided)) |
+| release | `breaking`, `security` (also added from the title, never removed), `breaking: <component>` (narrows a breaking change), `major: <component>` (the deliberate next major of one component; ends a pre-release), `major-feature` (a `feat` that opens its own functional area: `exponetdb` MAJORFEATURE+1; the opening session may set it, the owner removes it on disagreement), `version: minor`, `release: now`, `release: hold`, `changelog: skip` | people; read by the release train at the cut, so they may be set after the merge ([`versioning.md` §3](./versioning.md#3-version-rules-decided)) |
 | process | `blocked`, `needs-decision`, `needs-triage` | people, issue forms |
 | issue kinds | `kind: bug`, `kind: feature`, `kind: open-decision`, `kind: follow-up`, `kind: tech-debt`, `kind: ops` | issue forms |
 

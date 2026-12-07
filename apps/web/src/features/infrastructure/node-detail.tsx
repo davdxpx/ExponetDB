@@ -17,7 +17,6 @@ import {
   ObservedTime,
   ReadableView,
   TierChip,
-  TypedConfirmDialog,
   UntrustedName,
 } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
@@ -27,17 +26,19 @@ import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { NotFoundPage } from '../../shell/not-found.tsx'
+import { CreatePlanButton } from '../plans/create-plan-button.tsx'
 import { usePlanRequest } from './actions.ts'
 import { isNodeId, nodeJobsQuery, nodeQuery, serverQuery } from './keys.ts'
+import { clusterPath, isKeyId, keyList, NODE_CERT_WARNING_HOURS, nodeIsTerminal } from './model.ts'
 import {
-  clusterPath,
-  isKeyId,
-  keyList,
-  NODE_CERT_WARNING_HOURS,
-  nodeIsTerminal,
-  serverPath,
-} from './model.ts'
-import { ClockSkew, Expiry, InfraPage, InfraSection, NodeStateBadge, ObjectLink } from './parts.tsx'
+  ClockSkew,
+  Expiry,
+  InfraPage,
+  InfraSection,
+  NodeStateBadge,
+  ObjectLink,
+  ServerRef,
+} from './parts.tsx'
 
 /**
  * `/infrastructure/nodes/<nod_…>` (information-architecture.md §2.3): the
@@ -163,11 +164,7 @@ function NodeStatusView({
             label: t('infra.nodes.column.server'),
             value: (
               <span className="inline-flex flex-wrap items-center gap-2">
-                <ObjectLink
-                  href={serverPath(node.serverId)}
-                  text={node.serverId}
-                  label={t('infra.nodes.column.server')}
-                />
+                <ServerRef serverId={node.serverId} label={t('infra.nodes.column.server')} />
                 {tier === undefined ? null : tier === null ? (
                   <span className="text-xs text-foreground-light">
                     {t('infra.tier.noneDerived')}
@@ -407,53 +404,43 @@ function NodeOperations({
   readonly node: NodeStatus
   readonly tier: 'prod' | 'nonprod'
 }): ReactNode {
-  const request = usePlanRequest()
+  const { client } = useApi()
   if (nodeIsTerminal(node.state)) {
     return <p className="text-sm text-foreground-light">{t('infra.node.operations.terminal')}</p>
   }
   return (
     <div className="flex flex-col gap-6">
       <ConfigUpdateForm nodeId={node.id} />
-      <div className="flex flex-wrap gap-2">
-        <TypedConfirmDialog
-          trigger={
-            <Button id="node-revoke" variant="danger" size="small">
-              {t('infra.node.revoke.button')}
-            </Button>
-          }
-          title={t('infra.node.revoke.title')}
-          description={t('infra.node.revoke.description')}
-          actionLabel={t('infra.node.revoke.action')}
-          destructive
-          tier={tier}
-          expectedText={node.id}
-          onConfirm={() =>
-            request((client) =>
-              client.operation('planNodeRevocation', { params: { nodeId: node.id }, body: {} }),
-            )
-          }
-        />
-        <TypedConfirmDialog
-          trigger={
-            <Button id="node-decommission" variant="danger" size="small">
-              {t('infra.node.decommission.button')}
-            </Button>
-          }
-          title={t('infra.node.decommission.title')}
-          description={t('infra.node.decommission.description')}
-          actionLabel={t('infra.node.decommission.action')}
-          destructive
-          tier={tier}
-          expectedText={node.id}
-          onConfirm={() =>
-            request((client) =>
-              client.operation('planNodeDecommissioning', {
-                params: { nodeId: node.id },
-                body: {},
-              }),
-            )
-          }
-        />
+      {/* Creating either plan changes nothing (approval-ux P5); its Apply dialog asks for the node id typed. */}
+      <div className="flex flex-wrap items-start gap-6">
+        <div className="flex max-w-sm flex-col gap-1">
+          <CreatePlanButton
+            id="node-revoke"
+            variant="danger"
+            size="small"
+            label={t('infra.node.revoke.button')}
+            data-tier={tier}
+            create={() =>
+              client.operation('planNodeRevocation', { params: { nodeId: node.id }, body: {} })
+            }
+          />
+          <p className="m-0 text-xs text-foreground-light">{t('infra.node.revoke.description')}</p>
+        </div>
+        <div className="flex max-w-sm flex-col gap-1">
+          <CreatePlanButton
+            id="node-decommission"
+            variant="danger"
+            size="small"
+            label={t('infra.node.decommission.button')}
+            data-tier={tier}
+            create={() =>
+              client.operation('planNodeDecommissioning', { params: { nodeId: node.id }, body: {} })
+            }
+          />
+          <p className="m-0 text-xs text-foreground-light">
+            {t('infra.node.decommission.description')}
+          </p>
+        </div>
       </div>
     </div>
   )
