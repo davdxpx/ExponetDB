@@ -75,7 +75,7 @@ const TS = (column: string, alias = column) =>
   `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ${alias}`
 
 const APPROVAL_COLUMNS = `approval_id, operation_id, plan_id, plan_hash, approver_identity_id, decision,
-  self_approval, cooling_seconds, ${TS('decided_at')}, ${TS('not_before')}`
+  self_approval, cooling_seconds, ${TS('decided_at')}, ${TS('not_before')}, reason`
 
 function approvalFromRow(row: Row): ApprovalView {
   const id = row.text('approval_id')
@@ -102,6 +102,7 @@ function approvalFromRow(row: Row): ApprovalView {
     selfApproval: row.bool('self_approval'),
     decidedAt: row.text('decided_at'),
     notBefore: row.text('not_before'),
+    reason: row.textOrNull('reason'),
   }
 }
 
@@ -419,6 +420,7 @@ async function record(
   decision: 'approved' | 'rejected',
   coolingSeconds: number,
   policyVersion: string,
+  reason: string | null = null,
 ): Promise<ApprovalView> {
   if (session.reauthEventId === null) {
     throw new AuthError('REAUTH_REQUIRED')
@@ -431,9 +433,9 @@ async function record(
         `INSERT INTO approvals.plan_approvals
            (approval_id, operation_id, plan_id, plan_hash, approver_identity_id, approver_session_id,
             approver_client, decision, self_approval, reauth_event_id, cooling_seconds, policy_version,
-            decided_at, not_before)
+            decided_at, not_before, reason)
          VALUES ($1, $2, $3, $4, $5, $6, 'web', $7, false, $8, $9, $10, clock_timestamp(),
-                 clock_timestamp() + make_interval(secs => $9::int))
+                 clock_timestamp() + make_interval(secs => $9::int), $11)
          RETURNING ${APPROVAL_COLUMNS}`,
         [
           approvalId,
@@ -446,6 +448,7 @@ async function record(
           session.reauthEventId,
           coolingSeconds,
           policyVersion,
+          reason,
         ],
       ),
     )
@@ -564,9 +567,11 @@ export async function reject(
   context: AccessPolicyContext,
   session: SessionContext,
   operationId: OperationId,
-  input: { readonly planHash: string },
+  input: { readonly planHash: string; readonly reason?: string | undefined },
 ): Promise<ApprovalOutcome> {
   const { operation, plan } = await pendingOperation(tx, operationId)
+  // UXT-5 N2: the reason in the person's words, kept with the decision (never changed after).
+  const reason = input.reason === undefined || input.reason.trim() === '' ? null : input.reason
   if (input.planHash !== plan.planHash) {
     throw new AuthError('PLAN_STALE', {
       details: { planId: plan.planId, changedBindings: [{ binding: 'planHash' }] },
@@ -583,6 +588,7 @@ export async function reject(
     'rejected',
     0,
     decision.policyVersion,
+    reason,
   )
   const canceled = await transitionOperation(
     tx,
@@ -607,6 +613,7 @@ export async function reject(
       phase: 'completed',
       actor: humanActor(session, session.reauthAt),
       client: webClient(session.sessionId),
+      ...(reason === null ? {} : { reason }),
       refs: {
         operationId: operation.operationId,
         planId: plan.planId,

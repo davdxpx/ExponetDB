@@ -112,6 +112,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-92 | A plan for credential submissions (UXT-2 F5) | **open**, proposal | submitting a role password through the write-only endpoint needs no plan and no confirmation although a wrong value can cut the worker off; proposal: show what it replaces and confirm in the Web App (raising only; a plan would change the write-only flow, so it is asked first) | nothing blocked | yes |
 | OD-93 | Typing the same subject at apply and at approve (UXT-4 F10) | **open**, proposal | two persons each type the target path; the server binds the plan hash, the typed text is a misclick guard; proposal: the approver confirms with the checklist and the shown hash and types nothing when the approver is not the applier. Lowers a UI guard: owner only, not done | nothing blocked | yes |
 | OD-94 | Recovery after a failed or expired approved operation (UXT-4 task 3) | **open**, proposal | after a failure the whole ceremony repeats (new plan, new approval, new typed confirmation); the approval cannot carry over to a new plan hash (operations-engine.md §6). Proposal: a "Plan this again" action that re-plans the same content against the current state; the person may apply and self-approve in one step (D-7) and use one authorization window (D-8) for several re-plans; a second approver still decides anew | nothing blocked | yes |
+| OD-97 | The requester's display name on the approval queue for approvers without `access.read` (OD-8 (a); REV-APR round 4) | **open**, owner question | `GET /approvals` gives every approver (`plans.approve`, Web App session) the requester's display name (never an email) beside the pseudonym `human #n`, also an approver who lacks `access.read`; every other read shows names only with `access.read` in a Web App session. Options: (a) keep the name for approvers, (b) label only, like the other reads. **Default (a), as built**: an approver must know whose change they approve. Not changed silently; see [§ OD-97](#od-97-the-requesters-name-on-the-approval-queue) | nothing blocked | yes |
 | OD-98 | Lock risk of a metadata-only `ADD COLUMN` on production | **open** (2026-12-06, maturation round 2, UXT-5 N8; D-MIG-7) | (a) keep `high` and the approval (default, built); (b) `medium` when the column is metadata-only and the bundle's `lockTimeout` is short; (c) `medium` for every metadata-only `ADD COLUMN` | nothing | yes |
 
 ---
@@ -2228,6 +2229,28 @@ History:
   `unknown` for want of a refresh; its ceiling stays `at_risk` until a lock probe and the
   sub-key check exist ([`protection.ts`](../../packages/backups/src/protection.ts)).
 
+## OD-96. A built-in incident role that reads rows and nothing more
+
+- **Status.** OPEN (raised 2026-12-06 by the maturation workstream ACC, round-2 walkthrough
+  UXT-3 N-1). Nothing is built; the disclosure below is.
+- **Question.** **[OBSERVED]** The only built-in role below `admin` that reads rows is
+  `developer`. It also carries `migrations.plan` and `migrations.apply`. So the incident preset
+  "read the failing rows on production" grants schema-change authority on that production target
+  as well. A production migration still needs the evidence rule, approvals and the operations
+  engine, but the grant is wider than the task.
+- **Done now (maturation round 2).** The binding plan states what the chosen role allows on that
+  scope (`confirmation.summary` fact "What the role allows there", from the role catalog). The
+  Web form will say the same before planning.
+- **Options.**
+  - (a) Add a built-in role `data_reader` (`targets.read`, `schema.read`, `diagnostics.read`,
+    `data.read`). This needs a new Control Store bundle seeding it, the role matrix in
+    `authorization.md` §3.1, `RoleId` in the contracts (additive), and the incident preset
+    offering it.
+  - (b) Keep the built-in roles. The incident preset offers `developer` only with the disclosure,
+    and points to `viewer` when rows are not needed.
+  - (c) Custom roles (planned later, authorization.md §3) and the incident preset built on them.
+- **Default if undecided.** (b), with the disclosure.
+
 ## OD-100. Rotation of ExponetDB's own password on an external cluster
 
 - **Status.** OPEN (maturation DBX, 2026-12-05). A default is built (option (a)); (b) waits for
@@ -2734,6 +2757,31 @@ The workstream took these defaults; each is reversible in code:
    last-use record like the API keys' (5 minutes).
 5. Incident access needs no second person; an approval rule for production
    access grants (UXT-3 F-S4) is a separate question for the approvals work.
+
+## OD-97. The requester's name on the approval queue
+
+**[OPEN]** (raised 2026-12-06 by the maturation workstream APR, REV-APR
+round 4; OD-8 (a).) Since round 2 of the walkthroughs (UXT-5 N3) each card
+of the approval queue (`GET /approvals`, `ApprovalQueueItem.requester`)
+names who asked for the change: the pseudonym `human #n`, the client acting
+for them, and the person's display name (never an email). Everywhere else a
+person's name is shown only to a person holding `access.read` in a Web App
+session; operation and plan reads give everyone else, including every
+delegated principal (agents, service accounts, the person's own CLI), the
+pseudonym only ([`../06-rest-api/resources.md`](../06-rest-api/resources.md)).
+The queue is read only by approvers (`plans.approve`, Web App session), but
+an approver need not hold `access.read`, so such an approver sees a name the
+other reads would withhold.
+
+- **(a) Keep the name for approvers** (default, as built): whoever approves
+  must be able to tell whose change it is, and the queue is already limited
+  to people who may decide the plan.
+- **(b) Label only**, like the other reads: an approver without
+  `access.read` sees `human #n` and opens the person through Access only if
+  they may.
+
+The behavior was not changed silently; it stays (a) until the owner decides.
+Nothing is blocked.
 
 ## OD-98. Lock risk of a metadata-only `ADD COLUMN` on production
 

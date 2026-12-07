@@ -41,6 +41,7 @@ import {
   riskLabel,
   usesOf,
 } from './model.ts'
+import { Person } from './person.tsx'
 import { RevokeGrantButton } from './revoke.tsx'
 import type { BreakGlassSearch } from './search.ts'
 
@@ -374,7 +375,7 @@ function RevokeAll(): ReactNode {
   )
 }
 
-export function grantFacts(grant: GrantRecord): KeyValueItem[] {
+export function grantFacts(grant: GrantRecord, viewer?: string): KeyValueItem[] {
   const activation = grant.activation ?? null
   const revocation = grant.revocation ?? null
   return [
@@ -386,7 +387,7 @@ export function grantFacts(grant: GrantRecord): KeyValueItem[] {
     {
       id: 'activated-by',
       label: t('settings.breakGlass.activatedBy'),
-      value: <code className="font-mono text-xs">{grant.activatedBy.identityId}</code>,
+      value: <Person person={grant.activatedBy} viewer={viewer} />,
     },
     {
       id: 'time-box',
@@ -455,6 +456,9 @@ export function grantFacts(grant: GrantRecord): KeyValueItem[] {
                   kind: t(`breakGlass.revocation.kind.${revocation.kind}`),
                   cause: t(`breakGlass.revocation.cause.${revocation.cause}`),
                 })}
+                {revocation.revokedBy === null ? null : (
+                  <Person person={revocation.revokedBy} viewer={viewer} />
+                )}
                 <TimestampInfo timestamp={revocation.recordedAt} />
               </span>
             ),
@@ -493,6 +497,7 @@ function GrantCard({
   readonly own: boolean
 }): ReactNode {
   const Link = useLinkComponent()
+  const me = useMe()
   const path = grantPath(grant.grantId)
   const overdue = grant.reviewState === 'overdue'
   return (
@@ -526,7 +531,7 @@ function GrantCard({
           ) : null}
         </div>
       </div>
-      <KeyValueList items={grantFacts(grant)} />
+      <KeyValueList items={grantFacts(grant, me.identity.id)} />
       <div className="flex flex-wrap items-center gap-3">
         {path === undefined || own ? null : (
           <Link href={path} className="text-sm underline underline-offset-2 focus-ring">

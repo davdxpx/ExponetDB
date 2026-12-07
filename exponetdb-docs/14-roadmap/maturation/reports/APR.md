@@ -186,3 +186,73 @@ Round 2 runs (this container, real PostgreSQL 17): root `typecheck`,
 `verify:generated`, `secrets` pass; `http-approval-ux`, `http-stepup` and
 `mcp.int` 45 of 45; CLI 237, Web App 2529, ui-data plan 122; `bun run
 test:e2e` 52 of 52.
+
+## 9. Round-2 walkthrough findings in approvals (2026-12-06)
+
+The walkthroughs on `main` at `694e65c9` (round-2 UXT-5 and UXT-4) found the
+items below. This change carries the server, contract, MCP and CLI parts.
+The Web App parts follow once WEB-1 has landed: the reject dialog's reason
+field, the cards, the plan page of a canceled operation (UXT-4 N5) and
+"Approved by" on the plan page.
+
+| Finding | Resolution (server, contracts, MCP, CLI) | Proof |
+|---|---|---|
+| **UXT-5 N2** (P2) a rejection has no reason | `POST /approvals/{id}/reject` takes an optional `reason` (1 to 1000 characters, not blank, no control characters except tabs and line breaks). It is stored once with the decision: additive bundle `01M969TV2ZSQF76DTK1NA6PF2X` adds a nullable column with a check, which an approval never fills. The audit event records it verbatim as `reason`. It is returned on `Approval`, on the operation (`approval.reason`) and on `GET /plans/{id}` and `plan_get` (`approval`), always as untrusted text. The agent's `resolution.reason` points at `approval.reason` and says when no reason was given. The CLI's `operation show` quotes it line by line. | `http-approval-ux` "round 2" (REST, MCP, audit, validation), `agent-views.test.ts`, CLI `operation-views.test.ts` |
+| **UXT-5 N3** (P2) identical queue cards | Each queue item carries `summary` (a migration plan names up to five migrations and counts the rest; the summary previously counted a field migration plans do not have), `targetPath`, `requester` (person, via, client id and the client's own name) and `expiresAt` (the end of the approval round, database clock) | `http-approval-ux` "N3", `plan-summary.test.ts` |
+| **UXT-5 N6** (P3) a self-cancel reads as a rejection | `OPERATION_CANCELLED` on an operation's `failure` carries `reason` `approval_rejected` or `canceled_by_requester`, each with its own remediation. A requester's own cancel resolves `none` with "Its requester canceled it" | `http-approval-ux` "N6", `agent-views.test.ts` |
+| **UXT-5 N10** (P3) the approver is not named | `approval.decisions` on the operation and the plan read: who decided and when, by the audit's pseudonym (`human #n`); the display name only for a person holding `access.read` in a Web App session, never an email (REV-APR rounds 3 and 4, OD-8 (a)) | `http-approval-ux` "N10" |
+| **UXT-5 N11** (P3) an expired plan reads `active` | The read layer was wrong: the stored state changes only when something touches the plan. `GET /plans`, `GET /plans/{id}`, `plan_get` and `plan_list` now show `expired` past `expires_at` (database clock), and the `state` filter matches what a read shows. Apply still answers `PLAN_EXPIRED` | `http-approval-ux` "N11" |
+| **UXT-4 N5** (P2) canceled operation's plan page shows live requirements | Web only: pending WEB-1 | — |
+
+MCP: `operation_get`, `operation_list`, `operation_cancel` and `plan_apply`
+are at version 6, `migration_verify` at 7 and `plan_get` at 3, all above
+main's pins (golden history: 91 versions unchanged, 6 newly pinned).
+`plan_get` is now open world. The other plan tools leave out the new
+`approval` round, so their versions stay, and the whole served tool list
+stays under its 220 000-character bound.
+
+### 9.1 REV-APR round 3 (verdict: merge after one fix)
+
+| Finding | Resolution | Proof |
+|---|---|---|
+| **P2** every reader of an operation or plan saw the approver's display name or email (OD-8 (a)) | A decision carries `approverLabel` (`human #n`, the audit's pseudonym) always. `approverName` is the identity's display name only for a person holding `access.read` (decided by the engine on `identity.list`) in a Web App session; it is null for a viewer and for every delegated principal (an agent, a service account, the person's own CLI: REV-APR round 4), and never an email. The queue's `requester` gets `label`, and its `name` is the display name only (approvers only; never an email; whether approvers without `access.read` keep seeing it is owner question [OD-97](../../../00-product/open-decisions.md#od-97-the-requesters-name-on-the-approval-queue)). `clientName` is the client's own name, not personal data | `http-approval-ux` "round 3 (OD-8 (a))": the owner with `access.read` sees the name, a viewer (REST operation and plan) and an MCP client with `targets.read` only (`operation_get`, `operation_list`, `plan_get`) see only the label, no email anywhere, including the queue |
+| **P3** the reason's character check was narrower than the MCP escape set | The contract and the bundle's check refuse the same set MCP escapes (C1 including U+009B, bidi, zero-width, U+2028/2029, tag characters). The contract says the reason is permanent and must hold no personal data or secrets; the reject dialog's hint follows with the Web part | `http-approval-ux` N2 (U+009B, U+202E, U+200B, U+2028, U+E0041 refused); the PostgreSQL regex probed |
+| **P3** an expired plan named a covering window | `coveredByWindow` is null unless the plan reads `active` | `http-approval-ux` "names no covering window" |
+
+The unreleased MCP versions of round 2 (`operation_*` and `plan_apply` 6, `migration_verify` 7, `plan_get` 3) were re-pinned in place: they never reached `main`, and golden history against `main` still reports 91 unchanged and 6 newly pinned.
+
+### 9.2 The Web App part (after WEB-1, `main` at `53eceba3`)
+
+| Finding | Web App change | Proof |
+|---|---|---|
+| UXT-5 N2 | The reject dialog has a "Reason (optional)" field. Its hint says who reads it and that it is permanent (no personal data or secrets). The server's character set is refused before sending, and the reason is sent only when not blank. | `plan-page.test.tsx` "rejects with a reason in words" |
+| UXT-5 N3 | Each card shows the summary sentence (facts inert), the target, "Requested by" (display name where served, else `human #n`), the client's own name marked unverified, and "Decide by" | `approvals-page.test.tsx` "tells two waiting changes apart" |
+| UXT-4 N5 | For a canceled operation the plan page shows the approvals row as rejected, expired or canceled. The policy row is neutral and the apply row reads "Never ran" (`ui-data` `applyVerifyChecks`, shared with the operation page). No row waits. | `plan-page.test.tsx` "a canceled operation waits for nothing", `ui-data` `plan-checklist.test.tsx` |
+| UXT-5 N10 | "Rejected by" / "Approved by" with the name or pseudonym as served, and the decision time | the same plan page test |
+| Agent warning keyed on `actor.agent` | Still keyed on `actorClient === 'mcp'`, with a TODO: AGT's `ActorSchema.agent` is not on `main` yet | — |
+
+
+### 9.3 WEB-1's round-2 hand-over (UXT-4 F9 to F11, authorization window time)
+
+| Item | Resolution | Proof |
+|---|---|---|
+| UXT-4 F10: the approver sees only a hash | The approve dialog shows "What it changes": the plan's summary sentence (from the queue item, else the plan read), with facts inert, above the hash | `plan-page.test.tsx` "shows the approver what the plan changes in words" |
+| UXT-4 F11: anonymous approval rows | Covered by N3 (the change in words, the requester, the client, the deadline). A plan that overrides rules also says on its card that it runs under break-glass. The grant's end time is not in the plan view, so the card points to the plan page, which names the grant. | `approvals-page.test.tsx` "tells two waiting changes apart", "runs under break-glass" |
+| UXT-4 F9: no "plan again" action | Stays owner question OD-94 (not decided) | — |
+| A window's expiry printed "dated in the future" | Waits for WEB-1's shared `formatUntil` / `DeadlineTime` (on `506bde3a`, not yet on `main`); done at the next merge of `main` | — |
+
+### 9.4 Merge with AGT (`main` at `99815b62`): one N6 and one N11
+
+| Finding | Kept | Dropped |
+|---|---|---|
+| UXT-5 N6 (a cancel by the requester read as a rejection) | AGT's rule and text. Only the cancel event naming the plan's own actor counts as the requester's own cancel (another person canceling does not), and the remediation is state-aware, lease loss included. APR's `failure.reason` tokens `approval_rejected` and `canceled_by_requester` stay on top, computed from that same rule. A rejection keeps APR's remediation pointing to `approval.reason`. | APR's second `canceled_by` column and its weaker rule (any `canceledBy` counted as the requester) |
+| UXT-5 N11 (an expired plan read `active`) | AGT's `past_expiry` on the plan read and the list filter by the state a read shows, both on the database clock | APR's duplicate `effective_state` column |
+| Agent note on the queue and the plan page | Keyed on the actor's `agent` fact (AGT), with the MCP client as the fallback when the fact is absent | the `actorClient === 'mcp'` TODO |
+
+MCP: `operation_get`, `operation_list`, `operation_cancel` and `plan_apply` are at 7, `migration_verify` at 8 and `plan_get` at 4, above AGT's pins (golden history against `99815b62`: 128 unchanged, 6 newly pinned). The catalog digests and replay transcripts were re-pinned.
+
+### 9.5 Final merge with `main` (`a791bf6e`: BG, DBX, the four-part version)
+
+- **Bundle chain.** `01M969TV2ZSQF76DTK1NA6PF2X` (approval-rejection-reasons) now depends on BG's last bundle, `01M96G9ST4PVC4CPVXT2PFJSH8` (breakglass-row-holds). The registry-schema test lists it after that bundle.
+- **Approval queue.** BG's `breakGlass` (grant, state, end, approvable) and APR's card fields sit side by side. The card now names the grant's end, or says the grant has ended, and falls back to the overridden-rules note where a plan carries no grant. A window's end is a `DeadlineTime` ("in …"), no longer "dated in the future".
+- **MCP.** With BG's fields the served tool list went over its 220,000-character bound. The MCP operation and plan tools therefore carry the approval round without `decisions`: outcome, deadline and a rejection's reason (untrusted). Who decided is a Web App and REST read only. `operation_get`, `operation_list`, `operation_cancel` and `plan_apply` are at 7, `migration_verify` at 8 and `plan_get` at 6, one above main's pins (golden history: 138 unchanged, 6 newly pinned). The catalog digests and replay transcripts were re-pinned.

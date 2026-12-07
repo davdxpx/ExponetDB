@@ -92,28 +92,31 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // whose definition changed is one toolVersion above main's pins.
 // Re-pinned 2026-12-06 (REV-AGT round 2 P3-3): migration_verify is no longer idempotentHint (a call
 // without an idempotencyKey is a new operation); its unreleased toolVersion 7 carries it.
-// Re-pinned 2026-12-06 (merge of AGT into MIG round 2): MIG's failureKind (operation tools) and plan_explain
-// findings with file and statement, one toolVersion above main's pins.
+// Re-pinned 2026-12-07 (merge of main with BG into maturation APR, round 2): the approval round of an
+// operation carries a rejection's reason (untrusted) but no deciders over MCP; plan_get carries the
+// round; operation_get, operation_list, operation_cancel and plan_apply at 7, migration_verify at 8,
+// plan_get at 6, one above BG's and AGT's pins.
+// Re-pinned 2026-12-07 (merge of APR and ACC into MIG): MIG's changed tools one above main's pins.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:1d653c0aeb4855b2c46cf737d48d16f7a322a76a6078db10732c79ab3290c098',
+    digest: 'sha256:4cb8b961b873944aff390a57d6fed57eb37f43990583965b956312a9a07e6a81',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:f65726867092ea02f46f8a459279e01813eb4d04fffa41896b8d05e4a6024d45',
+    digest: 'sha256:1dd1246db7be2fb4d68157c5e4958cd79248c3f75b80d90ec1e43d4bd19c73c9',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:bea54c0095217dbed78ce1dabf5dfdffa46af71ff0f49a75dcfcc7948d6b2358',
+    digest: 'sha256:4e2f62450e8d0181f22b5772cfffacdb258772d2f3dd430bf9df2f4e4adadd0a',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:0a39633ee157b3e416cb81d073ad878169932e7bbd63a306520dd47f6362dfcd',
+    digest: 'sha256:7aa4821a3d9f1556bc7a94725c381a5ad79dc0e77d2a5e9e702986ca906a4637',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:1750a2d9091e28ac322bcfa4c231198bf20be678b31a704f35b2eb9fa47ae08e',
+    digest: 'sha256:addbcbe340e20af29e5d996ae69192e8610345f5b641f02267fd95390e593cd5',
   },
 }
 

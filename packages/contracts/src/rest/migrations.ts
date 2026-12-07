@@ -943,8 +943,7 @@ export const MigrationProgressSchema = z
       .max(4)
       .optional(),
     failureKind: z.enum(FAILURE_KINDS).optional().meta({
-      description:
-        "The kind of the statement's SQLSTATE (round 2): transient, environment, definition, data or unknown (failure-and-recovery.md §1.1); nextSteps follows it.",
+      description: 'Kind of the SQLSTATE (failure-and-recovery.md §1.1); nextSteps follows it.',
     }),
   })
   .meta({ id: 'MigrationProgress' })
