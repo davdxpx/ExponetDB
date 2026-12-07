@@ -1,4 +1,5 @@
 import type pg from 'pg'
+import { acquireAdvisory, releaseAdvisory } from './advisory.ts'
 import { superuserClient, TEST_TARGETS_ENV, type TestServer, testTargets } from './servers.ts'
 
 /**
@@ -51,11 +52,11 @@ export async function withVerifierPasswordHeld<T>(s: TestServer, fn: () => Promi
   }
   const c = await superuserClient(s, 'postgres')
   try {
-    await c.query('SELECT pg_advisory_lock($1::bigint)', [VERIFIER_PASSWORD_LOCK])
+    await acquireAdvisory(c, VERIFIER_PASSWORD_LOCK)
     try {
       return await fn()
     } finally {
-      await c.query('SELECT pg_advisory_unlock($1::bigint)', [VERIFIER_PASSWORD_LOCK])
+      await releaseAdvisory(c, VERIFIER_PASSWORD_LOCK)
     }
   } finally {
     await c.end()
@@ -74,16 +75,26 @@ export interface VerifierLoginTurn {
  * it does nothing (the suites fail on their own with the explanation); in
  * the rotating file itself it does nothing (it holds the lock).
  */
-export function verifierLoginTurn(): VerifierLoginTurn {
+export function verifierLoginTurn(
+  open: () => Promise<pg.Client | null> = async () => {
+    if (process.env[TEST_TARGETS_ENV] === undefined) return null
+    const s = testTargets().servers.find((x) => x.major === VERIFIER_ROTATION_MAJOR)
+    return s === undefined ? null : await superuserClient(s, 'postgres')
+  },
+): VerifierLoginTurn {
   let client: Promise<pg.Client | null> | null = null
   let held = false
   const session = () => {
-    client ??= (async () => {
-      if (process.env[TEST_TARGETS_ENV] === undefined) return null
-      const s = testTargets().servers.find((x) => x.major === VERIFIER_ROTATION_MAJOR)
-      return s === undefined ? null : await superuserClient(s, 'postgres')
-    })()
+    client ??= open()
     return client
+  }
+  // A session given up on is ended, never only forgotten: a live one would keep the shared lock
+  // it may still hold, and the rotation's exclusive request would wait for ever (REV-CIR P3-1).
+  const drop = async () => {
+    const old = client
+    client = null
+    const c = old === null ? null : await old.catch(() => null)
+    await c?.end().catch(() => undefined)
   }
   return {
     async enter() {
@@ -91,11 +102,11 @@ export function verifierLoginTurn(): VerifierLoginTurn {
       const lock = async () => {
         const c = await session()
         if (c === null) return false
-        await c.query('SELECT pg_advisory_lock_shared($1::bigint)', [VERIFIER_PASSWORD_LOCK])
+        await acquireAdvisory(c, VERIFIER_PASSWORD_LOCK, 'shared')
         return true
       }
-      held = await lock().catch(() => {
-        client = null
+      held = await lock().catch(async () => {
+        await drop()
         return lock()
       })
     },
@@ -103,12 +114,9 @@ export function verifierLoginTurn(): VerifierLoginTurn {
       if (!held) return
       held = false
       const c = await session()
+      if (c === null) return
       // A session a test ended released its lock with it: the next test opens another.
-      await c
-        ?.query('SELECT pg_advisory_unlock_shared($1::bigint)', [VERIFIER_PASSWORD_LOCK])
-        .catch(() => {
-          client = null
-        })
+      await releaseAdvisory(c, VERIFIER_PASSWORD_LOCK, 'shared').catch(drop)
     },
     async close() {
       const c = client === null ? null : await client.catch(() => null)
