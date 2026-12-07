@@ -132,6 +132,10 @@ describe('the account area', () => {
     expect(document.querySelector('#replace-totp')?.textContent).toBe(en['account.totp.replace'])
     const sessions = document.querySelectorAll('#session-list li')
     expect(sessions).toHaveLength(3)
+    // The idle end, which ends a session early, is shown beside the hard end (UXT-4 F8).
+    expect(sessions[0]?.querySelector('[data-idle-ends]')?.textContent).toMatch(
+      /^Ends if unused at/,
+    )
     // This browser has no "Sign out" of its own (the account menu signs out).
     expect(within(sessions[0] as HTMLElement).queryByRole('button')).toBeNull()
     expect(document.querySelector('#revoke-others')).not.toBeNull()

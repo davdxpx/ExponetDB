@@ -47,3 +47,11 @@ export function holdsAt(me: Me, permission: Permission, subject: PermissionSubje
       }),
   )
 }
+
+/**
+ * The permissions the session holds at any scope, for the navigation (UXT-3 round 2 F-9): a page
+ * none of whose permissions the person holds anywhere is not offered. Information, as above.
+ */
+export function heldPermissions(me: Me): ReadonlySet<string> {
+  return new Set(me.effectivePermissions.map((entry) => entry.permission))
+}

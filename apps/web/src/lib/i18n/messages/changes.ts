@@ -116,6 +116,8 @@ export const changesMessages = {
   'changes.facts.waitingFor': 'Waiting for',
   'changes.step.label': 'Step',
   'changes.step.started': 'Started {time}',
+  'changes.step.meaning.prepare':
+    'Reads the stored bundle and checks the target before the checks run; up.sql never runs here',
   'changes.step.startedFinished': 'Started {started}, finished {finished}',
   'changes.error.title': 'Error code',
   'changes.error.unknownCode':
@@ -134,8 +136,15 @@ export const changesMessages = {
   'changes.migrations.statement': 'At statement {index}',
   'changes.migrations.sqlstate': 'SQLSTATE',
   'changes.verification.title': 'What the verification found',
-  'changes.verification.summary':
-    '{migration}: {failed} of {checks} expectations failed, {excused} excused by review decisions.',
+  'changes.verification.of': 'Migration {migration}',
+  'changes.verification.layer.structural':
+    'Schema expectations: {failed} of {checks} failed, {excused} excused by review decisions.',
+  'changes.verification.layer.runtime': 'Checks of verify.sql: {failed} of {checks} failed.',
+  'changes.verification.layer.engine': 'Engine checks: {failed} of {checks} failed.',
+  'changes.verification.next':
+    'The change is applied and stays applied: nothing was rolled back. If verify.sql is wrong, correct it in a verify revision (the same migration and up.sql) and verify again; "Verify again" alone runs the same checks. If the change is wrong, fix it with a follow-up migration that depends on this one; where the bundle has a down.sql, a rollback can be planned from the migration history.',
+  'changes.verification.nextHistory': 'Open the migration history',
+  'changes.verification.nextDraft': 'Draft a follow-up in the SQL editor',
   'changes.verification.engineFailed': 'Engine check failed: {name}',
   'changes.verification.acceptedThrough':
     'The schema was accepted as the verified state of {last} (migrations applied after the baseline: {count}).',
@@ -186,6 +195,8 @@ export const changesMessages = {
   'changes.promotion.stream': 'Migration stream',
   'changes.promotion.pick': 'Pick a project to see its migrations across its environments.',
   'changes.promotion.what': 'Migration stream',
+  'changes.promotion.projectOnly':
+    'What is ready to promote across the environments of this project is shown to people with a role on the whole project or above. Your access covers only some of its databases, so you see their migrations on each database’s page. To promote a change to production, ask an owner, an administrator or someone with a project-wide role.',
   'changes.promotion.mirrorNote':
     'From the mirror ExponetDB writes after each operation, not a live read of the targets. A target no operation has touched reads unknown, never not applied.',
   'changes.promotion.truncated':

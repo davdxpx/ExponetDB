@@ -501,7 +501,7 @@ function Templates({ model }: { readonly model: ConnectModel }): ReactNode {
         </p>
       ) : (
         <Tabs defaultValue="env">
-          <TabsList aria-label={t('connectSheet.app.frameworks')}>
+          <TabsList aria-label={t('connectSheet.app.frameworks')} className="flex-wrap gap-x-5">
             {APP_FRAMEWORKS.map((framework) => (
               <TabsTrigger key={framework} value={framework}>
                 {t(FRAMEWORK_LABEL[framework])}

@@ -14,7 +14,7 @@ import {
   useSidebar,
 } from '@exponetdb/ui'
 import { ShortcutKeys, useActiveShortcuts, useLinkComponent } from '@exponetdb/ui-patterns'
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, type ReactNode, useMemo } from 'react'
 import { ACCOUNT_TABS } from '../features/account/account-area.tsx'
 import { isRecoverySession } from '../features/account/account-model.ts'
 import type { TargetRoute } from '../features/target/params.ts'
@@ -23,7 +23,8 @@ import { openFindingCount, targetNavItems } from '../features/target/target-nav.
 import { t } from '../lib/i18n/i18n.ts'
 import { useLetterShortcuts } from '../lib/preferences/shortcuts.ts'
 import { useMe } from '../lib/session/guard.tsx'
-import { isCurrent, NAV_SECTIONS, type NavSection, sectionMenu } from './navigation.ts'
+import { heldPermissions } from '../lib/session/holds-at.ts'
+import { isCurrent, type NavSection, sectionMenu, shownSections } from './navigation.ts'
 
 /**
  * What the rail lists, by level (information-architecture.md §2): the fleet's
@@ -73,9 +74,12 @@ export function FleetRail({
   readonly pathname: string
   readonly current: NavSection | undefined
 }): ReactNode {
-  const blocks = ([1, 2, 3, 4] as const).map((block) =>
-    NAV_SECTIONS.filter((item) => item.block === block),
-  )
+  const me = useMe()
+  const held = useMemo(() => heldPermissions(me), [me])
+  const sections = shownSections(held)
+  const blocks = ([1, 2, 3, 4] as const)
+    .map((block) => sections.filter((item) => item.block === block))
+    .filter((group) => group.length > 0)
   return (
     <nav aria-label={t('shell.navigation')}>
       <RailGroups
@@ -86,6 +90,7 @@ export function FleetRail({
             section={item}
             pathname={pathname}
             current={current?.id === item.id}
+            held={held}
           />
         )}
       />
@@ -97,17 +102,19 @@ function FleetRailItem({
   section,
   pathname,
   current,
+  held,
 }: {
   readonly section: NavSection
   readonly pathname: string
   readonly current: boolean
+  readonly held: ReadonlySet<string>
 }): ReactNode {
   const Link = useLinkComponent()
   const { isMobile } = useSidebar()
   const letters = useLetterShortcuts()
   const active = useActiveShortcuts()
   // On a phone the rail is a sheet: the section pages are listed under their section.
-  const pages = isMobile ? sectionMenu(section.id) : []
+  const pages = isMobile ? sectionMenu(section.id, held) : []
   // The keys go in the tooltip only while they work: the letter shortcuts are on and the
   // shortcut has a handler on this page (the registry knows the keys and the platform).
   const hint = letters && active.includes(section.shortcut)

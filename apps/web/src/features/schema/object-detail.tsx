@@ -225,7 +225,7 @@ function ObjectBody(props: {
             onState({ ...state, tab: next === 'rows' ? 'rows' : 'details' }, { replace: true })
           }
         >
-          <TabsList aria-label={t('schema.tabs.label')}>
+          <TabsList aria-label={t('schema.tabs.label')} className="flex-wrap gap-x-5">
             <TabsTrigger value="details" className="px-3">
               {t('schema.tabs.details')}
             </TabsTrigger>

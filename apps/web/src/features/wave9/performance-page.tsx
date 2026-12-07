@@ -95,7 +95,7 @@ function PerformanceBody(): ReactNode {
   const [tab, setTab] = useState<PerformanceTab>('statements')
   return (
     <Tabs value={tab} onValueChange={(next) => setTab(next === 'tables' ? 'tables' : 'statements')}>
-      <TabsList>
+      <TabsList className="flex-wrap gap-x-5">
         <TabsTrigger value="statements">{t('wave9.performance.tab.statements')}</TabsTrigger>
         <TabsTrigger value="tables">{t('wave9.performance.tab.tables')}</TabsTrigger>
       </TabsList>

@@ -489,6 +489,68 @@ else on this page still holds.
   bundle again on this target with the execution role and search path, so the
   server stores the next revision; the pending view says that a failed or
   refused bundle is fixed this way, not with a new migration.
+  **[DECIDED, UXT-1 round 2 N-04]** The SQL draft and "Revise" both offer an
+  optional rollback script ("Include a rollback script (down.sql)"): its
+  statements, its declared safety (`safe`, `lossy`, `unsafe`, worded as
+  [`failure-and-recovery.md` §3](../04-migrations/failure-and-recovery.md#3-downsql))
+  and notes for the approver. The texts say what the CLI and the documents
+  say: it never runs by itself, running it is its own rollback plan with
+  approval on production, and a follow-up migration is the preferred fix.
+  Switched on, a plan waits until the script and its safety are given. The
+  draft writes the manifest's `rollback:` block; Revise replaces only that
+  block of the stored manifest (adding, changing or removing the rollback is a
+  change of the bundle), and the bundle sends `down.sql` beside the other
+  files.
+  **[DECIDED, UXT-1 round 2 N-08]** The migration counters leave a rolled-back
+  (`reverted`) ledger row out of Applied, Verified and the failure counts and
+  name it under Applied ("1 rolled back, not counted"), as the target overview
+  does.
+  **[DECIDED, UXT-1 round 2 N-01]** A migration whose verification failed
+  offers "Correct verify.sql" (in its ledger row and on the operation page):
+  the Revise sheet in a verify mode, where `up.sql` is read-only and
+  `verify.sql` and the rollback script can change; it stores a verify revision
+  through `POST /projects/{id}/bundles` (no plan; the server answers
+  `verify_revision`) and then points to "Verify again". A wrong change is
+  fixed with a follow-up migration, which the page says too.
+  **[DECIDED, UXT-1 round 2 N-02]** A retry the server offers is worded by
+  the failure kind the server sends (`MigrationProgress.failureKind`,
+  failure-and-recovery.md §1.1): `transient` clears by itself,
+  `environment` needs the database server fixed first, and every other kind
+  (or none, from an older server) gets the neutral text. The Web App keeps no
+  SQLSTATE table of its own.
+  **[DECIDED, UXT-1 round 2 N-07, N-04, N-11]** The plan analysis names the
+  lock behind "Strongest lock" (`summary.strongestLock`: mode, relation,
+  statement and migration); a lock on a table the same transactional bundle
+  creates says it waits for nobody and does not count, so "None" beside a
+  SHARE lock is explained. Each migration says whether the relation sizes
+  behind the rewrite estimates were read (`sizes`), so a missing estimate never
+  reads as "no rewrite". A rollback plan shows the same analysis as an apply
+  plan. The `prepare` step of "Verify again" says that it reads the stored
+  bundle and the target and that up.sql never runs.
+  **[DECIDED, REV-WEB1 R5-1, R5-2]** A rollback plan's analysis begins with
+  its declared safety (`analysis.safety`, worded as
+  [`failure-and-recovery.md` §3](../04-migrations/failure-and-recovery.md#3-downsql):
+  safe, lossy, unsafe; "not declared" when null) and its dependents
+  (`analysis.dependents`: none, or how many applied migrations depend on the
+  one rolled back). Its down.sql analysis has no declared/observed agreement,
+  so nothing is said about one; other plan kinds keep "(agreement not
+  known)".
+  "Correct verify.sql" on the operation page needs `migrations.plan`, as in
+  the ledger, and appears only for a run whose status is `failed` (R3-3); the
+  sheet says what the bundle store answered, so an `unchanged` ingest never
+  reads as stored. In verify mode the execution role alias, search path and
+  timeouts are not entered: they are read from the plan that applied the
+  migration (its migration item and its alias map) and shown read-only, and
+  the revision is stored with exactly those, so its apply checksum cannot
+  differ by what the form holds. When that plan does not name them
+  unambiguously, the sheet stores nothing and says to use the CLI.
+  **[DECIDED, UXT-1 round 2 N-03]** The draft and Revise fill the execution
+  role from the aliases the target resolves (`POST
+  /targets/{target}/migrations/validate`, names only, `migrations.read` on the
+  target); the project's execution roles stay a project read. The Promotion
+  page tells a person refused the project's stream who can promote (an owner,
+  an administrator or a project-wide role) instead of "Could not read"
+  (OD-87).
 - **Servers and clusters** end with "Remove from ExponetDB"
   ([`registry.md` §4.4](../02-control-plane/registry.md#44-retiring-a-server-or-a-cluster)):
   what removal does and never does, what blocks it now bottom-up with links,
@@ -514,6 +576,39 @@ else on this page still holds.
   `requires: ['capability:backup.list']`); the shell renders a named state
   (unreachable, suspended, node offline, not supported on this version) instead
   of a broken page.
+- **[DECIDED, UXT-3 round 2 F-9]** The navigation offers only what the person
+  can use: a fleet page whose `permission:` requirements the person holds at
+  no scope (`Me.effectivePermissions`) is left out of the section menu, the
+  phone sheet and the command menu, and a section without such a page is left
+  out of the rail (Infrastructure needs `nodes.read`; Audit needs `audit.read`; the Access pages other than the
+  person's own clients and "Connect a client" need `access.read`; Policies
+  `access.read`; Notifications `policy.manage`; Break-glass `policy.manage` or
+  `breakglass.activate`, since it also lists the person's own grants). A
+  section whose first page is left out goes to its first page that is not. It
+  is a reading aid: a page reached by its address still shows the server's
+  refusal. On the SQL page a person without `data.read` for the target gets
+  Run and Explain disabled with a note naming the permission and the tier, and
+  the saved queries and history say why they are not shown instead of reading
+  and failing; writing, saving and templates stay. The audit page shows its
+  filters only to someone holding `audit.read`, and the event details sit
+  beside the table only from 1536 px (below that, under it, brought into
+  view).
+- **[DECIDED, UXT-4 round 2]** A page-nav row (`PageNav`) that scrolls on a
+  narrow screen fades the edge past which links are hidden, so a phone at
+  390 px shows that the Migrations views (and every other such row) go on.
+- **[DECIDED, UXT-4 round 2 F13, F8]** In Draft mode the SQL classification
+  says whether the text changes the database (it becomes a migration plan) or
+  only reads; it no longer prints the read path's refusal code, which belongs
+  to Query mode. The account's session list shows when each session ends if
+  unused (`idleExpiresAt`) beside when it ends at the latest.
+- **[DECIDED, UXT-1 round 2 F-16, F-14; UXT-2 F18]** Without
+  `registry.manage` the databases list offers no "Register target" and no
+  links to add servers, register clusters or enroll nodes (which are small
+  outline buttons for those who may). Without `nodes.read` the overview says
+  in one quiet line that the Control Plane's health is for people who may
+  read the infrastructure, and reads nothing; without `backups.read` the
+  target overview's Backups fact says it is not shown to the person, never
+  "Could not read (PERMISSION_DENIED)".
 
 **[OBSERVED]** (Wave 8, `apps/web/src/features/target/`) Target pages live
 under `/_app/t/$product/$project/$environment`. Each parameter must match the

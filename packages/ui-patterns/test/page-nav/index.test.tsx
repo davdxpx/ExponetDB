@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -152,5 +152,26 @@ describe('PageNav', () => {
 
       expect(await axeViolations(container)).toEqual([])
     })
+  })
+
+  it('fades an edge past which links are hidden, so a narrow row says it scrolls', () => {
+    const { container } = render(<PageNav label="Target sections" items={items} />)
+    const row = container.querySelector('[data-slot="page-nav-menu"]') as HTMLDivElement
+    const frame = container.querySelector('[data-slot="page-nav"]') as HTMLElement
+    // jsdom lays nothing out: a row of 390 px holding 700 px of links.
+    Object.defineProperty(row, 'clientWidth', { configurable: true, value: 390 })
+    Object.defineProperty(row, 'scrollWidth', { configurable: true, value: 700 })
+    row.scrollLeft = 0
+    fireEvent.scroll(row)
+    expect(frame).toHaveAttribute('data-hidden-end', 'true')
+    expect(frame).not.toHaveAttribute('data-hidden-start')
+    expect(container.querySelector('[data-slot="page-nav-fade-end"]')).toHaveAttribute(
+      'aria-hidden',
+      'true',
+    )
+    row.scrollLeft = 310
+    fireEvent.scroll(row)
+    expect(frame).toHaveAttribute('data-hidden-start', 'true')
+    expect(frame).not.toHaveAttribute('data-hidden-end')
   })
 })

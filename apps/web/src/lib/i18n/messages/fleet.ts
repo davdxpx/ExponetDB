@@ -106,6 +106,8 @@ export const fleetMessages = {
   'fleet.attention.showAll.none': 'Show all targets without a health sample',
   'fleet.cp.title': 'Control Plane',
   'fleet.cp.what': 'Control Plane health',
+  'fleet.cp.notPermitted':
+    'How ExponetDB itself is doing is shown to people who may read the infrastructure (nodes.read).',
   'fleet.cp.state': 'Overall: {state}',
   'fleet.cp.state.operational': 'Operational',
   'fleet.cp.state.degraded': 'Degraded',

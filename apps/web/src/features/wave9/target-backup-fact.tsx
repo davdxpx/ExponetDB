@@ -33,6 +33,14 @@ export function TargetBackupFact({
     case 'loading':
       return <span className="text-foreground-light">{t('wave9.fact.reading')}</span>
     case 'failed':
+      // A person who may not read backups is told so, not shown a failure (UXT-1 round 2 F-14).
+      if (readable.error.code === 'PERMISSION_DENIED') {
+        return (
+          <span className="text-foreground-light" data-fact-state="not_permitted">
+            {t('wave9.fact.notPermitted')}
+          </span>
+        )
+      }
       return (
         <span className="text-foreground-light" data-fact-state="failed">
           {t('wave9.fact.failed', { code: readable.error.code })}

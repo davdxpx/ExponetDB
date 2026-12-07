@@ -42,6 +42,35 @@ describe('ApplyVerifyIndicators', () => {
     expect(await axeViolations()).toEqual([])
   })
 
+  it('says "Not run" for an operation canceled or failed before its apply started (UXT-4 round 2 F4)', () => {
+    for (const operationState of ['canceled', 'failed']) {
+      renderPlan(
+        <ApplyVerifyIndicators
+          applyOutcome="not_started"
+          verificationOutcome="not_applicable"
+          operationState={operationState}
+          now={NOW}
+        />,
+      )
+      expect(indicator('verification')).toHaveTextContent('Not run')
+      expect(indicator('verification')).toHaveTextContent(
+        'Nothing was applied, so the checks did not run.',
+      )
+      expect(indicator('verification')).not.toHaveTextContent('This change has no verification')
+      cleanup()
+    }
+    // An operation still waiting has not ended: its verification is simply not applicable yet.
+    renderPlan(
+      <ApplyVerifyIndicators
+        applyOutcome="not_started"
+        verificationOutcome="not_applicable"
+        operationState="awaiting_approval"
+        now={NOW}
+      />,
+    )
+    expect(indicator('verification')).toHaveTextContent('Not applicable')
+  })
+
   it('shows "Verified" only for a passed verification, in its own indicator', () => {
     renderPlan(
       <ApplyVerifyIndicators

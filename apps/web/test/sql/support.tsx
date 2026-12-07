@@ -40,6 +40,8 @@ type Answer = { readonly status: number; readonly body: unknown }
 
 export class SqlWorld extends TargetWorld {
   readonly sent: Sent[] = []
+  // A person who may read data here: the page offers Run, Explain and the lists only then (F-9).
+  override permissions: TargetWorld['permissions'] = ['data.read']
   /** The classification of a text; the default classifies statement by statement. */
   classify: (sql: string) => Answer = (sql) => ({ status: 200, body: classifyText(sql) })
   run: (body: { sql: string; queryId: string; maxRows?: number }) => Answer = (body) => ({
@@ -90,14 +92,16 @@ export class SqlWorld extends TargetWorld {
     },
   }
   plan: Answer = { status: 201, body: { id: 'pln_01M4V3RV9F5XM2TB8KC6QZJ0NS' } }
-  /** The project's execution roles (`GET /projects/{id}/execution-roles`), read by the draft. */
+  /**
+   * The execution role aliases the target resolves (`POST /targets/{target}/migrations/validate`
+   * without bundles), read by the draft (UXT-1 round 2 N-03).
+   */
   executionRoles: Answer = {
     status: 200,
     body: {
-      projectId: 'prj_00000000000000000000000001',
-      defaults: { migrator: 'app_migrator', reader: 'app_reader' },
-      environments: [],
-      exceptions: [],
+      targetId: 'tgt_01M4V3RV9F5XM2TB8KC6QZJ0NS',
+      executionRoleAliases: ['reader', 'migrator'],
+      lint: null,
     },
   }
   /** Requests held until the promise settles, by their exact `METHOD path`. */
@@ -154,7 +158,7 @@ async function sqlAnswer(world: SqlWorld, input: string | URL | Request, init?: 
   }
   if (one?.[1] !== undefined && method === 'GET') return reply(world.getSaved(one[1]))
   if (method === 'POST' && /\/migrations\/lint$/.test(p)) return reply(world.lint)
-  if (method === 'GET' && /^\/api\/v1\/projects\/[^/]+\/execution-roles$/.test(p)) {
+  if (method === 'POST' && /^\/api\/v1\/targets\/[^/]+\/migrations\/validate$/.test(p)) {
     return reply(world.executionRoles)
   }
   if (method === 'POST' && /^\/api\/v1\/targets\/[^/]+\/migrations\/plans$/.test(p)) {

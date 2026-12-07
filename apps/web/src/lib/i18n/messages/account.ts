@@ -137,6 +137,7 @@ export const accountMessages = {
   'account.session.current': 'This browser',
   'account.session.since': 'Signed in',
   'account.session.ends': 'Ends by',
+  'account.session.idleEnds': 'Ends if unused at',
   'account.session.signOut': 'Sign out',
   'account.session.signedOut': 'Session signed out.',
   'account.sessions.revokeOthers': 'Sign out all other sessions',
