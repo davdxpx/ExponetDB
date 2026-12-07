@@ -109,7 +109,14 @@ describe('a plan made under a break-glass grant (UXT-4 N3)', () => {
       () => expect(within(header()).queryByRole('button', { name: 'Approve' })).toBeNull(),
       { timeout: 4_000 },
     )
-    expect(await grantRow()).toHaveTextContent('An approval is refused')
+    // The row and the gate flip on their own timers at the same instant: within one render pass.
+    await waitFor(
+      () =>
+        expect(document.querySelector('[data-check="break-glass"]')).toHaveTextContent(
+          'An approval is refused',
+        ),
+      { timeout: 500 },
+    )
   })
 
   it('shows the remediation and the grant of a late approval the server refuses', async () => {
