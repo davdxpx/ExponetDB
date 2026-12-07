@@ -29,6 +29,7 @@ import {
 } from '@exponetdb/ui-patterns'
 import { type ReactNode, useId } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
+import { useBreakGlassGrantCheck } from '../break-glass/plan-grant.tsx'
 import { operationPath } from '../changes/model.ts'
 import {
   approvalEntriesOf,
@@ -56,6 +57,11 @@ export interface DecisionState {
   readonly pending: boolean
   /** Approve and reject are offered (eligible, an operation waits, a current read). */
   readonly offered: boolean
+  /**
+   * Why no approval is offered for a plan made under a break-glass grant (UXT-4 N3): it ended, or
+   * the server no longer lets it be used while its time box runs (REV-BGUI R4-1).
+   */
+  readonly grantRefused?: 'ended' | 'unusable'
   /** The self-approval acknowledgement, when approving is a self-approval. */
   readonly acknowledgement: {
     readonly checked: boolean
@@ -150,6 +156,15 @@ function EligibilityText({ decision }: { readonly decision: DecisionState }): Re
           <UntrustedText text={eligibility.reason} label="reason" />
         )}
       </div>
+    )
+  }
+  if (decision.grantRefused !== undefined) {
+    return (
+      <p className="m-0">
+        {decision.grantRefused === 'unusable'
+          ? t('breakGlass.plan.noApproveUnusable')
+          : t('breakGlass.plan.noApprove')}
+      </p>
     )
   }
   if (!decision.offered) return <p className="m-0">{t('plans.check.approvals.stale')}</p>
@@ -337,9 +352,12 @@ export function PlanChecks({
   const progressed = operationValue !== undefined && PROGRESSED.has(operationValue.state)
   const approvals = approvalsCheck(plan, item, decision)
   const evidence = evidenceCheck(plan, production)
+  // The grant a plan was made under, and until when it can be approved (UXT-4 N3).
+  const grant = useBreakGlassGrantCheck(item?.breakGlass ?? plan.breakGlass, progressed)
   const checks: PlanCheck[] = [
     policyCheck(plan, approvals.state === 'passed', progressed, rulesHeadingId),
     approvals,
+    ...(grant === undefined ? [] : [grant]),
     ...(evidence === undefined ? [] : [evidence]),
     expiry,
     ...operationChecks(plan, operation),

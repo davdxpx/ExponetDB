@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
-import { ME, mountApp, OTHER, problem, type World } from '../admin/support.tsx'
+import { ME, mountApp, OTHER, problem, T0, type World } from '../admin/support.tsx'
 import { GRANT, grantDetail, grantRecord, NEW_PLAN, OP2, ownerWorld } from './fixtures.ts'
 
 afterEach(cleanup)
@@ -50,6 +50,56 @@ describe('the grant detail', () => {
       'No external delivery (in-product notification only).',
     )
     expect(await axeViolations(container)).toEqual([])
+  })
+
+  it('names people by the audit label, never by a raw identity id (UXT-4 N6)', async () => {
+    const d = grantDetail()
+    const labeled = {
+      ...d,
+      grant: {
+        ...d.grant,
+        activatedBy: { identityId: OTHER, label: 'human #2' },
+        review: {
+          reviewedBy: { identityId: OTHER, label: 'human #2' },
+          reviewedAt: T0,
+          note: 'Checked with the incident log.',
+        },
+        revocation: {
+          kind: 'owner' as const,
+          cause: 'manual' as const,
+          revokedBy: { identityId: OTHER, label: 'human #2' },
+          recordedAt: T0,
+          reason: null,
+        },
+      },
+      timeline: d.timeline.map((entry) =>
+        entry.actor === null
+          ? entry
+          : { ...entry, actor: { identityId: OTHER, label: 'human #2' } },
+      ),
+    }
+    mountApp(`/settings/break-glass/${GRANT}`, detailWorld(labeled))
+    await section()
+    const facts = document.querySelector('[data-grant-detail]') as HTMLElement
+    expect(facts.textContent).toContain('human #2')
+    expect(facts.querySelector(`[data-identity="${OTHER}"]`)).toHaveAttribute('title', OTHER)
+    const timeline = document.querySelector('[data-timeline]') as HTMLElement
+    expect(timeline.textContent).toContain('human #2')
+    expect(timeline.textContent).not.toContain(OTHER)
+    expect(document.querySelector('[data-review-section]')?.textContent).toContain('human #2')
+    // A label of any other shape is not shown as a name: the id stands in for it.
+    cleanup()
+    mountApp(
+      `/settings/break-glass/${GRANT}`,
+      detailWorld({
+        ...d,
+        grant: { ...d.grant, activatedBy: { identityId: OTHER, label: '<b>Admin</b>' } },
+      }),
+    )
+    await section()
+    const other = document.querySelector('[data-grant-detail]') as HTMLElement
+    expect(other.textContent).not.toContain('Admin')
+    expect(other.querySelector(`code[data-identity="${OTHER}"]`)).toHaveTextContent(OTHER)
   })
 
   it('builds the review checklist from the record', async () => {

@@ -41,7 +41,7 @@ describe('the break-glass grants list', () => {
     await waitFor(() => expect(card(GRANT)).toBeInTheDocument())
     const text = card(GRANT).textContent ?? ''
     expect(text).toContain('High risk')
-    expect(text).toContain('In-product only, acknowledged')
+    expect(text).toContain('In-product only (degraded mode was accepted)')
     expect(text).toContain('INC-4711')
     expect(text).toContain('Web App')
     expect(text).toContain('Not yet (the grant can still be used)')
