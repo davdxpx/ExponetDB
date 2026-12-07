@@ -995,7 +995,7 @@ describe('the plan in words and its real subject (walkthroughs UXT-2 F5/F10, UXT
     expect(planned.status, planned.text).toBe(201)
     const read = await w.owner.browser.call('GET', `/api/v1/plans/${planned.body.id}`)
     const c = read.body.confirmation
-    expect(c.summary.sentence).toBe('Give {person} the role {role} on {scope}.')
+    expect(c.summary.sentence).toBe('Give {person} the role {role} on {scope} with no end.')
     expect(c.summary.facts).toEqual([
       { name: 'person', label: 'Person', value: 'Dana <b>Ops</b>', data: true },
       { name: 'role', label: 'Role', value: 'operator', data: true },
@@ -1005,12 +1005,103 @@ describe('the plan in words and its real subject (walkthroughs UXT-2 F5/F10, UXT
         value: `target ${w.ids.slug}/platform/production`,
         data: true,
       },
+      // Maturation round 2, UXT-3 N-1: what the role allows on that scope, from the catalog.
+      {
+        name: 'allows',
+        label: 'What the role allows there',
+        value: expect.stringContaining('migrations.apply'),
+        data: false,
+      },
+      { name: 'ends', label: 'Access ends', value: 'no end (until removed)', data: false },
     ])
     // The sentence never carries a name: the names are facts, rendered as untrusted text.
     expect(c.summary.sentence).not.toContain('Dana')
     expect(c.subject).toMatchObject({ kind: 'person', label: 'Dana <b>Ops</b>' })
     expect(c.subject.typedName).toBe('the person’s name')
     await w.owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/withdraw`, {})
+  })
+
+  it('names the end, purpose and reason of an incident grant, and role and scope of a removal (UXT-3 N-2, N-3)', async () => {
+    await w.owner.reauth()
+    const invited = await w.owner.browser.call('POST', '/api/v1/identities', {
+      email: `ines-${Date.now()}@example.test`,
+      displayName: 'Ines',
+    })
+    expect(invited.status, invited.text).toBe(201)
+    const planned = await w.owner.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: invited.body.identity.id,
+      roleId: 'developer',
+      scope: { kind: 'target', targetId: w.ids.productionTarget },
+      validForMinutes: 60,
+      purpose: 'incident',
+      reason: 'INC-2041 failing rows',
+    })
+    expect(planned.status, planned.text).toBe(201)
+    const read = await w.owner.browser.call('GET', `/api/v1/plans/${planned.body.id}`)
+    const c = read.body.confirmation
+    expect(c.summary.sentence).toBe(
+      'Give {person} the role {role} on {scope} until {ends} as incident access.',
+    )
+    const facts = Object.fromEntries(
+      c.summary.facts.map((f: { name: string; value: string }) => [f.name, f.value]),
+    )
+    expect(facts['ends']).toBe(planned.body.change.content.expiresAt)
+    expect(facts['purpose']).toBe('incident access')
+    expect(facts['reason']).toBe('INC-2041 failing rows')
+    expect(facts['allows']).toContain('data.read')
+    expect(facts['allows']).toContain('migrations.apply')
+    // UXT-3 N-13: the frame follows the target's registry tier.
+    expect(c.subject.production).toBe('yes')
+    await w.owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/withdraw`, {})
+    const staging = await w.owner.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: invited.body.identity.id,
+      roleId: 'viewer',
+      scope: { kind: 'target', targetId: w.ids.stagingTarget },
+    })
+    expect(staging.status, staging.text).toBe(201)
+    const stagingRead = await w.owner.browser.call('GET', `/api/v1/plans/${staging.body.id}`)
+    expect(stagingRead.body.confirmation.subject.production).toBe('no')
+    expect(stagingRead.body.change.analysis.coversProduction).toBe(false)
+    await w.owner.browser.call('POST', `/api/v1/plans/${staging.body.id}/withdraw`, {})
+
+    // REV-ACC R-17: a service account's grant lists only what the engine can grant it.
+    await w.owner.reauth()
+    const account = await w.owner.browser.call('POST', '/api/v1/service-accounts', {
+      displayName: `ci-${Date.now()}`,
+    })
+    expect(account.status, account.text).toBe(201)
+    const accountId = account.body.id
+    const machine = await w.owner.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: accountId,
+      roleId: 'operator',
+      scope: { kind: 'target', targetId: w.ids.stagingTarget },
+    })
+    expect(machine.status, machine.text).toBe(201)
+    const machineRead = await w.owner.browser.call('GET', `/api/v1/plans/${machine.body.id}`)
+    const allows = machineRead.body.confirmation.summary.facts.find(
+      (f: { name: string }) => f.name === 'allows',
+    ).value as string
+    expect(allows).toContain('nodes.operate')
+    for (const humanOnly of ['plans.approve', 'restore.execute', 'diagnostics.read_sensitive']) {
+      expect(allows).not.toContain(humanOnly)
+    }
+    await w.owner.browser.call('POST', `/api/v1/plans/${machine.body.id}/withdraw`, {})
+
+    // A removal names the binding's role and scope (read from the binding).
+    const me = await w.owner.browser.call('GET', '/api/v1/me')
+    const own = me.body.bindings.find((b: { roleId: string }) => b.roleId === 'owner')
+    const removal = await w.owner.browser.call('DELETE', `/api/v1/role-bindings/${own.id}`)
+    expect(removal.status, removal.text).toBe(201)
+    const removalRead = await w.owner.browser.call('GET', `/api/v1/plans/${removal.body.id}`)
+    expect(removalRead.body.confirmation.summary.sentence).toBe(
+      'Remove the role {role} of {person} on {scope}.',
+    )
+    expect(removalRead.body.confirmation.summary.facts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'role', value: 'owner' }),
+        expect.objectContaining({ name: 'scope', value: 'everything (global)' }),
+      ]),
+    )
   })
 
   it('a server record is a server, not a production target, and a production target says so', async () => {
@@ -1197,6 +1288,89 @@ describe('REV-APR P3-6: a policy change is never covered by an authorization win
       'policy_change',
     ])
     await w.owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/withdraw`, {})
+  })
+
+  it('names the end, purpose and reason of an incident grant, and role and scope of a removal (UXT-3 N-2, N-3)', async () => {
+    await w.owner.reauth()
+    const invited = await w.owner.browser.call('POST', '/api/v1/identities', {
+      email: `ines-${Date.now()}@example.test`,
+      displayName: 'Ines',
+    })
+    expect(invited.status, invited.text).toBe(201)
+    const planned = await w.owner.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: invited.body.identity.id,
+      roleId: 'developer',
+      scope: { kind: 'target', targetId: w.ids.productionTarget },
+      validForMinutes: 60,
+      purpose: 'incident',
+      reason: 'INC-2041 failing rows',
+    })
+    expect(planned.status, planned.text).toBe(201)
+    const read = await w.owner.browser.call('GET', `/api/v1/plans/${planned.body.id}`)
+    const c = read.body.confirmation
+    expect(c.summary.sentence).toBe(
+      'Give {person} the role {role} on {scope} until {ends} as incident access.',
+    )
+    const facts = Object.fromEntries(
+      c.summary.facts.map((f: { name: string; value: string }) => [f.name, f.value]),
+    )
+    expect(facts['ends']).toBe(planned.body.change.content.expiresAt)
+    expect(facts['purpose']).toBe('incident access')
+    expect(facts['reason']).toBe('INC-2041 failing rows')
+    expect(facts['allows']).toContain('data.read')
+    expect(facts['allows']).toContain('migrations.apply')
+    // UXT-3 N-13: the frame follows the target's registry tier.
+    expect(c.subject.production).toBe('yes')
+    await w.owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/withdraw`, {})
+    const staging = await w.owner.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: invited.body.identity.id,
+      roleId: 'viewer',
+      scope: { kind: 'target', targetId: w.ids.stagingTarget },
+    })
+    expect(staging.status, staging.text).toBe(201)
+    const stagingRead = await w.owner.browser.call('GET', `/api/v1/plans/${staging.body.id}`)
+    expect(stagingRead.body.confirmation.subject.production).toBe('no')
+    expect(stagingRead.body.change.analysis.coversProduction).toBe(false)
+    await w.owner.browser.call('POST', `/api/v1/plans/${staging.body.id}/withdraw`, {})
+
+    // REV-ACC R-17: a service account's grant lists only what the engine can grant it.
+    await w.owner.reauth()
+    const account = await w.owner.browser.call('POST', '/api/v1/service-accounts', {
+      displayName: `ci-${Date.now()}`,
+    })
+    expect(account.status, account.text).toBe(201)
+    const accountId = account.body.id
+    const machine = await w.owner.browser.call('POST', '/api/v1/role-bindings', {
+      identityId: accountId,
+      roleId: 'operator',
+      scope: { kind: 'target', targetId: w.ids.stagingTarget },
+    })
+    expect(machine.status, machine.text).toBe(201)
+    const machineRead = await w.owner.browser.call('GET', `/api/v1/plans/${machine.body.id}`)
+    const allows = machineRead.body.confirmation.summary.facts.find(
+      (f: { name: string }) => f.name === 'allows',
+    ).value as string
+    expect(allows).toContain('nodes.operate')
+    for (const humanOnly of ['plans.approve', 'restore.execute', 'diagnostics.read_sensitive']) {
+      expect(allows).not.toContain(humanOnly)
+    }
+    await w.owner.browser.call('POST', `/api/v1/plans/${machine.body.id}/withdraw`, {})
+
+    // A removal names the binding's role and scope (read from the binding).
+    const me = await w.owner.browser.call('GET', '/api/v1/me')
+    const own = me.body.bindings.find((b: { roleId: string }) => b.roleId === 'owner')
+    const removal = await w.owner.browser.call('DELETE', `/api/v1/role-bindings/${own.id}`)
+    expect(removal.status, removal.text).toBe(201)
+    const removalRead = await w.owner.browser.call('GET', `/api/v1/plans/${removal.body.id}`)
+    expect(removalRead.body.confirmation.summary.sentence).toBe(
+      'Remove the role {role} of {person} on {scope}.',
+    )
+    expect(removalRead.body.confirmation.summary.facts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'role', value: 'owner' }),
+        expect.objectContaining({ name: 'scope', value: 'everything (global)' }),
+      ]),
+    )
   })
 })
 

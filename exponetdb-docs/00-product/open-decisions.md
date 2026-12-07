@@ -2227,6 +2227,28 @@ History:
   `unknown` for want of a refresh; its ceiling stays `at_risk` until a lock probe and the
   sub-key check exist ([`protection.ts`](../../packages/backups/src/protection.ts)).
 
+## OD-96. A built-in incident role that reads rows and nothing more
+
+- **Status.** OPEN (raised 2026-12-06 by the maturation workstream ACC, round-2 walkthrough
+  UXT-3 N-1). Nothing is built; the disclosure below is.
+- **Question.** **[OBSERVED]** The only built-in role below `admin` that reads rows is
+  `developer`. It also carries `migrations.plan` and `migrations.apply`. So the incident preset
+  "read the failing rows on production" grants schema-change authority on that production target
+  as well. A production migration still needs the evidence rule, approvals and the operations
+  engine, but the grant is wider than the task.
+- **Done now (maturation round 2).** The binding plan states what the chosen role allows on that
+  scope (`confirmation.summary` fact "What the role allows there", from the role catalog). The
+  Web form will say the same before planning.
+- **Options.**
+  - (a) Add a built-in role `data_reader` (`targets.read`, `schema.read`, `diagnostics.read`,
+    `data.read`). This needs a new Control Store bundle seeding it, the role matrix in
+    `authorization.md` §3.1, `RoleId` in the contracts (additive), and the incident preset
+    offering it.
+  - (b) Keep the built-in roles. The incident preset offers `developer` only with the disclosure,
+    and points to `viewer` when rows are not needed.
+  - (c) Custom roles (planned later, authorization.md §3) and the incident preset built on them.
+- **Default if undecided.** (b), with the disclosure.
+
 ## OD-100. Rotation of ExponetDB's own password on an external cluster
 
 - **Status.** OPEN (maturation DBX, 2026-12-05). A default is built (option (a)); (b) waits for
