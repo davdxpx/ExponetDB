@@ -3,6 +3,7 @@ import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { acquireAdvisory, releaseAdvisory } from '../src/advisory.ts'
 import { serverFor, superuserClient } from '../src/index.ts'
+import { verifierLoginTurn } from '../src/verifier-password.ts'
 
 /**
  * The coordination locks of the suites on the shared test servers wait without a lock wait, so a
@@ -24,6 +25,36 @@ const pid = async (c: pg.Client): Promise<number> =>
 const tick = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 let observer: pg.Client
+
+/** The advisory locks a backend holds now (bigint keys and gates), as `mode:objid` strings. */
+const advisoryHeld = async (backend: number): Promise<string[]> =>
+  (
+    await observer.query<{ l: string }>(
+      `SELECT mode || ':' || objsubid || ':' || objid AS l FROM pg_locks
+        WHERE locktype = 'advisory' AND pid = $1 AND granted ORDER BY 1`,
+      [backend],
+    )
+  ).rows.map((r) => r.l)
+
+/**
+ * The client with one statement failing once, on its live session: what a broken try or release
+ * looks like to the caller, while PostgreSQL still holds what the session took.
+ */
+function failingOnce(c: pg.Client, pattern: RegExp): pg.Client {
+  let failed = false
+  return new Proxy(c, {
+    get(target, prop, receiver) {
+      if (prop !== 'query') return Reflect.get(target, prop, receiver)
+      return (text: unknown, ...rest: unknown[]) => {
+        if (!failed && typeof text === 'string' && pattern.test(text)) {
+          failed = true
+          return Promise.reject(new Error('injected failure'))
+        }
+        return (target.query as (...a: unknown[]) => unknown).call(target, text, ...rest)
+      }
+    },
+  })
+}
 
 beforeAll(async () => {
   observer = await next()
@@ -94,5 +125,78 @@ describe('advisory locks of the test kit', () => {
     await shared
     expect(order).toEqual(['exclusive', 'late shared'])
     await releaseAdvisory(late, KEY, 'shared')
+  })
+
+  it('lets one of two waiting exclusive requests in at a time, neither as a lock wait', async () => {
+    const [holder, w1, w2] = [await next(), await next(), await next()]
+    await acquireAdvisory(holder, KEY)
+    const got: string[] = []
+    const one = acquireAdvisory(w1, KEY).then(() => got.push('w1'))
+    const two = acquireAdvisory(w2, KEY).then(() => got.push('w2'))
+    await tick(400)
+    const waiting = await observer.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = ANY($1) AND wait_event_type = 'Lock'`,
+      [[await pid(w1), await pid(w2)]],
+    )
+    expect(waiting.rows[0]?.n).toBe(0)
+    expect(got).toEqual([])
+    await releaseAdvisory(holder, KEY)
+    await Promise.race([one, two])
+    await tick(400)
+    expect(got).toHaveLength(1)
+    const first = got[0] === 'w1' ? w1 : w2
+    await releaseAdvisory(first, KEY)
+    await Promise.all([one, two])
+    expect([...got].sort()).toEqual(['w1', 'w2'])
+    await releaseAdvisory(first === w1 ? w2 : w1, KEY)
+  })
+
+  it('lets the gate go when the shared try fails on a live session (REV-CIR P3-1)', async () => {
+    const c = await next()
+    const broken = failingOnce(c, /pg_try_advisory_lock_shared\(\$1::bigint\)/)
+    await expect(acquireAdvisory(broken, KEY, 'shared')).rejects.toThrow('injected failure')
+    expect(await advisoryHeld(await pid(c))).toEqual([])
+    // An exclusive request is not held up by a leaked gate.
+    const x = await next()
+    await acquireAdvisory(x, KEY)
+    await releaseAdvisory(x, KEY)
+  })
+
+  it('lets the gate go when the exclusive try fails on a live session', async () => {
+    const c = await next()
+    const broken = failingOnce(c, /pg_try_advisory_lock\(\$1::bigint\)/)
+    await expect(acquireAdvisory(broken, KEY)).rejects.toThrow('injected failure')
+    expect(await advisoryHeld(await pid(c))).toEqual([])
+  })
+
+  it('ends a verifier-login session it gives up on, so it holds no lock (REV-CIR P3-1)', async () => {
+    const opened: pg.Client[] = []
+    const turn = verifierLoginTurn(async () => {
+      const c = await next()
+      opened.push(c)
+      // The first session's shared try fails once; the release of the second fails once.
+      return opened.length === 1
+        ? failingOnce(c, /pg_try_advisory_lock_shared\(\$1::bigint\)/)
+        : failingOnce(c, /pg_advisory_unlock_shared\(\$1::bigint\)/)
+    })
+    try {
+      await turn.enter()
+      const [first, second] = opened
+      if (first === undefined || second === undefined) throw new Error('expected two sessions')
+      const firstPid = (first as unknown as { processID: number }).processID
+      const secondPid = await pid(second)
+      expect(await advisoryHeld(secondPid)).toHaveLength(1)
+      const alive = async (p: number) =>
+        (await observer.query('SELECT 1 FROM pg_stat_activity WHERE pid = $1', [p])).rowCount
+      await tick(200)
+      expect(await alive(firstPid)).toBe(0)
+      await turn.leave()
+      await tick(200)
+      // The release failed on a live session: the session was ended, and its lock with it.
+      expect(await alive(secondPid)).toBe(0)
+      expect(await advisoryHeld(secondPid)).toEqual([])
+    } finally {
+      await turn.close()
+    }
   })
 })

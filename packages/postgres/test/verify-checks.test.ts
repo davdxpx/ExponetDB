@@ -120,6 +120,7 @@ describe('a directive value with a long run of white space (VC-015)', () => {
     // hits the large run but not the small one of every pair reads as growth.
     let growth = Number.POSITIVE_INFINITY
     let large = Number.POSITIVE_INFINITY
+    let slowPairs = 0
     const pairs: string[] = []
     const names = new Set<string | undefined>()
     for (let round = 0; round < 9; round++) {
@@ -134,8 +135,10 @@ describe('a directive value with a long run of white space (VC-015)', () => {
       growth = Math.min(growth, l / Math.max(s, 1))
       large = Math.min(large, l)
       pairs.push(`${s.toFixed(2)}/${l.toFixed(2)}`)
-      // A quadratic reading takes seconds per run: one pair is evidence enough.
-      if (l > ABSOLUTE_MS) break
+      // A quadratic reading takes seconds per run, so the loop ends early, but only after two
+      // slow pairs: one stalled run (a burst on the large run alone) must not end it, the later
+      // pairs judge (REV-CIR P2-1).
+      if (l > ABSOLUTE_MS && ++slowPairs >= 2) break
     }
     expect([...names]).toEqual(['a'])
     expect(growth, `pairs (ms, small/large): ${pairs.join(' ')}`).toBeLessThan(GROWTH_BOUND)

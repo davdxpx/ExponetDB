@@ -139,3 +139,17 @@ window), then samples twice as before; it still needs the statement in both samp
 `bun run test` (unit) in this container fails only `@exponetdb/tokens` (`contrast`, `theme`):
 the pinned Playwright headless shell is not installed here (`browserType.launch: Executable
 doesn't exist`); environmental, unrelated to this change.
+
+## 5. Review REV-CIR (on `f7119db0`) and its fixes
+
+| Finding | Fix | Evidence |
+|---|---|---|
+| P2-1: VC-015 ended the loop after the first pair whose large run exceeded 200 ms, so one stall failed the test (where the old best-of-four passed) | The loop ends early only after **two** slow pairs; the growth stays the lowest per-pair ratio | One 250 ms stall injected into the first large run (local, reverted): `f7119db0` fails (`2.52/255.40`, growth 101.3), the fix passes 3 of 3. The quadratic `(.*?)\s*$` still fails: `209.18/13205.27 207.96/13137.05`, growth 63.1, in 27 s |
+| P3-1: the shared path of `acquireAdvisory` released its gate without `finally`; `verifierLoginTurn` forgot a failed client without ending it. Either could leave a lock held by a live session and hang `withVerifierPasswordHeld` | Gate released in `finally`; a client given up on is ended (`drop`); `verifierLoginTurn` takes an optional session factory (tests) | New `advisory.int` cases: a failing shared try and a failing exclusive try leave no lock; a failing first enter and a failing release end their sessions. Against the `f7119db0` code: the shared case finds `ShareLock` on the gate, the exclusive case then hangs behind that leaked gate (20 s timeout), the verifier session stays alive; with the fix 7 of 7 pass |
+| P3-2: limits of the primitive undocumented | `advisory.ts` states them: no order among exclusive waiters, no deadline, no reentrancy (one request per key and session) | New case: two exclusive waiters, one at a time, neither a lock wait |
+| P3-3: the bound 24 lets an `n^1.5` algorithm (ratio about 22.6) through the ratio check | Left as is, by the review's advice: the absolute bound (200 ms for 200,000) is what catches a slow super-linear reading; the ratio check is aimed at quadratic | — |
+| P3-4: the scope question | [OD-101](../../../00-product/open-decisions.md#od-101-scope-of-the-session-conditions-of-target-health), with the review's note that the activity notes carry no `datname` | — |
+
+Checks after the fixes: `bun run check`, `typecheck` (29 of 29) and `boundaries` pass; `turbo run
+test:integration` of `testkit` (7), `diagnostics` (529) and `postgres` (498) together, two at a
+time as on CI: pass; `verify-checks.test.ts` 20 times while those suites ran: 0 failures.
