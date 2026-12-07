@@ -575,3 +575,59 @@ Nothing claims a verification that did not run: the apply/verify indicators stil
 | `vitest run`, `packages/ui-patterns` | 95 files, 1164 tests, pass |
 | `vitest run`, full `apps/web` | 197 files, 2828 tests, pass |
 | `bun run test:e2e` | 10 files, 53 tests, pass; entry 228.4 of 260 kB |
+
+## Round 6: `afdfea6c` (the fix of R5-1 and R5-2)
+
+| | |
+|---|---|
+| Reviewed | `afdfea6c` only, one commit on `c0082e8d` (6 files, +216/−2) |
+| Date | 2026-12-07 |
+
+### Verdict (round 6)
+
+**MERGE.** R5-1 and R5-2 are fixed, and the tests prove it. One P3 note,
+not a merge condition.
+
+### R5-1: the safety class and dependents are read as the contract defines them — fixed
+
+- `analysisOf` reads `analysis.safety` and `analysis.dependents` only for `plan.kind === 'migration.rollback'` (`plan-model.ts`). `RollbackPlanAnalysisSchema` defines `safety: RollbackSafetySchema.nullable()` (the enum `safe`/`lossy`/`unsafe`, `manifest/migration.ts:91`) and `dependents: int ≥ 0`.
+- **`null` safety** → "Not declared by the bundle". That is correct, because the manifest's `rollback.safety` is optional (`manifest/migration.ts:151`).
+- **The three classes** → the §3 meanings for approvers. An unknown word from a newer server is shown as itself (`Marked`), never mapped to a known class.
+- **Dependents** → "None: no applied migration depends on this one", "N applied migrations depend on this one", or `NotKnown` when the number is missing.
+- **Placement.** The facts appear above the analysis only on rollback plans; a test pins "no rollback facts on a plan that is not a rollback".
+
+### R5-2: the agreement line is gone only for rollbacks — fixed
+
+The rollback's migrations get `agreementApplies: false`, and the block then
+says nothing about agreement. For every other kind the field is absent and
+"(agreement not known)" stays, pinned by the same test
+(`plan-analysis-block.test.tsx:320-336`).
+
+### The tests fail without the fix — CONFIRMED
+
+With the three source files reset to `c0082e8d` (tests kept at `afdfea6c`):
+
+- `apps/web/test/plans/plan-model.test.ts`: 2 of 16 fail (the new "declared safety and dependents, drops its agreement" and the updated rollback reading).
+- `packages/ui-data/test/plan/plan-analysis-block.test.tsx`: 5 of 15 fail (safety `safe`/`lossy`/`unsafe`, dependents, no agreement).
+
+The negative test ("no rollback facts on a plan that is not a rollback")
+passes either way, as a guard should. With the fix restored, all pass.
+
+### R6-1 (P3) "Not declared" also covers a field the server did not send
+
+`str(analysis['safety'])` turns an absent field into `null`, and the page then
+reads "Not declared by the bundle". `RollbackPlanAnalysisSchema` arrived with
+MIG round 2 (`d130cb89`), so a rollback plan made by an older server would
+claim the bundle declared nothing. Plans expire quickly, so this only affects
+historical plan pages. A three-state read (absent → `NotKnown`) would match how
+the page already treats `strongestLock` and `sizes`.
+
+### Commands run (round 6, at `afdfea6c`)
+
+| Command | Result |
+|---|---|
+| `bun run --cwd apps/web typecheck` | pass |
+| The two test files with the source reset to `c0082e8d` | 2 + 5 fail, as expected |
+| `vitest run`, `packages/ui-data` | 41 files, 787 tests, pass |
+| `vitest run`, `packages/ui-patterns` | 95 files, 1164 tests, pass |
+| `vitest run`, full `apps/web` | 197 files, 2829 tests, pass |
