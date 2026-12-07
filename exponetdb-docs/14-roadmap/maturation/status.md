@@ -40,9 +40,9 @@ reviews: [`reviews/`](./reviews/) (on the review branches until merged).
 | GO-AGENT | Rare node-agent Go test timeout (late claim of a stopped agent in the test gateway) | `feat/maturation-stability` | done (`d278e4c3`): 11 of 100 failed under load before, 0 after | orchestrator (Go 1.26.11: 60 of 60 under load, full race run green) | **#96 merged** (`85c33a9e`) |
 | GW-DEADLOCK | The fake gateway from #96 deadlocked when a completion stream was reset mid-body (hook took the main lock on every connection state while the complete handler held it in `io.ReadAll`); CI's Go job hung 10 min on #99 and #100 | `feat/maturation-stability` | done (`b3a4995b`): regression test hangs on main with CI's stacks, passes 20/20 under -race on the fix; the hung tests 30/30; full agent/node race run green | orchestrator | **#102 merged** (`494093fd`) |
 | CLEANUP | 26 finished sub-sessions archived (owner, 2026-12-06 23:15 UTC: too many open sessions); their work is on `main` or on `docs/maturation-records` (reviews, round-2 walkthroughs, status; one review merge commit authored "Claude" left out, its file taken over) | `docs/maturation-records` | done; a ruleset test fixed on the way (`f1e86e50`) | orchestrator | **#101 merged** (`9afc6cf0`) |
-| LANDING (2026-12-07) | Verified, reviewed, mutually conflict-free branches, merged by the owner's local session at the verified heads of the landing queue (`release/maturation-landing`, never merged) | — | rows 1 to 4 merged | — | BG-UI **#103 merged** (`a3c0bb8c`), APR **#104 merged** (`6905e5de`), ACC **#105 merged** (`ceae90ce`), CI-ROOT **#106 merged** (`f8c5bcc5`, `release: now`). Next: MIG `a1fff1de` (REV-MIG r6–r8 merge; verified here: migrations-engine 303, operations 64, apps/server 561), then WEB-1 (REV-WEB1 r5 on the delta), then FINAL (last, `release: now`) |
+| LANDING (2026-12-07) | Verified, reviewed, mutually conflict-free branches, merged by the owner's local session at the verified heads of the landing queue (`release/maturation-landing`, never merged) | — | rows 1 to 4a merged; rows 5 and 6 ready | — | Release 1: BG-UI **#103** (`a3c0bb8c`), APR **#104** (`6905e5de`), ACC **#105** (`ceae90ce`), CI-ROOT **#106** (`f8c5bcc5`), row 4a **#107** (`f678764f`, docs, the CI gate); **published** 2026-12-07 21:32 UTC (`exponetdb@0.10.7.0`, `cli@0.7.0`, `node-agent@0.8.0` on `f335113d`) and **deployed** on `reos-01` / `reos-db-01` ([record](../../12-operations/deployments/2026-12-07-reos-01-exponetdb-0.10.7.0.md), #108, #109). Release 2: MIG row 5 `607284af` **⟨TO FILL: #, merge commit⟩**, WEB-1 row 6 `52d8627d` with `release: now` **⟨TO FILL: #, merge commit⟩**, cut after row 6's `main` CI **⟨TO FILL: tags⟩**; then FINAL (row 7, no label) |
 | CI-ROOT | Two red main pushes found by FINAL: #100's `http-registry` health `degraded` (test isolation: the activity probe reads the whole server; kit locks waited in pg_advisory_lock) and #95's VC-015 growth ratio read noise. Fixed in tests and test kit only; OD-101 opened (health scope) | `fix/maturation-ci-root-causes` | done (`68fc026d`) | REV-CIR r1 merge after P2-1, r2 merge | **#106 merged** (`f8c5bcc5`, head `57e7b74e`) |
-| FINAL | Final engineering report | `feat/maturation-final-report` | running | — | — |
+| FINAL | Final engineering report ([`FINAL-REPORT.md`](./FINAL-REPORT.md)) | `feat/maturation-final-report` | done; release-2 PR numbers and tags filled in last | REV: none (a report; every claim traced to a source) | row 7 of the landing queue, last, after the release-2 cut, no label **⟨TO FILL: #⟩** |
 | UXT-1..5 | Persona walkthroughs (Sonnet) | `feat/maturation-uxt-*` | done ([walkthroughs](./walkthroughs/)) | — | in the docs PR |
 Numbering registry (avoids collisions between parallel sessions): open
 decisions OD-74..77 break-glass, OD-78..82 security, OD-83..85 stability,
@@ -64,11 +64,28 @@ product.
 
 **Owner delegation (2026-12-07, about 17:30 UTC, the owner's message in the orchestrating session):** "alles klar entscheide du all das und denkst du nun bald bereit für den kompletten deploy also von der neuesten version? weil das wäre schon wichtig, schreib einen prompt für eine lokale session welche gleich alles per api erledigen soll. sag mir einfach sobald ich RELEASE_HOLD auf false setzen soll, ich würde jetzt releasen" ("all right, you decide all of that … write a prompt for a local session that does everything through the APIs … just tell me when I should set RELEASE_HOLD to false, I would release now"). "All of that" refers to the open decisions listed to the owner just before: OD-87, OD-94, OD-96, OD-97, OD-98, OD-100, OD-101. Decided on that basis by the orchestrating session: OD-87 (b), OD-94 yes, OD-96 (a), OD-97 (a), OD-98 (a), OD-100 (a), OD-101 (b) (D-26 to D-32; implementation of OD-87, OD-94, OD-96 and OD-101 is the next work package). Release plan, decided under the same delegation: release 1 (BG-UI, APR, ACC, CI-ROOT; the CI-ROOT PR carries `release: now`), release 2 (MIG, WEB-1, FINAL with `release: now`). The owner was told to set `RELEASE_HOLD=false` at once (only `release: now`, `security` or the 04:17 schedule cut). The deploy is the owner's: a prompt for the owner's local session (the upgrade card of upgrades.md §1.1 through the Coolify API) was handed over; merging never deploys.
 
-**Release 1 (2026-12-07, evening):** #106 was merged at about 19:12 UTC with `release: now`, during a GitHub Actions disruption. GitHub created a `release` push run for `f8c5bcc5`, still queued without jobs as of 20:45 UTC. It created no `ci` push run, and none can be started afterwards because `ci` has no manual trigger. The train's CI gate needs a successful `ci` push run on the newest non-release commit of `main` (versioning.md, CI gate). So no cut has happened, and all four releases are still drafts. The gate is not switched off (`RELEASE_REQUIRE_CI` stays on).
+**Release 1 (2026-12-07, evening).**
 
-At the owner's request (through the owner's local session), a documentation-only pull request with this status lands next. The `ci` push run of its merge is the gate. When it is green, the train cuts automatically, because #106's `release: now` is still pending. The cut derives its urgent merges from everything pending since the last tags. Release 1 is therefore rows 1 to 4. Expected versions, per the drafts: exponetdb 0.10.7.0, cli 0.7.0, node-agent 0.8.0; the SDK is cut only by hand.
+- **Merge.** #106 was merged at about 19:12 UTC with `release: now`, during a GitHub Actions
+  disruption. Its `ci` push run was never created, and `ci` has no manual trigger.
+- **CI gate.** A documentation-only row 4a (#107, `f678764f`), added at the owner's request,
+  gave `main` a green `ci` push run (47919421522).
+- **No automatic cut.** The automatic `release` run that followed (47923110704) cut nothing.
+  `release: now` counts only on a merge that changes a version (`tooling/release/train.ts`,
+  `p.counted.some(isUrgent)`), and #106 is a `test` merge. Putting the label there was the
+  orchestrating session's mistake; the rule is now stated in `12-operations/versioning.md` §4.
+- **Manual cut.** The owner's local session cut release 1 by hand (`exponetdb,cli,node-agent`,
+  dry run first): release commit `f335113d` by `exponet-bot`, published at 21:32 UTC.
+- **Deploy.** The owner's local session deployed it on `reos-01` from 21:39 to 21:44 UTC, and
+  node agent 0.8.0 on `reos-db-01` at 22:08 UTC
+  ([record](../../12-operations/deployments/2026-12-07-reos-01-exponetdb-0.10.7.0.md)).
+- **Billing misdiagnosis.** A billing message on another repository's job was first taken for
+  the cause of the stall. It was withdrawn: the same message stood there at 15:39 UTC, while
+  every other job ran, and ExponetDB's CI ran until 18:59 UTC.
 
-A job of another repository of the same account showed a billing message ("recent account payments have failed or your spending limit needs to be increased"). It was taken for the cause at first and reported to the owner, then corrected: the same message stands on that workflow at 15:39 UTC, while every other job ran, and ExponetDB's CI ran until 18:59 UTC.
+**Release 2.** MIG (row 5) and WEB-1 (row 6, a `feat` with `release: now`) are cut
+automatically after row 6's green `ci` push run **⟨TO FILL: tags⟩**. The final report (row 7,
+`docs`, no label) merges after the cut. The SDK is cut only by hand.
 
 ## Owner actions (only the owner can do these)
 
