@@ -14,6 +14,7 @@ import type {
   PolicyRequirementView,
   PolicyRuleView,
   RawPlanFile,
+  RollbackPlanView,
   RollbackView,
   StatementAnalysisView,
   StatementLock,
@@ -190,6 +191,8 @@ function strongestLockOf(raw: unknown): StrongestLockView | null | undefined {
 
 /** The analysis of a migration plan, per migration in plan order, and the overall summary. */
 export interface PlanAnalysis {
+  /** Only on a `migration.rollback` plan (REV-WEB1 R5-1). */
+  readonly rollback?: RollbackPlanView
   readonly overall: AnalysisOverallView | null
   readonly migrations: readonly MigrationAnalysisView[] | null
   /** Statement classes found by the analysis; `null` when not all facts are known. */
@@ -226,7 +229,25 @@ export function analysisOf(plan: PlanView): PlanAnalysis | undefined {
             ? {}
             : { strongestLock: strongestLockOf(summary['strongestLock']) }),
         }
-  return { overall, migrations, classifications: classificationsOf(overall, migrations) }
+  if (plan.kind !== 'migration.rollback') {
+    return { overall, migrations, classifications: classificationsOf(overall, migrations) }
+  }
+  // A rollback's analysis of down.sql has no declared/observed agreement (R5-2), and the plan
+  // declares the safety class and the dependents beside it (R5-1).
+  const rollbackMigrations =
+    migrations === null
+      ? null
+      : migrations.map((m) =>
+          m.compatibility === null
+            ? m
+            : { ...m, compatibility: { ...m.compatibility, agreementApplies: false } },
+        )
+  return {
+    rollback: { safety: str(analysis['safety']), dependents: num(analysis['dependents']) },
+    overall,
+    migrations: rollbackMigrations,
+    classifications: classificationsOf(overall, rollbackMigrations),
+  }
 }
 
 /**

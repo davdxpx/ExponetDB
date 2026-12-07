@@ -249,10 +249,48 @@ describe('the analysis of a migration plan', () => {
     })
     expect(analysis?.migrations?.[0]?.drops).toEqual(['table public.notes'])
     expect(analysis?.migrations?.[0]?.sizes).toEqual({ read: false, reason: 'size_read_failed' })
+    // No declared safety or dependents in this plan: both read as not given.
+    expect(analysis?.rollback).toEqual({ safety: null, dependents: null })
     // A plan made before sends neither: no strongest lock and no sizes fact.
     const before = analysisOf(plan())
     expect(before?.overall).not.toHaveProperty('strongestLock')
     expect(before?.migrations?.[0]).not.toHaveProperty('sizes')
+  })
+
+  it("reads a rollback plan's declared safety and dependents, and drops its agreement (R5-1, R5-2)", () => {
+    const rollback = {
+      kind: 'migration.rollback',
+      change: {
+        content: { migrations: [{ migrationId: MIGRATION, name: 'add_notes' }] },
+        analysis: {
+          migrationId: MIGRATION,
+          safety: 'lossy',
+          dependents: 1,
+          perMigration: [
+            {
+              migrationId: MIGRATION,
+              compatibility: { declared: 'destructive', observed: 'destructive' },
+            },
+          ],
+          summary: {
+            compatibility: 'destructive',
+            lockSeverity: 'high',
+            destructive: true,
+            nontransactional: false,
+          },
+        },
+      },
+    } as unknown as PlanView
+    const analysis = analysisOf(rollback)
+    expect(analysis?.rollback).toEqual({ safety: 'lossy', dependents: 1 })
+    expect(analysis?.migrations?.[0]?.compatibility).toMatchObject({
+      disagree: null,
+      agreementApplies: false,
+    })
+    // An apply plan has no rollback facts and keeps its agreement.
+    const apply = analysisOf(plan())
+    expect(apply).not.toHaveProperty('rollback')
+    expect(apply?.migrations?.[0]?.compatibility).not.toHaveProperty('agreementApplies')
   })
 
   it('has no analysis, evidence or policy rules for a plan that is not a migration', () => {

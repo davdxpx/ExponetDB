@@ -527,6 +527,14 @@ else on this page still holds.
   reads as "no rewrite". A rollback plan shows the same analysis as an apply
   plan. The `prepare` step of "Verify again" says that it reads the stored
   bundle and the target and that up.sql never runs.
+  **[DECIDED, REV-WEB1 R5-1, R5-2]** A rollback plan's analysis begins with
+  its declared safety (`analysis.safety`, worded as
+  [`failure-and-recovery.md` §3](../04-migrations/failure-and-recovery.md#3-downsql):
+  safe, lossy, unsafe; "not declared" when null) and its dependents
+  (`analysis.dependents`: none, or how many applied migrations depend on the
+  one rolled back). Its down.sql analysis has no declared/observed agreement,
+  so nothing is said about one; other plan kinds keep "(agreement not
+  known)".
   "Correct verify.sql" on the operation page needs `migrations.plan`, as in
   the ledger, and appears only for a run whose status is `failed` (R3-3); the
   sheet says what the bundle store answered, so an `unchanged` ingest never

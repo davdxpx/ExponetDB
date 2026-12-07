@@ -89,6 +89,11 @@ export interface MigrationAnalysisView {
     readonly observed: string | null
     /** `agreement === false`; `null` when not known. */
     readonly disagree: boolean | null
+    /**
+     * False where the contract has no agreement at all (a rollback's analysis of down.sql): then
+     * nothing is said about it, never "not known". Absent means it applies.
+     */
+    readonly agreementApplies?: boolean
   } | null
   /** `lockSeverity`: `none`, `low`, `medium`, `high`, `critical`, `unknown`. */
   readonly lockSeverity: string | null
@@ -136,11 +141,25 @@ export interface AnalysisOverallView {
   readonly strongestLock?: StrongestLockView | null
 }
 
+/**
+ * What a `migration.rollback` plan declares beside its analysis (`RollbackPlanAnalysis`):
+ * the safety class of its down.sql and how many applied migrations depend on the one rolled
+ * back (REV-WEB1 R5-1). `safety` null: the bundle declares none.
+ */
+export interface RollbackPlanView {
+  /** `safe`, `lossy`, `unsafe`, or another word from a newer server (shown as it is). */
+  readonly safety: string | null
+  /** `null` when the plan does not say. */
+  readonly dependents: number | null
+}
+
 export interface PlanAnalysisBlockProps {
   /** `null` when the plan carries no overall analysis or it is not known. */
   readonly overall: AnalysisOverallView | null
   /** Per migration, in plan order; `null` when not known. */
   readonly migrations: readonly MigrationAnalysisView[] | null
+  /** Only on a rollback plan: its declared safety and its dependents. */
+  readonly rollback?: RollbackPlanView
   readonly headingLevel?: HeadingLevel
 }
 
@@ -402,7 +421,7 @@ function CompatibilityValue({
       <EnumValue value={compatibility.observed} labels={COMPATIBILITY} />
       {compatibility.disagree === true ? (
         <strong className="font-medium text-warning-600">(they disagree)</strong>
-      ) : compatibility.disagree === null ? (
+      ) : compatibility.disagree === null && compatibility.agreementApplies !== false ? (
         <span className="text-foreground-light">(agreement not known)</span>
       ) : null}
     </Words>
@@ -493,6 +512,30 @@ function MigrationSection({
   )
 }
 
+/** The safety classes of a rollback as failure-and-recovery.md §3 states them for approvers. */
+const ROLLBACK_SAFETY: Readonly<Record<string, string>> = {
+  safe: 'Safe: reverses the structure without losing data written since the apply',
+  lossy: 'Lossy: reverses the structure but discards data written since the apply',
+  unsafe: 'Unsafe: cannot restore the previous state (data already changed or dropped)',
+}
+
+function RollbackSafetyValue({ safety }: { readonly safety: string | null }): ReactNode {
+  if (safety === null) return 'Not declared by the bundle'
+  const text = Object.hasOwn(ROLLBACK_SAFETY, safety) ? ROLLBACK_SAFETY[safety] : undefined
+  return (
+    <span data-rollback-safety={safety}>
+      {text === undefined ? <Marked text={safety} mono /> : text}
+    </span>
+  )
+}
+
+function DependentsValue({ count }: { readonly count: number | null }): ReactNode {
+  if (count === null) return <NotKnown />
+  return count === 0
+    ? 'None: no applied migration depends on this one'
+    : `${count} applied ${count === 1 ? 'migration depends' : 'migrations depend'} on this one`
+}
+
 /**
  * The lock behind the strongest lock (UXT-1 round 2 N-07): its mode, the relation and where it
  * is taken. A lock on a table the same bundle creates waits for nobody, so it is not counted in
@@ -534,11 +577,28 @@ function StrongestLockValue({ lock }: { readonly lock: StrongestLockView | null 
 export function PlanAnalysisBlock({
   overall,
   migrations,
+  rollback,
   headingLevel = 2,
 }: PlanAnalysisBlockProps): ReactNode {
   const inner: HeadingLevel = headingLevel < 6 ? ((headingLevel + 1) as HeadingLevel) : 6
   return (
     <PlanBlock title="Analysis" headingLevel={headingLevel} data-plan-block="analysis">
+      {rollback === undefined ? null : (
+        <Facts
+          items={[
+            {
+              id: 'rollback-safety',
+              label: 'Rollback safety',
+              value: <RollbackSafetyValue safety={rollback.safety} />,
+            },
+            {
+              id: 'rollback-dependents',
+              label: 'Dependents',
+              value: <DependentsValue count={rollback.dependents} />,
+            },
+          ]}
+        />
+      )}
       {overall === null ? (
         <p className="text-sm">
           The overall analysis is <NotKnown />.
