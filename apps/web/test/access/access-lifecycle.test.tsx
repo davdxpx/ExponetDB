@@ -265,6 +265,87 @@ describe('time-bound and incident bindings', () => {
   })
 })
 
+describe('the binding form, round 2 (UXT-3 N-1, N-3)', () => {
+  function personWorld(): World {
+    const world = new World()
+    world.on('GET', '/api/v1/identities', { items: [identity()], nextCursor: null })
+    world.on('GET', '/api/v1/role-bindings', { items: [], nextCursor: null })
+    world.on('GET', '/api/v1/roles', ROLES)
+    return world
+  }
+
+  it('offers 30 minutes, the server minimum, as the shortest end and sends it', async () => {
+    const user = userEvent.setup()
+    const world = personWorld()
+    world.on('POST', '/api/v1/role-bindings', (request) => {
+      expect(request.body).toMatchObject({ roleId: 'developer', validForMinutes: 30 })
+      return { status: 201, json: plan() }
+    })
+    const { router } = mountApp(`/access/people/${OTHER}`, world)
+    const form = await screen.findByRole('form', { name: 'Plan a role binding' })
+    await user.selectOptions(within(form).getByLabelText('Role'), 'developer')
+    const ends = within(form).getByLabelText('Access ends') as HTMLSelectElement
+    const values = Array.from(ends.options).map((option) => option.value)
+    expect(values.slice(0, 3)).toEqual(['', '30', '60'])
+    expect(within(ends).getByRole('option', { name: 'After 30 minutes' })).toBeInTheDocument()
+    await user.selectOptions(ends, '30')
+    await user.click(within(form).getByRole('button', { name: 'Create plan to bind role' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
+  })
+
+  it('discloses what the chosen role allows, from the role catalog', async () => {
+    const user = userEvent.setup()
+    mountApp(`/access/people/${OTHER}`, personWorld())
+    const form = await screen.findByRole('form', { name: 'Plan a role binding' })
+    await user.selectOptions(within(form).getByLabelText('Role'), 'developer')
+    const allows = await waitFor(() => {
+      const found = form.querySelector('[data-slot="binding-role-allows"]')
+      expect(found).not.toBeNull()
+      return found as HTMLElement
+    })
+    expect(within(allows).getByText('What this role allows (2 permissions)')).toBeInTheDocument()
+    const list = within(allows).getByRole('list', {
+      name: 'Permissions of Developer',
+      hidden: true,
+    })
+    expect(list.textContent).toContain('targets.read')
+    expect(list.textContent).toContain('migrations.plan')
+    expect(await axeViolations(form)).toEqual([])
+  })
+})
+
+describe('the granter in the access review (UXT-3 N-7)', () => {
+  it('names the granter by display name beside the audit label, as untrusted text', async () => {
+    const world = new World()
+    world.on('GET', '/api/v1/access-review', {
+      items: [
+        reviewItem({ grantedBy: { identityId: ME, label: 'human #1', displayName: HOSTILE } }),
+        reviewItem({
+          binding: binding({
+            id: 'rbd_01JZ0000000000000000000007',
+            roleId: 'viewer',
+            scope: { kind: 'target', targetId: TARGET },
+            expiresAt: null,
+            endReason: null,
+          }),
+          grantedBy: { identityId: ME, label: 'human #1', displayName: null },
+        }),
+      ],
+      observedAt: new Date().toISOString(),
+      nextCursor: null,
+    })
+    const { container } = mountApp('/access/review', world)
+    await waitFor(() => expect(document.querySelectorAll('#access-review > li')).toHaveLength(2))
+    const [named, unnamed] = Array.from(document.querySelectorAll('#access-review > li'))
+    const by = (named as HTMLElement).querySelector('[data-slot="granted-by"]') as HTMLElement
+    expect(by.textContent).toContain('<script>')
+    expect(by.textContent).toContain('human #1')
+    expect((unnamed as HTMLElement).querySelector('[data-slot="granted-by"]')).toBeNull()
+    expect((unnamed as HTMLElement).textContent).toContain('human #1')
+    expectInert(container)
+  })
+})
+
 describe('the binding form never blocks silently (REV-ACC R-6)', () => {
   it('drops the incident terms when the role becomes owner, and plans the owner binding', async () => {
     const user = userEvent.setup()

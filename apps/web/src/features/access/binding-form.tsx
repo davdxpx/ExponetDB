@@ -214,8 +214,28 @@ function RoleDescription({ role, id }: { readonly role: RoleId; readonly id: str
   }
   const found = page.items.find((entry) => entry.id === role)
   return (
-    <p id={id} className="text-xs text-foreground-lighter">
-      {found === undefined ? t('people.binding.role.unlisted') : found.intendedFor}
-    </p>
+    <div className="flex flex-col gap-1">
+      <p id={id} className="text-xs text-foreground-lighter">
+        {found === undefined ? t('people.binding.role.unlisted') : found.intendedFor}
+      </p>
+      {found === undefined ? null : (
+        // What the role allows, from the server's catalog (round 2, N-1): the plan names it too.
+        <details className="text-xs" data-slot="binding-role-allows">
+          <summary className="cursor-pointer text-foreground-light">
+            {t('access.binding.allows', { count: String(found.permissions.length) })}
+          </summary>
+          <ul
+            className="mt-1 flex flex-wrap gap-1.5"
+            aria-label={t('access.binding.allows.list', { role: found.title })}
+          >
+            {found.permissions.map((permission) => (
+              <li key={permission}>
+                <code className="rounded bg-surface-200 px-1 font-mono">{permission}</code>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
   )
 }

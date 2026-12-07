@@ -29,6 +29,9 @@ export class World {
   readonly targets = new Map<string, Target>()
   readonly health = new Map<string, TargetHealth>()
   permissions: Permission[] = []
+  /** The person's own role bindings and recent ends as `GET /me` answers them. */
+  bindings: unknown[] = []
+  recentlyEnded: unknown[] | undefined
   /** Reads that fail, by a substring of the request path (first match wins). */
   readonly failures = new Map<string, FailureSpec>()
   /** Reads held back until the promise settles, by a substring of the request path. */
@@ -126,7 +129,8 @@ function me(world: World) {
       email: 'owner@example.test',
     },
     session: {},
-    bindings: [],
+    bindings: world.bindings,
+    ...(world.recentlyEnded === undefined ? {} : { recentlyEnded: world.recentlyEnded }),
     effectivePermissions: world.permissions.map((permission) => ({
       permission,
       scopes: [{ kind: 'global' }],

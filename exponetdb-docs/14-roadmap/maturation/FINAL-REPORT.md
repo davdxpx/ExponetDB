@@ -5,7 +5,7 @@
 | Initiative | Engineering, product-maturation and hardening mandate of the owner, 2026-12-05 ([README](./README.md)) |
 | Period | 2026-12-05 to 2026-12-07 (parallel sessions under one orchestrating session) |
 | Baseline | `main` at `f7e630c4` (`davdxpx/ExponetDB#78`) |
-| State described | **2026-12-07, about 17:45 UTC**: `main` at `9afc6cf0` (#101, no merge since), CI `ci` push run green; the decisions and release plan of 2026-12-07 recorded |
+| State described | **2026-12-07, about 18:50 UTC**: `main` at `ceae90ce` (#105); CI on the three new merges still running at writing; #106 (CI-ROOT, `release: now`) next |
 | Version | third version. The first (`a4dfc12a`) and second (`31bec4aa`) described 2026-12-06 morning and 19:00 UTC. A last update follows the last merges; values still open are marked **⟨TO FILL⟩** |
 | Accepts | **nothing**. No gate (G7 to G10 or any other) is passed by this initiative or this report; every gate stays the owner's |
 
@@ -67,7 +67,7 @@ disagree, §11.3 says so.
   (MAJOR.MAJORFEATURE.FEATURE.PATCH, owner decision). The browser walkthrough lab and the
   test-isolation rules made eleven flaky or racing tests deterministic (§8.3).
 
-**Merged** [OBSERVED, `gh api …/pulls`]: 24 pull requests, #79 to #102 (§2.0).
+**Merged** [OBSERVED, `gh api …/pulls`]: 27 pull requests, #79 to #105 (§2.0). #103 to #105 were merged by the owner's local session at their verified heads (2026-12-07, 18:43 UTC).
 
 **Still to land, in two releases** (decided by the orchestrating session on 2026-12-07,
 orchestrator):
@@ -131,10 +131,10 @@ P2 findings are fixed on `main` or on the pending branches; the rest are listed 
 | #100 | `57e6f039` | REL-4 | build(release): four-part MAJOR.MAJORFEATURE.FEATURE.PATCH version for exponetdb |
 | #101 | `9afc6cf0` | records | docs(maturation): reviews, round-2 walkthroughs and status records; test containers restart |
 | #102 | `494093fd` | GW-DEADLOCK | test(node-agent): the fake gateway never holds its lock while reading a request body |
-| ⟨TO FILL⟩ | ⟨TO FILL⟩ | CI-ROOT (release 1, `release: now`) | branch `fix/maturation-ci-root-causes` at `68fc026d` (status.md) |
-| ⟨TO FILL⟩ | ⟨TO FILL⟩ | BG-UI round 2 (release 1) | branch `feat/maturation-break-glass-ui` at `73d4011e` |
-| ⟨TO FILL⟩ | ⟨TO FILL⟩ | APR round 2 (release 1) | branch `feat/maturation-approvals` at `38682e66` |
-| ⟨TO FILL⟩ | ⟨TO FILL⟩ | ACC round 2 (release 1) | branch `feat/maturation-access-lifecycle` at `c9494a05` |
+| ⟨TO FILL⟩ | ⟨TO FILL⟩ | CI-ROOT (release 1, `release: now`) | PR #106, head `57e7b74e` (after merging `main`) |
+| #103 | `a3c0bb8c` | BG-UI round 2 (release 1) | fix(web,cli): break-glass grant end on plans and the queue, people as labels, scope-keeping hints |
+| #104 | `6905e5de` | APR round 2 (release 1) | feat(approvals): rejection reasons, cards that tell changes apart, truthful cancel and expiry |
+| #105 | `ceae90ce` | ACC round 2 (release 1) | feat(access): own access and its end, honest lost-access pages, plans that say what a grant allows |
 | ⟨TO FILL⟩ | ⟨TO FILL⟩ | MIG round 2 (release 2) | branch `feat/maturation-migration-authoring` at `d130cb89` |
 | ⟨TO FILL⟩ | ⟨TO FILL⟩ | WEB-1 round 2 (release 2) | branch `feat/maturation-web-lifecycle` at `e6de2e63` (plus MIG's fields and the verify-mode prefill, orchestrator) |
 | ⟨TO FILL⟩ | ⟨TO FILL⟩ | FINAL (release 2) | this report, `release: now` |
@@ -160,15 +160,15 @@ The counts are those the workstreams and reviews report, not rerun by this repor
 | WEB-1: lifecycle completeness | refusals, execution roles, repository lifecycle, cluster administration, migration recovery, SQL draft plans, revise/discard, catalog split by area | web 2 762, `test:e2e` 52; a lab crawl of 522 visits by four roles: 0 raw keys | REV-WEB1 rounds 1–2: **merge**; REV-WEB-CATALOG-SPLIT 2 rounds: **merge** (F-1 P2 mixed-case paths fixed) | #95 |
 | WEB-1 round 2 | the round-2 walkthrough fixes: down.sql authoring, verify revisions, failure-kind wording, target role aliases, counters per verification layer, future times as "in …", navigation and SQL actions only where usable, names of servers, Policies button names | web suites per commit (report not yet updated for this round) | REV-WEB1 round 3: merge after fixes (R3-1 P1 `boundaries` red, fixed); round 4 at `f18ba850`: **merge**, no P0–P2 | **pending** ⟨TO FILL⟩ |
 | APR: approvals | D-7, D-8, D-9, D-10, D-12, P4 | `http-approval-ux.int` 22 + 20 more integration files; web 2 529; mutation checks | REV-APR rounds 1–2: **merge** (P1-1 blind CLI window fixed) | #86 |
-| APR round 2 | rejection reason (additive bundle), queue cards with summary, requester, target and deadline, who decided (pseudonym; display name only with `access.read`), expired plans read as expired, canceled-operation plan page, approver sees the change in words | `http-approval-ux` and web suites (APR §9) | REV-APR round 3: merge after one fix (P2: the approver's email reached every reader of an operation; fixed with `approverLabel`), rounds 4 and 5: **merge** | **pending** ⟨TO FILL⟩ |
+| APR round 2 | rejection reason (additive bundle), queue cards with summary, requester, target and deadline, who decided (pseudonym; display name only with `access.read`), expired plans read as expired, canceled-operation plan page, approver sees the change in words | `http-approval-ux` and web suites (APR §9) | REV-APR round 3: merge after one fix (P2: the approver's email reached every reader of an operation; fixed with `approverLabel`), rounds 4 and 5: **merge** | #104 |
 | ACC: access lifecycle | time-bound and incident bindings, sweep, review, attribution, approval rules, target path, key labels; D-25 | auth integration 156–161, control-store 119, server integration 481 | REV-ACC rounds 1–4: **merge** (R-1 P1 lapsed applier, R-2 P1 truncated review, R-9 P1 version collision fixed) | #87 |
-| ACC round 2 | role permissions shown, a time-bound plan names its end, readable removal plan, `GET /me` own bindings and `recentlyEnded`, "Your access ended", one 30-minute minimum, staging grants not framed as production, granter's name, role-binding paging (pre-existing Wave 3A defect) | auth, server and web suites (ACC §8 to §10) | REV-ACC rounds 5 and 6: **merge**, no P0–P2 | **pending** ⟨TO FILL⟩ |
+| ACC round 2 | role permissions shown, a time-bound plan names its end, readable removal plan, `GET /me` own bindings and `recentlyEnded`, "Your access ended", one 30-minute minimum, staging grants not framed as production, granter's name, role-binding paging (pre-existing Wave 3A defect) | auth, server and web suites (ACC §8 to §10) | REV-ACC rounds 5 and 6: **merge**, no P0–P2 | #105 |
 | MIG: migration authoring | D-MIG-1 to D-MIG-5; parser lock fixes | real PostgreSQL 16/17/18: migrations-engine 292, `authoring-majors.int` | REV-MIG rounds 1–4: **merge** (P1-1, P1-1b lock risk hidden from an approval; P1-2, PRE-1 row values exposed; fixed) | #88 |
 | MIG round 2 | `migration_validate` flags an unknown role alias; D-MIG-6 ordered promotion of applied bundles; D-MIG-7 lock detail; D-MIG-8 a denied plan releases its idempotency key; failure kinds per SQLSTATE; `strongestLock`; rollback analysis contracts with sizes unknown on a failed size read | engine `round2.int`, application unit, server suites (MIG round 2 sections) | REV-MIG rounds 5–8: **merge** (R6-1 P2 statement timeout classified transient, fixed); round 8: merge after bringing the branch up to date with `main` | **pending** ⟨TO FILL⟩ |
 | BG: break-glass backend | BG-1 to BG-10, D-17 to D-19 | real PostgreSQL: `http-breakglass` 50, auth 146, control-store 119; deadlock tests fail with `40P01` on the old order | REV-BG rounds 1–6: **merge** (F-1 P1, N-1 P1 fixed) | #89 |
 | BG round 2 | late approval refused, labels, review waits for open work, agent guidance, one lock order with `breakglass.hold_rows` and the repository row-hold check (bundle `breakglass-row-holds`) | whole server integration 547–548, registry 64–67, auth 161, tooling 291 (row-holds 11) | REV-BG rounds 7–11: **merge**; P3 notes fixed (`b1f1127c`) | #99 |
 | BG-UI: break-glass Web App and CLI | activation, banner, grants, review, inbox, channels, CLI commands | web 2 592, CLI 249, `test:e2e` 52; executed end to end on the lab | REV-BGUI rounds 1–2: **merge** | #93 |
-| BG-UI round 2 | the grant's end and approvability on the plan and the queue, server remediation for every `BREAK_GLASS_*`, people as labels, CLI scope hint by tier | web 2 781, CLI 256, `test:e2e` 52, lab walk exit 0 | REV-BGUI rounds 3–5: **merge**, no P0–P2; R5-1 wording (P3) open | **pending** ⟨TO FILL⟩ |
+| BG-UI round 2 | the grant's end and approvability on the plan and the queue, server remediation for every `BREAK_GLASS_*`, people as labels, CLI scope hint by tier | web 2 781, CLI 256, `test:e2e` 52, lab walk exit 0 | REV-BGUI rounds 3–5: **merge**, no P0–P2; R5-1 wording (P3) open | #103 |
 | DBX: database and node operations | enrollment reasons, staged rotation, settings and roles, register page | `test:integration` 12/12; lab: real Go agent enrolled | REV-DBX rounds 1–2: **merge** | #92 |
 | DBX round 2 | failed registration refused before anything is recorded or reported failed, re-plannable; declared tier on cluster plans; own reasons for node and cluster refusals; reserved hosts named | registry 67, postgres 498, whole server integration 536, web 2 768 | REV-DBX round 3: **merge**, no P0–P2 | #98 |
 | Test races (FLAKY, DBX-CI, GO-AGENT, GW-DEADLOCK) | see §8.3 | each reproduced before and passing after | orchestrator only | #85, #94, #96, #102 |
@@ -644,7 +644,7 @@ All are in [`decisions.md`](./decisions.md) on `main`, except where the table sa
 | D-MIG-1 to D-MIG-5 | lint semantics, project reads, discard, failure facts, verify details | D-MIG-2, D-MIG-3 |
 | D-MIG-6 to D-MIG-8 | ordered promotion of applied bundles, `ADD COLUMN` lock detail, a denied plan releases its key | on the MIG branch, **pending** |
 | AGT-1 to AGT-7 | agent tool decisions | **AGT-7**; AGT-1 to AGT-6 only in the AGT report |
-| D-26 to D-32 | OD-87, OD-94, OD-96, OD-97, OD-98, OD-100, OD-101, decided by the orchestrating session under the owner's delegation of 2026-12-07 (§10.2) | D-27 and D-31 are in `decisions.md` on this branch; the others follow when their branches are on `main` |
+| D-26 to D-32 | OD-87, OD-94, OD-96, OD-97, OD-98, OD-100, OD-101, decided by the orchestrating session under the owner's delegation of 2026-12-07 (§10.2) | D-27, D-28, D-29 and D-31 are in `decisions.md` on this branch; D-26, D-30 (MIG) and D-32 (CI-ROOT) follow when their entries are on `main` |
 
 ### 10.2 Owner decisions: open decisions written or touched by the initiative
 
@@ -659,8 +659,8 @@ All are in [`decisions.md`](./decisions.md) on `main`, except where the table sa
 | OD-90 to OD-93 | class calibrations, credential submission confirmation, second typed path | `main` | proposals, nothing built |
 | OD-94 | "Plan this again" after a failure | `main` | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-27): yes; same content against the current state, D-7 and D-8 apply, an approval never carries over. Follow-up |
 | OD-95 | time-bound access defaults | `main` | defaults taken |
-| OD-96 | an incident role that reads rows and nothing more | ACC branch (pending) | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-28): (a), a built-in `data_reader` role (targets, schema, diagnostics and data reads) in an additive bundle, offered by the incident preset; (b) with the disclosure until it ships. Follow-up |
-| OD-97 | the requester's name on the approval queue for approvers without `access.read` | APR branch (pending) | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-29): (a), as built; the display name, never an e-mail |
+| OD-96 | an incident role that reads rows and nothing more | `main` (#105) | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-28): (a), a built-in `data_reader` role (targets, schema, diagnostics and data reads) in an additive bundle, offered by the incident preset; (b) with the disclosure until it ships. Follow-up |
+| OD-97 | the requester's name on the approval queue for approvers without `access.read` | `main` (#104) | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-29): (a), as built; the display name, never an e-mail |
 | OD-98 | lock risk of a metadata-only `ADD COLUMN` on production | MIG branch (pending) | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-30): (a), as built; `high` with an approval |
 | OD-99 | reserved for database operations round 2 | — | reserved and unused: no question was opened under it |
 | OD-100 | worker self-rotation of ExponetDB's own password | `main` | decided 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 (orchestrator) (D-31): (a), as built; (b) declined for V1 (C-4) |
@@ -783,8 +783,9 @@ agent is installed on, or enrolled for, any real host") has expired: node agent 
 - **Corrected since earlier versions:**
   - OD-74 to OD-77 are now in `open-decisions.md`.
   - `decisions.md` on `main` now holds everything except AGT-1 to AGT-6.
-  - The review files are on `main` (#101), except the latest rounds of BG-UI, APR and MIG, which
-    are still on their review branches.
+  - The review files are on `main` (#101). The latest rounds of REV-BGUI and REV-APR are copied
+    into this branch file by file (never by merging a review branch); REV-MIG and REV-WEB1 follow
+    with release 2.
 
 ---
 

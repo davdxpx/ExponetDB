@@ -206,3 +206,221 @@ remains (R2-1). The adaptation to the backend holds under probing (below).
 - **Scenario:** `focusPage` runs inside `onConfirm`, before the confirm dialog closes. Radix then returns focus to the dialog's trigger (the strip's Revoke button). The invalidation makes the strip disappear, so that trigger unmounts and focus falls to `body`.
 - **Evidence:** A probe test using the activator's banner revoked the grant, waited until the strip was gone, and found `document.activeElement` to be `BODY`. No committed test asserts the focus.
 - **Fix:** Move focus after the dialog has closed. Options: `onCloseAutoFocus` with `preventDefault()` and a focus on `#content`, or schedule `focusPage` after the strip unmounts. Add a test on `document.activeElement`.
+
+## Round 3 (2026-12-06): BG-UI head `0d754822`
+
+Scope: the BG-UI commits after round 2:
+
+- `6d9d353a`: Web App; the grant's end and whether a plan made under it can still be approved, labels for people, the break-glass remediation
+- `fe3c493e`: CLI; people by their audit label in `list` and `show`
+- `fe51eefe`: axe test of the plan page under a grant
+- `4e2f07ba`: the lab walk checks the grant's end in the approvals queue and on the plan
+- `0d754822`: the report
+- the merges of BG
+
+The server side (PR #99) is REV-BG's. This round checks that the Web App and the CLI use its contract:
+
+- `PlanBreakGlass { grantId, state, expiresAt, approvable }`
+- `BREAK_GLASS_GRANT_ENDED`
+- `APPROVAL_BATCH_REFUSED` with reason `break_glass_grant_ended`
+- the `label` fields
+- the `PLAN_DENIED` remediation
+
+The review branch was merged up to `0d754822` as `b9114dc4`. That merge, and every commit from here on, is authored as 𝕏0L0™. The round-2 merge `6b516e0` carries the author "Claude"; I cannot rewrite it because it is already pushed.
+
+### Verdict (round 3)
+
+**Merge. No P0, P1 or P2 finding is open.** Four new P3 findings (R3-1 to R3-4). R2-1 is resolved.
+
+Before the pull request is opened, the branch must take a merge of `main` (see R3-N1).
+
+### Evidence (round 3)
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` (root), `check`, `boundaries`, `golden:check`, `secrets`, `verify:generated` | all pass |
+| `bun run golden:history origin/main` | **red** against today's `origin/main` (`7696ca60`): MCP tool versions "of the base removed" / "another digest", because `main` is 21 commits ahead of this branch's merge base. Against the merge base `53eceba3` it is intact: 453 vectors unchanged, 21 frozen bundles byte-identical, 91 MCP tool versions unchanged, 5 newly pinned. See R3-N1. |
+| `bunx vitest run` in `apps/web` | 195 files, 2773 tests passed |
+| `bunx vitest run` in `apps/cli` | 14 files, 253 tests passed |
+| `bun run --cwd apps/web build` | pass; entry 228.0 kB of 260.0 kB |
+| `bun run test:e2e` | 10 files, 52 tests passed |
+| Lab: `up.sh --rebuild` at `b9114dc4` (= `0d754822`), then `break-glass-e2e.ts` | exit 0, through `succeeded` / `applied` / `passed`, revoke and review. The walk's new screenshots of the grant's end in the queue and on the plan row were produced. |
+| Probe component tests (temporary, not committed) | below |
+
+### Contract use: holds
+
+- **`PlanBreakGlass`.**
+  - The plan page and the plan checklist read `item.breakGlass ?? plan.breakGlass`. The approvals queue reads `item.breakGlass`.
+  - `grantApprovable` respects the server's `approvable`. It turns false at `expiresAt` on the browser clock and never turns true on its own.
+  - On the plan page, Approve (`offered`) and the checklist row follow it.
+  - After the plan's operation has progressed, the row passes ("made under grant …"), so a plan applied before the end does not read as blocked.
+- **`BREAK_GLASS_GRANT_ENDED`.**
+  - The error code has catalog text (`errorCode.BREAK_GLASS_GRANT_ENDED`), and `details.grantId` becomes a link to the grant page through `LINK_FIELDS` (grammar-checked by `grantPath`).
+  - The operation page shows the server's remediation and `nextAction` for `BREAK_GLASS_*` codes.
+  - The CLI exit code is 4.
+- **`APPROVAL_BATCH_REFUSED` with `break_glass_grant_ended`.** It is rendered by the generic refusal facts. A machine word becomes words ("break glass grant ended"); no raw key is shown, though there is no dedicated sentence (`refusal.reason.*` has no entry).
+- **Labels.**
+  - `personText` / `Person` (Web) and `personOf` (CLI) show the server's `label` only when it matches `^(human|service) #[0-9]{1,12}$`; otherwise they show the raw identity id.
+  - On the Web App the id stays in `title` and `data-identity`, and the viewer's own identity reads "You".
+  - A hostile label therefore never renders as text it chose.
+  - `show` prints the label and the id. The timeline prints "system" for a null actor.
+- **The banner no longer stacks the activator's own activation notice under their own grant strip.** The "more" count subtracts the hidden notice. The notice stays in the inbox.
+- **R2-1 resolved.** My round-2 probe, run again, now ends with focus on `MAIN#content` after a revoke from the banner.
+
+### R3-1 (P3, CONFIRMED): the approvals queue still offers batch selection after the grant has ended on the clock
+
+- **Where:** `approvals-page.tsx` `QueueItem`. The checkbox is hidden only when `item.breakGlass?.approvable === false` at the read. `ApprovalGrantLine` uses `useGrantApprovable` and flips to "Break-glass grant ended; an approval is refused" at `expiresAt`, but the checkbox does not follow it.
+- **Scenario:**
+  1. An approver opens `/approvals` while the grant is active.
+  2. The grant's end passes before the next queue refetch.
+  3. The card now says "an approval is refused", yet still offers "Select for batch approval". A selection made before the end also stays selected.
+  4. The batch goes through the warning confirmation and the proof, then the server refuses the whole batch with `APPROVAL_BATCH_REFUSED` / `break_glass_grant_ended`. The other selected operations are not approved either.
+- **Evidence:** A probe gave the queue item a grant ending 1.5 s later. Before the end the line was `open` and the checkbox was present. After the end the line was `ended` and the checkbox was still present.
+- **Fix:**
+  - In `QueueItem`, use `useGrantApprovable(item.breakGlass)` for the checkbox.
+  - Drop an ended item from `selected`: `stillListed` should also filter on approvability.
+  - Optionally add a sentence for `refusal.reason.break_glass_grant_ended`.
+
+### R3-2 (P3, CONFIRMED): "ended {future time}" when the server says not approvable because the holder is no longer an owner
+
+- **Where:**
+  - `plan-grant.tsx` `breakGlassGrantCheck`, the not-approvable branch: it picks `breakGlass.plan.revoked` for `state === 'revoked'` and otherwise `breakGlass.plan.ended` with `until`.
+  - `ApprovalGrantLine`: "Break-glass grant ended".
+- **Scenario:**
+  1. The server sets `approvable` to false while `state` stays `active` and `expiresAt` is in the future when the holder is no longer an active owner (`HOLDER_ACTIVE` in `planGrantStatus`, `packages/registry/src/breakglass.ts:665`). For example, the activator's owner binding was removed during the incident.
+  2. The plan page then says "The break-glass grant … ended 2099-10-13 09:00 UTC", a time in the future.
+- **Evidence:** A probe of the plan page with `{ state: 'active', expiresAt: 2099-…, approvable: false }` rendered exactly that sentence.
+- **Fix:** When `approvable` is false while `state` is `active` and the end is in the future, use a third sentence, for example "The person who activated it is no longer an active owner, so an approval is refused". The same applies to the queue line.
+- **Note for REV-BG:** the contract description of `approvable` (`packages/contracts/src/rest/migrations.ts`) names only "revoked or expired" and omits the holder condition the registry applies.
+
+### R3-3 (P3, CONFIRMED by code): the CLI's new apply-scope hint drops every other scope
+
+- **Where:** `apps/cli/src/commands/breakglass.ts`, the `activate` result line: "sign in again with: exponetdb login --scope migrations.apply:prod".
+- **Scenario:**
+  1. `login` asks for exactly the union of `--preset` and `--scope` (`requestedScopes`, `apps/cli/src/commands/auth.ts:89`), not the remembered scopes plus the new one.
+  2. A responder who follows the hint mid-incident signs in with `migrations.apply:prod` alone.
+  3. They lose `targets.read`, `migrations.plan` and `breakglass.activate`. The last one is the scope that `break-glass revoke` of their own grant uses.
+  4. Their next `migration plan --break-glass …` is refused for scope, and they cannot revoke from the CLI until they sign in again.
+- **Fix:** Build the hint with the existing `scopeHint(granted, ['migrations.apply:prod'])`, which keeps the granted scopes, or name `--preset admin --scope "breakglass.activate migrations.apply:prod"` as the activate description already does. Only show it when the stored token lacks the scope.
+
+### R3-4 (P3, PLAUSIBLE): the grant's end is judged on the browser clock without skew correction
+
+- **Where:** `grantApprovable` / `useGrantApprovable` (`Date.now()`), and `usePlanClock(undefined, …)`.
+- **Scenario:** The server decides `approvable` on the database clock (`clock_timestamp()`). A browser clock that runs ahead hides Approve and says "ended" early, while the server would still accept an approval. A clock that runs behind keeps Approve until the server refuses with `BREAK_GLASS_GRANT_ENDED`; that case is acceptable.
+- **Context:** Grants last 15 to 120 minutes, so a skew of a few minutes is a real share of the window. The plan expiry uses the same uncorrected pattern, so this is consistent with existing code, not a regression.
+- **Fix (optional):** Derive an offset from a server time the reads already carry (`observedAt`, or the response `Date` header), or reload the plan read at the end instead of hiding Approve on the local clock alone.
+
+### R3-N1 (note, not a BG-UI defect): the branch is behind `main`
+
+`golden:history origin/main` fails because `main` has moved 21 commits past the merge base and pinned new MCP tool versions. Once `main` is merged into the branch, this check is expected to pass (it is intact against the merge base). The orchestrator should merge `main` before opening the pull request and run the check again.
+
+## Round 4 (2026-12-07): BG-UI head `4093ade7`
+
+Scope: the BG-UI commits after round 3, all authored as 𝕏0L0™:
+
+- `6fb6791d`: Web App; R3-1 and R3-2
+- `2226a023`: CLI; R3-3
+- `4093ade7`: the report
+
+The review branch was merged up to `4093ade7` as `cb9e93a0`, also authored as 𝕏0L0™.
+
+### Verdict (round 4)
+
+**Merge. No P0, P1 or P2 finding is open.**
+
+- R3-1 and R3-3 are resolved.
+- R3-2 is partly resolved: R4-1 (P3) remains.
+- R3-4 stays as the author decided: it follows the plan-expiry pattern, and the server decides every approval again. I accept that as a known P3.
+- One new note, R4-2 (P3).
+- The branch is now 27 commits behind `main`, so R3-N1 still holds: merge `main` before the pull request.
+
+### Evidence (round 4)
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` (root), `check`, `boundaries`, `golden:check`, `secrets`, `verify:generated` | all pass |
+| `bun run golden:history origin/main` | red only because the branch is 27 commits behind `main`. Intact against the merge base `53eceba3`: 453 vectors, 21 frozen bundles, 91 MCP tool versions unchanged. |
+| `bunx vitest run` in `apps/web` | 195 files, 2775 tests passed |
+| `bunx vitest run` in `apps/cli` | 14 files, 254 tests passed |
+| `bun run --cwd apps/web build` | pass; entry 228.0 kB of 260.0 kB |
+| `bun run test:e2e` | 10 files, 52 tests passed |
+| Lab: `up.sh --rebuild` at `cb9e93a0`, then `break-glass-e2e.ts` | exit 0: `succeeded` / `applied` / `passed`, revoke, review |
+| Probe component test (temporary, not committed) | R4-1 below |
+
+### Resolution of round-3 findings
+
+| Finding | Resolution | Status |
+|---|---|---|
+| R3-1 batch box outlives the grant's end | `ApprovalsPage` keeps one clock (`useRenderAt` over every queued grant's end). `grantApprovable` gates the box per card, and `stillListed` drops an ended item, so the toolbar and `approvalImpact` only see items that can still be approved. The author's test selects two items, waits past one grant's end, and finds the box gone and "1 selected". | resolved |
+| R3-2 "ended {future}" | The plan row and the queue line have a third wording, "can no longer be used, although its time box runs until …", used when the server says not approvable while the time box still runs. | partly: see R4-1 |
+| R3-3 CLI hint drops scopes | `applyScopeLines` uses `scopeHint(granted, ['migrations.apply:prod'])`, so the login line asks for the granted scopes plus the apply scope. Nothing is shown when the scope is already granted. Without a stored OAuth grant (an API-key profile) it says "Check your scopes with: exponetdb auth scopes" and gives no login line that would replace the set. Tested. | resolved |
+| R3-4 browser clock | Left as is, same as the plan expiry; noted in the report | accepted (P3) |
+
+### R4-1 (P3, CONFIRMED): the plan page's approvals check still says "has ended" for a grant that can no longer be used
+
+- **Where:** `plan-checks.tsx` `EligibilityText`. When `decision.grantEnded` is set it prints `breakGlass.plan.noApprove`: "The break-glass grant this plan was made under has ended, so no approval is offered."
+- **Why it is wrong:** `grantEnded` is set whenever `grantOpen` is false (`plan-page.tsx`), and that includes the R3-2 case: the holder lost the owner role while the time box still runs.
+- **Evidence:** A probe of the plan page with `{ state: 'active', expiresAt: 2099-…, approvable: false }`. The grant row now says "can no longer be used, although its time box runs until …". On the same page the approvals check still says "…has ended, so no approval is offered." The author's R3-2 test asserts "not /ended/" on the grant row only.
+- **Fix:** Pick the sentence the way `endedKey` does (revoked, ended, or no longer usable), or use a neutral one ("…can no longer be used, so no approval is offered"). Extend the test to the whole checklist.
+
+### R4-2 (P3, CONFIRMED by code): the apply-scope hint asks for the production scope on any activation
+
+- **Where:** `applyScopeLines` / `applyScopeHint` in `apps/cli/src/commands/breakglass.ts`.
+- **Scenario:** The hint checks only whether the stored grant lacks `migrations.apply:prod`. It does not check whether any activated target is production. A responder who activates on a staging target is told "Your sign-in lacks it; sign in again … --scope "… migrations.apply:prod"".
+- **Why it matters:** That nudges them toward a production scope they do not need (least privilege, C-24 keeps `:prod` and `:nonprod` distinct). The apply on staging needs `migrations.apply:nonprod`.
+- **Fix:** Choose the scope by the tiers of `a.grants` targets: `:prod` when any target is production, `:nonprod` otherwise, or both when they are mixed. Skip the line when the needed scope is held.
+
+## Round 5 (2026-12-07): BG-UI head `73d4011e`
+
+Scope: the last BG-UI changes before its pull request:
+
+- `6fe564d5`: the plan's grant row flips at the grant's end, at the same moment as the Approve gate
+- `e8b138c3`: R4-1 (`useGrantRefusal`, ended or unusable, in the approvals check) and R4-2 (`activate` reads `GET /me/break-glass-grants?state=active` to choose `:prod` / `:nonprod`)
+- `318aa74c`: merge of `main` `a791bf6e`, which includes BG #99
+- `73d4011e`: the report
+
+The review branch was merged up to `73d4011e` as `a5d2fde4`, authored as 𝕏0L0™.
+
+### Verdict (round 5)
+
+**Merge. No P0, P1 or P2 finding is open.**
+
+- R4-1 and R4-2 are resolved.
+- One wording nit, R5-1 (P3).
+- R3-4 stays accepted, as in round 4.
+- `golden:history origin/main` is green against today's `main` (`9afc6cf0`), so R3-N1 is closed.
+
+### Evidence (round 5)
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` (root), `check`, `boundaries`, `golden:check`, `secrets`, `verify:generated` | all pass |
+| `bun run golden:history origin/main` | pass against `9afc6cf0`: 453 vectors unchanged, 21 frozen bundles byte-identical, 138 MCP tool versions unchanged, 0 newly pinned. BG's five pins are already on `main`, and nothing from BG-UI changes a pin. |
+| `bunx vitest run` in `apps/web` | 196 files, 2781 tests passed |
+| `bunx vitest run` in `apps/cli` | 14 files, 256 tests passed |
+| `bun run --cwd apps/web build` | pass; entry 228.1 kB of 260.0 kB |
+| `bun run test:e2e` | 10 files, 52 tests passed |
+| Environment note | The container restarted mid-round. `cloud-session.sh` brought `dockerd` back but left the test containers `Exited (255)`; `docker start` was needed again (see round 2). |
+| Probe CLI test (temporary, not committed) | `activate` with the grants read answering 500, and again 403, below |
+
+### What was asked
+
+- **The new read in `activate`.**
+  - **What it calls and what it needs:** `listMyBreakGlassGrants` (`GET /me/break-glass-grants?state=active`), action `me.breakglass.list`, scope `breakglass.activate`. The person has just used that scope to activate, so the read needs nothing new.
+  - **No other person's data:** it reads the caller's own grants only.
+  - **No secret or reason printed:** it keeps only `target.tier` for the grant ids the activation returned. Nothing from the read is printed or put in `--json` data except the derived scope names.
+  - **Failure path:** any error, refusal or missing grant makes the tiers "unknown", and `applyScopesFor(undefined)` returns both scopes, so it fails closed and `:prod` is included. A tier that is not exactly `nonprod` counts as production. Probe: with the read answering 500 or 403, the activation still ends with exit 0 and says "Applying the plan needs migrations.apply:prod and migrations.apply:nonprod. Check your scopes with: exponetdb auth scopes". No error leaks to stderr beyond the step-up line.
+- **R4-1 resolved.** `decisionStateOf` carries `grantRefused: 'ended' | 'unusable'`. `EligibilityText` says "…can no longer be used, so no approval is offered" for `unusable`, which matches the grant row and the queue line. `useGrantRefusal` uses the same `stillRunning` rule as the row (revoked or expired: ended).
+- **R4-2 resolved.** A staging-only activation asks for `migrations.apply:nonprod` only; mixed tiers ask for both. The login line still keeps every granted scope (R3-3) and asks only for the missing ones. Tested.
+- **The merge took BG's final contract.**
+  - The `PlanBreakGlass.approvable` description now names the holder condition, which also settles the round-3 note for REV-BG.
+  - `verify:generated` passes, so the SDK types the Web App uses are the generated ones.
+  - The Web App still treats `approvable` as the server's word and adds only the local end-of-time-box check. There is no drift between the UI and the contract.
+- **`6fe564d5`.** `useBreakGlassGrantCheck` takes the later of the per-second tick and a render at `expiresAt`, so the grant row and the Approve gate flip together.
+
+### R5-1 (P3, nit, CONFIRMED): when the tiers are unknown, the sentence overstates what the apply needs
+
+- **Where:** `applyScopeLines`, sentence ``Applying the plan needs ${needed.join(' and ')}.``
+- **Scenario:** When the grants read fails, `needed` is both scopes, so the text says the apply needs `:prod` and `:nonprod`. It actually needs one of them, per target tier.
+- **Why it is only a nit:** Failing closed and asking for both is the right behavior; only the sentence is wrong.
+- **Fix:** For the unknown case, say "needs the apply scope of each target's tier (migrations.apply:prod or migrations.apply:nonprod)".

@@ -146,6 +146,19 @@ export const ERROR_GUIDANCE = {
     resolution: 'replan',
     remediation:
       'The operation was canceled (by its requester, or an approver rejected it) and nothing ran; its plan is consumed. Make a new plan if the change is still wanted, and ask your human why it was rejected.',
+    // Maturation round 2 (UXT-5 N6): say who ended it.
+    byReason: {
+      approval_rejected: {
+        resolution: 'replan',
+        remediation:
+          'An approver rejected it and nothing ran; its plan is consumed. Read approval.reason for why (when given); change the plan accordingly or ask your human, then plan again.',
+      },
+      canceled_by_requester: {
+        resolution: 'none',
+        remediation:
+          'Its requester canceled it before it started and nothing ran; its plan is consumed. Make a new plan only if the change is still wanted.',
+      },
+    },
   },
   OUTCOME_UNKNOWN: {
     resolution: HUMAN,

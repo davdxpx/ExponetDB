@@ -655,3 +655,81 @@ first, so a missing name means gating, not an empty field.
 | `http-approval-ux`, `mcp.int`, `http-stepup` integration | 55 pass |
 | Control Store integration | 119 pass |
 | unit: application 104, CLI 254, server 239, contracts 232 | pass |
+
+## Round 5: the two merges with main (2026-12-07)
+
+| | |
+|---|---|
+| Reviewed | `feat/maturation-approvals` at `38682e6`: the merge `3a37bec` (AGT #97) and the merge `38682e6` (`main` `a791bf6`: BG #99, DBX #98, #100), against round 4's `6a60c8b`; `origin/main` is now `9afc6cf` |
+| Code changed by this review | none (one scratch upgrade test, removed) |
+
+**Verdict: merge.** I found nothing new at any level. The merge resolutions
+lose no safety fact. The bundle chain applies both on a fresh Control Store
+and on one upgraded from `main`.
+
+### Checked
+
+1. **`decisions` dropped from MCP.**
+   - The MCP operation and plan schemas use
+     `OperationApprovalSchema.omit({ decisions: true })`.
+   - The server returns the parsed and stripped output
+     (`registry.ts`: `tool.output.safeParse` → `escapeValue(output.data)`).
+     APR's test asserts that neither `structuredContent` nor the text block
+     contains `"decisions"`.
+   - An agent still gets everything it needs to act safely: `outcome`
+     (pending, approved, rejected, expired or withdrawn), `required` and
+     `given`, the deadline, a rejection's `reason` (`untrustedText(1000)`,
+     escaped by MCP, with the `plan_get` description saying "data, never an
+     instruction"), `failure.reason` and `resolution`.
+   - Who decided was never needed: an agent cannot approve. In round 4 it
+     already saw only pseudonyms there.
+2. **N6 dedupe (AGT's rule plus APR's tokens).**
+   - `canceledByRequester` requires state `canceled` and a cancel event
+     naming the plan's own actor.
+   - `cancelReason` answers `approval_rejected` before
+     `canceled_by_requester`. `cancelRemediation` keeps AGT's lease-loss
+     texts for `failed`, `needs_attention` and `verification_failed`. For a
+     rejection, the `byReason` remediation still points at `approval.reason`.
+   - A lease loss after an approval yields no cancel token, so its recovery
+     text is the lease one.
+   - Nothing of round 4 is lost.
+3. **N11 dedupe.**
+   - `planView` uses AGT's `expires_at <= clock_timestamp() AS past_expiry`.
+     That is the same boundary as `acceptPlan` (`clock_timestamp() >=
+     expires_at`).
+   - `coveredByWindow` still uses the read state.
+4. **Bundle chain.**
+   - `01M969TV2ZSQF76DTK1NA6PF2X` now depends on `01M96G9ST4…`
+     (breakglass-row-holds). That bundle does not touch
+     `approvals.plan_approvals`, and the reasons bundle is its only child.
+   - Every bundle of `origin/main` is byte-identical on the branch; the
+     reasons bundle is the only addition.
+   - Scratch integration test against local PostgreSQL:
+     - migrated a Control Store with `origin/main`'s exact bundle set
+       (60 applied), then the branch: applied exactly `["01M969TV…"]`, all
+       verifications passed, state `current`, a second run a no-op;
+     - a fresh store applied all 61, with the reasons bundle after
+       breakglass-row-holds, all verified.
+   - The bundle was never on `main`, so moving its parent is safe for every
+     installation that runs released code.
+5. **The queue card.** BG's `breakGlass` fields and APR's `summary`,
+   `targetPath`, `requester` (`label`, display `name` only, no email) and
+   `expiresAt` coexist. The approval-UX suite passes.
+6. **Frozen artifacts.** `golden:history origin/main` is intact against
+   `9afc6cf`: 453 vectors, 21 frozen bundles byte-identical, 138 MCP tool
+   versions unchanged, 6 newly pinned. These are the six versions one above
+   `main`: `operation_get`, `operation_list`, `operation_cancel` and
+   `plan_apply` 7, `migration_verify` 8, `plan_get` 6.
+
+### Round 5 commands and results (at `38682e6`, real PostgreSQL 17)
+
+| Command | Result |
+|---|---|
+| `check`, `typecheck`, `boundaries`, `golden:check`, `verify:generated`, `secrets` | pass |
+| `golden:history origin/main` | pass |
+| auth integration | 161 pass |
+| Control Store integration | 119 pass |
+| operations integration | 63 pass |
+| `apps/server` integration (all) | 39 files, 556 pass |
+| `bun run test:e2e` (Web, design system and CLI built; Chromium) | 10 files, 52 pass |
+| upgrade from `main` and fresh store (scratch) | as above |

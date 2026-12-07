@@ -6,6 +6,7 @@ import {
   isAuthError,
   listRoleBindings,
   loadGrants,
+  me,
   planRoleBindingCreate,
   planRoleBindingDelete,
   type SessionContext,
@@ -150,6 +151,13 @@ describe('time-bound role bindings', () => {
     expect(all[0]?.revokedAt).toBe(all[0]?.expiresAt)
     expect(await row(binding.id)).toMatchObject({ state: 'active' })
 
+    // Round 2 (UXT-3 N-4, UXT-4 N2): the person reads that their access ended, and when.
+    const own = await me(h.deps.store, await signIn(h, dev))
+    expect(own.bindings).toEqual([])
+    expect(own.recentlyEnded).toEqual([
+      expect.objectContaining({ id: binding.id, state: 'revoked', endReason: 'expired' }),
+    ])
+    expect(own.recentlyEnded?.[0]?.revokedAt).toBe(own.recentlyEnded?.[0]?.expiresAt)
     expect(await expireRoleBindings(a.worker, h.clock)).toBe(1)
     expect(await row(binding.id)).toEqual({
       state: 'revoked',
@@ -372,5 +380,28 @@ describe('time-bound role bindings', () => {
       },
     })
     expect(event?.e.changes.expiresAt).toMatch(/Z$/)
+  })
+
+  it('lists only the access that ended in the last 7 days, bounded in SQL (REV-ACC R-18)', async () => {
+    const { plan: p } = await grant({
+      identityId: idn(ops.identityId),
+      roleId: 'viewer',
+      scope: { kind: 'global' },
+      validForMinutes: 60,
+    })
+    const old = (p.body['content'] as Record<string, string>)['bindingId'] ?? ''
+    await h.db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE auth.role_bindings SET created_at = clock_timestamp() - interval '9 days',
+                expires_at = clock_timestamp() - interval '8 days' WHERE binding_id = $1`,
+        [old],
+      )
+      await c.query('SET session_replication_role = DEFAULT')
+    })
+    const view = await me(h.deps.store, await signIn(h, ops))
+    expect(view.recentlyEnded?.map((b) => b.id)).not.toContain(old)
+    // The removal of the earlier target binding (6 days ago at most) is still listed.
+    expect(view.recentlyEnded?.length ?? 0).toBeGreaterThan(0)
   })
 })

@@ -92,26 +92,30 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // whose definition changed is one toolVersion above main's pins.
 // Re-pinned 2026-12-06 (REV-AGT round 2 P3-3): migration_verify is no longer idempotentHint (a call
 // without an idempotencyKey is a new operation); its unreleased toolVersion 7 carries it.
+// Re-pinned 2026-12-07 (merge of main with BG into maturation APR, round 2): the approval round of an
+// operation carries a rejection's reason (untrusted) but no deciders over MCP; plan_get carries the
+// round; operation_get, operation_list, operation_cancel and plan_apply at 7, migration_verify at 8,
+// plan_get at 6, one above BG's and AGT's pins.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:834743e9608700fd21834475de37f5a24a763d0f25e3d20070a02a1b9d4802dd',
+    digest: 'sha256:8cabca5ca8106c00219b482110878a9616ba5c8126762392a8fddc393098698e',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:7b6a3d1cdc614ec0421702fc711e5bcf4eedbb4691e2bbab0216abc83e853c04',
+    digest: 'sha256:6d00a1245ba2e4c02bde97ae1c360451941c04d52b7e2e093a5c7f0c12db2085',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:293c05cddcc0a00ae23bc1f4a6c51c665a3f03b5df76ad680a58eb805857fc68',
+    digest: 'sha256:8752e3d4be7526bac49404012d2c18df4fe68064cb2dce226b1c547a3a5abd54',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:6a9691b41e2033d553868b28dcebd54b3d56737702047faa62a1ad6fa6dcddab',
+    digest: 'sha256:965f481f35e116c0604cd1dd7358c2d1e31daff575a907712efc3fc02c4e226e',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:74510cd826ce08fd9c3e837040b942502759f30b764716a034d92cc3a2a2332c',
+    digest: 'sha256:dfb8da26a9a9f91496f91ee3b66e8ff1bd5acb2fef1b48a1d13762d9f9a3de89',
   },
 }
 
