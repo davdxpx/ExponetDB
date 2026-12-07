@@ -34,6 +34,9 @@ if ! docker inspect "$s3_name" >/dev/null 2>&1; then
     -p "127.0.0.1:${s3_port}:7070" "$s3_image" --port :7070 posix /data >/dev/null
   echo "started $s3_name on 127.0.0.1:${s3_port}; secret key in ./.exdb-dev-s3-secret (git-ignored)" >&2
 fi
+# Exited containers (a restarted daemon or a recycled machine) start again with
+# their own configuration and secrets; running ones are left as they are.
+docker start "$pg_name" "$s3_name" >/dev/null
 for _ in $(seq 1 30); do
   docker exec "$pg_name" pg_isready -U postgres >/dev/null 2>&1 && break
   sleep 1

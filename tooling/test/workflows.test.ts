@@ -209,6 +209,13 @@ describe('the proposed ruleset (pull-requests.md §7)', () => {
     expect(
       ruleset.rules.find((r) => r.type === 'pull_request')?.parameters?.allowed_merge_methods,
     ).toEqual(['merge'])
-    expect(ruleset.bypass_actors.map((a) => a.actor_type)).toEqual(['Integration'])
+    // The file grants no bypass at all: GitHub refuses to import an actor it
+    // cannot resolve, and the app's id is specific to the installation. The
+    // only bypass is exponet-bot, added by the owner after the import, as
+    // pull-requests.md §7 says.
+    expect(ruleset.bypass_actors).toEqual([])
+    const doc = readFileSync(`${ROOT}exponetdb-docs/12-operations/pull-requests.md`, 'utf8')
+    expect(doc).toContain('bypass: only exponet-bot')
+    expect(doc).toContain('adds exponet-bot under **Bypass')
   })
 })

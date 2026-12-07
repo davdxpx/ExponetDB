@@ -180,7 +180,8 @@ export async function resolveServer(
   )
 }
 
-const VERSION_SHAPE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]{1,32})?$/
+// SemVer (the CLI, older servers) or the server's four-part version (versioning.md §3a).
+const VERSION_SHAPE = /^(?:\d+\.\d+\.\d+(-[0-9A-Za-z.-]{1,32})?|\d+\.\d+\.\d+\.\d+)$/
 const shownVersion = (v: unknown): string =>
   typeof v === 'string' && v.length <= 64 && VERSION_SHAPE.test(v) ? v : 'unknown'
 
@@ -262,7 +263,14 @@ export async function connect(ctx: RunContext): Promise<Remote> {
     server,
     profile,
     installationId,
-    installation: { version: installation.value.version, features: installation.value.features },
+    installation: {
+      version: installation.value.version,
+      // The exact four-part product version where the server reports it (versioning.md §3a).
+      ...(installation.value.releaseVersion === undefined
+        ? {}
+        : { releaseVersion: installation.value.releaseVersion }),
+      features: installation.value.features,
+    },
     sdk,
     context: {
       server,

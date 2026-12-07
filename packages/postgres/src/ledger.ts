@@ -2,7 +2,7 @@ import { sha256 } from '@exponetdb/kernel/hash'
 import { TargetError } from './errors.ts'
 import type { TargetRow } from './rows.ts'
 import { type CatalogReader, LEDGER_OWNER_ROLE, ROLE_NAMES, type TargetSession } from './session.ts'
-import { ident, sql, type TrustedSql } from './sql.ts'
+import { ident, literal, sql, type TrustedSql } from './sql.ts'
 
 /**
  * The target side of registration ([ledger.md §2, §4](../../../exponetdb-docs/04-migrations/ledger.md#2-schema-exponetdb-in-each-target-database),
@@ -313,6 +313,10 @@ export type StampRefusal =
   | 'schema_exists_without_marker'
   | 'database_mismatch'
   | 'lock_unavailable'
+  // Maturation DBX (UXT-2 round 2, F-N1): the per-database grant of the bootstrap SQL is missing.
+  | 'ledger_owner_cannot_create'
+  // The stamp transaction failed before COMMIT: rolled back, nothing written (details.sqlstate).
+  | 'stamp_failed'
 
 export class StampRefused extends Error {
   override readonly name = 'StampRefused'
@@ -421,6 +425,9 @@ export async function takeTargetLock(
   }
 }
 
+// The ledger owner creates the exponetdb schema (SET LOCAL ROLE in the stamp): it needs CREATE on
+// the database, which the cluster's bootstrap SQL grants per registered database.
+const LEDGER_OWNER_CAN_CREATE = sql`SELECT pg_catalog.has_database_privilege(${literal(LEDGER_OWNER_ROLE)}, pg_catalog.current_database(), 'CREATE') AS can_create`
 const SCHEMA_EXISTS = sql`SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'exponetdb') AS present`
 const SET_OWNER = sql`SET LOCAL ROLE ${ident(LEDGER_OWNER_ROLE)}`
 const RESET = sql`RESET ROLE`
@@ -504,7 +511,20 @@ export async function preflightStamp(
   if (schema[0]?.bool('present') === true) {
     throw new StampRefused('schema_exists_without_marker')
   }
+  if (!(await ledgerOwnerCanCreate(session))) {
+    throw new StampRefused('ledger_owner_cannot_create')
+  }
   return { status: 'fresh' }
+}
+
+/**
+ * Whether the ledger owner may create the exponetdb schema in the session's database (the
+ * cluster's bootstrap SQL grants CREATE per registered database). Any role may ask; registration
+ * planning asks it as the observer so a missing grant is refused before anything is recorded.
+ */
+export async function ledgerOwnerCanCreate(session: TargetSession): Promise<boolean> {
+  const grant = await session.query(LEDGER_OWNER_CAN_CREATE)
+  return grant[0]?.bool('can_create') === true
 }
 
 /**
@@ -523,26 +543,40 @@ export async function stampTarget(
   if (pre.status === 'already_stamped') {
     return pre
   }
-  await session.transaction(
-    async () => {
-      await session.query(SET_OWNER)
-      for (const statement of ledgerDdl()) {
-        await session.query(statement)
-      }
-      await session.query(RESET)
-      await session.query(INSERT_MARKER, [
-        stamp.installationId,
-        stamp.targetId,
-        stamp.targetPath,
-        stamp.tier,
-        stamp.generation,
-        stamp.operationId,
-        expectedSystemId,
-      ])
-      await session.query(INSERT_META, [LEDGER_SCHEMA_VERSION, stamp.projectId])
-    },
-    { statementTimeoutMs: 60_000, lockTimeoutMs: 5000 },
-  )
+  // Whether COMMIT was reached: a failure before it rolled the transaction back (the server never
+  // commits a transaction it did not receive COMMIT for), so nothing was written; only a failure
+  // of COMMIT itself leaves the outcome open (UXT-2 round 2, F-N1).
+  let statementsDone = false
+  try {
+    await session.transaction(
+      async () => {
+        await session.query(SET_OWNER)
+        for (const statement of ledgerDdl()) {
+          await session.query(statement)
+        }
+        await session.query(RESET)
+        await session.query(INSERT_MARKER, [
+          stamp.installationId,
+          stamp.targetId,
+          stamp.targetPath,
+          stamp.tier,
+          stamp.generation,
+          stamp.operationId,
+          expectedSystemId,
+        ])
+        await session.query(INSERT_META, [LEDGER_SCHEMA_VERSION, stamp.projectId])
+        statementsDone = true
+      },
+      { statementTimeoutMs: 60_000, lockTimeoutMs: 5000 },
+    )
+  } catch (error) {
+    if (!statementsDone) {
+      throw new StampRefused('stamp_failed', {
+        sqlstate: error instanceof TargetError ? (error.sqlstate ?? 'none') : 'none',
+      })
+    }
+    throw error
+  }
   const after = await readMarker(session)
   if (after.status !== 'present') {
     throw new TargetError('TARGET_IDENTITY_MISMATCH', 'marker_missing')

@@ -94,6 +94,7 @@ export {
   type LedgerShape,
   LOCK_NAMESPACE,
   LockUnavailable,
+  ledgerOwnerCanCreate,
   ledgerShape,
   lockKey2,
   type MarkerState,

@@ -25,8 +25,15 @@ import { loadedPages } from '../access/paged-list.ts'
 import { LoadMore } from '../target-ops/paged.tsx'
 import { EnrollmentTokens } from './enrollment.tsx'
 import { INFRA_PAGE_LIMIT, nodePagesQuery } from './keys.ts'
-import { nodePath, serverPath } from './model.ts'
-import { ClockSkew, InfraPage, InfraSection, NodeStateBadge, ObjectLink } from './parts.tsx'
+import { nodePath } from './model.ts'
+import {
+  ClockSkew,
+  InfraPage,
+  InfraSection,
+  NodeStateBadge,
+  ObjectLink,
+  ServerRef,
+} from './parts.tsx'
 
 /**
  * `/infrastructure/nodes`: the node agents (`GET /nodes`, `nodes.read`) with
@@ -118,11 +125,7 @@ function NodeTable({ nodes }: { readonly nodes: readonly Node[] }): ReactNode {
             </TableCell>
             <TableCell>
               <span className={ROW_LINK_ABOVE}>
-                <ObjectLink
-                  href={serverPath(node.serverId)}
-                  text={node.serverId}
-                  label={t('infra.nodes.column.server')}
-                />
+                <ServerRef serverId={node.serverId} label={t('infra.nodes.column.server')} />
               </span>
             </TableCell>
             <TableCell>

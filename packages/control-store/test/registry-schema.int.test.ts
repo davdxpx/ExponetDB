@@ -915,6 +915,8 @@ describe('upgrade from the accepted G3B schema', () => {
         // Break-glass v2 (maturation BG, 2026-12): the lifecycle and the notification outbox.
         '01M93WN10PSR255YCCAVMG5VK7',
         '01M93WN1ZZDNKQ52TNYJ73X5JG',
+        // Row holds before any audit lock (maturation review REV-BG R8-1, R9-1).
+        '01M96G9ST4PVC4CPVXT2PFJSH8',
       ])
       expect(after.verifications.every((v) => v.status === 'passed')).toBe(true)
       expect(after.state.status).toBe('current')

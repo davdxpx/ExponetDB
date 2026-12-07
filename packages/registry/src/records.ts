@@ -252,6 +252,8 @@ export interface DatabaseRecord {
   readonly createdAt: string
   readonly placedTargetId: string | null
   readonly placedGeneration: number | null
+  /** The lifecycle state of the placed target (UXT-2 round 2 F-N1: `registered` is not finished). */
+  readonly placedTargetState: TargetState | null
 }
 
 export function databaseFrom(row: Row): DatabaseRecord {
@@ -268,6 +270,10 @@ export function databaseFrom(row: Row): DatabaseRecord {
     createdAt: row.text('created_at'),
     placedTargetId: row.textOrNull('placed_target_id'),
     placedGeneration: row.intOrNull('placed_generation'),
+    placedTargetState: (() => {
+      const state = row.textOrNull('placed_target_state')
+      return state === null ? null : oneOf(TARGET_STATES, state)
+    })(),
   }
 }
 
