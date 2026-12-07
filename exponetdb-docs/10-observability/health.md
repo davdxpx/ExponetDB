@@ -124,6 +124,13 @@ derived from them. Thresholds are defaults, configurable per environment.
 | `settings_unreadable` | the capacity settings could not be read (capacity is not judged) | `degraded` |
 | `activity_unreadable` | `pg_stat_activity` could not be read: "this does not mean nothing is stuck" (§6) | `degraded` |
 
+**[OPEN: OD-101]** The session conditions (`connections_high`, `connections_critical`,
+`stalled_sessions`, `idle_in_transaction`, `long_running`, `lock_waits`) are computed from
+`pg_stat_activity` of the **whole server** **[OBSERVED]**, so a busy neighbor database degrades
+every target on that server. Whether they should count only the target's database is open
+([OD-101](../00-product/open-decisions.md#od-101-scope-of-the-session-conditions-of-target-health));
+nothing changes until the owner decides.
+
 Rules shared between display and action: the condition that marks a session as
 "stalled" in the UI is the same function the terminate plan uses as its
 precondition, so "the page says stalled" equals "the plan will accept it"

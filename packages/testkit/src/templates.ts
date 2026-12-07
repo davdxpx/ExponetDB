@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { acquireAdvisory, releaseAdvisory } from './advisory.ts'
 import { runAsSuperuser, type TestServer, uniqueDatabaseName, withSuperuser } from './servers.ts'
 
 /**
@@ -41,7 +42,7 @@ export async function ensureTemplate(s: TestServer, fixture: Fixture): Promise<s
     return name
   }
   await withSuperuser(s, 'postgres', async (c) => {
-    await c.query('SELECT pg_advisory_lock($1::bigint)', [TEMPLATE_LOCK])
+    await acquireAdvisory(c, TEMPLATE_LOCK)
     try {
       const done = await c.query('SELECT 1 FROM pg_database WHERE datname = $1 AND datistemplate', [
         name,
@@ -59,7 +60,7 @@ export async function ensureTemplate(s: TestServer, fixture: Fixture): Promise<s
       await c.query(`ALTER DATABASE "${building}" RENAME TO "${name}"`)
       await c.query(`ALTER DATABASE "${name}" WITH IS_TEMPLATE true ALLOW_CONNECTIONS false`)
     } finally {
-      await c.query('SELECT pg_advisory_unlock($1::bigint)', [TEMPLATE_LOCK])
+      await releaseAdvisory(c, TEMPLATE_LOCK)
     }
   })
   return name
