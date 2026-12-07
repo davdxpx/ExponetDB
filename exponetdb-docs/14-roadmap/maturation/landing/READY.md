@@ -4,12 +4,16 @@ Kept by the orchestrating session; read by the owner's local session, which open
 **Merge a branch only when its PR head equals the verified head below.** A row without a verified head
 is not ready. This branch (`release/maturation-landing`) is never merged.
 
-## Release 1 is published and deployed; next: release 2 (2026-12-07, 22:45 UTC)
+## Release 1 is published and deployed; next: release 2 (2026-12-07, 23:00 UTC)
 
 - Release 1 (exponetdb 0.10.7.0, cli 0.7.0, node-agent 0.8.0; release commit `f335113d`) is deployed on reos-01. Record: #108 (`87c18206`). Node agent 0.8.0 on reos-db-01: #109 (`ddab23ea`).
-- Release 2 is rows 5 and 6; row 6 carries `release: now`. Row 7 (the report) merges after the release 2 cut, with those tags filled in.
-- Row 5 is ready now. Its verified head contains `f335113d`, not the two records. GitHub merges it with a merge commit, and its PR CI tests that merge.
-- Row 6 follows once row 5 is on `main` and WEB-1 has merged `main` again.
+- **Now (the owner asked to bring everything onto `main`):** open rows 5 and 6 together, so both PRs run CI in parallel.
+  - Merge row 5 first, then row 6, each at its verified head, once its checks are green.
+  - Both merge cleanly into `ddab23ea`. Row 6 contains row 5's head `607284af`, so it needs no new head after row 5 lands.
+  - Add `release: now` to row 6 before merging it. It is a `feat` merge and is counted for exponetdb, so the label releases.
+- When the `ci` push run of row 6's merge is green, the train cuts release 2 automatically. Verify it as in release 1: the exponet-bot commit, the tags, and the SDK still a draft.
+  - If the cut does not happen, use a manual cut as for release 1, with the components the drafts show.
+- Row 7 (the final report, documentation only, no label) becomes ready after the cut, once the release 2 tags are written into it. Then deploy release 2 (Part C), as for release 1.
 
 | # | Release | Branch | Verified head (full SHA) | PR title | PR body | Labels to add | State |
 |---|---|---|---|---|---|---|---|
@@ -19,7 +23,7 @@ is not ready. This branch (`release/maturation-landing`) is never merged.
 | 4 | 1 | `fix/maturation-ci-root-causes` | `57e7b74ed816b20883d5ad3d683206cadd434a80` | `test(testkit): health on a quiet server, kit locks without lock waits, VC-015 measured in pairs` | `04-ci-root.md` | `release: now` (set before merging) | merged #106 (`f8c5bcc5`) |
 | 4a | 1 | `docs/maturation-release-1-landing` | `f89fc852d70d51e5f3eef8f2b156b93f418062ac` | `docs(maturation): release 1 landing status and the missing ci push run of f8c5bcc5` | `04a-landing-status.md` | — (no label; #106 carries `release: now`) | merged #107 (`f678764f`); main `ci` push run 47919421522 green; the manual cut published release 1 (`f335113d`) |
 | 5 | 2 | `feat/maturation-migration-authoring` | `607284afc54cf61e79108f1ec0f2c6da20492e2a` | `feat(migrations): promotion in evidence order, failure kinds, strongest lock, rollback analysis` | `05-migration-authoring.md` | — | ready (release 1 deployed: #108, #109) |
-| 6 | 2 | `feat/maturation-web-lifecycle` | — (after row 5: WEB-1 merges main, then the head is verified) | `feat(web): lifecycle actions, honest refusals and permission-aware navigation in the Web App` | `06-web-lifecycle.md` | `release: now` (set before merging) | not ready |
+| 6 | 2 | `feat/maturation-web-lifecycle` | `52d8627ddccadc13f80b1a28aef43eb292f662dc` | `feat(web): lifecycle actions, honest refusals and permission-aware navigation in the Web App` | `06-web-lifecycle.md` | `release: now` (set before merging) | ready: merge right after row 5 (it contains row 5's head; no further merge of main needed) |
 | 7 | 2 | `feat/maturation-final-report` | — (last, after the release 2 cut; PR numbers and tags filled in) | — | — | — (a `docs` merge; its label would release nothing) | not ready |
 
 Release 1 (rows 1 to 4a): exponetdb 0.10.7.0, cli 0.7.0, node-agent 0.8.0, published 21:32 UTC (release commit `f335113d`). The SDK is cut only by hand, not now.
