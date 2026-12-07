@@ -3,81 +3,91 @@
 | | |
 |---|---|
 | Initiative | Engineering, product-maturation and hardening mandate of the owner, 2026-12-05 ([README](./README.md)) |
-| Period | 2026-12-05 to 2026-12-06 (several parallel sessions) |
+| Period | 2026-12-05 to 2026-12-07 (parallel sessions under one orchestrating session) |
 | Baseline | `main` at `f7e630c4` (`davdxpx/ExponetDB#78`) |
-| State described | **2026-12-06, 19:00 UTC**: `main` at `694e65c9` (#93), CI `ci` push run green |
-| Version | second version (first version `a4dfc12a` described the state of the morning of 2026-12-06) |
+| State described | **2026-12-07, about 01:40 UTC**: `main` at `9afc6cf0` (#101), CI `ci` push run green |
+| Version | third version. The first (`a4dfc12a`) and second (`31bec4aa`) described 2026-12-06 morning and 19:00 UTC. A last update follows the last merges; values still open are marked **⟨TO FILL⟩** |
 | Accepts | **nothing**. No gate (G7 to G10 or any other) is passed by this initiative or this report; every gate stays the owner's |
 
-Labels used below, as in the initiative [README](./README.md): **IMPLEMENTED**, **TESTED LOCALLY**
-(run in a session's cloud container, against real PostgreSQL where named), **CI GREEN** (GitHub
-Actions), **INDEPENDENTLY REVIEWED** (a separate adversarial review session), **MERGED**,
-**NOT EXECUTED**, **PLANNED**. Statement marks follow CLAUDE.md: [OBSERVED], [DECIDED],
-[PLANNED], [OPEN: OD-n]. A provisional decision of the initiative is written [OPEN: D-n]
-because it waits for the owner's check. Where sources disagree, the report says so (§11.3).
-Statements taken only from the orchestrating session's message and not checked against a
-primary source are marked "(orchestrator)".
+Labels, as in the initiative [README](./README.md): **IMPLEMENTED**, **TESTED LOCALLY** (run in a
+session's cloud container, against real PostgreSQL where named), **CI GREEN** (GitHub Actions),
+**INDEPENDENTLY REVIEWED** (a separate adversarial review session that did not write the change),
+**MERGED**, **NOT EXECUTED**, **PLANNED**. Statement marks follow CLAUDE.md: [OBSERVED],
+[DECIDED], [PLANNED], [OPEN: OD-n]. A provisional decision of the initiative is written
+[OPEN: D-n] because it waits for the owner's check. Statements taken only from the orchestrating
+session and not checked here against a primary source are marked "(orchestrator)". Where sources
+disagree, §11.3 says so.
 
 ---
 
 ## 1. Summary for the owner
 
-**What changed in the product.** The initiative turned the findings of seven discovery reports
-and five persona walkthroughs into sixteen workstreams, then ran a second walkthrough round on
-the merged product. On `main` now:
+**What changed in the product** (all on `main` unless marked pending):
 
-- **Break-glass v2** (#89, #93): usable on a real installation without a mail server, in an
-  acknowledged degraded mode capped at 30 minutes and 3 uses; revocable by the holder, an owner
-  or admin, or an emergency stop; ended automatically when the person is disabled, erased,
-  loses the owner role or goes through an account recovery; expiry and revocation stop work not
-  yet started; each use needs a fresh proof; agents can never activate or use a grant;
-  in-product notification atomic with the grant, plus signed webhooks with retries; full Web App
-  and CLI flow. The round-2 incident walkthrough ran it end to end in the Web App and the CLI.
+- **Break-glass v2** (#89, #93, #99): usable on a real installation without a mail server, in an
+  acknowledged degraded mode capped at 30 minutes and 3 uses. A grant can be revoked by its
+  holder, by an owner or admin, or by an emergency stop. It ends by itself when its holder is
+  disabled, erased, loses the owner role or goes through an account recovery. Expiry or
+  revocation stops work not yet started; since #99, an approval is refused once the grant has
+  ended. Each use needs a fresh proof. Agents can never activate or use a grant. Notification is
+  in-product and atomic with the grant, plus signed webhooks with retries. One lock order is
+  enforced by a repository check. The round-2 incident walkthrough ran the whole night in the
+  Web App and the CLI.
 - **Approvals with less work, not less security** (#86): apply and self-approve in one step;
   one proof for a reviewed set of up to 25 own plans; batch approval of up to 25 alike
-  operations; every plan says what it will ask for up front; a person's CLI without a proof of
-  presence no longer counts as the person for production writes.
-- **Agents can see why and what next** (#82, #88): a resolution class and a remediation on all
-  error codes; nine new MCP tools; the round-2 agent walkthrough completed the whole promotion to
-  production including the human approval through `/mcp` alone.
-- **Access lifecycle** (#87): time-bound and incident role bindings, an access review, audit
-  that names who got what and who applied it.
-- **Migration authoring** (#88): readable lint and lock facts, explained failures without row
-  values, discard of a dead bundle, project reads for a person bound to staging.
-- **Database and node operations** (#92): enrollment failures with a reason, password rotation
-  of ExponetDB's own roles without an outage and without a terminal, PostgreSQL settings and
-  roles on target pages.
-- **Security** (#84): settings secrets out of data reads (SEC-01, the only P2), node changes
-  refused to MCP by the engine, HSTS, no open redirect, Control Store transport warnings.
+  operations; every plan says up front what it will ask for. A person's CLI without a proof of
+  presence no longer counts as the person for production writes. Round-2 additions (rejection
+  reasons, readable queue cards, who decided) are **pending**.
+- **Agents** (#82, #88, #91, #97): a resolution class and a remediation on every error code;
+  nine new MCP tools (39 served); truthful tool annotations enforced by a contract test; an
+  `agent` fact on plans and operations. The round-2 agent walkthrough took a change to
+  production, human approval included, through `/mcp` alone.
+- **Access lifecycle** (#87): time-bound and incident role bindings, an access review, and an
+  audit that names who got what and who applied it. Round-2 additions ("Your access" with its
+  end, "Your access ended" instead of "Page not found", the role's permissions shown) are
+  **pending**.
+- **Migration authoring** (#88): readable lint and lock facts; failures explained without row
+  values; discard of a dead bundle. Round-2 additions (failure kinds, the strongest lock, a
+  rollback analysis, ordered promotion of applied bundles) are **pending**.
+- **Database and node operations** (#92, #98): enrollment failures with a reason; password
+  rotation of ExponetDB's own roles without an outage and without a terminal; PostgreSQL
+  settings and roles on target pages; a failed database registration that is truthful and
+  recoverable (it was the round-2 administrator walkthrough's only P1).
+- **Web App** (#81, #90, #95): one create pattern, detail pages, typed erasure; the message
+  catalog split by area and loaded beside the page (entry 293.5 → about 228 kB); every backend
+  lifecycle action has a page; the SQL editor plans a migration again (the last open round-1
+  P1). A second WEB-1 round is **pending**.
+- **Security** (#84): settings secrets out of data reads (SEC-01, the only P2); node changes
+  refused to MCP by the engine; HSTS; no open redirect; Control Store transport warnings.
 - **Stability** (#83, #91): a bad operation can no longer wedge the worker (two P1); audit and
-  lock order fixed; dispatch admission default-deny; a product bug found by CI fixed (a data
-  read past its deadline was reported as canceled; `/mcp` answered a degraded Control Store with
-  500 instead of 503).
-- **Web App** (#81, #90 on `main`; WEB-1 pending): one create pattern, detail pages, typed
-  erasure, the message catalog loaded beside the page (entry 293.5 → about 218 kB).
-- **Process**: green CI on `main`, a bundled release train, pull-request checks, a browser
-  walkthrough lab, and deterministic fixes for eight flaky or racing tests.
+  lock order fixed; dispatch admission default-deny; two product bugs found by CI fixed (a timed-out
+  read reported as canceled; `/mcp` answering a degraded Control Store with 500).
+- **Release and process** (#79, #80, #100): green CI, a bundled release train authored by
+  `exponet-bot`, PR checks, labels, issue forms, and a four-part version for `exponetdb`
+  (MAJOR.MAJORFEATURE.FEATURE.PATCH, owner decision). The browser walkthrough lab and the
+  test-isolation rules made eleven flaky or racing tests deterministic (§8.3).
 
-**Merged into `main`** [OBSERVED, `gh api …/pulls`]: #79, #80, #81, #82, #83, #84, #85, #86,
-#87, #88, #89, #90, #91, #92, #93 (fifteen pull requests; table in §2.0).
+**Merged** [OBSERVED, `gh api …/pulls`]: 24 pull requests, #79 to #102 (§2.0).
 
-**Pending, waiting for the owner to open the pull request** (status.md): **WEB-1**
-(`feat/maturation-web-lifecycle` at `dc5c2727`; review: merge) and **DBX-CI**
-(`feat/maturation-db-operations` at `7ce00e01`; a test race, checked by the orchestrator).
+**Still to land, in this order** (orchestrator): BG-UI round 2, APR round 2, ACC round 2, MIG
+round 2, WEB-1 round 2. All five have a final independent review verdict of **merge** (§2).
+The last pull request of the initiative is this report, merged with `release: now` (owner's
+instruction).
 
-**Still open in the product** (round 2, §6.3): no P0 and no new P1. One round-1 P1 is still
-open on `main`: the Web App cannot plan a migration from a SQL draft (UXT-4 F1); its fix is in
-WEB-1. Round 2 found 15 new P2 and 24 new P3 in three walkthroughs; a fix wave has started.
+**Open in the product** (§6.3): no P0. Of the round-2 P1s, UXT-2 F-N1 is fixed (#98). Most round-2
+P2 findings are fixed on `main` or on the pending branches; the rest are listed in §10.3.
 
-**What needs the owner** (details in §10):
+**What needs the owner** (§10):
 
-1. Open the pull requests for WEB-1 and DBX-CI from the links given.
-2. Check the provisional decisions (§10.1): D-1 to D-20, D-25, D-SEC-1 to D-SEC-5, D-MIG-1 to
-   D-MIG-5, AGT-1 to AGT-7 (D-2 degraded break-glass and D-12 CLI step-up matter most).
-3. Decide the open decisions written by the initiative (§10.2): OD-74 to OD-86, OD-90 to OD-95,
-   OD-100.
-4. Deploy, when wanted: **nothing was deployed**; `reos-01` and every real target were
-   untouched. No release has been cut yet; four draft releases are pending (§9).
+1. Open the pull requests of the five pending branches from the links given; before the last
+   merge, set `RELEASE_HOLD=false`.
+2. Check the provisional decisions (§10.1); D-2 (degraded break-glass), D-12 (CLI step-up) and
+   AGT-7 matter most.
+3. Decide the open decisions written by the initiative (§10.2), in particular OD-74 to OD-77
+   (break-glass), OD-96 (an incident role that only reads rows), OD-97, OD-87, OD-98, OD-94,
+   OD-100; OD-4-storage still blocks the full G9 acceptance.
+4. Deploy, when wanted: **nothing was deployed**; merging never deploys. The SDK is cut only by
+   hand.
 
 ---
 
@@ -97,211 +107,97 @@ WEB-1. Round 2 found 15 new P2 and 24 new P3 in three walkthroughs; a fix wave h
 | #86 | `0a453454` | APR | feat(approvals): apply and self-approve in one step, authorization windows, batch approval |
 | #87 | `72260235` | ACC | feat(access): time-bound role bindings, incident access, access review and attributed audit |
 | #88 | `df3215e6` | MIG | feat(migrations): readable lint and lock facts, explained failures, bundle discard |
-| #89 | `b0ca5516` | BG | feat(break-glass): usable, loud and short-lived emergency access with revocation and review |
+| #89 | `b0ca5516` | BG | feat(break-glass): usable, loud and short-lived emergency access with revocation and review (label `major-feature`) |
 | #90 | `dd550766` | WEB-BUNDLE | perf(web): load the message catalog beside the page, not in the entry |
 | #91 | `3af71b60` | DATA-READ, CI-ISO | fix(diagnostics,ci): a read past its deadline is QUERY_TIMEOUT; tests isolated on shared CI servers |
 | #92 | `2612a881` | DBX | feat(nodes,registry): enrollment reasons, credential rotation without outage, settings and roles |
 | #93 | `694e65c9` | BG-UI | feat(web,cli): break-glass activation, banner, grants, review and notifications |
-| — | pending | WEB-1 | `feat/maturation-web-lifecycle` at `dc5c2727` |
-| — | pending | DBX-CI | `feat/maturation-db-operations` at `7ce00e01` |
+| #94 | `4664c511` | DBX-CI | test(registry,diagnostics): hold the test-role lock while a test changes a shared role |
+| #95 | `53eceba3` | WEB-1 | feat(web): lifecycle actions, structured refusals, UXT-1/UXT-3 fixes and per-area message catalogs |
+| #96 | `85c33a9e` | GO-AGENT | test(node-agent): a stopped agent's late claim never takes the next agent's job |
+| #97 | `99815b62` | AGT round 2 | feat(mcp): truthful annotations, schema_diff shapes, agent flag and cancel texts by state |
+| #98 | `7696ca60` | DBX round 2 | fix(registry,backups): a failed registration is truthful and recoverable; reserved hosts named |
+| #99 | `a791bf6e` | BG round 2 | fix(break-glass): no approval after the grant ended, people as labels, one checked lock order |
+| #100 | `57e6f039` | REL-4 | build(release): four-part MAJOR.MAJORFEATURE.FEATURE.PATCH version for exponetdb |
+| #101 | `9afc6cf0` | records | docs(maturation): reviews, round-2 walkthroughs and status records; test containers restart |
+| #102 | `494093fd` | GW-DEADLOCK | test(node-agent): the fake gateway never holds its lock while reading a request body |
+| ⟨TO FILL⟩ | ⟨TO FILL⟩ | BG-UI round 2 | branch `feat/maturation-break-glass-ui` at `73d4011e` |
+| ⟨TO FILL⟩ | ⟨TO FILL⟩ | APR round 2 | branch `feat/maturation-approvals` at `38682e66` |
+| ⟨TO FILL⟩ | ⟨TO FILL⟩ | ACC round 2 | branch `feat/maturation-access-lifecycle` at `c9494a05` |
+| ⟨TO FILL⟩ | ⟨TO FILL⟩ | MIG round 2 | branch `feat/maturation-migration-authoring` at `d130cb89` |
+| ⟨TO FILL⟩ | ⟨TO FILL⟩ | WEB-1 round 2 | branch `feat/maturation-web-lifecycle` at `e6de2e63` (plus MIG's fields and the verify-mode prefill, orchestrator) |
+| ⟨TO FILL⟩ | ⟨TO FILL⟩ | FINAL | this report, `release: now` |
 
-Each workstream below has four separate status columns. "Tested" names what was run, where,
-and the counts the workstream reported; nothing was re-run by this report's author. "Reviewed"
-names the independent review rounds and the last verdict.
+### 2.1 Status per workstream
 
-### 2.1 CI: green CI on `main`
+The counts are those the workstreams and reviews report, not rerun by this report's author.
+"Real PostgreSQL" means the Docker test servers (Control Store 17, targets 16, 17, 18).
 
-**Goal.** `main` was red in four CI jobs at the baseline (quickstart lab, govulncheck, a
-TypeScript test of VC-056, the pgBackRest lab).
-
-**Built.** The VC-056 cast regression fixed (`745f954d`); pgBackRest, Go 1.26.11 and dependency
-advisories updated. The quickstart failure bisected on CI history to the OD-68 (b) memory-limit
-rule; new CLI command `exponetdb cluster declare-memory-limit`, lab targets with a real cgroup
-limit, quickstart document and test updated ([CI report](./reports/CI.md)).
-
-| Implemented | Tested | Independently reviewed | Merged |
-|---|---|---|---|
-| yes | quickstart lab 21/21 (20/21 before, reproduced); CLI unit 234; CI on #79 green in every job | orchestrator only | **#79** `ba7e293b` |
-
-### 2.2 LAB: browser walkthrough lab
-
-**Built.** `tooling/dev/walkthrough/` (up, down, seed, walk, token, MCP helper, passkey and TOTP
-sign-in), four people, two lab targets; nothing contacts a real host ([LAB report](./reports/LAB.md)).
-
-| Implemented | Tested | Independently reviewed | Merged |
-|---|---|---|---|
-| yes | two cold starts (about 2 min 45 s), 60/60 pages for four people, REST and MCP calls; used by every later walkthrough and by several reviewers | orchestrator only | in **#79** |
-
-**Not done.** The lab seeds no backup repository (REV-WEB1 P2-6 stays NOT PROVEN); DBX added
-the agent PKI and gateway to `dev up`.
-
-### 2.3 REL: release train and pull-request process
-
-**Built.** Components `exponetdb`, `cli`, `node-agent`, `sdk`; drafts always visible; daily cut,
-`release: now`/`security` at once, manual cut, hold; versions and changelogs written by
-`exponet-bot`; `PR checks` (labels, title, sections, provenance, frozen history, constitution
-exception line); 74 labels; issue forms; `ci-ok`; a proposed ruleset ([REL report](./reports/REL.md)).
-
-| Implemented | Tested | Independently reviewed | Merged |
-|---|---|---|---|
-| yes | `tooling` vitest 280 (end to end against a throwaway git repository and an in-memory GitHub); actionlint with shellcheck; on GitHub: drafts and `release` workflow runs green | REV-REL: 2 rounds; round 1 "merge after fixes" (P1-1 a cancelled security cut, P1-2 merge attribution by subject), addendum **merge** | **#80** `05996307` |
-
-**Not done.** No release has been cut yet (§9); attaching the node agent archive is manual
-[PLANNED]; REOSA's train could not be read, so the comparison rests on the brief.
-
-### 2.4 SEC: security findings SEC-01 to SEC-10
-
-**Built.** See §7.1; OD-78 to OD-82 and D-SEC-1 to D-SEC-5.
-
-| Implemented | Tested | Independently reviewed | Merged |
-|---|---|---|---|
-| SEC-01, 02, 04, 05, 06, 07, 10; SEC-03, 08, 09 as open decisions and documentation | each regression test run without the fix (fails) and with it (passes); real PostgreSQL 16, 17, 18: `settings-leak.int` 306, diagnostics integration 526, postgres unit 1 619; CI on #84 green | REV-SEC: 2 rounds; round 1 "merge after fixes" (R-01 P2 alias bypass of SEC-01, R-02 P2 a test that could not fail), re-review **merge** | **#84** `52b32b0d` (rule `node.prod-apply-approval` v4) |
-
-### 2.5 STAB: engine stability findings STB-01 to STB-19
-
-**Built.** See §7.2. Leases renewed, a 30 s binding-check deadline, failed starts recorded and
-bounded (five attempts, then `failed`/`not_started`, never re-executed); audit last and one lock
-order; dispatch admission default-deny; gauges and runbook RB-18; ADR-0041 (proposed).
-
-| Implemented | Tested | Independently reviewed | Merged |
-|---|---|---|---|
-| STB-01–05, 08, 09, 11–17, 19; STB-07, STB-10 as ADR-0041; STB-06 in BG; STB-18 not proven | real PostgreSQL 17 (targets 16/18): operations integration 63, audit 50, migrations-engine 263; each regression test fails before its fix | REV-STAB: 1 round, "merge after fixes", no P0/P1; fixes checked by the orchestrator, **no second independent round** | **#83** `5a49f2b5` |
-
-### 2.6 DATA-READ and CI-ISO (merged in #91)
-
-**Goal.** CI on #87 to #89 failed in ways that pointed at shared test servers; one failure was a
-product bug.
-
-**Built.** (1) **Product bug**: a data read stopped by the worker at its own deadline was
-answered `QUERY_CANCELED`; now `QUERY_TIMEOUT` unless a cancel was requested (ADR-0028 §6).
-(2) **Product bug**: `/mcp` answered a degraded Control Store with a generic 500; outside a
-tool's use case it is now 503 `CONTROL_PLANE_DEGRADED` with `Retry-After`; inside a tool call
-it stays a tool error. (3) Test isolation for four more root causes on the shared servers: the
-Control Store role connection limit, the cluster-globals race of the fingerprint test,
-`pg_stat_statements` eviction, and the activity cap of the whole server. Rules in
-`12-operations/local-development.md` §5a (STAB report on `main`).
-
-| Implemented | Tested | Independently reviewed | Merged |
-|---|---|---|---|
-| yes | `data-read-lane.int` 30/30; diagnostics integration 527; server integration 480; a full CI-like parallel `test:integration` 12/12 tasks, 2 371 tests, peak Control Store connections well below the test limits | the 503 change: REV-STAB-MCP503 (by REV-AGT), **merge**; P2-1 (docs) fixed in the PR; P3-1 to P3-4 open. The isolation fixes: orchestrator only | **#91** `3af71b60` |
-
-### 2.7 AGT: agent and MCP experience
-
-**Built.** A `Resolution` structure on refusals, operations and plan explanations; guidance for
-every error code (a new code without guidance does not compile); `PERMISSION_DENIED` details
-after the concealment step only; approval state, `blockedBy`, `failure`, `clientId` on
-operations; nine new tools (30 → 39 served, §5); `PLAN_DENIED` as an MCP error; idempotent
-withdraw. AGT-1 to AGT-7.
-
-| Implemented | Tested | Independently reviewed | Merged |
-|---|---|---|---|
-| yes | contracts 231, application 90, server unit 221, server integration 451 on real PostgreSQL 17; CI on #82 green | REV-AGT: 2 rounds; round 1 "merge after fixes" (P1-1 `whoami` refused scoped-role agents), addendum **merge**; R-1 to R-7 (P3) fixed afterwards without a further round | **#82** `4e672e0f` |
-
-### 2.8 WEB-2: Web App resource patterns
-
-| Implemented | Tested | Independently reviewed | Merged |
-|---|---|---|---|
-| one create pattern, detail pages for people, service accounts, OAuth clients, typed erasure with its real impact, URL state, quiet badges | web 2 539, ui-patterns 1 151, ui 522; production build | REV-WEB2: 1 round, "merge after fixes" (F-1 P1 the production build failed its budget; F-2 to F-5 P2 untruthful texts); erasure security check clean; fixes checked by the orchestrator | **#81** `b7a33556` |
-
-**Not done.** One page frame; breadcrumbs with names; `q` search on lists (backend); query state
-on sign-in return.
-
-### 2.9 WEB-BUNDLE: message catalog beside the page
-
-**Built.** The catalog (79.1 kB of the entry) loads beside the page through the root; only a core
-stays in the entry. Entry 293.5 → 218.3 kB; the entry budget was lowered from 308 to 260 kB
-(REV-WEB-BUNDLE F-4: about 19 % above the measurement, to leave room for the branches still to
-land; to be lowered to measurement plus 15 % later). A module-scope guard test evaluates every
-module with a core-only catalog; a failed catalog load shows a truthful page.
-
-| Implemented | Tested | Independently reviewed | Merged |
-|---|---|---|---|
-| yes | web 2 546; build with budgets; `test:e2e` 52 | REV-WEB-BUNDLE (by the REV-WEB2 session): "merge after fixes" (F-1 P2 module-scope `t()` freezes labels as keys), confirmation **merge** | **#90** `dd550766` |
-
-### 2.10 WEB-1: Web App lifecycle completeness (pending)
-
-**Built.** Structured refusal details in every failure display; execution roles; backup
-repository lifecycle; cluster administration; migration recovery; no dialog before effect-free
-plans; **the SQL draft plans a migration** (UXT-1 F-01 and UXT-4 F1, P1); revise and discard;
-lint findings on every plan; failure page with condition and next steps; editor shortcuts; a
-session-ended note; backup prerequisites; a message for every error code. Since the first
-version of this report: `main` (#87 to #93) merged in, and the catalog split into seven feature
-chunks chosen by the matched route (`catalogPathOf`), each with its own ceiling, with a route-key
-guard; BG-UI's copy split into a shell part and a page part.
-
-| Implemented | Tested | Independently reviewed | Merged |
-|---|---|---|---|
-| yes | at `3cadb2be`: web 194 files / 2 762, ui-patterns 1 161, `test:e2e` 52; entry 227.9 of 260 kB, every chunk within its ceiling; a raw-key crawl of 66 addresses (owner) found none | REV-WEB1: 2 rounds, **merge**; REV-WEB-CATALOG-SPLIT: "merge after fixes" (F-1 P2 a mixed-case path rendered raw keys), confirmation at `dc5c272` **merge**: 522 lab visits by four roles, 0 raw keys, 0 page errors | **pending** (`dc5c2727`), link with the owner |
-
-**Not done.** REV-WEB1 P2-6 (repository lifecycle in a browser); a plan page now also needs the
-break-glass chunk (P3, accepted; a failed chunk shows the truthful page); backend reads for a
-repository-retirement preflight, a purge count and identity names.
-
-### 2.11 BG: break-glass v2 backend
-
-Details in §3.
-
-| Implemented | Tested | Independently reviewed | Merged |
-|---|---|---|---|
-| phases 1 to 3 of the discovery's design (BG-1 to BG-10) | real PostgreSQL 17 Control Store and 16/17/18 targets: `http-breakglass` 50, `http-migrations` 29, `http-stepup` 7, auth integration 146, control-store 119, webhook fetch against a raw TLS listener; the deadlock tests fail with `40P01` on the old order | REV-BG: **6 rounds**; R1 and R2 "merge after fixes" (F-1 P1, N-1 P1 and P2s), R3 to R6 **merge**; N-7 verified in round 6. REV-ACC round 4 (BG's change to ACC's expiry sweep): **merge**, P3 R-14 open | **#89** `b0ca5516` |
-
-### 2.12 BG-UI: break-glass in the Web App and CLI
-
-| Implemented | Tested | Independently reviewed | Merged |
-|---|---|---|---|
-| yes | web 2 592 (2 647 in the combination with #92), CLI 249–252, `test:e2e` 52; executed end to end on the lab | REV-BGUI: 2 rounds, **merge**; R2-1 (P3 focus) fixed | **#93** `694e65c9`, after a check of the combination with #92 (orchestrator) |
-
-**Not done.** No break-glass test in the CI e2e harness; webhook channel plans and the emergency
-stop were not walked in a lab.
-
-### 2.13 APR: approval and confirmation UX
-
-Details in §4.
-
-| Implemented | Tested | Independently reviewed | Merged |
-|---|---|---|---|
-| D-7, D-8, D-9, D-10, D-12, P4 and the walkthrough follow-ups; P9 not built | real PostgreSQL 17: `http-approval-ux.int` 22 and 20 more integration files; web 2 529, auth 132, CLI 237; `test:e2e` 52; the reviewer's mutation checks | REV-APR: 2 rounds; round 1 "merge after fixes" (P1-1 a CLI window confirmed blind), round 2 **merge** | **#86** `0a453454` |
-
-### 2.14 MIG: migration authoring (server side)
-
-| Implemented | Tested | Independently reviewed | Merged |
-|---|---|---|---|
-| UXT-1 F-02, F-03, F-07–F-10, F-12–F-14; D-MIG-1 to D-MIG-5; F-04 left to OD-41 | real PostgreSQL 16, 17, 18: migrations-engine integration 24 files / 292, `authoring-majors.int` per major, postgres unit 1 449 | REV-MIG: 4 rounds; R1 "do not merge as is" (P1-1 `IF NOT EXISTS` hid locks from a production approval; P1-2 row values to `targets.read` holders), R2 "merge after fixes" (P1-1b temp tables; PRE-1 a pre-existing verify-detail leak), R3 and R4 **merge**; R4-1 (P2) fixed afterwards and checked by the orchestrator, not by a fifth review round | **#88** `df3215e6` |
-
-### 2.15 ACC: access lifecycle and audit attribution
-
-| Implemented | Tested | Independently reviewed | Merged |
-|---|---|---|---|
-| time-bound and incident bindings, sweep, access review, attributed audit, approval rules visible, target path, key labels; D-25 (access kinds re-checked at dispatch) | real PostgreSQL 17: auth integration 156–161, control-store 119, server integration 481; web 2 569; `test:e2e` 52 | REV-ACC: 4 rounds; R1 "merge after fixes" (R-1 P1 lapsed applier, R-2 P1 truncated review), R2 "merge after fixes" (R-9 P1 MCP version collision), R3 **merge**, R4 (BG's sweep change) **merge**; R-11, R-14 P3 open | **#87** `72260235` |
-
-### 2.16 DBX: database and node operations
-
-| Implemented | Tested | Independently reviewed | Merged |
-|---|---|---|---|
-| UXT-2 F2, F6, F7, F9, F12, F13; F11 partly; OD-100 written | `test:integration` 12/12 tasks; web 2 585; `test:e2e` 52; lab: real Go agent enrolled, browser rotation | REV-DBX: 2 rounds; round 1 "merge after fixes" (three P2), round 2 **merge** (R2-1 MCP pin collision with MIG, resolved by order) | **#92** `2612a881` |
-
-### 2.17 Test races and flaky tests (FLAKY, CI-ISO, DBX-CI)
-
-| Item | Implemented | Tested | Reviewed | Merged |
+| Workstream | Implemented | Tested | Independently reviewed (rounds, last verdict) | Merged |
 |---|---|---|---|---|
-| FLAKY: statistics lock, uncommitted bootstrap membership, statement selector, base64url tamper | yes | 30/30 and 10/10 under concurrency; registry 5/5 on fresh containers; `mcp-plans` 37 in a row | orchestrator | **#85** `ee6f27f8` (tamper fix `21197fe3` earlier) |
-| CI-ISO: four isolation causes | yes | full parallel run 12/12 | orchestrator | in **#91** |
-| DBX-CI: four tests changed a shared role without the test-role lock (`tuple concurrently updated` on `main` after #92) | yes | race reproduced 3/3 before, 0/3 after (commit `7ce00e01`) | orchestrator | **pending**, link with the owner |
+| CI: green `main` at the baseline | VC-056 cast, pgBackRest, Go 1.26.11, advisories; quickstart memory limit and `cluster declare-memory-limit` | quickstart lab 21/21 (20/21 before, reproduced); CI on #79 green in every job | orchestrator only | #79 |
+| LAB: browser walkthrough lab | `tooling/dev/walkthrough` | two cold starts, 60/60 pages for four people; used by every later walkthrough and many reviews | orchestrator only | #79 |
+| REL: release train and PR process | train, drafts, cuts, hold, PR checks, 74 (now 75) labels, forms, `ci-ok`, proposed ruleset | `tooling` 280; actionlint with shellcheck | REV-REL 2 rounds: **merge** (P1-1 cancelled security cut, P1-2 attribution by subject fixed) | #80 |
+| REL-4: four-part `exponetdb` version | `version.json`, counting rules, `major-feature` label, `Installation.releaseVersion`, CLI 0.6.0 compatibility test | tooling 286, contracts 236, application 107, CLI 253 | REV-REL addenda 2 and 3: **merge** (P1-A `Installation.version` stays SemVer, fixed; P1-B and P2-A are owner and orchestrator steps) | #100 |
+| SEC: SEC-01 to SEC-10 | 7 fixed, 3 as open decisions | each regression test fails without its fix; real PostgreSQL 16/17/18: `settings-leak.int` 306, diagnostics 526 | REV-SEC 2 rounds: **merge** (R-01 P2 alias bypass, R-02 P2 vacuous test fixed) | #84 |
+| STAB: STB-01 to STB-19 | 15 fixed, 2 as ADR-0041, 1 in BG, 1 not proven | real PostgreSQL: operations 63, audit 50, migrations-engine 263 | REV-STAB 1 round: merge after fixes, no P0/P1; fixes checked by the orchestrator only | #83 |
+| DATA-READ and CI-ISO | `QUERY_TIMEOUT`; `/mcp` 503 outside a tool call; four isolation causes | `data-read-lane` 30/30; full parallel `test:integration` 12/12 tasks, 2 371 tests | REV-STAB-MCP503: **merge** (P2-1 docs fixed; P3-1 to P3-4 open); isolation fixes: orchestrator | #91 |
+| AGT: agent and MCP | resolutions, guidance, 9 tools, `PLAN_DENIED`, `failure`, `clientId` | contracts 231, server unit 221, server integration 451 | REV-AGT 2 rounds: **merge** (P1-1 `whoami` fixed) | #82 |
+| AGT round 2 | `schema_diff` shapes, annotation rules (`recordsHistory`), `actor.agent`, `TARGET_NOT_FOUND` hint, cancel texts by state, `plan_explain.findings`, expired plans read as expired | server unit 239, whole server integration 543, contracts 233 | REV-AGT-R2: merge after one fix (P2-1 "nothing ran" text), confirmation **merge** | #97 |
+| WEB-2: resource patterns | create pattern, detail pages, typed erasure, URL state | web 2 539, ui-patterns 1 151 | REV-WEB2 1 round: merge after fixes (F-1 P1 build budget); fixes checked by the orchestrator | #81 |
+| WEB-BUNDLE: catalog beside the page | entry 293.5 → 218.3 kB; entry budget 308 → 260 kB | web 2 546, `test:e2e` 52 | REV-WEB-BUNDLE 2 rounds: **merge** (F-1 P2 module-scope keys fixed) | #90 |
+| WEB-1: lifecycle completeness | refusals, execution roles, repository lifecycle, cluster administration, migration recovery, SQL draft plans, revise/discard, catalog split by area | web 2 762, `test:e2e` 52; a lab crawl of 522 visits by four roles: 0 raw keys | REV-WEB1 rounds 1–2: **merge**; REV-WEB-CATALOG-SPLIT 2 rounds: **merge** (F-1 P2 mixed-case paths fixed) | #95 |
+| WEB-1 round 2 | the round-2 walkthrough fixes: down.sql authoring, verify revisions, failure-kind wording, target role aliases, counters per verification layer, future times as "in …", navigation and SQL actions only where usable, names of servers, Policies button names | web suites per commit (report not yet updated for this round) | REV-WEB1 round 3: merge after fixes (R3-1 P1 `boundaries` red, fixed); round 4 at `f18ba850`: **merge**, no P0–P2 | **pending** ⟨TO FILL⟩ |
+| APR: approvals | D-7, D-8, D-9, D-10, D-12, P4 | `http-approval-ux.int` 22 + 20 more integration files; web 2 529; mutation checks | REV-APR rounds 1–2: **merge** (P1-1 blind CLI window fixed) | #86 |
+| APR round 2 | rejection reason (additive bundle), queue cards with summary, requester, target and deadline, who decided (pseudonym; display name only with `access.read`), expired plans read as expired, canceled-operation plan page, approver sees the change in words | `http-approval-ux` and web suites (APR §9) | REV-APR round 3: merge after one fix (P2: the approver's email reached every reader of an operation; fixed with `approverLabel`), rounds 4 and 5: **merge** | **pending** ⟨TO FILL⟩ |
+| ACC: access lifecycle | time-bound and incident bindings, sweep, review, attribution, approval rules, target path, key labels; D-25 | auth integration 156–161, control-store 119, server integration 481 | REV-ACC rounds 1–4: **merge** (R-1 P1 lapsed applier, R-2 P1 truncated review, R-9 P1 version collision fixed) | #87 |
+| ACC round 2 | role permissions shown, a time-bound plan names its end, readable removal plan, `GET /me` own bindings and `recentlyEnded`, "Your access ended", one 30-minute minimum, staging grants not framed as production, granter's name, role-binding paging (pre-existing Wave 3A defect) | auth, server and web suites (ACC §8 to §10) | REV-ACC rounds 5 and 6: **merge**, no P0–P2 | **pending** ⟨TO FILL⟩ |
+| MIG: migration authoring | D-MIG-1 to D-MIG-5; parser lock fixes | real PostgreSQL 16/17/18: migrations-engine 292, `authoring-majors.int` | REV-MIG rounds 1–4: **merge** (P1-1, P1-1b lock risk hidden from an approval; P1-2, PRE-1 row values exposed; fixed) | #88 |
+| MIG round 2 | `migration_validate` flags an unknown role alias; D-MIG-6 ordered promotion of applied bundles; D-MIG-7 lock detail; D-MIG-8 a denied plan releases its idempotency key; failure kinds per SQLSTATE; `strongestLock`; rollback analysis contracts with sizes unknown on a failed size read | engine `round2.int`, application unit, server suites (MIG round 2 sections) | REV-MIG rounds 5–8: **merge** (R6-1 P2 statement timeout classified transient, fixed); round 8: merge after bringing the branch up to date with `main` | **pending** ⟨TO FILL⟩ |
+| BG: break-glass backend | BG-1 to BG-10, D-17 to D-19 | real PostgreSQL: `http-breakglass` 50, auth 146, control-store 119; deadlock tests fail with `40P01` on the old order | REV-BG rounds 1–6: **merge** (F-1 P1, N-1 P1 fixed) | #89 |
+| BG round 2 | late approval refused, labels, review waits for open work, agent guidance, one lock order with `breakglass.hold_rows` and the repository row-hold check (bundle `breakglass-row-holds`) | whole server integration 547–548, registry 64–67, auth 161, tooling 291 (row-holds 11) | REV-BG rounds 7–11: **merge**; P3 notes fixed (`b1f1127c`) | #99 |
+| BG-UI: break-glass Web App and CLI | activation, banner, grants, review, inbox, channels, CLI commands | web 2 592, CLI 249, `test:e2e` 52; executed end to end on the lab | REV-BGUI rounds 1–2: **merge** | #93 |
+| BG-UI round 2 | the grant's end and approvability on the plan and the queue, server remediation for every `BREAK_GLASS_*`, people as labels, CLI scope hint by tier | web 2 781, CLI 256, `test:e2e` 52, lab walk exit 0 | REV-BGUI rounds 3–5: **merge**, no P0–P2; R5-1 wording (P3) open | **pending** ⟨TO FILL⟩ |
+| DBX: database and node operations | enrollment reasons, staged rotation, settings and roles, register page | `test:integration` 12/12; lab: real Go agent enrolled | REV-DBX rounds 1–2: **merge** | #92 |
+| DBX round 2 | failed registration refused before anything is recorded or reported failed, re-plannable; declared tier on cluster plans; own reasons for node and cluster refusals; reserved hosts named | registry 67, postgres 498, whole server integration 536, web 2 768 | REV-DBX round 3: **merge**, no P0–P2 | #98 |
+| Test races (FLAKY, DBX-CI, GO-AGENT, GW-DEADLOCK) | see §8.3 | each reproduced before and passing after | orchestrator only | #85, #94, #96, #102 |
+
+### 2.2 Not done, per workstream (from the reports)
+
+- **REL**: attaching the node agent archive to its release [PLANNED]; REOSA's train could not be
+  read.
+- **SEC**: the MCP transport was not driven with a node plan (no tool can create one).
+- **STAB**: per-task abort and a fast lane in maintenance; real admission in all test `drive()`
+  helpers; STB-15 crash test; STB-18.
+- **AGT**: a pre-flight without a stored plan and named autonomy profiles (owner decisions).
+- **WEB**: one page frame; breadcrumbs with names; `q` search on lists (backend); a plan page
+  without its break-glass block when only that chunk fails; REV-WEB1 P2-6 (repository lifecycle
+  in a browser review; the round-2 UXT-2 walkthrough did exercise adopt, allow runs and retire).
+- **BG**: co-sign or veto window (OD-75); out-of-band declaration; an active-grant summary for
+  non-owners; a CI e2e test; e-mail as an outbox channel (OD-21); the grant detail's
+  acknowledgements carry no label.
+- **APR**: P9 ordered plan sets; the MCP plan and operation tools leave out `decisions` (who
+  decided) to stay under the 220 000-character tool-list bound; who decided is a Web and REST read.
+- **ACC**: R-11 (the dispatch re-check holds the base permission only), R-14 (head-of-line
+  blocking in the expiry sweep); a plan subject with the target (UXT-3 N-12); CLI flags for
+  time-bound bindings.
+- **MIG**: OD-41 (connection details), OD-87 (promotion stream), OD-98 (lock risk of
+  `ADD COLUMN`); the REV-MIG P3 notes (§10.3).
+- **DBX**: OD-100 (worker self-rotation).
 
 ---
 
 ## 3. Break-glass in depth
 
-Sources: [`discovery/break-glass.md`](./discovery/break-glass.md), decisions D-1 to D-6 and
-D-17 to D-19, OD-74 to OD-77, the BG and BG-UI reports, REV-BG (six rounds), REV-BGUI (two
-rounds), REV-ACC round 4, and the round-2 walkthrough UXT-4. **All of it is on `main`** (#89,
-#93).
+Sources: [`discovery/break-glass.md`](./discovery/break-glass.md), D-1 to D-6 and D-17 to D-19,
+OD-74 to OD-77, the BG and BG-UI reports, [`reviews/REV-BG.md`](./reviews/REV-BG.md) (eleven
+rounds), REV-BGUI (five rounds), REV-ACC round 4, and the round-2 walkthrough UXT-4.
 
 ### 3.1 The starting point [OBSERVED in the discovery]
 
 | Id | Sev | Defect at the baseline |
 |---|---|---|
-| BG-1 | P0 (product) | Activation impossible on every real installation: it required a notification channel, and none existed outside tests (OD-21 open). |
+| BG-1 | P0 (product) | Activation impossible on every real installation: it required a notification channel, and none existed outside tests. |
 | BG-2 | P1 | No revocation at all. |
 | BG-3 | P1 | Expiry and revocation did not stop accepted work; an operation could wait 4 h for approval under a 2 h grant. |
 | BG-4 | P1 | Using a grant needed no fresh proof. |
@@ -310,14 +206,16 @@ rounds), REV-ACC round 4, and the round-2 walkthrough UXT-4. **All of it is on `
 
 ### 3.2 Threat model, in short
 
-Legitimate scenarios L1 to L8 (hotfix with staging down, stale verify digest, destructive fix
-while backup storage is broken, lossy rollback, a runaway session, approver unavailable at
-night, resume of a failed non-transactional statement, ExponetDB itself down) and abuse
-scenarios A1 to A10 (insider "slow burn", stolen session, agent prompt injection, scope creep,
-notification suppression, review never done, renewal as a permanent backdoor, colluding owners,
-demoted owner keeps a grant, revoke/accept race). Each abuse has a server control except A8
-(two colluding owners), which has only accountability (hash-chained audit; off-host export is
-still open under G2).
+Legitimate scenarios L1 to L8: a hotfix with staging down, a stale verify digest, a destructive
+fix while backup storage is broken, a lossy rollback, a runaway session, an approver unavailable
+at night, resuming a failed non-transactional statement, and ExponetDB itself down.
+
+Abuse scenarios A1 to A10: an insider "slow burn", a stolen session, agent prompt injection,
+scope creep, notification suppression, a review never done, renewal as a permanent backdoor,
+colluding owners, a demoted owner keeping a grant, and a revoke/accept race.
+
+Each abuse has a server control except A8 (two colluding owners), which has only
+accountability: the hash-chained audit, whose off-host export is still open under G2.
 
 ### 3.3 The circular dependency removed (degraded mode)
 
@@ -328,74 +226,71 @@ still open under G2).
   in an **acknowledged degraded mode**, capped at **30 minutes and 3 uses**, with an independent
   review when another owner or admin exists; an owner can require a channel
   (`breakglass.notification-minimum`).
-- Deliberately kept: the Control Store and the audit chain stay required. Tested: without the
-  audit insert right, no grant.
+- Deliberately kept: the Control Store and the audit chain stay required ("if audit cannot be
+  written, mutations stop"). Tested: without the audit insert right, no grant.
 
 ### 3.4 Never a permanent backdoor
 
 | Control | What the code does | Evidence |
 |---|---|---|
-| Caps | risk tiers per rule (elevated 120 min / 10 uses, high 60 / 5, critical 30 / 3; degraded 30 / 3); default **1 use** (D-17); one active grant per person and target; 4 activations per day; no activation with an own overdue review (D-5, [OPEN: OD-77]) | policy unit tests; integration |
-| Expiry | database clock at planning, acceptance, dispatch, execution start and before each further migration; the worker marks `expired`, invalidates plans, stops unstarted work, audits | integration; UXT-4 round 2: a grant that lapsed 30 s before the approval stopped the operation at dispatch, nothing applied |
-| Revocation | own, owner/admin, emergency stop; no re-authentication; idempotent; cancels waiting and queued operations and invalidates plans | integration; UXT-4 round 2: revoke while awaiting approval → `BREAK_GLASS_GRANT_ENDED` with a remediation |
-| System revocation | same transaction as: disable, erase, last owner binding ended, every account recovery (`breakglass.end_for_identity`), sign-out everywhere (sign-out epoch) | F-1 (P1), N-2, R3-2, N-5, N-6, N-7, each with a test; three lock cycles found and fixed, each reproduced as `40P01` on the old order |
-| Fresh proof at use | re-authentication or CLI step-up within 300 s; activation proof bound to the exact content (Web digest, single use; CLI receipt bound to the activation digest) | REV-BG F-3; REV-BGUI probes; UXT-4 round 2 (bound step-up page in the CLI flow) |
-| Review | due at grant end, overdue after 7 days (escalation, activation gate); independent review for v2 grants while another owner or admin exists | lab walk and UXT-4 round 2: the other person's independent review recorded |
-| Never overridden | approvals, the critical cooling period, rules outside the code's overridable set (D-4, [OPEN: OD-76]); connection plans take no grant (D-19) | documents corrected to the code |
-| Agents excluded | never activate or use a grant; see that break-glass is required and which rules (D-6); no MCP route | contract test; `mcp-adversarial`; UXT-4 and UXT-5 round 2: `overridableByBreakGlass` visible, no break-glass tool |
+| Caps | risk tiers per rule (elevated 120 min / 10 uses, high 60 / 5, critical 30 / 3; degraded 30 / 3); default **1 use** (D-17); one active grant per person and target; 4 activations per day; no activation with an own overdue review ([OPEN: OD-77]) | policy unit tests, integration |
+| Expiry | database clock at planning, acceptance, **approval** (#99), dispatch, execution start and before each further migration; the worker marks `expired`, invalidates plans, stops unstarted work, audits | integration; UXT-4 round 2: a grant lapsed 30 s before the approval stopped the operation, nothing applied |
+| Revocation | own, owner/admin, emergency stop; no re-authentication; idempotent; cancels waiting and queued operations, invalidates plans | integration; UXT-4 round 2: revoke while awaiting approval → `BREAK_GLASS_GRANT_ENDED` with a remediation |
+| System revocation | in the same transaction as disable, erase, the last owner binding ending, every account recovery (`breakglass.end_for_identity`), sign-out everywhere (sign-out epoch) | F-1 (P1), N-2, R3-2, N-5, N-6, N-7 each with a test; three lock cycles reproduced as `40P01` on the old order and fixed |
+| One lock order | identity rows, then grant rows (each in id order), then plan and operation rows, then the audit chain; holds taken up front through `breakglass.hold_rows` (bundle `breakglass-row-holds`); a repository check (`tooling/test/row-holds.test.ts`) refuses a writer that references these rows after an audit event without a hold | REV-BG rounds 8–11; the check has known heuristic limits (quoted or spaced table names are not detected; §10.3) |
+| Fresh proof at use | re-authentication or CLI step-up within 300 s; the activation proof is bound to the exact content | REV-BG F-3; REV-BGUI probes |
+| Review | due at grant end, overdue after 7 days; independent for v2 grants while another owner or admin exists; stays pending while work under the grant is open (#99) | lab walks; UXT-4 round 2 |
+| Never overridden | approvals, the critical cooling period, rules outside the code's set (D-4, [OPEN: OD-76]); connection plans take no grant (D-19) | documents corrected to the code |
+| Agents excluded | never activate or use a grant; see that break-glass is needed and which rules (D-6); the `PLAN_DENIED` remediation says only a person can override (#99) | contract test, `mcp-adversarial`; UXT-4 and UXT-5 round 2 |
 
 ### 3.5 Notifications
 
-In-product to the activator and every active owner and admin in the grant's transaction (F-2
-fixed it from owners only); banner on every page; escalation after 15 minutes without an
-acknowledgement. Webhook channels through planned, audited operations, announced on every
-channel enabled before; endpoint and HMAC secret sealed together (D-18). Delivery: HMAC-SHA256
-signature, no redirects, 10 s timeout, retries 1/2/5/10/30/60 minutes then hourly, abandoned
-after 72 h with notification and audit in one transaction (F-4). SSRF hardening: https on port
-443, DNS names only, internal and wildcard-DNS names refused, the resolved address checked
-against private, loopback, link-local, metadata and other special ranges (IPv4 and IPv6) and
-pinned. The payload never carries the reason or a secret. Not built: e-mail as an outbox
-channel (OD-21), daily re-notification of overdue reviews, a fallback to degraded caps when every
-channel keeps failing.
+- **In-product.** The activator and every active owner and admin are notified in the grant's
+  own transaction. A banner shows on every page, and people appear as labels such as `human #n`
+  (#99, #93; the pending BG-UI round 2 adds more). If only the activator acknowledges, the
+  notice escalates after 15 minutes.
+- **Webhook channels.** Channels are created and changed only through planned, audited
+  operations, and every change is announced on the channels that were enabled before it.
+- **Delivery.** Each delivery carries an HMAC-SHA256 signature, follows no redirects and times
+  out after 10 s. Retries come after 1, 2, 5, 10, 30 and 60 minutes, then hourly; after 72 h
+  the delivery is abandoned, with a notification and an audit event.
+- **SSRF.** The resolved address is checked against private, loopback, link-local, metadata and
+  other special ranges (IPv4 and IPv6) and pinned.
+- **Never in a payload:** the reason or any secret.
+- **Not built:** e-mail as an outbox channel (OD-21).
 
 ### 3.6 Review findings and fixes
 
-| Round | Verdict | Findings and resolution |
+| Review | Verdict | Findings and resolution |
 |---|---|---|
-| REV-BG R1 | merge after fixes | F-1 (P1) a grant created concurrently with disable or owner removal was never revoked: fixed by locks and a use-time holder check. F-2 to F-5 (P2): admins not told, CLI step-up unbound, abandonment in a separate transaction, webhooks to internal names: fixed. F-6 to F-10 (P3): fixed or recorded |
-| REV-BG R2 | merge after fixes | N-1 (P1) an untrusted webhook status could crash the worker: fixed. N-2 (P2) a revoked session or CLI grant could still yield a grant: fixed |
-| REV-BG R3 | **merge** | R3-1, R3-2 (P3): fixed |
-| REV-BG R4 | **merge** | N-5, N-6 (P3): lock order, recovery without a web session: fixed |
-| REV-BG R5 | **merge** | N-7 (P3) owner removal deadlocked with an activation: fixed in `970b1903` |
-| REV-BG R6 | **merge** | N-7 verified; no remaining lock cycle between an activation and any binding write |
-| REV-ACC R4 | **merge** | BG changed ACC's expiry sweep to lock identities first (a real deadlock, `40P01` on the old code); R-14 (P3, head-of-line blocking in the sweep) open |
-| REV-BGUI R1 / R2 | merge after fixes / **merge** | F-1 to F-3 (P2), F-4 to F-9 (P3), R2-1 (P3): fixed |
+| REV-BG R1 | merge after fixes | F-1 (P1): a grant created concurrently with a disable or an owner removal was never revoked; fixed. F-2 to F-5 (P2): fixed. F-6 to F-10 (P3): fixed or recorded |
+| REV-BG R2 | merge after fixes | N-1 (P1): an untrusted webhook status could crash the worker; fixed. N-2 (P2): a revoked session or CLI grant could still yield a grant; fixed |
+| REV-BG R3 to R6 | **merge** | R3-1, R3-2, N-5, N-6, N-7 (all P3, lock order and recovery paths): fixed and verified |
+| REV-BG R7 to R11 | **merge** | R7-1 (a late approval), R8-1, R9-1, R10-1 (residual lock cycles in the worker and row holds): fixed, each failing closed before; R11 P3 notes fixed in `b1f1127c` |
+| REV-ACC R4 | **merge** | BG's change to ACC's expiry sweep removed a real deadlock; R-14 (P3) open |
+| REV-BGUI R1 to R5 | **merge** from R2 on | F-1 to F-3 (P2) and P3s fixed; R5-1 (P3 wording) open |
 
 ### 3.7 Round-2 walkthrough of the incident night (UXT-4, on `694e65c9`)
 
-[OBSERVED in round-2 UXT-4] With staging stopped, the denied production plan shows a
-break-glass block (degraded mode, caps 30 min / 3 uses); one activation dialog with a passkey;
-"Re-plan under this grant"; owner applies, admin approves; the operation `succeeded`, `applied`,
-`passed`; from "Activated" to "Used" 21 s (scripted clicks). The CLI path worked end to end.
-Round-1 F2 (the unusable override) is fixed. Still open around break-glass: the Web App does not
-know `BREAK_GLASS_GRANT_ENDED` and does not show the server's remediation (N3, N4); approvers are
-not told a grant is about to end (N3); people show as raw ids in the banner, grant detail and
-CLI (N6). The night itself still starts with a dead end in the Web App (round-1 F1, fixed only on
-the pending WEB-1 branch); the walkthrough planned through REST.
+[OBSERVED in round-2 UXT-4]
 
-Open: co-sign or veto window ([OPEN: OD-75]), out-of-band declaration after a Control Plane
-outage, an active-grant summary for non-owners, a CI e2e test, e-mail channel (OD-21).
+- **The flow.** With staging stopped, the denied production plan offers break-glass in degraded
+  mode. One dialog and a passkey activate it, and "Re-plan under this grant" follows. The owner
+  applies, the admin approves, and the operation ends `succeeded`, `applied`, `passed`.
+- **The CLI.** The same path works end to end.
+- **Round 2 found:** N3 (approvers not told the grant ends), N4 (the server's remediation not
+  shown) and N6 (raw ids). These are fixed in #99 and in the pending BG-UI round 2.
+- **Planning through REST.** The walkthrough planned through REST because the Web App's SQL
+  draft could not plan; #95 has since fixed that.
 
 ---
 
 ## 4. Approvals and confirmation UX
 
-Sources: APR report and REV-APR (#86), the walkthroughs UXT-1, UXT-2, UXT-4 and round-2 UXT-4.
-
 ### 4.1 Interruption counts
 
-The first eleven rows are **estimates from the code paths** (APR report §2, as in the
-discovery). The UXT-4 rows were measured in the walkthroughs.
+Rows (a) to (h) are **estimates from the code paths** (APR report §2, as in the discovery); the
+UXT-4 rows were measured in the walkthroughs.
 
 | Walkthrough | Before | After | What changed |
 |---|---|---|---|
@@ -409,61 +304,67 @@ discovery). The UXT-4 rows were measured in the walkthroughs.
 | (h) ten admin changes in one sitting | 30–50, a proof every 5 minutes | ≈ 34–54, one proof for 15 minutes | D-8 |
 | CLI production apply | local prompt, skipped by `--yes` | one step-up per apply, or one per set | D-12: **deliberately more** |
 | UXT-4: own production change needing one approval | 7 actions, 1–2 R | 4 actions, 1 R (estimate) | D-7 |
-| UXT-4: recovery after a failed operation | 8 | 4–5 (estimate) | D-7, D-8 |
-| UXT-4: two-person production approval | 8 actions, 2 typed, approver's R unannounced | round 2 [OBSERVED]: re-authentication announced on the plan page and in the Apply dialog ("asked only if yours is older"), resumes after the proof; two typed confirmations remain | P4; OD-93 would remove the second (owner) |
+| UXT-4: two-person production approval | 8 actions, 2 typed, the approver's R unannounced | round 2 [OBSERVED]: re-authentication announced on the page and in the dialog; two typed confirmations remain | P4; OD-93 would remove the second (owner) |
 
-The round-2 walkthroughs did not re-count rows (a) to (h); UXT-1 and UXT-2 round 2 start after
-WEB-1 (§10.4).
+No round-2 walkthrough re-counted rows (a) to (h).
 
 ### 4.2 Why security is not weaker
 
-- Every rule is enforced by the server; the interfaces render the server's answers; the
-  confirmation block informs and decides nothing, unknown inputs make it stricter.
-- One-step self-approval (D-7): own plan, Web session, non-critical, exactly one approval, one
-  transaction; the frozen approval trigger checks the row; critical plans keep two steps and the
-  cooling.
-- Authorization windows (D-8): one fresh proof for an explicit list of own plans bound by id
-  and hash, at most 15 minutes and 25 plans, the creating session or CLI grant only, revocable,
-  audited, guarded on the database clock; never an approval, a cooling, a critical plan or a
-  policy change; MCP and REST never create one. REV-APR P1-1 (blind CLI confirmation) fixed on
-  the server: the step-up carries the plan set from the server's records.
-- Batch approval (D-9): alike sets only, never critical, all or nothing, every hash and the
-  digest of the shown impact named, every row checked by the frozen trigger.
-- D-12 raises security: an agent driving a person's CLI no longer counts as the person for
+- **Server-side enforcement.** Every rule is enforced by the server. The interfaces render its
+  answers; the confirmation block informs and decides nothing.
+- **One-step self-approval (D-7).** It covers only the person's own plan, in a Web session, when
+  the plan is not critical and needs exactly one approval. Apply and approval happen in one
+  transaction, and the frozen approval trigger checks the row.
+- **Authorization windows (D-8).** One fresh proof covers an explicit list of the person's own
+  plans, bound by id and hash: at most 15 minutes and 25 plans, only in the session or CLI grant
+  that created the window, revocable and audited. A window never covers an approval, a cooling
+  period, a critical plan or a policy change.
+  - REV-APR P1-1 found that the CLI confirmed a window blind. The fix is server-side: the
+    step-up now carries the plan set from the server's own records.
+- **Batch approval (D-9).** Only alike sets, never critical, all or nothing. Every operation is
+  checked by the frozen trigger.
+- **D-12 raises security.** An agent driving a person's CLI no longer counts as the person for
   production.
-- Reviewer's conclusion (REV-APR round 2): "Less work for the person, with no less security".
-  Mutation checks kill the removal of each guard.
-- Proposals that would lower a requirement were not applied (D-20): OD-90, OD-91, OD-93 stay
-  with the owner; OD-92 and OD-94 change a flow and are asked first.
+- **Round 2 adds no new power.** A rejection reason is stored as data, the approver is a
+  pseudonym unless the reader holds `access.read`, and an approval after the grant ended is
+  refused.
+- **What the reviewer concluded** (REV-APR round 2): "Less work for the person, with no less
+  security". Mutation checks kill the removal of each guard.
+- **Lowering proposals were not applied** (D-20): OD-90, OD-91 and OD-93 stay with the owner.
 
 ---
 
 ## 5. Agent and MCP experience
 
-- **Before** [OBSERVED, discovery and round-1 UXT-5]: 30 tools; safety sound, legibility weak;
-  90 of 136 codes without remediation; no `whoami`; four failed plans to learn the bundle
-  format; a denied plan returned as a success; the production half of the walkthrough was NOT
-  EXECUTED (the tester's own classifier refused it).
-- **After** (#82, #88, #91 on `main`): resolution and remediation on every refusal and
-  operation; `retryable ⇔ kind ∈ {retry, wait}` tested over every code and reason; denial
-  details without breaking existence concealment; `migration_validate` (role aliases and every
-  lint finding, also for a nonprod grant; [OPEN: AGT-7]); `PLAN_DENIED` errors with rule ids;
-  `failure`, `approval`, `blockedBy`, `clientId`; `plan_list`; idempotent withdraw; failed
-  statements explained without row values (D-MIG-4); a degraded Control Store is a 503 outside a
-  tool call (#91). 39 tools served; the served list is bounded at 220 000 characters.
-- **Round 2 (UXT-5 on `694e65c9`)** [OBSERVED]: the whole promotion ran end to end through `/mcp`
-  alone (staging applied and verified, production `require`, apply, `approvalUrl`, a human
-  approving in the Web App, verified), plus rejection, cancel while awaiting approval, a stale
-  plan with named `changedBindings`, and recovery of the operation by a new session. Of 16
-  round-1 findings: 10 fixed (one with a residual), 1 no longer applicable, 3 partly fixed,
-  2 not fixed. New: 0 P0, 0 P1, 4 P2 (N1 `migration_validate` accepts an unknown role alias
-  that the plan then refuses; N2 a rejection carries no reason; N3 the Approvals list shows two
-  production changes as identical cards; N4 two applied bundles touching one table cannot be
-  promoted together, and the lint's advice is impossible), 7 P3.
-- **Never added**: no tool for writing SQL, approvals, break-glass, credentials or node
-  changes; SEC-02 makes the engine refuse node plans to MCP.
-- **Open**: pre-flight without a stored plan, named autonomy profiles (owner decisions);
-  `schema_diff` argument shape (F13); `actor.kind: human, via: mcp` in JSON (F8 partly).
+- **Before** [OBSERVED]: 30 tools; 90 of 136 codes without remediation; no `whoami`; four failed
+  plans to learn the bundle format; a denied plan was a success; the production half of the
+  round-1 walkthrough was NOT EXECUTED.
+- **After** (#82, #88, #91, #97, and the pending MIG round 2):
+  - **Guidance.** A resolution and a remediation come with every refusal and operation. Denial
+    details are given without breaking existence concealment.
+  - **New tools and results.**
+    - `migration_validate` returns the role aliases and the lint, and since MIG round 2 also
+      flags an unknown alias.
+    - A denied plan is a `PLAN_DENIED` error.
+    - Operations carry `failure`, `approval`, `blockedBy`, `clientId` and `actor.agent`.
+    - `plan_list` and `plan_explain` (with its findings) answer what a plan is and why it waits.
+  - **Truthful annotations.** A contract test checks them: no write tool claims to be
+    read-only, and `destructiveHint` is set only on `plan_apply`.
+  - **Recovery and outages.** A degraded Control Store is a 503 outside a tool call.
+  - **Count.** 39 tools are served, under the 220 000-character bound. APR round 2 removes
+    `decisions` from the MCP tools to stay under it.
+- **Round 2 (UXT-5)** [OBSERVED]: the whole promotion to production, including a human approval
+  in the Web App, ran end to end through `/mcp` alone.
+  - Of 16 round-1 findings: 10 fixed, 1 no longer applicable, 3 partly fixed, 2 not fixed.
+  - New findings: 0 P0, 0 P1, 4 P2, 7 P3.
+  - The P2s and their state:
+    - N1 (unknown alias not flagged): fixed in the pending MIG round 2.
+    - N2 (no rejection reason): fixed in the pending APR round 2.
+    - N3 (identical queue cards): fixed in the pending APR round 2.
+    - N4 (applied bundles could not be promoted together): fixed in the pending MIG round 2,
+      D-MIG-6.
+  - F13 (`schema_diff` shapes) and F14 (annotations): fixed in #97.
+- **Never added:** no tool for writing SQL, approvals, break-glass, credentials or node changes.
 
 ---
 
@@ -473,54 +374,54 @@ WEB-1 (§10.4).
 
 | Area | Before | After |
 |---|---|---|
-| Create/edit | four patterns, forms at the bottom of lists | one header action and `ResourceSheet` (#81) |
-| Detail pages | targets, infrastructure, plans, operations | plus people, service accounts, OAuth clients (#81), access review (#87), break-glass grants (#93) |
-| Removals | only server and cluster had a preflight | typed erasure with its impact (#81); repository retire, cluster administration (WEB-1, pending) |
-| Backend features without a Web entry | execution roles, repository lifecycle, memory limit, adoption, migration recovery, break-glass | break-glass (#93); the rest in WEB-1 (pending) |
-| Refusals | inconsistent | one pattern with remediation and labeled details; every error code has a message (WEB-1, pending) |
-| Entry bundle | 293.5 kB of 308 | 218.3 kB of 260 (#90); 227.9 with WEB-1's chunks |
+| Create/edit | four patterns | one header action and `ResourceSheet` (#81) |
+| Detail pages | targets, infrastructure, plans, operations | plus people, service accounts, OAuth clients, access review, break-glass grants (#81, #87, #93) |
+| Backend features without a Web entry | execution roles, repository lifecycle, memory limit, adoption, migration recovery, break-glass | all present (#93, #95) |
+| Refusals | inconsistent | one pattern with the server's next step and remediation; a message for every error code (#95) |
+| Message catalog | one 79 kB part of the entry | per-area chunks chosen by the matched route, each with a ceiling; a route-key guard (#90, #95) |
+| Entry bundle | 293.5 kB of 308 | about 228 kB of 260 |
 
-### 6.2 Round-1 findings: resolution
+### 6.2 Round-1 findings: resolution after round 2
 
-| Walkthrough | Resolved on `main` | Resolved on the pending WEB-1 branch | Open |
+| Walkthrough | Round-1 findings, round-2 status [OBSERVED in round 2] | Round 2 built on |
+|---|---|---|
+| UXT-1 developer | 20: 10 fixed, 7 partly, 2 not fixed, 1 not retested | `53eceba3` |
+| UXT-2 administrator | 20: 10 fixed, 6 partly, 2 not fixed, 2 not retested | `53eceba3` |
+| UXT-3 security admin | 21: 11 fixed, 3 partly, 5 not fixed, 1 not retested, 1 unchanged by design | `694e65c9` |
+| UXT-4 incident night | 13: 2 fixed, 3 partly, 8 not fixed (F1 was fixed by #95 after this run) | `694e65c9` |
+| UXT-5 agent | 16: 10 fixed, 1 not applicable, 3 partly, 2 not fixed | `694e65c9` |
+
+### 6.3 Round-2 findings and the fix wave
+
+| Walkthrough | New P0 / P1 / P2 / P3 | Main new findings | Fix |
 |---|---|---|---|
-| UXT-1 developer | F-02, F-03, F-07, F-08, F-10, F-12, F-13, F-14 server side (#88); F-04 evidence for OD-41 | F-01 (P1) plan from the SQL draft, F-05, F-06, F-09, F-11, F-14 display, F-15 | F-04 (OD-41), F-16, F-17, F-18–F-20; round 2 not yet run |
-| UXT-2 administrator | F2, F6, F7, F9, F12, F13 (#92); F8 (#81); F5 subject, F10, F11 apply text (#86) | F1, F3, F4 | F5 class calibration (OD-90 to OD-92), F11 partly, OD-100; round 2 not yet run |
-| UXT-3 security admin | round 2 [OBSERVED]: 11 fixed, 3 partly, 5 not fixed, 1 not retested, 1 unchanged by design (of 21 rows) | F-6, F-7 | F-5, F-6, F-7, F-9, F-15 on `main` |
-| UXT-4 incident night | round 2 [OBSERVED]: F2, F7 fixed; F9, F12, F13 partly | F1 (P1), F4, F5, F6 revise, F8 | F3, F10, F11, F6/F9 (OD-94) |
-| UXT-5 agent | round 2 [OBSERVED]: 10 fixed, 1 not applicable, 3 partly | — | F13, F14 |
+| UXT-1 | 0 / 0 / 5 / 6 | wrong "transient" guidance for `undefined_table`; "0 of 4 failed" over a failed check; project reads refused to a staging developer; no `down.sql` from the Web draft | failure kinds and next steps (MIG round 2, pending); counters per layer and `down.sql` authoring (WEB-1 round 2, pending); project reads: OD-87 |
+| UXT-2 | 0 / **1** / 4 / 10 | **F-N1 (P1)**: a failed `target.register` ended `OUTCOME_UNKNOWN` and left the target stuck; "dated in the future"; a `.test` storage host refused without a reason; hidden table columns | F-N1 **fixed in #98** (root cause: a missing `CREATE` grant for the ledger owner; now refused before anything is recorded, and re-plannable); the others in #98 and WEB-1 round 2 |
+| UXT-3 | 0 / 0 / 5 / 8 | N-1 the incident role that reads rows also writes schemas; N-2 a time-bound plan shows no end; N-3 unreadable removal plan; N-4 a person cannot see their own access end | N-2 to N-4 in ACC round 2 (pending); N-1 disclosed (ACC round 2), the role itself is OD-96 |
+| UXT-4 | 0 / 0 / 6 / 9 | `BREAK_GLASS_GRANT_ENDED` not shown; approvers not told a grant ends; time-bound access invisible to its holder; shortest Web end 1 h vs 30 min; raw ids | #99 and BG-UI, ACC round 2 (pending) |
+| UXT-5 | 0 / 0 / 4 / 7 | see §5 | MIG and APR round 2 (pending), #97 |
 
-### 6.3 Round 2 on the merged product (`694e65c9`)
-
-| Walkthrough | Round-1 findings fixed | New P0 / P1 / P2 / P3 | Most important new findings |
-|---|---|---|---|
-| UXT-3 security admin | 11 of 21 (3 partly) | 0 / 0 / 5 / 8 | N-1 the only incident role that reads rows (`developer`) can also plan and apply migrations on production, and the form does not say so; N-2 a time-bound grant's plan does not show its end; N-3 the removal plan is unreadable; N-4 a person cannot see their own access end |
-| UXT-4 incident night | 2 of 13 (3 partly) | 0 / 0 / 6 / 9 | the Web App does not know `BREAK_GLASS_GRANT_ENDED`; approvers not told a grant ends; time-bound access invisible to its holder; shortest Web end 1 h while the server accepts 30 min; raw ids for people |
-| UXT-5 agent | 10 of 16 (3 partly) | 0 / 0 / 4 / 7 | see §5 |
-
-No authorization hole and no access leak was found in round 2 (UXT-3: restricted people could do
-nothing they should not; refusals name the permission). The round-1 P1 UXT-4 F1 (SQL draft) is
-**still open on `main`** and fixed on WEB-1. A round-2 fix wave has started, server, contract,
-CLI and MCP first, the Web after WEB-1, for ACC, BG, APR, MIG and AGT (orchestrator). UXT-1 and
-UXT-2 round 2 start after WEB-1 lands.
+No authorization hole and no access leak was found in round 2. The fix wave (round 2 of ACC, BG,
+BG-UI, APR, MIG, AGT, DBX, WEB-1) is merged for AGT, DBX and BG and reviewed **merge** for the
+rest. No third walkthrough round on the final `main` has been run (§10.4).
 
 ---
 
 ## 7. Security and stability findings
 
-### 7.1 SEC-01 to SEC-10 (all merged in #84)
+### 7.1 SEC-01 to SEC-10 (all in #84)
 
 | Id | Sev | Finding | State |
 |---|---|---|---|
-| SEC-01 | P2 | `SHOW`/`current_setting` returned secret settings; later also through a column alias of `pg_roles.rolconfig` (REV-SEC R-01) | fixed: settings allowlist, settings views and role config refused, alias lists refused near them; `verify.sql` profile unchanged ([OPEN: D-SEC-4]) |
+| SEC-01 | P2 | `SHOW`/`current_setting` returned secret settings; later also through a column alias of `pg_roles.rolconfig` | fixed; `verify.sql` profile unchanged ([OPEN: D-SEC-4]) |
 | SEC-02 | P3 | "No MCP tool applies a node change" was not structural | fixed in the engine; consent side [OPEN: OD-81] |
-| SEC-03 | P3 | Four eyes through one's own agent | no change; [OPEN: OD-78] |
+| SEC-03 | P3 | Four eyes through one's own agent | [OPEN: OD-78] |
 | SEC-04 | P3 | Registry re-authentication on the application clock | fixed |
 | SEC-05 | P3 | Open redirect for auto-approved OAuth clients | fixed |
 | SEC-06 | P3 | No HSTS | fixed ([OPEN: D-SEC-1]) |
-| SEC-07 | P3 | Plaintext Control Store accepted silently | staged warning ([OPEN: D-SEC-3]); refusal by default [OPEN: OD-82] |
+| SEC-07 | P3 | Plaintext Control Store accepted silently | staged warning ([OPEN: D-SEC-3]); refusal default [OPEN: OD-82] |
 | SEC-08 | P3 | Permissive defaults | documented; key lifetime [OPEN: OD-80] |
-| SEC-09 | P3 | Targeted lockout | no change; [OPEN: OD-79] |
+| SEC-09 | P3 | Targeted lockout | [OPEN: OD-79] |
 | SEC-10 | P3 | `packages.apply_update` outside the production approval rule | fixed (`node.prod-apply-approval` v4) |
 
 ### 7.2 STB-01 to STB-19
@@ -529,22 +430,34 @@ UXT-2 round 2 start after WEB-1 lands.
 |---|---|---|---|
 | STB-01 | P1 | Binding check without deadline or lease renewal wedged the worker | fixed (#83) |
 | STB-02 | P1 | A once-claimed queued operation kept its lease; cancel answered 500 | fixed (#83) |
-| STB-03 | P2 | Recovery start held the audit chain lock during a target read | fixed (#83) |
-| STB-04 | P2 | Audit lock and operation locks in opposite orders | fixed (#83) |
-| STB-05 | P2 | Dispatch admission covered an allowlist | default-deny (#83); access kinds re-checked (D-25, #87); remainder R-11 open |
+| STB-03, STB-04 | P2 | Audit chain lock held during a target read; opposite lock orders | fixed (#83) |
+| STB-05 | P2 | Dispatch admission covered an allowlist | default-deny (#83); access kinds re-checked (D-25, #87); R-11 open |
 | STB-06 | P2 | Break-glass ended between accept and dispatch still honored | fixed (#89) |
-| STB-07 | P2 | One operation at a time | ADR-0041 proposed, [OPEN: OD-83] |
-| STB-08 | P2 | Maintenance loop without deadline or renewal | renewal and overdue detection (#83); abort and fast lane not built |
-| STB-09 | P2 | Observability gaps | fixed (#83) |
-| STB-10 | P2 | Unbounded growth of refresh operations | ADR-0041, [OPEN: OD-84] |
-| STB-11 to STB-14, STB-16, STB-17, STB-19 | P3 | version check, fenced steps, partial reconcile, reconcile audit, `EXDH` namespace, verification fence, lease release | fixed (#83) |
+| STB-07, STB-10 | P2 | One operation at a time; unbounded refresh growth | ADR-0041 proposed, [OPEN: OD-83], [OPEN: OD-84] |
+| STB-08 | P2 | Maintenance loop without deadline or renewal | renewal and overdue detection; abort and fast lane not built |
+| STB-09 | P2 | Observability gaps | fixed |
+| STB-11 to STB-14, 16, 17, 19 | P3 | version check, fenced steps, partial reconcile, reconcile audit, `EXDH` namespace, verification fence, lease release | fixed (#83) |
 | STB-15 | P3 | Baseline crash window | fixed by reading; crash test NOT EXECUTED |
 | STB-18 | P3 | Rotation during a migration of the same cluster | NOT PROVEN, not changed |
 
-Found later and fixed: two product bugs in #91 (§2.6). Other security-relevant review findings
-fixed before merge: MIG P1-1/P1-1b (lock risk hidden from a production approval), MIG P1-2 and
-PRE-1 (row values to `targets.read` holders; PRE-1 pre-existing since Wave 6), ACC R-1, APR
-P1-1, BG F-1 and N-1, AGT P1-1, WEB-2 F-1, REL P1-1/P1-2.
+Found later and fixed:
+- **#91:** two product bugs, `QUERY_TIMEOUT` and the `/mcp` 503.
+- **#98:** a failed registration left a target stuck.
+- **#99:** an approval was accepted after the plan's grant had ended (REV-BG R7-1).
+
+Security-relevant review findings fixed before their merge:
+- MIG P1-1 and P1-1b: lock risk hidden from a production approval.
+- MIG P1-2 and PRE-1: row values exposed to `targets.read` holders; PRE-1 had existed since
+  Wave 6.
+- APR round 3 P2: the approver's e-mail was given to every reader of an operation.
+- ACC R-1: a lapsed applier's queued access operation still ran.
+- APR P1-1: a CLI authorization window was confirmed blind.
+- BG F-1 and N-1: the concurrent-grant race and the webhook status that could crash the worker.
+- AGT P1-1: `whoami` refused agents of people with scoped roles.
+- WEB-2 F-1: the production build failed its budget.
+- WEB-1 R3-1: `bun run boundaries` was red.
+- REL P1-1, P1-2 and P1-A: a cancelled security cut, attribution by subject, and a four-part
+  `Installation.version`.
 
 ---
 
@@ -552,88 +465,146 @@ P1-1, BG F-1 and N-1, AGT P1-1, WEB-2 F-1, REL P1-1/P1-2.
 
 ### 8.1 Counts as reported
 
-| Suite | Last reported | Where |
-|---|---|---|
-| `apps/web` unit | 194 files / 2 762 (WEB-1 at `3cadb2be`); 2 647 on the BG-UI/DBX combination | jsdom, Testing Library, axe |
-| `test:e2e` | 10 files / 52 on every Web branch (Chromium, PostgreSQL 17) | |
-| `bun run test:integration` (CI-like, parallel) | 12/12 tasks, 2 371 tests (#91) | Control Store 17, targets 16/17/18 |
-| `apps/server` integration | 480–481 | |
-| `packages/migrations-engine` integration | 24 files / 292 | PostgreSQL 16, 17, 18 |
-| `packages/diagnostics` integration | 527 | PostgreSQL 16, 17, 18 |
-| `packages/auth` integration | 161 | |
-| `golden:history origin/main` | intact on every branch: 453 vectors unchanged, 21 frozen bundles byte-identical, released MCP tool versions unchanged (86 at #91) | |
-
-### 8.2 CI [OBSERVED, `gh api …/actions/runs`, `…/check-runs`]
-
-| `ci` push run on `main` | Result |
+| Suite | Last reported |
 |---|---|
-| `ee6f27f8` (#85), `52b32b0d` (#84), `dd550766` (#90) | success |
-| `72260235` (#87), `b0ca5516` (#89), `df3215e6` (#88) | **failure**: connection exhaustion of the serve role on the shared test Control Store and the other isolation causes of §2.6 |
-| `3af71b60` (#91) | success (the isolation fixes) |
-| `2612a881` (#92) | **failure**: the DBX-CI race (`tuple concurrently updated`), fix pending |
-| `694e65c9` (#93) | **success** (25 checks success, 5 skipped) |
+| `apps/web` unit | 196 files / 2 781 (BG-UI round 2 on `main` + #99) |
+| `test:e2e` (Chromium, PostgreSQL 17) | 10 files / 52 on every Web branch |
+| `bun run test:integration` (CI-like, parallel) | 12/12 tasks, 2 371 tests (#91) |
+| `apps/server` integration | 543–548 (#97, #99) |
+| `packages/migrations-engine` integration | 24 files / 292 on PostgreSQL 16, 17, 18 |
+| `packages/auth` integration | 161 |
+| `tooling` unit | 291 (with `row-holds` 11) |
+| `golden:history origin/main` | intact on every branch: 453 vectors unchanged, 21 frozen bundles byte-identical; MCP tool versions only appended (138 at #99, plus 6 per pending branch) |
 
-All pull requests' test jobs and `ci-ok` were green before their merge. `PR checks` failed on
-#80, #81, #83 and #84 because of the attribution footer the session's GitHub connection appended;
-the owner removed the footers on #79 to #84 on 2026-12-06 (status.md).
+### 8.2 CI on `main` [OBSERVED, `gh api …/actions/runs`, `…/jobs/…/logs`]
+
+| `ci` push run | Result | Cause |
+|---|---|---|
+| #85, #84, #90 | success | — |
+| #87, #89, #88 | **failure** | connection exhaustion on the shared test Control Store and the other isolation causes fixed in #91 |
+| #91, #93 | success | — |
+| #92 (`2612a881`) | **failure** | the DBX-CI race, fixed in #94 |
+| #94 | success | — |
+| #95 (`53eceba3`) | **failure** | `apps/web` `verify-checks.test.ts` "is read in linear time" (VC-015): 8.05 ms against an 8 ms bound on the runner. A timing bound, not a product defect; **not recorded or fixed in the initiative's documents** (§10.3) |
+| #96, #97, #98 | success | — |
+| #100 (`57e6f039`) | **failure** | `apps/server` `http-registry.int.test.ts`: three cases (health `healthy`, `drift` in a findings list, a paged list). **Not recorded in the initiative's documents** (§11.3); the next runs are green |
+| #102, #99, #101 | success | — |
+
+All pull requests had green `ci-ok` before their merge. The PR CI of #99 and #100 hung once in the
+Go job on the fake-gateway deadlock from #96 (fixed in #102).
 
 ### 8.3 Tests made deterministic, and why
 
 | Test | Cause | Fix |
 |---|---|---|
-| `http-performance` statistics | a cluster-wide `pg_stat_statements` reset by a concurrent suite | shared/exclusive advisory lock (`ec66c3ea`) |
-| same file, stale cancel | backend matched by application name only | filter by database and role |
-| registry integration (`observer_credential_missing`) | a test committed an extra role membership on a shared server | grant and refused script in one uncommitted transaction (`0af9eae2`) |
-| diagnostics "samples twice…" | ambiguous "first redacted statement"; later also `pg_stat_statements` eviction at the server-wide maximum | select by summary, assert no secret anywhere (stricter); eviction handled (#91) |
-| `mcp-plans` tamper | base64url tamper sometimes a no-op (0.02–0.4 % per run) | flip a bit of the decoded bytes (`21197fe3`) |
-| `node-operations` and others (`53300 too many connections`) | the product's per-role connection limit shared by every parallel test installation | per-call pools and test limits (#91) |
-| `fingerprint` cfp1 comparison | parallel suites change cluster roles between two reads | `withClusterGlobalsFrozen` (#91) |
-| `probes` activity cap | the documented per-server cap counted another suite's sessions | assert on the test's own sessions (#91) |
-| registry and diagnostics role tests (DBX-CI) | a shared login role changed without the test-role lock | `withRolesHeld` (`7ce00e01`, pending) |
+| `http-performance` statistics | a cluster-wide `pg_stat_statements` reset by a concurrent suite | shared/exclusive advisory lock (#85) |
+| same file, stale cancel | backend matched by application name only | filter by database and role (#85) |
+| registry `observer_credential_missing` | a test committed an extra role membership on a shared server | one uncommitted transaction (#85) |
+| diagnostics "samples twice…" | an ambiguous selector, then `pg_stat_statements` eviction at the server-wide maximum | select by summary (stricter); eviction handled (#85, #91) |
+| `mcp-plans` tamper | a base64url tamper that was sometimes a no-op | flip a bit of the decoded bytes (`21197fe3`) |
+| `53300 too many connections` | the product's per-role limit shared by every parallel test installation | per-call pools, test limits (#91) |
+| `fingerprint` cfp1 | parallel suites change cluster roles between two reads | `withClusterGlobalsFrozen` (#91) |
+| `probes` activity cap | the per-server cap counted another suite's sessions | assert on the test's own sessions (#91) |
+| registry and diagnostics role tests | a shared role changed without the test-role lock | `withRolesHeld` (#94; 3/3 failed before, 0/3 after) |
+| Go `TestAParkedStatementIsSettled` | a stopped agent's late claim took the next agent's job in the fake gateway | the gateway retires a stopped agent's connections (#96; 11 of 100 failed under load before, 0 after) |
+| Go `TestManyCrashedJobsStillHello` (hang) | #96's connection-state hook took the gateway lock while a handler held it reading a reset body | separate lock, no I/O under the lock; regression test (#102) |
 
-No test was skipped, disabled or weakened (each report says so; no review found a
-counterexample).
+No test was skipped, disabled or weakened (each report says so; no review found a counterexample).
 
 ### 8.4 What was not executed
 
-Nothing ran against a real host, `reos-01`, REOSA or any real target. Not walked in a lab: the
-backup repository lifecycle, webhook delivery to a real receiver, the emergency stop. UXT-1 and
-UXT-2 round 2 not yet run.
+Nothing ran against a real host, `reos-01`, REOSA or any real target. Not exercised in a lab:
+webhook delivery to a real receiver and the emergency stop. No walkthrough has run on the final
+`main`.
 
 ---
 
 ## 9. Process
 
-- **Sessions.** One orchestrating session; one session per workstream on its own branch and
-  container; persona walkthroughs (round 1 UXT-1 to UXT-5; round 2 UXT-3, UXT-4, UXT-5 so far),
-  run without reading the discovery first; independent review sessions that did not write the
-  change and changed no code.
-- **Reviews.** Rounds: REL 2, SEC 2, STAB 1, AGT 2 (+ REV-STAB-MCP503), WEB-2 1, WEB-BUNDLE 2,
-  WEB-1 2 (+ REV-WEB-CATALOG-SPLIT 2), APR 2, MIG 4, ACC 4, DBX 2, BG 6, BG-UI 2. A merge needed
-  green CI, no open P0/P1 and the PR checks (D-13).
-- **Numbering registry** (status.md): OD-74–77 break-glass, OD-78–82 security, OD-83–85
-  stability, OD-86–89 migration authoring, OD-90–94 approvals, OD-95 access; ADR-0041; D-1–D-16
-  and D-25+ orchestrator, D-17–19 break-glass, D-20–24 approvals. Outside it: OD-100 (DBX).
-  Unused: OD-87–89, OD-96–99, D-21–24, ADR-0042+.
-- **Release train.** Merges collect into pending releases per component, cut daily, at once
-  for `release: now`/`security`, or by hand; versions written by `exponet-bot`. [OBSERVED]
-  Base tags exist; draft releases `exponetdb@0.3.0`, `cli@0.7.0`, `node-agent@0.8.0`,
-  `sdk@1.0.0-alpha.2` are pending; **nothing has been cut or published**.
-- **Pull requests.** Attribution footers are forbidden (owner, 2026-12-05); the session's GitHub
-  connection appends one to everything it posts, so the owner opens each pull request from a
-  prefilled link; review, CI and merge stay with the session; sessions post nothing to GitHub.
-- **Owner setup done** (2026-12-06): merge settings, `exponet-bot`, environment `release`,
-  base tags, `RELEASE_TRAIN=on`, ruleset `main` active; footers removed from #79 to #84.
-- **Mistakes and corrections** (orchestrator, recorded as reported):
-  1. One local verification ran on the wrong checkout: a failed `rev-parse` skipped the
-     checkout. The test count gave it away, and it was rerun.
-  2. One verification was invalidated because the orchestrator switched the checkout under a
-     running suite. It was rerun in a dedicated worktree, with a head check before and after.
-  3. One session was created with a guessed commit id and a placeholder prompt. It failed at
-     start with `ref_not_found`, was archived and was recreated correctly.
+- **Sessions.** One orchestrating session. Each workstream had its own session, branch and
+  container. The persona walkthroughs (five in round 1, five in round 2) ran without reading the
+  discovery first. Independent review sessions did not write the change and changed no code.
+- **Reviews.** Rounds per workstream:
 
-  This report's own first version also relied on `status.md` where it lagged the review files;
-  those points are corrected here (§11.3).
+  | Workstream | Rounds |
+  |---|---|
+  | REL | 2, plus addenda 2 and 3 |
+  | SEC | 2 |
+  | STAB | 1, plus REV-STAB-MCP503 |
+  | AGT | 2, plus REV-AGT-R2 (2) |
+  | WEB-2 | 1 |
+  | WEB-BUNDLE | 2 |
+  | WEB-1 | 4, plus REV-WEB-CATALOG-SPLIT (2) |
+  | APR | 5 |
+  | MIG | 8 |
+  | ACC | 6 |
+  | DBX | 3 |
+  | BG | 11 |
+  | BG-UI | 5 |
+
+  A merge needed green CI, no open P0 or P1 and the PR checks (D-13).
+- **Numbering registry** (status.md):
+
+  | Range | Owner |
+  |---|---|
+  | OD-74–77 | break-glass |
+  | OD-78–82 | security |
+  | OD-83–85 | stability |
+  | OD-86–89 | migration authoring |
+  | OD-90–94 | approvals |
+  | OD-95, OD-96 | access lifecycle |
+  | OD-97 | approvals, round 2 |
+  | OD-98 | migration authoring, round 2 |
+  | OD-99 | database operations, round 2 |
+  | OD-100 | DBX |
+  | D-1 to D-16, D-25+ | orchestrator |
+  | D-17 to D-19 | break-glass |
+  | D-20 to D-24 | approvals |
+  | D-MIG-n, D-SEC-n, AGT-n | their workstreams |
+
+  OD-99 is reserved, but no entry exists on any branch.
+- **Release train** (D-14 to D-16, #80, #100). Merges collect into pending releases per
+  component. A release is cut daily, at once for `release: now` or `security`, or by hand, and
+  `exponet-bot` writes the versions.
+  - `exponetdb` counts in four parts, MAJOR.MAJORFEATURE.FEATURE.PATCH: `feat` raises FEATURE,
+    `feat` with the label `major-feature` raises MAJORFEATURE, and fixes raise PATCH.
+  - The label `major-feature` is set on #89. By the owner's decision of 2026-12-06 23:06 UTC,
+    #87 is not a major feature.
+  - [OBSERVED] `bun run release plan` on `main` at `9afc6cf0`, with labels read:
+    - `exponetdb` 0.9.5.1 → **0.10.5.2**
+    - `cli` 0.6.0 → **0.7.0**
+    - `node-agent` 0.7.1 → **0.8.0**
+    - `sdk` 1.0.0-alpha.1 → **1.0.0-alpha.2** (cut only by hand)
+
+    The orchestrator's figure 0.10.5.1 was the state at #100; #99 has added one patch since.
+  - **Final versions after the last merges: ⟨TO FILL⟩.**
+  - Nothing has been cut or published yet; only draft releases exist.
+- **Pull requests.** Attribution footers are forbidden (owner, 2026-12-05). The session's GitHub
+  connection appends one to everything it posts, so the owner opens each pull request from a
+  prefilled link. Review, CI and merge stay with the session, and sessions post nothing to
+  GitHub.
+- **Owner setup done:** merge settings, `exponet-bot`, environment `release`, base tags,
+  `RELEASE_TRAIN=on`, ruleset `main` active, footers removed from #79 to #84.
+- **Incidents and corrections, recorded as they happened:**
+  1. The Go test-gateway deadlock came in with #96 and hung CI's Go job on #99 and #100; #102
+     fixed it.
+  2. Two sessions stopped on the weekly usage limit at 23:00 UTC and were restarted
+     (orchestrator).
+  3. The orchestrator's commit `7f7b3ad6` changed the ruleset file without its test. CI on #101
+     caught it, and `f1e86e50` fixed it.
+  4. One review merge commit on `feat/maturation-review-bgui` was authored "Claude". It was kept
+     out of `main`; only the review file was taken over (orchestrator).
+  5. 26 finished sessions were archived at the owner's request (2026-12-06 23:15 UTC).
+  6. One local verification ran on the wrong checkout, because a failed `rev-parse` skipped the
+     checkout. The test count gave it away and it was rerun (orchestrator).
+  7. One verification was invalidated when the checkout was switched under a running suite. It
+     was rerun in a dedicated worktree with head checks (orchestrator).
+  8. One session was created with a guessed commit id and a placeholder prompt. It failed at
+     start, was archived and was recreated (orchestrator).
+  9. The PR integration regression of #88: a fallback widened two project reads, and CI caught
+     it before the merge (MIG report).
+  10. This report's earlier versions relied on `status.md` where it lagged the review files; the
+      points are corrected (§11.3).
 
 ---
 
@@ -641,76 +612,101 @@ UXT-2 round 2 not yet run.
 
 ### 10.1 Owner decisions: provisional decisions of the initiative
 
-All in [`decisions.md`](./decisions.md) on `main`, except AGT-1 to AGT-6 (AGT report §3).
+All are in [`decisions.md`](./decisions.md) on `main`, except where the table says otherwise.
 
-| Ids | Topic | Most important to check |
+| Ids | Topic | Most important |
 |---|---|---|
 | D-1 to D-6 | break-glass: never silent, degraded mode, no veto window, never overrides approvals, numeric defaults, agents excluded | **D-2** |
 | D-7 to D-12 | one-step self-approval, windows, batch, declared nonprod tier for node changes, flat cooling, unattended CLI | **D-12**, D-8 caps |
-| D-13 to D-16 | process and release train | — |
-| D-17 to D-19 | break-glass defaults (1 use), webhook endpoints, no grant for connection plans | D-19 |
+| D-13 to D-16 | process and release train (D-14 and D-16 amended by #100) | — |
+| D-17 to D-19 | break-glass defaults, webhook endpoints, connection plans | D-19 |
 | D-20 | lowering proposals go to the owner | — |
-| D-25 | access kinds re-checked at dispatch (OD-85 option (a)) | — |
-| D-SEC-1 to D-SEC-5 | HSTS, `node.inspect` for MCP, transport staging, verify profile, `pg_settings` refused | D-SEC-5 is visible to SQL editor users |
+| D-25 | access kinds re-checked at dispatch | — |
+| D-SEC-1 to D-SEC-5 | HSTS, `node.inspect`, transport staging, verify profile, `pg_settings` refused | D-SEC-5 |
 | D-MIG-1 to D-MIG-5 | lint semantics, project reads, discard, failure facts, verify details | D-MIG-2, D-MIG-3 |
-| AGT-1 to AGT-7 | bundle ingest, no verify-retry tool, `whoami`, list budget, denial details, restricted grants, `migration_validate` | **AGT-7** |
+| D-MIG-6 to D-MIG-8 | ordered promotion of applied bundles, `ADD COLUMN` lock detail, a denied plan releases its key | on the MIG branch, **pending** |
+| AGT-1 to AGT-7 | agent tool decisions | **AGT-7**; AGT-1 to AGT-6 only in the AGT report |
 
 ### 10.2 Owner decisions: open decisions written or touched by the initiative
 
-All entries below are in `open-decisions.md` on `main`.
+| OD | Topic | Where | State |
+|---|---|---|---|
+| OD-74 to OD-77 | break-glass: degraded channel, co-sign or veto, overridable set, numeric defaults | `main` | open; provisional D-2 to D-5 built |
+| OD-78 to OD-82 | four eyes through one's own agent, lockout, key lifetime, node scopes at consent, Control Store TLS refusal | `main` | open; nothing built beyond the staged parts |
+| OD-83, OD-84 | worker lanes, refresh retention (ADR-0041 proposed) | `main` | open |
+| OD-85 | dispatch re-check of access kinds | `main` | option (a) built (D-25); R-11 open |
+| OD-86 | verify-check details are target data | `main` | built as D-MIG-5 |
+| OD-87 | promotion stream for a person bound to one target | MIG branch (pending) | open; default (a) as built |
+| OD-90 to OD-93 | class calibrations, credential submission confirmation, second typed path | `main` | proposals, nothing built |
+| OD-94 | "Plan this again" after a failure | `main` | proposal, nothing built |
+| OD-95 | time-bound access defaults | `main` | defaults taken |
+| OD-96 | an incident role that reads rows and nothing more | ACC branch (pending) | open; default (b): disclosure, built |
+| OD-97 | the requester's name on the approval queue for approvers without `access.read` | APR branch (pending) | open |
+| OD-98 | lock risk of a metadata-only `ADD COLUMN` on production | MIG branch (pending) | open; default (a): keep `high` and the approval |
+| OD-99 | reserved for database operations round 2 | — | **no entry found** on any branch |
+| OD-100 | worker self-rotation of ExponetDB's own password | `main` | open; (a) built |
+| OD-4-storage (pre-existing) | backup storage | `main` | **open; blocks the full G9 acceptance** |
+| OD-21, OD-41, OD-68 (pre-existing) | e-mail channel, connection details, memory limit of agent reads | `main` | open; OD-21 no longer blocks break-glass; every cluster needs its memory limit declared |
 
-| OD | Topic | State |
-|---|---|---|
-| OD-74 | break-glass without an external channel | taken provisionally as D-2 |
-| OD-75 | co-sign or veto window for critical grants | not built |
-| OD-76 | the set of rules break-glass may override | the code's set kept (D-4, D-19) |
-| OD-77 | numeric defaults of break-glass | taken as D-5 |
-| OD-78 to OD-82 | four eyes through one's own agent, lockout, key lifetime, node scopes at consent, Control Store TLS refusal | open, recommendations written |
-| OD-83, OD-84 | worker lanes, refresh retention (ADR-0041 proposed) | open |
-| OD-85 | dispatch re-check of access kinds | option (a) built (D-25); remainder R-11 |
-| OD-86 | verify-check details are target data | built as D-MIG-5 |
-| OD-90 to OD-94 | cluster tier class, nonprod decommission class, credential submission confirmation, second typed path, "Plan this again" | proposals, nothing built |
-| OD-95 | time-bound access defaults | defaults taken; round-2 UXT-3 N-1 (incident role) bears on it |
-| OD-100 | worker self-rotation of ExponetDB's own password | not built |
-| OD-21 (pre-existing) | e-mail channel | no longer blocks break-glass; e-mail must become an outbox channel first |
-| OD-41 (pre-existing) | connection details without `registry.manage` | evidence and recommendation (c) added |
-| OD-68 (pre-existing) | memory limit of agent data reads | every real cluster needs its limit declared |
+### 10.3 Follow-ups (not done)
 
-### 10.3 Follow-ups named in reports and reviews (not done)
-
-- **Round-2 walkthrough findings** (§6.3): 15 P2 and 24 P3; the fix wave runs for ACC, BG, APR,
-  MIG and AGT (orchestrator).
-- **Break-glass**: co-sign/veto; out-of-band declaration; target summary for non-owners;
-  re-notification of overdue reviews; degraded fallback when channels fail; a CI e2e test.
-- **Access**: R-11 (re-run the access engine's rules at dispatch); R-14 (sweep head-of-line
-  blocking); `meaningfulText` for the other reason fields; CLI flags for time-bound bindings.
-- **Approvals**: P9 ordered plan sets; R2-P3-4 tamper test; unattended check for inline
-  production actions (REV-APR P3-1).
-- **Migrations**: discarded bundles in the promotion stream; `REFERENCES` lock in
-  `CREATE TABLE`; one next-step vocabulary (REV-MIG R3-3).
-- **MCP 503**: REV-STAB-MCP503 P3-1 to P3-4 (two retry intervals, no JSON-RPC id, batch status,
+- **Tests and CI:**
+  - `http-performance.int` robustness: the `pg_stat_statements` reset should happen inside the
+    lock, and long-lived development containers keep the default maximum of 5 000 entries
+    (REV-MIG round 8 reproduced failures 2 of 5).
+  - The two unrecorded `main` failures of §8.2: the VC-015 timing bound and the
+    `http-registry` cases on #100.
+  - `tooling/dev/cloud-session.sh` leaves exited test containers after a restart. #101 made
+    test containers restart; verify it once more.
+- **Break-glass:**
+  - The row-hold check covers only the break-glass and notification writers. Identity-referencing
+    tables outside them are not checked, and quoted or spaced table names escape the heuristic.
+  - The grant detail's acknowledgements carry no label.
+  - REV-BGUI R5-1 (a wording nit).
+  - Co-sign or veto (OD-75), out-of-band declaration, an active-grant summary for non-owners, a
+    CI e2e test.
+- **MCP:** REV-STAB-MCP503 P3-1 to P3-4 (two retry intervals, no JSON-RPC id, batch status, the
   metric label).
-- **Stability**: STB-18; per-task abort and fast lane; real admission in all test `drive()`
-  helpers; STB-15 crash test.
-- **Web**: one page frame; breadcrumbs with names; list search (`q`); repository-retirement
-  preflight; the lab seeding a backup repository; plan page without its break-glass block when
-  only that chunk fails; lower the entry budget to measurement plus 15 % once the branches land.
-- **Release**: node agent archive on its release; optional freezing of labels at merge.
+- **Access:**
+  - R-11: re-run the access engine's rules at dispatch.
+  - R-14: head-of-line blocking in the expiry sweep.
+  - `meaningfulText` for the other reason fields.
+- **Approvals:** P9 ordered plan sets; the R2-P3-4 tamper test; an unattended check for inline
+  production actions.
+- **Migrations:**
+  - The REV-MIG P3 notes: R5-1 (the evidence order source, since fixed to the live ledger), R7-1
+    and R7-2 (fixed in round 8), and the known limits of an applied but unverified evidence
+    ledger.
+  - Discarded bundles in the promotion stream; `REFERENCES` locks.
+- **Stability:** STB-18; a per-task abort; a fast lane; real admission in the test `drive()`
+  helpers; the STB-15 crash test.
+- **Web:**
+  - One page frame, breadcrumbs with names, list search.
+  - A plan page without its break-glass block when only that chunk fails.
+  - Lower the entry budget to the measured size plus 15 % now that the branches have landed.
+- **Release:** the node agent archive on its release.
 
-### 10.4 Walkthroughs still to run
+### 10.4 Walkthroughs
 
-UXT-1 (developer) and UXT-2 (administrator) round 2, after WEB-1 lands; then a re-run of the
-round-2 findings after the fix wave.
+Round 2 of all five walkthroughs is done. A run on the final `main`, after the pending branches,
+has not been planned yet. It is recommended (§11.1).
 
-### 10.5 Deployment
+### 10.5 Deployment and release (owner)
 
-**Nothing was deployed.** Merging never deploys (D-13); deployments stay the owner's and are
-recorded under `12-operations/deployments/`. `reos-01`, `reos-db-01` and every real target were
-not touched; no ExponetDB, Coolify, Supabase or REOSA connector was used. Notes for the next
-deploy: serve and worker must run one build (STB-16); `EXPONETDB_CONTROL_STORE_TLS=disable`
-removes the new transport warning on a private network and is required before an OD-82 refusal
-default ships; with no webhook channel configured every break-glass activation is degraded
-(D-2); every cluster needs a declared memory limit for agent data reads (OD-68).
+- **Nothing was deployed.** Merging never deploys (D-13). Deployments stay the owner's and are
+  recorded under `12-operations/deployments/`. `reos-01`, `reos-db-01` and every real target were
+  not touched, and no ExponetDB, Coolify, Supabase or REOSA connector was used.
+- **Right before the last merge:** set `RELEASE_HOLD=false`. The last pull request (this report)
+  carries `release: now`, so the green CI of that push cuts every automatic component with a
+  pending version. The SDK is cut only by hand.
+- **For the next deploy:**
+  - serve and worker must run one build (STB-16).
+  - `EXPONETDB_CONTROL_STORE_TLS=disable` removes the transport warning on a private network,
+    and is needed before an OD-82 refusal default ships.
+  - With no webhook channel, every break-glass activation is degraded (D-2).
+  - Every cluster needs a declared memory limit for agent data reads (OD-68).
+  - A newly registered database needs the cluster bootstrap SQL's `CREATE` grant for the ledger
+    owner, or registration is refused (#98).
 
 ---
 
@@ -720,56 +716,63 @@ default ships; with no webhook channel configured every break-glass activation i
 
 | Prio | Risk | Recommendation |
 |---|---|---|
-| P0 | None known: no review left a P0 open; no P0 in the round-2 walkthroughs. | — |
-| P1 | **The Web App still cannot plan a migration from a SQL draft on `main`** (round-1 P1, UXT-4 F1); the incident path in the Web App starts with a dead end. | Open and merge WEB-1. |
-| P1 | **`main` CI was red from #87 to #91 and once on #92**; the DBX-CI fix is pending. A red `main` also blocks automatic release cuts (REL's CI gate). | Merge DBX-CI; keep the test-isolation rules of `local-development.md` §5a for new tests. |
-| P2 | The merged changes have never run on a real installation; several provisional decisions are live behavior once deployed (degraded break-glass, CLI step-up for production, one-step self-approval, `pg_settings` refused). | Owner check of §10.1, then a staged deploy to `reos-01` with a deployment record. |
-| P2 | The incident role that reads rows also writes schemas on production (round-2 UXT-3 N-1). | Decide with OD-95 (a read-only role, or a clear warning). |
-| P2 | Some fixes after the last review were checked only by the orchestrator: MIG R4-1, STAB and WEB-2 fixes (single-round reviews), the CI isolation, DBX-CI, the BG-UI/DBX combination. | A short independent delta review before the next deploy. |
-| P2 | Break-glass external notification is webhook-only; e-mail waits for OD-21. | Configure one webhook channel, or keep degraded mode deliberately. |
-| P2 | 15 round-2 P2 findings are open (Web App does not show `BREAK_GLASS_GRANT_ENDED` and its remediation, time-bound access invisible to its holder, `migration_validate` misses unknown role aliases, rejection without reason, anonymous approval cards, …). | The running fix wave, then a re-run of the walkthroughs. |
-| P3 | Local environments diverge from CI (Playwright build mapping, the proxy blocking `docker build`, Docker daemons stopping, stopped test containers not restarted by `cloud-session.sh`). | Make `cloud-session.sh` restart stopped containers. |
-| P3 | Documents of the initiative lag the branches. | Update status.md and decisions.md as each branch merges. |
+| P0 | None known: no review left a P0 open, and no walkthrough found one. | — |
+| P1 | **Five branches still to land.** Each merges `main` once more, and the MCP tool versions, the bundle `dependsOn` chain (APR's bundle now depends on BG's last one) and the replay transcripts must be re-pinned at each step. A slip breaks `golden:history` or the Control Store upgrade. | Keep the order (BG-UI, APR, ACC, MIG, WEB-1). Before each merge, run `golden:history origin/main`, `registry-schema.int` and the web build with budgets. |
+| P1 | **The release cut is automatic on the last merge.** A red `main` (§8.2 shows four red push runs in two days) blocks or delays the cut, and the four-part version has never been cut for real. | Set `RELEASE_HOLD=false` only after the last branch is green on `main`; check the draft notes before the final merge. |
+| P2 | The merged changes have never run on a real installation. Several provisional decisions become live behavior once deployed. | Owner check of §10.1, then a staged deploy to `reos-01` with a deployment record. |
+| P2 | The incident role that reads rows also writes schemas on production. | Decide OD-96. |
+| P2 | Some fixes after the last review were checked only by the orchestrator: STAB and WEB-2 (single-round reviews), the CI isolation and the test races, the BG-UI/DBX combination. | A short independent delta review before the deploy. |
+| P2 | Two `main` failures are unexplained in the records (§8.2). | Investigate; at least record them. |
+| P2 | Break-glass external notification is webhook-only. | Configure a webhook channel, or keep degraded mode deliberately (D-2). |
+| P3 | Local environments diverge from CI (the Playwright build mapping, the proxy blocking `docker build`, Docker daemons stopping). | Keep the test-isolation rules of `local-development.md` §5a. |
+| P3 | No walkthrough has run on the final product. | A short third round after the last merge. |
 
 ### 11.2 Outside the initiative, noted by its discovery
 
 The implementation-truth discovery observed that the G5 waiver of items 2 and 4 ("before a node
-agent is installed on, or enrolled for, any real host") has expired, because node agent 0.7.x
-runs on `reos-db-01`. The initiative did not act on it; it is the owner's gate.
+agent is installed on, or enrolled for, any real host") has expired: node agent 0.7.x runs on
+`reos-db-01`. The initiative did not act on it; it is the owner's gate.
 
 ### 11.3 Where the sources disagree
 
-- `status.md` still describes WEB-BUNDLE as "216.8 kB" and "orchestrator (budgets, web tests)";
-  the WEB-BUNDLE report measured 216.7 kB, then 218.3 kB after merging `main`, and REV-WEB-BUNDLE
-  (two rounds, merge) is on `feat/maturation-review-web2`.
-- `status.md` names "REV-BG round 5: merge"; the review file has a round 6 (merge) that verifies
-  N-7.
-- Owner action 6 in `status.md` lists D-MIG-1..3 and AGT-1..6; `decisions.md` on `main` has
-  D-MIG-1 to D-MIG-5, D-20, D-25 and AGT-7, and AGT-1 to AGT-6 are only in the AGT report.
-- The orchestrator's message says `main` CI was red "from #87 to #91". The `ci` runs show #90
-  (`dd550766`) green, merged before #87, while #87, #89 and #88 were red and #91 green.
-- The orchestrator reports UXT-4 round 2 as "0 P0/P1". This holds for the **new** findings. The
-  round-1 P1 F1 is still open on `main` (§6.3).
-- The first version of this report (`a4dfc12a`) recorded OD-74 to OD-77 as missing from
-  `open-decisions.md`; they are on `main` now.
-- The BG-UI report §5 cites "D-15, proposed OD-78" for the connection rule; the current numbers
-  are D-19 and OD-76.
+- **CI for #100.** `status.md` says "CI green after one re-run of the Go job". That holds for the
+  PR's CI. The `ci` **push run on `main`** at `57e6f039` failed in the PostgreSQL integration
+  job (`http-registry.int`, three cases), and no document records it.
+- **CI for #95.** `status.md` names a Go timeout on #95. The `main` push run at `53eceba3` failed
+  in the TypeScript job on a timing bound (VC-015, 8.05 ms against 8).
+- **Version.** The orchestrator quoted `exponetdb` → 0.10.5.1. `release plan` on `9afc6cf0`
+  gives 0.10.5.2, because #99 is a `fix` that landed after that figure.
+- **Pending WEB-1.** The orchestrator lists WEB-1 as still to land. Its first part merged as #95;
+  a second round (from `e6de2e63` on) is pending, and its report has not yet been updated for
+  rounds 3 and 4 (the review file has them).
+- **Range unclear.** The orchestrator lists the REV-ACC rounds of this period as "r5–r6";
+  `main` holds both.
+- **OD-99** is reserved in the numbering registry, but no entry exists on any branch.
+- **Corrected since earlier versions:**
+  - OD-74 to OD-77 are now in `open-decisions.md`.
+  - `decisions.md` on `main` now holds everything except AGT-1 to AGT-6.
+  - The review files are on `main` (#101), except the latest rounds of BG-UI, APR and MIG, which
+    are still on their review branches.
 
 ---
 
 ## 12. Sources
 
-- `main` at `694e65c9`: [`README.md`](./README.md), [`decisions.md`](./decisions.md),
-  [`discovery/`](./discovery/), [`walkthroughs/`](./walkthroughs/) (round 1), [`reports/`](./reports/)
-  (CI, LAB, REL, SEC, STAB, AGT, WEB-2, WEB-BUNDLE, APR, ACC, MIG, BG, BG-UI, DBX),
-  `00-product/open-decisions.md`.
-- `status.md` on `origin/xolo/eloquent-archimedes-17t124` at `658e0f40`.
-- WEB-1 report and WEB-BUNDLE §6 to §8 on `feat/maturation-web-lifecycle` at `dc5c2727`; DBX-CI
-  commit `7ce00e01` on `feat/maturation-db-operations`.
-- Round-2 walkthroughs `walkthroughs/round-2/UXT-{3,4,5}.md` on `feat/maturation-uxt2-{3,4,5}`.
-- Reviews on `feat/maturation-review-{rel,sec,stab,agt,web1,web2,bg,bgui,apr,mig,acc,dbx}`,
-  including REV-STAB-MCP503, REV-WEB-BUNDLE and REV-WEB-CATALOG-SPLIT.
-- Pull requests #78 to #93, their check runs, `main`'s workflow runs, tags and releases, read with
-  `gh api` (read only; nothing was posted).
-- The orchestrating session's message of 2026-12-06 (the round-2 fix wave and the mistakes list,
-  marked "(orchestrator)").
+- `main` at `9afc6cf0`:
+  - [`README.md`](./README.md), [`status.md`](./status.md), [`decisions.md`](./decisions.md)
+  - [`discovery/`](./discovery/), [`reports/`](./reports/), [`reviews/`](./reviews/)
+  - [`walkthroughs/`](./walkthroughs/) and [`walkthroughs/round-2/`](./walkthroughs/round-2/)
+  - `00-product/open-decisions.md`
+- `status.md` on `origin/xolo/eloquent-archimedes-17t124` at `27851753`.
+- The pending branches and their reports:
+  - `feat/maturation-break-glass-ui` at `73d4011e`
+  - `feat/maturation-approvals` at `38682e66`
+  - `feat/maturation-access-lifecycle` at `c9494a05`
+  - `feat/maturation-migration-authoring` at `d130cb89`
+  - `feat/maturation-web-lifecycle` at `e6de2e63`
+- The latest review rounds on `feat/maturation-review-bgui` (`fc8030bb`), `-apr` (`cbd9e61f`)
+  and `-mig` (`9036b7d5`).
+- Pull requests #78 to #102, with their bodies and check runs; `main`'s workflow runs and the
+  failed job logs; tags and draft releases; `bun run release plan` on `9afc6cf0` with a read
+  token. All were read only; nothing was posted.
+- The orchestrating session's messages of 2026-12-06 and 2026-12-07 (marked "(orchestrator)").
