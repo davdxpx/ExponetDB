@@ -18,6 +18,12 @@ export interface ErrorGuidance {
   readonly byReason?: Readonly<
     Record<string, { readonly resolution: ResolutionKind; readonly remediation: string }>
   >
+  /**
+   * Where the cause for `byReason` is read (maturation round 2): `details.reason` by default,
+   * `details.state` (the state that refused it), or `issue` (the first `details.errors[].code`
+   * that `byReason` names).
+   */
+  readonly reasonFrom?: 'state' | 'issue'
 }
 
 const ADMIN = 'ask_admin' as const
@@ -48,7 +54,7 @@ export const ERROR_GUIDANCE = {
   PLAN_DENIED: {
     resolution: 'fix_input',
     remediation:
-      'The plan is stored but can never be applied. Read why with plan_explain (the planId of this refusal; details.rules names the denying rules), change the bundle or the order of work so they pass, and plan again.',
+      'The plan is stored but can never be applied. Read why with plan_explain (the planId of this refusal; details.rules names the denying rules), change the bundle or the order of work so they pass, and plan again. A rule plan_explain marks overridableByBreakGlass can be overridden only by a person, never by you: give your human the plan link; they may activate break-glass and plan again under the grant.',
   },
   APPROVAL_REQUIRED: {
     resolution: HUMAN,
@@ -113,25 +119,38 @@ export const ERROR_GUIDANCE = {
     resolution: 'none',
     remediation:
       'A started operation is never interrupted. Observe it with operation_get until it finishes.',
-    // UXT-5 N5: an operation that already ended is not "started"; say what happened instead.
+    // Round-2 UXT-5 N5: the text follows the state that refused the cancel.
+    reasonFrom: 'state',
     byReason: {
       canceled: {
         resolution: 'none',
+        // AGT's wording (UXT-5 N5, merged): a canceled operation never started.
         remediation: 'It was already canceled and never ran; nothing to cancel.',
       },
       succeeded: {
         resolution: 'none',
-        remediation: 'It already finished (applied and verified); nothing to cancel.',
+        remediation:
+          'It already finished (succeeded); nothing to cancel. operation_get shows its outcome.',
       },
       failed: {
         resolution: 'none',
         remediation:
-          'It already finished (failed); nothing to cancel. Read its failure with operation_get.',
+          'It already finished (failed); nothing to cancel. Read it with operation_get and follow its resolution.',
       },
       verification_failed: {
         resolution: 'none',
         remediation:
-          'It already finished (verification failed); nothing to cancel. Read its failure with operation_get.',
+          'It already finished (verification failed); nothing to cancel. Read it with operation_get and follow its resolution.',
+      },
+      needs_attention: {
+        resolution: 'none',
+        remediation:
+          'It already ran and needs attention; nothing to cancel. Read it with operation_get and follow its resolution.',
+      },
+      needs_reconciliation: {
+        resolution: 'none',
+        remediation:
+          'It already ran and needs reconciliation; nothing to cancel. Read it with operation_get and follow its resolution.',
       },
     },
   },
@@ -146,6 +165,19 @@ export const ERROR_GUIDANCE = {
     resolution: 'replan',
     remediation:
       'The operation was canceled (by its requester, or an approver rejected it) and nothing ran; its plan is consumed. Make a new plan if the change is still wanted, and ask your human why it was rejected.',
+    // Maturation round 2 (UXT-5 N6): say who ended it.
+    byReason: {
+      approval_rejected: {
+        resolution: 'replan',
+        remediation:
+          'An approver rejected it and nothing ran; its plan is consumed. Read approval.reason for why (when given); change the plan accordingly or ask your human, then plan again.',
+      },
+      canceled_by_requester: {
+        resolution: 'none',
+        remediation:
+          'Its requester canceled it before it started and nothing ran; its plan is consumed. Make a new plan only if the change is still wanted.',
+      },
+    },
   },
   OUTCOME_UNKNOWN: {
     resolution: HUMAN,
@@ -188,6 +220,21 @@ export const ERROR_GUIDANCE = {
     resolution: 'fix_input',
     remediation:
       'Correct migration.yaml against the manifest schema (resource exponetdb://schemas/migration-manifest/v1) and send it again.',
+    // Round-2 UXT-4 F1: a missing execution value is set by the project defaults (a SQL draft has
+    // no migration.yaml of its own), so the remediation names them and where they are sent.
+    reasonFrom: 'issue',
+    byReason: {
+      unresolved_execution_role: {
+        resolution: 'fix_input',
+        remediation:
+          'Name an execution role alias: send the project defaults with the request (REST and MCP: defaults.role, an alias migration_validate lists for the target, with defaults.searchPath; CLI: the defaults block of exponetdb.project.yaml), or set execution.role in migration.yaml.',
+      },
+      unresolved_search_path: {
+        resolution: 'fix_input',
+        remediation:
+          'Give a search path: send the project defaults with the request (REST and MCP: defaults.searchPath, for example ["public"]; CLI: the defaults block of exponetdb.project.yaml), or set execution.searchPath in migration.yaml.',
+      },
+    },
   },
   MIGRATION_BUNDLE_INVALID: {
     resolution: 'fix_input',
@@ -218,13 +265,33 @@ export const ERROR_GUIDANCE = {
   },
   MIGRATION_INCOMPLETE: { resolution: 'replan' },
   MIGRATION_REVERTED: { resolution: 'fix_input' },
-  MIGRATION_ROLLBACK_BLOCKED: { resolution: HUMAN },
+  MIGRATION_ROLLBACK_BLOCKED: {
+    resolution: HUMAN,
+    // Round-2 UXT-1 N-09: the catalog text fits dependents_applied only; each reason its own.
+    byReason: {
+      dependents_applied: {
+        resolution: HUMAN,
+        remediation:
+          'Migrations that depend on it are applied: roll those back first (newest first), or write a forward migration.',
+      },
+      not_latest: {
+        resolution: HUMAN,
+        remediation:
+          'Only the newest applied migration can be rolled back: roll back the later ones first, or write a forward migration.',
+      },
+      no_down_sql: {
+        resolution: 'fix_input',
+        remediation:
+          'No stored revision with this applied checksum has a down.sql. Store one (the same id, up.sql and execution fields with a down.sql and rollback in migration.yaml: the apply checksum does not change) and plan the rollback again, or undo it with a forward migration.',
+      },
+    },
+  },
   // Maturation F-10: the catalog's remediation names the step per details.reason.
   MIGRATION_BUNDLE_NOT_DISCARDABLE: { resolution: HUMAN },
   VERIFICATION_FAILED: {
     resolution: HUMAN,
     remediation:
-      'The change is applied but its verification failed. Read the failing expectations (operation_get) and report them; a forward fix is a new migration. Nothing is rolled back automatically.',
+      'The change is applied but its verification failed; nothing is rolled back automatically. Read the failing expectations (operation_get). If verify.sql is wrong, store a verify revision (same migration id and up.sql, corrected verify.sql) and verify again (migration_verify); if the change is wrong, a forward fix is a new migration that depends on it.',
   },
   VERIFICATION_ERROR: {
     resolution: 'retry',
@@ -615,12 +682,32 @@ function reasonGuidance(
   code: ErrorCode,
   details: Readonly<Record<string, unknown>> | undefined,
 ): { readonly resolution: ResolutionKind; readonly remediation: string } | undefined {
-  // A code keys its guidance on details.reason, or else on details.state (OPERATION_NOT_CANCELABLE).
-  const reason = details?.['reason'] ?? details?.['state']
-  const byReason = (ERROR_GUIDANCE[code] as ErrorGuidance).byReason
+  const guidance = ERROR_GUIDANCE[code] as ErrorGuidance
+  const byReason = guidance.byReason
+  const reason =
+    guidance.reasonFrom === 'state'
+      ? details?.['state']
+      : guidance.reasonFrom === 'issue'
+        ? issueReason(details, byReason)
+        : details?.['reason']
   return typeof reason === 'string' && byReason !== undefined && Object.hasOwn(byReason, reason)
     ? byReason[reason]
     : undefined
+}
+
+/** The first `details.errors[].code` that has its own guidance. */
+function issueReason(
+  details: Readonly<Record<string, unknown>> | undefined,
+  byReason: ErrorGuidance['byReason'],
+): string | undefined {
+  const errors = details?.['errors']
+  if (!Array.isArray(errors) || byReason === undefined) return undefined
+  for (const e of errors) {
+    const c =
+      typeof e === 'object' && e !== null ? (e as Record<string, unknown>)['code'] : undefined
+    if (typeof c === 'string' && Object.hasOwn(byReason, c)) return c
+  }
+  return undefined
 }
 
 /**

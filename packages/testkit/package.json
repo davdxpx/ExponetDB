@@ -25,6 +25,7 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
     "fixture:supabase": "bun --conditions=@exponetdb/source scripts/supabase-fixture.ts"
   },
   "dependencies": {

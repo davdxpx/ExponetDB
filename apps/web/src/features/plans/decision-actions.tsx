@@ -1,5 +1,5 @@
-import type { PlanRead, PlanView } from '@exponetdb/sdk/operations'
-import { Button, Checkbox } from '@exponetdb/ui'
+import type { PlanRead, PlanSummary, PlanView } from '@exponetdb/sdk/operations'
+import { Button, Checkbox, Label, Textarea } from '@exponetdb/ui'
 import { type ApprovalBinding, ConfirmationRequirementsList } from '@exponetdb/ui-data'
 import { ConfirmDialog, formatUtc, PlanConfirmDialog } from '@exponetdb/ui-patterns'
 import { useQueryClient } from '@tanstack/react-query'
@@ -10,6 +10,7 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { actionError } from './failure.ts'
 import { approvalKeys, operationKeys, planKeys } from './keys.ts'
 import { confirmFactsOf } from './plan-model.ts'
+import { SummarySentence } from './summary-sentence.tsx'
 
 /**
  * The actions of the plan review page. Every one goes through a dialog of
@@ -34,6 +35,25 @@ function useRefresh(planId: string): () => Promise<void> {
   }
 }
 
+/** The longest rejection reason the server keeps (characters; UXT-5 N2). */
+export const REJECT_REASON_MAX = 1000
+
+/**
+ * Characters a rejection reason never holds, the server's set (REV-APR round 3): control
+ * characters other than tab and line breaks, C1, bidi, zero-width and other invisible format
+ * characters, line and paragraph separators, tags. The page says so before sending.
+ */
+const REASON_UNSAFE =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the purpose
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB]|[\u{E0000}-\u{E007F}]/u
+
+/** Why a typed reason cannot be sent, or undefined when it can (blank means no reason). */
+export function rejectReasonProblem(reason: string): string | undefined {
+  if (reason.length > REJECT_REASON_MAX) return t('plans.reject.reasonTooLong')
+  if (REASON_UNSAFE.test(reason)) return t('plans.reject.reasonUnsafe')
+  return undefined
+}
+
 function later(a: string, b: string): boolean {
   const left = Date.parse(a)
   const right = Date.parse(b)
@@ -51,6 +71,8 @@ export interface DecisionActionsProps {
    * the plan is applied again by its actor from `notBefore`, with a fresh proof.
    */
   readonly release: { readonly notBefore: string } | undefined
+  /** What the plan changes in words (the queue's or the plan read's summary; UXT round 2 F10). */
+  readonly summary?: PlanSummary | undefined
   readonly onMessage: PageMessage
 }
 
@@ -60,11 +82,16 @@ export function DecisionActions({
   plan,
   selfApproval,
   release,
+  summary,
   onMessage,
 }: DecisionActionsProps): ReactNode {
   const { client, confirmIdentity } = useApi()
   const refresh = useRefresh(plan.id)
   const reasonId = useId()
+  const rejectReasonId = useId()
+  const rejectHintId = useId()
+  const [rejectReason, setRejectReason] = useState('')
+  const reasonProblem = rejectReasonProblem(rejectReason)
   // The facts the dialogs show: the hash exactly as the approvals block showed it.
   const facts = { ...confirmFactsOf(plan), planHash: binding.planHash }
   const blocked = selfApproval && !binding.acknowledgedSelfApproval
@@ -98,13 +125,17 @@ export function DecisionActions({
   }
 
   const reject = async (): Promise<void> => {
+    if (reasonProblem !== undefined) throw new Error(reasonProblem)
+    // A blank reason is no reason; the requester is then told none was given.
+    const reason = rejectReason.trim() === '' ? undefined : rejectReason
     try {
       await withReauth(client, confirmIdentity, () =>
         client.operation('rejectOperation', {
           params: { operationId: binding.operationId },
-          body: { planHash: binding.planHash },
+          body: { planHash: binding.planHash, ...(reason === undefined ? {} : { reason }) },
         }),
       )
+      setRejectReason('')
       onMessage('status', t('plans.reject.done'))
     } catch (error) {
       throw actionError(error)
@@ -135,7 +166,14 @@ export function DecisionActions({
           actionLabel={t('plans.approve.action')}
           plan={facts}
           onConfirm={(shown) => approve(shown.planHash)}
-        />
+        >
+          {summary === undefined ? null : (
+            <div className="flex flex-col gap-1" data-approve-summary="">
+              <p className="m-0 text-xs text-foreground-lighter">{t('plans.approve.whatItDoes')}</p>
+              <SummarySentence summary={summary} />
+            </div>
+          )}
+        </PlanConfirmDialog>
         <ConfirmDialog
           trigger={
             <Button variant="default" size="small">
@@ -148,7 +186,29 @@ export function DecisionActions({
           destructive
           tier={facts.tier}
           onConfirm={reject}
-        />
+        >
+          {/* UXT-5 N2: why, for the requester (a person or an agent), who reads it as data. */}
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor={rejectReasonId}>{t('plans.reject.reasonLabel')}</Label>
+            <Textarea
+              id={rejectReasonId}
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              maxLength={REJECT_REASON_MAX}
+              rows={3}
+              aria-describedby={rejectHintId}
+              aria-invalid={reasonProblem === undefined ? undefined : true}
+            />
+            <p id={rejectHintId} className="text-xs text-foreground-light">
+              {t('plans.reject.reasonHint', { max: REJECT_REASON_MAX })}
+            </p>
+            {reasonProblem === undefined ? null : (
+              <p role="alert" className="text-xs text-destructive">
+                {reasonProblem}
+              </p>
+            )}
+          </div>
+        </ConfirmDialog>
       </div>
       {blocked ? (
         <p id={reasonId} className="text-sm text-foreground-light">

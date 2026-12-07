@@ -65,6 +65,7 @@ export async function accessReview(
               to_char(b.expires_at AT TIME ZONE 'UTC', ${UTC}) AS expires_at,
               i.kind AS identity_kind, i.label_number, i.display_name, i.state AS identity_state,
               o.actor_id AS granted_by, gi.kind AS granted_kind, gi.label_number AS granted_label,
+              gi.display_name AS granted_name,
               CASE WHEN b.expires_at IS NULL THEN 1 ELSE 0 END AS no_end,
               CASE b.scope_kind
                 WHEN 'global' THEN true
@@ -168,6 +169,7 @@ export async function accessReview(
           grantedLabel === null || (grantedKind !== 'human' && grantedKind !== 'service')
             ? null
             : `${grantedKind} #${grantedLabel}`,
+        displayName: row.textOrNull('granted_name'),
       },
       productionTargets: { count: covered.length, paths: covered.slice(0, 50) },
       lastUsedAt: null,

@@ -170,7 +170,7 @@ later without changes).
 | `OPERATION_NOT_CANCELABLE` | 409 | no | Wave 6: only an operation that has not started (`awaiting_approval`, `queued`) can be canceled; `details.state` names the state it is in, and the remediation follows it: an operation already canceled, succeeded, failed or verification-failed has nothing to cancel (resolution `none`, maturation AGT, UXT-5 N5). A running operation is never interrupted. |
 | `OPERATION_NOT_RETRYABLE` | 409 | no | Wave 6: only an operation in `needs_attention` whose change was applied and whose verification errored or never finished (`error`, `pending`) can be verified again; `details.state` names the state it is in. |
 | `OPERATION_NOT_RELEASABLE` | 409 | no | [DECIDED] (VC-006, 2026-11-02): only an operation in `needs_attention` can be force-released (`operation.force_release`); `details.state` names the state it is in. |
-| `OPERATION_CANCELLED` | 409 | no | |
+| `OPERATION_CANCELLED` | 409 | no | **[DECIDED]** (maturation round 2, UXT-5 N6) on an operation's `failure`, `reason` says who ended it: `approval_rejected` (an approver rejected it; `approval.reason` holds their words when given) or `canceled_by_requester` (its requester canceled it; resolution `none`); each has its own remediation (§4.2). |
 | `OUTCOME_UNKNOWN` | 409 | no | Operation in `needs_reconciliation`; do not retry, wait for reconciliation. |
 | `PRECONDITION_FAILED` | 412 | no | Inline-plan precondition token no longer matches (object changed), or an installation precondition is missing; `details.reason` names it then (§4.2). |
 | `IDEMPOTENCY_KEY_REUSED` | 422 | no | Same key, different request. |
@@ -378,7 +378,16 @@ what is wrong but who acts next:
   `target_memory_unlimited` (OD-68 (b)) is `ask_admin`: an administrator
   declares the cluster's memory limit; without a reason it stays the
   `data.read` rule's refusal (`ask_human`). The error-codes resource lists
-  `byReason`.
+  `byReason`. **[DECIDED]** (maturation round 2, 2026-12-06) A guidance may
+  read its cause elsewhere (`reasonFrom`): `OPERATION_NOT_CANCELABLE` by
+  `details.state` (an operation already `canceled` says "already canceled;
+  nothing to do", a finished one "already finished", a started one keeps "never
+  interrupted"; UXT-5 N5), and `MIGRATION_MANIFEST_INVALID` by the first
+  `details.errors[].code` with guidance (`unresolved_execution_role`,
+  `unresolved_search_path`: the remediation names the project defaults
+  `defaults.role` and `defaults.searchPath`, how REST, MCP and the CLI send
+  them, and `execution.role` in migration.yaml; a SQL draft has no manifest of
+  its own; UXT-4 F1). The issue's own message names the missing value too.
 - The same `Resolution` structure is the `resolution` of an operation
   (`OperationView`, [`operations-engine.md`](./operations-engine.md)), so a
   client reads one field for refusals and for terminal or blocked states.

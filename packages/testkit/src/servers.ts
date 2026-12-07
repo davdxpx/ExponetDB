@@ -2,6 +2,7 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { checkServerIdentity, type PeerCertificate } from 'node:tls'
 import pg from 'pg'
+import { acquireAdvisory, releaseAdvisory } from './advisory.ts'
 
 /**
  * The disposable managed-target servers of the tests (`tooling/dev/targets.sh`
@@ -197,24 +198,12 @@ export async function withStatementStatistics<T>(
   fn: () => Promise<T>,
 ): Promise<T> {
   return withSuperuser(s, 'postgres', async (c) => {
-    const exclusive = mode === 'reset'
-    await c.query(
-      exclusive
-        ? 'SELECT pg_advisory_lock($1::bigint)'
-        : 'SELECT pg_advisory_lock_shared($1::bigint)',
-      [STATEMENT_STATS_LOCK],
-    )
+    const lock = mode === 'reset' ? 'exclusive' : 'shared'
+    await acquireAdvisory(c, STATEMENT_STATS_LOCK, lock)
     try {
       return await fn()
     } finally {
-      await c
-        .query(
-          exclusive
-            ? 'SELECT pg_advisory_unlock($1::bigint)'
-            : 'SELECT pg_advisory_unlock_shared($1::bigint)',
-          [STATEMENT_STATS_LOCK],
-        )
-        .catch(() => undefined)
+      await releaseAdvisory(c, STATEMENT_STATS_LOCK, lock).catch(() => undefined)
     }
   })
 }
@@ -267,6 +256,56 @@ export async function createDatabase(s: TestServer, label: string): Promise<stri
   return name
 }
 
+/**
+ * Sessions of the server a few seconds short of a health condition of the activity probe
+ * (`packages/postgres/src/probes.ts`, health.md §3): idle in a transaction or waiting on a lock
+ * for 2 s of the 10 s, active for 20 s of the 30 s (and so of the 60 s of `stalled_sessions`),
+ * and the client backends past 60 % of the usable slots of `connections_high` (75 %).
+ */
+const NEAR_A_CONDITION = `WITH a AS (
+  SELECT pid, datname, application_name, state, wait_event_type, state_change, query_start
+    FROM pg_catalog.pg_stat_activity
+   WHERE backend_type = 'client backend' AND pid <> pg_catalog.pg_backend_pid()
+), slots AS (
+  SELECT current_setting('max_connections')::int
+         - current_setting('superuser_reserved_connections')::int
+         - coalesce(nullif(current_setting('reserved_connections', true), ''), '0')::int AS usable
+)
+SELECT pid, datname, application_name, state, wait_event_type
+  FROM a
+ WHERE (state IN ('idle in transaction', 'idle in transaction (aborted)') OR wait_event_type = 'Lock')
+         AND clock_timestamp() - state_change >= interval '2 seconds'
+    OR state = 'active' AND clock_timestamp() - query_start >= interval '20 seconds'
+UNION ALL
+SELECT NULL, NULL, 'client backends: ' || (SELECT count(*) FROM a) || ' of ' || usable, NULL, NULL
+  FROM slots
+ WHERE (SELECT count(*) FROM a) >= usable * 0.6`
+
+/**
+ * Waits until no session of the shared test server is near a health condition, for a test that
+ * samples a target's health and asserts a state. The activity probe reads the whole server
+ * (`pg_stat_activity` of every database), and the server is shared by every suite of a run: the
+ * probe suites hold 60 sessions idle in a transaction and a lock wait for 11 s on purpose, the
+ * migration suites hold table locks in open transactions, so a target sampled while they hold is
+ * `degraded` by sessions that are not its own (the flaky `http-registry` "registers a nonprod
+ * target" case, 2026-12-06). No session is within 8 s of a condition when this returns, so a
+ * sample that starts right after it cannot see one. A server that stays busy past the deadline
+ * fails the test with the sessions, never passes it.
+ */
+export async function waitForQuietServer(s: TestServer, timeoutMs = 40_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  await withSuperuser(s, 'postgres', async (c) => {
+    for (;;) {
+      const busy = (await c.query(NEAR_A_CONDITION)).rows
+      if (busy.length === 0) return
+      if (Date.now() > deadline) {
+        throw new Error(`PostgreSQL ${s.major} stayed busy: ${JSON.stringify(busy)}`)
+      }
+      await new Promise((r) => setTimeout(r, 250))
+    }
+  })
+}
+
 /** The advisory lock of {@link withClusterTurn} (any constant no other suite uses). */
 const CLUSTER_TURN_LOCK = 7_270_001
 
@@ -280,13 +319,11 @@ const CLUSTER_TURN_LOCK = 7_270_001
  */
 export async function withClusterTurn<T>(s: TestServer, fn: () => Promise<T>): Promise<T> {
   return withSuperuser(s, 'postgres', async (c) => {
-    await c.query('SELECT pg_advisory_lock($1::bigint)', [CLUSTER_TURN_LOCK])
+    await acquireAdvisory(c, CLUSTER_TURN_LOCK)
     try {
       return await fn()
     } finally {
-      await c
-        .query('SELECT pg_advisory_unlock($1::bigint)', [CLUSTER_TURN_LOCK])
-        .catch(() => undefined)
+      await releaseAdvisory(c, CLUSTER_TURN_LOCK).catch(() => undefined)
     }
   })
 }
@@ -314,7 +351,7 @@ export async function runAsSuperuser(
 ): Promise<void> {
   await withSuperuser(s, database, async (c) => {
     if (lock !== undefined) {
-      await c.query('SELECT pg_advisory_lock($1::bigint)', [lock])
+      await acquireAdvisory(c, lock)
     }
     try {
       for (const statement of statements) {
@@ -322,7 +359,7 @@ export async function runAsSuperuser(
       }
     } finally {
       if (lock !== undefined) {
-        await c.query('SELECT pg_advisory_unlock($1::bigint)', [lock])
+        await releaseAdvisory(c, lock)
       }
     }
   })

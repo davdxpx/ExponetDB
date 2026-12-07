@@ -131,6 +131,9 @@ export const PlanExplanationSchema = z
           rule: z.string().max(64),
           message: z.string().max(1024).meta({ untrusted: true }),
           remediation: z.string().max(512).meta({ untrusted: true }).nullable(),
+          // Merged from MIG round 2 (N9): where the finding is.
+          file: z.string().max(32).nullable().optional(),
+          statementIndex: z.int().min(0).nullable().optional(),
         }),
       )
       .max(20)

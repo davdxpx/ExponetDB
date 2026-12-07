@@ -142,6 +142,8 @@ export const plansMessages = {
   'plans.check.policy.approval': 'Allowed once approved.',
   'plans.check.policy.require': 'Allowed once these requirements are met:',
   'plans.check.policy.met': 'Allowed; its requirements were met when the plan was applied.',
+  'plans.check.policy.ended':
+    'Its operation was canceled before it ran; nothing waits for these requirements any more.',
   'plans.check.policy.deny': 'Denied by the policy. This plan cannot be applied.',
   'plans.check.policy.unknown': 'The policy decision is not known.',
   'plans.check.policy.rules': 'Rules that did not pass',
@@ -150,6 +152,16 @@ export const plansMessages = {
   'plans.check.approvals.none': 'No approval needed.',
   'plans.check.approvals.count': '{given} of {required} approvals given.',
   'plans.check.approvals.countOne': '{given} of 1 approval given.',
+  'plans.check.approvals.rejected': 'Rejected: the operation was canceled and nothing ran.',
+  'plans.check.approvals.expired':
+    'Nobody decided within the approval window: the operation was canceled and nothing ran.',
+  'plans.check.approvals.canceled':
+    'Ended without a decision: the operation was canceled before it started.',
+  'plans.check.approvals.decidedBy': 'Decided by',
+  'plans.check.approvals.approvedBy': 'Approved by',
+  'plans.check.approvals.rejectedBy': 'Rejected by',
+  'plans.check.approvals.reason': 'Reason given (written by the person who rejected):',
+  'plans.check.approvals.noReason': 'The rejection gave no reason.',
   'plans.check.approvals.can': 'You can approve this plan.',
   'plans.check.approvals.canOwn':
     'You can approve this plan. It is your own plan, so approving it is a self-approval.',
@@ -185,12 +197,19 @@ export const plansMessages = {
   'plans.approve.done': 'Approved.',
   'plans.approve.doneCooling':
     'Approved. The plan can be applied from {time}, with a fresh confirmation.',
+  'plans.approve.whatItDoes': 'What it changes',
   'plans.reject.button': 'Reject',
   'plans.reject.title': 'Reject this plan?',
   'plans.reject.description':
     'The operation is canceled and nothing runs on the target. Making this change again needs a new plan.',
   'plans.reject.action': 'Reject plan',
   'plans.reject.done': 'Rejected; the operation is canceled.',
+  'plans.reject.reasonLabel': 'Reason (optional)',
+  'plans.reject.reasonHint':
+    'Shown to whoever asked for the change, also an agent, as text you wrote; at most {max} characters. It is kept permanently with the approval and in the audit, so write no personal data and no secrets.',
+  'plans.reject.reasonTooLong': 'The reason is too long.',
+  'plans.reject.reasonUnsafe':
+    'The reason holds invisible or direction-changing characters; remove them (tabs and line breaks are fine).',
   'plans.release.hint': 'You approved this plan; it can be applied from {time}.',
   'plans.apply.button': 'Apply',
   'plans.apply.title': 'Apply this plan?',
@@ -310,6 +329,16 @@ export const plansMessages = {
   'approvals.item.noTarget': 'No target',
   'approvals.item.requested': 'Requested',
   'approvals.item.through': 'Through',
+  'approvals.item.requester': 'Requested by',
+  'approvals.item.clientName': 'Client name',
+  'approvals.item.clientUnverified': ', its own name, not verified',
+  'approvals.item.decideBy': 'Decide by',
+  'approvals.item.breakGlassUntil':
+    'Made under break-glass; its grant ends {time}, and an approval is refused after that.',
+  'approvals.item.breakGlassEnded':
+    'Made under a break-glass grant that has ended; it can no longer be approved.',
+  'approvals.item.breakGlass':
+    'Runs under break-glass: it overrides policy rules ({count}); its plan page names them and the grant.',
   'approvals.item.approvals': 'Approvals',
   'approvals.item.count': '{given} of {required} given',
   'approvals.item.agent': 'An agent proposed this plan through MCP; it cannot approve it.',

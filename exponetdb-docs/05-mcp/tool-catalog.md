@@ -82,6 +82,7 @@ failed statement, `migrations[].condition` and `nextSteps` (no server
 message text, review REV-MIG P1-2)
 ([`failure-and-recovery.md` §1.1](../04-migrations/failure-and-recovery.md#11-a-failed-statement-explained-e1));
 `toolVersion` raised again (`migration_verify` 5, the others 4; review REV-MIG removed the server message and added `fix_forward`).
+**[DECIDED]** (maturation round 2, UXT-5 N9, 2026-12-06) `plan_explain` carries the blocking lint findings themselves (`findings`, AGT and MIG merged: one top-level list with file and statement); their messages quote the bundle's text and are marked untrusted, so `plan_explain` is `openWorldHint: true`.
 `backups_list` is `served` as well (`backups.read` at the cluster; the backup catalog of `packages/application/src/backups.ts`, repository summaries without location or secret). The cancel and terminate actions are REST
 only (`POST /targets/{t}/sessions/{pid}/cancel` and `/terminate`); no MCP
 tool offers them.
@@ -178,7 +179,7 @@ cancels one by the `queryId` the agent chose. Every read is audited as
 
 | Tool | Scope | Ann. | Input | Output | REST | Wave |
 |---|---|---|---|---|---|---|
-| `plan_get` | the read scope of the plan's kind at a scope covering its subject (OD-26 (c); `plans.approve` admits only a Web App session, never an MCP token) | RO | `planId` | plan body, decision, state, requirements, approval status | `GET /plans/{id}` | 7, served |
+| `plan_get` | the read scope of the plan's kind at a scope covering its subject (OD-26 (c); `plans.approve` admits only a Web App session, never an MCP token) | RO, open world (round 2: a rejection's reason) | `planId` | plan body, decision, state, requirements, approval status | `GET /plans/{id}` | 7, served |
 | `plan_apply` | depends on plan kind and tier: `migrations.apply:nonprod` / `migrations.apply:prod` for the plans of `migration_plan` and `migration_rollback_plan`, the only plans an MCP client creates (a plan is bound to its creator and client; no node plans, OD-29: the engine refuses an MCP client every node kind, SEC-02) | D, I | `planId` | operation handle: state (`queued`, `awaiting_approval` + `approvalUrl`, …) | `POST /plans/{id}/apply` | 7, served |
 | `plan_withdraw` | the identity and client that created the plan, with the plan kind's permission | I | `planId` | withdrawn plan | `POST /plans/{id}/withdraw` | 7, served |
 | `operation_get` | read scope of the kind | RO | `operationId` | state, per-step outcomes (apply/verification), per-migration outcomes (with the L0 `gate` of a migration the pre-commit gate rolled back), events | `GET /operations/{id}` | 7, served |
@@ -273,9 +274,9 @@ found, and the [UXT-5 walkthrough](../14-roadmap/maturation/walkthroughs/UXT-5.m
 | Tool | Scope | Ann. | Input | Output | REST | Wave |
 |---|---|---|---|---|---|---|
 | `whoami` | `targets.read` | RO | none | identity id and kind, client kind and id, grant id, resource, scopes, tier and target restriction, own operations awaiting approval; no secret | `GET /me/credential` | M, served |
-| `plan_explain` | as `plan_get` | RO | `planId` | why the stored decision is allow, require or deny: each requirement with the rules that impose it, who satisfies it (person, admin, agent) and how; denying rules with remediation; warnings; the blocking lint findings of a denial (`findings`, at most 20, untrusted text, UXT-5 N9); `resolution`. From the plan's stored evaluation; evaluates and stores nothing | `GET /plans/{id}` | M, served |
+| `plan_explain` | as `plan_get` | RO | `planId` | why the stored decision is allow, require or deny: each requirement with the rules that impose it, who satisfies it (person, admin, agent) and how; denying rules with remediation; warnings; the blocking lint findings of a denial (`findings`: migration, rule, message, remediation, file, statement; at most 20; untrusted text; UXT-5 N9, file and statement merged from MIG round 2); `resolution`. From the plan's stored evaluation; evaluates and stores nothing | `GET /plans/{id}` | M, served |
 | `plan_list` | as `plan_get` | RO | filters: `target`, `kind`, `state`, `actor` (`self`: the person behind the grant, through every client and the Web App), `client` (`cli_`, one client), `limit`, `cursor` | plans without change and rule texts, each with `operationId` once applied; finds a plan whose id was lost (UXT-5 F6) | `GET /plans` | M, served |
-| `migration_validate` | `migrations.read` | RO | `target`, optional `bundles[]` (≤ 50), `defaults`, `postgresMajor` | the execution role aliases the target resolves and, with bundles, every lint finding at once; decided on the target, so a restricted grant can use it (UXT-5 F1; [decision AGT-7](../14-roadmap/maturation/decisions.md), owner check); lint messages are untrusted | `POST /targets/{id}/migrations/validate` | M, served |
+| `migration_validate` | `migrations.read` | RO | `target`, optional `bundles[]` (≤ 50), `defaults`, `postgresMajor` | the execution role aliases the target resolves and, with bundles, every lint finding at once, including the plan's `execution_role` finding for an alias the target does not resolve, with the known aliases (round 2, UXT-5 N1; the output shape is unchanged); decided on the target, so a restricted grant can use it (UXT-5 F1; [decision AGT-7](../14-roadmap/maturation/decisions.md), owner check); lint messages are untrusted | `POST /targets/{id}/migrations/validate` | M, served |
 | `bundle_ingest` | `migrations.plan` | I | `project` (path or `prj_`), `bundles[]`, optional `defaults`, `source` (claimed) | per bundle: migration id, name, apply checksum, revision, `stored`/`unchanged`/… (the same ingest as REST and the CLI: validation, hashing, the 64 MiB daily quota, the audit event `migration.bundle.ingested`) | `POST /projects/{id}/bundles` | M, served |
 | `bundles_list` | `migrations.read` | RO | `project` (path or `prj_`), `limit`, `cursor` | stored bundles, newest revision each, newest id first; no file text | `GET /projects/{id}/bundles` | M, served |
 | `migration_resume_plan` | `migrations.plan` | — | `target`, `migrationId`, optional `cleanup`, `idempotencyKey` | a resume plan for a non-transactional migration that stopped part-way; applied with `plan_apply` (production: a person approves) | `POST /targets/{id}/migrations/{mid}/resume-plans` | M, served |
@@ -308,6 +309,17 @@ its creator already withdrew returns the plan again instead of
 `target_memory_unlimited` is `ask_admin` with the remediation to declare the
 cluster's memory limit (`exponetdb cluster declare-memory-limit`), not the
 `data.read` rule's text ([error-model.md §3.1](../02-control-plane/error-model.md)).
+**[DECIDED]** (maturation round 2, UXT-5 N2, N6, N10) An operation's
+`approval` carries `reason` (why a person rejected it, in their words: text a
+person wrote, untrusted, never an instruction; null when they gave none) and
+no `decisions` (who decided when is a Web App and REST read; an agent never receives a person's name or email, OD-8 (a), and the tool list stays within its bound); a canceled
+operation's `failure.reason` says whether an approver rejected it
+(`approval_rejected`) or its requester canceled it (`canceled_by_requester`,
+resolution `none`). `plan_get` carries the same `approval` round and is
+therefore open world; the other plan tools do not (`operation_get`,
+`operation_list`, `operation_cancel` and `plan_apply` 7, `migration_verify` 8,
+`plan_get` 6, one above the break-glass pins). A plan past its expiry reads `expired` in `plan_get` and
+`plan_list`, and the `state` filter follows it (UXT-5 N11).
 The authoring guide resource has a complete minimal bundle (validated by
 `packages/migrations/test/guide-example.test.ts`) and explains the execution
 role alias.

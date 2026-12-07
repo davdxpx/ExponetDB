@@ -441,7 +441,10 @@ async function drive(
     if (operation.state === 'failed') {
       return { status: 'done', operation, takenOver: claim.takenOver }
     }
-    await step(store, id, 'execute', 'step_started')
+    const executeStep = /^[a-z][a-z0-9_.]{0,63}$/.test(kind.executeStep ?? '')
+      ? (kind.executeStep as string)
+      : 'execute'
+    await step(store, id, executeStep, 'step_started')
     const reported = await withLease(store, claim, options, (signal) =>
       kind
         .execute(
@@ -469,7 +472,7 @@ async function drive(
       store,
       'operations.driver.executed',
       id,
-      'execute',
+      executeStep,
       outcome,
       (tx) =>
         outcome === 'applied' || outcome === 'partially_applied'

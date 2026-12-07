@@ -57,7 +57,12 @@ import {
   BackupRepositorySummarySchema,
   WalCoverageSchema,
 } from './backups.ts'
-import { LintCodeSchema, MigrationProgressSchema, VerificationRunSchema } from './migrations.ts'
+import {
+  LintCodeSchema,
+  MigrationProgressSchema,
+  PlanBreakGlassSchema,
+  VerificationRunSchema,
+} from './migrations.ts'
 import { ServerProviderSchema, TargetModeSchema } from './registry.ts'
 
 /*
@@ -1569,6 +1574,9 @@ export const PlanViewSchema = z
     policyRules: z.array(PolicyRuleResultSchema).max(128).optional().meta({
       description: 'The rules that did not pass (fail, unknown, warn), with remediation.',
     }),
+    breakGlass: PlanBreakGlassSchema.optional().meta({
+      description: 'The break-glass grant the plan was made under, with its state and end.',
+    }),
   })
   .meta({ id: 'PlanView' })
 
@@ -1608,6 +1616,20 @@ export const OperationApprovalSchema = z
     given: z.int().min(0),
     outcome: z.enum(['pending', 'approved', 'rejected', 'expired', 'withdrawn']),
     expiresAt: TimestampSchema.nullable(),
+    // Maturation round 2 (UXT-5 N2, N10), additive.
+    reason: untrustedText(1000, 'Why it was rejected (data).').nullable().optional(),
+    decisions: z
+      .array(
+        z.object({
+          approverIdentityId: IdentityIdSchema,
+          approverLabel: z.string().regex(/^human #[1-9][0-9]{0,9}$/),
+          approverName: untrustedText(128, 'Web App with access.read only.').nullable(),
+          decision: z.enum(['approved', 'rejected']),
+          decidedAt: TimestampSchema,
+        }),
+      )
+      .max(16)
+      .optional(),
   })
   .meta({ id: 'OperationApproval', description: 'Rejected or expired: plan consumed.' })
 
@@ -3048,6 +3070,11 @@ export type RawStatement = z.infer<typeof RawStatementSchema>
 export const PlanReadSchema = PlanViewSchema.extend({
   operationId: OperationIdSchema.nullable().optional().meta({
     description: 'The operation that applied the plan; null before.',
+  }),
+  // Maturation round 2 (UXT-5 N2, N10), additive; one plan's read only (not lists).
+  approval: OperationApprovalSchema.optional().meta({
+    description:
+      "The approval round of the plan's operation, when its plan required approvals: outcome, who decided and, for a rejection, the person's reason (untrusted text).",
   }),
   // maturation P4 (workstream APR), additive; the REST read of one plan only (not MCP, not lists).
   confirmation: ConfirmationRequirementsSchema.optional().meta({
