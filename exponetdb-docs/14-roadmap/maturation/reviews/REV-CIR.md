@@ -227,3 +227,96 @@ machine that can only produce a false pass, never a flake.
 - I did not run C on a 5,000-entry server.
 - No real hosts, no ExponetDB, Coolify, Supabase or REOSA tools, nothing on
   GitHub but this branch.
+
+## Round 2: `cfe9bc2f` (2026-12-07)
+
+Reviewed: `git diff f7119db0 cfe9bc2f`. Two commits: `074990f4` (OD-101, docs only) and
+`cfe9bc2f` (VC-015 early exit, the gate and session fixes, four new kit tests).
+
+### Verdict: merge
+
+P2-1 is fixed, P3-1 is fixed with no new leak, and P3-2 and P3-4 are addressed.
+P0 0, P1 0, P2 0. Five P3s are left; none blocks.
+
+### Checks run by the reviewer
+
+| Check | Result |
+|---|---|
+| `check`, `typecheck`, `boundaries`, `golden:history origin/main`, `verify:generated` | all pass |
+| Integration suites of `packages/testkit`, `packages/diagnostics`, `packages/postgres` and `apps/server`, all four at once against the same servers (more contention than the turbo run) | 7, 529, 498 and 548 tests: all pass |
+| `verify-checks.test.ts` 10 times; the `packages/postgres` unit suite 3 times | 10 of 10; 3 of 3 (1,619 tests each) |
+| P2-1 proof: one 250 ms stall injected into the first large run (as in round 1) | passes 3 of 3 (it failed in round 1) |
+| Quadratic proof: `(.*?)\s*$` put back | fails: `208.71/13035.61 200.47/12948.61: expected 62.46 to be less than 24`, after 26.4 s |
+| The new kit tests against the old `advisory.ts` and `verifier-password.ts` of `f7119db0` | see below |
+
+**Do the new tests fail on the old code?** I ran them against the old
+`advisory.ts` and `verifier-password.ts` of `f7119db0`.
+
+| Case | On the old code | For the right reason? |
+|---|---|---|
+| "shared try fails" | fails: `expected [ 'ShareLock:2:1145204919' ] to deeply equal []`, the leaked gate | yes |
+| "ends a verifier-login session it gives up on" | in the full run, fails with `expected two sessions`, because the old code has no session factory | no, so I also ran it with only the factory parameter added to the old logic: it fails with `expected 1 to be +0` (the abandoned session is still alive) |
+| "exclusive try fails" | times out in the full run, but passes when run alone | no: the old exclusive path already released its gate in a `finally`, and the timeout came from the gate the preceding shared case leaked |
+| "two exclusive waiters" | passes | no; it is a coverage test |
+
+So the claim "four cases that fail on f7119db0" is true for the full run only.
+Two of the four are regression tests; the other two are coverage tests
+(R2-P3-2).
+
+### Finally paths: no new leak or ordering problem
+
+- **Shared branch.** The gate release now sits in a `finally`.
+  - If the key try fails, the gate is released and the original error is
+    raised.
+  - If the release itself fails after the key was taken, the caller gets an
+    error while the session still holds the key. Every caller then ends that
+    session: `withSuperuser` closes its client, and `verifierLoginTurn` now
+    calls `drop()`. Either way PostgreSQL releases both locks.
+- **`verifierLoginTurn`.** `drop()` clears `client` before it awaits the old
+  session, then ends it. A retry in `enter` therefore always gets a fresh
+  session and never the abandoned one. `leave` drops the session when its
+  release fails, so the lock goes with it. `close` is unchanged. Each file runs
+  `verifierLoginTurn` sequentially, so there is no race on `client`.
+  The default factory is the old body, unchanged; only tests pass another
+  factory.
+- **Exclusive branch.** Unchanged from round 1, and correct.
+
+**Correction to my round 1 (P3-2, reentrancy).** I wrote that a repeated shared
+request on the same session "blocks on the gate". That is wrong. PostgreSQL
+never makes a session conflict with its own locks, so that request passes both
+the gate and the key. The new module comment states this correctly ("would
+pass the gate and the key and break the exclusion"). No caller does it.
+
+### Status of the round-1 findings
+
+| Round 1 | Status |
+|---|---|
+| P2-1 (an early exit on a single stall) | **fixed**: the loop ends only after two slow pairs. Proven: the single-stall injection passes and the quadratic expression still fails |
+| P3-1 (gate and session leak) | **fixed**, with regression tests (see the table above) |
+| P3-2 (order, deadline, reentrancy) | **documented** in the `advisory.ts` comment, accurately |
+| P3-3 (the ratio bound admits n^1.5) | open, note only |
+| P3-4 (the product question as an OD) | **fixed**: OD-101 with options (a) to (c), recommendation (b), default (a), the missing `datname` named, and an **[OPEN: OD-101]** note in `health.md` §3. Two documentation slips remain (R2-P3-3) |
+| P3-5 (a residual 8 s race) | open, note only |
+| P3-6 (test gaps) | **fixed**: the error paths and two exclusive waiters are covered |
+
+### Remaining findings (all P3)
+
+- **R2-P3-1. A slow quadratic run could fail by timeout, not by its bound.**
+  With two slow pairs, a quadratic expression now runs for 26 s locally,
+  against the 30 s unit test timeout (`vitest.shared.ts`). On a slower runner
+  it fails with "Test timed out" instead of the per-pair message. It still
+  fails, so detection holds; only the diagnosis is worse. An optional fix:
+  break as soon as one large run exceeds 10 × `ABSOLUTE_MS` (2 s), which a
+  stalled linear run never reaches, and keep the two-pair rule for the
+  200 ms bound.
+- **R2-P3-2. The report overstates the new tests.** CI-ROOT §5 says four new
+  cases "fail on f7119db0". Only two do so for the reason they test (see the
+  table above). Reword the claim.
+- **R2-P3-3. OD-101 has two documentation slips.**
+  - Option (b) says `xid_age_high` stays "server-wide (they are)". It is not
+    server-wide: `ACTIVITY` reads `age(datfrozenxid)` of
+    `current_database()`, the target's own database.
+  - OD-101 and the `health.md` note spell "neighbour". CLAUDE.md requires US
+    spelling: "neighbor".
+- **Carried over:** round-1 P3-3 (the ratio bound admits n^1.5) and P3-5 (the
+  8 s race of `waitForQuietServer`) stay as notes.
