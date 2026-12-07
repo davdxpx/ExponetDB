@@ -313,3 +313,59 @@ Before the pull request is opened, the branch must take a merge of `main` (see R
 ### R3-N1 (note, not a BG-UI defect): the branch is behind `main`
 
 `golden:history origin/main` fails because `main` has moved 21 commits past the merge base and pinned new MCP tool versions. Once `main` is merged into the branch, this check is expected to pass (it is intact against the merge base). The orchestrator should merge `main` before opening the pull request and run the check again.
+
+## Round 4 (2026-12-07): BG-UI head `4093ade7`
+
+Scope: the BG-UI commits after round 3, all authored as 𝕏0L0™:
+
+- `6fb6791d`: Web App; R3-1 and R3-2
+- `2226a023`: CLI; R3-3
+- `4093ade7`: the report
+
+The review branch was merged up to `4093ade7` as `cb9e93a0`, also authored as 𝕏0L0™.
+
+### Verdict (round 4)
+
+**Merge. No P0, P1 or P2 finding is open.**
+
+- R3-1 and R3-3 are resolved.
+- R3-2 is partly resolved: R4-1 (P3) remains.
+- R3-4 stays as the author decided: it follows the plan-expiry pattern, and the server decides every approval again. I accept that as a known P3.
+- One new note, R4-2 (P3).
+- The branch is now 27 commits behind `main`, so R3-N1 still holds: merge `main` before the pull request.
+
+### Evidence (round 4)
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` (root), `check`, `boundaries`, `golden:check`, `secrets`, `verify:generated` | all pass |
+| `bun run golden:history origin/main` | red only because the branch is 27 commits behind `main`. Intact against the merge base `53eceba3`: 453 vectors, 21 frozen bundles, 91 MCP tool versions unchanged. |
+| `bunx vitest run` in `apps/web` | 195 files, 2775 tests passed |
+| `bunx vitest run` in `apps/cli` | 14 files, 254 tests passed |
+| `bun run --cwd apps/web build` | pass; entry 228.0 kB of 260.0 kB |
+| `bun run test:e2e` | 10 files, 52 tests passed |
+| Lab: `up.sh --rebuild` at `cb9e93a0`, then `break-glass-e2e.ts` | exit 0: `succeeded` / `applied` / `passed`, revoke, review |
+| Probe component test (temporary, not committed) | R4-1 below |
+
+### Resolution of round-3 findings
+
+| Finding | Resolution | Status |
+|---|---|---|
+| R3-1 batch box outlives the grant's end | `ApprovalsPage` keeps one clock (`useRenderAt` over every queued grant's end). `grantApprovable` gates the box per card, and `stillListed` drops an ended item, so the toolbar and `approvalImpact` only see items that can still be approved. The author's test selects two items, waits past one grant's end, and finds the box gone and "1 selected". | resolved |
+| R3-2 "ended {future}" | The plan row and the queue line have a third wording, "can no longer be used, although its time box runs until …", used when the server says not approvable while the time box still runs. | partly: see R4-1 |
+| R3-3 CLI hint drops scopes | `applyScopeLines` uses `scopeHint(granted, ['migrations.apply:prod'])`, so the login line asks for the granted scopes plus the apply scope. Nothing is shown when the scope is already granted. Without a stored OAuth grant (an API-key profile) it says "Check your scopes with: exponetdb auth scopes" and gives no login line that would replace the set. Tested. | resolved |
+| R3-4 browser clock | Left as is, same as the plan expiry; noted in the report | accepted (P3) |
+
+### R4-1 (P3, CONFIRMED): the plan page's approvals check still says "has ended" for a grant that can no longer be used
+
+- **Where:** `plan-checks.tsx` `EligibilityText`. When `decision.grantEnded` is set it prints `breakGlass.plan.noApprove`: "The break-glass grant this plan was made under has ended, so no approval is offered."
+- **Why it is wrong:** `grantEnded` is set whenever `grantOpen` is false (`plan-page.tsx`), and that includes the R3-2 case: the holder lost the owner role while the time box still runs.
+- **Evidence:** A probe of the plan page with `{ state: 'active', expiresAt: 2099-…, approvable: false }`. The grant row now says "can no longer be used, although its time box runs until …". On the same page the approvals check still says "…has ended, so no approval is offered." The author's R3-2 test asserts "not /ended/" on the grant row only.
+- **Fix:** Pick the sentence the way `endedKey` does (revoked, ended, or no longer usable), or use a neutral one ("…can no longer be used, so no approval is offered"). Extend the test to the whole checklist.
+
+### R4-2 (P3, CONFIRMED by code): the apply-scope hint asks for the production scope on any activation
+
+- **Where:** `applyScopeLines` / `applyScopeHint` in `apps/cli/src/commands/breakglass.ts`.
+- **Scenario:** The hint checks only whether the stored grant lacks `migrations.apply:prod`. It does not check whether any activated target is production. A responder who activates on a staging target is told "Your sign-in lacks it; sign in again … --scope "… migrations.apply:prod"".
+- **Why it matters:** That nudges them toward a production scope they do not need (least privilege, C-24 keeps `:prod` and `:nonprod` distinct). The apply on staging needs `migrations.apply:nonprod`.
+- **Fix:** Choose the scope by the tiers of `a.grants` targets: `:prod` when any target is production, `:nonprod` otherwise, or both when they are mixed. Skip the line when the needed scope is held.
