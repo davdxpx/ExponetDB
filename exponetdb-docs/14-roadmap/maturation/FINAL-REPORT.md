@@ -5,8 +5,8 @@
 | Initiative | Engineering, product-maturation and hardening mandate of the owner, 2026-12-05 ([README](./README.md)) |
 | Period | 2026-12-05 to 2026-12-07 (parallel sessions under one orchestrating session) |
 | Baseline | `main` at `f7e630c4` (`davdxpx/ExponetDB#78`) |
-| State described | **2026-12-07, about 23:45 UTC**: `main` at `ac6fab9d` (#111, WEB-1 round 2, row 6; #110, MIG round 2, row 5, before it). **Release 1 is published and deployed on `reos-01`** (`exponetdb` 0.10.7.0, and node agent 0.8.0 on `reos-db-01`; record #108, #109). Release 2 is cut after the `ci` push run of `ac6fab9d` |
-| Version | third version. The first (`a4dfc12a`) and second (`31bec4aa`) described 2026-12-06 morning and 19:00 UTC. A last update follows the last merges; values still open are marked **⟨TO FILL⟩** |
+| State described | **2026-12-08, about 00:10 UTC**: `main` at `8cf7c751`, the release commit of `exponetdb@0.10.9.0` (release 2, published 00:04:21 UTC) on top of #111 (WEB-1 round 2) and #110 (MIG round 2). **Release 1 is published and deployed on `reos-01`** (`exponetdb` 0.10.7.0, and node agent 0.8.0 on `reos-db-01`; record #108, #109). Release 2 is not deployed; `cli@0.8.0` and `sdk@1.0.0-alpha.2` are still drafts (§10.5) |
+| Version | final version, after the release-2 cut. The first (`a4dfc12a`) and second (`31bec4aa`) described 2026-12-06 morning and 19:00 UTC |
 | Accepts | **nothing**. No gate (G7 to G10 or any other) is passed by this initiative or this report; every gate stays the owner's |
 
 Labels, as in the initiative [README](./README.md): **IMPLEMENTED**, **TESTED LOCALLY** (run in a
@@ -76,8 +76,9 @@ orchestrator):
   the green `ci` push run of #107. The owner's local session cut it by hand and deployed it on
   `reos-01` (§10.5).
 - **Release 2** is rows 5 and 6: MIG round 2 (#110, merged 23:13 UTC), and WEB-1 round 2 (#111, merged
-  23:40 UTC), which carries `release: now` as a `feat` merge. This report (row 7, a `docs` merge, no
-  label) merges after the release-2 cut, with those tags filled in.
+  23:40 UTC), which carries `release: now` as a `feat` merge. The train cut `exponetdb@0.10.9.0`
+  after the green `ci` push run of `ac6fab9d` (published 2026-12-08 00:04:21 UTC; §10.5). This
+  report (row 7, a `docs` merge, no label) merges after that cut.
 
 All five feature branches have a final independent review verdict of **merge** (§2). CI-ROOT
 was reviewed in two rounds, REV-CIR, with a final verdict of merge (status.md).
@@ -98,7 +99,8 @@ P2 findings are fixed on `main`; the rest are listed in §10.3.
    the orchestrating session decided OD-87, OD-94, OD-96, OD-97, OD-98, OD-100 and OD-101 (D-26
    to D-32, §10.2). Still open: OD-74 to OD-86, OD-90 to OD-93, OD-95, and OD-4-storage, which
    still blocks the full G9 acceptance.
-4. Release 1 is deployed on `reos-01` (§10.5). Release 2 is deployed when wanted. The worker's
+4. Release 1 is deployed on `reos-01` (§10.5). Release 2 (`exponetdb@0.10.9.0`) is published, not
+   deployed; its deploy is the owner's. `cli@0.8.0` is still a draft (§10.5). The worker's
    stop grace period (30 s, not the 130 s of VC-043) and `--liftoff-only` are open from that
    rollout. The SDK is cut only by hand.
 
@@ -143,7 +145,7 @@ P2 findings are fixed on `main`; the rest are listed in §10.3.
 | #109 | `ddab23ea` | release-1 deployment record, node agent (docs) | docs: node agent 0.8.0 on reos-db-01 in the rollout record of 2026-12-07 |
 | #110 | `11ec1afe` | MIG round 2 (release 2; row 5, head `607284af`, 22 of 22 checks green) | feat(migrations): promotion in evidence order, failure kinds, strongest lock, rollback analysis |
 | #111 | `ac6fab9d` | WEB-1 round 2 (release 2; row 6, head `52d8627d`, label `release: now`; `ci-ok` green, one superseded `PR checks` run cancelled) | feat(web): lifecycle actions, honest refusals and permission-aware navigation in the Web App |
-| ⟨TO FILL⟩ | ⟨TO FILL⟩ | FINAL (after the release-2 cut; no label) | this report |
+| this PR | — | FINAL (row 7, after the release-2 cut; no label) | this report |
 
 ### 2.1 Status per workstream
 
@@ -664,7 +666,24 @@ webhook delivery to a real receiver and the emergency stop. No walkthrough has r
     - Off-host audit export is still open.
   - The record dates the GitHub Actions incident at 19:29 UTC. The first stalled run observed
     here (the `release` run for `f8c5bcc5`) was queued at 19:13:58 UTC.
-  - **Release 2: ⟨TO FILL⟩.**
+  - **Release 2 published** [OBSERVED, `gh api` tags, commits, releases and runs]:
+    - The `ci` push run 47946660842 on `ac6fab9d` (the merge of #111) succeeded (completed
+      2026-12-08 00:03:36 UTC).
+    - The release commit is `8cf7c751` ("chore(release): exponetdb@0.10.9.0 [skip ci]"),
+      authored by `exponet-bot`, with a signature GitHub verifies. Its parent is `ac6fab9d`. Its
+      message: "Cut by the release train (immediate): immediate release asked for by #111",
+      "exponetdb 0.10.7.0 -> 0.10.9.0 (feature, 2 changes)".
+    - It changed only `Dockerfile`, `apps/server/CHANGELOG.md` and `apps/server/version.json`,
+      which reads `0.10.9.0`. The tag `exponetdb@0.10.9.0` points to it; its release was
+      published at 00:04:21 UTC.
+    - `cli@0.8.0` is still a **draft**. `release: now` counts per component: the train cuts a
+      component only when one of its own counted pending merges carries the label
+      (`tooling/release/train.ts`, `due` filter), and #111's label counted for `exponetdb` only.
+      The CLI is cut by the daily schedule at 04:17 UTC (`release.yml`; `RELEASE_HOLD` is
+      false, orchestrator) or by hand by the owner's local session. It is not published.
+    - `sdk@1.0.0-alpha.2` stays a draft (cut only by hand).
+    - **Not deployed.** The deploy of 0.10.9.0 is the owner's (local session) and has not
+      happened; no deployment record exists.
 - **Landing (from 2026-12-07).** The owner's local session opens and merges the remaining pull
   requests from the landing queue `exponetdb-docs/14-roadmap/maturation/landing/READY.md`. The
   queue is on the branch `release/maturation-landing`, which is never merged. A row is merged
@@ -812,7 +831,7 @@ has not been planned yet. It is recommended (§11.1).
 - **Deployment is the owner's.** Merging never deploys (D-13). The initiative's sessions touched no
   real host, and used no ExponetDB, Coolify, Supabase or REOSA connector. The owner's local
   session deployed release 1: `exponetdb` 0.10.7.0 on `reos-01` and node agent 0.8.0 on
-  `reos-db-01`, as recorded in [`2026-12-07-reos-01-exponetdb-0.10.7.0.md`](../../12-operations/deployments/2026-12-07-reos-01-exponetdb-0.10.7.0.md) (§9, release train). Release 2 is not deployed.
+  `reos-db-01`, as recorded in [`2026-12-07-reos-01-exponetdb-0.10.7.0.md`](../../12-operations/deployments/2026-12-07-reos-01-exponetdb-0.10.7.0.md) (§9, release train). Release 2 (`exponetdb@0.10.9.0`) is published but not deployed.
 - **Owner follow-ups from the release-1 rollout record:**
   - Give the worker its 130 s stop grace period. Coolify does not pass `--stop-timeout 130`, so
     `StopTimeout` stays 30 s, against VC-043 and `upgrades.md` §1.1, step 4.
@@ -825,7 +844,8 @@ has not been planned yet. It is recommended (§11.1).
     `exponetdb,cli,node-agent`, dry run first). The owner's local session deploys it on
     `reos-01`.
   - **Release 2:** cut automatically by the green `ci` push run of the WEB-1 merge, which
-    carries `release: now`.
+    carries `release: now`: `exponetdb@0.10.9.0` only; `cli@0.8.0` waits for the daily cut or a
+    cut by hand.
   - This report merges after that cut, without a label.
   - The SDK is cut only by hand.
 - **For the next deploy:**
@@ -848,8 +868,8 @@ has not been planned yet. It is recommended (§11.1).
 | P0 | None known: no review left a P0 open, and no walkthrough found one. | — |
 | P1 | **Five branches still to land.** Each merges `main` once more, and the MCP tool versions, the bundle `dependsOn` chain (APR's bundle now depends on BG's last one) and the replay transcripts must be re-pinned at each step. A slip breaks `golden:history` or the Control Store upgrade. | Keep the order (BG-UI, APR, ACC, MIG, WEB-1). Before each merge, run `golden:history origin/main`, `registry-schema.int` and the web build with budgets. |
 | P2 | GitHub Actions stalled from 19:13 to about 21:10 UTC on 2026-12-07, during a GitHub Actions disruption. The merge of #106 has no `ci` push run of its own; its code was tested by the green run of #107 on top of it. | Watch the `main` push runs after each merge, not only the PR runs. |
-| P1 | **The release cut is automatic on the last merge.** A red `main` (§8.2 shows four red push runs in two days) blocks or delays the cut, and the four-part version has never been cut for real. | Set `RELEASE_HOLD=false` only after the last branch is green on `main`; check the draft notes before the final merge. |
-| P2 | Release 1 runs on `reos-01`; release 2 has never run on a real installation. Several provisional decisions are live behavior now. The worker's stop grace period stays 30 s, so a redeploy during a running step cuts it, and the step is reconciled after the restart. | Owner check of §10.1. Set the worker's stop timeout to 130 s (VC-043), and deploy release 2 with a deployment record. |
+| P1 | **The release cut is automatic on the last merge.** A red `main` (§8.2 shows four red push runs in two days) blocks or delays the cut, and the release train's automatic cut has run once (`exponetdb@0.10.9.0`); its label rule is per component, so `cli@0.8.0` was left as a draft. | Set `RELEASE_HOLD=false` only after the last branch is green on `main`; check the draft notes before the final merge. |
+| P2 | Release 1 runs on `reos-01`; release 2 (`exponetdb@0.10.9.0`, published) has never run on a real installation. Several provisional decisions are live behavior now. The worker's stop grace period stays 30 s, so a redeploy during a running step cuts it, and the step is reconciled after the restart. | Owner check of §10.1. Set the worker's stop timeout to 130 s (VC-043), and deploy release 2 with a deployment record. |
 | P2 | The incident role that reads rows also writes schemas on production. | Decide OD-96. |
 | P2 | Some fixes after the last review were checked only by the orchestrator: STAB and WEB-2 (single-round reviews), the CI isolation and the test races, the BG-UI/DBX combination. | A short independent delta review before the deploy. |
 | P2 | Two `main` failures found by this report (§8.2) were test-isolation and measurement causes, fixed in tests by #106. | Watch the `main` push runs after each merge, not only the PR runs. |
