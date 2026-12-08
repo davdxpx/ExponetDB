@@ -22,7 +22,7 @@ RUN EXPONETDB_BUILD_COMMIT="${EXPONETDB_BUILD_COMMIT}" bun run --cwd apps/server
 
 FROM node:24.22.1-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS runtime
 ARG EXPONETDB_BUILD_COMMIT=unknown
-ARG EXPONETDB_VERSION=0.10.7.0
+ARG EXPONETDB_VERSION=0.10.9.0
 LABEL org.opencontainers.image.title="exponetdb" \
       org.opencontainers.image.description="ExponetDB Control Plane: serve, worker and gateway from one image" \
       org.opencontainers.image.version="${EXPONETDB_VERSION}" \
