@@ -4,16 +4,15 @@ Kept by the orchestrating session; read by the owner's local session, which open
 **Merge a branch only when its PR head equals the verified head below.** A row without a verified head
 is not ready. This branch (`release/maturation-landing`) is never merged.
 
-## Release 1 is published and deployed; next: release 2 (2026-12-07, 23:00 UTC)
+## Release 2 is published (2026-12-08, 00:04 UTC); next: row 7 and the deploy
 
-- Release 1 (exponetdb 0.10.7.0, cli 0.7.0, node-agent 0.8.0; release commit `f335113d`) is deployed on reos-01. Record: #108 (`87c18206`). Node agent 0.8.0 on reos-db-01: #109 (`ddab23ea`).
-- **Now (the owner asked to bring everything onto `main`):** open rows 5 and 6 together, so both PRs run CI in parallel.
-  - Merge row 5 first, then row 6, each at its verified head, once its checks are green.
-  - Both merge cleanly into `ddab23ea`. Row 6 contains row 5's head `607284af`, so it needs no new head after row 5 lands.
-  - Add `release: now` to row 6 before merging it. It is a `feat` merge and is counted for exponetdb, so the label releases.
-- When the `ci` push run of row 6's merge is green, the train cuts release 2 automatically. Verify it as in release 1: the exponet-bot commit, the tags, and the SDK still a draft.
-  - If the cut does not happen, use a manual cut as for release 1, with the components the drafts show.
-- Row 7 (the final report, documentation only, no label) becomes ready after the cut, once the release 2 tags are written into it. Then deploy release 2 (Part C), as for release 1.
+- **exponetdb 0.10.9.0** is published. Release commit `8cf7c751eda51f3daf9e7eb70122f12a4a820f5a` by exponet-bot, verified, parent `ac6fab9d` (#111). It changes only `Dockerfile`, `apps/server/CHANGELOG.md` and `apps/server/version.json` (0.10.9.0).
+- Its CI gate was the green `ci` push run 47946660842 of `ac6fab9d`. The release commit is `[skip ci]`, so for the deploy's CI check, count that parent run (as for release 1).
+- **cli 0.8.0 is still a draft.** #111's `release: now` counts only for exponetdb (per-component rule). Either let the daily cut at 04:17 UTC release it (`RELEASE_HOLD` must stay `false`), or cut it by hand now: workflow `release`, `command` = `cut`, `components` = `cli`, dry run first. The SDK stays a draft.
+- **Deploy (Part C):** exponetdb 0.10.9.0 as for 0.10.7.0. Build the image from `git archive 8cf7c751`. The labels are `org.opencontainers.image.revision` = `8cf7c751eda51f3daf9e7eb70122f12a4a820f5a` and `org.opencontainers.image.version` = `0.10.9.0`.
+  - Release 2 adds no Control Store bundle (#110 and #111 add none), so `control-store status` should show nothing pending. Still take the dump and run the migration step as the card says.
+  - The node agent stays 0.8.0.
+- **Row 7** (the final report) becomes ready once the tags are written into it and its head is verified here. It is documentation only and carries no label.
 
 | # | Release | Branch | Verified head (full SHA) | PR title | PR body | Labels to add | State |
 |---|---|---|---|---|---|---|---|
