@@ -252,6 +252,8 @@ remaining window is the few milliseconds between that read and the write).
 | a successful CI run of a push to `main` | every automatic component with a pending merge labeled `release: now` or `security`, or titled `security:` (derived from all pending merges, not from the merge that triggered the run) | deferred while held |
 | `workflow_dispatch` command `cut` | the chosen components (`all`: every pending one, the SDK included) | ignored (stated in the summary) |
 
+**[DECIDED]** `release: now` and `security` count only on a merge that changes the component's version (a fix, feature or breaking change); on a `test`, `docs` or `chore` merge the label releases nothing, so label a counted merge or cut by hand.
+
 **Hold.** The repository variable `RELEASE_HOLD=true`, or any open issue
 labeled `release: hold`, holds automatic cuts; the drafts say so. Close the
 issue or clear the variable to release again.

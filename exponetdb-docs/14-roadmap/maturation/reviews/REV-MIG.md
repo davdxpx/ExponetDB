@@ -896,3 +896,309 @@ No real host was contacted.
 
 I started the Docker daemon and test containers again. No real host was
 contacted.
+
+## Round 6: the delta since round 5 (`f499a2c`)
+
+| | |
+|---|---|
+| Reviewed | `feat/maturation-migration-authoring` at `f499a2c`: `552c4a4`, `0d8de74`, `d2bdafd`, `6b9e0fd`, `4619707` and the merge with `main` `99815b6` |
+| Method | Code read; the classification checked by calling `statementFailure` directly on the branch's source; suites below |
+
+### Verdict, round 6
+
+**Merge after one small fix (R6-1, P2).** No P0 or P1. The rest holds:
+- the live-ledger evidence order opens no new time-of-check/time-of-use gap;
+- the dedupes with AGT are lossless;
+- frozen contracts and golden history are untouched.
+
+| Id | Sev | Status | Short |
+|---|---|---|---|
+| R6-1 | P2 | CONFIRMED | A statement timeout is reported as `failureKind: transient` with `retry` first |
+| R6-2 | P3 | CONFIRMED | Other class-level misfits: 40002 `transient`; 25006 `read_only_sql_transaction` (a standby or read-only target: environment) is `definition`, so revise/discard are offered for a correct bundle |
+| R6-3 | P3 | CONFIRMED | The rollback analysis states `rewriteRisk: []` for every `down.sql`, and `agreement` is true whenever the observed class is known |
+
+### R6-1 A statement timeout reads as transient (P2)
+
+**Where.** `packages/migrations-engine/src/sqlstate.ts`, `KIND_BY_CLASS['57']`
+is `transient`. `packages/postgres/src/errors.ts:243-248` maps 57014 to
+`QUERY_TIMEOUT` with reason `statement_timeout`. The executor reports it as
+`MIGRATION_EXECUTION_FAILED` with SQLSTATE 57014, and `statementFailure`
+(`packages/application/src/views.ts`) classifies by SQLSTATE alone.
+
+**Evidence** (`statementFailure('not_applied', 'MIGRATION_EXECUTION_FAILED', s, false)`
+on the branch):
+
+```
+57014 {"condition":"query_canceled","failureKind":"transient","nextSteps":["retry","revise","discard"]}
+40002 {"condition":"transaction_rollback","failureKind":"transient","nextSteps":["retry","revise","discard"]}
+25006 {"condition":"read_only_sql_transaction","failureKind":"definition","nextSteps":["revise","discard"]}
+```
+
+**Why P2.** The contract defines `transient` as "running it again unchanged
+can succeed". A statement that ran into the bundle's own `statementTimeout`
+(default 15 minutes), typically a rewrite or a validation scan on a large
+table, will run into it again unchanged. Its locks were held for the whole
+timeout. Telling an agent or a person to retry it first invites a second
+outage window of the same length on the same table. Lock timeouts (55P03 and
+the `lock timeout` 57014 variant) are correctly transient.
+
+**Fix.** Keep the timeout reason with the failure: the executor knows the
+`TargetError` reason `statement_timeout`. Classify it as its own kind or as
+`environment` (raise `statementTimeout` or run it off-peak), with `revise`
+first and `retry` last. Alternatively, map 57014 to `unknown` (retry last)
+when the reason is not known. Add a unit test for 57014 with a statement
+timeout and for the lock-timeout 57014.
+
+### R6-2 and R6-3 (P3)
+
+- **40002** (`transaction_integrity_constraint_violation`) is class 40 but
+  not retryable. PostgreSQL rarely raises it (deferred violations are
+  reported as 23xxx), so this is a note only.
+- **25006.** On a target that turned read-only, the bundle is not at fault,
+  so the kind should be `environment` (`KIND_BY_CODE`).
+- **Rollback analysis** (`rollback.ts` `rollbackAnalysis`):
+  - `rewriteRisk: []` is constant, though a `down.sql` with `ALTER COLUMN …
+    TYPE` rewrites the table (the per-statement `rewrite` field is right, but
+    the summary list is not filled);
+  - `agreement: observed !== 'unknown'` is not an agreement between the
+    declared and the observed class.
+
+  Both are display-only. The rollback's policy facts use the same lock
+  computation, and autocommit-only statements are refused (`rollback.ts:188`).
+
+### What holds
+
+- **The failure-kind table otherwise.** Lock timeouts, deadlocks and
+  serialization failures (55P03, 40P01, 40001) are `transient`. Class 42,
+  for example 42P01, is `definition`. Classes 22 and 23 are `data`. Retry is
+  never offered for definition or data errors. A partially applied
+  non-transactional bundle still gets only `resume`.
+- **The live evidence order.** `evidenceSequence` now reads the evidence
+  target's live ledger once, and the same read feeds `collectEvidence`
+  (`alreadyRead`), so order and evidence come from one source; my round-5
+  R5-1 is fixed. If the read fails, the order is `null` (graph order) and
+  the evidence rule reads again and reports the evidence target as
+  unreachable. Plan to apply: the order is part of `content.migrations`
+  (hash-bound), and apply re-checks the evidence bindings live. Rollback is
+  last-in-first-out and a reverted id cannot be planned again (both round
+  5), so no change on staging between plan and apply can leave a valid plan
+  with an unproven order.
+- **The dedupes with AGT.**
+  - N5: MIG's `reasonFrom: 'state'` keeps every per-state text. AGT's
+    canceled wording, "already canceled and never ran", is true, because the
+    `canceled` state allows only apply `not_started`.
+  - N9: AGT's top-level `PlanExplanation.findings` with MIG's `file` and
+    `statementIndex`; `message` and `remediation` are marked untrusted, at
+    most 20. Nothing of MIG's earlier per-denial list is lost.
+  - `releaseIdempotent` still expires instead of deleting.
+- **Contracts and golden history.** `golden:history origin/main` (now
+  `7696ca6`): 453 vectors unchanged, 21 frozen Control Store bundles
+  byte-identical, 128 MCP tool versions unchanged, 6 newly pinned
+  (operation_get/list/cancel and plan_apply v7, migration_verify v8,
+  plan_explain v3). `failureKind` and `strongestLock` are optional additive
+  fields. `verify:generated` is up to date.
+
+### Commands, round 6 (2026-12-06, on `f499a2c`)
+
+| Command | Result |
+|---|---|
+| `bun run typecheck` / `check` / `boundaries` | pass / 2 672 files, no fixes / hold |
+| `bun run golden:check` / `golden:history origin/main` | 16 files locked / intact (see above) |
+| `bun run verify:generated` / `secrets` | up to date / no secrets in 3 789 tracked files |
+| `packages/migrations` unit | 464 passed |
+| `packages/migrations-engine` unit / integration | 91 / 303 passed (25 files) |
+| `packages/operations` unit / integration | 17 / 64 passed |
+| `packages/policy` / `application` / `contracts` unit | 142 / 102 / 236 passed |
+| `apps/server` unit / integration | 239 / 545 passed (39 files) |
+
+I restarted the Docker daemon and test containers. No real host was
+contacted.
+
+## Round 7: R6 fixes (`9b5445a`)
+
+| | |
+|---|---|
+| Reviewed | `feat/maturation-migration-authoring` at `9b5445a` (one commit on `f499a2c`) |
+| Method | Code read; `statementFailure` called directly on the branch's source for 12 SQLSTATE and error-code pairs; suites below |
+
+### Verdict, round 7
+
+**Merge.** R6-1 is fixed and the P3s are handled. No P0, P1 or P2 is open.
+Two P3 notes remain (R7-1, R7-2).
+
+### R6-1 and the classification table
+
+The table as it now stands, from `statementFailure('not_applied', <errorCode>, <sqlstate>, false)`:
+
+| errorCode / SQLSTATE | failureKind | nextSteps |
+|---|---|---|
+| EXECUTION_FAILED 57014 (statement timeout) | environment | revise, discard, **retry last** |
+| LOCK_TIMEOUT 57014 (lock-timeout message) / 55P03 | transient | retry first |
+| EXECUTION_FAILED 40P01 / 40001 | transient | retry first |
+| EXECUTION_FAILED 40002 | data | no retry |
+| EXECUTION_FAILED 40003 | unknown | retry last |
+| EXECUTION_FAILED 25006 | environment | retry first |
+| EXECUTION_FAILED 57P01 (admin_shutdown) | transient | retry first |
+| EXECUTION_FAILED 53100 (disk_full) | environment | retry first |
+| EXECUTION_FAILED XX000 | unknown | retry last |
+| EXECUTION_FAILED 42P01 | definition | no retry |
+
+**Against PostgreSQL's SQLSTATE classes.**
+- **57014.** A migration statement can raise it only through
+  `statement_timeout`, or through a cancel such as the engine's own. A lock
+  wait reaches the engine as `MIGRATION_LOCK_TIMEOUT`
+  (`packages/postgres/src/errors.ts:238-248`, `lockPath === 'migration'`),
+  so the code-level override is sound.
+- **Class 40.** 40001 and 40P01 retry. 40002 is not retryable and is `data`;
+  40003 is `unknown`.
+- **Class 57.** 57P01 to 57P03 and 57P05 are interruptions and fit
+  `transient`; 57P04 is `environment`.
+- **25006.** A read-only (standby) target: `environment`.
+
+No non-retryable state is `transient`.
+
+**R7-1 (P3, cosmetic).** `condition` for 40002, 40003 and 57P01 is the class
+name (`transaction_rollback`, `operator_intervention`), because
+`CONDITIONS` has no entry for those codes. `failureKind` is right.
+
+### The size read in the rollback planner
+
+- **Read-only and bounded.** `readTargetState(…, { sizes: true })` runs in
+  `opened.session.readOnly(…, { statementTimeoutMs: 60_000 })` on the
+  observer connection. It is the same catalog query (`relationSizes`, plus
+  `provenNotNullColumns`) that every apply plan already runs, and it never
+  writes.
+- **Unknown stays unknown.** A relation the read does not have gives
+  `bytes: null, rows: null` with `estimate: true`. Unqualified names resolve
+  through the bundle's `searchPath`.
+- **R7-2 (P3).** If the size read itself fails (a statement timeout on a very
+  large catalog, a permission change), the rollback plan fails with the
+  error; it does not fall back to an unknown size. Rollback planning had no
+  such dependency before this commit, and it is the path used during
+  incidents. It behaves the same as apply planning, so it is not a defect.
+  Suggestion: catch the size read in the rollback planner and continue with
+  an empty map (every `rewriteRisk` entry `null`). Note also that a rewrite
+  statement's other locks (for example a referenced table) are listed in
+  `rewriteRisk` too: an over-report, never an under-report.
+
+### Removing `agreement`
+
+The rollback `perMigration` analysis exists only on this branch (`4619707`
+is not an ancestor of `origin/main`). Plans serve `change.analysis` as
+`JsonValueSchema` (`resources.ts`, plan view), so no frozen or released
+contract describes it, and `golden:history` is intact. The Web App reads
+`agreement` defensively (`plan-model.ts:136` checks `typeof === 'boolean'`;
+`review-model.ts:165` compares `=== false`), so a missing value shows no
+disagreement. Residual note: the rollback's `perMigration` entry is no
+longer a valid `MigrationAnalysisSchema` (`agreement` is required there,
+and `declared` may now be `unknown`, which `CompatibilityClassSchema` does
+not allow). Nothing parses it with that schema today. A typed client that
+reuses the apply schema for rollback plans would reject it, so a separate
+`RollbackAnalysis` schema, or an optional `agreement`, would make this
+explicit.
+
+### Commands, round 7 (2026-12-07, on `9b5445a`)
+
+| Command | Result |
+|---|---|
+| `bun run typecheck` / `check` / `boundaries` | pass / 2 672 files, no fixes / hold |
+| `bun run golden:check` / `golden:history origin/main` | 16 files locked / intact against `57e6f03`: 453 vectors and 21 frozen bundles unchanged; 128 MCP tool versions unchanged, 6 newly pinned |
+| `bun run verify:generated` / `secrets` | up to date / no secrets in 3 789 tracked files |
+| `packages/migrations-engine` unit / integration | 91 / 303 passed (25 files) |
+| `packages/operations` unit / integration | 17 / 64 passed |
+| `packages/application` / `contracts` unit | 103 / 236 passed |
+| `apps/server` unit / integration | 239 / 545 passed (39 files) |
+
+No real host was contacted.
+
+## Round 8: R7 fixes (`d130cb8`)
+
+| | |
+|---|---|
+| Reviewed | `feat/maturation-migration-authoring` at `d130cb8` (one commit on `9b5445a`) |
+| Method | Code read; suites on the branch head; the performance test five times on the branch and five times on `origin/main`; a local trial merge of `origin/main`, not kept |
+
+### Verdict, round 8
+
+**Merge, after bringing the branch up to date with `main`.** No P0, P1 or P2
+in the change. The branch is behind `origin/main` (`9afc6cf`; #99 pinned
+`plan_withdraw` version 5). On the branch as it stands,
+`golden:history origin/main` fails with "plan_withdraw version 5 of the base
+was removed". A trial merge of `origin/main` auto-merges
+`mcp-tool-versions.json`. After it `golden:history` is intact (138 versions
+unchanged, 6 newly pinned) and `verify:generated` is up to date. The one
+conflict is the replay transcript
+`packages/testkit/fixtures/mcp-replay/refusals.legacy.jsonl`, which has to be
+re-recorded after the merge. This is a merge step, not a defect of the commit.
+
+### R7-2: the size read on its own connection
+
+- **Gating unchanged.** `readTargetState(…, { sizes: false })` again feeds
+  every check that gates the rollback: the ledger, `assertWritable`, the
+  latest-migration rule and the dependents. The sizes come from
+  `rollbackSizes` on a second observer connection
+  (`rollback-sizes/<target>`, read-only, 10 s statement timeout), and only
+  `rollbackAnalysis` uses them.
+- **The window between the two reads.** It only matters for the estimate: a
+  relation that grows or shrinks in the seconds between the reads changes a
+  number marked `estimate: true`. Nothing that decides the plan is read
+  twice. The connector checks the target's identity on the second connection
+  as on the first, and a mismatch (`MigrationError`) gives `unknown`.
+- **Unknown is reported as unknown.**
+  - A `TargetError` (timeout, connection, permission) gives
+    `sizes: { status: 'unknown', reason }`, with the reason restricted to
+    `^[a-z][a-z0-9_]{0,63}$`.
+  - `RegistryError` and `MigrationError` give `unreadable`.
+  - Anything else is rethrown, which is correct for a programming error.
+  - Every `rewriteRisk` entry then has `bytes: null, rows: null`.
+  - The Web App renders null as "about an unknown number of rows, size not
+    known (estimate)" (`packages/ui-data/src/plan/plan-analysis-block.tsx:340`),
+    never as zero. It does not show `sizes.reason`, which is acceptable.
+
+### The new contracts
+
+`RollbackMigrationAnalysisSchema` and `RollbackPlanAnalysisSchema` are new
+definitions. No frozen or released schema changes, and plans still serve
+`change.analysis` as `JsonValueSchema`. `verify:generated` is up to date,
+and no MCP tool digest changed in this commit: `golden:history` against the
+merged `main` shows only the 6 versions pinned in earlier rounds.
+
+### R7-1
+
+The condition names for 40002, 40003 and 57P01, and their neighbours, are
+now specific, and the unit tests pin them.
+
+### `http-performance.int.test.ts`
+
+- **Reproduced.** On the branch head it passed 3 times and failed 2 of 5
+  times: "serves the sampled statement statistics with the sampler state",
+  `expected undefined to match object { calls: 12 }`.
+- **Not caused by this branch.** On `origin/main` (`9afc6cf`) the same test
+  then failed 5 of 5. The branch changes neither the diagnostics package nor
+  the test.
+- **Cause.** The shared PostgreSQL 17 test container's
+  `pg_stat_statements` is saturated: 4 789 entries against
+  `pg_stat_statements.max = 5000`, with 139 deallocations since the
+  container's last restart, after the full suites ran. A statement first seen
+  at one call is a prime eviction candidate between the test's two samples.
+  The test takes the `withStatementStatistics` lock against resets, but not
+  against eviction.
+- **Fix, for the test owner.** Call `pg_stat_statements_reset()` at the
+  start of the locked section (the lock already serializes it), or raise
+  `pg_stat_statements.max` in the test container.
+
+### Commands, round 8 (2026-12-07, on `d130cb8`)
+
+| Command | Result |
+|---|---|
+| `bun run typecheck` / `check` / `boundaries` | pass / 2 672 files, no fixes / hold |
+| `bun run golden:check` | 16 files, all locked |
+| `bun run golden:history origin/main` | **fails** on the branch as is (`plan_withdraw` 5 of `main` `9afc6cf` missing: the branch is behind); after a trial merge of `origin/main`: intact, 138 versions unchanged, 6 newly pinned |
+| `bun run verify:generated` / `secrets` | up to date / no secrets in 3 789 tracked files |
+| `packages/migrations-engine` unit / integration | 91 / 303 passed |
+| `packages/operations` unit / integration | 17 / 64 passed |
+| `packages/application` / `contracts` unit | 104 / 236 passed |
+| `apps/server` unit / integration | 239 / 545 passed (39 files) |
+| `http-performance.int.test.ts` × 5 | branch: 3 passed, 2 failed; `origin/main`: 5 failed (environmental, above) |
+
+No real host was contacted.

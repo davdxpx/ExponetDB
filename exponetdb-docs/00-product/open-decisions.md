@@ -97,7 +97,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-76 | The set of rules break-glass may override (maturation BG) | **open**; provisional decision D-4 built | (a) the code's set (five tagged rules), never an approval requirement, never the critical cooling period, the documents corrected to the code; within it D-19: no grant for connection plans, the terminate statement never ends replication or backup sessions; (b) a wider set | nothing blocked; default (a) is built | yes, (a) recommended |
 | OD-77 | Numeric defaults of break-glass (maturation BG) | **open**; provisional decision D-5 built as policy parameters | (a) as built: risk tiers elevated 120 min / 10 uses, high 60 / 5, critical 30 / 3, degraded 30 / 3; default 1 use (D-17); one active grant per person and target; 4 activations and 360 grant-minutes per day; review due at the end, overdue after 7 days; escalation after 15 minutes; (b) other values (owner-only parameter changes) | nothing blocked; default (a) is built | yes |
 | OD-86 | Verify-check details are target data | **open** (provisional default taken 2026-12-05, D-MIG-5) | on production a failing check's `detail` only for a person who may read production rows (`data.read`, `humans_only` for agents, no sensitive columns on the target); a marker for everyone else; nonprod unchanged | nothing (the default is built) | yes |
-| OD-87 | The promotion stream for a person bound to one target | **open** (2026-12-06, maturation round 2, UXT-1 N-03) | (a) as built: a project read, NOT_FOUND without project access, the Web App explains; (b) the stream filtered to the targets the caller reads; (c) PERMISSION_DENIED with who may promote, for a caller who reads a target of the project | nothing | yes |
+| OD-87 | The promotion stream for a person bound to one target | **decided** 2026-12-07 by the orchestrating session under the owner's delegation ([D-26](../14-roadmap/maturation/decisions.md)): (b); implementation is a follow-up (raised 2026-12-06, maturation round 2, UXT-1 N-03) | (a) as built: a project read, NOT_FOUND without project access, the Web App explains; (b) the stream filtered to the targets the caller reads; (c) PERMISSION_DENIED with who may promote, for a caller who reads a target of the project | nothing | yes |
 | OD-70 | Control Store disk and bundle ingest | **decided** 2026-11-02, see the section (verification campaign VC-001, S6-D2, C1-D2) | built for confirmation: every ingest audited, 64 MiB per identity per 24 h; open: the quota value, disk thresholds and a disk component in installation health, restart policy and a WAL volume, an audited purge of never-planned revisions despite the append-only rule, a general REST rate limit, P0 or P1 | confirm the built part; warn at 80 % and refuse ingest at 90 % from a configured volume size; purge only revisions no plan references, human-only with re-authentication; P1 |
 | OD-78 | Four eyes through one's own agent (maturation SEC-03) | open (2026-12-05); nothing is built | (a) with `approval.self-approval` set to `allowed: false`, the plan's person counts as self whatever client proposed the plan (a new `same_person` column in an additive bundle, rule version 2); the default `allowed: true` and OD-9 stay as they are | nothing (only an owner who sets `allowed: false` is affected) | yes |
 | OD-79 | Targeted lockout of a known account (maturation SEC-09) | open (2026-12-05); nothing is built | (b) a lockout bars only the password factor: an enrolled passkey still signs in during the 15 minutes; recheck with OD-21 | nothing | yes |
@@ -111,10 +111,10 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-91 | Class of decommissioning a **non-production** target (UXT-2 F5) | **open**, proposal | `target.decommission` is `critical` (two typed strings, human only) on every tier although its page says it changes nothing in the database; proposal: `high` for a nonprod target, `critical` stays for production. Lowers a requirement: owner only, not done | nothing blocked | yes |
 | OD-92 | A plan for credential submissions (UXT-2 F5) | **open**, proposal | submitting a role password through the write-only endpoint needs no plan and no confirmation although a wrong value can cut the worker off; proposal: show what it replaces and confirm in the Web App (raising only; a plan would change the write-only flow, so it is asked first) | nothing blocked | yes |
 | OD-93 | Typing the same subject at apply and at approve (UXT-4 F10) | **open**, proposal | two persons each type the target path; the server binds the plan hash, the typed text is a misclick guard; proposal: the approver confirms with the checklist and the shown hash and types nothing when the approver is not the applier. Lowers a UI guard: owner only, not done | nothing blocked | yes |
-| OD-94 | Recovery after a failed or expired approved operation (UXT-4 task 3) | **open**, proposal | after a failure the whole ceremony repeats (new plan, new approval, new typed confirmation); the approval cannot carry over to a new plan hash (operations-engine.md §6). Proposal: a "Plan this again" action that re-plans the same content against the current state; the person may apply and self-approve in one step (D-7) and use one authorization window (D-8) for several re-plans; a second approver still decides anew | nothing blocked | yes |
-| OD-97 | The requester's display name on the approval queue for approvers without `access.read` (OD-8 (a); REV-APR round 4) | **open**, owner question | `GET /approvals` gives every approver (`plans.approve`, Web App session) the requester's display name (never an email) beside the pseudonym `human #n`, also an approver who lacks `access.read`; every other read shows names only with `access.read` in a Web App session. Options: (a) keep the name for approvers, (b) label only, like the other reads. **Default (a), as built**: an approver must know whose change they approve. Not changed silently; see [§ OD-97](#od-97-the-requesters-name-on-the-approval-queue) | nothing blocked | yes |
-| OD-98 | Lock risk of a metadata-only `ADD COLUMN` on production | **open** (2026-12-06, maturation round 2, UXT-5 N8; D-MIG-7) | (a) keep `high` and the approval (default, built); (b) `medium` when the column is metadata-only and the bundle's `lockTimeout` is short; (c) `medium` for every metadata-only `ADD COLUMN` | nothing | yes |
-| OD-101 | Scope of the session conditions of target health (maturation CI-ROOT) | **open** (2026-12-07) | conditions from the sessions of the whole server, as built; recommendation (b): judge `idle_in_transaction`, `long_running`, `stalled_sessions` and `lock_waits` on the target's own database and keep the server-wide ones (connections, a transaction that holds back the server's horizon) as their own conditions; `xid_age_high` is already per database | nothing | yes |
+| OD-94 | Recovery after a failed or expired approved operation (UXT-4 task 3) | **decided** 2026-12-07 by the orchestrating session under the owner's delegation of 2026-12-07 ([D-27](../14-roadmap/maturation/decisions.md)): yes, the proposal; implementation is a follow-up | after a failure the whole ceremony repeats (new plan, new approval, new typed confirmation); the approval cannot carry over to a new plan hash (operations-engine.md §6). Proposal: a "Plan this again" action that re-plans the same content against the current state; the person may apply and self-approve in one step (D-7) and use one authorization window (D-8) for several re-plans; a second approver still decides anew | nothing blocked | yes |
+| OD-97 | The requester's display name on the approval queue for approvers without `access.read` (OD-8 (a); REV-APR round 4) | **decided** 2026-12-07 by the orchestrating session under the owner's delegation ([D-29](../14-roadmap/maturation/decisions.md)): (a), as built | `GET /approvals` gives every approver (`plans.approve`, Web App session) the requester's display name (never an email) beside the pseudonym `human #n`, also an approver who lacks `access.read`; every other read shows names only with `access.read` in a Web App session. Options: (a) keep the name for approvers, (b) label only, like the other reads. **Default (a), as built**: an approver must know whose change they approve. Not changed silently; see [§ OD-97](#od-97-the-requesters-name-on-the-approval-queue) | nothing blocked | yes |
+| OD-98 | Lock risk of a metadata-only `ADD COLUMN` on production | **decided** 2026-12-07 by the orchestrating session under the owner's delegation ([D-30](../14-roadmap/maturation/decisions.md)): (a), as built (raised 2026-12-06, maturation round 2, UXT-5 N8; D-MIG-7) | (a) keep `high` and the approval (default, built); (b) `medium` when the column is metadata-only and the bundle's `lockTimeout` is short; (c) `medium` for every metadata-only `ADD COLUMN` | nothing | yes |
+| OD-101 | Scope of the session conditions of target health (maturation CI-ROOT) | **decided** 2026-12-07 by the orchestrating session under the owner's delegation ([D-32](../14-roadmap/maturation/decisions.md)): (b); implementation is a follow-up | conditions from the sessions of the whole server, as built; recommendation (b): judge `idle_in_transaction`, `long_running`, `stalled_sessions` and `lock_waits` on the target's own database and keep the server-wide ones (connections, a transaction that holds back the server's horizon) as their own conditions; `xid_age_high` is already per database | nothing | yes |
 
 ---
 
@@ -2232,8 +2232,13 @@ History:
 
 ## OD-96. A built-in incident role that reads rows and nothing more
 
-- **Status.** OPEN (raised 2026-12-06 by the maturation workstream ACC, round-2 walkthrough
-  UXT-3 N-1). Nothing is built; the disclosure below is.
+- **Status.** DECIDED 2026-12-07 by the orchestrating session under the owner's delegation of
+  2026-12-07 ([D-28](../14-roadmap/maturation/decisions.md); the owner's words in the
+  initiative's `status.md`): option (a), a built-in `data_reader` role (`targets.read`,
+  `schema.read`, `diagnostics.read`, `data.read`) in an additive bundle, offered by the incident
+  preset. Reason: least privilege for reading rows during an incident. Until it ships, (b) with
+  the disclosure applies, as built. Implementation is a follow-up. (Raised 2026-12-06 by the
+  maturation workstream ACC, round-2 walkthrough UXT-3 N-1.)
 - **Question.** **[OBSERVED]** The only built-in role below `admin` that reads rows is
   `developer`. It also carries `migrations.plan` and `migrations.apply`. So the incident preset
   "read the failing rows on production" grants schema-change authority on that production target
@@ -2254,8 +2259,11 @@ History:
 
 ## OD-100. Rotation of ExponetDB's own password on an external cluster
 
-- **Status.** OPEN (maturation DBX, 2026-12-05). A default is built (option (a)); (b) waits for
-  the owner.
+- **Status.** DECIDED 2026-12-07 by the orchestrating session under the owner's delegation of
+  2026-12-07 ([D-31](../14-roadmap/maturation/decisions.md)): option (a), as built. Reason: (b),
+  self-rotation by the worker, would add a network write path (role DDL) from the Control Plane
+  to targets, which is declined for V1 (C-4); the staged rotation already removes the outage
+  window for ExponetDB's own reads to at most one verification round.
 - **Question.** **[OBSERVED]** (UXT-2 F7) On an external cluster (no node agent) a person
   rotates the password of an ExponetDB role by hand in two steps (change it in PostgreSQL, then
   hand it over), and ExponetDB's logins as that role fail in between. The role's password is a
@@ -2283,9 +2291,15 @@ History:
   login to run one statement; ExponetDB's reads as the role can fail for up to 30 s after it.
 ## OD-101. Scope of the session conditions of target health
 
-- **Status.** OPEN (raised 2026-12-07 by the maturation workstream CI-ROOT,
-  [report](../14-roadmap/maturation/reports/CI-ROOT.md) §1). Nothing changes until the owner
-  decides; the behavior below stays as built.
+- **Status.** DECIDED 2026-12-07 by the orchestrating session under the owner's delegation of
+  2026-12-07 ([D-32](../14-roadmap/maturation/decisions.md); the owner's words in the
+  initiative's `status.md`): option (b). `idle_in_transaction`, `long_running`,
+  `stalled_sessions` and `lock_waits` are judged on the target's own database; connections and a
+  horizon-holding session stay server-scoped, as their own condition; `datname` is added to the
+  session notes. Reason: a target's page must point at its own database, while connection slots
+  and the cleanup horizon really are the server's. Until it is implemented (a follow-up), (a)
+  applies with the scope named. (Raised 2026-12-07 by the maturation workstream CI-ROOT,
+  [report](../14-roadmap/maturation/reports/CI-ROOT.md) §1.)
 - **Question.** **[OBSERVED]** The activity read of the health sampler
   (`packages/postgres/src/probes.ts`, `ACTIVITY`) reads `pg_stat_activity` of the whole server,
   every database. A target is a database, but `idle_in_transaction`, `long_running`,
@@ -2579,6 +2593,14 @@ History:
 
 ## OD-87. The promotion stream for a person bound to one target
 
+**[DECIDED]** 2026-12-07 by the orchestrating session under the owner's
+delegation of 2026-12-07 ([D-26](../14-roadmap/maturation/decisions.md); the
+owner's words in the initiative's `status.md`): option (b). The stream is
+given to any caller who reads a target of the project, filtered to the
+targets the caller reads; environments without a visible target read as
+having none, without a count. Until it is implemented (a follow-up), (a)
+applies as built.
+
 - **Added.** 2026-12-06 (maturation round 2, walkthrough UXT-1 N-03).
 - **Question.** A developer bound to the staging target only gets
   `NOT_FOUND` for the project's promotion stream
@@ -2805,8 +2827,12 @@ The workstream took these defaults; each is reversible in code:
 
 ## OD-97. The requester's name on the approval queue
 
-**[OPEN]** (raised 2026-12-06 by the maturation workstream APR, REV-APR
-round 4; OD-8 (a).) Since round 2 of the walkthroughs (UXT-5 N3) each card
+**[DECIDED]** 2026-12-07 by the orchestrating session under the owner's
+delegation of 2026-12-07 ([D-29](../14-roadmap/maturation/decisions.md)):
+option (a), as built. Reason: an approver must know whose change they decide,
+and the queue is limited to people who may decide it; never an email.
+(Raised 2026-12-06 by the maturation workstream APR, REV-APR round 4;
+OD-8 (a).) Since round 2 of the walkthroughs (UXT-5 N3) each card
 of the approval queue (`GET /approvals`, `ApprovalQueueItem.requester`)
 names who asked for the change: the pseudonym `human #n`, the client acting
 for them, and the person's display name (never an email). Everywhere else a
@@ -2825,10 +2851,14 @@ other reads would withhold.
   `access.read` sees `human #n` and opens the person through Access only if
   they may.
 
-The behavior was not changed silently; it stays (a) until the owner decides.
-Nothing is blocked.
+The behavior stays (a) as built. Nothing is blocked.
 
 ## OD-98. Lock risk of a metadata-only `ADD COLUMN` on production
+
+**[DECIDED]** 2026-12-07 by the orchestrating session under the owner's
+delegation of 2026-12-07 ([D-30](../14-roadmap/maturation/decisions.md); the
+owner's words in the initiative's `status.md`): option (a), as built. Every
+`ADD COLUMN` on production keeps lock severity `high` and the approval.
 
 - **Added.** 2026-12-06 (maturation round 2, walkthrough UXT-5 N8;
   [D-MIG-7](../14-roadmap/maturation/decisions.md)).
