@@ -10,7 +10,7 @@ The engineering maturation initiative of 2026-12-05 to 2026-12-07 has a final re
   - break-glass in depth, and the approval interruption counts;
   - the agent, UI, security and stability findings;
   - test evidence, process and incidents;
-  - the two releases and the release-1 rollout;
+  - the two releases and their rollouts;
   - open owner decisions, follow-ups, and prioritized risks.
 - `exponetdb-docs/14-roadmap/maturation/status.md`: brought to its final state (both releases and the landing rows; FINAL as the last row).
 - `exponetdb-docs/14-roadmap/maturation/decisions.md`: D-26 to D-32, the open decisions decided by the orchestrating session under the owner's delegation of 2026-12-07 (recorded in `status.md`).
@@ -32,7 +32,7 @@ None.
 - tooling (`cd tooling && bunx vitest run`): 303 passed
 - `bun run golden:history origin/main`: intact against `8cf7c751` (453 vectors unchanged, 21 frozen bundles byte-identical, 150 MCP tool versions unchanged)
 - Documentation only; no code, test, bundle or workflow changes.
-- Verified again by the orchestrating session on this head (`db35a892`): check, boundaries, secrets, golden:history, tooling 303.
+- Verified again by the orchestrating session on this head (`5e492500`): check, secrets, golden:history, tooling 303 (and boundaries on `db35a892`, the head before this documentation-only commit).
 
 ## Docs
 
@@ -46,13 +46,12 @@ Revert the merge commit. Documentation only.
 
 - Pull requests, check runs, workflow runs, tags and releases were read with `gh api` (read only).
 - The release-1 rollout is quoted from `12-operations/deployments/2026-12-07-reos-01-exponetdb-0.10.7.0.md`.
-- Release 2: `exponetdb@0.10.9.0` published 2026-12-08 00:04:21 UTC (release commit `8cf7c751`, exponet-bot, verified signature) after the green `ci` push run 47946660842 of `ac6fab9d`. Not deployed. `cli@0.8.0` and `sdk@1.0.0-alpha.2` are still drafts.
+- Release 2: `exponetdb@0.10.9.0` published 2026-12-08 00:04:21 UTC (release commit `8cf7c751`, exponet-bot, verified signature) after the green `ci` push run 47946660842 of `ac6fab9d`; deployed on `reos-01` on 2026-12-08 from 00:06 to 00:09 UTC, as recorded in `exponetdb-docs/12-operations/deployments/2026-12-08-reos-01-exponetdb-0.10.9.0.md` (#112). `cli@0.8.0` and `sdk@1.0.0-alpha.2` are still drafts.
 
 ## Open
 
 The report's §10 lists the remaining owner decisions and follow-ups. Among them:
 
-- the deploy of `exponetdb@0.10.9.0`;
 - the cut of `cli@0.8.0` (daily schedule or by hand);
 - the worker's stop grace period (30 s against 130 s);
 - `--liftoff-only`;
