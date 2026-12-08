@@ -3,6 +3,13 @@
 Written by the release train (exponetdb-docs/12-operations/versioning.md); newest first.
 Every entry is the title of a merged pull request.
 
+## 0.10.9.0 (2026-12-08)
+
+### Features
+
+- **web:** lifecycle actions, honest refusals and permission-aware navigation in the Web App ([#111](https://github.com/davdxpx/ExponetDB/pull/111))
+- **migrations:** promotion in evidence order, failure kinds, strongest lock, rollback analysis ([#110](https://github.com/davdxpx/ExponetDB/pull/110))
+
 ## 0.10.7.0 (2026-12-07)
 
 ### Major features
