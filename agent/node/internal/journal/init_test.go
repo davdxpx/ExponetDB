@@ -160,7 +160,7 @@ func TestCompactionNeverLeavesTheFileMissing(t *testing.T) {
 	_ = j.Start(job1)
 	reject(t, j, job2, "expired", true)
 	c.t = c.t.Add(Retention + time.Hour)
-	if err := j.Compact(Retention, c.t); err != nil {
+	if err := j.Compact(every(Retention), c.t); err != nil {
 		t.Fatal(err)
 	}
 	entries, _ := os.ReadDir(dir)
@@ -180,7 +180,7 @@ func TestCompactionNeverLeavesTheFileMissing(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(path, "occupied"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := j.Compact(Retention, c.t); !errors.Is(err, ErrCorrupt) {
+	if err := j.Compact(every(Retention), c.t); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("a compaction that could not replace the file: %v", err)
 	}
 	if !j.Known(job1) || !errors.Is(j.Err(), ErrCorrupt) {
