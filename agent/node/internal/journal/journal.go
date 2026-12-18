@@ -46,8 +46,18 @@ const (
 // the new kinds (journal_corrupt): a downgrade fails closed.
 const Format = 2
 
-// Retention is how long the journal keeps settled jobs (security.md §2.12).
+// Retention is how long the journal keeps settled jobs that may have changed
+// the host (security.md §2.12).
 const Retention = 90 * 24 * time.Hour
+
+// ReadRetention is how long the journal keeps a settled job that changed
+// nothing on the host (a read or a plan, or a job rejected before it was
+// accepted): as long as the nonce cache. Periodic reads (the backup catalog
+// refresh every 5 minutes) filled the 64 MiB budget long before 90 days
+// (architecture.md §4). Replay protection does not need the 90 days: an
+// envelope is valid at most an hour, and the clock may not fall behind the
+// highest accepted issuedAt.
+const ReadRetention = NonceWindow
 
 // journalFile and noncesFile are the agent's replay files in its journal
 // directory.
@@ -603,14 +613,15 @@ func Cutoff(now, highestIssuedAt time.Time, retention time.Duration) time.Time {
 
 // Compact drops settled jobs (a statement delivered or parked, or a terminal
 // record of format 1) whose last record is older than the cutoff (see
-// Cutoff) and rewrites the rest behind a checkpoint. A job that is open, or
-// whose statement still waits for delivery, is always kept. When the
-// rewritten file cannot be read back, the journal is broken (every job is
-// refused) and keeps what it knew.
-func (j *Journal) Compact(retention time.Duration, highestIssuedAt time.Time) error {
+// Cutoff) of their retention, which retention gives by the job's accepted
+// capability ("" for a job rejected before acceptance), and rewrites the
+// rest behind a checkpoint. A job that is open, or whose statement still
+// waits for delivery, is always kept. When the rewritten file cannot be read
+// back, the journal is broken (every job is refused) and keeps what it knew.
+func (j *Journal) Compact(retention func(capability string) time.Duration, highestIssuedAt time.Time) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	cutoff := Cutoff(j.now(), highestIssuedAt, retention)
+	now := j.now()
 	ids := make([]string, 0, len(j.jobs))
 	for id := range j.jobs {
 		ids = append(ids, id)
@@ -623,8 +634,8 @@ func (j *Journal) Compact(retention time.Duration, highestIssuedAt time.Time) er
 	var ordered []indexed
 	for _, id := range ids {
 		st := j.jobs[id]
-		settled := len(allowed[st.position()]) == 0
-		if settled && st.at.Before(cutoff) {
+		if len(allowed[st.position()]) == 0 &&
+			st.at.Before(Cutoff(now, highestIssuedAt, retention(j.positionLocked(id, st).Capability))) {
 			continue
 		}
 		for _, r := range st.records {

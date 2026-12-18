@@ -70,7 +70,8 @@ arbitrary software, or opening a shell.
     agent. `packaging/verify-units.sh` enforces it; the `journal` host
     scenario stops and starts the helper under systemd.
 12. Audit on the control plane for every job; local journal on the host as a
-    second record (retained 90 days).
+    second record (retained 90 days for jobs that may change the host,
+    7 days for reads and plans; architecture.md §4, "Journal budget").
 13. Supply chain: reproducible builds where feasible, signed packages, SBOM
     published with each release, dependency review for the Go module.
     **[OBSERVED]** (Wave 5 Phase 6): the release build is reproducible

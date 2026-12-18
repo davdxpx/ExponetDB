@@ -32,6 +32,11 @@ const (
 	job3 = "job_01JB2Z6G8M4Q7R9T1V3W5X7Y03"
 )
 
+// every keeps each settled job for the same retention.
+func every(d time.Duration) func(string) time.Duration {
+	return func(string) time.Duration { return d }
+}
+
 // testDigest stands for the sha256 of a stored statement.
 var testDigest = "sha256:" + string(bytes.Repeat([]byte("b"), 64))
 
@@ -263,7 +268,7 @@ func TestCompactionKeepsOpenJobsAndRecentOnes(t *testing.T) {
 	reject(t, j, pending, "expired", false) // statement not delivered: always kept
 	c.t = c.t.Add(Retention + time.Hour)
 	reject(t, j, job3, "expired", true) // recent: kept
-	if err := j.Compact(Retention, c.t); err != nil {
+	if err := j.Compact(every(Retention), c.t); err != nil {
 		t.Fatal(err)
 	}
 	if !j.Known(job1) || j.Known(job2) || !j.Known(job3) || !j.Known(pending) {
@@ -283,7 +288,7 @@ func TestCompactionKeepsOpenJobsAndRecentOnes(t *testing.T) {
 	if j.State(job1) != KindCompleted || !j.Known(job3) || j.Known(job2) {
 		t.Fatal("reopen after compaction")
 	}
-	if err := j.Compact(Retention, c.t); err != nil {
+	if err := j.Compact(every(Retention), c.t); err != nil {
 		t.Fatalf("second compaction: %v", err)
 	}
 }
@@ -305,17 +310,17 @@ func TestCompactionFollowsSignedTimeNotTheHostClock(t *testing.T) {
 	}
 	_ = n.Record("AAECAwQFBgcICQoLDA0ODw", job1)
 	c.t = c.t.Add(91 * 24 * time.Hour)
-	if err := j.Compact(Retention, issued); err != nil || !j.Known(job1) {
+	if err := j.Compact(every(Retention), issued); err != nil || !j.Known(job1) {
 		t.Fatalf("forgot a job on the host clock alone: %v", err)
 	}
 	if err := n.Compact(issued); err != nil || !n.Seen("AAECAwQFBgcICQoLDA0ODw") {
 		t.Fatalf("forgot a nonce on the host clock alone: %v", err)
 	}
-	if err := j.Compact(Retention, time.Time{}); err != nil || !j.Known(job1) {
+	if err := j.Compact(every(Retention), time.Time{}); err != nil || !j.Known(job1) {
 		t.Fatal("compaction without any accepted job forgot something")
 	}
 	later := issued.Add(Retention + time.Hour)
-	if err := j.Compact(Retention, later); err != nil || j.Known(job1) {
+	if err := j.Compact(every(Retention), later); err != nil || j.Known(job1) {
 		t.Fatalf("a later signed job did not move the cutoff: %v", err)
 	}
 	if err := n.Compact(later); err != nil || n.Seen("AAECAwQFBgcICQoLDA0ODw") {
@@ -664,5 +669,70 @@ func TestLedgerErrAndCompactRunTogether(t *testing.T) {
 	<-done
 	if l.Err() != nil || len(l.Ops(job2)) != 1 {
 		t.Fatal("the ledger did not survive compaction")
+	}
+}
+
+// reos-db-01, 2026-12-09: the backup catalog refresh (a read, every 5
+// minutes) filled the 64 MiB journal well inside the 90-day retention, and
+// every later job was refused (journal_full). No job was accepted after that,
+// so the highest accepted issuedAt, and with it the cutoff, stopped moving:
+// compaction could never free anything again. Settled reads are now kept
+// ReadRetention, which frees the full journal from that same frozen cutoff,
+// while a job that may have changed the host keeps its 90 days.
+func TestFullJournalOfReadsFreesItself(t *testing.T) {
+	dir, c := t.TempDir(), newClock()
+	j := mustOpen(t, dir, c)
+	settle := func(a Accepted) {
+		t.Helper()
+		for _, err := range []error{j.Accept(a), j.Start(a.JobID), j.Stated(a.JobID, testDigest, "succeeded"),
+			j.Complete(a.JobID, "succeeded"), j.Delivered(a.JobID)} {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	settle(accepted(job1, "n1")) // postgres.reload@1: may change the host
+	const reads = 60
+	for i := range reads { // one read every 4 hours for ten days
+		c.t = c.t.Add(4 * time.Hour)
+		a := accepted(fmt.Sprintf("job_read%04d", i), fmt.Sprintf("r%d", i))
+		a.Capability = "backup.list@1"
+		settle(a)
+	}
+	highest := c.t // frozen: nothing is accepted while the journal is full
+	defer func(old int64) { maxFileBytes = old }(maxFileBytes)
+	maxFileBytes = j.Stats().Bytes + 10
+	if err := j.Accept(accepted(job2, "n2")); !errors.Is(err, ErrFull) {
+		t.Fatalf("full journal: %v", err)
+	}
+	// Before the fix: one retention for every job, nothing is old enough,
+	// and the checkpoint alone would push the file past its limit (which
+	// the next open refused as journal_corrupt): the file stays as it is.
+	if err := j.Compact(every(Retention), highest); !errors.Is(err, ErrFull) || j.Err() != nil {
+		t.Fatalf("compaction that frees nothing: %v, %v", err, j.Err())
+	}
+	if err := j.Accept(accepted(job2, "n2")); !errors.Is(err, ErrFull) {
+		t.Fatalf("the 90-day retention freed space: %v", err)
+	}
+	c.t = c.t.Add(24 * time.Hour)
+	retention := func(capability string) time.Duration {
+		if capability == "backup.list@1" {
+			return ReadRetention
+		}
+		return Retention
+	}
+	if err := j.Compact(retention, highest); err != nil {
+		t.Fatal(err)
+	}
+	if !j.Known(job1) || j.Known("job_read0000") || !j.Known(fmt.Sprintf("job_read%04d", reads-1)) {
+		t.Fatal("compaction kept the wrong jobs")
+	}
+	if err := j.Accept(accepted(job2, "n2")); err != nil {
+		t.Fatalf("still full after compaction: %v", err)
+	}
+	_ = j.Close()
+	j = mustOpen(t, dir, c)
+	if !j.Known(job1) || !j.Known(job2) || j.Known("job_read0000") {
+		t.Fatal("reopen after compaction")
 	}
 }

@@ -173,7 +173,8 @@ func New(o Options) (*Agent, error) {
 	default:
 		a.recover()
 	}
-	a.lastCompaction = o.Clock.Now()
+	// lastCompaction stays zero: the first session compacts, so a journal
+	// that was full when the agent stopped frees space without waiting a day.
 	a.registry = NewRegistry(o.Config, append([]Capability{diagnostics{a}, configUpdate{a}}, o.Capabilities...)...)
 	if err := a.connect(); err != nil {
 		return nil, err
@@ -377,12 +378,25 @@ func (a *Agent) compact() {
 		return
 	}
 	highest := a.highestIssuedAt()
-	if err := a.journal.Compact(journal.Retention, highest); err != nil {
+	if err := a.journal.Compact(a.retention, highest); err != nil {
 		a.note(err)
 	}
 	if err := a.nonces.Compact(highest); err != nil {
 		a.note(err)
 	}
+}
+
+// retention keeps a settled job 90 days when its capability may change the
+// host (or is no longer known), ReadRetention when it cannot or the job was
+// rejected before acceptance.
+func (a *Agent) retention(capability string) time.Duration {
+	if capability == "" {
+		return journal.ReadRetention
+	}
+	if c, ok := a.registry.Get(capability); ok && c.EffectStep() == "" {
+		return journal.ReadRetention
+	}
+	return journal.Retention
 }
 
 func (a *Agent) highestIssuedAt() time.Time {
@@ -713,7 +727,11 @@ func (a *Agent) execute(ctx context.Context, job *verify.Job) {
 			return
 		}
 		// Not journaled (a full or already broken journal): this delivery is
-		// answered, never the job.
+		// answered, never the job. A full journal compacts at the next turn,
+		// at most hourly, instead of waiting for the daily compaction.
+		if errors.Is(err, journal.ErrFull) && a.now().Sub(a.lastCompaction) > time.Hour {
+			a.lastCompaction = time.Time{}
+		}
 		a.deliveryRejection(ctx, job.JobID, job.ArgsHash, verify.JournalCorrupt)
 		return
 	}

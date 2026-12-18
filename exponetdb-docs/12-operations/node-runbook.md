@@ -452,6 +452,23 @@ ledger prefixes byte for byte and ran a job. What a downgrade does break:
 **Verify:** `exponetdb-node status` prints the journal's jobs, the
 helper's log has no "lost" line, and an inspection succeeds (§4).
 
+### 8.1 Journal full (`journal_full`)
+
+**Symptom:** every job fails with `journal_corrupt` on the control plane
+(`NODE_CAPABILITY_FAILED`), the agent's heartbeats report `journal_full`,
+and its log may say "job statement stored but not journaled; the job stays
+open". The journal is intact; nothing was written past its 64 MiB cap.
+
+**Fix:** update the agent to 0.8.1 or later (§2, the two binaries, then
+restart `exponetdb-node-helper.service` and `exponetdb-node.service`). Its
+first session compacts: settled reads older than 7 days are dropped, and
+jobs are accepted again without any step on the files. Never edit, truncate
+or delete `journal/journal.log` by hand: it is hash-chained, and a changed
+file refuses every job as `journal_corrupt` (§8).
+
+**Verify:** `exponetdb-node status` shows far fewer journal bytes, and an
+inspection succeeds (§4).
+
 ## 9. Upgrading to the Wave 5 correction
 
 **[DECIDED]** (Wave 5 corrections F1 and F8, 2026-10-08;

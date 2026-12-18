@@ -363,7 +363,10 @@ completed, and the capability's reconciliation decides (§ protocol).
   write a crash interrupted before the sync (nothing was acknowledged for it)
   and is cut off; any other damage, or a failed write, refuses every job with
   `journal_corrupt` until a local operator repairs it. Compaction keeps 90
-  days of terminal jobs and every open job behind a checkpoint record.
+  days of terminal jobs whose capability may change the host, 7 days of
+  terminal reads and plans (a capability without an effect step, or a job
+  rejected before it was accepted), and every open job, behind a checkpoint
+  record.
   **[DECIDED]** (Wave 5 review) The 90 days (and the nonce cache's 7) count
   back from the earlier of the host clock and the highest accepted
   `issuedAt`, never from the host clock alone (protocol.md §4.2 step 4), and
@@ -434,11 +437,26 @@ completed, and the capability's reconciliation decides (§ protocol).
   64 MiB. A simple job takes about 1.6 KB (measured: `accepted`, `started`,
   one step, `completed`), so the journal holds about 41,000 jobs, about 460
   jobs a day over the 90-day retention; a capability with many steps takes
-  more. Wave 5 sends jobs on demand only: health, statistics and WAL facts
-  travel in heartbeats, not as jobs, and no periodic job exists. A full
-  journal refuses a new job without breaking (`journal_corrupt`, a delivery
-  rejection, and the reason in heartbeats) until compaction frees space; a
-  later wave that schedules periodic jobs must size this budget first.
+  more. Wave 5 sent jobs on demand only. A full journal refuses a new job
+  without breaking (`journal_corrupt`, a delivery rejection, and the reason
+  in heartbeats) until compaction frees space.
+  **[OBSERVED]** (`reos-db-01`, 2026-12-09) The periodic backup catalog
+  refresh (`backup.list@1` every 5 minutes, OD-73) filled the journal
+  43 days after enrollment, and it never freed itself: no job was accepted
+  any more, so the highest accepted `issuedAt` and with it the cutoff
+  stopped moving, and compaction (daily, the first a day after the start)
+  had nothing old enough to drop.
+  **[DECIDED]** (fix of 2026-12-18) Settled reads and plans are kept
+  7 days (`journal.ReadRetention`, the nonce cache's window): replay
+  protection needs much less (an envelope is valid at most 60 minutes, and
+  the clock may not fall behind the highest accepted `issuedAt`), and the
+  control plane's audit holds every job. Jobs whose capability has an
+  effect step (or that a later configuration no longer offers) keep their
+  90 days. The agent compacts at its first session after a start and,
+  when a job meets a full journal, at the next turn (at most hourly); a
+  compaction that would not bring the file under its cap leaves it as it is
+  (`journal_full`, never a rewritten file the next open refuses as
+  corrupt). At one read every 5 minutes the 7 days take about 2,000 jobs.
 - **One process per state directory** **[DECIDED]** (Wave 5 review): `run`
   and `enroll` take an exclusive `flock` on `<state>/lock` and refuse to
   start while another process holds it, so two agents can never journal or
