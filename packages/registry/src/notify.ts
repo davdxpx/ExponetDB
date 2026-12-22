@@ -760,6 +760,14 @@ async function retryFailingChannels(store: ControlStore, clock: Clock): Promise<
   }
 }
 
+async function testUntoldChannels(store: ControlStore, clock: Clock): Promise<void> {
+  for (const channelId of await untoldChannels(store, TEST_MESSAGE)) {
+    await store.transaction('registry.notify.test_channel', (tx) =>
+      queueTestMessage(tx, clock, channelId),
+    )
+  }
+}
+
 /**
  * Attempts due deliveries (worker only): each is claimed (attempts + 1, held for a minute) in its
  * own transaction, sent once with a timeout (a post without redirects, or a mail), and recorded
@@ -953,12 +961,12 @@ export async function attemptDueDeliveries(
     if (taken) sent++
     else failed++
   }
-  for (const channelId of await untoldChannels(store, TEST_MESSAGE)) {
-    await store.transaction('registry.notify.test_channel', (tx) =>
-      queueTestMessage(tx, options.clock, channelId),
-    )
-  }
+  const testing = await testUntoldChannels(store, options.clock).then(
+    () => ({}),
+    (error: unknown) => ({ error }),
+  )
   if ('error' in abandonment) throw abandonment.error
   if ('error' in retry) throw retry.error
+  if ('error' in testing) throw testing.error
   return { attempted, sent, failed, abandoned: abandonment.abandoned }
 }

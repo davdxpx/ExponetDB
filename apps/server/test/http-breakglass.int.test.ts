@@ -2094,11 +2094,14 @@ describe('the notification outbox with a webhook channel', () => {
     expect(await work('email')).toBeNull()
   })
 
-  // One or two test messages tell, there is no alert, and the message is tried less and less often,
-  // also after a short outage.
+  // A few test messages with growing pauses tell, there is no alert, and the message is tried less
+  // and less often, also after a short outage.
   it.each(Object.entries(failures))(
     'does not blame the channel for one message the other side never takes (%s)',
     async (_name, failure) => {
+      // No test message of the case before is left.
+      mailOutcome = () => Promise.resolve(TAKEN)
+      await deliver()
       mails.length = 0
       const bad = () => mails.filter((m) => m.message.id === mails[0]?.message.id).length
       const others = () => mails.length - bad()
@@ -2112,7 +2115,7 @@ describe('the notification outbox with a webhook channel', () => {
         expect(await work('email')).toBeNull()
         await pass(60)
       }
-      expect(others()).toBeLessThanOrEqual(2)
+      expect(others()).toBeLessThanOrEqual(3)
       const refuse = mailOutcome
       mailOutcome = () => Promise.reject(new Error('no route'))
       await pass(3600)
@@ -2124,13 +2127,13 @@ describe('the notification outbox with a webhook channel', () => {
         await deliver()
         expect(await work('email')).toBeNull()
       }
-      expect(others()).toBeLessThanOrEqual(2)
+      expect(others()).toBeLessThanOrEqual(3)
       expect(bad() - tries).toBeLessThanOrEqual(3)
       for (let hour = 0; hour < 24; hour++) {
         await pass(3600)
         await deliver()
       }
-      expect(others()).toBeLessThanOrEqual(4)
+      expect(others()).toBeLessThanOrEqual(6)
       await db.asSuperuser((c) =>
         c.query(`UPDATE notify.deliveries SET status = 'abandoned' WHERE status = 'failed'`),
       )
@@ -2213,39 +2216,42 @@ describe('the notification outbox with a webhook channel', () => {
     await deliver()
   })
 
-  it('notices that a channel stutters or comes back for a moment and then dies', async () => {
-    let answers: boolean[] = []
-    mailOutcome = () =>
-      (answers.shift() ?? false) ? Promise.resolve(TAKEN) : Promise.reject(failures.refused())
-    const noticed = async () => {
-      let past = 0
-      for (; past < 1200 && (await work('email')) === null; past += 15) {
-        await deliver()
-        await pass(15)
+  it.each([1, 2, 12])(
+    'notices that a channel comes back for a moment and then dies (%i)',
+    async (size) => {
+      let answers: boolean[] = []
+      mailOutcome = () =>
+        (answers.shift() ?? false) ? Promise.resolve(TAKEN) : Promise.reject(failures.refused())
+      const noticed = async () => {
+        let past = 0
+        for (; past < 1200 && (await work('email')) === null; past += 15) {
+          await deliver()
+          await pass(15)
+        }
+        return past
       }
-      return past
-    }
-    // One gets through, one fails, the test message and two more get through, then nothing does.
-    answers = [true, false, true, true, true]
-    for (let n = 0; n < 12; n++) await queue()
-    expect(await noticed()).toBeLessThanOrEqual(600)
-    // It comes back for one message after a while, and is gone again.
-    for (let minute = 0; minute < 20; minute++) {
+      // Of many, one gets through, one fails, the test message and two more get through, then none.
+      answers = size > 2 ? [true, false, true, true, true] : []
+      for (let n = 0; n < size; n++) await queue()
+      expect(await noticed()).toBeLessThanOrEqual(600)
+      // It comes back for one message after a while, and is gone again.
+      for (let minute = 0; minute < 20; minute++) {
+        await pass(60)
+        await deliver()
+      }
+      answers = [true]
+      await pass(300)
+      await deliver()
+      expect(await work('email')).toBeNull()
+      expect(await noticed()).toBeLessThanOrEqual(600)
+      mailOutcome = () => Promise.resolve(TAKEN)
+      await pass(300)
+      await deliver()
       await pass(60)
       await deliver()
-    }
-    answers = [true]
-    await pass(300)
-    await deliver()
-    expect(await work('email')).toBeNull()
-    expect(await noticed()).toBeLessThanOrEqual(600)
-    mailOutcome = () => Promise.resolve(TAKEN)
-    await pass(300)
-    await deliver()
-    await pass(60)
-    await deliver()
-    expect(await work('email')).toBeNull()
-  })
+      expect(await work('email')).toBeNull()
+    },
+  )
 
   it('sends what waits as soon as a message gets through with new settings', async () => {
     mailOutcome = () => Promise.reject(failures.refused())

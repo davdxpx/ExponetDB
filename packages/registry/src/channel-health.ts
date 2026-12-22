@@ -61,16 +61,16 @@ export async function recordAttempt(q: Queryable | Tx, attempt: ChannelAttempt):
   await q.query(
     'registry.channel_health.record',
     `INSERT INTO notify.channel_health AS h (channel_id, revision, last_attempt_at, last_success_at,
-                                             failures, counted_at, failing_since, last_error_code, logins_refused)
+                                             failures, counted_at, failing_since, last_error_code, logins_refused, tests)
      SELECT c.channel_id, c.revision, a.at, CASE WHEN a.code IS NULL THEN a.at END,
             CASE WHEN a.code IS NULL THEN 0 ELSE 1 END, a.at,
             CASE WHEN a.code IS NOT NULL THEN a.at END, a.code,
-            CASE WHEN a.code = ANY ($6::text[]) THEN 1 ELSE 0 END
+            CASE WHEN a.code = ANY ($6::text[]) THEN 1 ELSE 0 END, 0
        FROM notify.channels c, (SELECT $3::timestamptz AS at, $4::text AS code) a
       WHERE c.channel_id = $1 AND c.revision = $2
      ON CONFLICT (channel_id) DO UPDATE
        SET (revision, last_attempt_at, last_success_at, failures, counted_at, failing_since, last_error_code,
-            logins_refused) = (
+            logins_refused, tests) = (
              SELECT excluded.revision, greatest(h.last_attempt_at, excluded.last_attempt_at),
                     coalesce(excluded.last_success_at, CASE WHEN s.same THEN h.last_success_at END),
                     CASE WHEN s.goes_on THEN h.failures + CASE WHEN s.new_round THEN 1 ELSE 0 END
@@ -78,7 +78,9 @@ export async function recordAttempt(q: Queryable | Tx, attempt: ChannelAttempt):
                     CASE WHEN s.goes_on AND NOT s.new_round THEN h.counted_at ELSE excluded.counted_at END,
                     CASE WHEN s.goes_on THEN h.failing_since ELSE excluded.failing_since END,
                     excluded.last_error_code,
-                    CASE WHEN s.goes_on THEN h.logins_refused ELSE 0 END + excluded.logins_refused
+                    CASE WHEN s.goes_on THEN h.logins_refused ELSE 0 END + excluded.logins_refused,
+                    -- It works again after it failed for long: what waits now is tested anew.
+                    CASE WHEN s.same AND NOT (excluded.failures = 0 AND h.failures >= $9) THEN h.tests ELSE 0 END
                FROM (SELECT h.revision = excluded.revision AS same,
                             h.revision = excluded.revision AND h.failures > 0 AND excluded.failures > 0
                               AND (NOT $5::boolean
@@ -95,6 +97,7 @@ export async function recordAttempt(q: Queryable | Tx, attempt: ChannelAttempt):
       [...LOGIN_REFUSED],
       SAME_ROUND_SECONDS,
       HEARTBEAT_GAP_SECONDS,
+      FAILED_ROUNDS,
     ],
   )
 }
@@ -123,9 +126,10 @@ export async function healthBefore(
   return { doubtful: row?.bool('failing') ?? true, older: row?.bool('older') ?? false }
 }
 
-/** A test message for messages older than the last success: soon, or rarely for one or two lasting ones. */
-const TEST_AGAIN_SECONDS = 300
-const TEST_AGAIN_LATER_SECONDS = 12 * 3600
+/** The pause before the next test message, by how many went out since the channel last failed. */
+const TEST_PAUSE_SECONDS = [60, 300, 3600, 12 * 3600]
+/** At most so long while a message has only just begun to fail. */
+const TEST_PAUSE_NEW_SECONDS = 300
 
 /**
  * The channels that count as working although messages older than the last success failed since the
@@ -143,11 +147,12 @@ export async function untoldChannels(q: Queryable, testEvent: string): Promise<s
         AND NOT EXISTS (SELECT FROM notify.deliveries t
                          WHERE t.channel_id = h.channel_id AND t.event = $1 AND t.status IN ('pending', 'failed')
                            AND t.created_at >= h.last_success_at)
-      GROUP BY h.channel_id, h.tested_at
+      GROUP BY h.channel_id, h.tested_at, h.tests
      HAVING h.tested_at IS NULL OR h.tested_at < clock_timestamp() - make_interval(secs =>
-              CASE WHEN count(*) >= 3 OR min(d.attempts) <= 3 THEN $3::float8 ELSE $4::float8 END)
+              least(($3::float8[])[least(h.tests + 1, cardinality($3::float8[]))],
+                    CASE WHEN min(d.attempts) <= 3 THEN $4::float8 END))
       ORDER BY h.channel_id`,
-    [testEvent, OF_THE_CHANNEL, TEST_AGAIN_SECONDS, TEST_AGAIN_LATER_SECONDS],
+    [testEvent, OF_THE_CHANNEL, TEST_PAUSE_SECONDS, TEST_PAUSE_NEW_SECONDS],
   )
   return rows.map((r) => r.text('channel_id'))
 }
@@ -155,7 +160,10 @@ export async function untoldChannels(q: Queryable, testEvent: string): Promise<s
 export async function recordTested(tx: Tx, channelId: string): Promise<void> {
   await tx.query(
     'registry.channel_health.tested',
-    'UPDATE notify.channel_health SET tested_at = clock_timestamp() WHERE channel_id = $1',
+    `UPDATE notify.channel_health
+        SET tests = CASE WHEN tested_at > clock_timestamp() - interval '1 day' THEN tests + 1 ELSE 1 END,
+            tested_at = clock_timestamp()
+      WHERE channel_id = $1`,
     [channelId],
   )
 }
