@@ -11,6 +11,7 @@ import {
   type OperationKind,
   type PlanRecord,
   readPlan,
+  unreadBinding,
 } from '@exponetdb/operations'
 import {
   type CanonicalDocument,
@@ -2775,15 +2776,18 @@ export class MigrationBaselineKind implements OperationKind {
             })),
             c.expectedState.schemaFingerprint,
           )
-          if (evidence.fact !== 'present')
+          if (evidence.fact === 'unreachable') {
+            changed.push(unreadBinding(evidence.unread, 'evidence'))
+          } else if (evidence.fact !== 'present') {
             changed.push({ binding: 'evidence', actual: evidence.fact })
+          }
         }
         return changed
       } finally {
         await opened.session.close()
       }
-    } catch {
-      return [{ binding: 'target', actual: 'unreachable' }]
+    } catch (error) {
+      return [unreadBinding(error)]
     }
   }
 

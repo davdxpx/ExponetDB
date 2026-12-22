@@ -239,6 +239,18 @@ with `details.changedBindings[]`, for example:
                    "hint": "Migration 01JB… was applied at 12:07 by idn_…" } ] } }
 ```
 
+**[DECIDED]** (2026-12-22) A binding that **could not be read** is not a
+changed one. When nothing is known to have changed and the target did not
+answer, the refusal names the cause: `TARGET_UNAVAILABLE` (also for a read
+that ran out of its time), `TARGET_TLS_FAILED`, `TARGET_CREDENTIAL_INVALID`,
+or `STAGING_EVIDENCE_UNREACHABLE` for the evidence target. At acceptance the
+plan stays `active`, as it does past the check's deadline; at dispatch the
+operation ends `failed` / `not_started` with that code and its plan stays
+consumed. Nothing runs either way. Any other failure of the check (another
+database behind the address, an error of ExponetDB itself) stays
+`PLAN_STALE` with the error's code as the binding's `actual`, never a guessed
+cause (`unreadBinding`, `packages/operations/src/errors.ts`).
+
 Generic bindings checked for every kind:
 
 | Binding | Fails when |
@@ -320,7 +332,7 @@ stateDiagram-v2
   awaiting_approval --> queued: approvals complete
   awaiting_approval --> canceled: rejected / window elapsed / withdrawn
   queued --> running: worker acquired lease and locks, bindings re-checked
-  queued --> failed: binding check under lock failed (PLAN_STALE), nothing executed
+  queued --> failed: binding check under lock failed (PLAN_STALE, or why the target could not be read), nothing executed
   queued --> canceled: cancel requested
   running --> verifying: execution finished, outcome known
   running --> failed: execution failed, outcome known (rolled back or not started)
@@ -457,8 +469,9 @@ wait of migrations shortened on 2026-12-22) An
 operation in `needs_attention` whose apply outcome is `unknown` is claimed
 again five minutes after it last changed, a `migration.apply`,
 `migration.resume` or `migration.baseline` after 30 seconds (one read of the
-target's ledger settles them; a look that asks a node can hold the worker for
-minutes when the node does not answer). Its kind's read-only
+target's ledger settles them, after a wait of at most two minutes for the
+schema lock of an old session; a look that asks a node can hold the worker
+longer when the node does not answer). Its kind's read-only
 `reconcile` runs again (never the change): `applied` moves it to
 `verifying` and on, `not_applied` ends it `failed` / `not_applied`, and
 `unknown` leaves it as it was, unleased, for the next attempt; the wait doubles with every claim
@@ -1143,7 +1156,8 @@ without product kinds; tests drive it with synthetic kinds.
   the same caller gets `alreadyAccepted`, others `PLAN_ALREADY_USED` or
   `PLAN_BINDING_ACTOR`; expiry is checked against the database clock; a
   failing kind binding or a stricter policy re-evaluation invalidates the
-  plan (persisted, audited) and refuses with `PLAN_STALE`. An `approval`
+  plan (persisted, audited) and refuses with `PLAN_STALE`; a target that
+  could not be read refuses with its cause and leaves the plan active (§3.2). An `approval`
   requirement starts the operation in `awaiting_approval`; every other
   requirement must be met by the request (re-authentication, a break-glass
   grant, a backup), else the request is refused with the requirement's

@@ -36,7 +36,7 @@ export interface Shown {
   readonly state: string
   readonly applyOutcome: string
   readonly verificationOutcome: string
-  readonly error: { readonly code: string } | null
+  readonly errorCode: string | null
 }
 
 /** What the target database really holds of one drill migration. */
@@ -69,6 +69,8 @@ export interface DrillWorld {
   /** A new plan for a change that was not applied, from the stored files. */
   planAgain(change: DrillChange): Promise<DrillChange>
   apply(change: DrillChange, as?: Person): Promise<string>
+  /** Applies a change that must be refused, and returns the code of the refusal. */
+  refusedApply(change: DrillChange): Promise<string>
   /** A person asks for the verification of an applied change again. */
   verifyAgain(operationId: string): Promise<void>
   show(operationId: string): Promise<Shown>
@@ -222,6 +224,11 @@ export async function drillWorld(name: string): Promise<DrillWorld> {
       const applied = await as.browser.call('POST', `/api/v1/plans/${change.planId}/apply`, {})
       expect(applied.status, applied.text).toBe(202)
       return applied.body.id
+    },
+    async refusedApply(change) {
+      const refused = await owner.browser.call('POST', `/api/v1/plans/${change.planId}/apply`, {})
+      expect(refused.status, refused.text).toBe(503)
+      return refused.body.code
     },
     async verifyAgain(operationId) {
       const r = await owner.browser.call(

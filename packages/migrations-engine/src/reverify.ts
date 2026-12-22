@@ -9,6 +9,7 @@ import {
   type ExecutionOutcome,
   type OperationKind,
   type PlanRecord,
+  unreadBinding,
 } from '@exponetdb/operations'
 import type { MigrationFacts } from '@exponetdb/policy'
 import { insertVerification, readLedgerRows, resolveVerifyCatalog } from '@exponetdb/postgres'
@@ -409,14 +410,8 @@ export class MigrationVerifyKind implements OperationKind {
     if (target === undefined || target.generation !== c.generation) {
       return [{ binding: 'target', actual: target === undefined ? 'missing' : 'generation' }]
     }
-    try {
-      const { row } = await ledgerRowOf(this.#deps.connector, target, c.migrationId)
-      if (row === undefined || row.checksum !== c.checksum || row.revertedAt !== null) {
-        return [{ binding: 'ledger', actual: 'changed' }]
-      }
-    } catch {
-      return [{ binding: 'target', actual: 'unreachable' }]
-    }
+    // Decommissioned since: there is nothing left to read.
+    if (target.placement === null) return [{ binding: 'target', actual: target.state }]
     // The operation this plan recovers still needs attention: retried or closed since, the plan is stale.
     // (Read on its own connection, so the worker's closing of it, not yet committed, is not seen.)
     if (c.supersedes !== undefined) {
@@ -429,6 +424,14 @@ export class MigrationVerifyKind implements OperationKind {
         return [{ binding: 'operation', actual: state.rows[0]?.text('state') ?? 'missing' }]
       }
     }
+    try {
+      const { row } = await ledgerRowOf(this.#deps.connector, target, c.migrationId)
+      if (row === undefined || row.checksum !== c.checksum || row.revertedAt !== null) {
+        return [{ binding: 'ledger', actual: 'changed' }]
+      }
+    } catch (error) {
+      return [unreadBinding(error)]
+    }
     return []
   }
 
@@ -438,13 +441,15 @@ export class MigrationVerifyKind implements OperationKind {
     if (target === undefined || target.generation !== c.generation) {
       return [{ binding: 'target', actual: target === undefined ? 'missing' : 'generation' }]
     }
+    // Decommissioned since: there is nothing left to read.
+    if (target.placement === null) return [{ binding: 'target', actual: target.state }]
     try {
       const { row } = await ledgerRowOf(this.#deps.connector, target, c.migrationId)
       if (row === undefined || row.planId !== c.baselinePlanId || row.revertedAt !== null) {
         return [{ binding: 'ledger', actual: 'changed' }]
       }
-    } catch {
-      return [{ binding: 'target', actual: 'unreachable' }]
+    } catch (error) {
+      return [unreadBinding(error)]
     }
     return []
   }

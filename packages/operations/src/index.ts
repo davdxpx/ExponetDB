@@ -21,7 +21,13 @@ export {
   START_ATTEMPTS,
   type StepError,
 } from './driver.ts'
-export { type ChangedBinding, type InternalOperationCode, OperationError } from './errors.ts'
+export {
+  type ChangedBinding,
+  type InternalOperationCode,
+  OperationError,
+  type UnreadCause,
+  unreadBinding,
+} from './errors.ts'
 export {
   type AssertedOutcome,
   FORCE_RELEASE_KIND,
