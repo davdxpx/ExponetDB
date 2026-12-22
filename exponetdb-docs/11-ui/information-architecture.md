@@ -175,7 +175,7 @@ are plans), policies (the `data.read` mode per tier first; changes through
 `POST /policy-settings/plans` for the installation or one target),
 installation and its health (unobserved components listed as not observed),
 the notification inbox (`/settings/notifications`) and, for
-`policy.manage`, the channels: e-mail, webhook, heartbeat (changes only through planned
+`policy.manage`, the channels: e-mail, webhook, heartbeat, and quiet hours (changes only through planned
 operations), and `/settings/break-glass` (grants with reason and review as
 untrusted text; filters by state and review state; revoke and the emergency
 stop; a grant page `/settings/break-glass/<bgl_…>` with the timeline and
