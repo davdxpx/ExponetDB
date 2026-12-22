@@ -170,7 +170,9 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
       b.divergence === 'none' &&
       offHostIds.has(b.repositoryId),
   )
-  const verified = counted.filter((b) => b.verification === 'passed')
+  // A logical backup may hold some of the databases only, and nothing restored it: its own
+  // verification shows on it, but it proves nothing about the cluster.
+  const verified = counted.filter((b) => b.verification === 'passed' && b.kind !== 'logical')
   const lastVerified = verified.reduce<BackupFact | undefined>(
     (best, b) =>
       best === undefined || (b.finishedAtMs ?? 0) > (best.finishedAtMs ?? 0) ? b : best,
@@ -355,7 +357,8 @@ export function durationMs(value: string): number | null {
  * The backup requirement of a policy rule (`migration.destructive-backup`): a succeeded backup,
  * still listed by the engine, whose verification passed, in a live off-host repository whose
  * catalog was reconciled within {@link POLICY_CATALOG_FRESH_MS}, finished within `newerThanMs`
- * and not in the future. Fails closed on everything it cannot establish.
+ * and not in the future. A logical backup does not count: it may lack the database the change is
+ * for. Fails closed on everything it cannot establish.
  */
 export function verifiedBackupWithin(input: ProtectionInput, newerThanMs: number): boolean {
   const { nowMs } = input
@@ -378,6 +381,7 @@ export function verifiedBackupWithin(input: ProtectionInput, newerThanMs: number
       b.state === 'succeeded' &&
       b.divergence === 'none' &&
       b.verification === 'passed' &&
+      b.kind !== 'logical' &&
       b.finishedAtMs !== null &&
       b.finishedAtMs <= nowMs + FUTURE_TOLERANCE_MS &&
       nowMs - b.finishedAtMs <= newerThanMs,

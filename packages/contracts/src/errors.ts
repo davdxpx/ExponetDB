@@ -850,9 +850,13 @@ export const ERRORS = {
     message: 'Verification ran and failed.',
     details: z.union([
       z.strictObject({ checks: z.array(VerificationCheckSchema).min(1).max(256) }),
-      // Additive: a catalog refresh that did not read every repository's whole list (no checks ran).
+      // Additive: a catalog refresh that did not read every repository's whole list (no checks
+      // ran), or a backup that its verification did not prove.
       z.strictObject({
         reason: z.enum([
+          'backup_check_failed',
+          'backup_damaged',
+          'backup_not_read',
           ...CATALOG_READ_REASONS,
           ...NODE_FAILURE_REASONS,
           'identity_mismatch',

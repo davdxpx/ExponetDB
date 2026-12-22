@@ -18,7 +18,7 @@ Hetzner Object Storage only where their immutability contracts differ.
 | Mode | What ExponetDB does | What it never does |
 |---|---|---|
 | `external` | knows the repository exists (a record) | read it |
-| `adopted_observed` (after adoption) | `backup.list@1` (catalog), `wal.archive_status@1`, `backup.timers@1` (systemd timers of the host's own schedule), `backup.verify@1` where activated | start a backup, expire, change configuration |
+| `adopted_observed` (after adoption) | `backup.list@1` (catalog), `wal.archive_status@1`, `backup.timers@1` (systemd timers of the host's own schedule), `backup.verify@1` and `@2` where activated | start a backup, expire, change configuration |
 | `adopted_runs` | also **incremental** pgBackRest backups, always with `--no-expire-auto` | a full or differential backup, expiry, configuration |
 | `owned` | **refused** in V1 (`CAPABILITY_UNAVAILABLE`): writing a repository configuration needs a capability that does not exist | |
 

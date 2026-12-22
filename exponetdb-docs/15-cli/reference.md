@@ -158,7 +158,7 @@ exit codes are in [`README.md`](./README.md).
 | [`session list`](#session-list) | remote | read | Sessions of a target with redacted statements (the pid and start times the session actions take). |
 | [`session cancel`](#session-cancel) | remote | mutation | Cancel a session’s running query (inline, low): only while the same backend runs the same query. |
 | [`session terminate`](#session-terminate) | remote | plan | Plan terminating a session, bound to its pid and backend start; the condition is re-checked when it is terminated. |
-| [`backup overview`](#backup-overview) | remote | read | Backup protection of every cluster you may read: state, measured RPO, last verified backup and drills. |
+| [`backup overview`](#backup-overview) | remote | read | Backup protection of every cluster you may read: state, measured RPO, last physical backup checked and drills. |
 | [`backup list`](#backup-list) | remote | read | A cluster’s backups from the catalog mirror, with its protection, repositories and WAL coverage. |
 | [`backup repositories`](#backup-repositories) | remote | read | The backup repositories of a cluster: ownership, lock capability, engine advisory and reconciliation. |
 | [`backup policy show`](#backup-policy-show) | remote | read | The active backup policy of a cluster: schedules, retention, objectives, drill cadence. |
@@ -2868,7 +2868,7 @@ Runs: against the server; effect: plan; action: `connections.terminate.plan`; sc
 
 ### backup overview
 
-Backup protection of every cluster you may read: state, measured RPO, last verified backup and drills.
+Backup protection of every cluster you may read: state, measured RPO, last physical backup checked and drills.
 
 Computed by the server from the catalog mirror. The counts cover every cluster you may read; the table is a page (--limit, --all, --cursor).
 

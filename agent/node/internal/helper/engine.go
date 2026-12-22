@@ -48,6 +48,10 @@ type engineCmd struct {
 	Args []string
 	Env  []string
 	Out  io.Writer
+	// In and Err are set only where two engines are joined: In is read by the
+	// engine, and with Err set, Out holds its standard output alone.
+	In  io.Reader
+	Err io.Writer
 }
 
 type engineProc interface {
@@ -62,7 +66,7 @@ type engineExec interface {
 }
 
 // osExec runs engines as children of engine-run, without a shell, with a
-// fixed environment, no standard input and the root as working directory.
+// fixed environment, no standard input unless a command brings one, and the root as working directory.
 type osExec struct{}
 
 func command(ctx context.Context, c engineCmd) *exec.Cmd {
@@ -81,6 +85,10 @@ func command(ctx context.Context, c engineCmd) *exec.Cmd {
 		out = io.Discard
 	}
 	cmd.Stdout, cmd.Stderr = out, out
+	if c.Err != nil {
+		cmd.Stderr = c.Err
+	}
+	cmd.Stdin = c.In
 	return cmd
 }
 
@@ -263,7 +271,7 @@ func (e *engineRun) validate() string {
 		return "the run's arguments do not fit " + e.rec.Capability
 	}
 	e.args = args
-	want := map[string]string{"backup.run@1": "backup", "backup.verify@1": "verify", "backup.expire@1": "expire",
+	want := map[string]string{"backup.run@1": "backup", "backup.verify@1": "verify", backupVerifySnapshot: "verify", "backup.expire@1": "expire",
 		"restore.execute@1": "restore", restoreExecuteCensus: "restore", "restore.verify@1": "reverify"}[e.rec.Capability]
 	if want != e.rec.Purpose {
 		return "the run's purpose does not fit its capability"
@@ -817,6 +825,10 @@ func (e *engineRun) logicalBackup(ctx context.Context) {
 }
 
 func (e *engineRun) resticCheck(ctx context.Context) {
+	if e.rec.Capability == backupVerifySnapshot {
+		e.snapshotCheck(ctx, e.str("snapshot"))
+		return
+	}
 	code, err := e.exec(ctx, Restic, []string{"check", "--no-cache", "--read-data-subset=1/10"}, e.resticEnv(), nil)
 	e.finishExit(code, err)
 	if err == nil && code == 0 {

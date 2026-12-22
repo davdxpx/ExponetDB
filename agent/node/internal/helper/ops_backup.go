@@ -858,6 +858,12 @@ func backupVerify(ctx context.Context, h *Helper, job *verify.Job) (canon.Object
 	if (args.Label != nil && p.repo.logical()) || (args.Snapshot != nil && !p.repo.logical()) {
 		return nil, refuse(CodePreconditionFailed, "a label names a pgBackRest backup, a snapshot a restic one")
 	}
+	if job.Capability == backupVerifySnapshot {
+		// Before a whole snapshot is fetched for nothing.
+		if r := h.checkBinary(h.postgresBin(p.major) + "/pg_restore"); r != nil {
+			return nil, r
+		}
+	}
 	p.op, p.purpose, p.domain, p.runID = OpBackupVerify, "verify", "backup", args.RunID
 	return h.startRun(ctx, job, p)
 }

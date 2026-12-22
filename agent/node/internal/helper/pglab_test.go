@@ -910,6 +910,7 @@ func TestPglab(t *testing.T) {
 	if str(st, "state") != "succeeded" || len(l.labelOf(st)) != 64 {
 		t.Fatalf("logical: %v", st)
 	}
+	logicalSnapshot := l.labelOf(st)
 	list = l.list(l.resticRepo())
 	out, _ = canon.Canonicalize(list)
 	t.Logf("backup.list restic: %s", out)
@@ -923,6 +924,7 @@ func TestPglab(t *testing.T) {
 	if str(st, "state") != "succeeded" {
 		t.Fatalf("restic check: %v", st)
 	}
+	l.snapshots(logicalSnapshot)
 	// 9b. The index check calls no comparison function of the database itself: this one leaves a file.
 	e := &engineRun{rec: &runRecord{ScratchDirectory: l.sock, PostgresMajor: atoi(labMajor())}, out: &tail{n: 1024}}
 	e.rec.EngineUser.Name = "postgres"
@@ -978,6 +980,79 @@ func TestPglab(t *testing.T) {
 	if path := os.Getenv("EXDB_PGLAB_LOG"); path != "" {
 		_ = os.WriteFile(path, []byte(l.log.String()), 0o644)
 	}
+}
+
+// snapshots proves backup.verify@2 against the real engines: a whole snapshot passes, and one
+// with a cut dump, without its globals or with a damaged stored block does not.
+func (l *lab) snapshots(whole string) {
+	l.t.Helper()
+	dir := l.dir + "/restic"
+	pw := dir + "/pw2"
+	_ = os.WriteFile(pw, []byte("lab-restic-password"), 0o600)
+	_ = os.Chown(pw, l.uid, l.gid)
+	defer func() { _ = os.Remove(pw) }()
+	restic := func(args ...string) string {
+		return l.as("/usr/bin/restic", append([]string{"--no-cache", "--repo", dir + "/repo", "--password-file", pw}, args...)...)
+	}
+	n := 0
+	verify := func(name, snapshot, state, errs, excerpt string) {
+		l.t.Helper()
+		n++
+		run := fmt.Sprintf("run_01M70000000000000000000S%02d", n)
+		st := l.wait(run, l.must(OpBackupVerify, "backup.verify@2", canon.Object{{Name: "cluster", Value: l.cluster()}, {Name: "repository", Value: l.resticRepo()},
+			{Name: "runId", Value: canon.String(run)}, {Name: "snapshot", Value: canon.String(snapshot)}}), 5*time.Minute)
+		v, _ := outcomeOf(st).Get("verifyErrors")
+		if str(st, "state") != state || fmt.Sprint(v) != errs || !strings.Contains(str(st, "excerpt"), excerpt) {
+			l.t.Fatalf("verification of %s: %s, errors %v, %q", name, str(st, "state"), v, str(st, "excerpt"))
+		}
+		fmt.Fprintf(&l.log, "backup.verify@2 %s: %s\n", name, str(st, "state"))
+	}
+	unread := fmt.Sprint(canon.Null{})
+	verify("a whole snapshot", whole, "succeeded", "0", "1 database dumps and the roles were read")
+
+	// The dump of the snapshot, cut in the rows of its last table: pg_restore --list still accepts it.
+	l.as("/bin/mkdir", "-m", "0700", dir+"/cut", dir+"/out")
+	restic("restore", whole, "--target", dir+"/out")
+	files := strings.Fields(l.as("/usr/bin/find", dir+"/out", "-type", "f"))
+	for _, f := range files {
+		l.as("/bin/cp", f, dir+"/cut/")
+	}
+	info, err := os.Stat(dir + "/cut/app.dump")
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	if err := os.Truncate(dir+"/cut/app.dump", info.Size()-20); err != nil {
+		l.t.Fatal(err)
+	}
+	l.as(l.pgBin+"/pg_restore", "--list", dir+"/cut/app.dump")
+	snap := func() string {
+		out := restic("backup", "--json", "--tag", "exponetdb", dir+"/cut")
+		_, id, _ := strings.Cut(out, `"snapshot_id":"`)
+		return id[:64]
+	}
+	verify("a cut dump", snap(), "failed", "1", "app.dump is damaged")
+	_ = os.Remove(dir + "/cut/globals.sql")
+	verify("a cut dump without globals", snap(), "failed", "2", "no globals.sql")
+
+	// One byte in the middle of every data pack of the repository.
+	packs := strings.Fields(l.as("/usr/bin/find", dir+"/repo/data", "-type", "f"))
+	flip := func() {
+		for _, p := range packs {
+			data, err := os.ReadFile(p)
+			if err != nil {
+				l.t.Fatal(err)
+			}
+			data[len(data)/4] ^= 0xff
+			_ = os.Chmod(p, 0o600)
+			if err := os.WriteFile(p, data, 0o600); err != nil {
+				l.t.Fatal(err)
+			}
+		}
+	}
+	flip()
+	verify("a damaged repository", whole, "failed", unread, "restic could not read the snapshot to its end")
+	flip()
+	verify("the repaired repository", whole, "succeeded", "0", "nothing was restored")
 }
 
 func atoi(s string) int {

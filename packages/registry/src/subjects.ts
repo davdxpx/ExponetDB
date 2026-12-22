@@ -14,8 +14,10 @@ import { SERVER_TIER } from './server-tier.ts'
  * - A project: product and project.
  * - An environment: product, environment and its tier.
  * - A cluster or a server: no product chain (it can host several products),
- *   so only global bindings cover it; its tier is the derived tier (the
- *   highest tier of the live targets on it), absent while it hosts none. A
+ *   so only global bindings cover it; its tier is the highest tier of the
+ *   live targets on it and of the declarations of its clusters. A server with
+ *   a cluster that has neither is production; otherwise a server without a
+ *   live target has no tier, which only an unrestricted grant passes. A
  *   cluster also carries its declared intended tier (`cluster.declaredTier`,
  *   OD-22; null while undeclared), from which the engine derives the
  *   registry tier of `registry.manage` (authorization.md §5.1).
@@ -144,13 +146,15 @@ export function registryChains(q: Queryable): RegistryChains {
       return tiered({ cluster: { declaredTier: tierOf(declared) } }, effective)
     },
     async server(serverId) {
+      // A cluster declared production counts like one with a production target, and so does a
+      // cluster without either. The view knows targets only.
       const { rows } = await q.query(
         'registry.chain.server',
-        `SELECT ${SERVER_TIER} AS derived_tier FROM registry.server_tiers st WHERE st.server_id = $1`,
+        `SELECT ${SERVER_TIER} AS tier FROM registry.server_tiers st WHERE st.server_id = $1`,
         [serverId],
       )
       const row = rows[0]
-      return row === undefined ? undefined : tiered({}, row.textOrNull('derived_tier'))
+      return row === undefined ? undefined : tiered({}, row.textOrNull('tier'))
     },
   }
 }

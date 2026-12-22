@@ -371,7 +371,8 @@ to `audit.audit_chain_checkpoints` (the database refuses a pair that is not an
 event of the chain: `EXA06`) and **exported** off-host as one object per
 checkpoint (`<prefix>/<installation id>/audit-checkpoints/<seq, 20 digits>.json`,
 canonical JSON `exponetdb.audit-checkpoint/v1`; no event content, no secrets).
-V1 sink: the backup bucket (S3-compatible, Signature Version 4, conditional
+V1 sink: the backup bucket (S3-compatible, Signature Version 4, the right to
+list the bucket and read objects for §4.5, conditional
 `If-None-Match: *` writes that never overwrite, optional object lock), plus
 the daily Control Store backup. A superuser who rewrites history in the
 database cannot rewrite exported checkpoints. Each export is recorded in
@@ -418,6 +419,70 @@ kind (`file`, `s3`, `other`) and progress only: the sink name embeds the
 bucket for S3 and the recorded location is a path, so neither is returned.
 Persisting the verification result would be a new table (a new Control Store
 bundle) and is not part of this change.
+
+**[DECIDED]** (2026-12-22) **Comparison with the exported copies.** The
+checks above read only the database, so they prove that the stored chain is
+consistent in itself. Whoever can bypass the database's own controls (its
+superuser or owner) can rewrite or shorten the chain, its checkpoints and the
+record of their export together; only the copies of §4.4 still tell. Both
+worker tasks therefore compare the chain with them after their own walk
+(`verifyAgainstArchive`, `packages/audit/src/archive.ts`): the hourly one the
+newest 48 copies, the daily one every copy. A copy must be a checkpoint of
+this installation and of the sequence its name says, and its hash must be the
+hash of the event.
+
+| Task reason | Meaning |
+|---|---|
+| `checkpoint_mismatch` | a copy does not match the chain. The log event `audit.checkpoint_copies_differ` says how: `hash_differs`, `event_missing` or `copy_invalid`. A security incident (RB-12), unless the Control Store was restored |
+| `checkpoint_copy_missing` | one of the newest 48 recorded exports is no longer in the storage. Older copies may have reached the end of the storage's own retention |
+| `checkpoint_copies_unreadable` | the storage did not answer, refused, or gave something that is not a complete list. Nothing is proven, so the check fails; it is never read as "no copies" |
+
+The hourly check runs again 5 minutes after a failure, the daily one an hour
+after a failed comparison (it walks the whole chain first). Each stays failed
+until the cause is settled: the daily check reads every copy, so newer copies
+of a rewritten chain do not hide the older ones. Worker readiness
+(`audit_chain`) judges by the recorded result of each of the two checks, also
+after a restart; installation health shows the reason under `audit_chain`.
+Without an export sink nothing is compared, and health says
+`export_unconfigured`. A copy older than the oldest event is covered by the
+retention boundary (§4.6), not compared, but only when it is at least 370 days
+old: no purge reaches a younger one, so its event is missing.
+
+`exponetdb audit verify-copies` does the full comparison on request, in the
+worker's container with the worker's configuration.
+
+**After a restore of the Control Store** events are lost for good, and the
+copies of their checkpoints no longer match. The operator states the lost
+sequences in `EXPONETDB_AUDIT_ACCEPTED_GAPS` (`<first>-<last>`, up to 16,
+comma separated;
+[control-store-runbook.md](../12-operations/control-store-runbook.md)).
+Mismatches inside are counted, everything outside is compared as before, and
+a new checkpoint whose sequence a lost one already used does not hold up the
+exports after it. The setting is outside the database on purpose: a database
+must not excuse its own gaps.
+
+To move the export to another directory, bucket, prefix or endpoint, move the
+copies first. A place that holds no copy although exports are recorded is
+reported as `checkpoint_copy_missing`, until the next export writes there; the
+copies left behind are compared no more. After such a report without a move,
+settle the cause at once: 48 further exports push the missing copies out of
+the range that is looked for.
+
+Limits:
+
+- The copies prove the chain up to the newest one, at most an hour back.
+- They are as strong as their storage. On the Control Store's own host,
+  whoever owns the host can change both. Object lock keeps every stored
+  version, but does not stop a holder of the worker's storage key from adding
+  a newer version of a copy, and the comparison reads the newest: after a
+  suspicion, look at the oldest versions in the bucket.
+- The schedule and the recorded results are in the database. Whoever can
+  bypass its controls can also keep the tasks from running or change their
+  result; the copies stay. `audit verify-copies` depends on neither.
+- Inside an accepted gap nothing is reported, so events written after the
+  restore are compared only from the first sequence after the gap.
+- A removal of events old enough for a purge that also forges the
+  `retention.pruned` event shows as that event, not as a mismatch.
 
 ### 4.6 Retention purge
 

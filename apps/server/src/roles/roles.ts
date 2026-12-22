@@ -102,7 +102,7 @@ export function runServe(
 
 export function runWorker(config: WorkerConfig, hooks: Hooks = {}): Promise<number> {
   const exporter = checkpointExporter(config.auditExport)
-  const state: TaskContext['state'] = { lastExportError: undefined, lastVerification: undefined }
+  const state: TaskContext['state'] = { lastExportError: undefined }
   let ctx: TaskContext | undefined
   return runRole({
     ...hooks,
@@ -114,6 +114,9 @@ export function runWorker(config: WorkerConfig, hooks: Hooks = {}): Promise<numb
         keyring: services.keyring,
         installationId: config.installationId,
         exporter,
+        ...(config.auditAcceptedGaps === undefined
+          ? {}
+          : { acceptedGaps: config.auditAcceptedGaps }),
         state,
       }
       return workerChecks(ctx)

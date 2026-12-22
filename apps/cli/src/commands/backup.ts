@@ -104,7 +104,7 @@ export function protectionBlocks(p: BackupProtection, now: number): Block[] {
           p.pitrWindow === null ? 'none' : `${p.pitrWindow.from} to ${p.pitrWindow.to}`,
         ],
         [
-          'Last backup with checked files',
+          'Last physical backup checked',
           p.lastVerifiedBackupAt === null ? 'never' : ago(p.lastVerifiedBackupAt, now),
         ],
         [
@@ -238,7 +238,7 @@ export const backupCommands: readonly CommandSpec[] = [
   fieldListCommand({
     path: ['backup', 'overview'],
     summary:
-      'Backup protection of every cluster you may read: state, measured RPO, last verified backup and drills.',
+      'Backup protection of every cluster you may read: state, measured RPO, last physical backup checked and drills.',
     description:
       'Computed by the server from the catalog mirror. The counts cover every cluster you may read; the table is a page (--limit, --all, --cursor).',
     group: 'backup',

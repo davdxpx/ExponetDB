@@ -16,11 +16,30 @@ export interface ClusterMapping {
   readonly clusterId: string
   readonly serverId: string
   readonly nodeId: string
-  /** The cluster's derived tier; a cluster without one counts as production. */
+  /** The cluster's effective tier ({@link effectiveClusterTier}); an unknown one counts as production. */
   readonly tier: 'prod' | 'nonprod'
   readonly localName: string
   readonly systemIdentifier: string
   readonly caBundle: string
+}
+
+/**
+ * The tier of one cluster for the node rules (D-10 of the 2026-12 maturation
+ * initiative, OD-22): production when a live target or the declaration says
+ * so (the stricter of the two), nonprod when the targets or, for a cluster
+ * without a live target, the declaration say nonprod, unknown otherwise. A
+ * declaration needs production authority (`registry.manage:prod`), so
+ * declaring `nonprod` cannot be done with nonprod authority alone; a
+ * production target placed later makes the cluster production again, and
+ * the live re-check at acceptance and dispatch sees it.
+ */
+export function effectiveClusterTier(
+  derived: string | null | undefined,
+  declared: string | null | undefined,
+): 'prod' | 'nonprod' | undefined {
+  if (derived === 'prod' || declared === 'prod') return 'prod'
+  if (derived === 'nonprod' || declared === 'nonprod') return 'nonprod'
+  return undefined
 }
 
 /** A node that may receive jobs: bound, served, with its accepted capabilities. */
@@ -255,7 +274,7 @@ function mappingOf(
     clusterId: cluster.clusterId,
     serverId: cluster.serverId,
     nodeId,
-    tier: cluster.derivedTier ?? 'prod',
+    tier: effectiveClusterTier(cluster.derivedTier, cluster.declaredTier) ?? 'prod',
     localName: local.localName,
     systemIdentifier: cluster.systemIdentifier,
     caBundle: cluster.caBundle,

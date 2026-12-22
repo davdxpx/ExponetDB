@@ -358,7 +358,7 @@ the operation kind `postgres.roles.verifier.set`:
   submission of §5), so the CLI does not submit verifiers.
 - **Who.** `nodes.operate` (like `postgres.roles.apply`: a consumer role's
   login credential is cluster desired state, §4), tiered
-  `nodes.operate:<tier>` with the cluster's derived tier
+  `nodes.operate:<tier>` with the cluster's tier
   (`subject_max`), human only, re-authentication when the verifier is
   submitted and again when the plan is applied. On a production (or
   unknown-tier) cluster the operation waits for a human approval

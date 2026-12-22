@@ -160,7 +160,7 @@ export interface SubjectChainSource {
   product(productId: string): Promise<SubjectChain | undefined>
   project(projectId: string): Promise<SubjectChain | undefined>
   environment(environmentId: string): Promise<SubjectChain | undefined>
-  /** No product chain (a cluster can host several products); its tier is the derived tier. */
+  /** No product chain (a cluster can host several products); its tier counts targets and declarations. */
   cluster(clusterId: string): Promise<SubjectChain | undefined>
   server(serverId: string): Promise<SubjectChain | undefined>
 }

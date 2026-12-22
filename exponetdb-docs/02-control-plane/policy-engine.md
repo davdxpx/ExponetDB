@@ -286,7 +286,7 @@ later action catalog, and that every operation kind with permission
 `prod` fails (an approval is required), `nonprod` is not applicable, an
 unknown tier is `unknown` and requires the same approval. A class of `high`
 or `critical` and a re-authentication are no substitute for it. The tier is
-the derived tier of the affected cluster (for `node.config.update` and a
+the stricter of the derived and the declared tier of the affected cluster (for `node.config.update` and a
 host `node.inspect`, of the node's server), read from the registry when the
 plan is made, again at acceptance and again before the worker starts the
 operation (`livePolicySubject`; operations-engine.md §4.2). Not under the

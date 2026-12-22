@@ -75,7 +75,7 @@ function statusBlocks(n: NodeStatus, now: number): Block[] {
         c.pendingRestart ? 'yes' : 'no',
         dash(c.serverCertificateExpiresAt),
       ]),
-      empty: 'No clusters reported.',
+      empty: 'No clusters reported that you may read.',
     },
   ]
 }
