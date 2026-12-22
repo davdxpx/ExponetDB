@@ -113,7 +113,8 @@ As root on the host:
 
    The TLS files are dedicated to the instance (never the shared snakeoil
    pair) and lie under `/etc/postgresql`, where the helper may write. A
-   capability listed in `disabledCapabilities` is answered
+   capability listed in `disabledCapabilities` (with every later major of the
+   same name: remove an entry left over from a retired major) is answered
    `CAPABILITY_UNAVAILABLE` (for example `packages.plan_update` on a host
    whose packages another process manages). `restartIntervalSeconds`
    (optional, 600 when unset) is the least time between two PostgreSQL
@@ -392,8 +393,9 @@ state, and the process fails closed.
 
 - Agent: the log line "replay state missing: the node is enrolled, so its
   journal or nonce cache was lost; every job is refused"; every job ends
-  `journal_corrupt` (its operation proves that nothing ran and fails
-  `not_applied`); the error is in the node's heartbeats (`lastErrors`).
+  `journal_corrupt` (a read fails with that reason; an operation that could have
+  changed the host stays `OUTCOME_UNKNOWN`, because a refused delivery
+  proves nothing); the error is in the node's heartbeats (`lastErrors`).
   `sudo -u exponetdb-node exponetdb-node status` prints `journal missing`.
 - Helper: `journalctl -u exponetdb-node-helper` shows "the effect ledger is
   lost: … every effect is refused, nothing is recreated". Reads (status,
@@ -420,7 +422,9 @@ state, and the process fails closed.
    go to step 3.
 3. **Every other agent case** (the node ran a job): the replay state is
    lost and the node cannot prove which envelopes it already ran.
-   Decommission the node (`node.decommission`), move
+   Settle its open operations first (look on the host whether the step ran,
+   then `exponetdb operation force-release`): a new node cannot be asked
+   about them. Then decommission the node (`node.decommission`), move
    `/var/lib/exponetdb-node` aside, enroll the host again (§3) with a new
    token and give the helper the new node's trust (§3 step 4). Jobs signed
    for the old node are then refused by node id.
@@ -463,8 +467,10 @@ helper's log has no "lost" line, and an inspection succeeds (§4).
 
 ### 8.1 Journal full (`journal_full`)
 
-**Symptom:** every job fails with `journal_corrupt` on the control plane
-(`NODE_CAPABILITY_FAILED`), the agent's heartbeats report `journal_full`,
+**Symptom:** every job is refused with the reason `journal_corrupt` on the
+control plane (a read fails with `NODE_CAPABILITY_FAILED`; an operation that
+could have changed the host stays `OUTCOME_UNKNOWN` until the node can be
+asked again), the agent's heartbeats report `journal_full`,
 and its log may say "job statement stored but not journaled; the job stays
 open". The journal is intact; nothing was written past its 64 MiB cap.
 

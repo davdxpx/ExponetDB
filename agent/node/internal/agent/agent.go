@@ -805,6 +805,7 @@ func (a *Agent) execute(ctx context.Context, job *verify.Job) {
 			msg = "stopped on a cancel request after the effect point: " + msg
 		}
 		if overran {
+			// excerptCause (packages/nodes) recognizes this beginning; so with the schema text below.
 			msg = "stopped at the job's run limit: " + msg
 		}
 		msg = clean(msg, 32*1024)

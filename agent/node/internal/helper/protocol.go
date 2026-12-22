@@ -76,6 +76,9 @@ func (o operation) serves(capability string) bool {
 	return false
 }
 
+// backupListPaged is backup.list's second major: the whole list, one page per job.
+const backupListPaged = "backup.list@2"
+
 var operations = map[string]operation{
 	OpServiceStatus:  {"service.status@1", false, nil},
 	OpServiceRestart: {"postgres.restart@1", true, nil},
@@ -99,7 +102,7 @@ var operations = map[string]operation{
 	// Wave 9 Part B (ADR-0037): a start records its run and starts the unit
 	// (one effect per job); run.status writes only the helper's own result
 	// record of a run it observed ending.
-	OpBackupList:     {"backup.list@1", false, nil},
+	OpBackupList:     {"backup.list@1", false, []string{backupListPaged}},
 	OpBackupTimers:   {"backup.timers@1", false, nil},
 	OpBackupRun:      {"backup.run@1", true, nil},
 	OpBackupVerify:   {"backup.verify@1", true, nil},

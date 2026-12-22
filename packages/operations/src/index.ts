@@ -44,7 +44,10 @@ export {
   type ExecutionContext,
   type ExecutionOutcome,
   KindRegistry,
+  type NotApplied,
   type OperationKind,
+  type ReconcileOutcome,
+  type VerificationResult,
 } from './kinds.ts'
 export {
   type Claim,

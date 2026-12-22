@@ -528,12 +528,14 @@ async function drive(
   if (operation.state === 'needs_attention' && claim.next === 'reconcile') {
     // VC-058: an outcome that was unknown is reconciled again; nothing runs again.
     await step(store, id, 'reconcile', 'step_started')
-    const outcome = await withLease(store, claim, options, (signal) =>
+    const found = await withLease(store, claim, options, (signal) =>
       kind.reconcile(context(plan, id, signal, options.workerId)).catch((error: unknown) => {
         report(options, operation, 'reconcile', error)
         return 'unknown' as const
       }),
     )
+    const outcome = typeof found === 'object' ? found.outcome : found
+    const refusal = typeof found === 'object' && found.outcome === 'not_applied' ? found : undefined
     if (outcome === 'unknown') {
       await step(store, id, 'reconcile', 'step_finished', outcome)
       await store.query(
@@ -576,7 +578,11 @@ async function drive(
                 verificationOutcome: 'not_applicable',
                 lease,
                 actor: WORKER_ACTOR,
-                detail: { reason: 'reconciled_again' },
+                ...(refusal === undefined ? {} : { errorCode: refusal.errorCode }),
+                detail: {
+                  reason: 'reconciled_again',
+                  ...refusal?.detail,
+                },
               },
           clock,
         ),
@@ -585,12 +591,14 @@ async function drive(
 
   if (operation.state === 'needs_reconciliation') {
     await step(store, id, 'reconcile', 'step_started')
-    const outcome = await withLease(store, claim, options, (signal) =>
+    const found = await withLease(store, claim, options, (signal) =>
       kind.reconcile(context(plan, id, signal, options.workerId)).catch((error: unknown) => {
         report(options, operation, 'reconcile', error)
         return 'unknown' as const
       }),
     )
+    const outcome = typeof found === 'object' ? found.outcome : found
+    const refusal = typeof found === 'object' && found.outcome === 'not_applied' ? found : undefined
     operation = await finishStep(
       store,
       'operations.driver.reconciled',
@@ -623,6 +631,12 @@ async function drive(
                   verificationOutcome: 'not_applicable',
                   lease,
                   actor: WORKER_ACTOR,
+                  ...(refusal === undefined
+                    ? {}
+                    : {
+                        errorCode: refusal.errorCode,
+                        ...(refusal.detail === undefined ? {} : { detail: refusal.detail }),
+                      }),
                 },
                 clock,
               )
@@ -636,6 +650,9 @@ async function drive(
                   lease,
                   actor: WORKER_ACTOR,
                   errorCode: 'OUTCOME_UNKNOWN',
+                  ...(typeof found === 'object' && found.outcome === 'unknown'
+                    ? { detail: { reason: found.reason } }
+                    : {}),
                 },
                 clock,
               ),
@@ -653,9 +670,10 @@ async function drive(
   if (operation.state === 'verifying') {
     let verification: 'passed' | 'failed' | 'partial' | 'error' | 'not_applicable' =
       'not_applicable'
+    let reason: string | undefined
     if (kind.verifies) {
       await step(store, id, 'verify', 'step_started')
-      verification = await withLease(store, claim, options, (signal) =>
+      const found = await withLease(store, claim, options, (signal) =>
         kind
           .verify({
             ...context(plan, id, signal, options.workerId),
@@ -666,6 +684,8 @@ async function drive(
             return 'error' as const
           }),
       )
+      verification = typeof found === 'object' ? found.outcome : found
+      reason = typeof found === 'object' ? found.reason : undefined
     }
     operation = await finishStep(
       store,
@@ -698,6 +718,7 @@ async function drive(
                   lease,
                   actor: WORKER_ACTOR,
                   errorCode: 'VERIFICATION_ERROR',
+                  ...(reason === undefined ? {} : { detail: { reason } }),
                 },
                 clock,
               )
@@ -711,6 +732,7 @@ async function drive(
                   lease,
                   actor: WORKER_ACTOR,
                   errorCode: 'VERIFICATION_FAILED',
+                  ...(reason === undefined ? {} : { detail: { reason } }),
                 },
                 clock,
               ),

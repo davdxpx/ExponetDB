@@ -664,7 +664,7 @@ func hasString(a canon.Array, s string) bool {
 func TestBackupList(t *testing.T) {
 	b := newBackupEnv(t)
 	listArgs := canon.Object{{Name: "cluster", Value: cluster()}, {Name: "repository", Value: pgbrRepo()}}
-	r := b.mustCall(OpBackupList, b.job("backup.list", listArgs))
+	r := b.mustCall(OpBackupList, b.job("backup.list", listArgs, major(1)))
 	if err := b.h.Schema.ValidateResult("backup.list@1", r); err != nil {
 		t.Fatal(err)
 	}
@@ -688,13 +688,13 @@ func TestBackupList(t *testing.T) {
 	}
 	// A failed engine read is an error, never an empty list.
 	b.info = "[]"
-	b.mustRefuse(OpBackupList, b.job("backup.list", listArgs), CodeFailed)
+	b.mustRefuse(OpBackupList, b.job("backup.list", listArgs, major(1)), CodeFailed)
 	// restic: the provisioned directory, secrets only in files.
 	dir := b.root + "/etc/exponetdb-node/repositories/" + repoID
 	writeFile(t, dir+"/repository", "s3:https://objects.example.test/bucket/prefix\n", 0o600)
 	writeFile(t, dir+"/password", resticPass, 0o600)
 	writeFile(t, dir+"/env", "AWS_ACCESS_KEY_ID=AKIDEXAMPLE\nAWS_SECRET_ACCESS_KEY="+awsSecret+"\n", 0o600)
-	r = b.mustCall(OpBackupList, b.job("backup.list", canon.Object{{Name: "cluster", Value: cluster()}, {Name: "repository", Value: resticRepo()}}))
+	r = b.mustCall(OpBackupList, b.job("backup.list", canon.Object{{Name: "cluster", Value: cluster()}, {Name: "repository", Value: resticRepo()}}, major(1)))
 	if err := b.h.Schema.ValidateResult("backup.list@1", r); err != nil {
 		t.Fatal(err)
 	}
@@ -709,11 +709,11 @@ func TestBackupList(t *testing.T) {
 	}
 	// An env file with a variable outside the allowlist: refused.
 	writeFile(t, dir+"/env", "LD_PRELOAD=/tmp/x.so\n", 0o600)
-	b.mustRefuse(OpBackupList, b.job("backup.list", canon.Object{{Name: "cluster", Value: cluster()}, {Name: "repository", Value: resticRepo()}}), CodePreconditionFailed)
+	b.mustRefuse(OpBackupList, b.job("backup.list", canon.Object{{Name: "cluster", Value: cluster()}, {Name: "repository", Value: resticRepo()}}, major(1)), CodePreconditionFailed)
 	// A password file others can read: refused.
 	writeFile(t, dir+"/env", "", 0o600)
 	writeFile(t, dir+"/password", resticPass, 0o644)
-	b.mustRefuse(OpBackupList, b.job("backup.list", canon.Object{{Name: "cluster", Value: cluster()}, {Name: "repository", Value: resticRepo()}}), CodePreconditionFailed)
+	b.mustRefuse(OpBackupList, b.job("backup.list", canon.Object{{Name: "cluster", Value: cluster()}, {Name: "repository", Value: resticRepo()}}, major(1)), CodePreconditionFailed)
 }
 
 func TestBackupTimers(t *testing.T) {
@@ -1392,7 +1392,23 @@ func FuzzEngineOutputs(f *testing.F) {
 			if err := sv.ValidateResult("backup.list@1", pgbrListResult(s, "2.60.0", nil)); err != nil {
 				t.Fatalf("pgBackRest list: %v", err)
 			}
+			page, err := pgbrCatalog(s, "2.60.0", nil).page(0, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := sv.ValidateResult(backupListPaged, page); err != nil {
+				t.Fatalf("pgBackRest page: %v", err)
+			}
 			_ = pgbrSurvivors(s, 1, nil)
+		}
+		if c, err := resticCatalog(info, "0.16.4"); err == nil {
+			page, err := c.page(0, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := sv.ValidateResult(backupListPaged, page); err != nil {
+				t.Fatalf("restic page: %v", err)
+			}
 		}
 		if r, err := resticListResult(info, "0.16.4"); err == nil {
 			if err := sv.ValidateResult("backup.list@1", r); err != nil {
@@ -1458,13 +1474,13 @@ func TestRepositoryBinding(t *testing.T) {
 	// Observation needs no binding: no directory at all, or adopted_observed.
 	_ = os.RemoveAll(dir)
 	listArgs := canon.Object{{Name: "cluster", Value: cluster()}, {Name: "repository", Value: other}}
-	b.mustCall(OpBackupList, b.job("backup.list", listArgs))
+	b.mustCall(OpBackupList, b.job("backup.list", listArgs, major(1)))
 	b.mode(ModeAdoptedObserved)
 	_ = os.Remove(dir + "/pgbackrest")
-	b.mustCall(OpBackupList, b.job("backup.list", listArgs))
+	b.mustCall(OpBackupList, b.job("backup.list", listArgs, major(1)))
 	// A binding that exists binds observation too.
 	writeFile(t, dir+"/pgbackrest", "stanza=main\nrepo=1\n", 0o644)
-	b.mustRefuse(OpBackupList, b.job("backup.list", listArgs), CodePreconditionFailed)
+	b.mustRefuse(OpBackupList, b.job("backup.list", listArgs, major(1)), CodePreconditionFailed)
 }
 
 // TestStartsCheckTheStanzasCluster (B-2): every pgBackRest run checks the

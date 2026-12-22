@@ -54,6 +54,7 @@ func All(e *Env) []agent.Capability {
 		// Wave 9 Part B (ADR-0037): the helper answers every backup and
 		// restore capability; starts, cancels and discards are effects.
 		mappedForward{m("backup.list@1", ""), helperproto.OpBackupList},
+		mappedForward{m("backup.list@2", ""), helperproto.OpBackupList},
 		forwarded{u("backup.timers@1"), helperproto.OpBackupTimers},
 		effect("backup.run@1", "start_run", true, helperproto.OpBackupRun),
 		effect("backup.verify@1", "start_run", true, helperproto.OpBackupVerify),

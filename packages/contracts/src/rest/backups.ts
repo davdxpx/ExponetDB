@@ -15,6 +15,7 @@ import {
   TimestampSchema,
   untrustedText,
 } from '../common.ts'
+import { CATALOG_READ_REASONS } from '../node-failures.ts'
 
 /*
  * Wave 9 Part B: backup repositories, policies, the catalog mirror, engine
@@ -160,6 +161,16 @@ export const EngineAdvisorySchema = z
       'below_floor: the observed engine is older than the pinned floor (pgBackRest 2.59.3, ADR-0036 §5); subkey_check_missing: an encrypted stanza that may predate 2.59.3 has no recorded subkey check; unknown: the engine version was not observed.',
   })
 
+/** Why the last catalog read was not complete (`partial`) or not mirrored (`failed`); additive. */
+export const CatalogReadReasonSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9_]{0,63}$/)
+  .meta({
+    'x-extensible-enum': [...CATALOG_READ_REASONS],
+    description:
+      'Why the last catalog read is not complete; backups_over_limit and wal_gaps_over_limit: the node agent is older and answers with a capped list (update it).',
+  })
+
 export const BackupRepositorySchema = z
   .object({
     id: BackupRepositoryIdSchema,
@@ -203,6 +214,7 @@ export const BackupRepositorySchema = z
           .string()
           .regex(/^[A-Z][A-Z0-9_]{1,63}$/)
           .nullable(),
+        reason: CatalogReadReasonSchema.nullable().optional(),
       })
       .nullable()
       .meta({ description: 'The last catalog reconciliation; null before the first.' }),
@@ -436,7 +448,11 @@ export const WalCoverageSchema = z
     timeline: z.int().min(1),
     from: z.object({ lsn: z.string().max(17), at: TimestampSchema.nullable() }),
     to: z.object({ lsn: z.string().max(17), at: TimestampSchema.nullable() }),
+    // The newest 64, oldest first: nothing is archived from fromLsn to toLsn. fromLsn is the earliest
+    // possible start where the node named only the end. No description here: the MCP list repeats it.
     gaps: z.array(z.object({ fromLsn: z.string().max(17), toLsn: z.string().max(17) })).max(64),
+    /** Additive: how many gaps are known, also those not in `gaps`. */
+    gapCount: z.int().min(0).max(10_000_000).optional(),
     observedAt: TimestampSchema,
   })
   .meta({ id: 'WalCoverage' })
@@ -544,8 +560,11 @@ export const BackupRepositorySummarySchema = z
     state: RepositoryStateSchema,
     lockCapability: LockCapabilitySchema,
     reconciledAt: TimestampSchema.nullable(),
+    // The values are those of BackupRepository.reconciliation.reason; not repeated in the MCP list.
+    incompleteReason: z.string().max(64).optional(),
   })
-  .meta({ id: 'BackupRepositorySummary', description: 'No location, credential or key.' })
+  // No location, credential or key (backups_list says so in its description).
+  .meta({ id: 'BackupRepositorySummary' })
 
 // ----- restores and drills -----
 

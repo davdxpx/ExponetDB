@@ -171,18 +171,23 @@ export function WalCoverageList({
             {t('wave9.wal.observed')} <ObservedTime observedAt={range.observedAt} />
           </span>
           {range.gaps.length === 0 ? null : (
-            <span
-              className="block text-xs text-warning-600"
-              data-wal-gaps={String(range.gaps.length)}
-            >
-              {t('wave9.wal.gaps', {
-                count: range.gaps.length,
-                list: range.gaps.map((gap) => `${lsn(gap.fromLsn)}–${lsn(gap.toLsn)}`).join(', '),
-              })}
-            </span>
+            <WalGaps gaps={range.gaps} count={range.gapCount ?? range.gaps.length} />
           )}
         </li>
       ))}
     </ul>
+  )
+}
+
+/** The gaps of one repository's archive; the server names the newest when there are many. */
+function WalGaps(props: { readonly gaps: WalCoverage['gaps']; readonly count: number }): ReactNode {
+  const shown = props.gaps.length
+  const list = props.gaps.map((gap) => `${lsn(gap.fromLsn)}–${lsn(gap.toLsn)}`).join(', ')
+  return (
+    <span className="block text-xs text-warning-600" data-wal-gaps={String(props.count)}>
+      {props.count > shown
+        ? t('wave9.wal.gapsNewest', { count: props.count, shown, list })
+        : t('wave9.wal.gaps', { count: shown, list })}
+    </span>
   )
 }
