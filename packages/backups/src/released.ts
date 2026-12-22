@@ -5,8 +5,10 @@ import type { Queryable } from '@exponetdb/control-store'
  * a person released the operation (`operation.force_release`), or it ended
  * without an answer from the node. Nothing observes such a run any more, and
  * its open row would refuse every later run of the cluster. The row ends as
- * `lost`: how the run ended stays unknown. Whether an engine still runs on
- * the host is not decided here; the node refuses a second run beside it.
+ * `lost`: how the run ended stays unknown. Its restore needs attention, so its
+ * scratch directory can be discarded. Whether an engine still runs on the host
+ * is not decided here: the person who released it stated that. The node refuses
+ * a second run of the same kind of work (backup or restore) beside an active one.
  */
 
 /** SQL: the operation `o` is over; nothing continues it. */
@@ -32,6 +34,15 @@ export async function closeReleasedRuns(q: Queryable, clusterId: string | null):
        FROM backups.restores x JOIN operations.operations o ON o.operation_id = x.operation_id
       WHERE x.restore_id = d.restore_id AND ${OVER}
         AND d.outcome = 'pending' AND ($1::text IS NULL OR d.cluster_id = $1)`,
+    [clusterId],
+  )
+  await q.query(
+    'backups.released.restores',
+    `UPDATE backups.restores x SET state = 'needs_attention', finished_at = coalesce(x.finished_at, clock_timestamp())
+       FROM operations.operations o
+      WHERE o.operation_id = x.operation_id AND ${OVER}
+        AND x.state IN ('planned', 'preparing', 'restoring', 'recovering', 'verifying')
+        AND ($1::text IS NULL OR x.cluster_id = $1)`,
     [clusterId],
   )
   return rowCount

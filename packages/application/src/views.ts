@@ -304,7 +304,7 @@ export const VERIFICATION_RETRY_KINDS: ReadonlySet<string> = new Set([
   'migration.resume',
   'migration.baseline',
   'migration.verify',
-  // The run is over and its row says how; only the engine's list could not be read.
+  // Only reads: the run's end and the engine's list.
   'backup.run',
 ])
 
@@ -1017,7 +1017,7 @@ export function resolutionOfOperation(o: {
             kind: 'ask_human',
             reason:
               o.kind === 'backup.run'
-                ? 'The backup run ended but its verification did not finish. A person can retry the verification (Web App or CLI); no second backup starts. Report the operation id to your human.'
+                ? 'The backup run started but its verification did not finish. A person can retry the verification (Web App or CLI); no second backup starts. Report the operation id to your human.'
                 : 'The change is applied but its verification did not finish. A person can retry the verification (Web App or CLI); you can run a new verification with migration_verify. Report the operation id to your human.',
           }
         : {

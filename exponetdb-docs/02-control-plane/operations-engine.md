@@ -425,8 +425,11 @@ approval and a fresh re-authentication (rule
 over never holds back later runs. If its row is still open (its operation was
 released), it ends as `lost`, with a pending drill as `aborted`: when the next
 run of the cluster starts, or with the worker's findings pass. Whether an
-engine still runs on the host is not decided there; the node refuses a second
-run beside an active one, and pgBackRest holds its own lock.
+engine still runs on the host is not decided there: the person who releases the
+operation looks first. The node refuses a second backup beside an active backup
+and a second restore beside an active restore, but not one beside the other. A
+restore left in the middle becomes `needs_attention`, so its scratch directory
+can be discarded.
 
 ### 4.2 Workers and leases
 

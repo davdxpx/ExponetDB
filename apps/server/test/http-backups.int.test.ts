@@ -1183,6 +1183,50 @@ describe('backups through REST, the worker and a simulated node', () => {
     60_000,
   )
 
+  it('makes the restore of a drill that ended in the middle discardable (R-BKP-12)', async () => {
+    const { w, node } = await setup('nonprod')
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    const catalog = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+    await verifyBackup(w.clusterId, catalog.body.backups[0].id)
+    const { operation } = await planAndApply(`/api/v1/clusters/${w.clusterId}/drills`, {
+      repositoryId,
+      selection: { kind: 'latest' },
+    })
+    expect(operation.state).toBe('succeeded')
+    // As a released operation leaves them: the operation is over, its rows are still open.
+    const id = String(
+      (
+        await db.asSuperuser(async (c) => {
+          await c.query('BEGIN')
+          await c.query('SET LOCAL session_replication_role = replica')
+          const { rows } = await c.query(
+            `UPDATE backups.restores SET state = 'restoring', discarded_at = NULL, finished_at = NULL
+              WHERE operation_id = $1 RETURNING restore_id`,
+            [operation.id],
+          )
+          await c.query(
+            `UPDATE backups.drills SET outcome = 'pending', finished_at = NULL, measured_rto_seconds = NULL WHERE restore_id = $1`,
+            [rows[0]?.restore_id],
+          )
+          await c.query('COMMIT')
+          return rows
+        })
+      )[0]?.restore_id,
+    )
+    await findingsPass()
+    const after = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT x.state, d.outcome FROM backups.restores x JOIN backups.drills d USING (restore_id) WHERE restore_id = $1`,
+        [id],
+      ),
+    )
+    expect(after.rows).toEqual([{ state: 'needs_attention', outcome: 'aborted' }])
+    const discard = await planAndApply(`/api/v1/clusters/${w.clusterId}/restores/${id}/discard`, {})
+    expect(discard.operation.state).toBe('succeeded')
+    await node.stop()
+  })
+
   it('confirms a finished run later when its list could not be read, without another backup', async () => {
     const { w, node, host } = await setup('nonprod')
     const repositoryId = await adopt(w)
@@ -1202,6 +1246,17 @@ describe('backups through REST, the worker and a simulated node', () => {
     ).toEqual(['needs_attention', 'VERIFICATION_ERROR', 'backup_list_not_read'])
     expect(operation.resolution?.reason).not.toContain('migration')
     host.listRefused = false
+    // Days later, and the node no longer answers for the run: its recorded end still counts.
+    await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query(
+        `UPDATE backups.runs SET started_at = started_at - interval '3 days' WHERE operation_id = $1`,
+        [operation.id],
+      )
+      await c.query('COMMIT')
+    })
+    host.runs.clear()
     const started = host.calls.filter((c) => c === 'backup.run@1').length
     const retried = await owner.browser.call(
       'POST',

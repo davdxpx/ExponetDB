@@ -880,11 +880,26 @@ export class BackupRunKind extends RunKind {
     }
   }
 
+  /** The node-signed end of a run whose row says it succeeded. */
+  private async succeeded(runId: string): Promise<JsonObject | undefined> {
+    const { rows } = await this.d.store.query(
+      'backups.kind.run.succeeded',
+      `SELECT outcome FROM backups.runs WHERE run_id = $1 AND state = 'succeeded' AND outcome IS NOT NULL`,
+      [runId],
+    )
+    const outcome = rows[0]?.json('outcome') as JsonValue | undefined
+    return outcome === undefined ? undefined : { state: 'succeeded', outcome: obj(outcome) }
+  }
+
   async verify(ctx: ExecutionContext): Promise<VerificationResult> {
     const c = Body.content(ctx.plan)
-    const status = await this.observe(ctx, c)
+    // A run already recorded as succeeded is not asked for again: a retry days later must not
+    // fail a good backup because the node is silent or no longer holds the run's record.
+    const status = (await this.succeeded(c.text('runId'))) ?? (await this.observe(ctx, c))
     if (status === 'aborted') return 'error'
-    if (status === 'gone' || status['state'] !== 'succeeded') return 'failed'
+    // On a retry the time to observe is long over: a silent node proves nothing about the run.
+    if (status === 'gone') return ctx.verificationRetry === true ? 'error' : 'failed'
+    if (status['state'] !== 'succeeded') return 'failed'
     const label = obj(status['outcome'])['label']
     if (typeof label !== 'string') return 'failed'
     // A run that exited 0 is not a backup: the engine's catalog must list it (architecture.md §6).
