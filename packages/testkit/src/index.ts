@@ -60,9 +60,10 @@ export {
   testTargets,
   testTls,
   uniqueDatabaseName,
-  waitForQuietServer,
   withClusterGlobalsFrozen,
   withClusterTurn,
+  withHealthCondition,
+  withQuietServer,
   withStatementStatistics,
   withSuperuser,
 } from './servers.ts'

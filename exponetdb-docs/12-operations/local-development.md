@@ -165,11 +165,15 @@ state that would make another suite's correct check fail:
   **[OBSERVED]** The activity probe reads `pg_stat_activity` of the whole server, so another
   suite's session idle in a transaction or waiting on a lock for 10 s makes every target on that
   server `degraded` (the probe suites hold such sessions on purpose). A test that samples a target
-  and asserts its state calls `waitForQuietServer(server)` right before the sample: it waits until
-  no session is within 8 s of a condition (or near `connections_high`) and fails, never passes, if
-  the server stays busy. The kit's own coordination locks (`withClusterTurn`, `withRolesHeld`,
-  `withStatementStatistics`, the verifier-password lock, the template lock and `runAsSuperuser`
-  with a lock) wait by polling `pg_try_advisory_lock*` (`acquireAdvisory`), as an idle session,
+  and asserts its state samples inside `withQuietServer(server, …)`, and a test whose
+  purpose is such a session (the probe suites, the `COPY` of the performance suite) holds it inside
+  `withHealthCondition(server, …)` (2026-12-22): the first waits
+  for every declared condition to end and holds the next ones off until the sample is taken, however
+  long the condition is (a `COPY` of the performance suite runs for 65 s). Conditions no suite
+  declared (shorter ones, as a side effect of a test) are looked for as well: no session may be within 8 s of a condition (or the server near
+  `connections_high`), and the test fails by name, never passes, if the server stays busy. The
+  kit's own coordination locks (`withClusterTurn`, `withRolesHeld`, `withStatementStatistics`, the
+  verifier-password lock, the template lock and `runAsSuperuser` with a lock) wait by polling `pg_try_advisory_lock*` (`acquireAdvisory`), as an idle session,
   never as a lock wait; an exclusive request passes a gate first, so later shared requests queue
   behind it as they did behind a blocking wait.
 
