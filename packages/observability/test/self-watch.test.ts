@@ -255,6 +255,22 @@ describe('the self-watch', () => {
     })
     expect(new Set(words).size).toBe(6)
     expect(partial('a_later_reason')[0]?.cause).toBe(words[5])
+
+    // The newest backup may be what is missing: then nobody can say that it is overdue.
+    const overdue = (incompleteReason: string) =>
+      codes(
+        facts({
+          repositories: [
+            repository({
+              lastOutcome: 'partial',
+              incompleteReason,
+              nextBackupDueMs: NOW - DAY,
+            }),
+          ],
+        }),
+      )
+    expect(overdue('list_too_long')).toEqual([])
+    expect(overdue('backups_over_limit')).toEqual(['backup_too_old'])
   })
 
   it('a newer agent whose list job fails over an unreadable storage: one alert', () => {
@@ -273,7 +289,13 @@ describe('the self-watch', () => {
         }),
       ),
     ).toEqual(['backup_storage_unreadable'])
-    expect(codes(facts({ nodes: [node({ automatic: [run] })] }))).toEqual(['capability_failing'])
+    // The update of an agent whose job goes on failing keeps the same alert.
+    const keys = (capability: string) =>
+      evaluateWatch(
+        facts({ nodes: [node({ automatic: [{ ...run, capability }] })] }),
+      ).conditions.map((c) => c.key)
+    expect(keys('backup.list@2')).toHaveLength(1)
+    expect(keys('backup.list@2')).toEqual(keys('backup.list@1'))
   })
 
   it('a process that crashes again and again, although it looks alive each time', () => {
@@ -299,8 +321,8 @@ describe('the self-watch', () => {
     expect(
       evaluateWatch(facts({ nodes: [node({ automatic })] })).conditions.map((c) => c.key),
     ).toEqual([
-      `capability_failing:${NODE}:wal.archive_status@1:17/main`,
-      `capability_failing:${NODE}:wal.archive_status@1:16/old`,
+      `capability_failing:${NODE}:wal.archive_status:17/main`,
+      `capability_failing:${NODE}:wal.archive_status:16/old`,
     ])
   })
 

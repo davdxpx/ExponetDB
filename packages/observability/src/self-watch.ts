@@ -298,6 +298,13 @@ const INCOMPLETE_WORDS: Readonly<Record<string, IncompleteWords>> = {
   },
 }
 
+/** The newest backups may be among those that are missing (the agent lists the oldest first). */
+const NEWEST_MAY_MISS: ReadonlySet<string> = new Set([
+  'entries_not_understood',
+  'list_changed_while_read',
+  'list_too_long',
+])
+
 /** What stops when a background task fails, by the first part of its name. */
 const TASK_WORDS: Readonly<Record<string, string>> = {
   audit: 'The audit log is not checked, continued or exported as planned.',
@@ -477,7 +484,8 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
         } else {
           for (const run of node.automatic) {
             if (run.failuresInARow < WATCH_LIMITS.automaticFailures) continue
-            const key = `${node.nodeId}:${run.capability}:${run.about}`
+            // Without the version: an update of the agent does not make another failure of it.
+            const key = `${node.nodeId}:${run.capability.split('@')[0]}:${run.about}`
             const worst = failing.get(key)
             if (worst === undefined || worst.failuresInARow < run.failuresInARow) {
               failing.set(key, run)
@@ -644,7 +652,9 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
           'Look at the backup timer and its log on the server, fix what it reports and start one backup by hand.',
       })
     }
-    if (
+    if (repo.lastOutcome === 'partial' && NEWEST_MAY_MISS.has(repo.incompleteReason ?? '')) {
+      hold('backup_too_old', repo.repositoryId)
+    } else if (
       repo.newestBackupMs !== null &&
       repo.nextBackupDueMs !== null &&
       now > repo.nextBackupDueMs + WATCH_LIMITS.backupGraceMs

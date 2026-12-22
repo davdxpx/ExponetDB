@@ -146,6 +146,8 @@ async function readNodes(q: Queryable): Promise<NodeFacts[]> {
     `SELECT n.node_id, j.capability, j.about, j.operation_id, j.args_key, j.state, j.outcome, j.rejection, j.fetched,
             NOT EXISTS (SELECT FROM nodes.jobs e WHERE e.operation_id = j.operation_id
                            AND (e.created_at, e.job_id) < (j.created_at, j.job_id)) AS opens,
+            EXISTS (SELECT FROM nodes.jobs e WHERE e.operation_id = j.operation_id
+                       AND e.state IN ('pending', 'dispatched', 'running')) AS goes_on,
             j.signed, j.created, j.ended
        FROM unnest($1::text[]) AS n(node_id)
       CROSS JOIN LATERAL (
@@ -251,6 +253,8 @@ function automaticRuns(newestFirst: readonly Row[]): CapabilityRunFacts[] {
   const series = new Map<string, Row[]>()
   for (const job of newestFirst) {
     if (!(AUTOMATIC_CAPABILITIES as readonly string[]).includes(job.text('capability'))) continue
+    // A first page that was read is no success while the next one is still asked for.
+    if (job.bool('goes_on')) continue
     // A newer agent reads the same list with a newer version of the job. Of the pages an operation
     // read the last one tells whether the list was read.
     const key = `${job.text('capability').split('@')[0]} ${job.text('args_key')}`
