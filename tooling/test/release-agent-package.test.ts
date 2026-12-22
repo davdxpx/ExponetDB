@@ -7,8 +7,8 @@ import {
   agentVersion,
   attachPackage,
   packageFiles,
+  packageState,
   readPackage,
-  releasesWithoutPackage,
 } from '../release/agent-package.ts'
 import { GitHub, type Release, type ReleaseAsset } from '../release/github.ts'
 
@@ -94,25 +94,35 @@ describe('which releases lack their package', () => {
     size: 1,
   }))
 
-  it('names published agent releases that can build one, oldest first', () => {
+  it('builds only the newest published release and names the others', () => {
     const releases = [
-      release({ tag_name: 'node-agent@1.2.5', draft: true }),
-      release({ tag_name: 'node-agent@1.2.4' }),
-      release({ assets: complete.slice(0, 3) }),
-      release({ tag_name: 'cli@1.2.3' }),
+      release({ tag_name: 'node-agent@1.2.11', draft: true }),
+      release({ tag_name: 'node-agent@1.2.9' }),
+      release({ tag_name: 'node-agent@1.2.10' }),
+      release({ assets: complete }),
+      release({ tag_name: 'cli@9.0.0' }),
       release({ tag_name: 'node-agent@0.8.0' }),
     ]
-    expect(releasesWithoutPackage(releases, (t) => t !== 'node-agent@0.8.0')).toEqual([
-      TAG,
-      'node-agent@1.2.4',
-    ])
+    expect(packageState(releases, () => true)).toEqual({
+      due: 'node-agent@1.2.10',
+      without: ['node-agent@1.2.9', 'node-agent@0.8.0'],
+    })
+  })
+
+  it('names a newest release that cannot build a package instead of calling it complete', () => {
+    expect(packageState([release()], () => false)).toEqual({ due: undefined, without: [TAG] })
+    expect(packageState([], () => true)).toEqual({ due: undefined, without: [] })
   })
 
   it('counts a package only when every file is uploaded completely', () => {
     const all = () => true
-    expect(releasesWithoutPackage([release({ assets: complete })], all)).toEqual([])
+    expect(packageState([release({ assets: complete })], all)).toEqual({
+      due: undefined,
+      without: [],
+    })
     const broken = complete.map((a, i) => (i === 3 ? { ...a, state: 'starter' } : a))
-    expect(releasesWithoutPackage([release({ assets: broken })], all)).toEqual([TAG])
+    expect(packageState([release({ assets: broken })], all).due).toBe(TAG)
+    expect(packageState([release({ assets: complete.slice(0, 3) })], all).due).toBe(TAG)
   })
 
   it('accepts only node agent release tags', () => {
@@ -173,6 +183,14 @@ describe('attaching a package', () => {
     const other = { id: 7, name: sums, state: 'uploaded', size: 1, digest: 'sha256:00' }
     const f = fake(release({ assets: [other] }))
     await expect(attachPackage(f.gh, TAG, dir)).rejects.toThrow('never replaced')
+    expect(f.writes).toEqual([])
+  })
+
+  it('checks without writing when asked to', async () => {
+    const f = fake(release())
+    expect(await attachPackage(f.gh, TAG, dir, true)).toEqual(
+      packageFiles('1.2.3').map((n) => `${n}: to attach`),
+    )
     expect(f.writes).toEqual([])
   })
 

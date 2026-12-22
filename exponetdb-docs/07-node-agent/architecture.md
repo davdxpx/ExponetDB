@@ -512,15 +512,15 @@ reproducible, never with the e2e test seams), the systemd units, the
 over all of it (`agent/node/packaging/build.sh`;
 [`node-runbook.md`](../12-operations/node-runbook.md)). Since 2026-12-22 every
 published release carries them as one archive per architecture with a bill of
-materials, checksums and a provenance attestation
+materials, checksums and an attestation of their origin
 ([versioning.md §8](../12-operations/versioning.md#8-images-and-deployment)).
 
 **[PLANNED]** (after Wave 5; no release PKI yet, a residual in the
 [G5 record](../14-roadmap/gates/5.md#9-open-for-the-owner))
 
 - Distributed as a `.deb` (Ubuntu 24.04 on `reos-db-01`), signed, from an
-  ExponetDB package repository (or a release artifact with checksum and
-  signature), with an SBOM.
+  ExponetDB package repository (or a release artifact with a signature the
+  host checks).
 - Installation is an OS-level action outside ExponetDB (runbook or provisioning
   tool): install package, place `config.json` (§4), run `exponetdb-node
   enroll --token-file -` with the token on standard input. ExponetDB never

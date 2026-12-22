@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { GitHub, Release, ReleaseAsset } from './github.ts'
+import { compareVersions, mustParseVersion } from './semver.ts'
 
 /**
  * The package of a node agent release (versioning.md §8): which published
@@ -30,23 +31,39 @@ export function packageFiles(version: string): readonly string[] {
 const uploaded = (r: Release, name: string): ReleaseAsset | undefined =>
   r.assets?.find((a) => a.name === name && a.state === 'uploaded')
 
-/** The tags of published node agent releases without a complete package, oldest first. */
-export function releasesWithoutPackage(
+export interface PackageState {
+  /** The newest published release, when it lacks its package and can build one. */
+  readonly due: string | undefined
+  /** Every other published release without a complete package, newest first. */
+  readonly without: readonly string[]
+}
+
+/**
+ * Which published node agent releases lack a complete package. Only the newest
+ * is built (and retried by every cut run): a tag never moves, so an older one
+ * that cannot be built would make every later run red. The others are named.
+ */
+export function packageState(
   releases: readonly Release[],
   buildsPackage: (tag: string) => boolean,
-): string[] {
-  return releases
-    .filter((r) => {
-      const version = agentVersion(r.tag_name)
-      return (
-        !r.draft &&
-        version !== undefined &&
-        !packageFiles(version).every((f) => uploaded(r, f) !== undefined) &&
-        buildsPackage(r.tag_name)
-      )
+): PackageState {
+  const published = releases
+    .flatMap((release) => {
+      const version = agentVersion(release.tag_name)
+      return release.draft || version === undefined ? [] : [{ release, version }]
     })
-    .map((r) => r.tag_name)
-    .reverse()
+    .sort((a, b) =>
+      compareVersions(
+        mustParseVersion(b.version, 'node-agent'),
+        mustParseVersion(a.version, 'node-agent'),
+      ),
+    )
+  const lacking = published
+    .filter((p) => !packageFiles(p.version).every((f) => uploaded(p.release, f) !== undefined))
+    .map((p) => p.release.tag_name)
+  const newest = published[0]?.release.tag_name
+  const due = lacking.find((tag) => tag === newest && buildsPackage(tag))
+  return { due, without: lacking.filter((tag) => tag !== due) }
 }
 
 const sha256 = (content: Uint8Array) => createHash('sha256').update(content).digest('hex')
@@ -70,8 +87,16 @@ export function readPackage(dir: string, version: string): Map<string, Uint8Arra
   return files
 }
 
-/** Attaches a built package to its published release; returns what it did per file. */
-export async function attachPackage(gh: GitHub, tag: string, dir: string): Promise<string[]> {
+/**
+ * Attaches a built package to its published release; returns what it did per
+ * file. With `checkOnly` it makes every check and writes nothing.
+ */
+export async function attachPackage(
+  gh: GitHub,
+  tag: string,
+  dir: string,
+  checkOnly = false,
+): Promise<string[]> {
   const version = agentVersion(tag)
   if (version === undefined) throw new Error(`${tag} is not a node agent release tag`)
   const files = readPackage(dir, version)
@@ -93,6 +118,7 @@ export async function attachPackage(gh: GitHub, tag: string, dir: string): Promi
     }
     done.push(`${name}: already attached`)
   }
+  if (checkOnly) return [...done, ...missing.map((name) => `${name}: to attach`)]
   for (const name of missing) {
     const broken = release.assets?.find((a) => a.name === name)
     if (broken !== undefined) await gh.deleteAsset(broken.id)

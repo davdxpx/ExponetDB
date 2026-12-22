@@ -1,7 +1,7 @@
 import { appendFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { attachPackage, releasesWithoutPackage } from './agent-package.ts'
+import { attachPackage, packageState } from './agent-package.ts'
 import {
   COMPONENTS,
   type ComponentId,
@@ -46,9 +46,10 @@ import {
  *       --dry-run              compute and print, change nothing
  *   bun run release bootstrap <commit> [--components a,b] [--dry-run]
  *                                                  create the base tags deliberately
- *   bun run release agent-packages                 list published node agent releases without
- *                                                  their package (GITHUB_OUTPUT `tags`, JSON)
- *   bun run release attach-agent <tag> <dir>       attach the package built for a tag
+ *   bun run release agent-packages                 find the node agent release that still
+ *                                                  needs its package (GITHUB_OUTPUT `tag`)
+ *   bun run release attach-agent <tag> <dir> [--dry-run]
+ *                                                  attach the package built for a tag
  *
  * Options for the workflow: --fetch (fetch main and the tags with the token
  * first; needed for the retry after main moved). Environment: GITHUB_TOKEN,
@@ -860,20 +861,23 @@ export async function main(
       case 'agent-packages': {
         if (gh === undefined) throw new ReleaseError('agent-packages needs a token')
         if (fetch) fetchMain(ctx)
-        // Releases from before the package existed cannot build one.
-        const builds = (tag: string) =>
-          ctx.git.show(`refs/tags/${tag}`, 'agent/node/packaging/verify-release.sh') !== undefined
-        const tags = releasesWithoutPackage(await gh.listReleases(), builds)
-        const file = env['GITHUB_OUTPUT']
-        if (file !== undefined && file.length > 0) {
-          appendFileSync(file, `tags=${JSON.stringify(tags)}\n`)
+        const builds = (tag: string) => {
+          if (!hasTag(ctx, tag)) throw new ReleaseError(`the published release ${tag} has no tag`)
+          const script = 'agent/node/packaging/verify-release.sh'
+          return ctx.git.run(['ls-tree', '--name-only', `refs/tags/${tag}`, script]).trim() !== ''
         }
+        const { due, without } = packageState(await gh.listReleases(), builds)
+        const file = env['GITHUB_OUTPUT']
+        if (file !== undefined && file.length > 0) appendFileSync(file, `tag=${due ?? ''}\n`)
         log(
           ctx,
-          tags.length === 0
-            ? 'Every node agent release carries its package.'
-            : `Node agent releases without their package: ${tags.join(', ')}.`,
+          due === undefined
+            ? 'No node agent package to build.'
+            : `Building the node agent package of ${due}.`,
         )
+        if (without.length > 0) {
+          log(ctx, `Published without a package, not built by the train: ${without.join(', ')}.`)
+        }
         return 0
       }
       case 'attach-agent': {
@@ -885,7 +889,7 @@ export async function main(
         log(ctx, `## Package of ${tag}`)
         log(ctx)
         try {
-          for (const line of await attachPackage(gh, tag, dir)) log(ctx, `- ${line}`)
+          for (const line of await attachPackage(gh, tag, dir, dryRun)) log(ctx, `- ${line}`)
         } catch (e) {
           if (e instanceof GitHubError) throw e
           throw new ReleaseError(e instanceof Error ? e.message : String(e))

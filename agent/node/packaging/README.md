@@ -47,5 +47,5 @@ The host installation and enrollment are in the runbook
 [`exponetdb-docs/12-operations/node-runbook.md`](../../../exponetdb-docs/12-operations/node-runbook.md),
 which the release carries as `doc/node-runbook.md` (installed to
 `/usr/share/doc/exponetdb-node/`, where the units' `Documentation=` points). The
-release files carry checksums and GitHub's provenance attestation; a signature
+release files carry checksums and GitHub's attestation of their origin; a signature
 the host itself checks does not exist yet.

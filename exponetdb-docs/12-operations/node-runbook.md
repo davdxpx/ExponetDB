@@ -33,9 +33,10 @@ As root on the host:
 
 1. Download the archive of the host's architecture and
    `exponetdb-node-<version>.SHA256SUMS` from the GitHub release
-   `node-agent@<version>` (from 0.8.1 on; for an older one build it with
-   `agent/node/packaging/build.sh`). Check it, unpack it, check the files, then
-   install (`amd64` below; `arm64` likewise):
+   `node-agent@<version>` (a release without files: build them from its tag
+   with `agent/node/packaging/build.sh`). Where the GitHub CLI is available,
+   check the origin too ([versioning.md §8](./versioning.md#8-images-and-deployment)).
+   Check it, unpack it, check the files, then install (`amd64` below; `arm64` likewise):
 
    ```sh
    sha256sum -c exponetdb-node-<version>.SHA256SUMS --ignore-missing

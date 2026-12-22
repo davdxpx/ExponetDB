@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -531,5 +531,44 @@ describe('the release train', () => {
     expect(await main(['drafts'], env(), { root: work, fetch: gh.fetch })).toBe(0)
     vi.restoreAllMocks()
     expect(gh.calls.filter((c) => c.method === 'PATCH' || c.method === 'DELETE')).toEqual([])
+  })
+
+  it('finds the agent release to package, and is red when its tag is missing', async () => {
+    const run = async (gh: ReturnType<typeof fakeGitHub>) => {
+      const output = join(dir, 'output')
+      writeFileSync(output, '')
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      const code = await main(['agent-packages'], env({ GITHUB_OUTPUT: output }), {
+        root: work,
+        fetch: gh.fetch,
+      })
+      const out = log.mock.calls.flat().join('\n')
+      vi.restoreAllMocks()
+      return { code, out, output: readFileSync(output, 'utf8') }
+    }
+    tagBase()
+    const gh = fakeGitHub({})
+    gh.releases.push({ id: 1, tag_name: 'node-agent@0.7.1', draft: false, assets: [] })
+    // The tree of 0.7.1 cannot build a package: said by name, never "complete".
+    const old = await run(gh)
+    expect(old).toMatchObject({ code: 0, output: 'tag=\n' })
+    expect(old.out).toContain(
+      'Published without a package, not built by the train: node-agent@0.7.1',
+    )
+
+    gh.releases.push({ id: 2, tag_name: 'node-agent@0.8.1', draft: false, assets: [] })
+    const missing = await run(gh)
+    expect(missing.code).toBe(1)
+    expect(missing.out).toContain('node-agent@0.8.1 has no tag')
+
+    git(
+      work,
+      'tag',
+      'node-agent@0.8.1',
+      commit('build(node): package (#9)', {
+        'agent/node/packaging/verify-release.sh': '#!/bin/sh\n',
+      }),
+    )
+    expect(await run(gh)).toMatchObject({ code: 0, output: 'tag=node-agent@0.8.1\n' })
   })
 })

@@ -310,6 +310,8 @@ others, but the run is still red.
 |---|---|---|
 | `preflight` (no environment, `actions: read`) | every event | none |
 | `drafts` (environment `release`) | push to `main`; `workflow_dispatch` `plan` or `drafts` | group `release-drafts`, a newer run replaces an older one |
+| `agent-package` (no environment, `contents: read`) | after `cut`, when the newest agent release lacks its package (§8) | none |
+| `agent-attach` (no environment; `contents`, `id-token` and `attestations: write`) | after `agent-package` | one group per tag, never cancelled |
 | `cut` (environment `release`) | a successful `ci` run of a push to `main` (`cut --trigger immediate`); schedule (`cut --trigger schedule`); `workflow_dispatch` `cut` (inputs `components`, `dry_run`) or `bootstrap` (input `bootstrap_commit`) | group `release-cut`, a running cut is never cancelled |
 
 The **preflight** routes the event and stops it (green, with a notice) when
@@ -384,22 +386,35 @@ version, refuses a version tag that is already published, and pushes
 | `exponetdb-node-<version>.cdx.json` | the bill of materials (CycloneDX 1.6): every file with its SHA-256, the Go version and every module, read back from the binaries |
 | `exponetdb-node-<version>.SHA256SUMS` | the checksums of the three files above |
 
-- **When.** At the end of every cut run (also a red one) the train lists the
-  published agent releases without a complete package and builds each. A
-  failed build or upload makes the run red, and the next cut run, at the
-  latest the daily one, tries again. A release is therefore public for some
-  minutes before its package is. Releases up to 0.8.0 cannot build one and
-  stay without.
+- **When.** At the end of every cut run (also a red one) the train looks at
+  the newest published agent release and builds its package when it is not
+  complete. A failed build or upload makes the run red, and the next cut run,
+  at the latest the daily one, tries again. A release is therefore public for
+  some minutes before its package is.
+- **Older releases** without a package are named in every run and not built: a
+  tag never moves, so one that cannot be built would keep every later run red.
+  The way out for a broken release is the next one. Releases up to 0.8.0 were
+  published before the package existed.
 - **Separation.** `agent-package` runs the tag's code with read access only.
   `agent-attach` may write, runs only `main`'s release tool and never executes
   what the build made. Neither job uses the environment `release`.
 - **Never replaced.** The build is reproducible (CI builds twice and compares),
   so a repeated run finds the same content; other content under an existing
-  name stops the run before the first write (`tooling/release/agent-package.ts`).
-- **Provenance.** GitHub signs a statement of the repository, workflow and
-  commit that built each file. On a machine with the GitHub CLI:
-  `gh attestation verify <file> --repo davdxpx/ExponetDB`. It is not yet the
-  signature a node checks by itself.
+  name stops the run before anything is signed or written
+  (`tooling/release/agent-package.ts`). The files are attached after the
+  release is published, so GitHub's "immutable releases" must stay off.
+- **Origin.** GitHub's attestation service signs the bill of materials for both
+  archives, in the name of this workflow. The bill names the commit they were
+  built from (`exponetdb:commit`). On a machine with the GitHub CLI:
+
+  ```sh
+  gh attestation verify exponetdb-node-<version>-linux-amd64.tar.gz \
+    --repo davdxpx/ExponetDB --predicate-type https://cyclonedx.org/bom \
+    --signer-workflow davdxpx/ExponetDB/.github/workflows/release.yml
+  ```
+
+  The checksums alone show that a file is intact, not where it comes from. A
+  signature the node checks by itself does not exist yet.
 
 ## 9. Owner steps (in this order)
 
