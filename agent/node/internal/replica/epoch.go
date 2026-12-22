@@ -35,23 +35,29 @@ const (
 type epochRecord struct {
 	Epoch  int64
 	Action action
+	// Timeline is the latest one this member is known to belong to: the one it
+	// was told to follow, or the one its last fence ended. 0 is none yet. Steps
+	// that do not know one keep it.
+	Timeline int64
 }
 
 const epochSchema = "exponetdb.replica-epoch/v1"
 
 func (r epochRecord) bytes() []byte {
-	return []byte(epochSchema + " " + strconv.FormatInt(r.Epoch, 10) + " " + string(r.Action) + "\n")
+	return []byte(epochSchema + " " + strconv.FormatInt(r.Epoch, 10) + " " + string(r.Action) + " " +
+		strconv.FormatInt(r.Timeline, 10) + "\n")
 }
 
 func parseEpoch(data []byte) (epochRecord, error) {
 	bad := errors.New("replica: the epoch file is damaged")
 	f := strings.Split(strings.TrimSuffix(string(data), "\n"), " ")
-	if len(f) != 3 || f[0] != epochSchema {
+	if len(f) != 4 || f[0] != epochSchema {
 		return epochRecord{}, bad
 	}
 	n, err := strconv.ParseInt(f[1], 10, 64)
-	r := epochRecord{Epoch: n, Action: action(f[2])}
-	if err != nil || n < 1 || string(r.bytes()) != string(data) {
+	timeline, terr := strconv.ParseInt(f[3], 10, 64)
+	r := epochRecord{Epoch: n, Action: action(f[2]), Timeline: timeline}
+	if err != nil || terr != nil || n < 1 || timeline < 0 || string(r.bytes()) != string(data) {
 		return epochRecord{}, bad
 	}
 	switch r.Action {
@@ -113,10 +119,23 @@ func (m *Member) known(epoch int64, a action) (bool, error) {
 }
 
 // enter records the step durably before it has any effect.
-func (m *Member) enter(epoch int64, a action) error {
-	known, err := m.known(epoch, a)
-	if err != nil || known {
+func (m *Member) enter(epoch int64, a action) error { return m.enterOn(epoch, a, 0) }
+
+// enterOn is enter for a step that also settles the member's timeline.
+func (m *Member) enterOn(epoch int64, a action, timeline int64) error {
+	r, err := m.readEpoch()
+	if err != nil {
 		return err
+	}
+	if !r.admits(epoch, a) {
+		return ErrSuperseded
+	}
+	next := epochRecord{Epoch: epoch, Action: a, Timeline: timeline}
+	if timeline == 0 {
+		next.Timeline = r.Timeline
+	}
+	if next == r {
+		return nil
 	}
 	path, name, err := fsafe.Split(m.EpochFile)
 	if err != nil {
@@ -127,7 +146,7 @@ func (m *Member) enter(epoch int64, a action) error {
 		return err
 	}
 	defer dir.Close()
-	return dir.Install(name, epochRecord{Epoch: epoch, Action: a}.bytes(), fsafe.Owner{UID: os.Geteuid(), GID: os.Getegid(), Mode: 0o600})
+	return dir.Install(name, next.bytes(), fsafe.Owner{UID: os.Geteuid(), GID: os.Getegid(), Mode: 0o600})
 }
 
 // lock lets one step run at a time on a member, across processes: the lock file
