@@ -7,11 +7,14 @@
 #
 # The tag is the commit (never `latest`); the image label
 # `org.opencontainers.image.revision` carries the same commit. The workflow
-# cannot set a package's visibility, so its last step fails the run if an
-# anonymous client can read the image.
+# cannot set a package's visibility, so a step after the push fails the run if
+# an anonymous client can read the image; then there is no version tag.
 #
-# Only the official checkout action is used (pinned like every action, see
-# ci.yml); the image is built, tested and pushed with the runner's Docker.
+# The image is built, tested and pushed with the runner's Docker. Its bill of
+# materials is made before the push and signed for the pushed digest after it
+# (versioning.md §8); the version tag comes last, so a release tag never names
+# an image without a signed bill. The signature covers the image pushed here,
+# never one that a server builds itself from the same commit.
 #
 # Releases (versioning.md §8): the release train never runs this workflow.
 # To publish the image of a release, run it by hand with the input `release`
@@ -46,6 +49,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # The signature of the bill of materials (GitHub's attestation service).
+      id-token: write
+      attestations: write
     steps:
       - name: Release tag
         id: release
@@ -61,6 +67,12 @@ jobs:
           pattern='^exponetdb@(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){3}$'
           if ! [[ "${RELEASE}" =~ ${pattern} ]]; then
             echo "::error::${RELEASE} is not a release tag exponetdb@<MAJOR.MAJORFEATURE.FEATURE.PATCH>"
+            exit 1
+          fi
+          # The signature names the branch this workflow ran from, and a version tag is
+          # for good: only main's workflow may publish a release.
+          if [ "${GITHUB_REF}" != refs/heads/main ]; then
+            echo "::error::start the workflow from main to publish ${RELEASE}, not from ${GITHUB_REF}"
             exit 1
           fi
           {
@@ -101,45 +113,118 @@ jobs:
       - name: Role-start smoke test (bootstrap, migrate, serve, worker, gateway, shutdown)
         run: bash tooling/smoke/roles.sh "${IMAGE}:${COMMIT}"
 
+      # The workflow's own commit describes the image: a release tag from before
+      # the tool has none. It comes after the build, which copies the whole folder.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .release-tool
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      # Before the push: without a bill of materials nothing is published.
+      - name: Bill of materials
+        run: |
+          tool=.release-tool/tooling/release
+          bash "${tool}/image-contents.sh" "${IMAGE}:${COMMIT}" > "${RUNNER_TEMP}/contents.tsv"
+          bun "${tool}/sbom.ts" image . "$(jq -r .version apps/server/version.json)" "${COMMIT}" \
+            "$(git show -s --format=%ct HEAD)" "${RUNNER_TEMP}/contents.tsv" "${RUNNER_TEMP}/image.cdx.json"
+
       - name: Push to ghcr.io
+        id: push
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           printf '%s' "${REGISTRY_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
           # A release tag names one image for good: never overwrite it with a rebuild.
-          if [ -n "${VERSION:-}" ] && docker manifest inspect "${IMAGE}:${VERSION}" >/dev/null 2>&1; then
-            echo "::error::${IMAGE}:${VERSION} is already published; a release image is never rebuilt over its tag"
-            exit 1
+          # Only "not found" means free; any other answer stops the run.
+          if [ -n "${VERSION:-}" ]; then
+            if answer="$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" 2>&1)"; then
+              echo "::error::${IMAGE}:${VERSION} is already published; a release image is never rebuilt over its tag"
+              exit 1
+            elif [[ "${answer}" != *"${IMAGE}:${VERSION}: not found"* ]]; then
+              echo "::error::cannot tell whether ${IMAGE}:${VERSION} is published: ${answer//$'\n'/ }"
+              exit 1
+            fi
           fi
           docker push "${IMAGE}:${COMMIT}"
-          if [ -n "${VERSION:-}" ]; then
-            docker tag "${IMAGE}:${COMMIT}" "${IMAGE}:${VERSION}"
-            docker push "${IMAGE}:${VERSION}"
+          # As the registry has it: this digest is signed below.
+          digest="$(docker buildx imagetools inspect "${IMAGE}:${COMMIT}" --format '{{.Manifest.Digest}}')"
+          if ! [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::the registry names no digest for ${IMAGE}:${COMMIT}"
+            exit 1
           fi
-          digest="$(docker image inspect "${IMAGE}:${COMMIT}" --format '{{index .RepoDigests 0}}')"
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
           {
             echo "### Image"
             echo
             echo "- tag: \`${IMAGE}:${COMMIT}\`"
-            if [ -n "${VERSION:-}" ]; then echo "- release tag: \`${IMAGE}:${VERSION}\`"; fi
-            echo "- digest: \`${digest}\`"
+            echo "- digest: \`${IMAGE}@${digest}\`"
           } >> "${GITHUB_STEP_SUMMARY}"
 
       # A private package refuses an anonymous read (no token, 401, 403 or 404);
-      # only a readable manifest means it is public. Set the package to private
+      # a readable manifest means it is public, any other answer stops the run. Set the package to private
       # in its settings if this step fails (the registry offers no API for it).
       - name: The package is private
         run: |
           accept='application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
           repo="${IMAGE#ghcr.io/}"
-          token="$(curl -sS "https://ghcr.io/token?service=ghcr.io&scope=repository:${repo}:pull" | jq -r '.token // empty')"
-          if [ -z "${token}" ]; then
-            echo "::warning::no anonymous token for ${repo}; treated as private, check the package settings once"
+          answer="$(curl -sS -w '\n%{http_code}' "https://ghcr.io/token?service=ghcr.io&scope=repository:${repo}:pull")"
+          status="${answer##*$'\n'}"
+          if [[ "${status}" =~ ^(401|403|404)$ ]]; then
+            echo "anonymous token refused (${status}): the package is private"
             exit 0
+          fi
+          token="$(jq -r '.token // empty' <<< "${answer%$'\n'*}" || true)"
+          if [ "${status}" != 200 ] || [ -z "${token}" ]; then
+            echo "::error::cannot tell whether ${IMAGE} is private (the token request returned ${status})"
+            exit 1
           fi
           status="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${token}" -H "Accept: ${accept}" "https://ghcr.io/v2/${repo}/manifests/${COMMIT}")"
           if [ "${status}" = 200 ]; then
             echo "::error::${IMAGE} is public (anonymous read returned 200). Set the package to private: https://github.com/users/davdxpx/packages/container/exponetdb/settings"
             exit 1
+          elif ! [[ "${status}" =~ ^(401|403|404)$ ]]; then
+            echo "::error::cannot tell whether ${IMAGE} is private (anonymous read returned ${status})"
+            exit 1
           fi
           echo "anonymous read refused (${status}): the package is private"
+
+      # Signs, in the name of this workflow, which bill belongs to which digest.
+      - name: Sign the bill of materials
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/image.cdx.json
+
+      # Last: a release tag names one image for good, so it waits for the rest.
+      - name: Release tag on the signed image
+        id: tag
+        if: ${{ env.VERSION != '' }}
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          docker tag "${IMAGE}:${COMMIT}" "${IMAGE}:${VERSION}"
+          # From here on the tag may exist, so the message below must not say otherwise.
+          echo "started=true" >> "${GITHUB_OUTPUT}"
+          if ! docker push "${IMAGE}:${VERSION}" ||
+            ! pushed="$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{.Manifest.Digest}}')"; then
+            echo "::error::cannot tell whether ${IMAGE}:${VERSION} is published. Look at it with 'docker buildx imagetools inspect ${IMAGE}:${VERSION}': with the digest ${DIGEST} it is complete and signed, when it is not found run the workflow again"
+            exit 1
+          fi
+          if [ "${pushed}" != "${DIGEST}" ]; then
+            echo "::error::${IMAGE}:${VERSION} is ${pushed}, signed is ${DIGEST}: delete this version in the package settings and run the workflow again"
+            exit 1
+          fi
+          echo "- release tag: \`${IMAGE}:${VERSION}\`" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: What a failure after the push leaves behind
+        if: ${{ failure() && steps.push.outputs.digest != '' && steps.tag.outputs.started != 'true' }}
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          echo "::error::${IMAGE}:${COMMIT} (${DIGEST}) is pushed, but the steps after it did not all pass (see above). There is no release tag: run the workflow again, it builds and signs a new image. Do not deploy this digest."
