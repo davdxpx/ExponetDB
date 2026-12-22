@@ -1,4 +1,7 @@
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { isDocsPath, needsHeavyJobs } from '../ci/changes.ts'
@@ -29,8 +32,17 @@ function jobs(workflow: string): Map<string, string> {
   return out
 }
 
-const HEAVY = ['postgres', 'browser', 'image', 'go', 'node-pg', 'backup-lab', 'node-host-scenarios']
-const ALWAYS = ['changes', 'workflows', 'typescript']
+const HEAVY = [
+  'postgres',
+  'browser',
+  'image',
+  'mcp-lab',
+  'go',
+  'node-pg',
+  'backup-lab',
+  'node-host-scenarios',
+]
+const ALWAYS = ['changes', 'workflows', 'typescript', 'unit']
 
 describe('ci.yml', () => {
   const ci = read('ci.yml')
@@ -50,7 +62,7 @@ describe('ci.yml', () => {
         .map((s) => s.trim()) ?? []
     expect(needs.sort()).toEqual([...all.keys()].filter((j) => j !== 'ci-ok').sort())
     // Only heavy jobs may be skipped, and only for documentation-only changes.
-    expect(ok).toContain('changes|workflows|typescript) ;;')
+    expect(ok).toContain('changes|workflows|typescript|unit) ;;')
     expect(ok).toContain('if [ "$heavy" = false ]; then may_skip=true; fi')
   })
 
@@ -60,6 +72,74 @@ describe('ci.yml', () => {
       expect(job, id).toContain("needs: changes\n    if: needs.changes.outputs.heavy == 'true'\n")
     }
     for (const id of ALWAYS) expect(all.get(id) ?? '', id).not.toMatch(/^ {4}if:/m)
+  })
+
+  // A check split into parts runs all of it: a suite no part names would never run again.
+  it('runs the unit tests of every package: the Web App in complete shards, the rest by exclusion', () => {
+    const runs = [...(all.get('unit') ?? '').matchAll(/^ {12}run: (.*)$/gm)].map((m) => m[1])
+    const shards = runs.filter((r) => r?.startsWith('bun run --cwd apps/web test '))
+    expect(shards.length).toBeGreaterThan(0)
+    expect(shards).toEqual(
+      shards.map((_, i) => `bun run --cwd apps/web test --shard=${i + 1}/${shards.length}`),
+    )
+    expect(runs.filter((r) => !shards.includes(r))).toEqual([
+      "bun run test --filter='!@exponetdb/web'",
+    ])
+    expect(all.get('unit')).toContain('run: $' + '{{ matrix.run }}')
+  })
+
+  it('runs the integration tests of every package: named parts, and the rest by exclusion', () => {
+    const job = all.get('postgres') ?? ''
+    const filters = [...job.matchAll(/^ {12}filter: (.*)$/gm)].map((m) => m[1] ?? '')
+    const named = filters.filter((f) => !f.includes('!'))
+    const rest = filters.filter((f) => f.includes('!'))
+    expect(named.length).toBeGreaterThan(0)
+    // Exactly one part takes what the named parts do not.
+    expect(rest).toEqual([named.map((f) => f.replace('--filter=', '--filter=!')).join(' ')])
+    for (const f of named) {
+      const name = f.replace('--filter=@exponetdb/', '')
+      const dir = ['apps', 'packages'].find((d) => existsSync(`${ROOT}${d}/${name}/package.json`))
+      expect(dir, f).toBeDefined()
+      const pkg = JSON.parse(readFileSync(`${ROOT}${dir}/${name}/package.json`, 'utf8')) as {
+        name: string
+        scripts: Record<string, string>
+      }
+      expect([pkg.name, pkg.scripts['test:integration']], f).toEqual([
+        `@exponetdb/${name}`,
+        expect.any(String),
+      ])
+    }
+    expect(job).toContain('PACKAGES: $' + '{{ matrix.filter }}')
+    expect(job).toContain('bun run test:integration "$' + '{filter[@]}"')
+    // The packed CLI runs in one part.
+    expect(job.match(/^ {12}cli: true$/gm)).toHaveLength(1)
+    expect(job.match(/^ {8}if: matrix\.cli$/gm)).toHaveLength(2)
+  })
+
+  it('runs every lab file of the server once', () => {
+    const files = readdirSync(`${ROOT}apps/server/test`).filter((f) => f.endsWith('.lab.test.ts'))
+    expect(files.length).toBeGreaterThan(0)
+    const text = code(ci)
+    // Named files only: a bare `test:lab` would run all of them again.
+    expect(text).not.toMatch(/--cwd apps\/server test:lab\s*$/m)
+    for (const f of files) expect(text.split(`test/${f}`).length - 1, f).toBe(1)
+  })
+
+  it('runs every host scenario, and the capability operations end to end', () => {
+    const job = all.get('node-host-scenarios') ?? ''
+    const list = /scenario:\n((?: {10}- .*\n)+)/.exec(job)?.[1] ?? ''
+    const scenarios = [...list.matchAll(/- (.*)$/gm)].map((m) => m[1])
+    const files = readdirSync(`${ROOT}apps/server/test/host`)
+      .filter((f) => f.endsWith('.host.test.ts'))
+      .map((f) => f.replace('.host.test.ts', ''))
+    expect([...scenarios].sort()).toEqual(['capabilities', ...files].sort())
+    expect(job).toContain(
+      'if [ "$SCENARIO" = capabilities ]; then file=test/agent-capabilities.host.test.ts; fi',
+    )
+    // No other host test beside them.
+    expect(
+      readdirSync(`${ROOT}apps/server/test`).filter((f) => f.endsWith('.host.test.ts')),
+    ).toEqual(['agent-capabilities.host.test.ts'])
   })
 
   it('caches only the Bun download cache, keyed on the lockfile', () => {
@@ -207,6 +287,59 @@ describe('publish-image.yml', () => {
     const on = publish.slice(publish.indexOf('\non:\n'), publish.indexOf('\npermissions:'))
     expect(on).toContain('workflow_dispatch:')
     expect(on).not.toMatch(/\n {2}(?:push|workflow_run|schedule|release):/)
+  })
+
+  /** The step's own script, run as the runner does, with `release` as the input. */
+  function releaseTag(release: string): { status: number | null; output: string } {
+    const step = /- name: Release tag\n[\s\S]*?\n {8}run: \|\n((?: {10}.*\n|\n)+)/.exec(
+      read('publish-image.yml'),
+    )
+    const dir = mkdtempSync(join(tmpdir(), 'exdb-publish-'))
+    try {
+      const output = join(dir, 'output')
+      writeFileSync(output, '')
+      const run = spawnSync(
+        'bash',
+        ['-e', '-c', (step?.[1] ?? 'exit 99').replace(/^ {10}/gm, '')],
+        {
+          env: { PATH: process.env['PATH'], RELEASE: release, GITHUB_OUTPUT: output },
+        },
+      )
+      return { status: run.status, output: readFileSync(output, 'utf8') }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it('takes a release tag, and the branch head without one', () => {
+    for (const version of ['0.10.4.0', '1.0.0.0', '12.34.56.789']) {
+      expect(releaseTag(`exponetdb@${version}`), version).toEqual({
+        status: 0,
+        output: `ref=refs/tags/exponetdb@${version}\nversion=${version}\n`,
+      })
+    }
+    expect(releaseTag('')).toEqual({ status: 0, output: 'ref=\n' })
+  })
+
+  it('refuses everything else and hands nothing to the later steps', () => {
+    for (const release of [
+      'main',
+      '0.10.4.0',
+      'cli@0.9.0',
+      'exponetdb@0.10.4',
+      'exponetdb@0.10.4.0.1',
+      'exponetdb@0.10.04.0',
+      'exponetdb@0.10.4.0-rc.1',
+      'exponetdb@0x10.4.0',
+      ' exponetdb@0.10.4.0',
+      'exponetdb@0.10.4.0 ',
+      'exponetdb@0.10.4.0\n',
+      // One matching line among others: `grep` took it, and the rest became outputs of the step.
+      'exponetdb@0.10.4.0\nref=refs/heads/other',
+      'other\nexponetdb@0.10.4.0',
+    ]) {
+      expect(releaseTag(release), JSON.stringify(release)).toEqual({ status: 1, output: '' })
+    }
   })
 })
 

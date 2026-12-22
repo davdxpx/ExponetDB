@@ -3,7 +3,8 @@
 # dependencies) in a scratch root that holds the host's own units and
 # placeholder binaries at the installed paths, so nothing is installed on the
 # machine that runs it. Their behavior under systemd is tested by the host
-# test (apps/server/test/agent-capabilities.host.test.ts, CI job node-pg).
+# test (apps/server/test/agent-capabilities.host.test.ts, CI job
+# node-host-scenarios, scenario capabilities).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 

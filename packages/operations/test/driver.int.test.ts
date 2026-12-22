@@ -19,6 +19,7 @@ import {
 } from '../src/index.ts'
 import {
   decision,
+  expireLease,
   human,
   newPlan,
   serveActor,
@@ -296,7 +297,6 @@ describe('the worker loop', () => {
       workerId: dead,
       kinds: [kind.kind],
       clock: systemClock,
-      leaseMs: 200,
     })
     expect(claim?.operation.operationId).toBe(id)
     await as('exdb_worker').transaction('test.start', (tx) =>
@@ -313,7 +313,7 @@ describe('the worker loop', () => {
       ),
     )
     // The worker dies while "executing": no outcome is recorded, the lease expires.
-    await sleep(300)
+    await expireLease(db, id)
     const result = await run(kind)
     expect(result).toMatchObject({
       status: 'done',

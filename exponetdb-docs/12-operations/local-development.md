@@ -243,7 +243,7 @@ disposable clusters with `tooling/dev/node-clusters.sh` (never on a real or
 shared PostgreSQL host) before running it again. Without root, `EXDB_NODE_CLUSTERS` or `EXDB_NODE_E2E_AGENT_USER` the host
 test fails; it is never skipped, and it is not part of `bun run test` or
 `bun run test:integration`. The restart and the failed-unit read need systemd
-as PID 1 and run in the CI job `node-pg` only.
+as PID 1 and run in the CI job `node-host-scenarios` only (its scenario `capabilities`).
 
 **[DECIDED]** (Wave 6, Part A §8 and §9.) The same flows also run as
 **independent host scenarios** in `apps/server/test/host/` (enrollment,

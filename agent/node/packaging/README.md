@@ -33,7 +33,8 @@ nothing else. No Docker, Node.js or Bun on a database host.
   scratch root, and that the agent unit names the helper socket only in
   `Wants=`/`After=` (a stopped helper must not stop the agent). Their
   behavior under systemd is tested by the host test
-  (`apps/server/test/agent-capabilities.host.test.ts`, CI job `node-pg`),
+  (`apps/server/test/agent-capabilities.host.test.ts`, CI job
+  `node-host-scenarios`, scenario `capabilities`),
   which runs the agent and the helper from these unit files.
 - Backup repositories are bound on the host (ADR-0036 §4): for each
   repository id the operator creates `/etc/exponetdb-node/repositories/<id>/`
