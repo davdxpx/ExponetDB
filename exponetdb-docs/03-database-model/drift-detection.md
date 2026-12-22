@@ -332,8 +332,10 @@ refused as `drift_open`, and added its own objects to the findings.
   say what it would have left otherwise (all grants of an object are one
   attribute). Such an object stays a deviation, or `expected_schema_unknown`
   when it does not differ, until a person accepts it. An object the run removed
-  is settled, unless another of its class is new after the run: that may be the
-  same one under a new name, with the change made outside. The same goes for a column
+  is settled, unless the run may have renamed it: another of its class (of the
+  same table, for a column or constraint) is new or changed after the run, and
+  that may be the same one with the change made outside. Objects created while
+  default privileges were changed outside are not known either. The same goes for a column
   added behind a column that was added by hand: it keeps the later position, and
   positions are structure.
 - The worker stores the schema an operation starts from when no snapshot saw it
@@ -379,7 +381,7 @@ refused as `drift_open`, and added its own objects to the findings.
   therefore never undone by replaying older migrations.
 - The check computes this on each run and stores no baseline (`serve` runs
   checks too and may not write one). `baselineFingerprint` of a check is the
-  schema it compared with. Findings that are explained this way resolve
+  state of the chain it started from. Findings that are explained this way resolve
   `cleared`; findings a person accepted keep their resolution `accepted`.
 - The next verified migration records a baseline again when the chain ends at
   the schema it left, or when it started at the end of the chain (a rollback);
@@ -393,7 +395,7 @@ refused as `drift_open`, and added its own objects to the findings.
   first migration passed and whose second did not: only the second one's schema
   is stored, and until it is corrected the first one's objects are listed as well.
   A target whose schema equals the end of the chain needs no document
-  and is `clean`.
+  and is `clean`, when nothing lies behind a gap and nothing is unknown.
 
 Proven by `packages/diagnostics/test/expected-schema.test.ts` (the rule) and
 `packages/migrations-engine/test/expected-schema.int.test.ts` (the real engine

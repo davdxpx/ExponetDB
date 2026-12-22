@@ -184,10 +184,13 @@ export function runsBehindGaps(
  * that were still as expected move on; the others keep their expected value, so
  * the object stays a deviation, whatever the run did to it. When the run changed
  * something that was not as expected, nobody can say what it would have left
- * without the change made outside: the object is a conflict. So is one that is
- * gone after the run while another of its class is new: the run may have renamed
- * it, and the new one then has the change made outside. One that is `gone`
- * without that is settled, whatever was changed before.
+ * without the change made outside: the object is a conflict.
+ *
+ * Objects are known by name only. One that was changed outside and that the run
+ * may have renamed ({@link mayBeMoved}) is `moved`: another name then has the
+ * change made outside, and nothing shows it. One that is `gone` without that is
+ * settled, whatever was changed before. Objects the run created while default
+ * privileges were not as expected are `moved` too: their grants come from there.
  */
 export function carryForward(
   expected: CanonicalDocument,
@@ -196,21 +199,33 @@ export function carryForward(
 ): {
   readonly document: CanonicalDocument
   readonly conflicts: readonly ObjectRef[]
+  readonly moved: readonly ObjectRef[]
   /** The {@link entryId}s of the objects the run removed for good. */
   readonly gone: ReadonlySet<string>
 } {
   const conflicts: ObjectRef[] = []
+  const moved: ObjectRef[] = []
   const gone = new Set<string>()
   const entries = new Map(expected.entries.map((e) => [entryId(e), e]))
   const was = new Map(before.entries.map((e) => [entryId(e), e]))
   const is = new Map(after.entries.map((e) => [entryId(e), e]))
-  const added = new Set(after.entries.filter((e) => !was.has(entryId(e))).map((e) => e.class))
+  const touched = after.entries.filter((e) => was.get(entryId(e))?.hash !== e.hash)
+  const privileges = [...entries.values(), ...before.entries].some(
+    (e) =>
+      e.class === 'default_privileges' &&
+      entries.get(entryId(e))?.hash !== was.get(entryId(e))?.hash,
+  )
   for (const id of new Set([...was.keys(), ...is.keys()])) {
     const [wanted, from, to] = [entries.get(id), was.get(id), is.get(id)]
     if (from?.hash === to?.hash) continue
+    const elsewhere =
+      from !== undefined &&
+      wanted?.hash !== from.hash &&
+      touched.some((other) => entryId(other) !== id && mayBeMoved(wanted, from, to, other))
+    if (elsewhere) moved.push(from)
+    if (from === undefined && to?.attributes['acl'] !== undefined && privileges) moved.push(to)
     if (from !== undefined && to === undefined) {
-      if (!added.has(from.class)) gone.add(id)
-      else if (wanted?.hash !== from.hash) conflicts.push(from)
+      if (!elsewhere) gone.add(id)
       entries.delete(id)
     } else if (wanted?.hash === from?.hash) {
       if (to !== undefined) entries.set(id, to)
@@ -228,8 +243,50 @@ export function carryForward(
   return {
     document: { header: expected.header, entries: [...entries.values()].sort(compareEntries) },
     conflicts,
+    moved,
     gone,
   }
+}
+
+/** Known by their table's name and their own; the others can go anywhere. */
+const OF_A_TABLE: ReadonlySet<string> = new Set([
+  'column',
+  'constraint',
+  'trigger',
+  'policy',
+  'rule',
+])
+
+/**
+ * Whether an object that was not as expected (`from` instead of `wanted`) can be what another name
+ * stands for after the run. When the run removed it, that is any other of its class the run changed
+ * or created; for a part of a table, one of the same table, or of the same name if the table was
+ * renamed. When something still has its name (two exchanged names), the other one must show a value
+ * that was not as expected.
+ */
+function mayBeMoved(
+  wanted: CanonicalEntry | undefined,
+  from: CanonicalEntry,
+  to: CanonicalEntry | undefined,
+  other: CanonicalEntry,
+): boolean {
+  if (other.class !== from.class) return false
+  if (to === undefined) {
+    const [schema, table, name] = from.key
+    return (
+      !OF_A_TABLE.has(from.class) ||
+      other.key[2] === name ||
+      (other.key[0] === schema && other.key[1] === table)
+    )
+  }
+  return [
+    ...new Set([...Object.keys(from.attributes), ...Object.keys(wanted?.attributes ?? {})]),
+  ].some(
+    (name) =>
+      !sameValue(wanted?.attributes[name], from.attributes[name]) &&
+      !sameValue(to.attributes[name], from.attributes[name]) &&
+      sameValue(other.attributes[name], from.attributes[name]),
+  )
 }
 
 function carryAttributes(
@@ -307,6 +364,7 @@ export async function expectedDocument(
     chain.behind.length <= MAX_RUNS &&
     !chain.unknown
   let conflicts: readonly ObjectRef[] = []
+  const moved: ObjectRef[] = []
   for (const run of chain.behind.slice(0, MAX_RUNS)) {
     const known = run.filter((s) => stored.has(s.fingerprint))
     const from = known[0]
@@ -321,9 +379,10 @@ export async function expectedDocument(
     }
     const carried = carryForward(document, before, after)
     document = carried.document
+    moved.push(...carried.moved)
     conflicts = [...conflicts.filter((c) => !carried.gone.has(entryId(c))), ...carried.conflicts]
   }
-  return { document, fingerprint: start.fingerprint, whole, conflicts }
+  return { document, fingerprint: start.fingerprint, whole, conflicts: [...conflicts, ...moved] }
 }
 
 /**

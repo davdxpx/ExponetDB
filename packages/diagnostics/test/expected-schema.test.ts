@@ -204,15 +204,47 @@ describe('an expected schema carried past a gap', () => {
     expect(conflicts({ a: 1 }, { a: 9 }, { a: 2 })).toEqual(['a'])
     expect(conflicts({}, { a: 9 }, { a: 2 })).toEqual(['a'])
     expect(conflicts({ a: 1 }, {}, { a: 2 })).toEqual(['a'])
-    // Renamed by the run, as far as anybody can tell: the new one has the change by hand.
-    expect(conflicts({ a: 1 }, { a: 9 }, { b: 9 })).toEqual(['a'])
-    expect(conflicts({}, { a: 9 }, { b: 9 })).toEqual(['a'])
-    expect(conflicts({ a: 1 }, { a: 1 }, { b: 1 })).toEqual([])
     // Removed by the run, untouched by it, or brought back to what is expected.
     expect(conflicts({ a: 1 }, { a: 9 }, {})).toEqual([])
     expect(conflicts({ a: 1 }, { a: 9 }, { a: 9, b: 1 })).toEqual([])
     expect(conflicts({ a: 1 }, { a: 9 }, { a: 1 })).toEqual([])
     expect(conflicts({}, { a: 9 }, {})).toEqual([])
+  })
+
+  it('names what the run may have renamed after it was changed by hand', () => {
+    type Entries = readonly CanonicalEntry[]
+    const moved = (e: Entries, b: Entries, a: Entries) =>
+      carryForward(
+        { ...doc({}), entries: e },
+        { ...doc({}), entries: b },
+        { ...doc({}), entries: a },
+      ).moved.map((c) => c.key.slice(1).join('.'))
+    const [a1, a9, b1, b9, c1] = [
+      entry('a', 1),
+      entry('a', 9),
+      entry('b', 1),
+      entry('b', 9),
+      entry('c', 1),
+    ]
+    expect(moved([a1], [a9], [b9])).toEqual(['a'])
+    expect(moved([], [a9], [b9])).toEqual(['a'])
+    // Onto a name that was there before, and two exchanged names.
+    expect(moved([a1, b1], [a9, b1], [b9])).toEqual(['a'])
+    expect(moved([a1, b1], [a9, b1], [a1, b9])).toEqual(['a'])
+    expect(moved([a1, b1], [a9, b1], [entry('a', 2), entry('b', 2)])).toEqual([])
+    // As expected before, or nothing it could be now.
+    expect(moved([a1], [a1], [b1])).toEqual([])
+    expect(moved([a1, c1], [a9, c1], [c1])).toEqual([])
+    // A column stays with its table, or keeps its name when the table is renamed.
+    const column = (table: string, name: string) => makeEntry('column', ['public', table, name], {})
+    expect(moved([], [column('t', 'hand')], [column('t', 'other')])).toEqual(['t.hand'])
+    expect(moved([], [column('t', 'hand')], [column('u', 'hand')])).toEqual(['t.hand'])
+    expect(moved([], [column('t', 'hand')], [column('u', 'id')])).toEqual([])
+    // Created while the default privileges were changed by hand.
+    const granted = makeEntry('table', ['public', 'n'], { acl: ['x'] })
+    const defaults = makeEntry('default_privileges', ['o', '', 'r'], { acl: ['x'] })
+    expect(moved([], [defaults], [defaults, granted])).toEqual(['n'])
+    expect(moved([defaults], [defaults], [defaults, granted])).toEqual([])
   })
 
   it('keeps the expected entry of an object the run did not find as expected', () => {
