@@ -285,8 +285,9 @@ baseline's verification passes, the next drift check compares with the
 reviewed schema and those findings resolve `cleared`, by that check. The
 operation that explains them is the one the new baseline names
 (`schema_baselines.operation_id`, shown with the check's
-`baselineFingerprint`); a finding's `explainedByOperationId` stays `null`
-(nothing sets it yet, here or for a verified migration). **[DECIDED]**
+`baselineFingerprint`); a finding's `explainedByOperationId` names an
+operation only for what an unverified migration left ("Where a deviation comes
+from" below). **[DECIDED]**
 (follow-up 4, 2026-10-24) After migrations applied on top of the baseline,
 a baseline verification that passes (through the chain of those verified
 migrations) records the end of that chain, the newest verified schema, so
@@ -410,6 +411,26 @@ refused as `drift_open`, and added its own objects to the findings.
   is stored, and until it is corrected the first one's objects are listed as well.
   A target whose schema equals the end of the chain needs no document
   and is `clean`, when nothing lies behind a gap and nothing is unknown.
+
+**[DECIDED]** (2026-12-23, `packages/diagnostics/src/origin.ts`) **Where a
+deviation comes from.** When a check finds a deviation for the first time, it
+compares the stored schemas of the target backwards (at most five different
+ones) and says between which two of them the object took its state, who did it
+and what can be done. The finding's summary carries this in words, so every
+interface shows it, and `details.origin` keeps it: the deviation began then, so
+it stays while the finding is open.
+
+- Made **outside ExponetDB**: no migration operation ran in that time. Accept
+  it, or undo it.
+- Left by an **operation** whose migration did not pass its verification: the
+  ledger leads from the one schema to the other. `explainedByOperationId` names
+  it. Verify it again, or roll it back. What a verified migration changed on the
+  object is passed over, because the deviation is older.
+- **Unclear**: an operation ran in that time and the schemas do not show that it
+  did it, or no earlier schema shows the object otherwise. Nothing is claimed.
+
+Which person or login made a change outside ExponetDB is not known: PostgreSQL
+does not record it.
 
 Proven by `packages/diagnostics/test/expected-schema.test.ts` (the rule) and
 `packages/migrations-engine/test/expected-schema.int.test.ts` (the real engine

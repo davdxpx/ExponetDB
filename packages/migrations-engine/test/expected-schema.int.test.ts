@@ -1,5 +1,6 @@
 import {
   type DriftResult,
+  driftCheckView,
   insertBaseline,
   MigrationBaselineStore,
   observeSchema,
@@ -439,6 +440,70 @@ describe('a corrected migration that somebody undid by hand', () => {
     )
     expect((await check(t)).check.status).toBe('clean')
     expect(await open(t)).toBe(0)
+  })
+})
+
+describe('where a deviation comes from', () => {
+  const origins = (r: DriftResult) =>
+    Object.fromEntries(
+      r.items.map(({ item, origin }) => [item.entry.key.slice(1).join('.'), origin]),
+    )
+
+  it('is dated between two stored schemas, and stays so while migrations follow', async () => {
+    const t = await w.registerTarget('org-a', 'nonprod')
+    await apply(t, 'oa_one')
+    expect((await check(t)).check.status).toBe('clean')
+    const before = new Date().toISOString()
+    await byHand(t, 'ALTER TABLE public.oa_one SET (fillfactor = 80)')
+    const r = await check(t)
+    const origin = origins(r)['oa_one']
+    expect(origin).toMatchObject({ cause: 'outside', operationId: null })
+    expect((origin?.after ?? '~') < before && before < (origin?.by ?? '')).toBe(true)
+    const [finding] = await openFindings(w.h.worker, t.record.targetId, 'drift')
+    expect(finding?.summary).toMatch(
+      /^table public\.oa_one changed: \w+\. Made outside ExponetDB, between .* UTC\. Accept it, or change it back\.$/,
+    )
+    await apply(t, 'oa_two')
+    expect(origins(await check(t))['oa_one']).toEqual(origin)
+  })
+
+  it('is told from what a migration did before the first check saw it', async () => {
+    const t = await w.registerTarget('org-b', 'nonprod')
+    await apply(t, 'ob_one')
+    await byHand(t, 'ALTER TABLE public.ob_one SET (fillfactor = 80)')
+    const plan = await w.plan(t, {
+      bundles: [
+        w.bundle({
+          name: 'ob-two',
+          up: 'GRANT SELECT ON public.ob_one TO pg_monitor;\n',
+          verify: checks('ob_one', true),
+        }),
+      ],
+    })
+    expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
+    // The migration changed the table last, and is verified: what deviates was there before.
+    expect(origins(await check(t))['ob_one']).toMatchObject({ cause: 'outside' })
+  })
+
+  it('names the operation whose migration did not pass its verification', async () => {
+    const t = await w.registerTarget('org-c', 'nonprod')
+    await apply(t, 'oc_one')
+    await apply(t, 'oc_two', { verified: false })
+    await byHand(t, 'CREATE TABLE public.oc_hand (id int)')
+    const r = await check(t)
+    const { rows } = await w.h.worker.query(
+      'test.origin.operation',
+      `SELECT operation_id FROM migrations.ledger_mirror WHERE target_id = $1 ORDER BY applied_seq DESC LIMIT 1`,
+      [t.record.targetId],
+    )
+    const operation = rows[0]?.text('operation_id')
+    expect(origins(r)['oc_two']).toMatchObject({ cause: 'operation', operationId: operation })
+    expect(origins(r)['oc_hand']).toMatchObject({ cause: 'outside', operationId: null })
+    expect(
+      driftCheckView(r)
+        .findings.filter((f) => f.explainedByOperationId === operation)
+        .every((f) => f.object?.includes('oc_two')),
+    ).toBe(true)
   })
 })
 

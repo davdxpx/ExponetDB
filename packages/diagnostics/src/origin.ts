@@ -1,0 +1,223 @@
+import type { Queryable } from '@exponetdb/control-store'
+import type { JsonObject, JsonValue } from '@exponetdb/kernel'
+import { type CanonicalEntry, entryId, type Snapshot } from '@exponetdb/postgres'
+import type { TargetRecord } from '@exponetdb/registry'
+import { loadDocument } from './documents.ts'
+import { DocumentCorrupt } from './errors.ts'
+import { sameKind } from './expected-schema.ts'
+
+/**
+ * Where a deviation comes from ([drift-detection.md §7](../../../exponetdb-docs/03-database-model/drift-detection.md)):
+ * the stored snapshots of the target tell between which two of them an object
+ * took the state it has now, and the operations of that time whether ExponetDB
+ * did it.
+ *
+ * - `operation`: exactly one operation of ExponetDB leads from the one snapshot
+ *   to the other by the ledger, and a migration of it did not pass its
+ *   verification. A verified one is passed over: what deviates is older.
+ * - `outside`: no migration operation ran in that time.
+ * - `unclear`: one ran, but the snapshots do not show that it made the change;
+ *   or no snapshot shows the object otherwise.
+ */
+export interface ChangeOrigin {
+  /** The last time a snapshot showed the object otherwise; `null` when none that was looked at did. */
+  readonly after: string | null
+  /** The first time one showed it as it is now. */
+  readonly by: string
+  readonly cause: 'operation' | 'outside' | 'unclear'
+  readonly operationId: string | null
+}
+
+/** An object that deviates: its key and the state it has now (`null`: it is missing). */
+export interface Deviation {
+  readonly id: string
+  readonly entry: Pick<CanonicalEntry, 'class' | 'key'>
+  readonly actualHash: string | null
+}
+
+/** The most stored schemas one check reads to date its new deviations. */
+const MAX_SCHEMAS = 5
+/** The most snapshots looked through; most show the schema of the one before. */
+const MAX_SNAPSHOTS = 2000
+
+interface Seen {
+  readonly fingerprint: string
+  readonly earliest: string
+  readonly latest: string
+}
+
+/**
+ * Dates deviations a check found for the first time, newest schema first. `live` is the check's
+ * own snapshot, which is not stored yet.
+ */
+export async function originsOf(
+  q: Queryable,
+  target: Pick<TargetRecord, 'targetId' | 'generation'>,
+  live: Pick<Snapshot, 'fingerprint' | 'document'>,
+  deviations: readonly Deviation[],
+): Promise<ReadonlyMap<string, ChangeOrigin>> {
+  const out = new Map<string, ChangeOrigin>()
+  if (deviations.length === 0) return out
+  const { now, seen } = await schemasSeen(q, target)
+  let pending = deviations
+  let by = now
+  let shows = live.fingerprint
+  let read = 0
+  for (const schema of seen) {
+    if (pending.length === 0) break
+    if (schema.fingerprint !== shows) {
+      if (read === MAX_SCHEMAS) break
+      read++
+      const document = await loadDocument(q, schema.fingerprint).catch((error: unknown) => {
+        if (error instanceof DocumentCorrupt) return undefined
+        throw error
+      })
+      if (document === undefined || !sameKind(document, live.document)) break
+      const was = new Map(document.entries.map((e) => [entryId(e), e.hash]))
+      const found = pending.filter((d) => (was.get(entryId(d.entry)) ?? null) !== d.actualHash)
+      if (found.length > 0) {
+        const cause = await causeOf(q, target, schema, { fingerprint: shows, at: by })
+        if (cause === 'verified') {
+          // Expected of the migration: what deviates was there before it changed the object.
+          pending = pending.map((d) => ({ ...d, actualHash: was.get(entryId(d.entry)) ?? null }))
+        } else {
+          for (const d of found) out.set(d.id, { after: schema.latest, by, ...cause })
+          pending = pending.filter((d) => !out.has(d.id))
+        }
+      }
+      shows = schema.fingerprint
+    }
+    by = schema.earliest
+  }
+  for (const d of pending) out.set(d.id, { after: null, by, cause: 'unclear', operationId: null })
+  return out
+}
+
+const ts = (column: string) =>
+  `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
+
+/** The schemas the stored snapshots of a target show, newest first, each with when it was seen. */
+async function schemasSeen(
+  q: Queryable,
+  target: Pick<TargetRecord, 'targetId' | 'generation'>,
+): Promise<{ readonly now: string; readonly seen: readonly Seen[] }> {
+  // A row is written after the read it tells of: the schema was seen when the read began.
+  const { rows } = await q.query(
+    'observation.origin.schemas',
+    `SELECT ${ts('clock_timestamp()')} AS now, g.fingerprint, ${ts('min(g.taken_at)')} AS earliest,
+            ${ts("max(g.taken_at - g.duration_ms * interval '1 millisecond')")} AS latest
+       FROM (SELECT s.*, count(*) FILTER (WHERE s.changed) OVER (ORDER BY s.n) AS run
+               FROM (SELECT x.*, row_number() OVER w AS n,
+                            x.fingerprint IS DISTINCT FROM lag(x.fingerprint) OVER w AS changed
+                       FROM (SELECT taken_at, snapshot_id, duration_ms, fingerprint
+                               FROM observation.schema_snapshots
+                              WHERE target_id = $1 AND generation = $2 AND complete
+                              ORDER BY taken_at DESC, snapshot_id DESC LIMIT $3) x
+                     WINDOW w AS (ORDER BY x.taken_at DESC, x.snapshot_id DESC)) s) g
+      GROUP BY g.run, g.fingerprint ORDER BY g.run`,
+    [target.targetId, target.generation, MAX_SNAPSHOTS],
+  )
+  return {
+    now: rows[0]?.text('now') ?? new Date().toISOString(),
+    seen: rows.map((r) => ({
+      fingerprint: r.text('fingerprint'),
+      earliest: r.text('earliest'),
+      latest: r.text('latest'),
+    })),
+  }
+}
+
+/** Whether ExponetDB's migrations explain the step from one schema to the next one seen. */
+async function causeOf(
+  q: Queryable,
+  target: Pick<TargetRecord, 'targetId' | 'generation'>,
+  from: Seen,
+  to: { readonly fingerprint: string; readonly at: string },
+): Promise<Pick<ChangeOrigin, 'cause' | 'operationId'> | 'verified'> {
+  const { rows } = await q.query(
+    'observation.origin.operations',
+    `SELECT o.operation_id,
+            COALESCE(m.before = $5 AND m.after = $6, false) AS explains,
+            COALESCE(m.verified, false) AS verified
+       FROM operations.plans p
+       JOIN operations.operations o ON o.plan_id = p.plan_id
+       JOIN LATERAL (SELECT min(e.at) FILTER (WHERE e.to_state = 'running') AS started, max(e.at) AS ended
+                       FROM operations.operation_events e WHERE e.operation_id = o.operation_id) t ON true
+       LEFT JOIN LATERAL (
+         SELECT (array_agg(l.fingerprint_before ORDER BY l.applied_seq))[1] AS before,
+                (array_agg(l.fingerprint_after ORDER BY l.applied_seq DESC))[1] AS after,
+                bool_and(EXISTS (
+                  SELECT FROM migrations.verification_mirror v
+                   WHERE v.target_id = l.target_id AND v.migration_id = l.migration_id
+                     AND v.generation = l.generation AND v.status = 'passed')) AS verified
+           FROM migrations.ledger_mirror l
+          WHERE l.target_id = $1 AND l.generation = $2 AND l.operation_id = o.operation_id
+            AND l.origin = 'exponetdb') m ON true
+      WHERE p.target_id = $1 AND o.kind IN ('migration.apply', 'migration.resume', 'migration.rollback')
+        AND t.started <= $4::timestamptz AND t.ended >= $3::timestamptz
+        -- Not the one that left the first schema, nor the one that started from the second.
+        AND m.after IS DISTINCT FROM $5 AND m.before IS DISTINCT FROM $6
+      ORDER BY o.operation_id LIMIT 2`,
+    [target.targetId, target.generation, from.latest, to.at, from.fingerprint, to.fingerprint],
+  )
+  if (rows.length === 0) return { cause: 'outside', operationId: null }
+  const only = rows.length === 1 ? rows[0] : undefined
+  if (only?.bool('explains') !== true) return { cause: 'unclear', operationId: null }
+  return only.bool('verified')
+    ? 'verified'
+    : { cause: 'operation', operationId: only.text('operation_id') }
+}
+
+/** The origin as a finding keeps it, so that a later check does not look again. */
+export function originDetails(origin: ChangeOrigin): JsonObject {
+  return {
+    after: origin.after,
+    by: origin.by,
+    cause: origin.cause,
+    operationId: origin.operationId,
+  }
+}
+
+/** The origin an open finding keeps: the deviation began then, whatever changed on the object since. */
+export function knownOrigin(details: JsonObject): ChangeOrigin | undefined {
+  const o = details['origin'] as JsonValue | undefined
+  if (o === null || typeof o !== 'object' || Array.isArray(o)) return undefined
+  const { after, by, cause, operationId } = o as JsonObject
+  if (cause !== 'operation' && cause !== 'outside' && cause !== 'unclear') return undefined
+  if (typeof by !== 'string') return undefined
+  return {
+    after: typeof after === 'string' ? after : null,
+    by,
+    cause,
+    operationId: typeof operationId === 'string' ? operationId : null,
+  }
+}
+
+const minute = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)}`
+
+/** What a finding says about where it comes from and what can be done, in one or two sentences. */
+export function originText(
+  code: 'object_added' | 'object_removed' | 'object_changed',
+  origin: ChangeOrigin,
+): string {
+  const when =
+    origin.after === null
+      ? `before ${minute(origin.by)} UTC`
+      : `between ${minute(origin.after)} and ${minute(origin.by)} UTC`
+  switch (origin.cause) {
+    case 'operation':
+      return `Left by the ExponetDB operation ${origin.operationId}, ${when}, and not verified. Verify its migration again, or roll it back.`
+    case 'outside': {
+      const back = {
+        object_added: 'remove it',
+        object_removed: 'create it again as it was',
+        object_changed: 'change it back',
+      }[code]
+      return `Made outside ExponetDB, ${when}. Accept it, or ${back}.`
+    }
+    case 'unclear':
+      return origin.after === null
+        ? `Made ${when}; no earlier stored schema was found that shows it otherwise.`
+        : `Made ${when}, while a migration ran; the stored schemas do not show which of the two did it.`
+  }
+}

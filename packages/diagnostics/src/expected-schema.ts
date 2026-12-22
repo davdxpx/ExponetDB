@@ -407,7 +407,7 @@ export function chainSeen(
 }
 
 /** Taken with the same canonicalizer, PostgreSQL major and managed scope. */
-const sameKind = (a: CanonicalDocument, b: CanonicalDocument) =>
+export const sameKind = (a: CanonicalDocument, b: CanonicalDocument) =>
   a.header.canonicalizer === b.header.canonicalizer &&
   a.header.pgMajor === b.header.pgMajor &&
   sameScope(scopeOfHeader(a.header), scopeOfHeader(b.header))
