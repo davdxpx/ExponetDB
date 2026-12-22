@@ -169,7 +169,11 @@ const hostText = (c: Drill['comparison']): string | null =>
   c == null
     ? null
     : c.host === 'other'
-      ? 'another server'
+      ? c.provesServerLoss === undefined
+        ? 'another server'
+        : c.provesServerLoss
+          ? "another server (a passed drill proves that the loss of the cluster's server can be survived)"
+          : "another server, but the repository may be on the cluster's server (does not prove that its loss can be survived)"
       : "the cluster's own server (does not prove that its loss can be survived)"
 
 function drillBlocks(d: Drill, now: number): Block[] {

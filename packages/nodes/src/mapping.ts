@@ -153,8 +153,10 @@ export async function mapCluster(
 
 /**
  * Maps a cluster to a node that does not hold it, for a drill there
- * (ADR-0044). The cluster keeps the name its own server's agent reported
- * last, also when that server is gone: the drill is for that case. Whether
+ * (ADR-0044). The cluster keeps the name its own server's agent reported,
+ * also when that server is gone: the drill is for that case. An agent whose
+ * PostgreSQL is down reports no cluster, so the caller passes the name that
+ * was known before. Whether
  * the node may do it is in a file of its host, which only its helper reads.
  */
 export async function mapDrillNode(
@@ -162,19 +164,14 @@ export async function mapDrillNode(
   clusterId: string,
   nodeId: string,
   nowMs: number,
+  knownName: string | null,
 ): Promise<{ readonly mapping: ClusterMapping; readonly node: ServedNode }> {
   const cluster = await mappable(q, clusterId)
-  const { rows } = await q.query(
-    'nodes.mapping.last_report',
-    `SELECT clusters FROM nodes.nodes WHERE server_id = $1 AND clusters @> $2::jsonb
-      ORDER BY (state IN ('pending_binding', 'active', 'degraded')) DESC, enrolled_at DESC LIMIT 1`,
-    [cluster.serverId, JSON.stringify([{ systemIdentifier: cluster.systemIdentifier }])],
-  )
-  const mapping = mappingOf(
-    cluster,
-    { clusters: localClusters(json(rows[0]?.json('clusters') ?? [])) },
-    nodeId,
-  )
+  let clusters = await lastReport(q, cluster)
+  if (clusters.length === 0 && knownName !== null) {
+    clusters = [{ localName: knownName, systemIdentifier: cluster.systemIdentifier }]
+  }
+  const mapping = mappingOf(cluster, { clusters }, nodeId)
   const node = await servedNode(q, { nodeId }, nowMs)
   if (node.serverId === cluster.serverId) {
     throw new NodeError('REGISTRY_CONFLICT', { reason: 'drill_node_is_source' })
@@ -183,6 +180,25 @@ export async function mapDrillNode(
     throw new NodeError('REGISTRY_CONFLICT', { reason: 'drill_node_holds_cluster' })
   }
   return { node, mapping }
+}
+
+/** What the agents of the cluster's own server say about it now, or said before they were replaced. */
+async function lastReport(q: Queryable, cluster: MappableCluster): Promise<ServedNode['clusters']> {
+  const { rows } = await q.query(
+    'nodes.mapping.last_report',
+    `SELECT clusters FROM nodes.nodes WHERE server_id = $1 AND clusters @> $2::jsonb
+      ORDER BY (state IN ('pending_binding', 'active', 'degraded')) DESC, enrolled_at DESC LIMIT 1`,
+    [cluster.serverId, JSON.stringify([{ systemIdentifier: cluster.systemIdentifier }])],
+  )
+  return localClusters(json(rows[0]?.json('clusters') ?? [])).filter(
+    (c) => c.systemIdentifier === cluster.systemIdentifier,
+  )
+}
+
+/** The cluster's name on its own server where an agent reports exactly one, else null. */
+export async function reportedLocalName(q: Queryable, clusterId: string): Promise<string | null> {
+  const clusters = await lastReport(q, await mappable(q, clusterId))
+  return clusters.length === 1 ? (clusters[0]?.localName ?? null) : null
 }
 
 type MappableCluster = NonNullable<Awaited<ReturnType<typeof getCluster>>> & {

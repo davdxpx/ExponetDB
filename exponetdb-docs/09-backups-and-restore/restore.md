@@ -304,7 +304,8 @@ on its own count. The record (`comparison`) holds both sides' numbers.
 **A drill on the cluster's own server does not prove that the loss of that server can be
 survived.** The record names where it ran (`comparison.host`: `source` or `other`), and the
 Web App and the CLI say so. `comparison.provesServerLoss` is true for a drill on another server from
-a repository in object storage; a `posix` repository is a directory whose place is not known.
+a repository registered at a storage provider; a `posix` directory or an `s3_compatible` service of one's own
+may be on the cluster's server.
 
 A drill that leaves a scratch cluster behind is not `passed` until
 `restore.discard@1` has run; a scratch cluster older than 24 hours is a finding.
@@ -325,7 +326,11 @@ write ([`node-runbook.md` §11](../12-operations/node-runbook.md#11-a-machine-fo
 - The host needs twice the backup's size free, also for a drill a person starts, runs one restore at a
   time, and an aborted drill's server is killed at once.
 - No copy stays: the run empties its directory before it reports its end, and the node's helper removes what a
-  kill or a power loss left, at its start and every hour. `restore.verify@1` is refused there.
+  kill or a power loss left, at its start and every hour. A copy it cannot remove refuses the next drill there,
+  and the run's status says so.
+- A machine that was given up with a recorded copy does not hold up the drills elsewhere. `restore_scratch_left`
+  stays open until the server is retired in the registry, which says that its disk is gone.
+- `restore.verify@1` is refused there.
 - A recovery never runs there.
 
 ## 7. Failure handling

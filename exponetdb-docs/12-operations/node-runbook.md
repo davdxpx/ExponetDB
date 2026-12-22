@@ -591,7 +591,7 @@ area. [ADR-0044](../01-architecture/adr/0044-restore-drills-on-another-machine.m
    `"instances": []` in `config.json`.
 3. **The repository.** Copy the repository options of the cluster's `/etc/pgbackrest/pgbackrest.conf` with their `repo<n>` numbers and
    the stanza; the stanza's `pg1-path` names a directory that does not exist. Use storage credentials that can
-   list and read only. The file belongs to `root:postgres` with mode `0640`: the helper refuses a drill when others can read it.
+   list and read only. The file belongs to `root:postgres` with mode `0640`: the helper refuses a drill when others or another group can read it.
 4. **The permission.** `/etc/exponetdb-node/foreign-clusters.json`, owned by root, mode `0600`:
 
    ```json
@@ -614,5 +614,7 @@ area. [ADR-0044](../01-architecture/adr/0044-restore-drills-on-another-machine.m
 5. **The policy.** Name the node in the cluster's backup policy (Web App, target page "Backups", "Plan a policy
    change", or `drillNodeId` in the file of `exponetdb backup policy set`), then plan a drill.
 
+A machine that is enrolled again gets a new node ID: name it in the policy, until then its drills are refused.
+
 To stop it, set the policy's node back first and remove the entry afterwards. When the machine is given up, revoke its storage
-credentials and its node, and treat the repository's key as known to whoever gets the disk.
+credentials and its node, retire its server in the registry, and treat the repository's key as known to whoever gets the disk.

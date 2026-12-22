@@ -12,6 +12,7 @@ import {
   mapCluster,
   mapDrillNode,
   NodeError,
+  reportedLocalName,
   requireCapabilities,
   servedNode,
 } from '@exponetdb/nodes'
@@ -29,7 +30,7 @@ import {
 } from './activation.ts'
 import type { ExpectedDatabase } from './census.ts'
 import { CronInvalid, parseCron } from './cron.ts'
-import { mapDrill } from './drill-node.ts'
+import { drillClusterName, mapDrill } from './drill-node.ts'
 import { BackupError, conflict } from './errors.ts'
 import {
   activePolicy,
@@ -363,8 +364,14 @@ export async function planPolicySet(
   const drillNode = current?.body.drillNodeId ?? null
   // A client that does not know the member must not move the drills back by leaving it out.
   if (drillNodeId === undefined && drillNode !== null) throw conflict('policy_drill_node_omitted')
-  if (drillNodeId != null && drillNodeId !== drillNode) {
-    await refusals(() => mapDrillNode(tx, clusterId, drillNodeId, nowOf(context)))
+  let drillName: string | null = null
+  if (drillNodeId != null) {
+    const known = await drillClusterName(tx, current)
+    drillName =
+      drillNodeId === drillNode
+        ? ((await refusals(() => reportedLocalName(tx, clusterId))) ?? known)
+        : (await refusals(() => mapDrillNode(tx, clusterId, drillNodeId, nowOf(context), known)))
+            .mapping.localName
   }
   const revision = (current?.revision ?? 0) + 1
   const tier = clusterTier(cluster)
@@ -380,6 +387,8 @@ export async function planPolicySet(
         ...(rest as unknown as JsonObject),
         ...(drillNodeId == null ? {} : { drillNodeId }),
       },
+      // The name a later drill uses when the cluster's own server reports nothing (drill-node.ts).
+      ...(drillName === null ? {} : { drillClusterName: drillName }),
     },
     expectedState: { currentRevision: current?.revision ?? 0 },
     analysis: {

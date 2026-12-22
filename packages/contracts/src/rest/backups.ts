@@ -715,7 +715,7 @@ export const DrillComparisonSchema = z
     }),
     provesServerLoss: z.boolean().optional().meta({
       description:
-        "Whether a passed drill proves that the backup survives the loss of the cluster's server: it ran on another one, from a repository in object storage. Left out by drills from before it was recorded.",
+        "Whether a passed drill proves that the backup survives the loss of the cluster's server: it ran on another one, from a repository registered at a storage provider. false also where the repository may be on the cluster's server (posix, s3_compatible). Left out by drills from before it was recorded.",
     }),
     source: z
       .object({

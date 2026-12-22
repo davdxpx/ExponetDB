@@ -181,7 +181,7 @@ source, never deciding an operation.
   subject carries the derived tier of the node's server (absent when it has
   none); the content names the `action` (`revoke` or `decommission`), so the two
   kinds never share a content checksum; the analysis states the `effect` and the
-  `impact` counted when the plan is made (`servedClusters` the node reported,
+  `impact` counted when the plan is made (`servedClusters` the node reported, `drillsOfClusters` whose backup policy names it,
   `waitingJobs`, `runningJobs`, `openOperations` with a job on the node, and
   `activePlans` naming the node); and the policy rule `node.lifecycle-reauth`
   ([policy-engine.md §4](../02-control-plane/policy-engine.md)) lists the fresh
@@ -287,7 +287,8 @@ made, when it is accepted and again under the operation's locks:
 one exception: `restore.drill` goes to the node the cluster's backup policy names (`drillNodeId`).
 That node is live, on another server, and does not report the cluster itself
 (`drill_node_is_source`, `drill_node_holds_cluster`); the job's `cluster` is what the agent on the
-cluster's own server reported last, whether or not it answers now. A discard goes to
+cluster's own server reported last, whether or not it answers now. An agent whose PostgreSQL is down reports no
+cluster; then it is the name the policy's own plan recorded (`drillClusterName`). A discard goes to
 the node that has the copy, whatever became of the cluster.
 
 The operation's tier is the cluster's derived tier; a cluster without one

@@ -154,6 +154,9 @@ export async function maintainDrillFindings(
                 AND x.state NOT IN ('discarded', 'promoted')
                 -- A start the node refused wrote nothing.
                 AND o.apply_outcome IS DISTINCT FROM 'not_applied'
+                -- Whoever retires the server says that it is gone, and its disk with it.
+                AND NOT EXISTS (SELECT 1 FROM nodes.nodes n JOIN registry.servers s ON s.server_id = n.server_id
+                                 WHERE n.node_id = x.node_id AND s.state = 'retired')
                 AND x.created_at < $1::timestamptz) AS scratch_left
        FROM registry.clusters c
       WHERE c.state <> 'retired'

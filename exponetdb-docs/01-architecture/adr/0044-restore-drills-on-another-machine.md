@@ -78,7 +78,7 @@ For a drill by entry more holds than on the cluster's own server:
 
 - The engine user comes from the entry, the PostgreSQL major from the chosen backup; its binaries must
   be installed. The restored `PG_VERSION` is compared as today.
-- One restore at a time on the host. The helper asks for twice the backup's size, at the preparation and
+- It starts only while no other restore runs on the host. The helper asks for twice the backup's size, at the preparation and
   at the start, and refuses a size it does not know.
 - Every abort (cancel, time, disk) kills the temporary server at once instead of stopping it cleanly,
   because nothing of it is kept.
@@ -87,7 +87,8 @@ For a drill by entry more holds than on the cluster's own server:
 status is "running", and a failed removal makes it `failed`. The directory belongs to root, so the helper
 removes the rest: when the run's status is read, before the next drill starts, and by itself at its start and
 every hour. So it also removes what a kill, a power loss or a failed removal leaves, without any job; the agent
-wakes the helper when it starts, which covers a reboot. It knows such a copy by a marker
+wakes the helper when it starts and every hour, which covers a reboot and a helper that was killed. One pass holds the
+helper for five seconds at most. A copy that cannot be removed refuses the next drill by entry, and the run's status says so. It knows such a copy by a marker
 that it writes beside the run's record before it creates the directory, so it never touches a recovery or a
 copy on the cluster's own server. An older agent does not look for copies: after a return to one (ADR-0042)
 only the copy of a run that was killed around the return could stay, until a newer agent is back. A later `restore.discard@1` finds nothing and
@@ -103,14 +104,18 @@ the job's error text; the closed list of refusal codes stays.
   production server: it is refused with a reason, and `backup_drill_overdue`
   opens after nine days. A person cannot name a third node in a request.
 - It can be planned while the cluster's own server does not answer; that is the
-  case it is for. The comparison then reads `not_run`, and the restored copy is
+  case it is for. The cluster's name on its own server comes from that server's last report, or, where its agent runs
+  without its PostgreSQL and reports nothing, from the plan that set the policy. The comparison then reads `not_run`, and the restored copy is
   judged by its own count and shown as "not compared". Today the planner, the schedule and the
   discard look for the node that has the cluster mapped; they take the restore's node instead.
 - The record says on which machine it ran. Only a drill on another machine, from
   a repository that is not on the cluster's server, is shown as proof that the
-  loss of the server can be survived. A repository of the type `posix` never counts as such:
+  loss of the server can be survived. A repository of the type `posix` or `s3_compatible` never counts as such:
   its place is not known.
-- The tier of a drill machine counts every cluster whose policy names it, for grants and for the policy of its node.
+- The tier of a drill machine counts every cluster whose policy names it, for grants, for the policy of its node and
+  where the server is shown.
+- A copy recorded on a machine that was given up holds up no drill on another server; its warning ends when the
+  server is retired.
 - A drill and a switchover of the same cluster will exclude each other (with ADR-0043's switchover).
 
 ### 4. Second step: the machine of a standby

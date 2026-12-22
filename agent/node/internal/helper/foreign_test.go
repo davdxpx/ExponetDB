@@ -184,6 +184,7 @@ func TestADrillElsewhereIsRefused(t *testing.T) {
 		code   string
 		// prepare lists the fault among its refusals instead of refusing.
 		listed string
+		root   bool
 	}{
 		"no file":          {change: func(b *benv) { _ = os.Remove(b.root + ForeignClustersFile) }, says: "does not allow a drill"},
 		"an invalid file":  {change: func(b *benv) { b.allow(`{}`) }, says: "not valid"},
@@ -192,21 +193,25 @@ func TestADrillElsewhereIsRefused(t *testing.T) {
 		"only a standby": {change: func(b *benv) {
 			b.allow(foreignFile(`{"localName":"17/main","systemIdentifier":"` + sysid + `","use":"standby","instance":"17/copy"}`))
 		}, says: "no entry for a drill"},
-		"another cluster":    {args: other, says: "no entry for a drill"},
-		"a recovery":         {args: recovery, says: ""},
-		"an unread instance": {change: func(b *benv) { b.control(""); b.h.Config.Instances[0].LocalName = "17/other" }, says: "unknown whether it holds", code: CodeFailed},
-		"root":               {change: func(b *benv) { b.allow(foreignFile(strings.Replace(drillEntry, "postgres", "root", 1))) }, says: "root or the agent's user"},
-		"the agent":          {change: func(b *benv) { b.allow(foreignFile(strings.Replace(drillEntry, "postgres", "exponetdb", 1))) }, says: "root or the agent's user"},
-		"an unknown user":    {change: func(b *benv) { b.allow(foreignFile(strings.Replace(drillEntry, "postgres", "nobody2", 1))) }, says: "does not exist"},
-		"keys others read":   {change: func(b *benv) { _ = os.Chmod(b.root+"/etc/pgbackrest/pgbackrest.conf", 0o644) }, says: "other users of this host can read"},
-		"keys in conf.d":     {change: func(b *benv) { writeFile(b.t, b.root+"/etc/pgbackrest/conf.d/a.conf", "[global]\n", 0o644) }, says: "other users of this host can read"},
-		"no such PostgreSQL": {change: func(b *benv) { _ = os.RemoveAll(b.root + "/usr/lib/postgresql/17") }, says: ""},
-		"another major":      {change: func(b *benv) { b.info = strings.Replace(b.info, `,"version":"17"}`, `,"version":"15"}`, 1) }, says: "PostgreSQL major"},
-		"another stanza":     {change: func(b *benv) { b.info = pgbrInfoFixture("42") }, says: "does not belong", listed: "system_identifier_mismatch"},
-		"less than twice":    {change: func(b *benv) { b.free(2*23176062 - 1) }, says: "twice the backup's size", listed: "space_insufficient"},
-		"an unknown size":    {change: func(b *benv) { b.info = strings.ReplaceAll(b.info, `,"size":23176062}`, `}`) }, says: "size is unknown", listed: "space_insufficient"},
+		"another cluster":         {args: other, says: "no entry for a drill"},
+		"a recovery":              {args: recovery, says: ""},
+		"an unread instance":      {change: func(b *benv) { b.control(""); b.h.Config.Instances[0].LocalName = "17/other" }, says: "unknown whether it holds", code: CodeFailed},
+		"root":                    {change: func(b *benv) { b.allow(foreignFile(strings.Replace(drillEntry, "postgres", "root", 1))) }, says: "root or the agent's user"},
+		"the agent":               {change: func(b *benv) { b.allow(foreignFile(strings.Replace(drillEntry, "postgres", "exponetdb", 1))) }, says: "root or the agent's user"},
+		"an unknown user":         {change: func(b *benv) { b.allow(foreignFile(strings.Replace(drillEntry, "postgres", "nobody2", 1))) }, says: "does not exist"},
+		"keys others read":        {change: func(b *benv) { _ = os.Chmod(b.root+"/etc/pgbackrest/pgbackrest.conf", 0o644) }, says: "other users of this host can read"},
+		"keys of a strange group": {change: func(b *benv) { _ = os.Chown(b.root+"/etc/pgbackrest/pgbackrest.conf", -1, 54321) }, says: "other users of this host can read", root: true},
+		"keys in conf.d":          {change: func(b *benv) { writeFile(b.t, b.root+"/etc/pgbackrest/conf.d/a.conf", "[global]\n", 0o644) }, says: "other users of this host can read"},
+		"no such PostgreSQL":      {change: func(b *benv) { _ = os.RemoveAll(b.root + "/usr/lib/postgresql/17") }, says: ""},
+		"another major":           {change: func(b *benv) { b.info = strings.Replace(b.info, `,"version":"17"}`, `,"version":"15"}`, 1) }, says: "PostgreSQL major"},
+		"another stanza":          {change: func(b *benv) { b.info = pgbrInfoFixture("42") }, says: "does not belong", listed: "system_identifier_mismatch"},
+		"less than twice":         {change: func(b *benv) { b.free(2*23176062 - 1) }, says: "twice the backup's size", listed: "space_insufficient"},
+		"an unknown size":         {change: func(b *benv) { b.info = strings.ReplaceAll(b.info, `,"size":23176062}`, `}`) }, says: "size is unknown", listed: "space_insufficient"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if c.root && os.Geteuid() != 0 {
+				t.Skip("only root gives files away")
+			}
 			b := newForeignEnv(t)
 			if c.change != nil {
 				c.change(b)
@@ -328,6 +333,48 @@ func TestNoCopyOfAnotherHostsClusterStays(t *testing.T) {
 			t.Fatal("a copy was removed that may be in use")
 		}
 	})
+	t.Run("one that cannot be removed", func(t *testing.T) {
+		b := left(t)
+		rec := b.record(runA)
+		b.setUnit(rec.Unit, "failed")
+		// Its process number is one that says nothing about the server.
+		writeFile(t, b.scratch(runA)+"/postmaster.pid", "1\n"+b.scratch(runA)+"\n", 0o600)
+		if b.sweep() != 1 || gone(b.scratch(runA)) {
+			t.Fatal("a copy that may be in use was removed or not counted")
+		}
+		if st := b.status(rec); !strings.Contains(str(st, "excerpt"), "could not be removed yet") {
+			t.Fatalf("%v", st)
+		}
+		next := restoreJobArgs(runB, 55403)
+		for op, job := range map[string][]byte{OpRestorePrepare: b.job("restore.prepare", next[:5]), OpRestoreExecute: b.job("restore.execute", next)} {
+			if ref := b.refusal(op, job, CodePreconditionFailed); ref.Message != copyLeft {
+				t.Fatal(ref.Message)
+			}
+		}
+	})
+	t.Run("without its run directory", func(t *testing.T) {
+		b := left(t)
+		if err := os.RemoveAll(b.runsRoot() + "/" + runA); err != nil {
+			t.Fatal(err)
+		}
+		if b.sweep() != 0 || gone(b.scratch(runA)) {
+			t.Fatal("a directory of unknown origin was removed or counted")
+		}
+	})
+	t.Run("in steps that let others in", func(t *testing.T) {
+		b := left(t)
+		b.setUnit(UnitName(runA), "failed")
+		saved := sweepStep
+		sweepStep = time.Nanosecond
+		t.Cleanup(func() { sweepStep = saved })
+		if b.sweep() != 1 || gone(b.scratch(runA)) {
+			t.Fatal("a pass went on after its time")
+		}
+		sweepStep = saved
+		if b.sweep() != 0 || !gone(b.scratch(runA)) {
+			t.Fatal("the next pass did not finish")
+		}
+	})
 	t.Run("a mark of another user", func(t *testing.T) {
 		if os.Geteuid() != 0 {
 			t.Skip("only root gives files away")
@@ -376,14 +423,43 @@ func TestTheRunEmptiesItsCopy(t *testing.T) {
 			}
 			return 0, ""
 		}}
-		b.engine(runA, fx, context.Background())
-		names, err := os.ReadDir(b.scratch(runA))
-		if err != nil {
+		// The last time asked for is the one the outcome names.
+		atEnd := 0
+		if err := EngineRun(context.Background(), EngineOptions{RunsRoot: b.runsRoot(), RunID: runA, RecordOwner: b.h.rootUID(), exec: fx, skipChecks: true,
+			now: func() time.Time {
+				names, err := os.ReadDir(b.scratch(runA))
+				if err != nil {
+					t.Fatal(err)
+				}
+				atEnd = len(names)
+				return time.Now()
+			}}); err != nil {
 			t.Fatal(err)
 		}
-		if own != (len(names) != 0) {
-			t.Fatalf("own cluster %v: %d entries left", own, len(names))
+		if own != (atEnd != 0) {
+			t.Fatalf("own cluster %v: %d entries when the run said how it ended", own, atEnd)
 		}
+	}
+}
+
+func TestACopyThatStaysFailsItsRun(t *testing.T) {
+	b := newForeignEnv(t)
+	b.mustCall(OpRestoreExecute, b.job("restore.execute", restoreJobArgs(runA, 55402)))
+	fx := &fakeExec{fn: func(c engineCmd) (int, string) {
+		switch args := strings.Join(c.Args, " "); {
+		case strings.HasSuffix(args, " info"):
+			return 0, pgbrInfoFixture(sysid)
+		case strings.HasSuffix(args, " restore"):
+			// Deeper than a removal goes.
+			writeFile(t, b.scratch(runA)+strings.Repeat("/d", 200)+"/f", "data", 0o600)
+		}
+		return 0, ""
+	}}
+	b.engine(runA, fx, context.Background())
+	rec := b.record(runA)
+	b.setUnit(rec.Unit, "")
+	if st := b.status(rec); str(st, "state") != "failed" || !strings.Contains(str(st, "excerpt"), "could not be removed") {
+		t.Fatalf("%v", st)
 	}
 }
 

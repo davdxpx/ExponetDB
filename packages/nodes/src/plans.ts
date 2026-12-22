@@ -200,7 +200,15 @@ async function nodeImpact(q: Queryable, nodeId: string): Promise<JsonObject> {
     [nodeId],
   )
   const reported = clusters.rows[0]?.json('clusters')
+  // Their drills are refused without this node until their policy names another one (ADR-0044).
+  const drilled = await q.query(
+    'nodes.plan.impact_drills',
+    `SELECT cluster_id FROM backups.policies
+      WHERE state = 'active' AND body ->> 'drillNodeId' = $1 ORDER BY cluster_id LIMIT 100`,
+    [nodeId],
+  )
   return {
+    drillsOfClusters: drilled.rows.map((r) => r.text('cluster_id')),
     servedClusters: Array.isArray(reported) ? reported.length : 0,
     waitingJobs: jobs.rows[0]?.int('waiting') ?? 0,
     runningJobs: jobs.rows[0]?.int('running') ?? 0,

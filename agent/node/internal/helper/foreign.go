@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os/user"
 	"regexp"
 	"strconv"
@@ -186,7 +187,7 @@ func (h *Helper) drillRun(ctx context.Context, c *foreignCluster, args restoreAr
 	if r != nil {
 		return startPlan{}, nil, r
 	}
-	if r := h.privateConfiguration(repo); r != nil {
+	if r := h.privateConfiguration(repo, u.GID); r != nil {
 		return startPlan{}, nil, r
 	}
 	if r := h.checkBinary(PgBackRest); r != nil {
@@ -203,7 +204,9 @@ func (h *Helper) drillRun(ctx context.Context, c *foreignCluster, args restoreAr
 // foreignStart is the start of a drill by entry: what is measured and read
 // here was looked at when the drill was prepared, and may have changed.
 func (h *Helper) foreignStart(ctx context.Context, c *foreignCluster, args restoreArgs) (startPlan, *Refusal) {
-	_, _ = h.sweepForeign(ctx, "")
+	if left, err := h.sweepForeign(ctx, ""); err != nil || left > 0 {
+		return startPlan{}, refuse(CodePreconditionFailed, "%s", copyLeft)
+	}
 	p, s, r := h.drillRun(ctx, c, args)
 	if r != nil {
 		return startPlan{}, r
@@ -235,7 +238,7 @@ func (h *Helper) foreignStart(ctx context.Context, c *foreignCluster, args resto
 
 // privateConfiguration: on a host that does not hold the cluster, its
 // repository's keys are readable by root and the engine user's group at most.
-func (h *Helper) privateConfiguration(repo *repository) *Refusal {
+func (h *Helper) privateConfiguration(repo *repository, group int) *Refusal {
 	files := []string{repo.pgbrConfig}
 	if repo.pgbrInclude != "" {
 		dir, err := fsafe.OpenDir(h.path(repo.pgbrInclude))
@@ -262,7 +265,8 @@ func (h *Helper) privateConfiguration(repo *repository) *Refusal {
 		}
 		info, err := dir.Lstat(name)
 		dir.Close()
-		if err != nil || info.Kind != fsafe.KindFile || info.Mode&0o007 != 0 {
+		if err != nil || info.Kind != fsafe.KindFile || info.Mode&0o007 != 0 ||
+			(info.Mode&0o070 != 0 && info.GID != 0 && info.GID != group) {
 			return refuse(CodePreconditionFailed, "other users of this host can read its pgBackRest configuration; make it readable by root and the engine user's group only (chmod 0640)")
 		}
 	}
@@ -311,19 +315,42 @@ func marked(runDir *fsafe.Dir, rootUID int) (bool, error) {
 // SweepEvery is how often the helper looks for copies that were left.
 const SweepEvery = time.Hour
 
+// sweepStep is how long one pass may hold the helper: a request waits at most
+// QueueWait. A large copy takes several passes, each goes on where the last
+// one stopped.
+var sweepStep = 5 * time.Second
+
+const maxSweeps = 120
+
+// copyLeft: no drill by entry starts beside a copy that should be gone.
+const copyLeft = "a copy of an earlier drill is still on this host and could not be removed yet; the helper tries again every hour"
+
 // SweepForeign removes the copies of drills by entry whose run is over: the
 // run empties its directory itself, this takes the directory away and
 // whatever a kill or a power loss left. It reports how many are still there.
 func (h *Helper) SweepForeign(ctx context.Context) (int, error) {
-	if !h.lock(ctx) {
-		return 0, errors.New("helper: busy")
+	for n := 1; ; n++ {
+		if !h.lock(ctx) {
+			return 0, errors.New("helper: busy")
+		}
+		began := time.Now()
+		left, err := h.sweepForeign(ctx, "")
+		h.mu.Unlock()
+		if err != nil || left == 0 || n == maxSweeps || time.Since(began) < sweepStep {
+			return left, err
+		}
+		select {
+		case <-ctx.Done():
+			return left, nil
+		case <-time.After(sweepStep / 10):
+		}
 	}
-	defer h.mu.Unlock()
-	return h.sweepForeign(ctx, "")
 }
 
-// sweepForeign is SweepForeign for one run, or for all ("").
+// sweepForeign is one pass, for one run or for all ("").
 func (h *Helper) sweepForeign(ctx context.Context, only string) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, sweepStep)
+	defer cancel()
 	unread := errors.New("helper: the engine directory cannot be read")
 	scratch, r := h.engineDir("scratch", false)
 	if r != nil {
@@ -361,19 +388,22 @@ func (h *Helper) sweepForeign(ctx context.Context, only string) (int, error) {
 }
 
 // sweepRun removes one marked copy. ours: the run is a drill by entry that is
-// over and has a scratch directory.
+// over and has a scratch directory, or it cannot be read whether it is one.
 func (h *Helper) sweepRun(ctx context.Context, runs, scratch *fsafe.Dir, runID string) (removed, ours bool) {
 	info, err := scratch.Lstat(runID)
-	if err != nil || info.Kind != fsafe.KindDir {
+	if err != nil {
+		return false, true
+	}
+	if info.Kind != fsafe.KindDir {
 		return false, false
 	}
 	runDir, err := runs.OpenDir(runID)
 	if err != nil {
-		return false, false
+		return false, !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fsafe.ErrNotExist)
 	}
 	defer runDir.Close()
 	if mark, err := marked(runDir, h.rootUID()); err != nil || !mark {
-		return false, false
+		return false, err != nil
 	}
 	path := scratch.Path() + "/" + runID
 	// A start that systemd-run did not confirm counts as active until it is settled.

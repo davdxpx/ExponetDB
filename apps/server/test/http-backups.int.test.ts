@@ -699,11 +699,11 @@ const ADOPT = {
   },
 }
 
-async function adopt(w: World): Promise<string> {
-  const { operation } = await planAndApply(
-    `/api/v1/clusters/${w.clusterId}/backup-repositories`,
-    ADOPT,
-  )
+async function adopt(w: World, provider = ADOPT.provider): Promise<string> {
+  const { operation } = await planAndApply(`/api/v1/clusters/${w.clusterId}/backup-repositories`, {
+    ...ADOPT,
+    provider,
+  })
   expect(operation.state).toBe('succeeded')
   const list = await owner.browser.call(
     'GET',
@@ -2799,20 +2799,43 @@ describe('a drill on another machine (ADR-0044)', () => {
     return { node, host, serverId: w.serverId }
   }
 
-  /** The node's last heartbeat is an hour old, as after the loss of its server. */
+  /** The node's last heartbeat is two days old, as after the loss of its server. */
   const silence = (nodeId: string) =>
     db.asSuperuser(async (c) => {
       await c.query('SET session_replication_role = replica')
       await c.query(
-        `UPDATE nodes.nodes SET last_heartbeat_at = now() - interval '1 hour' WHERE node_id = $1`,
+        `UPDATE nodes.nodes SET last_heartbeat_at = now() - interval '2 days' WHERE node_id = $1`,
         [nodeId],
       )
     })
 
+  /** Eight days pass for the cluster's drills; the next one is due. */
+  const age = (w: World) =>
+    db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      for (const table of ['drills', 'restores']) {
+        await c.query(
+          `UPDATE backups.${table} SET created_at = created_at - interval '8 days' WHERE cluster_id = $1`,
+          [w.clusterId],
+        )
+      }
+      await c.query(
+        `UPDATE backups.drills SET started_at = started_at - interval '8 days', finished_at = finished_at - interval '8 days'
+          WHERE cluster_id = $1`,
+        [w.clusterId],
+      )
+      await c.query(
+        `UPDATE operations.operations SET created_at = created_at - interval '9 days'
+          WHERE kind = 'restore.drill' AND operation_id IN (SELECT operation_id FROM backups.restores WHERE cluster_id = $1)`,
+        [w.clusterId],
+      )
+    })
+  const night = () => Math.floor(systemClock.nowMs() / 86_400_000) * 86_400_000 + 3_600_000
+
   it('runs where the policy says, also without the cluster, and never moves to the source by itself', async () => {
     const { w, node, host } = await setup('nonprod')
     await scheduleOnly(w)
-    const repositoryId = await adopt(w)
+    const repositoryId = await adopt(w, 'hetzner_object_storage')
     await refresh(w)
     const other = await secondNode()
     const standby = await secondNode(w)
@@ -2861,16 +2884,12 @@ describe('a drill on another machine (ADR-0044)', () => {
     // The cluster's own server is gone: the weekly drill is for exactly this.
     await node.stop()
     await silence(node.nodeId)
-    await db.asSuperuser(async (c) => {
-      await c.query('SET session_replication_role = replica')
-      await c.query(
-        `UPDATE backups.drills SET started_at = started_at - interval '8 days', finished_at = finished_at - interval '8 days'
-          WHERE cluster_id = $1`,
-        [w.clusterId],
-      )
-    })
-    const night = Math.floor(systemClock.nowMs() / 86_400_000) * 86_400_000 + 3_600_000
-    expect(await drillPass(night)).toBeUndefined()
+    // Its PostgreSQL died first, and the agent reported a host without a cluster.
+    await db.asSuperuser((c) =>
+      c.query(`UPDATE nodes.nodes SET clusters = '[]' WHERE node_id = $1`, [node.nodeId]),
+    )
+    await age(w)
+    expect(await drillPass(night())).toBeUndefined()
     await drive()
     // Its id is of the schedule's moved hour, so it is listed behind the other one.
     const { drills } = await read('drills')
@@ -2890,7 +2909,63 @@ describe('a drill on another machine (ADR-0044)', () => {
     await other.node.stop()
     await silence(other.node.nodeId)
     expect((await refusal(drillPath, latest))[1]).toBe('NODE_OFFLINE')
+    await age(w)
+    logLines.length = 0
+    await drillPass(night())
+    await drive()
+    expect(logLines.join('')).toContain('NODE_OFFLINE')
     expect((await read('drills')).drills).toHaveLength(2)
+    expect(host.calls.filter((call) => call.startsWith('restore.'))).toEqual([])
+  })
+
+  it('goes on at home after the other machine was given up with a copy on it', async () => {
+    const { w, node, host } = await setup('nonprod')
+    await scheduleOnly(w)
+    await adopt(w)
+    await refresh(w)
+    const other = await secondNode()
+    const policyPath = `/api/v1/clusters/${w.clusterId}/backup-policy`
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    await planAndApply(policyPath, { ...POLICY, drillNodeId: other.node.nodeId })
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    await drillPass(night())
+    await drive()
+    expect(other.host.calls).toContain('restore.execute@2')
+    await other.node.stop()
+    await age(w)
+    const sql = (text: string, id: string) =>
+      db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query(text, [id])
+      })
+    // Its discard never came through.
+    await sql(
+      `UPDATE backups.restores SET state = 'ready', discarded_at = NULL WHERE cluster_id = $1`,
+      w.clusterId,
+    )
+    await planAndApply(policyPath, { ...POLICY, drillNodeId: null })
+    const left = async () => {
+      await storeOf(db, 'exdb_worker').transaction('test.findings', (tx) =>
+        maintainDrillFindings(tx, systemClock.nowMs()),
+      )
+      return (await openFindings(w.clusterId)).includes('restore_scratch_left')
+    }
+    expect(await left()).toBe(true)
+
+    await sql(`UPDATE nodes.nodes SET state = 'revoked' WHERE node_id = $1`, other.node.nodeId)
+    await drillPass(night())
+    await drive()
+    expect(host.calls).toContain('restore.execute@2')
+    // The copy may still be on that disk until someone says that the server is gone.
+    expect(await left()).toBe(true)
+    await sql(
+      `UPDATE registry.servers SET state = 'retired', retired_at = now(),
+              retired_by_operation_id = (SELECT max(operation_id) FROM operations.operations) WHERE server_id = $1`,
+      other.serverId,
+    )
+    expect(await left()).toBe(false)
+    await node.stop()
   })
 
   it('does not run a plan whose place the policy changed, and null brings the drills back', async () => {
@@ -2936,6 +3011,11 @@ describe('a drill on another machine (ADR-0044)', () => {
       drillNodeId: other.node.nodeId,
     })
     expect(await tiers()).toEqual(['prod', 'prod'])
+    // What a person sees is what is asked of them.
+    const server = await owner.browser.call('GET', `/api/v1/servers/${other.serverId}`)
+    expect(server.body.derivedTier).toBe('prod')
+    const revoke = await owner.browser.call('POST', `/api/v1/nodes/${other.node.nodeId}/revoke`, {})
+    expect(JSON.stringify(revoke.body)).toContain(`"drillsOfClusters":["${w.clusterId}"]`)
     await node.stop()
     await other.node.stop()
   })

@@ -1790,8 +1790,10 @@ abstract class RestoreRunKind extends RunKind {
     )
     // Never "another machine" without knowing it.
     const host = rows[0]?.json('source') === false ? 'other' : 'source'
-    // A posix repository is a directory on some host, which may be the cluster's own.
-    const provesServerLoss = host === 'other' && rows[0]?.text('provider') !== 'posix'
+    // A posix repository is a directory on some host, and an S3 service of one's own can run on the
+    // cluster's server: only a storage provider's is elsewhere for certain.
+    const provesServerLoss =
+      host === 'other' && !['posix', 's3_compatible'].includes(rows[0]?.text('provider') ?? 'posix')
     try {
       const { mapping, node } = await mapCluster(
         this.d.store,

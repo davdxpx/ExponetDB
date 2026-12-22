@@ -1088,7 +1088,13 @@ func runStatus(ctx context.Context, h *Helper, job *verify.Job) (canon.Object, *
 	res := h.collect(rec, runDir, st)
 	if s, _ := res.Get("state"); s != canon.String("running") && s != canon.String("starting") {
 		// What is left here is looked for again every hour.
-		_, _ = h.sweepForeign(ctx, args.RunID)
+		if left, err := h.sweepForeign(ctx, args.RunID); err != nil || left > 0 {
+			for i, m := range res {
+				if text, ok := m.Value.(canon.String); ok && m.Name == "excerpt" {
+					res[i].Value = canon.String(Redact(string(text)+"\nthe copy of this drill could not be removed yet; the helper tries again every hour", 2048))
+				}
+			}
+		}
 	}
 	out := canon.Object{
 		{Name: "runId", Value: canon.String(rec.RunID)}, {Name: "found", Value: canon.Bool(true)},
@@ -1464,8 +1470,8 @@ func restorePrepare(ctx context.Context, h *Helper, job *verify.Job) (canon.Obje
 		if in, r = h.instance(args.Cluster); r != nil {
 			return nil, r
 		}
-	} else {
-		_, _ = h.sweepForeign(ctx, "")
+	} else if left, err := h.sweepForeign(ctx, ""); err != nil || left > 0 {
+		return nil, refuse(CodePreconditionFailed, "%s", copyLeft)
 	}
 	var refusals []string
 	add := func(s string) {

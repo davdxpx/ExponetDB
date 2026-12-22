@@ -536,7 +536,7 @@ export const wave9Messages = {
   'wave9.list.drill.otherServerProof':
     "Ran on another server: a passed drill proves that the backup survives the loss of the cluster's server",
   'wave9.list.drill.otherServerDisk':
-    "Ran on another server, but the repository is a directory that may be on the cluster's server: does not prove that the loss of that server can be survived",
+    "Ran on another server, but the repository may be on the cluster's server: does not prove that the loss of that server can be survived",
   'wave9.list.drill.tables': 'Tables: {count}',
   'wave9.list.drill.rows': 'Rows: {count}',
   'wave9.list.drill.roles': 'Roles: {count}',

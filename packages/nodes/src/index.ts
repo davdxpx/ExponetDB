@@ -76,6 +76,7 @@ export {
   mapCluster,
   mapDrillNode,
   offeredCapabilities,
+  reportedLocalName,
   requireCapabilities,
   type ServedNode,
   servedNode,
