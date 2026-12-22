@@ -21,6 +21,10 @@ import type { TestServer, TestTargets } from './servers.ts'
  * - `partition`: forward nothing more in either direction and keep both
  *   sockets open (no FIN reaches the client: a network partition);
  * - `cut()`: drop every open connection.
+ *
+ * A `StatementFault` acts on one statement of one login instead of the whole
+ * network: the moment just before or just after a `COMMIT` cannot be hit by
+ * switching a mode.
  */
 export type ProxyMode =
   | { readonly kind: 'pass' }
@@ -30,7 +34,41 @@ export type ProxyMode =
   | { readonly kind: 'delay'; readonly ms: number }
   | { readonly kind: 'partition' }
 
+/**
+ * What happens to a statement the hook picked:
+ * - `cut_before`: it never reaches the server and the connection drops;
+ * - `hold`: it never reaches the server and the connection stays open;
+ * - `cut_after`: the server runs it, the reply is lost and the connection drops;
+ * - `hide_reply`: the server runs it, the reply is lost and the connection stays open.
+ */
+export type StatementFault = 'cut_before' | 'hold' | 'cut_after' | 'hide_reply'
+
+export interface ProxiedStatement {
+  /** The login role of the connection. */
+  readonly user: string
+  /** The statement text of a simple query or a `Parse` message. */
+  readonly text: string
+}
+
 const SSL_REQUEST = 80877103
+
+/** The login role of a startup packet (length, protocol version, then name and value pairs). */
+function startupUser(packet: Buffer): string {
+  const fields = packet.toString('utf8', 8).split('\0')
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    if (fields[i] === 'user') return fields[i + 1] ?? ''
+  }
+  return ''
+}
+
+/** The statement text a client message carries, if it carries one. */
+function statementText(type: string, message: Buffer): string | undefined {
+  const body = message.toString('utf8', 5)
+  if (type === 'Q') return body.split('\0')[0]
+  // Parse: the prepared statement's name, then its text.
+  if (type === 'P') return body.split('\0')[1]
+  return undefined
+}
 
 export class FaultProxy {
   readonly #server: Server
@@ -38,12 +76,15 @@ export class FaultProxy {
   readonly #targets: TestTargets
   readonly #sockets = new Set<Socket>()
   #mode: ProxyMode = { kind: 'pass' }
+  #hook: ((statement: ProxiedStatement) => StatementFault | undefined) | undefined
+  #certificate: string
   #accepted = 0
   #port = 0
 
   private constructor(targets: TestTargets, upstream: TestServer) {
     this.#targets = targets
     this.#upstream = upstream
+    this.#certificate = targets.serverCertPem
     this.#server = createServer((socket) => this.#accept(socket))
   }
 
@@ -73,6 +114,16 @@ export class FaultProxy {
 
   setMode(mode: ProxyMode): void {
     this.#mode = mode
+  }
+
+  /** Asks `hook` about every statement of every connection; `undefined` removes the hook. */
+  onStatement(hook: ((statement: ProxiedStatement) => StatementFault | undefined) | undefined) {
+    this.#hook = hook
+  }
+
+  /** The certificate new connections see, for the run's server key; without one, the run's own again. */
+  presentCertificate(pem: string = this.#targets.serverCertPem): void {
+    this.#certificate = pem
   }
 
   /** Drops every open connection (a network cut). */
@@ -113,7 +164,7 @@ export class FaultProxy {
       client.write('S')
       const secure = new TLSSocket(client, {
         isServer: true,
-        cert: this.#targets.serverCertPem,
+        cert: this.#certificate,
         key: this.#targets.serverKeyPem,
       })
       this.#track(secure)
@@ -137,14 +188,20 @@ export class FaultProxy {
       if (ms > 0) setTimeout(() => target.write(chunk), ms)
       else target.write(chunk)
     }
-    upstream.on('data', (chunk: Buffer) => send(client, chunk))
+    let fault: StatementFault | undefined
+    upstream.on('data', (chunk: Buffer) => {
+      if (fault === undefined) send(client, chunk)
+      // The reply is here, so the server is done with the statement.
+      else if (fault === 'cut_after') client.destroy()
+    })
     upstream.on('close', () => {
-      if (this.#mode.kind !== 'partition') client.destroy()
+      if (this.#mode.kind !== 'partition' && fault !== 'hide_reply') client.destroy()
     })
     client.on('close', () => upstream.destroy())
     // Client → server: frame messages after the startup packet to see `Parse`.
     let started = false
     let hung = false
+    let user = ''
     let buffer = Buffer.alloc(0)
     client.on('data', (chunk: Buffer) => {
       if (hung) return
@@ -154,6 +211,7 @@ export class FaultProxy {
           if (buffer.length < 4) return
           const len = buffer.readInt32BE(0)
           if (buffer.length < len) return
+          user = startupUser(buffer.subarray(0, len))
           send(upstream, buffer.subarray(0, len))
           buffer = buffer.subarray(len)
           started = true
@@ -164,6 +222,16 @@ export class FaultProxy {
         const len = buffer.readInt32BE(1) + 1
         if (buffer.length < len) return
         if (type === 'P' && this.#mode.kind === 'hang_extended') {
+          hung = true
+          return
+        }
+        const text = fault === undefined ? statementText(type, buffer.subarray(0, len)) : undefined
+        if (text !== undefined) fault = this.#hook?.({ user, text })
+        if (fault === 'cut_before') {
+          client.destroy()
+          return
+        }
+        if (fault === 'hold') {
           hung = true
           return
         }

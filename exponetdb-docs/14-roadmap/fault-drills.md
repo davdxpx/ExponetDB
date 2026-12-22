@@ -1,0 +1,179 @@
+# Fault drills
+
+| | |
+|---|---|
+| Status | Built 2026-12-22; runs every night (`.github/workflows/nightly-drills.yml`) |
+| Read before | [`test-strategy.md`](./test-strategy.md), [`../02-control-plane/operations-engine.md`](../02-control-plane/operations-engine.md) §4 |
+
+A fault drill breaks something on purpose while ExponetDB works, and then compares two things: what
+ExponetDB **shows** (its REST API, or the answer of the node) and what is **true** (read past
+ExponetDB, on the database or the storage itself). A drill passes when every claim about the outcome is
+true the moment it is made, and no data is lost. An answer may say "unknown" for a while. It may never say "done" for something that
+is not there, or "not applied" for something that is.
+
+All drills run in throwaway containers or on throwaway test runners, never on a real server.
+
+## 1. How the drills work
+
+- **The program is real.** The drills of the Control Plane start the worker as an operating-system
+  process of its own, so it can be killed, frozen or given a wrong clock. What is shown comes from the
+  REST API with the real authorization.
+- **The databases are real** (PostgreSQL 17). A crash kills the server process, a full disk is a small
+  file system filled to the last byte.
+- **The network is a proxy** in front of the database. It can cut, silence or refuse a connection,
+  before or after one exact statement, or show an expired certificate.
+- **The object storage of the backup drills is a stand-in** that speaks the part of S3 that pgBackRest
+  uses. pgBackRest, PostgreSQL and the node helper are real. The helper runs without systemd there.
+- **The last two groups test the agent without a host**: against a stand-in gateway, and its journal
+  alone. The host scenarios before them run the real agent under systemd.
+
+After a drill that ended "not applied", another change must go through: nothing may stay blocked.
+
+## 2. The drills
+
+The list is checked: `tooling/test/fault-drills.test.ts` fails when a drill is missing here, when a
+row names no drill, or when the nightly run does not start a file.
+
+### Connection to a managed database, and its certificate
+
+File: `apps/server/test/drills/connection.drill.test.ts`
+
+| No. | Fault | Drill |
+|---|---|---|
+| 1 | The line is cut before the change starts | `is gone before the change starts: nothing runs, and the answer says so` |
+| 2 | The line is cut while the change runs | `breaks in the middle of the change: all of it is rolled back and shown as not applied` |
+| 3 | The line goes silent, no side hears anything | `goes silent in the middle of the change, without a word to either side` |
+| 4 | The line is cut before the COMMIT arrives | `breaks before the COMMIT arrives: not applied` |
+| 5 | The answer to the COMMIT is lost | `breaks after the COMMIT, so its answer is lost: found applied, verified, never run again` |
+| 6 | The line is cut during the verification | `is gone while the change is verified: applied, never called verified until it is` |
+| 7 | The certificate of the database expired | `has expired before the change starts: nothing runs, and a new certificate is enough` |
+| 8 | The certificate expires at the COMMIT | `expires while the answer to the COMMIT is lost: unknown until it is renewed, then applied` |
+
+### The worker of ExponetDB
+
+File: `apps/server/test/drills/worker.drill.test.ts`
+
+| No. | Fault | Drill |
+|---|---|---|
+| 9 | Killed before it takes the operation | `is killed before it picks the operation up: the next one runs it once` |
+| 10 | Killed while the change runs | `is killed in the middle of the change: rolled back, shown as not applied` |
+| 11 | Killed right after the COMMIT | `is killed after the COMMIT, before it noted anything: found applied, never run again` |
+| 12 | Restarted for an update | `is stopped for an update in the middle of the change: the change ends in a true state` |
+| 13 | Frozen, replaced, then awake again | `freezes until another one took over, then wakes up: its COMMIT and its report count for nothing` |
+| 14 | Two workers at once | `runs twice at the same time: every operation runs once` |
+
+### Database servers: crash, no answer, full disk
+
+File: `apps/server/test/drills/servers.drill.test.ts`
+
+| No. | Fault | Drill |
+|---|---|---|
+| 15 | The managed server crashes in the change | `crashes in the middle of the change and comes back: not applied, nothing left behind` |
+| 16 | The managed server crashes after the COMMIT | `crashes right after the COMMIT: the change survived and is shown as applied` |
+| 17 | The disk of the managed server is full | `has no disk space left: not applied, and the same change goes through once there is space` |
+| 18 | The Control Store is unreachable | `is unreachable for the worker in the middle of the change: the end is found out later` |
+| 19 | The Control Store is gone from the COMMIT on | `is gone from the COMMIT on: applied on the target, and shown so once it is back` |
+| 20 | The Control Store crashes | `crashes in the middle of the change and comes back: the shown state is the true one` |
+| 21 | The disk of the Control Store is full | `has no disk space left when the change is recorded: never lost, never claimed too early` |
+
+### Operators, cancellation, clock
+
+File: `apps/server/test/drills/operators.drill.test.ts`
+
+| No. | Fault | Drill |
+|---|---|---|
+| 22 | Two operators apply at once | `apply two plans for the same database at the same moment: one runs, the other is refused as stale` |
+| 23 | The same request many times | `send the same request many times at once: one operation, one change` |
+| 24 | Canceled before the start | `before the start: nothing runs, also when a worker comes later` |
+| 25 | Canceled while the change runs | `in the middle of the change: refused, and the change ends as shown` |
+| 26 | Canceled at the moment of the start | `races the start of the worker: canceled and untouched, or applied, never both` |
+| 27 | The clock of the worker is a day ahead, then a day behind | `of the worker, %s: the change runs once and is shown truthfully` |
+| 28 | One of two workers has a wrong clock | `of one of two workers: it takes no operation away from the other` |
+
+### Backup storage, with the real pgBackRest
+
+File: `agent/node/internal/helper/storage_drill_test.go`
+
+| No. | Fault | Drill |
+|---|---|---|
+| 29 | Away before the backup | `the storage is away before the backup` |
+| 30 | Away in the middle of the backup | `the storage goes away in the middle of the backup` |
+| 31 | Full | `the storage is full` |
+| 32 | Slow | `the storage is slow` |
+| 33 | The backup is canceled | `the backup is canceled halfway` |
+| 34 | The backup program is killed | `the backup program is killed halfway` |
+| 35 | Away while the database keeps writing | `the storage is away while the database keeps writing` |
+| 36 | Back with an old state: a finished backup is missing | `the storage comes back with an old state` |
+
+### Node agent: partition
+
+File: `apps/server/test/host/partition.host.test.ts`
+
+| No. | Fault | Drill |
+|---|---|---|
+| 37 | The agent is cut off and the worker replaced | `gateway gone and lease taken over: outcome unknown, nothing decided, the late statement decides` |
+| 38 | The worker stops while a job runs | `the worker stops while the job runs: a restarted worker takes the operation over; one job, one effect` |
+
+### Node agent: killed at every step
+
+File: `apps/server/test/host/crash-points.host.test.ts`
+
+| No. | Fault | Drill |
+|---|---|---|
+| 39 | Killed after it accepted a job | `accepted: the job never runs; its one statement says so` |
+| 40 | Killed before the host changed | `effect, before the host changed: nothing is decided before the settle time, then not applied` |
+| 41 | Killed after the host changed | `executed, after the effect and before the statement: the journaled steps prove the reload (ADR-0025)` |
+| 42 | Killed at each of five points of the report | `the one stored statement decides; one job, one effect, never signed again` |
+| 43 | The helper killed before its effect | `helper admitted: the helper recorded the effect and died before it: not applied, and the job is spent` |
+| 44 | The helper killed after its effect | `helper performed: the fragment was written and the agent never heard; applied, not proven, never run again` |
+
+### Node agent: journal lost or damaged
+
+File: `apps/server/test/host/journal.host.test.ts`
+
+| No. | Fault | Drill |
+|---|---|---|
+| 45 | The journal is damaged | `a corrupted journal: every job is refused and nothing runs; restored, the node works` |
+| 46 | The journal is missing | `a missing journal after enrollment: every job is refused, none is created again by the agent` |
+| 47 | The record of effects is lost | `a lost helper ledger: every effect is refused, reads stay available, the host is unchanged` |
+
+### Node agent: jobs, journal and clock, against a stand-in gateway
+
+File: `agent/node/internal/agent/agent_test.go`
+
+| No. | Fault | Drill |
+|---|---|---|
+| 48 | The same job is delivered twice | `TestJobRunsOnceAndIsSigned` |
+| 49 | The clock of the host cannot be trusted | `TestUntrustedClockRefusesJobs` |
+
+### Node agent: journal at its size limit
+
+File: `agent/node/internal/journal/journal_test.go`
+
+| No. | Fault | Drill |
+|---|---|---|
+| 50 | The journal is full | `TestFullJournalRefusesWithoutBreaking` |
+
+## 3. Running them
+
+```bash
+# The servers of the integration tests first (local-development.md). The server drills crash and fill
+# their containers, so nothing else may use them meanwhile.
+bun run --cwd apps/server test:drills                  # all, about 15 minutes
+bun run --cwd apps/server test:drills connection       # one file
+
+# Backup storage: root, PostgreSQL 17, pgBackRest 2.59.3 or newer.
+cd agent/node && go test -tags pglab -count=1 -timeout 20m -run '^TestDrill' -v ./internal/helper
+```
+
+The nightly run uses one runner per file. GitHub notifies about a failed scheduled run. A pull
+request that changes a file of the drills runs them too. A failed drill is treated as a possible loss of data
+until it is explained: it is never repeated until it is green, and never switched off.
+
+## 4. What they do not prove
+
+- The managed databases of a drill are single servers. Failover to a second server is not drilled here.
+- A full disk is drilled for PostgreSQL and for the storage, not for the host of the worker.
+- The wrong clock is the clock of the worker process. The databases keep the right time.
+- An unreachable database or an expired certificate at the start ends the operation as not started.
+  The error code is then `PLAN_STALE`, which names the refusal but not its cause.
