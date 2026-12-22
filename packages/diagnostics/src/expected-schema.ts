@@ -62,8 +62,9 @@ export interface AppliedMigration {
   /**
    * Completed by `migration.resume`, and nothing proves that the schema stayed as it was between
    * the interruption and the resume: no snapshot the interrupted operation took shows the partial
-   * schema the resume plan started from. A migration that was resumed more than once is never
-   * proven: the first operation's snapshot says nothing about what an earlier resume did.
+   * schema the resume plan started from. A migration with another resume that ever started is never
+   * proven, whatever its recorded outcome (a person can release a stuck one as not applied): the
+   * first operation's snapshot says nothing about what that resume did.
    */
   readonly unproven: boolean
   /** The status of its latest verification, `null` when it never had one. */
@@ -152,7 +153,8 @@ export async function expectedChain(
                      JOIN operations.plans p2 ON p2.plan_id = o2.plan_id AND p2.target_id = m.target_id
                      JOIN operations.plan_bodies b2 ON b2.plan_id = o2.plan_id
                     WHERE o2.kind = 'migration.resume' AND o2.operation_id <> o.operation_id
-                      AND o2.apply_outcome NOT IN ('not_started', 'not_applied')
+                      AND EXISTS (SELECT FROM operations.operation_events e2
+                                   WHERE e2.operation_id = o2.operation_id AND e2.to_state = 'running')
                       AND ${CONTENT('b2')} -> 'resume' ->> 'originalOperationId' = x.operation_id)
               ) ELSE false END AS unproven, v.status AS verification,
             COALESCE(s.started_at > b.established_at, false) AS started_after_baseline

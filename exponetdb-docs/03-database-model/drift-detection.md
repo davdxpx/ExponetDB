@@ -319,7 +319,7 @@ refused as `drift_open`, and added its own objects to the findings.
 - **A resumed migration** is adopted only when nothing changed while it stood
   still: the worker stores a snapshot when a migration stops part-way, and the
   partial schema the resume starts from must be that one. Without the snapshot,
-  or when it was resumed more than once, the target stays `drifted`
+  or when an earlier resume of it had started, the target stays `drifted`
   until a person accepts it; the re-verification of a legacy import
   (`baseline:<slug>`) does not adopt it either. Before this, everything done by hand between the
   interruption and the resume was adopted with it.
