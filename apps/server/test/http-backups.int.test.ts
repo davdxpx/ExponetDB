@@ -322,6 +322,7 @@ const AMCHECK_DETAIL = '497 indexes checked in 3 of 5 databases; amcheck is miss
 let census: JsonObject | null
 let censusOutcome: 'passed' | 'failed'
 const counted = (tables: number, rows: number): JsonObject => ({
+  nextTransactionId: 48_211,
   roles: 3,
   databases: [{ name: 'app', tables, emptyTables: 0, rows, grants: 4, policies: 1 }],
 })
@@ -1439,6 +1440,7 @@ describe('backups through REST, the worker and a simulated node', () => {
       )
     })
     const holds = (databases: Record<string, number>): JsonObject => ({
+      nextTransactionId: 48_211,
       roles: 3,
       databases: Object.entries(databases).map(([name, tables]) => ({
         name,

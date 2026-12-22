@@ -36,6 +36,7 @@
       }
     ],
     "census": {
+      "nextTransactionId": 48211,
       "roles": 3,
       "databases": [
         {
