@@ -8,6 +8,7 @@ import {
   leaseHeld,
   type OperationKind,
   type PlanRecord,
+  unreadBinding,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
 import {
@@ -200,8 +201,8 @@ export class MigrationApplyKind implements OperationKind {
         'observer',
         `bindings/${target.targetId}`,
       )
-    } catch {
-      return [{ binding: 'target', actual: 'unreachable' }]
+    } catch (error) {
+      return [unreadBinding(error)]
     }
     // The accept stopped waiting (its deadline): the read stops with it, the session closes.
     const stop = () => void opened.session.close().catch(() => undefined)
@@ -231,7 +232,7 @@ export class MigrationApplyKind implements OperationKind {
       }
       return changed
     } catch (error) {
-      return [{ binding: 'target', actual: errorCodeOf(error).toLowerCase().slice(0, 64) }]
+      return [unreadBinding(error)]
     } finally {
       signal?.removeEventListener('abort', stop)
       await opened.session.close()
@@ -242,7 +243,12 @@ export class MigrationApplyKind implements OperationKind {
   async #evidenceBindings(content: PlanContent): Promise<ChangedBinding[]> {
     if (content.evidence === null) return []
     const evidence = await findTarget(this.#deps.store, content.evidence.targetId)
-    if (evidence === undefined || evidence.generation !== content.evidence.generation) {
+    if (
+      evidence === undefined ||
+      evidence.generation !== content.evidence.generation ||
+      // Decommissioned since: there is nothing left to read.
+      evidence.placement === null
+    ) {
       return [{ binding: 'evidence', actual: 'evidence_target_changed' }]
     }
     try {
@@ -281,8 +287,8 @@ export class MigrationApplyKind implements OperationKind {
         }
       }
       return []
-    } catch {
-      return [{ binding: 'evidence', actual: 'unreachable' }]
+    } catch (error) {
+      return [unreadBinding(error, 'evidence')]
     }
   }
 
@@ -663,6 +669,13 @@ export class MigrationApplyKind implements OperationKind {
         })
         if (partial) {
           // Statements took effect: the target needs an explicit resume (the operation shows it).
+          await this.#deps.expected
+            ?.observe?.({
+              targetId: target.targetId,
+              generation: content.target.generation,
+              operationId: ctx.operationId,
+            })
+            .catch(() => undefined)
           return 'partially_applied'
         }
         firstError = {
@@ -911,7 +924,35 @@ export class MigrationApplyKind implements OperationKind {
       content,
       result === 'passed' ? content.migrations.length : verifiedPrefix(progress),
     )
+    if (result !== 'passed') await this.#observeUnverified(ctx, content, progress)
     return result
+  }
+
+  /** Keeps the schema of the last applied migration when its verification did not pass. */
+  async #observeUnverified(
+    ctx: ExecutionContext,
+    content: PlanContent,
+    progress: Awaited<ReturnType<typeof readProgress>>,
+  ): Promise<void> {
+    const expected = this.#deps.expected
+    const last = progress.findLast((p) => p.applyOutcome === 'applied')
+    if (expected?.observe === undefined || last === undefined) return
+    if (last.verificationOutcome === 'passed') return
+    try {
+      const target = await findTarget(this.#deps.store, content.target.targetId)
+      const item = content.migrations[last.position]
+      if (target === undefined || item === undefined) return
+      const fingerprint = (await this.#ledgerRow(target, item.migrationId))?.fingerprintAfter
+      if (fingerprint === null || fingerprint === undefined) return
+      await expected.observe({
+        targetId: target.targetId,
+        generation: content.target.generation,
+        operationId: ctx.operationId,
+        fingerprint,
+      })
+    } catch {
+      // Best effort: without it a later check cannot name every object of a deviation.
+    }
   }
 
   /**
@@ -946,6 +987,7 @@ export class MigrationApplyKind implements OperationKind {
         operationId: ctx.operationId,
         fingerprint: row.fingerprintAfter,
         ...(preFingerprint === null ? {} : { preFingerprint }),
+        ...(content.resume === undefined ? {} : { resumed: true }),
       })
     } catch {
       // The drift check reports what the baseline does not explain.

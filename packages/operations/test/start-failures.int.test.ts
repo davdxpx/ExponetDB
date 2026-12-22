@@ -10,6 +10,7 @@ import {
   processNextOperation,
   readOperation,
   transitionOperation,
+  unreadBinding,
 } from '../src/index.ts'
 import {
   expireLease,
@@ -124,6 +125,35 @@ describe('a start that cannot finish (STB-01, STB-02, STB-19)', () => {
     await expireLease(db, id)
     const canceled = await cancel(id)
     expect(canceled).toMatchObject({ state: 'canceled', leaseOwner: null })
+    expect(kind.calls.execute).toBe(0)
+  })
+
+  it('a target the check could not read ends the operation with that cause, not as a stale plan', async () => {
+    const kind = syntheticKind('synthetic.unread', {
+      bindings: whenArmed(async () => [
+        unreadBinding(Object.assign(new Error('x'), { code: 'TARGET_UNAVAILABLE' })),
+      ]),
+    })
+    const id = await queue(kind)
+    armed = true
+    await processNextOperation(as('exdb_worker'), {
+      workerId: newId('prc', Date.now()),
+      kinds: new KindRegistry([kind]),
+      clock: systemClock,
+    })
+    expect(await readOperation(as('exdb_worker'), id)).toMatchObject({
+      state: 'failed',
+      applyOutcome: 'not_started',
+    })
+    const { rows } = await as('exdb_worker').query(
+      'test.unread',
+      `SELECT detail ->> 'errorCode' AS code, detail ? 'changedBindings' AS stale
+         FROM operations.operation_events WHERE operation_id = $1 AND to_state = 'failed'`,
+      [id],
+    )
+    expect(rows.map((r) => [r.text('code'), r.bool('stale')])).toEqual([
+      ['TARGET_UNAVAILABLE', false],
+    ])
     expect(kind.calls.execute).toBe(0)
   })
 

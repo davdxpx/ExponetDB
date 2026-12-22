@@ -1114,7 +1114,14 @@ export function resolutionOfOperation(o: {
               'Applied, but verification failed; nothing is rolled back automatically. If verify.sql is wrong, store a verify revision (the same migration id and up.sql with a corrected verify.sql) and verify again (migration_verify); if the change itself is wrong, a forward fix is a new migration that depends on it. Report the failing expectations to your human.',
           }
     case 'failed':
-      if (o.applyOutcome === 'not_applied' || o.applyOutcome === 'not_started') {
+      if (o.applyOutcome === 'not_started') {
+        return {
+          kind: 'replan',
+          reason:
+            'Nothing ran and the plan is consumed. failure names the cause and what to do about it; once that is settled, plan again.',
+        }
+      }
+      if (o.applyOutcome === 'not_applied') {
         return {
           kind: 'replan',
           reason: o.kind.startsWith('migration.')

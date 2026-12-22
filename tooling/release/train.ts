@@ -350,6 +350,16 @@ export interface CutRequest {
   readonly trigger: Trigger
   /** Manual cuts: the components asked for; `undefined` means every pending one. */
   readonly requested?: readonly ComponentId[] | undefined
+  /** Immediate cuts: the last scheduled cut, when it was refused because of CI. */
+  readonly refused?: RefusedCut | undefined
+}
+
+/** A scheduled cut that did not happen because CI of `main` was not green. */
+export interface RefusedCut {
+  /** The link of the refused run. */
+  readonly url: string
+  /** Whether a merge was on `main` when the refused run started. */
+  readonly had: (sha: string) => boolean
 }
 
 export type CutDecision =
@@ -358,6 +368,8 @@ export type CutDecision =
       readonly components: readonly ComponentId[]
       readonly reason: string
       readonly notices: readonly string[]
+      /** No urgent merge: the cut only makes up for a scheduled one that CI refused. */
+      readonly onlyMakesUp?: boolean
     }
   /** Nothing to do, for a stated reason (never silent). */
   | { readonly kind: 'skip'; readonly reason: string; readonly notices: readonly string[] }
@@ -378,7 +390,8 @@ export function isUrgent(c: Classified): boolean {
 /**
  * The decision of a run. An immediate cut is derived from the pending merges
  * themselves (any counted merge labeled `release: now` or `security`, or
- * titled `security:`), not from the event that started the run: GitHub may
+ * titled `security:`) and from what a refused scheduled cut left pending, not
+ * from the event that started the run: GitHub may
  * cancel a pending run of the group, and whichever cut run survives still
  * releases every urgent merge (versioning.md §4).
  */
@@ -445,11 +458,21 @@ export function decideCut(
     }
   }
 
-  const due = pending.filter((p) => automatic.has(p.component) && p.counted.some(isUrgent))
+  // What the refused scheduled cut would have released and nobody has since: once it is released,
+  // its merges are no longer pending, so one refused cut is never made up for twice.
+  const { refused } = request
+  const missed = (p: Pending) =>
+    refused !== undefined && p.counted.some((c) => refused.had(c.change.sha))
+  const urgent = (p: Pending) => p.counted.some(isUrgent)
+  const due = pending.filter((p) => automatic.has(p.component) && (urgent(p) || missed(p)))
   if (due.length === 0) {
     return {
       kind: 'skip',
-      reason: 'no pending merge asks for an immediate release (`release: now`, `security`)',
+      reason:
+        'no pending merge asks for an immediate release (`release: now`, `security`)' +
+        (refused === undefined
+          ? ''
+          : ` and nothing in the automatic components that was on main when the refused scheduled cut started is still pending (${refused.url})`),
       notices,
     }
   }
@@ -465,8 +488,14 @@ export function decideCut(
   return {
     kind: 'cut',
     components: due.map((p) => p.component),
-    reason: `immediate release asked for by ${why.join(', ')}`,
+    reason: [
+      ...(why.length > 0 ? [`immediate release asked for by ${why.join(', ')}`] : []),
+      ...(refused !== undefined && due.some(missed)
+        ? [`makes up for the scheduled cut that CI refused (${refused.url})`]
+        : []),
+    ].join('; '),
     notices,
+    ...(why.length === 0 ? { onlyMakesUp: true } : {}),
   }
 }
 

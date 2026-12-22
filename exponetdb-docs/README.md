@@ -263,6 +263,7 @@ task in order. "Must" means the implementation will be reviewed against it.
 ### 14-roadmap
 - [`implementation-waves.md`](./14-roadmap/implementation-waves.md): waves 0 to 11
 - [`acceptance-gates.md`](./14-roadmap/acceptance-gates.md): gate catalog
+- [`fault-drills.md`](./14-roadmap/fault-drills.md): the faults drilled every night and what must be shown after each
 - [`gates/0.md`](./14-roadmap/gates/0.md): G0 gate record (accepted 2026-10-05)
 - [`gates/1.md`](./14-roadmap/gates/1.md): G1 gate record (accepted 2026-10-05)
 - [`gates/2.md`](./14-roadmap/gates/2.md): G2 gate record (accepted 2026-10-05; deployment not proven yet)

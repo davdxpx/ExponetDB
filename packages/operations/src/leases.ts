@@ -33,8 +33,9 @@ export const RECONCILE_RETRY_SECONDS = 300
 export const LEDGER_RECONCILE_RETRY_SECONDS = 30
 /**
  * The kinds whose unknown outcome one read of the target's ledger settles.
- * Only their second look is cheap: one that asks a node can hold the worker
- * for minutes when the node does not answer.
+ * Their second look is short once the target answers; while an old session
+ * still holds the schema lock it takes up to two minutes. One that asks a node
+ * can hold the worker longer when the node does not answer.
  */
 export const LEDGER_SETTLED_KINDS: readonly string[] = [
   'migration.apply',

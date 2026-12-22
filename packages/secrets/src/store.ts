@@ -1,8 +1,8 @@
 import { ControlStoreError, type Queryable, type Row, type Tx } from '@exponetdb/control-store'
-import { type Clock, newId, type SecretId } from '@exponetdb/kernel'
+import { type Clock, isId, newId, type SecretId } from '@exponetdb/kernel'
 import { checkContext, type SecretContext } from './context.ts'
 import { open, type RandomSource, rewrap, seal } from './envelope.ts'
-import { SecretError } from './errors.ts'
+import { SecretError, type SecretErrorCode } from './errors.ts'
 import type { Keyring } from './keyring.ts'
 
 /**
@@ -359,4 +359,60 @@ export async function keyringStatus(q: Queryable, keyring: Keyring): Promise<Key
     .map((k) => k.keyId)
     .sort()
   return { references, missing, mismatched, removable }
+}
+
+export interface UnreadableSecret extends SecretRef {
+  readonly purpose: string
+  /** The master key id that wraps it; `null` when its data key is missing. */
+  readonly keyId: string | null
+  readonly reason: SecretErrorCode
+}
+
+/**
+ * Opens every version of every secret once and forgets it again: the proof
+ * that a restored store and a keyring belong together. Needs a reader of all
+ * consumers' tables, so only the check of a restored copy can run it; no
+ * process role can. A failure names the secret, its purpose and the key id,
+ * never a value.
+ */
+export async function openEverySecret(
+  q: Queryable,
+  keyring: Keyring,
+): Promise<{ readonly versions: number; readonly unreadable: readonly UnreadableSecret[] }> {
+  const { rows } = await storeFailure(() =>
+    q.query(
+      'secrets.every_version',
+      `SELECT v.secret_id, v.version, v.purpose, v.consumer, d.key_id
+         FROM secrets.secret_versions v LEFT JOIN secrets.data_keys d USING (secret_id, version)
+        ORDER BY v.secret_id, v.version`,
+    ),
+  )
+  const unreadable: UnreadableSecret[] = []
+  for (const row of rows) {
+    const secretId = row.text('secret_id')
+    const version = row.int('version')
+    const consumer = CONSUMERS.find((c) => c === row.text('consumer'))
+    if (!isId('sec', secretId)) {
+      throw new SecretError('secret_context_invalid')
+    }
+    try {
+      if (consumer === undefined) {
+        throw new SecretError('secret_context_invalid')
+      }
+      const value = await readSecret(q, keyring, { secretId, consumer, version })
+      value.fill(0)
+    } catch (error) {
+      if (!(error instanceof SecretError) || error.code === 'secret_store_failed') {
+        throw error
+      }
+      unreadable.push({
+        secretId,
+        version,
+        purpose: row.text('purpose'),
+        keyId: row.textOrNull('key_id'),
+        reason: error.code,
+      })
+    }
+  }
+  return { versions: rows.length, unreadable }
 }

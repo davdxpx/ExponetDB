@@ -88,12 +88,62 @@ ExponetDB (C-35: backups must be restorable without ExponetDB):
   separately from the dump. The complete export contains sensitive SCRAM
   role verifiers, not plaintext passwords, and no keyring material; it is
   useless for decrypting stored secrets without the keyring;
-- test a restore into a scratch resource at least once per quarter with the
-  steps of §4 and record it.
+- prove every new kind of dump, and one dump at least once per quarter, with
+  §3a, on another machine than the one the Control Store runs on.
 
 **[OBSERVED]** (2026-10-06) A daily complete local backup, a protected
 workstation copy and a successful restore are proven. Automated off-host
 delivery remains open; the local schedule does not substitute for it.
+
+## 3a. Prove a dump
+
+**[DECIDED]** (2026-12-22) A dump counts as a backup only when it was restored
+and checked. `deploy/check-control-store-dump.sh` does both on any machine
+with Docker; it needs the dump, the keyring and an ExponetDB image, and no
+running ExponetDB:
+
+```bash
+deploy/check-control-store-dump.sh --image <exponetdb image> \
+  --dump <pg_dumpall file, plain or gzip> --keyring <keyring file> \
+  [--sha256 <checksum noted when it was made>] [--max-age-hours 26]
+```
+
+Use the image of the release that wrote the dump, or a newer one. Exit code 0
+means proven, 1 not proven, 2 that the check could not run. The report (JSON) names what was checked; every fault gets one
+line with its reason.
+
+| Checked | Against |
+|---|---|
+| The file is whole | the closing line `pg_dumpall` writes last; a cut-off gzip fails too |
+| The dump is recent | the newest heartbeat, task or audit event in it; older than `--max-age-hours` (26) fails |
+| Every row in the file arrived in its table, every sequence has its value | the rows counted in the dump text, which `pg_dumpall` wrote from one snapshot of the running store; they are there when the store is gone |
+| Every migration is recorded with this content and verified | the bundles in the image |
+| Roles, settings, grants, tables, constraints, indexes, triggers, policies, functions | a second throwaway store, built with exactly the recorded migrations |
+| The audit chain | recomputed from its oldest event; it must reach the newest checkpoint in the store |
+| The keyring fits | every version of every stored secret is opened once; a missing key is named by its id |
+
+- The script starts two PostgreSQL servers on a network without a way out and
+  removes them with their data at the end, also after a failure. It reads the
+  dump and the keyring where they are and changes neither.
+- No row, no role verifier and no key material is printed. For the time of the
+  check the machine holds the restored store and a copy of the keyring (mode
+  0600, in `$TMPDIR`): use a machine that may hold them.
+- It needs free disk for about twice the unpacked dump.
+- Roles of the platform are listed, not judged. A right of theirs that reaches
+  the store (a grant in it, a role that reads everything, a superuser role), an additional extension or another setting for every role is a
+  difference and fails. So do a server setting stored with `ALTER SYSTEM`
+  (`pg_dumpall` never writes one), a setting that switches triggers off or
+  loads code when any role logs in, and any `GRANT ... ON PARAMETER`, also a
+  harmless one to a platform role.
+- **Not proven by it:** that nobody took lines out of the file after it was
+  made (a gzip notices damage, a plain file does not; note the checksum when
+  the dump is made and pass it with `--sha256`), that the dump can be fetched from the off-host store
+  (fetch it from there for the check, then it is), that the role passwords in
+  the offline copy are still the current ones, and anything after the dump.
+- CI rehearses it with the image of every change
+  (`tooling/smoke/restore-check.sh`): a store is built, exported and deleted;
+  its dump is proven and brought back; and cut-off, old and altered dumps and
+  wrong keyrings are refused with their reason.
 
 ## 4. RB-10 Control Store down
 
@@ -118,6 +168,9 @@ Trigger: Control Plane `down` (every role not ready with
    every expected bundle must be applied and verified with matching content.
    Apply any later release's additive bundles through `control-store migrate`
    with `exdb_migrate`, never replay old `up.sql` to repair missing grants.
+   Then drop the empty schema `public`, which the bootstrap had removed and
+   every new database has again: `DROP SCHEMA public` in `exponetdb_control`,
+   as the temporary superuser.
    Once the roles are ready (step 5), take the temporary superuser's login away
    (`ALTER ROLE restore_admin_20261102_1530 NOLOGIN`, as a superuser of the
    platform) and record its name in the incident.
@@ -156,6 +209,37 @@ Trigger: Control Plane `down` (every role not ready with
    4. `exponetdb migration status --target <path>` again: in sync.
    A target the dump already knew in its current state needs nothing. Never
    re-run a migration to "repair" a mirror.
+7. **Repeat by hand what only the Control Store knew** (§4a, right column).
+
+### 4a. What a dump from last night does not know
+
+With one dump a day, up to a day of the Control Store is lost. The managed
+databases themselves lose nothing: they do not depend on it.
+
+| Since the dump | After the restore | What to do |
+|---|---|---|
+| A change was applied to a database | The operation, its plan and its approval are gone. The change and the id of its operation are in the ledger of the database, which is why new changes are refused with `LEDGER_DIVERGENCE` until step 6 | step 6 |
+| A change that was **running** at the time of the dump | The worker takes it over, asks the database and records the true end; it is never run again | nothing |
+| A change that was **waiting for its approval** at the time of the dump and was applied since | It waits again. An approval does not run it a second time | reject it (it also ends by itself after 4 hours), then step 6 |
+| Files of migrations sent since | gone from the Control Store; the repository has them | send them again with the next plan |
+| Backups, restores and drills | the backups are in their repository, and the next reading of it lists them; the record of who started what is gone | nothing |
+| Settings, policies, new targets, invited people, passkeys, API keys | as they were at the time of the dump | make the change again |
+| **Something was taken away**: a member removed, a grant, an API key or a node revoked, a permission lowered | **It is valid again** | take it away again first, before the public address is open to others |
+| A cluster credential was rotated | The old password is stored: ExponetDB cannot sign in to that cluster | agent-managed: first make sure that the node is served (next row), then `exponetdb cluster credential rotate`; external: set a password on the cluster and hand it over with `exponetdb cluster credential submit` |
+| A node renewed its certificate | The gateway knows only the old one and refuses the node | revoke the node and enroll it again ([`node-runbook.md`](./node-runbook.md)) |
+| A person signed in or proved their identity again | Their session is unknown; everybody signs in again. A session older than 12 hours never comes back | sign in |
+| Audit events | gone; the newest exported checkpoint says how far the chain had come (step 3) | record the gap |
+
+Whoever kept the record of the lost day (the incident channel, the merged
+migration files, the ledgers of the databases) has what is needed for this
+table. A shorter gap needs more dumps a day or a continuous archive of the
+Control Store; neither exists today.
+
+The rows about changes are proven by a nightly drill
+(`apps/server/test/drills/restored-store.drill.test.ts`): one change runs and
+one waits for its approval while the store is saved, a third comes later, the
+store is deleted and restored, and no change runs twice. The other rows follow
+from how each part works; they are not rehearsed.
 
 ## 5. RB-17 Control Store disk full (`ENOSPC`)
 

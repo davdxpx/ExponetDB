@@ -18,6 +18,7 @@ package replica
 // rules, and the service manager is pg_ctl.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -214,6 +215,7 @@ type link struct {
 	mu      sync.Mutex
 	cut     bool
 	stalled atomic.Bool
+	trap    atomic.Pointer[string] // the link stalls when these bytes come by
 	conns   map[net.Conn]bool
 }
 
@@ -263,6 +265,9 @@ func (l *link) serve(c net.Conn) {
 		buf := make([]byte, 32*1024)
 		for {
 			n, err := src.Read(buf)
+			if s := l.trap.Load(); s != nil && bytes.Contains(buf[:n], []byte(*s)) {
+				l.stalled.Store(true)
+			}
 			// A stalled link keeps the connection and delivers nothing.
 			for l.stalled.Load() {
 				time.Sleep(20 * time.Millisecond)
@@ -1076,7 +1081,7 @@ func holdEndsAPendingPromotion(t *testing.T, recorded bool) {
 	}
 	// The request is settled: from here on no step may start this server without
 	// its signal.
-	if r, err := b.member.readEpoch(); err != nil || r != (epochRecord{3, actionHold}) {
+	if r, err := b.member.readEpoch(); err != nil || r != (epochRecord{3, actionHold, 1}) {
 		t.Fatalf("the record says %+v, %v", r, err)
 	}
 	time.Sleep(2 * time.Second)

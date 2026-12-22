@@ -16,6 +16,7 @@ import {
   type OperationKind,
   type PlanRecord,
   type StoredActionClass,
+  unreadBinding,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
 import type { ManagedScope } from '@exponetdb/postgres'
@@ -34,6 +35,7 @@ import {
 } from '@exponetdb/registry'
 import { connectionKinds } from './connections.ts'
 import { DiagnosticsError, failureCodeOf } from './errors.ts'
+import { expectedChain, expectedState } from './expected-schema.ts'
 import {
   type FindingRecord,
   getFinding,
@@ -216,7 +218,10 @@ export async function planDriftAccept(
   const project = await getProject(tx, target.projectId)
   if (project === undefined) throw new RegistryError('TARGET_NOT_FOUND')
   const scope = scopeOfProject(project)
-  const baseline = await currentBaseline(tx, target)
+  const chain = await expectedChain(tx, target)
+  const baseline = chain?.baseline
+  // What the acceptance replaces is the expected schema, not the baseline it starts from.
+  const previous = chain === undefined ? null : expectedState(chain).fingerprint
   const snapshot = await observeSchema(ctx.observation, target, 'drift_accept', scope)
   if (!snapshot.complete) {
     throw new RegistryError('REGISTRY_CONFLICT', { reason: 'snapshot_incomplete' })
@@ -270,7 +275,7 @@ export async function planDriftAccept(
         critical: open.filter((f) => f.severity === 'critical').length,
         securityRelevant: open.filter((f) => f.details['securityRelevant'] === true).length,
         production: target.tier === 'prod',
-        previousFingerprint: baseline?.fingerprint ?? null,
+        previousFingerprint: previous,
         newFingerprint: snapshot.fingerprint,
         effect:
           "the target's current schema becomes its expected schema and the covered drift findings are resolved as accepted; no DDL runs",
@@ -438,11 +443,17 @@ export class DriftAcceptKind implements OperationKind {
     } catch {
       return [{ binding: 'content', actual: 'invalid' }]
     }
+    // What ExponetDB knows itself comes first: a change found there needs no answer of the target.
+    const known = acceptanceBindings(
+      this.#expectation(c),
+      (await this.#observe(this.#deps.store, c, false)).now,
+    )
+    if (known.length > 0) return known
     try {
       const { now } = await this.#observe(this.#deps.store, c, true)
       return acceptanceBindings(this.#expectation(c), now)
-    } catch {
-      return [{ binding: 'target', actual: 'unreachable' }]
+    } catch (error) {
+      return [unreadBinding(error)]
     }
   }
 

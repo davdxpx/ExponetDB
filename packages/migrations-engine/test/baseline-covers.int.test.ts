@@ -1,7 +1,10 @@
+import { systemClock } from '@exponetdb/kernel'
+import { TargetError } from '@exponetdb/postgres'
 import { matrix, runAsSuperuser, withSuperuser } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   importReportView,
+  MigrationBaselineKind,
   migrationDetail,
   migrationStatus,
   planBaseline,
@@ -171,6 +174,39 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
     it('baselines with the covered bundle as an applied row and verifies its verify.sql', async () => {
       const p = await baselinePlan([ids.items])
       expect(p.body['analysis']).toMatchObject({ imported: 2, covered: 1 })
+      // Staging away at the check: the refusal names it; another database there is not "away".
+      for (const [error, found] of [
+        [
+          new TargetError('TARGET_UNAVAILABLE', 'connect_refused'),
+          { binding: 'evidence', actual: 'unreachable', unread: 'STAGING_EVIDENCE_UNREACHABLE' },
+        ],
+        [
+          new TargetError('TARGET_IDENTITY_MISMATCH', 'marker_mismatch'),
+          { binding: 'evidence', actual: 'target_identity_mismatch' },
+        ],
+      ] as const) {
+        const real = w.h.workerConnector
+        const connector = new Proxy(real, {
+          get(_, prop) {
+            const value = Reflect.get(real, prop, real)
+            if (typeof value !== 'function') return value
+            if (prop !== 'forTarget') return value.bind(real)
+            return (target: Target['record'], ...rest: unknown[]) =>
+              target.targetId === staging.record.targetId
+                ? Promise.reject(error)
+                : value.call(real, target, ...rest)
+          },
+        })
+        const kind = new MigrationBaselineKind({
+          store: w.h.worker,
+          keyring: w.h.keyring,
+          clock: systemClock,
+          connector,
+          installationId: w.h.db.installationId,
+          engineVersion: '0.1.0+test',
+        })
+        expect(await kind.checkBindings(p)).toEqual([found])
+      }
       expect(await w.apply(p)).toMatchObject({
         state: 'succeeded',
         applyOutcome: 'applied',

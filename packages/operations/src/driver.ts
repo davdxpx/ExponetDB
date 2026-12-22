@@ -2,7 +2,7 @@ import type { ControlStore, Tx } from '@exponetdb/control-store'
 import type { Clock, ProcessInstanceId } from '@exponetdb/kernel'
 import { BINDING_CHECK_DEADLINE_MS } from './accept.ts'
 import { WORKER_ACTOR } from './actors.ts'
-import { type ChangedBinding, OperationError } from './errors.ts'
+import { type ChangedBinding, OperationError, refusalOf } from './errors.ts'
 import type { ExecutionContext, KindRegistry, OperationKind } from './kinds.ts'
 import {
   type Claim,
@@ -67,8 +67,10 @@ export interface DriverOptions {
   /**
    * Told about an exception a step threw. The step's outcome is then
    * `unknown` (execute, reconcile) or `error` (verify), so the operation is
-   * reconciled or needs attention, never reported as succeeded; this hook
-   * only makes the cause visible to the operator. It must not throw.
+   * reconciled or needs attention, never reported as succeeded. After an
+   * exception outside the steps (`record`) an unfinished operation is claimed
+   * again once its lease has run out. This hook only makes the cause visible to the
+   * operator. It must not throw.
    */
   readonly onStepError?: (event: StepError) => void
   /**
@@ -97,7 +99,8 @@ export const START_ATTEMPTS = 5
 export interface StepError {
   readonly operationId: string
   readonly kind: string
-  readonly step: 'start' | 'execute' | 'reconcile' | 'verify'
+  /** `record`: thrown outside the steps themselves, usually because the Control Store failed. */
+  readonly step: 'start' | 'execute' | 'reconcile' | 'verify' | 'record'
   readonly error: unknown
 }
 
@@ -235,6 +238,8 @@ export async function processNextOperation(
     if (error instanceof OperationError && error.code === 'operation_lease_lost') {
       return { status: 'lease_lost', operationId: claim.operation.operationId }
     }
+    // The caller learns only that something failed; the operation it concerns is named here.
+    report(options, claim.operation, 'record', error)
     throw error
   }
 }
@@ -394,6 +399,8 @@ async function drive(
           const revoked = changed.some((b) => b.binding === 'authorization')
           // The plan's break-glass grant was revoked or expired (break-glass.md §8.5).
           const grantEnded = changed.find((b) => b.binding === 'break_glass')
+          // The target could not be read: its cause, not a plan that no longer fits it.
+          const refusal = refusalOf(changed)
           return transitionOperation(
             tx,
             {
@@ -413,10 +420,12 @@ async function drive(
                         state: String(grantEnded.actual),
                       },
                     }
-                  : {
-                      errorCode: 'PLAN_STALE',
-                      detail: { changedBindings: changed.map((b) => b.binding) },
-                    }),
+                  : 'unread' in refusal
+                    ? { errorCode: refusal.unread }
+                    : {
+                        errorCode: 'PLAN_STALE',
+                        detail: { changedBindings: refusal.changed.map((b) => b.binding) },
+                      }),
             },
             clock,
           )

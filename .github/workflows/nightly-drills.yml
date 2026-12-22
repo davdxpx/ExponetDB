@@ -1,0 +1,207 @@
+# Fault drills (exponetdb-docs/14-roadmap/fault-drills.md): something breaks on
+# purpose while ExponetDB works, and what it shows is compared with what is
+# true. Everything runs on throwaway runners and containers, never on a real
+# server. `tooling/test/fault-drills.test.ts` checks that every listed drill is
+# started here. Actions and images are pinned as in ci.yml (see its header).
+name: nightly drills
+
+on:
+  schedule:
+    - cron: '23 1 * * *'
+  workflow_dispatch:
+  # A changed drill proves itself before it is merged.
+  pull_request:
+    paths:
+      - .github/workflows/nightly-drills.yml
+      - apps/server/test/drills/**
+      - apps/server/test/host/**
+      - apps/server/test/support/**
+      - apps/server/vitest.drill.config.ts
+      - packages/testkit/src/proxy.ts
+      - agent/node/internal/helper/storage_drill_test.go
+      - agent/node/internal/agent/agent_test.go
+      - agent/node/internal/journal/journal_test.go
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-drills-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TURBO_TELEMETRY_DISABLED: '1'
+  DO_NOT_TRACK: '1'
+
+jobs:
+  control-plane:
+    # One runner per file: the server drills crash and fill the servers they use.
+    name: Drills ${{ matrix.drill }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        drill:
+          - connection
+          - operators
+          - restored-store
+          - servers
+          - worker
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24.22.1
+
+      - name: Start PostgreSQL 17 for the Control Store
+        run: |
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
+            -p 127.0.0.1:55432:5432 \
+            postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
+            -c max_connections=400
+          for _ in $(seq 1 90); do
+            docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1 && break
+            sleep 1
+          done
+          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:55432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
+
+      - name: Start the managed-target servers (TLS)
+        run: |
+          out="$RUNNER_TEMP/exdb-targets"
+          bash tooling/dev/targets.sh "$out"
+          echo "EXDB_TEST_TARGETS=$out/targets.json" >> "$GITHUB_ENV"
+
+      # Download cache only; --frozen-lockfile verifies every package.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+
+      - name: Install (lockfile must be current)
+        run: bun install --frozen-lockfile
+
+      - name: Drills
+        env:
+          DRILL: ${{ matrix.drill }}
+        run: bun run --cwd apps/server test:drills "test/drills/$DRILL.drill.test.ts"
+
+  backup-storage:
+    name: Drills backup storage and agent journal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: agent/node
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: agent/node/go.mod
+          cache: false
+
+      - name: Agent, its journal and its clock
+        run: go test -count=1 ./internal/agent ./internal/journal
+
+      - name: PostgreSQL 17 from PGDG and pgBackRest
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -q postgresql-17 pgbackrest
+          pgbackrest version
+
+      - name: Backup storage
+        run: sudo -E env "PATH=$PATH" go test -tags pglab -count=1 -timeout 20m -run '^TestDrill' -v ./internal/helper
+
+  node-agent:
+    # The host scenarios of ci.yml that break the agent, on a runner with systemd.
+    name: Drills node agent (${{ matrix.scenario }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario:
+          - crash-points
+          - journal
+          - partition
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: agent/node/go.mod
+          cache: false
+
+      - name: PostgreSQL 17 from PGDG
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -q postgresql-17
+
+      - name: Disposable cluster
+        run: |
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin exdbagent
+          sudo EXDB_NODE_PG_VERSIONS=17 EXDB_NODE_AGENT_USER="root exdbagent" tooling/dev/node-clusters.sh "$RUNNER_TEMP/exdb-node" | tee "$RUNNER_TEMP/clusters.env"
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24.22.1
+
+      - name: Start PostgreSQL 17 for the Control Store
+        run: |
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
+            -p 127.0.0.1:55432:5432 \
+            postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
+            -c max_connections=400
+          for _ in $(seq 1 90); do
+            docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1 && break
+            sleep 1
+          done
+          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:55432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
+
+      # Download cache only; --frozen-lockfile verifies every package.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+
+      - name: Install (lockfile must be current)
+        run: bun install --frozen-lockfile
+
+      - name: Scenario
+        working-directory: apps/server
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          eval "$(cat "$RUNNER_TEMP/clusters.env")"
+          test -d /run/systemd/system
+          sudo -E env "PATH=$PATH" "EXDB_TEST_PG_URL=$EXDB_TEST_PG_URL" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
+            EXDB_NODE_E2E_AGENT_USER=exdbagent "EXDB_LAB_RUN_DIR=$RUNNER_TEMP/lab-runs" \
+            bun run test:host "test/host/$SCENARIO.host.test.ts"
+
+      - name: Run record
+        if: always()
+        run: sudo cat "$RUNNER_TEMP"/lab-runs/*.json || echo "no run record written"
