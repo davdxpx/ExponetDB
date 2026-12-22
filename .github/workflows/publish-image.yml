@@ -57,7 +57,9 @@ jobs:
             exit 0
           fi
           # exponetdb counts MAJOR.MAJORFEATURE.FEATURE.PATCH (versioning.md §3a).
-          if ! printf '%s' "${RELEASE}" | grep -Eq '^exponetdb@(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){3}$'; then
+          # The whole input must match: grep would accept any text with one matching line.
+          pattern='^exponetdb@(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){3}$'
+          if ! [[ "${RELEASE}" =~ ${pattern} ]]; then
             echo "::error::${RELEASE} is not a release tag exponetdb@<MAJOR.MAJORFEATURE.FEATURE.PATCH>"
             exit 1
           fi
