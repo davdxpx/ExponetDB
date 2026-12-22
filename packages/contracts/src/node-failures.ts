@@ -16,6 +16,12 @@ export const NODE_FAILURE_REASONS = [
   'args_invalid',
   'args_hash_mismatch',
   'precondition_failed',
+  'expired',
+  'not_yet_valid',
+  'clock_untrusted',
+  'start_unacknowledged',
+  'capability_unsupported',
+  'capability_disabled',
   // The root helper refused (helperproto codes).
   'request_invalid',
   'job_invalid',
@@ -44,9 +50,11 @@ export type NodeFailureReason = (typeof NODE_FAILURE_REASONS)[number]
 /** Why the last read of a repository's catalog is `partial`. */
 export const CATALOG_READ_REASONS = [
   'entries_not_understood',
-  'archives_over_limit',
+  'too_many_archives',
   'list_changed_while_read',
   'list_too_long',
+  // backup.list@1 only: what its caps cut.
+  'archives_over_limit',
   'backups_over_limit',
   'wal_gaps_over_limit',
 ] as const

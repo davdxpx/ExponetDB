@@ -4886,9 +4886,10 @@
                         "type": "string",
                         "x-extensible-enum": [
                           "entries_not_understood",
-                          "archives_over_limit",
+                          "too_many_archives",
                           "list_changed_while_read",
                           "list_too_long",
+                          "archives_over_limit",
                           "backups_over_limit",
                           "wal_gaps_over_limit"
                         ]

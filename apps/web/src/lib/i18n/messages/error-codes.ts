@@ -85,7 +85,7 @@ export const errorCodeMessages = {
   'errorCode.IDENTITY_STATE_INVALID': 'The identity is not in a state that allows this change.',
   'errorCode.INSUFFICIENT_SCOPE': 'The token lacks the scope this action needs.',
   'errorCode.INTERNAL': 'An unexpected error occurred. Quote the request id when reporting it.',
-  'errorCode.JOB_EXPIRED': 'The job was not claimed before it expired.',
+  'errorCode.JOB_EXPIRED': 'The job did not run within its time window.',
   'errorCode.LAST_FACTOR': 'The last passkey cannot be removed. Add another passkey first.',
   'errorCode.LEDGER_DIVERGENCE':
     'The target ledger and the Control Store mirror disagree; schema changes are blocked.',

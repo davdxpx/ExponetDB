@@ -104,7 +104,8 @@ As root on the host:
 
    The TLS files are dedicated to the instance (never the shared snakeoil
    pair) and lie under `/etc/postgresql`, where the helper may write. A
-   capability listed in `disabledCapabilities` is answered
+   capability listed in `disabledCapabilities` (with every later major of the
+   same name: remove an entry left over from a retired major) is answered
    `CAPABILITY_UNAVAILABLE` (for example `packages.plan_update` on a host
    whose packages another process manages). `restartIntervalSeconds`
    (optional, 600 when unset) is the least time between two PostgreSQL

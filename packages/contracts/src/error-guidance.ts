@@ -40,17 +40,17 @@ const NODE_FAILURE_GUIDANCE = {
   journal_corrupt: {
     resolution: ADMIN,
     remediation:
-      'The node agent refuses every job because its journal is full or damaged. If the node reports journal_full (node_status), update the agent to the current release: it makes room by itself (node runbook, section 8.1). Otherwise follow section 8 there. Never edit or delete the journal by hand. Then start the operation again.',
+      'The node agent refuses every job because its journal is full or damaged. Run "exponetdb-node status" on the host: at about 64 MiB the journal is full, and updating the agent to the current release makes room by itself (node runbook, section 8.1). Otherwise follow section 8 there. Never edit or delete the journal by hand. Then start the operation again.',
   },
   signature_invalid: {
     resolution: ADMIN,
     remediation:
-      'The node could not verify the signature of the job. Check that the node trusts the current job key (node_status, node runbook, section 5); if it does not, bring it the key as described there, then start the operation again.',
+      'The node could not verify the signature of the job. Compare the job keys "exponetdb-node status" shows on the host with "exponetdb node-pki job-key list". If the active key is missing there, decommission the node and enroll it again (node runbook, section 3); otherwise report it to an administrator before anything is tried again.',
   },
   unknown_signing_key: {
     resolution: ADMIN,
     remediation:
-      'The node does not know the key that signed the job (a missed key rotation). Bring the current job key to the node (node runbook, section 5), then start the operation again.',
+      'The node does not trust the key that now signs the jobs, so no job can bring it that key either. Decommission the node and enroll it again (node runbook, section 3), then start the operation again.',
   },
   envelope_invalid: {
     resolution: ADMIN,
@@ -85,6 +85,36 @@ const NODE_FAILURE_GUIDANCE = {
   precondition_failed: {
     resolution: ADMIN,
     remediation: `The host is not in the state the job needs: for example the PostgreSQL instance is not running, not mapped or a different one, or the repository is not set up for this node. ${AGENT_LOG}; correct it there, then start the operation again.`,
+  },
+  expired: {
+    resolution: HUMAN,
+    remediation:
+      'The job reached the node after its time window. Check that the node is active (node_status) and that the time on its host is right, then start the operation again.',
+  },
+  not_yet_valid: {
+    resolution: ADMIN,
+    remediation:
+      'The node refused the job because of its clock. Check on the host that the time is right and synchronized (timedatectl), then start the operation again.',
+  },
+  clock_untrusted: {
+    resolution: ADMIN,
+    remediation:
+      'The node refused the job because of its clock. Check on the host that the time is right and synchronized (timedatectl), then start the operation again.',
+  },
+  start_unacknowledged: {
+    resolution: HUMAN,
+    remediation:
+      'The node lost its connection before it could announce the start, so it did not run the job. Check the connection from the host to the gateway, then start the operation again.',
+  },
+  capability_unsupported: {
+    resolution: ADMIN,
+    remediation:
+      'The installed node agent does not have this capability. Update the node agent, then start the operation again.',
+  },
+  capability_disabled: {
+    resolution: ADMIN,
+    remediation:
+      'The operator of the host turned this capability off (disabledCapabilities in the node configuration). It is their decision to turn it on again.',
   },
   request_invalid: {
     resolution: ADMIN,
@@ -185,6 +215,14 @@ const IDENTITY_MISMATCH = {
   },
 } as const satisfies Record<string, ReasonGuidance>
 
+const READ_AGAIN = {
+  read_again_since: {
+    resolution: HUMAN,
+    remediation:
+      'The repository was read again since, so the reason of this read is no longer kept. Look at the state of the backup repositories; if a list is still incomplete, refresh again.',
+  },
+} as const satisfies Record<string, ReasonGuidance>
+
 const STALE_LIST =
   'Until then the protection state treats the list as out of date, and no backup is marked as missing.'
 
@@ -194,9 +232,9 @@ const CATALOG_READ_GUIDANCE = {
     resolution: ADMIN,
     remediation: `The backup engine lists backups whose entries the node agent cannot read; all others were read. Update the node agent; if it stays, compare "pgbackrest info" (or "restic snapshots") on the host with the list here. ${STALE_LIST}`,
   },
-  archives_over_limit: {
+  too_many_archives: {
     resolution: ADMIN,
-    remediation: `The repository holds more WAL archive ids than the node reports. Remove archives of PostgreSQL versions that are no longer needed (pgbackrest expire or a new stanza), then refresh again. ${STALE_LIST}`,
+    remediation: `The repository holds more than 64 WAL archive ids, more than the node reports. An administrator decides whether archives of old PostgreSQL versions are still needed; nothing has to be removed for the backups that were read. ${STALE_LIST}`,
   },
   list_changed_while_read: {
     resolution: HUMAN,
@@ -205,6 +243,10 @@ const CATALOG_READ_GUIDANCE = {
   list_too_long: {
     resolution: ADMIN,
     remediation: `The repository lists more backups or WAL gaps than one refresh reads. Shorten the retention of the repository, then refresh again. ${STALE_LIST}`,
+  },
+  archives_over_limit: {
+    resolution: ADMIN,
+    remediation: `The installed node agent reports at most 16 WAL archive ids. Update the node agent: a current one reports 64. ${STALE_LIST}`,
   },
   backups_over_limit: {
     resolution: ADMIN,
@@ -480,7 +522,12 @@ export const ERROR_GUIDANCE = {
     remediation:
       'The change is applied but its verification failed; nothing is rolled back automatically. Read the failing expectations (operation_get). If verify.sql is wrong, store a verify revision (same migration id and up.sql, corrected verify.sql) and verify again (migration_verify); if the change is wrong, a forward fix is a new migration that depends on it.',
     // A catalog refresh reads several repositories: the first one not read, or not completely.
-    byReason: { ...NODE_FAILURE_GUIDANCE, ...CATALOG_READ_GUIDANCE, ...IDENTITY_MISMATCH },
+    byReason: {
+      ...NODE_FAILURE_GUIDANCE,
+      ...CATALOG_READ_GUIDANCE,
+      ...IDENTITY_MISMATCH,
+      ...READ_AGAIN,
+    },
   },
   VERIFICATION_ERROR: {
     resolution: 'retry',
@@ -746,6 +793,7 @@ export const ERROR_GUIDANCE = {
   JOB_EXPIRED: {
     resolution: 'replan',
     remediation: 'The job was never claimed. Check the node (node_status), then plan again.',
+    byReason: NODE_FAILURE_GUIDANCE,
   },
   NODE_PROTOCOL_UNSUPPORTED: { resolution: ADMIN },
   NODE_ENROLLMENT_REFUSED: { resolution: ADMIN },

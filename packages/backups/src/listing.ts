@@ -132,7 +132,7 @@ function joined(pages: readonly ListPage[], state: string): ListResult {
         : last.unreadBackups > 0
           ? 'entries_not_understood'
           : last.unreadArchives > 0
-            ? 'archives_over_limit'
+            ? 'too_many_archives'
             : undefined
   const gaps = new Map<string, { from: string; to: string }[]>()
   for (const g of pages.flatMap((p) => p.gaps)) {

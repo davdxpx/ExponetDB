@@ -94,10 +94,10 @@ name the reason, each with its own next step:
 | Reason | Meaning |
 |---|---|
 | `entries_not_understood` | the engine lists entries the agent cannot read |
-| `archives_over_limit` | more WAL archive ids than the node reports (64) |
+| `too_many_archives` | more than 64 WAL archive ids |
 | `list_changed_while_read` | the repository changed during every attempt |
 | `list_too_long` | more than 200 pages |
-| `backups_over_limit`, `wal_gaps_over_limit` | an agent that offers only `backup.list@1` cut the list (1,000 backups, 64 gaps per archive id): update it |
+| `backups_over_limit`, `wal_gaps_over_limit`, `archives_over_limit` | an agent that offers only `backup.list@1` cut the list (1,000 backups, 64 gaps per archive id, 16 archive ids): update it |
 
 A read that failed ends `failed` with the node's or the repository's reason
 ([`control-plane.md` §9.4](../07-node-agent/control-plane.md#94-execution-and-outcomes)).

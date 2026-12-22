@@ -74,6 +74,7 @@ export {
   type ClusterMapping,
   clusterArg,
   mapCluster,
+  offeredCapabilities,
   requireCapabilities,
   type ServedNode,
   servedNode,

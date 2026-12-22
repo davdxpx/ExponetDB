@@ -20,9 +20,11 @@ import {
   type ExecutionContext,
   type ExecutionOutcome,
   leaseHeld,
+  type NotApplied,
   OperationError,
   type OperationKind,
   type PlanRecord,
+  type ReconcileOutcome,
   readPlan,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
@@ -303,17 +305,17 @@ abstract class CapabilityKind implements OperationKind {
     return end?.end === 'succeeded' ? end.result : undefined
   }
 
-  /** A failed basis read: nothing was sent that could change the host. */
-  protected readFailure(end: JobEnd, capability: NodeCapabilityKey): ExecutionOutcome {
+  /** A job that changed nothing on the host (a read, or proven so): not applied, and why. */
+  protected readFailure(end: JobEnd, capability: NodeCapabilityKey): NotApplied | 'not_applied' {
     const o = outcomeOf(end, capability)
-    if (o === undefined || o === 'unknown' || o === 'applied' || o === 'partially_applied') {
-      return {
-        outcome: 'not_applied',
-        errorCode: 'NODE_CAPABILITY_FAILED',
-        detail: { capability, jobId: end.jobId, reason: nodeFailureReason(end) },
-      }
+    if (typeof o === 'object' || o === 'not_applied') {
+      return o
     }
-    return o
+    return {
+      outcome: 'not_applied',
+      errorCode: 'NODE_CAPABILITY_FAILED',
+      detail: { capability, jobId: end.jobId, reason: nodeFailureReason(end) },
+    }
   }
 
   protected stale(binding: string): ExecutionOutcome {
@@ -366,7 +368,7 @@ abstract class CapabilityKind implements OperationKind {
    * first settles the job, so the host is never judged while the job, or an
    * effect it began, can still change it.
    */
-  async reconcile(ctx: ExecutionContext): Promise<'applied' | 'not_applied' | 'unknown'> {
+  async reconcile(ctx: ExecutionContext): Promise<ReconcileOutcome> {
     const capability = this.applyCapability()
     if (capability !== undefined) {
       const own = await this.ownJob(ctx.operationId, capability)
@@ -381,8 +383,11 @@ abstract class CapabilityKind implements OperationKind {
         return 'applied'
       }
       if (outcomeOf(end, capability) !== 'unknown') {
-        return 'not_applied'
+        return this.readFailure(end, capability)
       }
+      // The host shows that nothing changed: the job's end says why.
+      const host = await this.hostState(ctx)
+      return host === 'not_applied' ? this.readFailure(end, capability) : host
     }
     return this.hostState(ctx)
   }
@@ -412,8 +417,11 @@ export class NodeInspectKind extends CapabilityKind {
     }
     const end = await this.job(ctx, capability, args)
     if (end.end !== 'succeeded') {
-      // A read changes nothing: only an unproven end leaves the outcome open.
-      return end.end === 'unproven' ? 'unknown' : this.readFailure(end, capability)
+      // A read changes nothing: only a statement that may still arrive leaves the outcome open;
+      // reconciliation then says why it did not (a refused delivery needs none).
+      return end.end === 'unproven' && end.rejection === undefined
+        ? 'unknown'
+        : this.readFailure(end, capability)
     }
     await this.record(ctx, end)
     return 'applied'
@@ -442,7 +450,7 @@ export class NodeInspectKind extends CapabilityKind {
   }
 
   /** A read changes nothing: its job's end decides, never the host. */
-  override async reconcile(ctx: ExecutionContext): Promise<'applied' | 'not_applied' | 'unknown'> {
+  override async reconcile(ctx: ExecutionContext): Promise<ReconcileOutcome> {
     const capability = Body.content(ctx.plan).text('capability')
     if (!isNodeCapabilityKey(capability)) {
       return 'not_applied'
@@ -459,7 +467,7 @@ export class NodeInspectKind extends CapabilityKind {
       await this.record(ctx, end)
       return 'applied'
     }
-    return 'not_applied'
+    return this.readFailure(end, capability)
   }
 }
 
@@ -1699,7 +1707,7 @@ export class CredentialRotateKind extends CapabilityKind {
    * rotation; anything else is judged by logins (hostState). Never runs the
    * job again.
    */
-  override async reconcile(ctx: ExecutionContext): Promise<'applied' | 'not_applied' | 'unknown'> {
+  override async reconcile(ctx: ExecutionContext): Promise<ReconcileOutcome> {
     const capability = 'postgres.roles.apply@2'
     const own = await this.ownJob(ctx.operationId, capability)
     if (own === undefined) {

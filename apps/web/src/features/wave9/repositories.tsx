@@ -298,6 +298,7 @@ function RepositoryRows(props: {
 
 const INCOMPLETE_KEYS = {
   entries_not_understood: 'wave9.repositories.incomplete.entries_not_understood',
+  too_many_archives: 'wave9.repositories.incomplete.too_many_archives',
   archives_over_limit: 'wave9.repositories.incomplete.archives_over_limit',
   list_changed_while_read: 'wave9.repositories.incomplete.list_changed_while_read',
   list_too_long: 'wave9.repositories.incomplete.list_too_long',

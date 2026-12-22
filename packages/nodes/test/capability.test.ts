@@ -132,8 +132,9 @@ describe('job ends (control-plane.md §9.4)', () => {
       [failed({ helperCode: 'a_newer_word' }), 'capability_failed'],
       [failed({ helperCode: 'failed', cause: 'run_limit' }), 'run_limit'],
       [{ end: 'rejected', jobId: 'j', reason: 'args_invalid' }, 'args_invalid'],
-      [{ end: 'rejected', jobId: 'j', reason: 'capability_disabled' }, 'operation_mismatch'],
-      [{ end: 'rejected', jobId: 'j', reason: 'clock_untrusted' }, 'no_answer'],
+      [{ end: 'rejected', jobId: 'j', reason: 'capability_disabled' }, 'capability_disabled'],
+      [{ end: 'rejected', jobId: 'j', reason: 'clock_untrusted' }, 'clock_untrusted'],
+      [{ end: 'rejected', jobId: 'j', reason: 'a_newer_word' }, 'capability_failed'],
       [{ end: 'expired', jobId: 'j' }, 'no_answer'],
     ]
     for (const [end, reason] of cases) {

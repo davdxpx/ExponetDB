@@ -483,14 +483,7 @@ export function nodeFailureReason(end: JobEnd): NodeFailureReason {
     case 'failed':
       return end.cause ?? known(end.helperCode, 'capability_failed')
     case 'rejected':
-      return known(
-        end.reason,
-        JOB_EXPIRED_REASONS.has(end.reason)
-          ? 'no_answer'
-          : rejectionCode(end.reason) === 'CAPABILITY_UNAVAILABLE'
-            ? 'operation_mismatch'
-            : 'capability_failed',
-      )
+      return known(end.reason, 'capability_failed')
     case 'unproven':
       return known(end.rejection, UNPROVEN_REASONS[end.why] ?? 'no_answer')
     case 'expired':

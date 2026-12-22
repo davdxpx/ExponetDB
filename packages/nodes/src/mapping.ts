@@ -67,6 +67,19 @@ function localClusters(value: JsonValue): ServedNode['clusters'] {
  * take a job now: revoked (`NODE_REVOKED`), not bound or without a
  * heartbeat for the offline threshold (`NODE_OFFLINE`).
  */
+/** What the node offered in its last hello, whether or not it answers right now. */
+export async function offeredCapabilities(
+  q: Queryable,
+  nodeId: string,
+): Promise<ServedNode['capabilities']> {
+  const { rows } = await q.query(
+    'nodes.mapping.offered',
+    `SELECT capabilities FROM nodes.nodes WHERE node_id = $1`,
+    [nodeId],
+  )
+  return capabilityKeys(json(rows[0]?.json('capabilities') ?? []))
+}
+
 export async function servedNode(
   q: Queryable,
   by: { readonly nodeId: string } | { readonly serverId: string },

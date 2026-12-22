@@ -11520,9 +11520,10 @@
               "reason": {
                 "enum": [
                   "entries_not_understood",
-                  "archives_over_limit",
+                  "too_many_archives",
                   "list_changed_while_read",
                   "list_too_long",
+                  "archives_over_limit",
                   "backups_over_limit",
                   "wal_gaps_over_limit",
                   "journal_corrupt",
@@ -11535,6 +11536,12 @@
                   "args_invalid",
                   "args_hash_mismatch",
                   "precondition_failed",
+                  "expired",
+                  "not_yet_valid",
+                  "clock_untrusted",
+                  "start_unacknowledged",
+                  "capability_unsupported",
+                  "capability_disabled",
                   "request_invalid",
                   "job_invalid",
                   "operation_mismatch",
@@ -11554,7 +11561,8 @@
                   "statement_invalid",
                   "no_answer",
                   "worker_interrupted",
-                  "identity_mismatch"
+                  "identity_mismatch",
+                  "read_again_since"
                 ],
                 "type": "string"
               }
@@ -12756,9 +12764,60 @@
     },
     {
       "code": "JOB_EXPIRED",
-      "details": null,
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/JOB_EXPIRED",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "enum": [
+              "journal_corrupt",
+              "signature_invalid",
+              "unknown_signing_key",
+              "envelope_invalid",
+              "node_mismatch",
+              "job_replayed",
+              "nonce_replayed",
+              "args_invalid",
+              "args_hash_mismatch",
+              "precondition_failed",
+              "expired",
+              "not_yet_valid",
+              "clock_untrusted",
+              "start_unacknowledged",
+              "capability_unsupported",
+              "capability_disabled",
+              "request_invalid",
+              "job_invalid",
+              "operation_mismatch",
+              "replayed",
+              "not_configured",
+              "unsupported",
+              "outcome_unknown",
+              "repository_missing",
+              "repository_unreadable",
+              "failed",
+              "helper_unavailable",
+              "run_limit",
+              "interrupted",
+              "result_invalid",
+              "capability_failed",
+              "proof_invalid",
+              "statement_invalid",
+              "no_answer",
+              "worker_interrupted"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
       "group": "targets_clusters_nodes",
-      "message": "The job was not claimed before it expired.",
+      "message": "The job did not run within its time window.",
       "retryable": false,
       "status": 409,
       "title": "Job expired",
@@ -12837,6 +12896,12 @@
               "args_invalid",
               "args_hash_mismatch",
               "precondition_failed",
+              "expired",
+              "not_yet_valid",
+              "clock_untrusted",
+              "start_unacknowledged",
+              "capability_unsupported",
+              "capability_disabled",
               "request_invalid",
               "job_invalid",
               "operation_mismatch",

@@ -346,14 +346,22 @@ function afterSegment(segment: string): string {
 const SHOWN_GAPS = 64
 
 export function coverageView(c: CoverageRecord): WalCoverageView {
-  // Where only a gap's end is known, it starts no earlier than the previous one ends.
-  const gaps = c.gapEnds.map((end, i) => {
+  // Where only a gap's end is known, it starts no earlier than the previous one ends or the
+  // archive begins. A gap kept from an earlier listing may lie before what the archive still holds.
+  const first = c.minSegment ?? ''
+  const gaps = c.gapEnds.flatMap((end, i) => {
+    if (end < first) return []
     const before = c.gapStarts[i] ?? null
-    return {
-      fromLsn:
-        before === null ? segmentLsn(c.gapEnds[i - 1] ?? c.minSegment) : afterSegment(before),
-      toLsn: segmentLsn(end),
-    }
+    const previous = c.gapEnds[i - 1] ?? ''
+    return [
+      {
+        fromLsn:
+          before === null
+            ? segmentLsn(previous > first ? previous : c.minSegment)
+            : afterSegment(before),
+        toLsn: segmentLsn(end),
+      },
+    ]
   })
   return {
     repositoryId: c.repositoryId as WalCoverageView['repositoryId'],

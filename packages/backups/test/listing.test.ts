@@ -158,7 +158,7 @@ describe('a list that is not complete says why', () => {
       'entries_not_understood',
     )
     expect((await reasonOf(() => ({ backups: 2, gaps: 0, unreadArchives: 1 }))).incomplete).toBe(
-      'archives_over_limit',
+      'too_many_archives',
     )
   })
 
@@ -266,6 +266,22 @@ describe('gaps in the coverage view', () => {
       { fromLsn: '0/1000000', toLsn: '0/3000000' },
       { fromLsn: '0/3000000', toLsn: '0/9000000' },
     ])
+  })
+
+  it('leaves out a kept gap before what the archive still holds, and never turns one around', () => {
+    const v = coverageView({
+      repositoryId: 'bkr_01M60000000000000000000001',
+      archiveId: '17-1',
+      timeline: 1,
+      minSegment: segment(0x50),
+      maxSegment: segment(0x90),
+      maxArchivedAt: null,
+      gapEnds: [segment(0x20), segment(0x90)],
+      gapStarts: [null, null],
+      observedAt: new Date(0),
+    })
+    expect(v.gaps).toEqual([{ fromLsn: '0/50000000', toLsn: '0/90000000' }])
+    expect(v.gapCount).toBe(1)
   })
 
   it('shows the newest 64 and counts them all', () => {

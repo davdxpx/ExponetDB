@@ -207,7 +207,8 @@ export async function reconcileCatalog(tx: Tx, input: ReconcileInput): Promise<R
     await tx.query(
       'backups.repositories.observed',
       `UPDATE backups.repositories
-          SET observed = coalesce($2::jsonb, observed, '{}'::jsonb) || jsonb_build_object('reason', $7::text), observed_at = now(), reconciled_at = now(),
+          SET observed = coalesce($2::jsonb, observed, '{}'::jsonb) || jsonb_build_object('reason', $7::text, 'reconciliationId', $8::text),
+              observed_at = now(), reconciled_at = now(),
               reconciliation_outcome = $3, reconciliation_error = $4,
               observed_engine_version = coalesce($5, observed_engine_version), engine_advisory = $6,
               state = CASE WHEN $3 = 'failed' THEN 'degraded'
@@ -221,6 +222,7 @@ export async function reconcileCatalog(tx: Tx, input: ReconcileInput): Promise<R
         result.engineVersion,
         advisory,
         outcome.reason ?? null,
+        reconciliationId,
       ],
     )
     if (advisory === 'none') {

@@ -528,12 +528,13 @@ async function drive(
   if (operation.state === 'needs_attention' && claim.next === 'reconcile') {
     // VC-058: an outcome that was unknown is reconciled again; nothing runs again.
     await step(store, id, 'reconcile', 'step_started')
-    const outcome = await withLease(store, claim, options, (signal) =>
+    const found = await withLease(store, claim, options, (signal) =>
       kind.reconcile(context(plan, id, signal, options.workerId)).catch((error: unknown) => {
         report(options, operation, 'reconcile', error)
         return 'unknown' as const
       }),
     )
+    const outcome = typeof found === 'object' ? found.outcome : found
     if (outcome === 'unknown') {
       await step(store, id, 'reconcile', 'step_finished', outcome)
       await store.query(
@@ -576,7 +577,11 @@ async function drive(
                 verificationOutcome: 'not_applicable',
                 lease,
                 actor: WORKER_ACTOR,
-                detail: { reason: 'reconciled_again' },
+                ...(typeof found === 'object' ? { errorCode: found.errorCode } : {}),
+                detail: {
+                  reason: 'reconciled_again',
+                  ...(typeof found === 'object' ? found.detail : {}),
+                },
               },
           clock,
         ),
@@ -585,12 +590,13 @@ async function drive(
 
   if (operation.state === 'needs_reconciliation') {
     await step(store, id, 'reconcile', 'step_started')
-    const outcome = await withLease(store, claim, options, (signal) =>
+    const found = await withLease(store, claim, options, (signal) =>
       kind.reconcile(context(plan, id, signal, options.workerId)).catch((error: unknown) => {
         report(options, operation, 'reconcile', error)
         return 'unknown' as const
       }),
     )
+    const outcome = typeof found === 'object' ? found.outcome : found
     operation = await finishStep(
       store,
       'operations.driver.reconciled',
@@ -623,6 +629,12 @@ async function drive(
                   verificationOutcome: 'not_applicable',
                   lease,
                   actor: WORKER_ACTOR,
+                  ...(typeof found === 'object'
+                    ? {
+                        errorCode: found.errorCode,
+                        ...(found.detail === undefined ? {} : { detail: found.detail }),
+                      }
+                    : {}),
                 },
                 clock,
               )

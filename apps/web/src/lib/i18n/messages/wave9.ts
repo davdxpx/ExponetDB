@@ -364,8 +364,10 @@ export const wave9Messages = {
   'wave9.repositories.reconciliation.failed': 'Failed',
   'wave9.repositories.incomplete.entries_not_understood':
     'The node cannot read some entries of the list.',
+  'wave9.repositories.incomplete.too_many_archives':
+    'The repository holds more than 64 WAL archives, more than the node reports.',
   'wave9.repositories.incomplete.archives_over_limit':
-    'The repository holds more WAL archives than the node reports.',
+    'The node agent reports at most 16 WAL archives; update it.',
   'wave9.repositories.incomplete.list_changed_while_read':
     'The repository changed while its list was read.',
   'wave9.repositories.incomplete.list_too_long': 'The list is longer than one refresh reads.',

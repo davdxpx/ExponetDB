@@ -848,7 +848,12 @@ export const ERRORS = {
       z.strictObject({ checks: z.array(VerificationCheckSchema).min(1).max(256) }),
       // Additive: a catalog refresh that did not read every repository's whole list (no checks ran).
       z.strictObject({
-        reason: z.enum([...CATALOG_READ_REASONS, ...NODE_FAILURE_REASONS, 'identity_mismatch']),
+        reason: z.enum([
+          ...CATALOG_READ_REASONS,
+          ...NODE_FAILURE_REASONS,
+          'identity_mismatch',
+          'read_again_since',
+        ]),
       }),
     ]),
   },
@@ -1494,7 +1499,8 @@ export const ERRORS = {
     status: 409,
     retryable: false,
     title: 'Job expired',
-    message: 'The job was not claimed before it expired.',
+    message: 'The job did not run within its time window.',
+    details: z.strictObject({ reason: z.enum(NODE_FAILURE_REASONS) }).optional(),
   },
   NODE_PROTOCOL_UNSUPPORTED: {
     group: 'targets_clusters_nodes',

@@ -1016,6 +1016,19 @@ describe('backups through REST, the worker and a simulated node', () => {
       'journal_corrupt',
     ])
     expect(failed.failure?.remediation).toContain('journal')
+    // Every kind of job says it, also a plain inspection and one that starts a run.
+    const inspected = await owner.browser.call('POST', `/api/v1/nodes/${node.nodeId}/inspections`, {
+      capability: 'postgres.status@1',
+      clusterId: w.clusterId,
+      args: {},
+    })
+    await drive()
+    const read = await view(inspected.body.id)
+    expect([read.state, read.errorCode, read.failure?.reason]).toEqual([
+      'failed',
+      'NODE_CAPABILITY_FAILED',
+      'journal_corrupt',
+    ])
     host.journalCorrupt = false
     expect((await refresh(w)).state).toBe('succeeded')
     await node.stop()

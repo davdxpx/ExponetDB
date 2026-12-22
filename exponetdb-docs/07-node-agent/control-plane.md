@@ -473,7 +473,10 @@ as `journal_corrupt`), the helper's code, or what stopped the job
 when the node said no more. Each has its own next step
 ([`error-model.md` §4.2](../02-control-plane/error-model.md#42-installation-preconditions-of-precondition_failed-maturation-dbx-2026-12-05)).
 The reason never changes what is proven: a delivery rejection still proves
-nothing about the host. The agent's excerpt can name paths and is not shown;
+nothing about the host, and an operation that could have changed it is
+reconciled first. When reconciliation finds that nothing was applied, the
+operation ends with this code and reason instead of `OUTCOME_UNKNOWN`. A
+read ends with them at once. The agent's excerpt can name paths and is not shown;
 only its fixed beginning is recognized, so those texts in the agent
 (`agent.go`, `statement.go`, `helperclient`) change together with
 `excerptCause` in `packages/nodes`.
