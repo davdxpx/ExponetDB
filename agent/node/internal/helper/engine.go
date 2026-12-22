@@ -455,7 +455,8 @@ func (e *engineRun) pgbrVerify(ctx context.Context) {
 	}
 	args := []string{"--log-level-console=info", "--output=text"}
 	if set := e.str("label"); set != "" {
-		args = append(args, "--set="+set)
+		// Only the verbose text says that the backup itself was read.
+		args = append(args, "--set="+set, "--verbose")
 	}
 	scan := &verifyScan{label: e.str("label")}
 	code, err := e.exec(ctx, PgBackRest, e.pgbr(append(args, "verify")...), nil, scan.line)
@@ -472,9 +473,13 @@ func (e *engineRun) pgbrVerify(ctx context.Context) {
 			gaps++
 			e.note("the archive could not be listed for WAL gaps; the verification does not pass without it")
 		}
-		if listed && !found {
-			// A backup that is gone, or that a repository set back to an older state no longer lists,
-			// is skipped by pgbackrest verify with exit 0: nothing of it was read.
+		if scan.label != "" && !scan.valid && reported == 0 {
+			// pgbackrest verify passes over a backup without its manifest, or one that seems to be in
+			// progress, with exit 0: nothing of it was read.
+			reported++
+			e.note("pgbackrest verify does not say that it read the backup")
+		}
+		if scan.label != "" && listed && !found && reported == 0 {
 			reported++
 			e.note("the repository does not list the backup that was to be verified")
 		}
@@ -545,14 +550,13 @@ var verifyCountsRE = regexp.MustCompile(`^\s*missing:\s*(\d+),\s*checksum invali
 // stanza or a backup, and the warning for a file that did not verify.
 var verifyFlaggedRE = regexp.MustCompile(`(?i)^\s*status:\s*(?:error|invalid)\b|,\s*status:\s*(?:error|invalid)\b|invalid result`)
 
-// verifySkippedRE is what pgbackrest verify says of a backup it did not read.
-var verifySkippedRE = regexp.MustCompile(`(?i)\bskipping\b|not in backup\.info`)
-
 // verifyScan reads pgbackrest verify's text: the files it counted as missing or invalid, or, when
 // it counted none, the lines that say a result was bad (at least one error then).
 type verifyScan struct {
 	// label is the one backup that is verified, or "" for the whole repository.
-	label   string
+	label string
+	// valid is set when pgBackRest says that it read this backup and found it valid.
+	valid   bool
 	counted int64
 	flagged int64
 }
@@ -567,8 +571,10 @@ func (v *verifyScan) line(l string) {
 		}
 		return
 	}
-	// A backup that was asked for by name and passed over was not verified.
-	if verifyFlaggedRE.MatchString(l) || v.label != "" && strings.Contains(l, "'"+v.label+"'") && verifySkippedRE.MatchString(l) {
+	if v.label != "" && strings.HasPrefix(strings.TrimSpace(l), "backup: "+v.label+", status: valid,") {
+		v.valid = true
+	}
+	if verifyFlaggedRE.MatchString(l) {
 		v.flagged++
 	}
 }

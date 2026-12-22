@@ -611,6 +611,34 @@ func TestPglab(t *testing.T) {
 		t.Fatalf("verify: %v", st)
 	}
 
+	// A backup by its label; `verify --set` came with pgBackRest 2.55.
+	version, _ := exec.Command(PgBackRest, "version").Output()
+	if v := strings.Fields(string(version)); len(v) == 2 && v[1] >= "2.55" {
+		label := full
+		verify := func(run string) canon.Object {
+			return l.wait(run, l.must(OpBackupVerify, "backup.verify", canon.Object{{Name: "cluster", Value: l.cluster()}, {Name: "repository", Value: l.repo()},
+				{Name: "runId", Value: canon.String(run)}, {Name: "label", Value: canon.String(label)}, {Name: "snapshot", Value: canon.Null{}}}), 5*time.Minute)
+		}
+		if st := verify("run_01M70000000000000000000V04"); str(st, "state") != "succeeded" {
+			t.Fatalf("verify of %s: %v", label, st)
+		}
+		// Without its manifests the engine passes the backup over and exits 0.
+		manifests := []string{dir + "/repo/backup/lab/" + label + "/backup.manifest", dir + "/repo/backup/lab/" + label + "/backup.manifest.copy"}
+		for _, m := range manifests {
+			if err := os.Rename(m, m+".away"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if st := verify("run_01M70000000000000000000V05"); str(st, "state") != "failed" || !strings.Contains(str(st, "excerpt"), "does not say that it read the backup") {
+			t.Fatalf("verify of a backup without its manifest: %v", st)
+		}
+		for _, m := range manifests {
+			if err := os.Rename(m+".away", m); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
 	// 5. A point in time: rows 1..160 exist (151..160 committed after the
 	// incremental, replayed from the archive); rows after it do not.
 	l.sql("app", "INSERT INTO public.accounts SELECT g, 'c' || g FROM generate_series(151, 160) g")

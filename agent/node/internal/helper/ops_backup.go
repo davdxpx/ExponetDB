@@ -1238,7 +1238,13 @@ func (h *Helper) servesDirectory(dir *fsafe.Dir, path string, owner int) (bool, 
 		}
 	}
 	if filepath.IsAbs(named) {
-		return filepath.Clean(named) == path, nil
+		if filepath.Clean(named) == path {
+			return true, nil
+		}
+		// The same directory by another name, through a symlink.
+		a, errA := os.Stat(named)
+		b, errB := os.Stat(path)
+		return errA == nil && errB == nil && os.SameFile(a, b), nil
 	}
 	if filepath.Base(args[0]) != "postgres" {
 		return false, nil
