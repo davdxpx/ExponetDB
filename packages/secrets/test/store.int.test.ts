@@ -350,6 +350,9 @@ describe('master key rotation (secrets.md §3)', () => {
     const referencedByK1 = before.references.get('k1') ?? 0
     expect(referencedByK1).toBeGreaterThan(5)
     expect(before.removable).toEqual([])
+    // A key that was never active waits for its activation: not a leftover.
+    const added = keyring({ keyId: 'k1', n: 0x11 }, { keyId: 'k9', n: 0x99 })
+    expect((await keyringStatus(as('exdb_worker'), added)).removable).toEqual([])
     expect((await keyringStatus(as('exdb_worker'), K2_ONLY)).missing).toEqual(['k1'])
 
     // Two workers re-wrap concurrently in small batches; SKIP LOCKED splits

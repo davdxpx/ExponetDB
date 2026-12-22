@@ -40,7 +40,7 @@ the API only.
 ## Commands
 
 `control-store migrate | status | bootstrap-sql`, `keyring generate |
-add-key | status`, `audit verify | prune`, `bootstrap owner --email
+add-key | activate-key | remove-key | status`, `audit verify | prune`, `bootstrap owner --email
 [--display-name] [--reissue]`, `auth recover-owner --email --reason-file`,
 `healthcheck`, `version`; see `exponetdb help`. Secrets are written only to
 new files with mode 0600. The setup and recovery links of the two auth

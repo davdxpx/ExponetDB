@@ -37,10 +37,13 @@ import {
   stageJobKey,
 } from '@exponetdb/nodes'
 import {
+  activateKeyInKeyringText,
   addKeyToKeyringText,
   generateKeyringText,
   keyringStatus,
   loadKeyring,
+  removeKeyFromKeyringText,
+  SecretError,
 } from '@exponetdb/secrets'
 import { BUILD } from '../config/build-info.ts'
 import type { StoreConfig, WorkerConfig } from '../config/env.ts'
@@ -202,8 +205,22 @@ export function keyringGenerate(keyId: string): string {
   return generateKeyringText(keyId)
 }
 
-export function keyringAddKey(text: string, keyId: string): string {
-  return addKeyToKeyringText(text, keyId)
+const KEYRING_STEPS = {
+  'add-key': addKeyToKeyringText,
+  'activate-key': activateKeyInKeyringText,
+  'remove-key': removeKeyFromKeyringText,
+} as const
+
+/** One rotation step of a keyring file (secrets.md §3.1); a refusal names its reason. */
+export function keyringStep(step: keyof typeof KEYRING_STEPS, text: string, keyId: string): string {
+  try {
+    return KEYRING_STEPS[step](text, keyId)
+  } catch (error) {
+    if (error instanceof SecretError && error.detail !== undefined) {
+      throw new CommandRefused(error.detail)
+    }
+    throw error
+  }
 }
 
 export interface KeyringReport {
