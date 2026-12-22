@@ -324,7 +324,8 @@ the last success never makes the channel fail. A test message then tells whether
 is the message or the channel, with growing pauses from 1 minute to 12 hours that
 start over when the channel failed in between; a message that only just began to
 fail is tested within 5 minutes. A new message is tested the same way when
-it fails a second time and no newer one waits. When a message gets through again, those that wait follow at once. A
+it fails a second time and no newer one waits. A webhook therefore has to accept
+`notify.channel_test` like any other event. When a message gets through again, those that wait follow at once. A
 channel that gets new settings is announced at the new place, not at the old one;
 a mail that still waits for some recipients then goes to all of the new ones.
 
@@ -371,6 +372,9 @@ nothing of ExponetDB.
 
 ### 8.5 Limits
 
+- A channel that comes and goes for hours and then stays away can be noticed late,
+  while nothing new is sent through it: the pauses between test messages have grown
+  by then. A new message shows it within about 4 minutes.
 - The self-watch cannot report its own failure: it shows as a failing task in the
   installation's health.
 - Refreshes of several clusters run one after the other. A server that is connected

@@ -908,13 +908,13 @@ export async function attemptDueDeliveries(
           errorCode: failure,
         })
       }
-      // It fails again and no newer message waits: a test message tells whether it is this message
+      // It failed before and no newer message waits: a test message tells whether it is this message
       // or the channel. Older messages are looked at when the run ends.
       if (
         messageToo &&
         !isRest &&
         !before.older &&
-        attempts === 2 &&
+        attempts >= 2 &&
         claim.text('event') !== TEST_MESSAGE
       ) {
         const waiting = await newestTelling(tx, channelId)
@@ -923,8 +923,9 @@ export async function attemptDueDeliveries(
         }
       }
       // The channel works again: what waits for its next retry goes out now, what failed in this
-      // run a minute later.
-      if (taken && before.doubtful) {
+      // run a minute later. A test message releases as well: what failed since the last success was
+      // not counted, and would wait for its own next retry.
+      if (taken && (before.doubtful || claim.text('event') === TEST_MESSAGE)) {
         await tx.query(
           'registry.notify.rest_now',
           `UPDATE notify.deliveries

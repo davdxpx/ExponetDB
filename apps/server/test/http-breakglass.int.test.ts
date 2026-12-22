@@ -2253,6 +2253,53 @@ describe('the notification outbox with a webhook channel', () => {
     },
   )
 
+  it('sends what waits soon after the channel is back, also when it stuttered first', async () => {
+    mailOutcome = () => Promise.reject(failures.refused())
+    await queue()
+    // A long outage: the message waits for an hour between its retries.
+    for (let minute = 0; minute < 240; minute += 5) {
+      await deliver()
+      await pass(300)
+    }
+    expect(await work('email')).not.toBeNull()
+    // One message gets through, then the channel fails once more, then it works for good.
+    const answers = [true, false]
+    mailOutcome = () =>
+      (answers.shift() ?? true) ? Promise.resolve(TAKEN) : Promise.reject(failures.refused())
+    mails.length = 0
+    const alerts = () => mails.filter((m) => m.message.subject.includes('alert.opened')).length
+    for (let past = 0; past < 180; past += 15) {
+      await deliver()
+      await pass(15)
+    }
+    expect(answers).toHaveLength(0)
+    expect(alerts()).toBe(2)
+    const waiting = await db.asSuperuser((c) =>
+      c.query(`SELECT 1 FROM notify.deliveries WHERE status IN ('pending', 'failed')`),
+    )
+    expect(waiting.rows).toHaveLength(0)
+  })
+
+  it('tests a channel whose first message is refused for good after refused logins', async () => {
+    mails.length = 0
+    let login = 2
+    mailOutcome = () => {
+      if (login-- > 0) return Promise.reject(new MailRefused('mail_login'))
+      return mails.at(-1)?.message.id === mails[0]?.message.id
+        ? Promise.reject(failures.refused())
+        : Promise.resolve(TAKEN)
+    }
+    await queue()
+    for (let past = 0; past < 600; past += 15) {
+      await deliver()
+      await pass(15)
+    }
+    expect(await work('email')).toBeNull()
+    await db.asSuperuser((c) =>
+      c.query(`UPDATE notify.deliveries SET status = 'abandoned' WHERE status = 'failed'`),
+    )
+  })
+
   it('sends what waits as soon as a message gets through with new settings', async () => {
     mailOutcome = () => Promise.reject(failures.refused())
     for (let n = 0; n < 3; n++) await queue()
