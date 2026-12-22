@@ -799,24 +799,54 @@ func TestRestoreDiscard(t *testing.T) {
 	}
 }
 
+// leftCopy is a restored copy whose unit is over and whose postmaster.pid names process 4711,
+// a process of the engine user with this command line ("": there is no such process).
+func leftCopy(t *testing.T, pid string, argv func(b *benv, scratch string) string) (*benv, string) {
+	t.Helper()
+	b := newBackupEnv(t)
+	b.mustCall(OpRestoreExecute, b.job("restore.execute", restoreJobArgs(runA, 55402)))
+	scratch := b.root + "/var/lib/exponetdb-node-engine/scratch/" + runA
+	writeFile(t, scratch+"/PG_VERSION", "17\n", 0o600)
+	writeFile(t, scratch+"/postmaster.pid", pid+"\n"+scratch+"\n", 0o600)
+	if line := argv(b, scratch); line != "" {
+		writeFile(t, b.root+"/proc/4711/cmdline", line, 0o600)
+		if err := os.Chown(b.root+"/proc/4711", b.uid, b.gid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.setUnit(UnitName(runA), "failed")
+	return b, scratch
+}
+
+func discardJob(b *benv) []byte {
+	return b.job("restore.discard", canon.Object{{Name: "runId", Value: canon.String(runA)}})
+}
+
 // After a reboot the number in a left postmaster.pid can be the running cluster's: pg_ctl would
 // stop that one. The copy is removed without touching any process.
 func TestRestoreDiscardLeavesAForeignProcessAlone(t *testing.T) {
-	for name, argv := range map[string]string{
-		"production": "/usr/lib/postgresql/17/bin/postgres\x00-D\x00/var/lib/postgresql/17/main\x00",
-		"a backend":  "postgres: app app [local] idle",
-		"nobody":     "",
+	const bin = "/usr/lib/postgresql/17/bin/postgres\x00"
+	other := func(b *benv) string {
+		dir := b.root + "/var/lib/postgresql/17/other"
+		writeFile(t, dir+"/postmaster.pid", "4711\n"+dir+"\n", 0o600)
+		return dir
+	}
+	for name, argv := range map[string]func(b *benv, scratch string) string{
+		"production": func(b *benv, _ string) string { return bin + "-D\x00" + other(b) + "\x00" },
+		"production through a link": func(b *benv, _ string) string {
+			if err := os.Symlink(other(b), b.root+"/data"); err != nil {
+				t.Fatal(err)
+			}
+			return bin + "-D\x00" + b.root + "/data\x00"
+		},
+		"production with its configuration elsewhere": func(b *benv, _ string) string {
+			return bin + "-D\x00/etc/postgresql/17/main\x00-c\x00data_directory=" + other(b) + "\x00"
+		},
+		"a backend": func(*benv, string) string { return "postgres: app app [local] idle" },
+		"nobody":    func(*benv, string) string { return "" },
 	} {
-		b := newBackupEnv(t)
-		b.mustCall(OpRestoreExecute, b.job("restore.execute", restoreJobArgs(runA, 55402)))
-		scratch := b.root + "/var/lib/exponetdb-node-engine/scratch/" + runA
-		writeFile(t, scratch+"/PG_VERSION", "17\n", 0o600)
-		writeFile(t, scratch+"/postmaster.pid", "4711\n"+scratch+"\n", 0o600)
-		if argv != "" {
-			writeFile(t, b.root+"/proc/4711/cmdline", argv, 0o600)
-		}
-		b.setUnit(UnitName(runA), "failed")
-		r := b.mustCall(OpRestoreDiscard, b.job("restore.discard", canon.Object{{Name: "runId", Value: canon.String(runA)}}))
+		b, _ := leftCopy(t, "4711", argv)
+		r := b.mustCall(OpRestoreDiscard, discardJob(b))
 		if !boolOf(r, "removed") || boolOf(r, "wasRunning") {
 			t.Fatalf("%s: %v", name, r)
 		}
@@ -826,21 +856,36 @@ func TestRestoreDiscardLeavesAForeignProcessAlone(t *testing.T) {
 	}
 }
 
-// A server that was started on the copy through a symlink is the copy's server too.
-func TestRestoreDiscardStopsAServerNamedThroughALink(t *testing.T) {
-	b := newBackupEnv(t)
-	b.mustCall(OpRestoreExecute, b.job("restore.execute", restoreJobArgs(runA, 55402)))
-	scratch := b.root + "/var/lib/exponetdb-node-engine/scratch/" + runA
-	writeFile(t, scratch+"/PG_VERSION", "17\n", 0o600)
-	writeFile(t, scratch+"/postmaster.pid", "4711\n"+scratch+"\n", 0o600)
-	if err := os.Symlink(scratch, b.root+"/link"); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, b.root+"/proc/4711/cmdline", "/usr/lib/postgresql/17/bin/postgres\x00-D\x00"+b.root+"/link\x00", 0o600)
-	b.setUnit(UnitName(runA), "failed")
-	b.mustCall(OpRestoreDiscard, b.job("restore.discard", canon.Object{{Name: "runId", Value: canon.String(runA)}}))
-	if ctl := b.run.find(SystemdRun, "pg_ctl"); len(ctl) == 0 {
-		t.Fatal("the copy's server was not stopped")
+// However its command line names the copy, the copy's server is asked to stop first.
+func TestRestoreDiscardStopsTheCopysServer(t *testing.T) {
+	const bin = "/usr/lib/postgresql/17/bin/postgres\x00"
+	for name, c := range map[string]struct {
+		pid  string
+		argv func(b *benv, scratch string) string
+	}{
+		"through a link": {"4711", func(b *benv, scratch string) string {
+			if err := os.Symlink(scratch, b.root+"/link"); err != nil {
+				t.Fatal(err)
+			}
+			return bin + "-D\x00" + b.root + "/link\x00"
+		}},
+		"in one word":          {"4711", func(_ *benv, scratch string) string { return bin + "-D" + scratch + "\x00" }},
+		"a single-user server": {"-4711", func(_ *benv, scratch string) string { return bin + "--single\x00-D\x00" + scratch + "\x00" }},
+		"data_directory": {"4711", func(_ *benv, scratch string) string {
+			return bin + "-D\x00/etc/postgresql/17/main\x00-c\x00data_directory=" + scratch + "\x00"
+		}},
+		"data_directory in one word": {"4711", func(_ *benv, scratch string) string {
+			return bin + "-cdata_directory=" + scratch + "\x00"
+		}},
+		"data_directory as a long option": {"4711", func(_ *benv, scratch string) string {
+			return bin + "--data-directory=" + scratch + "\x00"
+		}},
+	} {
+		b, _ := leftCopy(t, c.pid, c.argv)
+		b.mustCall(OpRestoreDiscard, discardJob(b))
+		if ctl := b.run.find(SystemdRun, "pg_ctl status"); len(ctl) == 0 {
+			t.Fatalf("%s: the copy's server was not looked for", name)
+		}
 	}
 }
 
@@ -873,32 +918,31 @@ func TestRestoreDiscardKeepsACopyWhoseServerCannotBeAsked(t *testing.T) {
 	}
 }
 
-// A server somebody started on the copy with PGDATA only does not name its directory: the copy
-// stays, because removing it would pull the files from under a running server.
-func TestRestoreDiscardRefusesAServerThatNamesNoDirectory(t *testing.T) {
-	b := newBackupEnv(t)
-	b.mustCall(OpRestoreExecute, b.job("restore.execute", restoreJobArgs(runA, 55402)))
-	scratch := b.root + "/var/lib/exponetdb-node-engine/scratch/" + runA
-	writeFile(t, scratch+"/PG_VERSION", "17\n", 0o600)
-	writeFile(t, scratch+"/postmaster.pid", "4711\n"+scratch+"\n", 0o600)
-	writeFile(t, b.root+"/proc/4711/cmdline", "/usr/lib/postgresql/17/bin/postgres\x00-p\x0055402\x00", 0o600)
-	if err := os.Chown(b.root+"/proc/4711", b.uid, b.gid); err != nil {
-		t.Fatal(err)
-	}
-	b.setUnit(UnitName(runA), "failed")
-	b.mustRefuse(OpRestoreDiscard, b.job("restore.discard", canon.Object{{Name: "runId", Value: canon.String(runA)}}), CodeFailed)
-	if _, err := os.Stat(scratch + "/PG_VERSION"); err != nil {
-		t.Fatalf("the copy was touched: %v", err)
-	}
-	if os.Geteuid() != 0 {
-		return
-	}
-	// The same words from another user's server (a container's) say that the number was reused.
-	if err := os.Chown(b.root+"/proc/4711", b.uid+1, b.gid+1); err != nil {
-		t.Fatal(err)
-	}
-	if r := b.mustCall(OpRestoreDiscard, b.job("restore.discard", canon.Object{{Name: "runId", Value: canon.String(runA)}})); !boolOf(r, "removed") {
-		t.Fatalf("a foreign server kept the copy: %v", r)
+// A server of the engine user that does not show which directory it serves may be the copy's: the
+// copy stays, because removing it would pull the files from under a running server.
+func TestRestoreDiscardRefusesAServerThatDoesNotShowItsDirectory(t *testing.T) {
+	const bin = "/usr/lib/postgresql/17/bin/postgres\x00"
+	for name, argv := range map[string]string{
+		"PGDATA only":         bin + "-p\x0055402\x00",
+		"a relative path":     bin + "-D\x00copy\x00",
+		"a link that is gone": bin + "-D\x00/nonexistent/link\x00",
+		"a configuration directory, no lock file": bin + "-D\x00/etc\x00",
+	} {
+		b, scratch := leftCopy(t, "4711", func(*benv, string) string { return argv })
+		b.mustRefuse(OpRestoreDiscard, discardJob(b), CodeFailed)
+		if _, err := os.Stat(scratch + "/PG_VERSION"); err != nil {
+			t.Fatalf("%s: the copy was touched: %v", name, err)
+		}
+		if os.Geteuid() != 0 {
+			continue
+		}
+		// The same words from another user's server (a container's) say that the number was reused.
+		if err := os.Chown(b.root+"/proc/4711", b.uid+1, b.gid+1); err != nil {
+			t.Fatal(err)
+		}
+		if r := b.mustCall(OpRestoreDiscard, discardJob(b)); !boolOf(r, "removed") {
+			t.Fatalf("%s: a foreign server kept the copy: %v", name, r)
+		}
 	}
 }
 

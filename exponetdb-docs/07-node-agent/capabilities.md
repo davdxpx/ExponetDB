@@ -117,7 +117,7 @@ the chosen backup engine package, `libpq5`. Anything else is outside scope (C-3)
 | `restore.execute@1` | apply (starts a run) | helper (engine restore into the **scratch** directory, start a temporary cluster on a localhost port, run the checks) | observable | never restores over the data directory of any instance on the host in V1 |
 | `restore.execute@2` | apply (starts a run) | helper (as `@1`) | observable | as `@1`, then the node scans every table of every restored database and counts its rows (check `census`): no table at all, or a table that cannot be read, fails the restore. A drill needs it ([`restore.md`](../09-backups-and-restore/restore.md#2-restore-plan)) |
 | `restore.verify@1` | apply (read on scratch; starts a run) | helper | idempotent | `amcheck` on indexes, probes, row counts of configured tables; the fingerprint and ledger head are compared by the Control Plane from the inputs the run reports |
-| `restore.discard@1` | apply | helper (stop temporary cluster, remove scratch directory) | idempotent | stops a server only when the process named in `postmaster.pid` was started on this directory |
+| `restore.discard@1` | apply | helper (stop temporary cluster, remove scratch directory) | idempotent | stops a server only when the process named in `postmaster.pid` serves this directory; refuses while that is unclear or the server cannot be asked |
 
 Promoting a restored scratch cluster to serve a target is a **placement move**
 (registry operation), not a node capability.
