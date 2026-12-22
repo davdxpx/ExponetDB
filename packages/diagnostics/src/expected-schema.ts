@@ -20,8 +20,9 @@ import { type BaselineRecord, currentBaseline } from './snapshots.ts'
  * baseline as long as each one
  *
  * - is a migration of ExponetDB whose latest verification passed,
- * - ran in one go (a resumed one names the schema from before its interruption
- *   as its start, which says nothing about the time it stood still), and
+ * - was not changed around while it stood still, if it was interrupted and
+ *   resumed (its row names the schema from before the interruption as its
+ *   start; see {@link AppliedMigration.unproven}), and
  * - started exactly where the one before it ended (the first: at the baseline).
  *
  * It stops at the first one that does not. A change made outside between two
@@ -43,6 +44,12 @@ export interface ExpectedChain {
   readonly baseline: BaselineRecord
   /** The baseline's state first, the expected one last (never empty). */
   readonly states: readonly [ExpectedState, ...ExpectedState[]]
+  /**
+   * An interrupted migration without proof ({@link AppliedMigration.unproven}) lies after the
+   * baseline and after the reviewed schema of a legacy import: only a person may accept what
+   * came with it.
+   */
+  readonly unproven: boolean
 }
 
 /** A mirrored ledger row, in the order the target applied them. */
@@ -52,19 +59,24 @@ export interface AppliedMigration {
   readonly fingerprintBefore: string | null
   readonly fingerprintAfter: string | null
   readonly reverted: boolean
-  /** Completed by `migration.resume` after it had stopped part-way. */
-  readonly resumed: boolean
+  /**
+   * Completed by `migration.resume`, and nothing proves that the schema stayed as it was between
+   * the interruption and the resume: no snapshot the interrupted operation took shows the partial
+   * schema the resume plan started from. A second resume that had got further than the first
+   * operation finds none either.
+   */
+  readonly unproven: boolean
   /** The status of its latest verification, `null` when it never had one. */
   readonly verification: string | null
   /** Its operation started after the baseline was recorded. */
   readonly startedAfterBaseline: boolean
 }
 
-/** The states the expected schema passed through, from the baseline to the current one. */
-export function followMigrations(
+/** The migrations applied after the baseline, in order. */
+function afterBaseline(
   baseline: ExpectedState,
   applied: readonly AppliedMigration[],
-): readonly [ExpectedState, ...ExpectedState[]] {
+): readonly AppliedMigration[] {
   // A baseline a migration operation recorded stands right after the migration that left it: of an
   // operation that stopped part-way, the later migrations follow it although they ran before the
   // baseline was recorded. Any other baseline is placed by time.
@@ -74,15 +86,32 @@ export function followMigrations(
       m.operationId === baseline.operationId &&
       m.fingerprintAfter === baseline.fingerprint,
   )
-  const later = own >= 0 ? applied.slice(own + 1) : applied.filter((m) => m.startedAfterBaseline)
+  return own >= 0 ? applied.slice(own + 1) : applied.filter((m) => m.startedAfterBaseline)
+}
+
+/** Whether an unproven interrupted migration lies after the baseline and after the last import. */
+export function hasUnproven(
+  baseline: ExpectedState,
+  applied: readonly AppliedMigration[],
+): boolean {
+  const later = afterBaseline(baseline, applied)
+  const reviewed = later.findLastIndex((m) => m.origin === 'baseline')
+  return later.slice(reviewed + 1).some((m) => m.unproven && !m.reverted)
+}
+
+/** The states the expected schema passed through, from the baseline to the current one. */
+export function followMigrations(
+  baseline: ExpectedState,
+  applied: readonly AppliedMigration[],
+): readonly [ExpectedState, ...ExpectedState[]] {
   const states: [ExpectedState, ...ExpectedState[]] = [baseline]
   let at = baseline.fingerprint
-  for (const m of later) {
+  for (const m of afterBaseline(baseline, applied)) {
     if (m.reverted) continue
     if (
       m.origin !== 'exponetdb' ||
       m.verification !== 'passed' ||
-      m.resumed ||
+      m.unproven ||
       m.fingerprintBefore !== at ||
       m.fingerprintAfter === null
     ) {
@@ -105,7 +134,15 @@ export async function expectedChain(
     'observation.expected.applied',
     `SELECT m.origin, m.operation_id, m.fingerprint_before, m.fingerprint_after,
             m.reverted_at IS NOT NULL AS reverted,
-            COALESCE(o.kind = 'migration.resume', false) AS resumed, v.status AS verification,
+            CASE WHEN o.kind = 'migration.resume' THEN NOT EXISTS (
+              SELECT FROM operations.plan_bodies p
+                CROSS JOIN LATERAL (SELECT p.body::jsonb -> 'content' AS content) c
+                JOIN observation.schema_snapshots x
+                  ON x.target_id = m.target_id AND x.generation = m.generation
+                 AND x.purpose = 'migration' AND x.complete
+                 AND x.operation_id = c.content -> 'resume' ->> 'originalOperationId'
+                 AND x.fingerprint = c.content -> 'expectedState' ->> 'schemaFingerprint'
+               WHERE p.plan_id = o.plan_id) ELSE false END AS unproven, v.status AS verification,
             COALESCE(s.started_at > b.established_at, false) AS started_after_baseline
        FROM migrations.ledger_mirror m
        JOIN observation.schema_baselines b ON b.baseline_id = $3
@@ -128,16 +165,15 @@ export async function expectedChain(
     fingerprintBefore: r.textOrNull('fingerprint_before'),
     fingerprintAfter: r.textOrNull('fingerprint_after'),
     reverted: r.bool('reverted'),
-    resumed: r.bool('resumed'),
+    unproven: r.bool('unproven'),
     verification: r.textOrNull('verification'),
     startedAfterBaseline: r.bool('started_after_baseline'),
   }))
+  const from = { fingerprint: baseline.fingerprint, operationId: baseline.operationId }
   return {
     baseline,
-    states: followMigrations(
-      { fingerprint: baseline.fingerprint, operationId: baseline.operationId },
-      applied,
-    ),
+    states: followMigrations(from, applied),
+    unproven: hasUnproven(from, applied),
   }
 }
 

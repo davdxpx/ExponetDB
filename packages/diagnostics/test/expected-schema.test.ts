@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type AppliedMigration, followMigrations } from '../src/index.ts'
+import { type AppliedMigration, followMigrations, hasUnproven } from '../src/index.ts'
 
 const BASE = { fingerprint: 'S0', operationId: 'op_base' }
 
@@ -14,7 +14,7 @@ function migration(
     fingerprintBefore: before,
     fingerprintAfter: after,
     reverted: false,
-    resumed: false,
+    unproven: false,
     verification: 'passed',
     startedAfterBaseline: true,
     ...over,
@@ -63,10 +63,20 @@ describe('the expected schema follows verified migrations', () => {
     expect(path(BASE, [migration('S0', 'S1', { origin: 'legacy_import' })])).toEqual(['S0'])
   })
 
-  it('stops at a migration that was interrupted and resumed', () => {
-    expect(path(BASE, [migration('S0', 'S1', { resumed: true }), migration('S1', 'S2')])).toEqual([
+  it('stops at an interrupted migration nobody can vouch for', () => {
+    expect(path(BASE, [migration('S0', 'S1', { unproven: true }), migration('S1', 'S2')])).toEqual([
       'S0',
     ])
+  })
+
+  it('knows an unproven migration after the baseline until an import reviewed the schema', () => {
+    const resumed = migration('S0', 'S1', { unproven: true })
+    const reviewed = migration('S1', 'S1', { origin: 'baseline' })
+    expect(hasUnproven(BASE, [resumed])).toBe(true)
+    expect(hasUnproven(BASE, [resumed, reviewed])).toBe(false)
+    expect(hasUnproven(BASE, [reviewed, resumed])).toBe(true)
+    expect(hasUnproven(BASE, [{ ...resumed, reverted: true }])).toBe(false)
+    expect(hasUnproven(BASE, [{ ...resumed, startedAfterBaseline: false }])).toBe(false)
   })
 
   it('passes over a rolled back migration only when the schema came back', () => {

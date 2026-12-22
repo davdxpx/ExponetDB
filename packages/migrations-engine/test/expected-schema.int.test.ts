@@ -71,7 +71,19 @@ const byHand = (t: Target, ...statements: string[]) => runAsSuperuser(pg17, t.da
 const open = async (t: Target) =>
   (await openFindings(w.h.worker, t.record.targetId, 'drift')).length
 
+/** An operation that applied no migration, to record a schema under. */
+async function anyOperation(): Promise<string> {
+  const { rows } = await w.h.worker.query(
+    'test.expected.operation',
+    'SELECT operation_id FROM operations.operations ORDER BY created_at LIMIT 1',
+    [],
+  )
+  return rows[0]?.text('operation_id') ?? ''
+}
+
 const table = (name: string) => `CREATE TABLE public.${name} (id int);\n`
+const side = (name: string) =>
+  `CREATE TABLE public.${name}_side (id int);\nCREATE INDEX CONCURRENTLY ${name}_idx ON public.${name} (id);\n`
 const checks = (name: string, ok: boolean) =>
   `-- check: ${name}\nSELECT count(*) ${ok ? '>=' : '<'} 0 AS ok FROM public.${name};\n`
 
@@ -104,7 +116,12 @@ async function apply(
 }
 
 /** Stores a corrected verify.sql for a migration and verifies it again. */
-async function correct(t: Target, id: string, name: string) {
+async function correct(
+  t: Target,
+  id: string,
+  name: string,
+  spec: { up: string; transactional?: boolean } = { up: table(name) },
+) {
   const [stored] = await w.h.serve.transaction('test.expected.ingest', (tx) =>
     ingestBundles(tx, {
       projectId: t.record.projectId,
@@ -112,7 +129,7 @@ async function correct(t: Target, id: string, name: string) {
         w.bundle({
           id,
           name: name.replaceAll('_', '-'),
-          up: table(name),
+          ...spec,
           verify: checks(name, true),
         }),
       ],
@@ -237,7 +254,7 @@ describe('a corrected migration that somebody undid by hand', () => {
 
 describe('a migration that stopped part-way and was resumed', () => {
   /** A table and a concurrent index whose build runs into a lock timeout: an invalid index is left. */
-  async function stopped(slug: string, name: string) {
+  async function stopped(slug: string, name: string, verified = true) {
     const t = await w.registerTarget(slug, 'nonprod')
     await apply(t, name)
     const id = w.ulid()
@@ -247,7 +264,8 @@ describe('a migration that stopped part-way and was resumed', () => {
           id,
           name: 'side',
           transactional: false,
-          up: `CREATE TABLE public.${name}_side (id int);\nCREATE INDEX CONCURRENTLY ${name}_idx ON public.${name} (id);\n`,
+          verify: checks(`${name}_side`, verified),
+          up: side(name),
         }),
       ],
     })
@@ -261,13 +279,13 @@ describe('a migration that stopped part-way and was resumed', () => {
       await holder.query('ROLLBACK').catch(() => undefined)
       await holder.end()
     }
-    return { t, id }
+    return { t, id, name }
   }
-  async function resume(t: Target, id: string) {
+  async function resume(t: Target, id: string, state = 'succeeded') {
     const plan = await w.h.serve.transaction('test.expected.resume', (tx) =>
       planMigrationResume(tx, w.ctx, w.a, t.record.targetId, id, { cleanup: true }),
     )
-    expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
+    expect(await w.apply(plan)).toMatchObject({ state })
   }
 
   it('is expected when nothing was changed while it stood still', async () => {
@@ -278,6 +296,19 @@ describe('a migration that stopped part-way and was resumed', () => {
     expect((await check(t)).check.status).toBe('clean')
   })
 
+  it('is expected after a correction too, when nothing was changed while it stood still', async () => {
+    const { t, id, name } = await stopped('exp-m', 'm_one', false)
+    await resume(t, id, 'verification_failed')
+    expect((await check(t)).check.status).toBe('drifted')
+    await correct(t, id, `${name}_side`, {
+      transactional: false,
+      up: side(name),
+    })
+    expect((await check(t)).check.status).toBe('clean')
+    await apply(t, 'm_two')
+    expect((await check(t)).check.status).toBe('clean')
+  })
+
   it('does not hide what somebody changed by hand while it stood still', async () => {
     const { t, id } = await stopped('exp-l', 'l_one')
     await byHand(t, 'CREATE TABLE public.l_hand (id int)', 'GRANT SELECT ON public.l_one TO PUBLIC')
@@ -285,6 +316,16 @@ describe('a migration that stopped part-way and was resumed', () => {
     const r = await check(t)
     expect(drifted(r)).toEqual(expect.arrayContaining(['public.l_hand', 'public.l_one']))
     expect(r.items.some(({ item }) => item.severity === 'critical')).toBe(true)
+    // The re-verification of a legacy import names no start; it may not adopt this either.
+    const fingerprint = r.check.currentFingerprint ?? ''
+    expect(
+      await new MigrationBaselineStore(deps()).record({
+        targetId: t.record.targetId,
+        generation: t.record.generation,
+        operationId: await anyOperation(),
+        fingerprint,
+      }),
+    ).toBe('drift_open')
     await apply(t, 'l_two')
     expect(drifted(await check(t))).toEqual(
       expect.arrayContaining(['public.l_hand', 'public.l_one']),
@@ -318,12 +359,7 @@ describe('an accepted deviation', () => {
     const snapshot = await observeSchema(deps(), t.record, 'drift_accept', {
       excludeSchemas: ['outside_scope'],
     })
-    const { rows } = await w.h.worker.query(
-      'test.expected.operation',
-      'SELECT operation_id FROM operations.operations ORDER BY created_at LIMIT 1',
-      [],
-    )
-    const operationId = rows[0]?.text('operation_id') ?? ''
+    const operationId = await anyOperation()
     await w.h.worker.transaction('test.expected.accept', async (tx) => {
       const stored = await persistSnapshot(tx, t.record, snapshot, 'drift_accept', operationId)
       await insertBaseline(tx, stored, 'drift_accept', operationId)

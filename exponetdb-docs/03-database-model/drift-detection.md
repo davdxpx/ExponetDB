@@ -232,7 +232,7 @@ before it failed is not adopted (the snapshot must still equal that bundle's
   effect for drift with the next baseline.
 - Statuses: `clean`, `drifted`, `no_baseline` (no complete registration
   snapshot), `incomplete` (the snapshot has a visibility gap),
-  `not_comparable` (another canonicalizer or PostgreSQL major: the structure
+  `not_comparable` (no document of the expected schema, see below, or another canonicalizer or PostgreSQL major: the structure
   is still diffed, nothing is called drift) and `failed` (the read failed;
   the check records the error code). Only `clean` and `drifted` change
   findings; a failed or partial view is never "clean".
@@ -243,7 +243,8 @@ passed (or a rollback's), the worker takes a snapshot with the project's
 managed scope and, when it is complete and has exactly the fingerprint the
 verification saw (the last migration's `fingerprint_after`, or the
 rollback's verified fingerprint), stores it and records it as the target's
-baseline (reason `migration`). A drift check compares with that baseline, so
+baseline (reason `migration`). A drift check compares with that baseline (since
+2026-12-22 carried forward, below), so
 ExponetDB's own migrations are never drift and a change outside them is. A
 snapshot that differs or is incomplete is not adopted: the earlier baseline
 stays and the next check reports the difference; the operation's outcome
@@ -300,7 +301,8 @@ refused as `drift_open`, and added its own objects to the findings.
 
 - The expected schema is the baseline, carried forward through the ledger
   mirror: over each migration applied after it that is ExponetDB's own, whose
-  latest verification passed, that ran in one go (was not resumed), and whose
+  latest verification passed, that was not changed around while it was
+  interrupted (below), and whose
   `fingerprint_before` is exactly the
   schema reached so far. It ends at the first migration that does not fit. A
   rolled back migration is passed over; if the rollback did not bring the
@@ -317,8 +319,13 @@ refused as `drift_open`, and added its own objects to the findings.
   still: the worker stores a snapshot when a migration stops part-way, and the
   partial schema the resume starts from must be that one. Without the snapshot,
   or after a second resume that had got further, the target stays `drifted`
-  until a person accepts it. Before this, everything done by hand between the
+  until a person accepts it; the re-verification of a legacy import
+  (`baseline:<slug>`) does not adopt it either. Before this, everything done by hand between the
   interruption and the resume was adopted with it.
+- **A migration that never passed its verification** was never expected. If
+  somebody removes its objects by hand, the schema is back where it was
+  expected, so drift detection has nothing to report; the migration status keeps
+  showing it as applied and not verified.
 - **Known limit [PLANNED].** A change another session commits *while* an operation
   runs is not told apart from the operation's own: the ledger records the
   schema of the whole database after each migration, and the start of a later
@@ -342,7 +349,11 @@ refused as `drift_open`, and added its own objects to the findings.
   have no stored document, a target that is not at the end of the chain is compared
   with the newest one that has; such a check resolves no finding, and it is
   `not_comparable`, never `clean`, when the target is exactly at that older
-  state. A target whose schema equals the end of the chain needs no document
+  state; with no open finding there is nothing to accept then, and the way out is
+  the missing change or the next migration. An ordinary case is a plan whose
+  first migration passed and whose second did not: only the second one's schema
+  is stored, and until it is corrected the first one's objects are listed as well.
+  A target whose schema equals the end of the chain needs no document
   and is `clean`.
 
 Proven by `packages/diagnostics/test/expected-schema.test.ts` (the rule) and

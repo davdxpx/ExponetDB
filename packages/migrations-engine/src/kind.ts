@@ -987,14 +987,7 @@ export class MigrationApplyKind implements OperationKind {
         operationId: ctx.operationId,
         fingerprint: row.fingerprintAfter,
         ...(preFingerprint === null ? {} : { preFingerprint }),
-        ...(content.resume === undefined
-          ? {}
-          : {
-              resumed: {
-                originalOperationId: content.resume.originalOperationId,
-                partialFingerprint: content.expectedState.schemaFingerprint,
-              },
-            }),
+        ...(content.resume === undefined ? {} : { resumed: true }),
       })
     } catch {
       // The drift check reports what the baseline does not explain.

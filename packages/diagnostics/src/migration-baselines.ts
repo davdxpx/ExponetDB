@@ -1,5 +1,4 @@
-import type { Queryable } from '@exponetdb/control-store'
-import { findTarget, type TargetRecord } from '@exponetdb/registry'
+import { findTarget } from '@exponetdb/registry'
 import { expectedChain, expectedState } from './expected-schema.ts'
 import {
   insertBaseline,
@@ -53,11 +52,8 @@ export class MigrationBaselineStore {
      * adopts a schema as it is (the legacy import): nothing to compare.
      */
     readonly preFingerprint?: string
-    /** A resumed migration: the operation that stopped, and the partial schema it was resumed from. */
-    readonly resumed?: {
-      readonly originalOperationId: string
-      readonly partialFingerprint: string
-    }
+    /** The operation resumed an interrupted migration: only the chain decides, not where it started. */
+    readonly resumed?: boolean
   }): Promise<MigrationBaselineOutcome> {
     const target = await findTarget(this.#deps.store, input.targetId)
     if (target === undefined || target.generation !== input.generation) return 'stale'
@@ -68,22 +64,18 @@ export class MigrationBaselineStore {
     return this.#deps.store.transaction('observation.migration_baseline', async (tx) => {
       // Kept either way: a later drift check compares with this schema once the chain reaches it.
       const stored = await persistSnapshot(tx, target, snapshot, 'migration', input.operationId)
-      if (input.preFingerprint !== undefined) {
-        const chain = await expectedChain(tx, target)
-        const expected = chain === undefined ? undefined : expectedState(chain).fingerprint
-        // Either the chain already leads here (its own migrations are in the ledger), or the
-        // operation started at its end (a rollback, a resumed migration).
-        if (
-          expected !== undefined &&
-          expected !== input.fingerprint &&
-          expected !== input.preFingerprint
-        ) {
-          return 'drift_open' as const
-        }
-        if (input.resumed !== undefined && !(await stoodStill(tx, target, input.resumed))) {
-          return 'drift_open' as const
-        }
-      }
+      const chain = await expectedChain(tx, target)
+      const expected = chain === undefined ? undefined : expectedState(chain).fingerprint
+      // Either the chain already leads here (its own migrations are in the ledger) or the
+      // operation started at its end (a rollback).
+      const follows =
+        expected === undefined ||
+        expected === input.fingerprint ||
+        (input.resumed !== true && expected === input.preFingerprint)
+      // The re-verification of a legacy import names no start: it checked the ledger's chain
+      // itself, which cannot show what was changed while a migration stood still.
+      const adoptable = follows || (input.preFingerprint === undefined && chain?.unproven !== true)
+      if (!adoptable) return 'drift_open' as const
       await insertBaseline(tx, stored, 'migration', input.operationId)
       return 'recorded' as const
     })
@@ -112,26 +104,4 @@ export class MigrationBaselineStore {
     )
     return 'stored'
   }
-}
-
-/**
- * Whether the schema stayed as it was between the moment a migration stopped part-way and its
- * resume: the snapshot taken when it stopped shows the partial schema the resume started from. A
- * second resume that had got further finds no such snapshot of the first operation, so it is not
- * taken as proven.
- */
-async function stoodStill(
-  q: Queryable,
-  target: Pick<TargetRecord, 'targetId' | 'generation'>,
-  resumed: { readonly originalOperationId: string; readonly partialFingerprint: string },
-): Promise<boolean> {
-  const { rows } = await q.query(
-    'observation.expected.stood_still',
-    `SELECT EXISTS (
-       SELECT FROM observation.schema_snapshots s
-        WHERE s.target_id = $1 AND s.generation = $2 AND s.operation_id = $3
-          AND s.purpose = 'migration' AND s.complete AND s.fingerprint = $4) AS proven`,
-    [target.targetId, target.generation, resumed.originalOperationId, resumed.partialFingerprint],
-  )
-  return rows[0]?.bool('proven') ?? false
 }

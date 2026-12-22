@@ -139,6 +139,7 @@ export {
   expectedChain,
   expectedState,
   followMigrations,
+  hasUnproven,
 } from './expected-schema.ts'
 export {
   clip,

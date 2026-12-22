@@ -57,7 +57,8 @@ import { observeSchema, persistSnapshot, type SnapshotDeps, scopeOfHeader } from
  *   effect for drift with the next baseline.
  * - A failed read records a `failed` check with its code; an incomplete
  *   snapshot records `incomplete`; baselines of another canonicalizer or
- *   PostgreSQL major record `not_comparable`. None of them changes a
+ *   PostgreSQL major, and a schema that went back to an earlier state while
+ *   the expected one has no stored document, record `not_comparable`. None of them changes a
  *   finding (an unreadable or partial view is never "clean").
  * - Each drifted object is one finding (deduplicated by kind, code and
  *   object): seen again it counts an occurrence; gone, it is resolved

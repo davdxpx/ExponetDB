@@ -220,7 +220,7 @@ export async function planDriftAccept(
   const scope = scopeOfProject(project)
   const chain = await expectedChain(tx, target)
   const baseline = chain?.baseline
-  // What the person sees replaced is what the drift check compared with, not where it started.
+  // What the acceptance replaces is the expected schema, not the baseline it starts from.
   const previous = chain === undefined ? null : expectedState(chain).fingerprint
   const snapshot = await observeSchema(ctx.observation, target, 'drift_accept', scope)
   if (!snapshot.complete) {
