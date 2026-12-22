@@ -360,6 +360,8 @@ for webhook and e-mail channels; the Web App shows every alert on its own, at on
   noticed. It goes out only while the watch and the delivery work, once per channel and
   week (`notify.weekly_messages`), beginning with the first Monday after the channel was added.
   When nothing worked on that Monday, it comes as soon as it works again; the same holds for a channel that was disabled.
+  It also finds a channel that broke while nothing was sent, by a revoked key for example: the
+  message fails on it, and `channel_failing` opens within about 4 minutes.
 
 Reminders and the weekly message are the task `notify.reminders`, in a lane of its own.
 
@@ -429,6 +431,9 @@ nothing of ExponetDB.
 - An alert that keeps coming back stays open for up to an hour after its cause is gone.
 - A watch that stopped sends no reminders either; the watcher outside notices that (§8.4).
 - The end of an alert that ended while a channel was disabled is not told there.
+- A channel that breaks while nothing is sent shows with the next message, at the latest the
+  weekly one. A mail its server took and then lost, or that ends as spam, counts as sent: only
+  the weekly message that does not come shows it.
 - A round that cannot judge a condition starts its all-clear anew. With an all-clear of an
   hour, a condition that cannot be judged once an hour does not end.
 - Alerts that begin in different rounds, 15 seconds apart, are separate messages.

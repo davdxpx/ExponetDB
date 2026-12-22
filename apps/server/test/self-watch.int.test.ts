@@ -28,6 +28,7 @@ import {
 import {
   applyAlertEvaluation,
   attemptDueDeliveries,
+  MailRefused,
   remindOfAlerts,
   sendWeekly,
 } from '@exponetdb/registry'
@@ -1196,6 +1197,90 @@ describe('fewer and better messages', () => {
     expect(open).toMatchObject({ event: 'notify.weekly', open: 1 })
     expect(open?.text).toMatch(/1 alert is open \(as of .* UTC\):/)
     expect(open?.text).toContain('Critical: ExponetDB does not work on its requests (open).')
+  })
+
+  it('finds a channel that broke while nothing was sent: the weekly message fails on it', async () => {
+    const channels = '/api/v1/notification-channels'
+    await planAndApply(channels, {
+      kind: 'email',
+      name: 'mail',
+      mail: {
+        smtpHost: 'smtp.storage-lab.net',
+        smtpPort: 465,
+        username: 'alerts',
+        password: 'p'.repeat(12),
+        from: 'alerts@storage-lab.net',
+        to: ['on-call@storage-lab.net'],
+      },
+    })
+    let revoked = false
+    const mails: string[] = []
+    /** One run of the delivery; both receivers are stand-ins. */
+    const send = async () => {
+      const posts: { event: string; alert?: { code: string } }[] = []
+      await attemptDueDeliveries(worker(), keyring, {
+        clock: systemClock,
+        fetch: async (_url, init) => {
+          posts.push(JSON.parse(String(init.body)))
+          return { status: 204 }
+        },
+        mail: async (_server, message) => {
+          if (revoked) throw new MailRefused('mail_login')
+          mails.push(message.text)
+          return { refused: [] } as never
+        },
+      })
+      return posts
+    }
+    await send()
+    expect(mails).toHaveLength(1)
+
+    // The key is revoked. Nothing is sent, so nothing can be known.
+    revoked = true
+    await run('self.watch')
+    expect(await openCodes()).toEqual([])
+
+    // Every message channel gets the weekly message, and the one that is broken shows.
+    const weeks = { ...systemClock, nowMs: () => Date.now() + 5 * 7 * 24 * HOUR }
+    expect(await sendWeekly(worker(), weeks)).toBe(2)
+    expect((await send()).map((m) => m.event)).toEqual(['notify.weekly'])
+    // The next logins, after the pauses the mail server is given: under four minutes in all.
+    for (const seconds of [65, 125]) {
+      await run('self.watch')
+      expect(await openCodes()).toEqual([])
+      await db.asSuperuser(async (c) => {
+        await c.query(
+          `UPDATE notify.channel_health
+              SET last_attempt_at = last_attempt_at - make_interval(secs => $1),
+                  counted_at = counted_at - make_interval(secs => $1),
+                  failing_since = failing_since - make_interval(secs => $1)
+            WHERE failures > 0`,
+          [seconds],
+        )
+        await c.query(
+          `UPDATE notify.deliveries
+              SET next_attempt_at = next_attempt_at - make_interval(secs => $1),
+                  last_attempt_at = last_attempt_at - make_interval(secs => $1)
+            WHERE status = 'failed'`,
+          [seconds],
+        )
+      })
+      await send()
+    }
+    await run('self.watch')
+    const [alert, ...more] = await openAlerts()
+    expect(more).toEqual([])
+    expect(alert).toMatchObject({ code: 'channel_failing', severity: 'critical' })
+    expect(alert?.cause).toContain('the mail server refused the user name or the password')
+    // The channel that works tells it.
+    expect((await send()).map((m) => [m.event, m.alert?.code])).toEqual([
+      ['alert.opened', 'channel_failing'],
+    ])
+    expect(mails).toHaveLength(1)
+
+    const { items } = (await owner.browser.call('GET', channels)).body
+    const { channelId } = items.find((c: { kind: string }) => c.kind === 'email')
+    await planAndApply(`${channels}/${channelId}/change-plans`, { state: 'disabled' })
   })
 })
 
