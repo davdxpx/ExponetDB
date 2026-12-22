@@ -540,6 +540,42 @@ describe('cut decisions', () => {
     })
   })
 
+  it('makes up for a refused scheduled cut, but only for what was on main then', () => {
+    const url = 'https://ci.example.invalid/refused'
+    const calm = all.map((p) => ({ ...p, counted: p.counted.filter((c) => c !== urgentFix) }))
+    const had = (...shas: string[]) => ({ url, had: (sha: string) => shas.includes(sha) })
+    const made = decideCut(
+      { trigger: 'immediate', refused: had(calmFix.change.sha) },
+      calm,
+      COMPONENTS,
+      free,
+    )
+    expect(made).toEqual({
+      kind: 'cut',
+      components: ['exponetdb'],
+      reason: `makes up for the scheduled cut that CI refused (${url})`,
+      notices: [expect.stringContaining('sdk')],
+      onlyMakesUp: true,
+    })
+    // Released since then, or merged only later: nothing to make up for.
+    expect(
+      decideCut({ trigger: 'immediate', refused: had() }, calm, COMPONENTS, free),
+    ).toMatchObject({ kind: 'skip', reason: expect.stringContaining('is still pending') })
+    // The rules of the scheduled cut: the hold, and never the SDK.
+    const refused = { url, had: () => true }
+    expect(decideCut({ trigger: 'immediate', refused }, all, COMPONENTS, held)).toMatchObject({
+      kind: 'skip',
+      reason: expect.stringContaining('RELEASE_HOLD'),
+    })
+    const both = decideCut({ trigger: 'immediate', refused }, all, COMPONENTS, free)
+    expect(both).toMatchObject({
+      kind: 'cut',
+      components: ['exponetdb', 'node-agent'],
+      reason: expect.stringMatching(/asked for by #9; makes up for/),
+    })
+    expect(both).not.toHaveProperty('onlyMakesUp')
+  })
+
   it('refuses a manual cut of a component with nothing pending', () => {
     expect(
       decideCut({ trigger: 'manual', requested: ['cli'] }, all, COMPONENTS, free),
