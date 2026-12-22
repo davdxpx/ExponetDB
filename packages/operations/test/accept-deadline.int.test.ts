@@ -1,7 +1,7 @@
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { systemClock } from '@exponetdb/kernel'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { acceptPlan, KindRegistry } from '../src/index.ts'
+import { acceptPlan, KindRegistry, unreadBinding } from '../src/index.ts'
 import { human, newPlan, serveActor, stores, syntheticKind } from './support.ts'
 
 /**
@@ -83,5 +83,42 @@ describe('the live binding check of an accept (VC-123)', () => {
     // The row lock went with the transaction and the plan was not spent: the next accept goes through.
     silent = false
     expect(await accept(200)).toMatchObject({ status: 'accepted' })
+  })
+})
+
+describe('a target the check could not read', () => {
+  it('is refused with the cause and leaves the plan active; a real change still ends it', async () => {
+    let found: readonly ReturnType<typeof unreadBinding>[] = [
+      unreadBinding(Object.assign(new Error('x'), { code: 'TARGET_TLS_FAILED' })),
+    ]
+    const kind = syntheticKind('synthetic.unread', { bindings: async () => found })
+    const plan = await newPlan(as('exdb_serve'), { kind: kind.kind })
+    const accept = () =>
+      as('exdb_serve').transaction('test.accept.unread', (tx) =>
+        acceptPlan(
+          tx,
+          { planId: plan.planId, actor: human },
+          {
+            kinds: new KindRegistry([kind]),
+            clock: systemClock,
+            systemActor: serveActor,
+            recheckPolicy: async () => ({ status: 'proceed', requirements: [] }),
+          },
+        ),
+      )
+    // Twice: the first refusal did not spend the plan.
+    for (let i = 0; i < 2; i++) {
+      expect(await accept()).toMatchObject({
+        status: 'refused',
+        error: { code: 'TARGET_TLS_FAILED', changedBindings: [] },
+      })
+    }
+    found = [...found, { binding: 'ledger', actual: 'changed' }]
+    expect(await accept()).toMatchObject({
+      status: 'refused',
+      error: { code: 'PLAN_STALE', changedBindings: [{ binding: 'ledger', actual: 'changed' }] },
+    })
+    found = []
+    expect(await accept()).toMatchObject({ status: 'refused', error: { code: 'PLAN_STALE' } })
   })
 })

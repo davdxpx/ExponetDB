@@ -16,6 +16,7 @@ import {
   type OperationKind,
   type PlanRecord,
   type StoredActionClass,
+  unreadBinding,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
 import type { ManagedScope } from '@exponetdb/postgres'
@@ -438,11 +439,17 @@ export class DriftAcceptKind implements OperationKind {
     } catch {
       return [{ binding: 'content', actual: 'invalid' }]
     }
+    // What ExponetDB knows itself comes first: a change found there needs no answer of the target.
+    const known = acceptanceBindings(
+      this.#expectation(c),
+      (await this.#observe(this.#deps.store, c, false)).now,
+    )
+    if (known.length > 0) return known
     try {
       const { now } = await this.#observe(this.#deps.store, c, true)
       return acceptanceBindings(this.#expectation(c), now)
-    } catch {
-      return [{ binding: 'target', actual: 'unreachable' }]
+    } catch (error) {
+      return [unreadBinding(error)]
     }
   }
 

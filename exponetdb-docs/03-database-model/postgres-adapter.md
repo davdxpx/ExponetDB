@@ -78,7 +78,7 @@ explicit protocol control.
 | `application_name` | `exponetdb/<path>/<request-or-operation-id>` |
 | Endpoint selection | registry rule: private before public; never a pooler endpoint for migrator, verifier or operator. **[DECIDED]** (ADR-0039) A cluster without an active direct endpoint (a hosted provider reachable through its session pooler only) serves observer sessions only through its **session-mode** poolers; every other role, the reader included, is refused (`REGISTRY_CONFLICT`, `cluster_pooler_only`). A transaction-mode pooler is never used for a session ExponetDB opens itself, only probed by health |
 | Login name | `exponetdb_<role>`; through a pooler endpoint with a login suffix (ADR-0039 §4, a pooler that routes by the login) `exponetdb_<role>.<suffix>`. The guards check the server side as on any path: the server-side `session_user` must be the plain role `exponetdb_<role>`, else `TARGET_CREDENTIAL_INVALID` (`session_user`); credential verification compares that `session_user` as well. **[OBSERVED]** (2026-11-03) Proven at the session specification only; not proven against a live Supavisor |
-| Circuit breaker | after 3 consecutive connection failures within 60 s, the target is marked `unreachable` for 30 s; callers get `TARGET_UNAVAILABLE` immediately instead of piling up |
+| Circuit breaker | after 3 consecutive connection failures within 60 s, the target is marked `unreachable` for 30 s; callers get `TARGET_UNAVAILABLE` immediately instead of piling up; a refused plan still names the failure behind it (`TARGET_TLS_FAILED`) |
 
 ### Session guards (on every new connection)
 

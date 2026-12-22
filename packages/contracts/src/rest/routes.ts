@@ -1658,6 +1658,11 @@ export const ROUTES = [
       'PLAN_ALREADY_USED',
       'PLAN_BINDING_ACTOR',
       'PLAN_DENIED',
+      // The check before the change could not read the target or its evidence: the plan stays active.
+      'TARGET_UNAVAILABLE',
+      'TARGET_CREDENTIAL_INVALID',
+      'TARGET_TLS_FAILED',
+      'STAGING_EVIDENCE_UNREACHABLE',
       'HUMAN_APPLY_REQUIRED',
       'APPROVALS_PENDING_LIMIT',
       'REAUTH_REQUIRED',

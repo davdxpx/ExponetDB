@@ -39,7 +39,12 @@ export {
   SUPABASE_FILES,
   supabaseTargetStatements,
 } from './fixtures/supabase-history.ts'
-export { FaultProxy, type ProxyMode } from './proxy.ts'
+export {
+  FaultProxy,
+  type ProxiedStatement,
+  type ProxyMode,
+  type StatementFault,
+} from './proxy.ts'
 export { loginPassword, provisionRoles, type RoleProvisioning, withRolesHeld } from './roles.ts'
 export {
   catalogChecksum,

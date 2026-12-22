@@ -8,6 +8,7 @@ import {
   leaseHeld,
   type OperationKind,
   type PlanRecord,
+  unreadBinding,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
 import {
@@ -200,8 +201,8 @@ export class MigrationApplyKind implements OperationKind {
         'observer',
         `bindings/${target.targetId}`,
       )
-    } catch {
-      return [{ binding: 'target', actual: 'unreachable' }]
+    } catch (error) {
+      return [unreadBinding(error)]
     }
     // The accept stopped waiting (its deadline): the read stops with it, the session closes.
     const stop = () => void opened.session.close().catch(() => undefined)
@@ -231,7 +232,7 @@ export class MigrationApplyKind implements OperationKind {
       }
       return changed
     } catch (error) {
-      return [{ binding: 'target', actual: errorCodeOf(error).toLowerCase().slice(0, 64) }]
+      return [unreadBinding(error)]
     } finally {
       signal?.removeEventListener('abort', stop)
       await opened.session.close()
@@ -242,7 +243,12 @@ export class MigrationApplyKind implements OperationKind {
   async #evidenceBindings(content: PlanContent): Promise<ChangedBinding[]> {
     if (content.evidence === null) return []
     const evidence = await findTarget(this.#deps.store, content.evidence.targetId)
-    if (evidence === undefined || evidence.generation !== content.evidence.generation) {
+    if (
+      evidence === undefined ||
+      evidence.generation !== content.evidence.generation ||
+      // Decommissioned since: there is nothing left to read.
+      evidence.placement === null
+    ) {
       return [{ binding: 'evidence', actual: 'evidence_target_changed' }]
     }
     try {
@@ -281,8 +287,8 @@ export class MigrationApplyKind implements OperationKind {
         }
       }
       return []
-    } catch {
-      return [{ binding: 'evidence', actual: 'unreachable' }]
+    } catch (error) {
+      return [unreadBinding(error, 'evidence')]
     }
   }
 
