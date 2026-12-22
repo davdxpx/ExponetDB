@@ -65,6 +65,8 @@ export interface RepositoryRecord {
   readonly reconciledAt: Date | null
   readonly reconciliationOutcome: 'ok' | 'partial' | 'failed' | null
   readonly reconciliationError: string | null
+  /** Why the last list was partial or failed (`CatalogReadReason` or a failure's reason). */
+  readonly reconciliationReason: string | null
   readonly createdAt: Date
   readonly retiredAt: Date | null
 }
@@ -73,7 +75,7 @@ const REPOSITORY_COLUMNS = `repository_id, cluster_id, layer, engine, provider, 
   stanza, repo_index, priority, purpose, ownership, lock_mode, lock_capability, lock_retention_days, cipher,
   offline_copy_confirmed_at, pinned_engine_version, observed_engine_version, engine_advisory, state, revision,
   reconciled_at, reconciliation_outcome, reconciliation_error, created_at, retired_at,
-  observed -> 'stanza' ->> 'cipher' AS observed_cipher`
+  observed -> 'stanza' ->> 'cipher' AS observed_cipher, observed ->> 'reason' AS observed_reason`
 
 function observedCipherOf(value: string | null): RepositoryRecord['observedCipher'] {
   return value === 'aes-256-cbc' || value === 'none' ? value : null
@@ -111,6 +113,7 @@ function repositoryOf(row: Row): RepositoryRecord {
       'reconciliation_outcome',
     ) as RepositoryRecord['reconciliationOutcome'],
     reconciliationError: row.textOrNull('reconciliation_error'),
+    reconciliationReason: row.textOrNull('observed_reason'),
     createdAt: row.date('created_at'),
     retiredAt: row.dateOrNull('retired_at'),
   }
@@ -188,6 +191,7 @@ export function repositoryView(r: RepositoryRecord, withLocation: boolean): Back
             outcome: r.reconciliationOutcome,
             at: r.reconciledAt.toISOString(),
             errorCode: r.reconciliationError,
+            reason: r.reconciliationReason,
           },
     createdAt: r.createdAt.toISOString(),
     retiredAt: iso(r.retiredAt),
@@ -286,6 +290,8 @@ export interface CoverageRecord {
   readonly maxSegment: string | null
   readonly maxArchivedAt: Date | null
   readonly gapEnds: readonly string[]
+  /** The last segment before each gap, in the order of `gapEnds`; null when only its end is known. */
+  readonly gapStarts: readonly (string | null)[]
   readonly observedAt: Date
 }
 
@@ -300,7 +306,11 @@ export async function listCoverage(q: Queryable, clusterId: string): Promise<Cov
     [clusterId],
   )
   return rows.map((row) => {
-    const gaps = row.json('gaps')
+    const stored = row.json('gaps')
+    const gaps = (Array.isArray(stored) ? stored : []).flatMap((g: unknown) => {
+      const { from, to } = (g ?? {}) as { from?: unknown; to?: unknown }
+      return typeof to === 'string' ? [{ to, from: typeof from === 'string' ? from : null }] : []
+    })
     return {
       repositoryId: row.text('repository_id'),
       archiveId: row.text('archive_id'),
@@ -308,13 +318,8 @@ export async function listCoverage(q: Queryable, clusterId: string): Promise<Cov
       minSegment: row.textOrNull('min_segment'),
       maxSegment: row.textOrNull('max_segment'),
       maxArchivedAt: row.dateOrNull('max_archived_at'),
-      gapEnds: Array.isArray(gaps)
-        ? gaps.flatMap((g) =>
-            typeof g === 'object' && g !== null && typeof (g as { to?: unknown }).to === 'string'
-              ? [(g as { to: string }).to]
-              : [],
-          )
-        : [],
+      gapEnds: gaps.map((g) => g.to),
+      gapStarts: gaps.map((g) => g.from),
       observedAt: row.date('observed_at'),
     }
   })
@@ -328,13 +333,44 @@ export function segmentLsn(segment: string | null): string {
   return `${hi.toString(16).toUpperCase()}/${(seg * 0x1000000).toString(16).toUpperCase()}`
 }
 
+/** The first position after a segment, with 16 MiB segments like {@link segmentLsn}. */
+function afterSegment(segment: string): string {
+  const log = Number.parseInt(segment.slice(8, 16), 16)
+  const next = Number.parseInt(segment.slice(16, 24), 16) + 1
+  return next > 0xff
+    ? `${(log + 1).toString(16).toUpperCase()}/0`
+    : segmentLsn(`${segment.slice(0, 16)}${next.toString(16).toUpperCase().padStart(8, '0')}`)
+}
+
+/** Gaps a view names; `gapCount` says how many there are. */
+const SHOWN_GAPS = 64
+
 export function coverageView(c: CoverageRecord): WalCoverageView {
+  // Where only a gap's end is known, it starts no earlier than the previous one ends or the
+  // archive begins. A gap kept from an earlier listing may lie before what the archive still holds.
+  const first = c.minSegment ?? ''
+  const gaps = c.gapEnds.flatMap((end, i) => {
+    // (An unlisted archive of one segment ends where it begins, and stays named.)
+    if (end < first || (end === first && end !== c.maxSegment)) return []
+    const before = c.gapStarts[i] ?? null
+    const previous = c.gapEnds[i - 1] ?? ''
+    return [
+      {
+        fromLsn:
+          before === null
+            ? segmentLsn(previous > first ? previous : c.minSegment)
+            : afterSegment(before),
+        toLsn: segmentLsn(end),
+      },
+    ]
+  })
   return {
     repositoryId: c.repositoryId as WalCoverageView['repositoryId'],
     timeline: c.timeline,
     from: { lsn: segmentLsn(c.minSegment), at: null },
     to: { lsn: segmentLsn(c.maxSegment), at: iso(c.maxArchivedAt) },
-    gaps: c.gapEnds.slice(0, 64).map((end) => ({ fromLsn: '0/0', toLsn: segmentLsn(end) })),
+    gaps: gaps.slice(-SHOWN_GAPS),
+    gapCount: gaps.length,
     observedAt: c.observedAt.toISOString(),
   }
 }

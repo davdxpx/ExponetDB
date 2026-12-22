@@ -10,6 +10,7 @@ import {
   TimestampSchema,
   untrustedText,
 } from './common.ts'
+import { CATALOG_READ_REASONS, NODE_FAILURE_REASONS } from './node-failures.ts'
 import { ResolutionSchema } from './resolution.ts'
 import { ScopeSchema } from './scopes.ts'
 
@@ -605,6 +606,10 @@ export const ERRORS = {
     retryable: false,
     title: 'Outcome unknown',
     message: 'The operation needs reconciliation. Do not retry; wait for reconciliation.',
+    // Additive: why a node could not say whether its job ran.
+    details: z
+      .strictObject({ reason: z.enum([...NODE_FAILURE_REASONS, 'lease_expired']) })
+      .optional(),
   },
   PRECONDITION_FAILED: {
     group: 'plans_and_operations',
@@ -843,7 +848,18 @@ export const ERRORS = {
     retryable: false,
     title: 'Verification failed',
     message: 'Verification ran and failed.',
-    details: z.strictObject({ checks: z.array(VerificationCheckSchema).min(1).max(256) }),
+    details: z.union([
+      z.strictObject({ checks: z.array(VerificationCheckSchema).min(1).max(256) }),
+      // Additive: a catalog refresh that did not read every repository's whole list (no checks ran).
+      z.strictObject({
+        reason: z.enum([
+          ...CATALOG_READ_REASONS,
+          ...NODE_FAILURE_REASONS,
+          'identity_mismatch',
+          'read_again_since',
+        ]),
+      }),
+    ]),
   },
   VERIFICATION_ERROR: {
     group: 'migrations',
@@ -851,6 +867,8 @@ export const ERRORS = {
     retryable: true,
     title: 'Verification error',
     message: 'Verification could not run.',
+    // Additive: a backup run ended, but the repository's list could not be read to confirm it.
+    details: z.strictObject({ reason: z.enum(['backup_list_not_read']) }).optional(),
   },
   SCHEMA_FINGERPRINT_MISMATCH: {
     group: 'migrations',
@@ -1476,10 +1494,14 @@ export const ERRORS = {
       'When details.reason is extension_missing, install the named extension on the target (add it to shared_preload_libraries, restart, then CREATE EXTENSION) and wait for the next sample.',
     // Optional: a node without the capability and an external cluster carry no details.
     details: z
-      .strictObject({
-        reason: z.enum(['extension_missing']),
-        extension: z.enum(['pg_stat_statements']),
-      })
+      .union([
+        z.strictObject({
+          reason: z.enum(['extension_missing']),
+          extension: z.enum(['pg_stat_statements']),
+        }),
+        // Additive: the node refused the job itself.
+        z.strictObject({ reason: z.enum(['capability_unsupported', 'capability_disabled']) }),
+      ])
       .optional(),
   },
   JOB_EXPIRED: {
@@ -1487,7 +1509,8 @@ export const ERRORS = {
     status: 409,
     retryable: false,
     title: 'Job expired',
-    message: 'The job was not claimed before it expired.',
+    message: 'The job did not run within its time window.',
+    details: z.strictObject({ reason: z.enum(NODE_FAILURE_REASONS) }).optional(),
   },
   NODE_PROTOCOL_UNSUPPORTED: {
     group: 'targets_clusters_nodes',
@@ -1535,8 +1558,8 @@ export const ERRORS = {
     retryable: false,
     title: 'Node capability failed',
     message:
-      'The node ran the capability and reported a failure before it changed the host; the operation shows its message.',
-    remediation: 'Correct what the message names and plan the change again.',
+      'The node did not carry out a step of the operation; the reason names why. This step changed nothing on the host.',
+    details: z.strictObject({ reason: z.enum(NODE_FAILURE_REASONS) }).optional(),
   },
   HBA_WOULD_LOCK_OUT: {
     group: 'targets_clusters_nodes',
@@ -1592,6 +1615,9 @@ export const ERRORS = {
     retryable: true,
     title: 'Backup repository unavailable',
     message: 'The backup repository cannot be reached.',
+    details: z
+      .strictObject({ reason: z.enum(['repository_missing', 'repository_unreadable', 'retired']) })
+      .optional(),
   },
   RESTORE_TARGET_MISMATCH: {
     group: 'backup_and_restore',
@@ -1600,6 +1626,7 @@ export const ERRORS = {
     title: 'Restore target mismatch',
     message:
       'The destination is not the target named in the plan, or its identity or tier differs.',
+    details: z.strictObject({ reason: z.enum(['identity_mismatch']) }).optional(),
   },
   RESTORE_SOURCE_INVALID: {
     group: 'backup_and_restore',
@@ -1701,7 +1728,12 @@ export const ERRORS = {
     remediation:
       'The data.read policy rule of the target decides who reads its rows; by default production rows are for people only. Read a non-production target, or ask a person to run the read.',
     // OD-68 (b): an agent reads rows only where the cluster declared a memory limit.
-    details: z.strictObject({ reason: z.enum(['target_memory_unlimited']) }).optional(),
+    // agents_restricted: the statement names a column not granted to exponetdb_agent, or the role is missing or unfit.
+    details: z
+      .strictObject({
+        reason: z.enum(['target_memory_unlimited', 'columns_not_granted', 'agent_role_unfit']),
+      })
+      .optional(),
   },
   STATEMENT_NOT_AVAILABLE: {
     group: 'queries_and_diagnostics',

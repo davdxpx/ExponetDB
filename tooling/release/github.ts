@@ -18,6 +18,16 @@ export class GitHubError extends Error {
   }
 }
 
+/** A file of a release. `state` is `uploaded` once complete; an upload that broke off leaves `starter`. */
+export interface ReleaseAsset {
+  readonly id: number
+  readonly name: string
+  readonly state: string
+  readonly size: number
+  /** `sha256:<hex>`, computed by GitHub; absent on assets older than that feature. */
+  readonly digest?: string | null
+}
+
 export interface Release {
   readonly id: number
   readonly tag_name: string
@@ -26,6 +36,7 @@ export interface Release {
   readonly draft: boolean
   readonly prerelease: boolean
   readonly html_url: string
+  readonly assets?: readonly ReleaseAsset[]
 }
 
 export interface Label {
@@ -38,12 +49,20 @@ export class GitHub {
   readonly #token: string
   readonly #repo: string
   readonly #api: string
+  readonly #uploads: string
   readonly #fetch: typeof fetch
 
-  constructor(options: { token: string; repository: string; api?: string; fetch?: typeof fetch }) {
+  constructor(options: {
+    token: string
+    repository: string
+    api?: string
+    uploads?: string
+    fetch?: typeof fetch
+  }) {
     this.#token = options.token
     this.#repo = options.repository
     this.#api = options.api ?? 'https://api.github.com'
+    this.#uploads = options.uploads ?? 'https://uploads.github.com'
     this.#fetch = options.fetch ?? fetch
   }
 
@@ -129,6 +148,29 @@ export class GitHub {
 
   deleteRelease(id: number): Promise<void> {
     return this.request('DELETE', this.r(`/releases/${id}`))
+  }
+
+  /** Uploads one file to a release; GitHub refuses a name that exists (422). */
+  async uploadAsset(release: number, name: string, content: Uint8Array): Promise<ReleaseAsset> {
+    const path = `${this.r(`/releases/${release}/assets`)}?name=${encodeURIComponent(name)}`
+    const res = await this.#fetch(`${this.#uploads}${path}`, {
+      method: 'POST',
+      headers: {
+        accept: 'application/vnd.github+json',
+        authorization: `Bearer ${this.#token}`,
+        'x-github-api-version': '2022-11-28',
+        'user-agent': 'exponetdb-release-train',
+        'content-type': 'application/octet-stream',
+      },
+      body: content as Uint8Array<ArrayBuffer>,
+    })
+    const text = await res.text()
+    if (!res.ok) throw new GitHubError(res.status, 'POST', path, text)
+    return JSON.parse(text) as ReleaseAsset
+  }
+
+  deleteAsset(id: number): Promise<void> {
+    return this.request('DELETE', this.r(`/releases/assets/${id}`))
   }
 
   async labelsOf(issue: number): Promise<string[]> {

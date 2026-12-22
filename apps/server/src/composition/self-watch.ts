@@ -147,15 +147,19 @@ async function readNodes(q: Queryable): Promise<NodeFacts[]> {
   // The newest finished jobs of each node; created_at is what the index orders by.
   const { rows: jobs } = await q.query(
     'self_watch.jobs',
-    `SELECT n.node_id, j.capability, j.about, j.args_hash, j.state, j.outcome, j.rejection, j.fetched,
+    `SELECT n.node_id, j.capability, j.about, j.operation_id, j.args_key, j.state, j.outcome, j.rejection, j.fetched,
             NOT EXISTS (SELECT FROM nodes.jobs e WHERE e.operation_id = j.operation_id
                            AND (e.created_at, e.job_id) < (j.created_at, j.job_id)) AS opens,
+            EXISTS (SELECT FROM nodes.jobs e WHERE e.operation_id = j.operation_id
+                       AND e.state IN ('pending', 'dispatched', 'running')) AS goes_on,
             j.signed, j.created, j.ended
        FROM unnest($1::text[]) AS n(node_id)
       CROSS JOIN LATERAL (
         SELECT * FROM (
-          SELECT x.job_id, x.operation_id, x.created_at, x.capability, x.args_hash, x.state, x.outcome,
+          SELECT x.job_id, x.operation_id, x.created_at, x.capability, x.state, x.outcome,
                  coalesce(x.envelope #>> '{args,cluster,localName}', '') AS about,
+                 -- The pages of one list are one job to a person.
+                 md5(((x.envelope -> 'args') - 'backupOffset' - 'gapOffset')::text) AS args_key,
                  ${EPOCH_MS('x.created_at')} AS created, x.completion ->> 'rejectionReason' AS rejection,
                  x.first_dispatched_at IS NOT NULL AS fetched, x.node_signature_valid IS TRUE AS signed,
                  ${EPOCH_MS('coalesce(x.completed_at, x.state_changed_at)')} AS ended
@@ -247,14 +251,20 @@ function jobFacts(row: Row): JobFacts {
 /** A job whose newest run is older than this is no longer started (its cluster or storage changed). */
 const RUN_FORGOTTEN_MS = 60 * 60_000
 
-/** The streaks of failures of the jobs ExponetDB starts by itself, one per job and arguments. */
+/** The streaks of failures of the jobs ExponetDB starts by itself, one per job and what it is about. */
 function automaticRuns(newestFirst: readonly Row[]): CapabilityRunFacts[] {
   const newestEnded = newestFirst[0] === undefined ? 0 : ms(newestFirst[0], 'ended')
   const series = new Map<string, Row[]>()
   for (const job of newestFirst) {
     if (!(AUTOMATIC_CAPABILITIES as readonly string[]).includes(job.text('capability'))) continue
-    const key = `${job.text('capability')} ${job.text('args_hash')}`
-    series.set(key, [...(series.get(key) ?? []), job])
+    // A first page that was read is no success while the next one is still asked for.
+    if (job.bool('goes_on')) continue
+    // A newer agent reads the same list with a newer version of the job. Of the pages an operation
+    // read the last one tells whether the list was read.
+    const key = `${job.text('capability').split('@')[0]} ${job.text('args_key')}`
+    const known = series.get(key) ?? []
+    if (known.some((k) => k.text('operation_id') === job.text('operation_id'))) continue
+    series.set(key, [...known, job])
   }
   return [...series.values()].flatMap((jobs) => {
     const newest = jobs[0]
@@ -281,6 +291,7 @@ async function readRepositories(q: Queryable): Promise<RepositoryFacts[]> {
   const { rows } = await q.query(
     'self_watch.repositories',
     `SELECT r.repository_id, r.repo_index, r.purpose, c.display_name, a.outcome, a.error_code,
+            CASE WHEN r.reconciliation_outcome = 'partial' THEN r.observed ->> 'reason' END AS incomplete_reason,
             ${EPOCH_MS('r.created_at')} AS registered, ${EPOCH_MS('a.observed_at')} AS last_read,
             (SELECT n.node_id FROM nodes.nodes n
               WHERE n.server_id = c.server_id AND n.state IN ('active', 'degraded')
@@ -328,6 +339,7 @@ async function readRepositories(q: Queryable): Promise<RepositoryFacts[]> {
       lastOutcome:
         outcome === 'ok' || outcome === 'partial' || outcome === 'failed' ? outcome : null,
       lastError: row.textOrNull('error_code'),
+      incompleteReason: row.textOrNull('incomplete_reason'),
       lastCompleteReadMs: msOrNull(row, 'last_complete'),
       newestBackupMs: backups[0]?.[1] ?? null,
       nextBackupDueMs: nextBackupDue(backups, cronsOf(row.json('schedules'), repositoryId)),

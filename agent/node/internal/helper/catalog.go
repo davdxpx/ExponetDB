@@ -2,6 +2,8 @@ package helper
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -162,10 +164,8 @@ func stanzaState(code int) string {
 
 var pgbrKinds = map[string]string{"full": "full", "diff": "differential", "incr": "incremental"}
 
-// pgbrListResult is backup.list@1's result for a pgBackRest stanza.
-// gaps holds the gap ends of each archive id the node could list (VC-005); an archive missing
-// from it is reported without gapEnds (not listed), never as continuous.
-func pgbrListResult(s *pgbrStanza, engineVersion string, gaps map[string][]string) canon.Object {
+// stanzaValue states the stanza as both majors of backup.list report it.
+func (s *pgbrStanza) stanzaValue() canon.Value {
 	sysid := canon.Value(canon.Null{})
 	if id := s.systemID(); id != "" {
 		sysid = canon.String(id)
@@ -174,7 +174,41 @@ func pgbrListResult(s *pgbrStanza, engineVersion string, gaps map[string][]strin
 	if s.Cipher == "aes-256-cbc" || s.Cipher == "none" {
 		cipher = s.Cipher
 	}
-	message := Redact(s.Status.Message, 256)
+	return canon.Object{
+		{Name: "status", Value: canon.String(stanzaState(s.Status.Code))},
+		{Name: "message", Value: canon.String(Redact(s.Status.Message, 256))},
+		{Name: "systemIdentifier", Value: sysid},
+		{Name: "cipher", Value: canon.String(cipher)},
+	}
+}
+
+// entry is one backup of the engine's list; false for one the agent cannot read (an unknown
+// kind, label or time), which is counted and never passed through.
+func (s *pgbrStanza) entry(b pgbrBackup) (canon.Object, bool) {
+	kind, ok := pgbrKinds[b.Type]
+	if !ok || !labelRE.MatchString(b.Label) || b.Timestamp.Start <= 0 {
+		return nil, false
+	}
+	return canon.Object{
+		{Name: "label", Value: canon.String(b.Label)},
+		{Name: "kind", Value: canon.String(kind)},
+		{Name: "startedAt", Value: unixTime(b.Timestamp.Start)},
+		{Name: "finishedAt", Value: unixTime(b.Timestamp.Stop)},
+		{Name: "lsnStart", Value: optPattern(lsnRE, b.LSN.Start, true)},
+		{Name: "lsnStop", Value: optPattern(lsnRE, b.LSN.Stop, true)},
+		{Name: "walStart", Value: optPattern(segmentRE, b.Archive.Start, true)},
+		{Name: "sizeBytes", Value: optBytes(b.Info.Size)},
+		{Name: "repositorySizeBytes", Value: optBytes(b.Info.Repository.Size)},
+		{Name: "postgresMajor", Value: s.major(b.Database.ID)},
+		{Name: "error", Value: canon.Bool(b.Error != nil && *b.Error)},
+	}, true
+}
+
+// pgbrListResult is backup.list@1's result for a pgBackRest stanza.
+// gaps holds the gap ends of each archive id the node could list (VC-005); an archive missing
+// from it is reported without gapEnds (not listed), never as continuous. Its one truncated flag
+// does not say what was cut; backup.list@2 (pgbrCatalog) reports everything in pages.
+func pgbrListResult(s *pgbrStanza, engineVersion string, gaps map[string][]string) canon.Object {
 	backups := canon.Array{}
 	list := s.Backup
 	truncated := false
@@ -182,24 +216,12 @@ func pgbrListResult(s *pgbrStanza, engineVersion string, gaps map[string][]strin
 		list, truncated = list[len(list)-1000:], true
 	}
 	for _, b := range list {
-		kind, ok := pgbrKinds[b.Type]
-		if !ok || !labelRE.MatchString(b.Label) || b.Timestamp.Start <= 0 {
+		entry, ok := s.entry(b)
+		if !ok {
 			truncated = true
 			continue
 		}
-		backups = append(backups, canon.Object{
-			{Name: "label", Value: canon.String(b.Label)},
-			{Name: "kind", Value: canon.String(kind)},
-			{Name: "startedAt", Value: unixTime(b.Timestamp.Start)},
-			{Name: "finishedAt", Value: unixTime(b.Timestamp.Stop)},
-			{Name: "lsnStart", Value: optPattern(lsnRE, b.LSN.Start, true)},
-			{Name: "lsnStop", Value: optPattern(lsnRE, b.LSN.Stop, true)},
-			{Name: "walStart", Value: optPattern(segmentRE, b.Archive.Start, true)},
-			{Name: "sizeBytes", Value: optBytes(b.Info.Size)},
-			{Name: "repositorySizeBytes", Value: optBytes(b.Info.Repository.Size)},
-			{Name: "postgresMajor", Value: s.major(b.Database.ID)},
-			{Name: "error", Value: canon.Bool(b.Error != nil && *b.Error)},
-		})
+		backups = append(backups, entry)
 	}
 	archive := canon.Array{}
 	for _, a := range s.Archive {
@@ -227,12 +249,7 @@ func pgbrListResult(s *pgbrStanza, engineVersion string, gaps map[string][]strin
 	}
 	return canon.Object{
 		{Name: "engineVersion", Value: versionValue(engineVersion)},
-		{Name: "stanza", Value: canon.Object{
-			{Name: "status", Value: canon.String(stanzaState(s.Status.Code))},
-			{Name: "message", Value: canon.String(message)},
-			{Name: "systemIdentifier", Value: sysid},
-			{Name: "cipher", Value: canon.String(cipher)},
-		}},
+		{Name: "stanza", Value: s.stanzaValue()},
 		{Name: "backups", Value: backups},
 		{Name: "archive", Value: archive},
 		{Name: "truncated", Value: canon.Bool(truncated)},
@@ -277,47 +294,67 @@ func resticTime(s string) canon.Value {
 	return canon.String(t.UTC().Format(time.RFC3339Nano))
 }
 
-// resticListResult is backup.list@1's result for a restic repository: the
-// snapshots ExponetDB's runs tagged, as logical backups.
-func resticListResult(out []byte, version string) (canon.Object, error) {
+// parseResticSnapshots reads the snapshots ExponetDB's runs tagged, oldest first.
+func parseResticSnapshots(out []byte) ([]resticSnapshot, error) {
 	var snaps []resticSnapshot
 	if err := json.Unmarshal(out, &snaps); err != nil {
 		return nil, err
 	}
-	sort.SliceStable(snaps, func(i, j int) bool { return snaps[i].Time < snaps[j].Time })
+	// The id decides between equal times: every page of backup.list@2 needs the same order.
+	sort.SliceStable(snaps, func(i, j int) bool {
+		if snaps[i].Time != snaps[j].Time {
+			return snaps[i].Time < snaps[j].Time
+		}
+		return snaps[i].ID < snaps[j].ID
+	})
+	return snaps, nil
+}
+
+// entry is a snapshot as a logical backup; false for one the agent cannot read.
+func (s resticSnapshot) entry() (canon.Object, bool) {
+	started := resticTime(s.Time)
+	if _, isNull := started.(canon.Null); isNull || !snapshotRE.MatchString(s.ID) {
+		return nil, false
+	}
+	finished, size := canon.Value(canon.Null{}), canon.Value(canon.Null{})
+	if s.Summary != nil {
+		finished = resticTime(s.Summary.BackupEnd)
+		size = optBytes(s.Summary.TotalBytesProcessed)
+	}
+	return canon.Object{
+		{Name: "label", Value: canon.String(s.ID)},
+		{Name: "kind", Value: canon.String("logical")},
+		{Name: "startedAt", Value: started},
+		{Name: "finishedAt", Value: finished},
+		{Name: "lsnStart", Value: canon.Null{}},
+		{Name: "lsnStop", Value: canon.Null{}},
+		{Name: "walStart", Value: canon.Null{}},
+		{Name: "sizeBytes", Value: size},
+		{Name: "repositorySizeBytes", Value: canon.Null{}},
+		{Name: "postgresMajor", Value: canon.Null{}},
+		{Name: "error", Value: canon.Bool(false)},
+	}, true
+}
+
+// resticListResult is backup.list@1's result for a restic repository: the
+// snapshots ExponetDB's runs tagged, as logical backups.
+func resticListResult(out []byte, version string) (canon.Object, error) {
+	snaps, err := parseResticSnapshots(out)
+	if err != nil {
+		return nil, err
+	}
 	truncated := false
 	if len(snaps) > 1000 {
 		snaps, truncated = snaps[len(snaps)-1000:], true
 	}
 	backups := canon.Array{}
 	for _, s := range snaps {
-		started := resticTime(s.Time)
-		if !snapshotRE.MatchString(s.ID) {
+		entry, ok := s.entry()
+		if !ok {
 			truncated = true
 			continue
 		}
-		if _, isNull := started.(canon.Null); isNull {
-			truncated = true
-			continue
-		}
-		finished, size := canon.Value(canon.Null{}), canon.Value(canon.Null{})
-		if s.Summary != nil {
-			finished = resticTime(s.Summary.BackupEnd)
-			size = optBytes(s.Summary.TotalBytesProcessed)
-		}
-		backups = append(backups, canon.Object{
-			{Name: "label", Value: canon.String(s.ID)},
-			{Name: "kind", Value: canon.String("logical")},
-			{Name: "startedAt", Value: started},
-			{Name: "finishedAt", Value: finished},
-			{Name: "lsnStart", Value: canon.Null{}},
-			{Name: "lsnStop", Value: canon.Null{}},
-			{Name: "walStart", Value: canon.Null{}},
-			{Name: "sizeBytes", Value: size},
-			{Name: "repositorySizeBytes", Value: canon.Null{}},
-			{Name: "postgresMajor", Value: canon.Null{}},
-			{Name: "error", Value: canon.Bool(false)},
-		})
+		backups = append(backups, entry)
 	}
 	return canon.Object{
 		{Name: "engineVersion", Value: versionValue(version)},
@@ -326,6 +363,126 @@ func resticListResult(out []byte, version string) (canon.Object, error) {
 		{Name: "archive", Value: canon.Array{}},
 		{Name: "truncated", Value: canon.Bool(truncated)},
 	}, nil
+}
+
+// ----- backup.list@2 -----
+
+// The page sizes of backup.list@2 (contracts BACKUP_LIST_PAGE): one result stays well below the
+// 1 MiB a helper answer and a job statement may hold.
+const (
+	listPageBackups = 500
+	listPageGaps    = 2000
+	listMaxArchives = 64
+)
+
+// catalogList is a repository's whole list, from which backup.list@2 answers one page.
+type catalogList struct {
+	engineVersion  string
+	stanza         canon.Value
+	backups        canon.Array
+	unreadBackups  int
+	archive        canon.Array
+	unreadArchives int
+	gaps           canon.Array
+	// archiveState is what the digest covers of each archive: its id and whether it was listed.
+	archiveState canon.Array
+}
+
+// pgbrCatalog is the whole list of a pgBackRest stanza; gaps has an entry (also an empty one) for
+// each archive id the node could list.
+func pgbrCatalog(s *pgbrStanza, engineVersion string, gaps map[string][]walGap) *catalogList {
+	c := &catalogList{engineVersion: engineVersion, stanza: s.stanzaValue(),
+		backups: canon.Array{}, archive: canon.Array{}, gaps: canon.Array{}, archiveState: canon.Array{}}
+	for _, b := range s.Backup {
+		if entry, ok := s.entry(b); ok {
+			c.backups = append(c.backups, entry)
+		} else {
+			c.unreadBackups++
+		}
+	}
+	list := s.Archive
+	if len(list) > listMaxArchives {
+		// The engine lists the oldest first; the newest are the ones new backups need.
+		c.unreadArchives = len(list) - listMaxArchives
+		list = list[c.unreadArchives:]
+	}
+	for _, a := range list {
+		id := canon.Member{Name: "id", Value: canon.String(bounded(a.ID, 32))}
+		found, listed := gaps[a.ID]
+		c.archive = append(c.archive, canon.Object{id,
+			{Name: "min", Value: optPattern(segmentRE, a.Min, true)},
+			{Name: "max", Value: optPattern(segmentRE, a.Max, true)},
+			{Name: "listed", Value: canon.Bool(listed)}})
+		c.archiveState = append(c.archiveState, canon.Object{id, {Name: "listed", Value: canon.Bool(listed)}})
+		for _, g := range found {
+			c.gaps = append(c.gaps, canon.Object{
+				{Name: "archiveId", Value: id.Value},
+				{Name: "before", Value: canon.String(g.before)},
+				{Name: "after", Value: canon.String(g.after)}})
+		}
+	}
+	return c
+}
+
+// resticCatalog is the whole list of a restic repository; it has no WAL archive.
+func resticCatalog(out []byte, version string) (*catalogList, error) {
+	snaps, err := parseResticSnapshots(out)
+	if err != nil {
+		return nil, err
+	}
+	c := &catalogList{engineVersion: version, stanza: canon.Null{},
+		backups: canon.Array{}, archive: canon.Array{}, gaps: canon.Array{}, archiveState: canon.Array{}}
+	for _, s := range snaps {
+		if entry, ok := s.entry(); ok {
+			c.backups = append(c.backups, entry)
+		} else {
+			c.unreadBackups++
+		}
+	}
+	return c, nil
+}
+
+// digest names the state of the list: two pages belong together only when it is equal. An
+// archive's oldest and newest segment are left out: the newest moves with every segment archived.
+func (c *catalogList) digest() (string, error) {
+	data, err := canon.Canonicalize(canon.Object{
+		{Name: "archive", Value: c.archiveState},
+		{Name: "backups", Value: c.backups},
+		{Name: "gaps", Value: c.gaps},
+		{Name: "stanza", Value: c.stanza},
+		{Name: "unreadArchives", Value: canon.Number(c.unreadArchives)},
+		{Name: "unreadBackups", Value: canon.Number(c.unreadBackups)},
+	})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+// page is backup.list@2's result: the entries from each offset on, up to the page size.
+func (c *catalogList) page(backupOffset, gapOffset int) (canon.Object, error) {
+	digest, err := c.digest()
+	if err != nil {
+		return nil, err
+	}
+	return canon.Object{
+		{Name: "engineVersion", Value: versionValue(c.engineVersion)},
+		{Name: "stanza", Value: c.stanza},
+		{Name: "catalogDigest", Value: canon.String(digest)},
+		{Name: "backupsTotal", Value: canon.Number(len(c.backups))},
+		{Name: "gapsTotal", Value: canon.Number(len(c.gaps))},
+		{Name: "unreadBackups", Value: canon.Number(c.unreadBackups)},
+		{Name: "unreadArchives", Value: canon.Number(c.unreadArchives)},
+		{Name: "backups", Value: slice(c.backups, backupOffset, listPageBackups)},
+		{Name: "archive", Value: c.archive},
+		{Name: "gaps", Value: slice(c.gaps, gapOffset, listPageGaps)},
+	}, nil
+}
+
+func slice(list canon.Array, offset, size int) canon.Array {
+	from := min(max(offset, 0), len(list))
+	return append(canon.Array{}, list[from:min(from+size, len(list))]...)
 }
 
 // ----- retention (backup.expire@1) -----

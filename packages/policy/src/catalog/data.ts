@@ -9,8 +9,10 @@ import type { Rule } from '../rules.ts'
  * policy settings plan; the frozen registry is untouched.
  *
  * `mode`: `by_tier` (the default: people read every tier, agents only
- * non-production), `enabled`, `humans_only` (agents read no rows) or
- * `disabled` (nobody does). An unknown tier counts as production. An agent
+ * non-production), `enabled`, `agents_restricted` (people read as before, an
+ * agent reads as the role `exponetdb_agent`, which sees only the columns the
+ * database grants it), `humans_only` (agents read no rows) or `disabled`
+ * (nobody does). An unknown tier counts as production. An agent
  * is every caller that is not a person through the Web App or the
  * first-party CLI: an MCP client, a service account, an API key, CI. A
  * scope never lifts it: `data.read:prod` on a `humans_only` target is
@@ -21,7 +23,13 @@ import type { Rule } from '../rules.ts'
  * (which no MCP client ever holds). Reported in the rule's facts so the
  * read path masks with the same effective setting the decision used.
  */
-export const DATA_READ_MODES = ['by_tier', 'enabled', 'humans_only', 'disabled'] as const
+export const DATA_READ_MODES = [
+  'by_tier',
+  'enabled',
+  'agents_restricted',
+  'humans_only',
+  'disabled',
+] as const
 export type DataReadMode = (typeof DATA_READ_MODES)[number]
 
 const PART = '[A-Za-z_*][A-Za-z0-9_$*]{0,62}'
@@ -42,9 +50,9 @@ export function validDataReadParams(params: JsonObject): boolean {
 
 export const dataRead: Rule = {
   id: 'data.read',
-  version: 1,
+  version: 2,
   description:
-    'Who may read rows of a target (OD-13): by tier people read everywhere and agents only non-production; humans_only keeps agents out, disabled keeps everyone out.',
+    'Who may read rows of a target (OD-13): by tier people read everywhere and agents only non-production; agents_restricted limits agents to the columns granted to exponetdb_agent, humans_only keeps agents out, disabled keeps everyone out.',
   appliesTo: ['query.run', 'query.explain'],
   severity: 'deny',
   overridableByBreakGlass: false,
@@ -62,7 +70,13 @@ export const dataRead: Rule = {
       mode === 'by_tier' ? (request.subject.tier === 'nonprod' ? 'enabled' : 'humans_only') : mode
     const p = request.principal
     const agent = p.kind !== 'human' || (p.client !== 'web' && p.client !== 'cli')
-    const facts = { mode, effective, agent, sensitiveColumns: sensitive }
+    const facts = {
+      mode,
+      effective,
+      agent,
+      restricted: agent && effective === 'agents_restricted',
+      sensitiveColumns: sensitive,
+    }
     if (effective === 'disabled') {
       return {
         result: 'fail',

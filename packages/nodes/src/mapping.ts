@@ -62,6 +62,19 @@ function localClusters(value: JsonValue): ServedNode['clusters'] {
   )
 }
 
+/** What the node offered in its last hello, whether or not it answers right now. */
+export async function offeredCapabilities(
+  q: Queryable,
+  nodeId: string,
+): Promise<ServedNode['capabilities']> {
+  const { rows } = await q.query(
+    'nodes.mapping.offered',
+    `SELECT capabilities FROM nodes.nodes WHERE node_id = $1`,
+    [nodeId],
+  )
+  return capabilityKeys(json(rows[0]?.json('capabilities') ?? []))
+}
+
 /**
  * The node that serves a server (or the named node), refused when it cannot
  * take a job now: revoked (`NODE_REVOKED`), not bound or without a

@@ -431,6 +431,15 @@ export type NodeAnswers = (
   job: SimulatedJob,
 ) => JsonObject | NodeFailure | 'hold' | Promise<JsonObject | NodeFailure | 'hold'>
 
+type Completion = Parameters<AgentGateway['complete']>[2]
+
+export interface SimulatedNodeOptions {
+  /** Capability keys the node does not offer (an older agent). */
+  readonly without?: readonly string[]
+  /** The reason the node rejects a job with before it starts it, as an agent that cannot run any. */
+  readonly rejects?: () => string | undefined
+}
+
 export interface SimulatedNode {
   readonly nodeId: string
   readonly presented: Presented
@@ -458,6 +467,7 @@ export async function simulatedNode(
   keyring: Keyring,
   w: World,
   answers: NodeAnswers,
+  options: SimulatedNodeOptions = {},
 ): Promise<SimulatedNode> {
   const clock = { nowMs: () => Date.now() }
   const worker = storeOf(db, 'exdb_worker')
@@ -539,10 +549,12 @@ export async function simulatedNode(
       nodeId,
       agentVersion: '1.0.0',
       protocolMajors: [1],
-      capabilities: NODE_CAPABILITY_KEYS.map((key) => {
-        const [name, major] = key.split('@')
-        return { name, major: Number(major) }
-      }),
+      capabilities: NODE_CAPABILITY_KEYS.filter((key) => !options.without?.includes(key)).map(
+        (key) => {
+          const [name, major] = key.split('@')
+          return { name, major: Number(major) }
+        },
+      ),
       clusters: [
         {
           localName: '17/main',
@@ -602,17 +614,7 @@ export async function simulatedNode(
     const capability = envelope['capability']
     const key = isJsonObject(capability) ? `${capability['name']}@${capability['major']}` : '?'
     claimed.push(key)
-    if (node.refusing !== undefined) {
-      const refusal = {
-        jobId,
-        nodeId,
-        finishedAt: new Date().toISOString(),
-        outcome: 'rejected' as const,
-        rejectionReason: node.refusing,
-        result: null,
-        steps: [],
-        outputExcerpt: null,
-      }
+    const state = async (unsigned: Omit<Completion, 'nodeSignature'>) => {
       const value = signResult(
         nsk,
         {
@@ -621,11 +623,24 @@ export async function simulatedNode(
           jobId,
           argsHash: String(envelope['argsHash']),
         },
-        refusal,
+        unsigned,
       )
       await gateway.complete(presented, jobId, {
-        ...refusal,
+        ...unsigned,
         nodeSignature: { alg: 'Ed25519' as const, value },
+      })
+    }
+    const rejectionReason = node.refusing ?? options.rejects?.()
+    if (rejectionReason !== undefined) {
+      await state({
+        jobId,
+        nodeId,
+        finishedAt: new Date().toISOString(),
+        outcome: 'rejected',
+        rejectionReason: rejectionReason as Completion['rejectionReason'],
+        result: null,
+        steps: [],
+        outputExcerpt: null,
       })
       return
     }
@@ -692,15 +707,7 @@ export async function simulatedNode(
             steps: [],
             outputExcerpt: null,
           }
-    const value = signResult(
-      nsk,
-      { installationId: db.installationId, nodeId, jobId, argsHash: String(envelope['argsHash']) },
-      unsigned,
-    )
-    await gateway.complete(presented, jobId, {
-      ...unsigned,
-      nodeSignature: { alg: 'Ed25519' as const, value },
-    })
+    await state(unsigned)
   }
   const node: SimulatedNode = {
     nodeId,

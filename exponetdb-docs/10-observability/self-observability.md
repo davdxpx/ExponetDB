@@ -248,11 +248,11 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
 | `node_unreachable` | the node agent sent no heartbeat for 2 minutes | critical |
 | `node_refuses_jobs` | the agent is connected and refuses jobs, for example because its journal is full or damaged or its clock is not trusted | critical |
 | `node_jobs_unanswered` | the agent is connected and leaves jobs unanswered for 2 minutes, or connects again and again while the jobs of several operations run out (then the alert takes about 20 to 40 minutes, longer with more storages) | critical |
-| `capability_failing` | a job ExponetDB runs by itself (`backup.list@1`, `wal.archive_status@1`) failed twice in a row for the same cluster | warning |
+| `capability_failing` | a job ExponetDB runs by itself (`backup.list`, `wal.archive_status`) failed twice in a row for the same cluster | warning |
 | `backup_storage_unreadable`, `backup_storage_mismatch` | the last read the storage itself answered failed, or it holds another database cluster. A job that expired, was refused or interrupted, or found no helper says nothing about the storage | critical |
 | `backup_list_stale` | the last good read of the storage is older than 15 minutes | warning |
-| `backup_list_incomplete` | the storage was only partly read for 30 minutes | warning |
-| `backup_too_old` | the next backup, with the time a backup usually takes, is 2 hours overdue by the backup policy or, without one, by the rhythm of the last backups; or a storage has no backup 26 hours after it was added | critical |
+| `backup_list_incomplete` | the storage was only partly read for 30 minutes; the alert names what is missing ([reasons](../09-backups-and-restore/architecture.md#3-catalog)) | warning |
+| `backup_too_old` | the next backup, with the time a backup usually takes, is 2 hours overdue by the backup policy or, without one, by the rhythm of the last backups; or a storage has no backup 26 hours after it was added. Not judged while the newest backups may be missing from the list | critical |
 | `restore_drill_due` | the drill findings of the cluster: failed, overdue, never run | critical when failed, else warning |
 | `node_certificate_expiring` | the node's certificate ends within 12 hours | critical |
 | `clock_skewed` | the clock of a node, or of the worker, is more than 30 s from the Control Store's | warning |

@@ -440,10 +440,11 @@ completed, and the capability's reconciliation decides (§ protocol).
   more. Wave 5 sent jobs on demand only. A full journal refuses a new job
   without breaking (`journal_corrupt`, a delivery rejection, and the reason
   in heartbeats) until compaction frees space.
-  **[OBSERVED]** (`reos-db-01`, 2026-12-09) The periodic backup catalog
-  refresh (`backup.list@1` every 5 minutes, OD-73) filled the journal
-  43 days after enrollment, and it never freed itself: no job was accepted
-  any more, so the highest accepted `issuedAt` and with it the cutoff
+  **[OBSERVED]** (2026-12-17) The periodic backup catalog refresh (every
+  5 minutes, OD-73; one read of the archive status and one list per
+  repository) fills a journal of this size in about seven weeks with two
+  repositories (864 jobs a day), in ten with one. It then
+  never freed itself: no job was accepted any more, so the highest accepted `issuedAt` and with it the cutoff
   stopped moving, and compaction (daily, the first a day after the start)
   had nothing old enough to drop.
   **[DECIDED]** (fix of 2026-12-18) Settled reads and plans are kept
@@ -456,7 +457,7 @@ completed, and the capability's reconciliation decides (§ protocol).
   when a job meets a full journal, at the next turn (at most hourly); a
   compaction that would not bring the file under its cap leaves it as it is
   (`journal_full`, never a rewritten file the next open refuses as
-  corrupt). At one read every 5 minutes the 7 days take about 2,000 jobs.
+  corrupt). With one repository the 7 days take about 4,000 jobs, with two 6,000.
 - **One process per state directory** **[DECIDED]** (Wave 5 review): `run`
   and `enroll` take an exclusive `flock` on `<state>/lock` and refuse to
   start while another process holds it, so two agents can never journal or
@@ -510,14 +511,17 @@ architecture (linux amd64 and arm64, version and commit built in,
 reproducible, never with the e2e test seams), the systemd units, the
 `sysusers.d` file and the installation runbook, with a `SHA256SUMS` file
 over all of it (`agent/node/packaging/build.sh`;
-[`node-runbook.md`](../12-operations/node-runbook.md)).
+[`node-runbook.md`](../12-operations/node-runbook.md)). Since 2026-12-22 every
+published release carries them as one archive per architecture with a bill of
+materials, checksums and an attestation of their origin
+([versioning.md §8](../12-operations/versioning.md#8-images-and-deployment)).
 
 **[PLANNED]** (after Wave 5; no release PKI yet, a residual in the
 [G5 record](../14-roadmap/gates/5.md#9-open-for-the-owner))
 
 - Distributed as a `.deb` (Ubuntu 24.04 on `reos-db-01`), signed, from an
-  ExponetDB package repository (or a release artifact with checksum and
-  signature), with an SBOM.
+  ExponetDB package repository (or a release artifact with a signature the
+  host checks).
 - Installation is an OS-level action outside ExponetDB (runbook or provisioning
   tool): install package, place `config.json` (§4), run `exponetdb-node
   enroll --token-file -` with the token on standard input. ExponetDB never

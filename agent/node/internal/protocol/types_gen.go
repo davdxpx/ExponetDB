@@ -85,6 +85,14 @@ type CapBackupListArgs struct {
 	Repository BackupRepositoryRef `json:"repository"`
 }
 
+// CapBackupListArgs2 is part of an exponetdb.node/v1 message.
+type CapBackupListArgs2 struct {
+	BackupOffset int64               `json:"backupOffset"`
+	Cluster      ClusterRef          `json:"cluster"`
+	GapOffset    int64               `json:"gapOffset"`
+	Repository   BackupRepositoryRef `json:"repository"`
+}
+
 // CapBackupListResult is part of an exponetdb.node/v1 message.
 type CapBackupListResult struct {
 	Archive []CapBackupListResultArchiveItem `json:"archive"`
@@ -94,6 +102,86 @@ type CapBackupListResult struct {
 	// pgBackRest only.
 	Stanza    *CapBackupListResultStanza `json:"stanza"`
 	Truncated bool                       `json:"truncated"`
+}
+
+// CapBackupListResult2 is part of an exponetdb.node/v1 message.
+type CapBackupListResult2 struct {
+	Archive      []CapBackupListResult2ArchiveItem `json:"archive"`
+	Backups      []CapBackupListResult2Backup      `json:"backups"`
+	BackupsTotal int64                             `json:"backupsTotal"`
+	// Over the whole list (backups, archive ids, gaps), not the page: pages with
+	// another digest belong to another state of the repository. The newest
+	// segment is left out, because it moves with every archived segment.
+	CatalogDigest string `json:"catalogDigest"`
+	// Engine version of the node.
+	EngineVersion *string                   `json:"engineVersion"`
+	Gaps          []CapBackupListResult2Gap `json:"gaps"`
+	GapsTotal     int64                     `json:"gapsTotal"`
+	// pgBackRest only.
+	Stanza *CapBackupListResult2Stanza `json:"stanza"`
+	// Archive ids beyond the ones in `archive`.
+	UnreadArchives int64 `json:"unreadArchives"`
+	// Entries the engine lists that the agent could not read (an unknown kind,
+	// label or time); they are in no page.
+	UnreadBackups int64 `json:"unreadBackups"`
+}
+
+// CapBackupListResult2ArchiveItem is part of an exponetdb.node/v1 message.
+type CapBackupListResult2ArchiveItem struct {
+	// Archive id (major-version and history id).
+	ID string `json:"id"`
+	// Whether the node could list the segments; without it the archive is not
+	// proven continuous.
+	Listed bool `json:"listed"`
+	// Newest WAL segment.
+	Max *string `json:"max"`
+	// Oldest WAL segment.
+	Min *string `json:"min"`
+}
+
+// CapBackupListResult2Backup is part of an exponetdb.node/v1 message.
+type CapBackupListResult2Backup struct {
+	Error bool `json:"error"`
+	// RFC 3339, UTC (Z).
+	FinishedAt *string `json:"finishedAt"`
+	// One of: "full", "differential", "incremental", "logical".
+	Kind string `json:"kind"`
+	// pgBackRest label or restic snapshot id.
+	Label string `json:"label"`
+	// Pattern: ^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$
+	LsnStart *string `json:"lsnStart"`
+	// Pattern: ^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$
+	LsnStop             *string `json:"lsnStop"`
+	PostgresMajor       *int64  `json:"postgresMajor"`
+	RepositorySizeBytes *int64  `json:"repositorySizeBytes"`
+	SizeBytes           *int64  `json:"sizeBytes"`
+	// RFC 3339, UTC (Z).
+	StartedAt string `json:"startedAt"`
+	// First WAL segment.
+	WALStart *string `json:"walStart"`
+}
+
+// CapBackupListResult2Gap is part of an exponetdb.node/v1 message.
+type CapBackupListResult2Gap struct {
+	// The first segment present after the missing ones.
+	After string `json:"after"`
+	// The archive id with the gap.
+	ArchiveID string `json:"archiveId"`
+	// The last segment present before the missing ones.
+	Before string `json:"before"`
+}
+
+// CapBackupListResult2Stanza is part of an exponetdb.node/v1 message.
+// pgBackRest only.
+type CapBackupListResult2Stanza struct {
+	// One of: "aes-256-cbc", "none", "unknown".
+	Cipher string `json:"cipher"`
+	// The engine status text (redacted on the host).
+	Message string `json:"message"`
+	// One of: "ok", "missing", "error".
+	Status string `json:"status"`
+	// PostgreSQL system_identifier (uint64 as decimal text).
+	SystemIdentifier *string `json:"systemIdentifier"`
 }
 
 // CapBackupListResultArchiveItem is part of an exponetdb.node/v1 message.
@@ -1827,6 +1915,7 @@ var CapabilityKeys = []string{
 	"agent.diagnostics@2",
 	"backup.expire@1",
 	"backup.list@1",
+	"backup.list@2",
 	"backup.run@1",
 	"backup.timers@1",
 	"backup.verify@1",
@@ -1877,6 +1966,8 @@ func NewCapabilityArgs(key string) (any, bool) {
 		return &CapBackupExpireArgs{}, true
 	case "backup.list@1":
 		return &CapBackupListArgs{}, true
+	case "backup.list@2":
+		return &CapBackupListArgs2{}, true
 	case "backup.run@1":
 		return &CapBackupRunArgs{}, true
 	case "backup.timers@1":
@@ -1967,6 +2058,8 @@ func NewCapabilityResult(key string) (any, bool) {
 		return &CapRunStartedResult{}, true
 	case "backup.list@1":
 		return &CapBackupListResult{}, true
+	case "backup.list@2":
+		return &CapBackupListResult2{}, true
 	case "backup.run@1":
 		return &CapRunStartedResult{}, true
 	case "backup.timers@1":

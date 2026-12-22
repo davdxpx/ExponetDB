@@ -457,10 +457,12 @@ export function lowersSafety(
   }
   if (ruleId === 'data.read') {
     // Tighter to looser: disabled, humans_only, by_tier, enabled; fewer masked columns loosen.
+    // by_tier and agents_restricted each loosen the other on one tier, so either way counts.
     const rank: Readonly<Record<string, number>> = {
       disabled: 3,
       humans_only: 2,
       by_tier: 1,
+      agents_restricted: 1,
       enabled: 0,
     }
     const keys = new Set([...Object.keys(before), ...Object.keys(after)])
@@ -472,7 +474,7 @@ export function lowersSafety(
         const a = rank[was]
         const b = rank[now]
         if (a === undefined || b === undefined) return null
-        lowers ||= b < a
+        lowers ||= b < a || (b === a && was !== now)
       } else if (key === 'sensitiveColumns' && Array.isArray(was) && Array.isArray(now)) {
         lowers ||= was.some((c) => !now.includes(c))
       } else {

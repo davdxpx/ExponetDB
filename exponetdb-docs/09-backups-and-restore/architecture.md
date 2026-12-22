@@ -76,12 +76,33 @@ Rules:
 | `backup_repositories` (`bkr_`) | cluster, engine, engine version, location (bucket/path, provider), encryption key reference (never the key), lock retention, credentials reference, health (`ok`/`degraded`/`failed` + checked_at) |
 | `backup_policies` | cluster, schedule per kind (full, incremental/differential, logical), retention per kind, `archive_timeout`, RPO/RTO objectives per environment, drill cadence |
 | `backups` (`bkp_`) | repository, engine label, kind, started/finished, LSN start/stop, timeline, size, PostgreSQL major, `system_identifier`, databases contained (logical), verification state + time, source operation |
-| `wal_coverage` | repository, timeline, earliest and latest archived LSN and time, gaps (**[DECIDED]** VC-005, 2026-11-02: the node lists the archive's segment names with `pgbackrest repo-ls`, since pgBackRest reports only the oldest and newest segment, and `backup.list@1` reports `gapEnds` per archive id; a listing the node could not make keeps the gaps known before and adds an `unlisted` end at the newest segment, so nothing before it counts as continuous, also on a first listing, and `backup.verify` fails on it (VC-005 review: the listing may hold 64 MiB, about 600,000 segments, not the default 1 MiB; the newest 64 gaps are kept; a log's missing last segment is found from the segment count per log, the smallest power of two above the highest segment number listed); `wal_gap` and `walContinuous` follow from them); **[DECIDED]** VC-062, 2026-11-02: the time the archive reaches is the archiver's `lastArchivedAt` from `wal.archive_status@1` when this repository holds the archiver's last segment in its current archive id (the highest database id; never an older major's archive id after a `stanza-upgrade`, whose WAL names restart) as its newest, or below it as a lower bound; never a segment it does not hold, another timeline or a future time, and `backup.catalog.refresh` reads `wal.archive_status@1` itself before it lists, so a refresh alone makes a point in time selectable; without a time a point-in-time selection is refused `archive_time_unknown` (run a refresh), never `no_backup_selectable`) |
+| `wal_coverage` | repository, timeline, earliest and latest archived LSN and time, gaps (**[DECIDED]** VC-005, 2026-11-02: the node lists the archive's segment names with `pgbackrest repo-ls`, since pgBackRest reports only the oldest and newest segment, and `backup.list@2` reports every gap with the segment before and after it (`@1`: `gapEnds` per archive id, the newest 64); a listing the node could not make keeps the gaps known before and adds an `unlisted` end at the newest segment, so nothing before it counts as continuous, also on a first listing, and `backup.verify` fails on it (VC-005 review: the listing may hold 64 MiB, about 600,000 segments, not the default 1 MiB; all gaps of `backup.list@2` are kept and a view names the newest 64 with `gapCount`; a log's missing last segment is found from the segment count per log, the smallest power of two above the highest segment number listed); `wal_gap` and `walContinuous` follow from them); **[DECIDED]** VC-062, 2026-11-02: the time the archive reaches is the archiver's `lastArchivedAt` from `wal.archive_status@1` when this repository holds the archiver's last segment in its current archive id (the highest database id; never an older major's archive id after a `stanza-upgrade`, whose WAL names restart) as its newest, or below it as a lower bound; never a segment it does not hold, another timeline or a future time, and `backup.catalog.refresh` reads `wal.archive_status@1` itself before it lists, so a refresh alone makes a point in time selectable; without a time a point-in-time selection is refused `archive_time_unknown` (run a refresh), never `no_backup_selectable`) |
 | `restores` (`rst_`) | source (backup or point in time), destination, purpose (`drill`, `recovery`, `clone`), plan, timings per phase, verification results, disposal |
 
-The mirror is refreshed by `backup.list@1` after every backup job and on a
+The mirror is refreshed by `backup.list` after every backup job and on a
 schedule (the worker's `backups.catalog_refresh`, every 4 minutes, OD-73). A mirror entry without an engine catalog entry is a finding
 (finding `backup_catalog_divergence`), never silently trusted.
+
+**[DECIDED]** (2026-12-22) **The list is read completely, however long it
+is, or the read says what is missing.** The worker reads `backup.list@2` page
+by page until the announced totals are reached, and starts again (at most
+three attempts) when `catalogDigest` changed in between. A read that is not
+complete ends `partial`: nothing is marked `missing_in_engine`, the protection
+state treats the list as out of date, and the repository and the operation
+name the reason, each with its own next step:
+
+| Reason | Meaning |
+|---|---|
+| `entries_not_understood` | the engine lists entries the agent cannot read |
+| `too_many_archives` | more than 64 WAL archive ids |
+| `list_changed_while_read` | the repository changed during every attempt |
+| `list_too_long` | more than 200 pages |
+| `backups_over_limit`, `wal_gaps_over_limit`, `archives_over_limit` | an agent that offers only `backup.list@1` cut the list (1,000 backups, 64 gaps per archive id, 16 archive ids): update it |
+
+A read that failed ends `failed` with the node's or the repository's reason
+([`control-plane.md` §9.4](../07-node-agent/control-plane.md#94-execution-and-outcomes)).
+Only the repository's own reasons (`repository_missing`,
+`repository_unreadable`) say something about the repository.
 
 ## 4. Freshness, RPO and RTO as measured values
 
@@ -124,11 +145,11 @@ read the catalog mirror **after** a refresh younger than 10 minutes; a stale
 mirror counts as "no backup" for policy purposes. A refresh is the operation
 `backup.catalog.refresh`. **[DECIDED]** (OD-73, owner, 2026-11-09; supersedes the VC-038
 decision that only a person or a client starts one) The worker also starts it on its own: the
-task `backups.catalog_refresh` (every 5 minutes) plans and accepts one refresh as the system
+task `backups.catalog_refresh` (every 4 minutes) plans and accepts one refresh as the system
 actor (`system:worker`) for every cluster with a repository that is neither retired nor
 `external`, unless a refresh of that cluster is already open (a per-cluster lock and the open
 operation are checked first). The kind is `low` and read-only on the host (the engine's own
-catalog command, `wal.archive_status@1` and `backup.list@1`), so it needs no approval on any
+catalog command, `wal.archive_status@1` and `backup.list`), so it needs no approval on any
 tier; it runs through the worker's dispatch re-check like a person's refresh. A cluster whose
 node is offline or lacks the capability is skipped with the warning
 `backups.system_refresh_unreachable` and tried again on the next pass; any other failure

@@ -97,8 +97,8 @@ export const COMPONENTS: readonly ComponentSpec[] = [
     title: 'ExponetDB Node Agent',
     description: 'the node agent and its root helper (Go binaries, systemd units)',
     workspaceRoots: [],
-    // The runbook ships inside the release archive (packaging/build.sh).
-    extraPaths: ['agent/node/', 'exponetdb-docs/12-operations/node-runbook.md'],
+    // The runbook and the license ship inside the release archives (packaging/build.sh).
+    extraPaths: ['agent/node/', 'exponetdb-docs/12-operations/node-runbook.md', 'LICENSE'],
     versionFiles: [{ kind: 'plain', path: 'agent/node/VERSION' }],
     changelog: 'agent/node/CHANGELOG.md',
     automatic: true,

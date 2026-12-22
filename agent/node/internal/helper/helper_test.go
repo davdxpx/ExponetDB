@@ -169,6 +169,15 @@ func set(name string, v canon.Value) jobOpt {
 	}
 }
 
+// major signs the job for another major than the current one.
+func major(n int) jobOpt {
+	return func(e canon.Object) canon.Object {
+		v, _ := e.Get("capability")
+		name, _ := v.(canon.Object).Get("name")
+		return set("capability", canon.Object{{Name: "name", Value: name}, {Name: "major", Value: canon.Number(n)}})(e)
+	}
+}
+
 // major is the catalog's current major of a capability (the highest).
 func (e *env) major(name string) int {
 	for m := 9; m > 1; m-- {

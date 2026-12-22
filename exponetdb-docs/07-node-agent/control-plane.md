@@ -427,7 +427,7 @@ What a judged job means for the operation:
 | The job ends | Evidence | Outcome |
 |---|---|---|
 | `succeeded`, `nr1` valid, result in schema | ran | `applied`, then verification |
-| `failed`, `nr1` valid, no step named the capability's effect step | stopped before the effect point | `not_applied`: `PLAN_STALE` when the agent reports `precondition_failed`, otherwise `NODE_CAPABILITY_FAILED` with the agent's excerpt (redacted on the host) |
+| `failed`, `nr1` valid, no step named the capability's effect step | stopped before the effect point | `not_applied`: `PLAN_STALE` when the agent reports `precondition_failed`, otherwise `NODE_CAPABILITY_FAILED` with the reason |
 | `failed`, `nr1` valid, the effect step reported | may have changed the host | `unknown`, then reconciliation |
 | `rejected` for the job itself, `nr1` valid | did not run | `not_applied`: `CAPABILITY_UNAVAILABLE` (`capability_unsupported`, `capability_disabled`), `JOB_EXPIRED` (`expired`, `not_yet_valid`, `clock_untrusted`, `start_unacknowledged`), otherwise `NODE_CAPABILITY_FAILED` with the reason (`precondition_failed`: the instance is unmapped, unreachable or has another system identifier) |
 | `canceled`, `nr1` valid | did not run | `not_applied` |
@@ -463,6 +463,25 @@ and ending `OUTCOME_UNKNOWN`. Any other helper refusal is stated as
 `helper refused (<code>): <message>`, whose code is kept as `detail.reason`
 and proves nothing about the effect. Only the excerpt's start is read; a
 prefix in front of it (the run limit) leaves the job unknown.
+
+**[DECIDED]** (2026-12-22) Every `NODE_CAPABILITY_FAILED` names its reason
+(`nodeFailureReason`), a fixed token of `NODE_FAILURE_REASONS` in
+`packages/contracts`: the rejection reason (also of a delivery rejection, such
+as `journal_corrupt`), the helper's code, or what stopped the job
+(`helper_unavailable`, `run_limit`, `interrupted`, `result_invalid`,
+`statement_invalid`, `no_answer`, `worker_interrupted`); `capability_failed`
+when the node said no more. Each has its own next step
+([`error-model.md` §4.2](../02-control-plane/error-model.md#42-installation-preconditions-of-precondition_failed-maturation-dbx-2026-12-05)).
+The reason never changes what is proven: a delivery rejection still proves
+nothing about the host, and an operation that could have changed it is
+reconciled first. When reconciliation finds that nothing was applied although
+a job was sent, the operation ends with this code and reason; when the node
+cannot be asked either (it refuses every job), it stays `OUTCOME_UNKNOWN` in
+`needs_attention` with the reason and the step that lets it be asked again. A
+refused read ends with the code and reason at once. The agent's excerpt can name paths and is not shown;
+only its fixed beginning is recognized, so those texts in the agent
+(`agent.go`, `statement.go`, `helperclient`) change together with
+`excerptCause` in `packages/nodes`.
 
 **Reconciliation** (**[DECIDED]** Wave 5 Phase 5 review) never runs the apply
 job again, and never judges the host while the job, or an effect it began,

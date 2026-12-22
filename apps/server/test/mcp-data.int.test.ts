@@ -362,6 +362,52 @@ describe('data reads through /mcp and REST', () => {
     expect(person.body.rows).toEqual([['second']])
   })
 
+  it('agents_restricted: on production an agent reads granted columns only, a person everything', async () => {
+    const target = w.ids.productionTarget
+    const database = w.ids.productionDatabase
+    await runAsSuperuser(pg17, database, [
+      'GRANT SELECT (id) ON public.accounts TO exponetdb_agent',
+    ])
+    await w.planAndApply(
+      '/api/v1/policy-settings/plans',
+      {
+        scopeKind: 'target',
+        scopeId: target,
+        ruleId: 'data.read',
+        params: { mode: 'agents_restricted' },
+      },
+      { reauth: true },
+    )
+    try {
+      const ids = await prodAgent.call('sql_query', {
+        target,
+        sql: 'SELECT id FROM public.accounts ORDER BY id',
+      })
+      expect(ids.structuredContent?.['rows'], ids.content[0]?.text.slice(0, 300)).toEqual([
+        [1],
+        [2],
+      ])
+      for (const tool of ['sql_query', 'sql_explain']) {
+        const refused = await prodAgent.call(tool, {
+          target,
+          sql: "SELECT id FROM public.accounts WHERE note LIKE 's%'",
+        })
+        refusedWith(refused, 'DATA_READ_NOT_PERMITTED')
+        expect(refused.content[0]?.text).toContain('exponetdb_agent')
+      }
+      const person = await w.rest(cliToken, 'POST', `/api/v1/targets/${target}/queries`, {
+        sql: 'SELECT note FROM public.accounts WHERE id = 2',
+      })
+      expect(person.body.rows).toEqual([['second']])
+    } finally {
+      await w.planAndApply(
+        '/api/v1/policy-settings/plans',
+        { scopeKind: 'target', scopeId: target, ruleId: 'data.read', params: { mode: 'by_tier' } },
+        { reauth: true },
+      )
+    }
+  })
+
   it('cancels exactly the caller own running read; another client reaches nothing', async () => {
     const queryId = newId('qry', Date.now())
     const running = agent.call('sql_query', {

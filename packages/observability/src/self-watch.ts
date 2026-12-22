@@ -128,6 +128,8 @@ export interface RepositoryFacts {
   readonly lastReadMs: number | null
   readonly lastOutcome: 'ok' | 'partial' | 'failed' | null
   readonly lastError: string | null
+  /** What is missing from the list, when the newest read was partial and said it. */
+  readonly incompleteReason: string | null
   /** Null when no complete read is on record for the last two days. */
   readonly lastCompleteReadMs: number | null
   /** When the newest usable backup finished; null when the repository lists none. */
@@ -201,7 +203,11 @@ const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 
 /** What ExponetDB runs by itself: nobody looks at these results, so their failure is silent. */
-export const AUTOMATIC_CAPABILITIES = ['wal.archive_status@1', 'backup.list@1'] as const
+export const AUTOMATIC_CAPABILITIES = [
+  'wal.archive_status@1',
+  'backup.list@1',
+  'backup.list@2',
+] as const
 
 /** Job refusals that speak about the node itself, not about one job. */
 const NODE_REFUSALS: ReadonlySet<string> = new Set([
@@ -256,12 +262,60 @@ export function duration(ms: number): string {
 
 const CAPABILITY_WORDS: Readonly<Record<string, string>> = {
   'backup.list@1': 'reading the list of backups',
+  'backup.list@2': 'reading the list of backups',
   'wal.archive_status@1': 'checking the log archive',
 }
 
 function capabilityWords(capability: string): string {
   return CAPABILITY_WORDS[capability] ?? `the job ${capability}`
 }
+
+interface IncompleteWords {
+  readonly cause: string
+  readonly nextStep: string
+}
+
+const UPDATE_AGENT = 'Update the agent on the server to the newest release.'
+const CAPPED: IncompleteWords = {
+  cause: 'The list is longer than this release of the server agent can report, so it was cut off.',
+  nextStep: UPDATE_AGENT,
+}
+const INCOMPLETE_UNNAMED: IncompleteWords = {
+  cause: 'The last read of the storage did not bring the whole list.',
+  nextStep:
+    'Open Backups and look at the storage: it names what is missing. An older agent on the server may have to be updated.',
+}
+
+/** Why a list was read only in part (`CatalogReadReason`), in words. */
+const INCOMPLETE_WORDS: Readonly<Record<string, IncompleteWords>> = {
+  backups_over_limit: CAPPED,
+  wal_gaps_over_limit: CAPPED,
+  archives_over_limit: CAPPED,
+  entries_not_understood: {
+    cause: 'The storage lists entries that the server agent cannot read.',
+    nextStep: `${UPDATE_AGENT} If that does not help, compare with the list on the server itself: pgbackrest info or restic snapshots.`,
+  },
+  too_many_archives: {
+    cause: 'The storage holds the logs of more than 64 earlier database systems.',
+    nextStep: 'Remove the log archives of database systems that no longer exist from the storage.',
+  },
+  list_changed_while_read: {
+    cause: 'The storage changed each time while its list was read.',
+    nextStep:
+      'Look whether something writes to or cleans up the storage all the time, for example a backup that starts again and again.',
+  },
+  list_too_long: {
+    cause: 'The list is longer than ExponetDB reads in one go.',
+    nextStep: 'Keep backups for a shorter time, so that the storage holds fewer of them.',
+  },
+}
+
+/** The newest backups may be among those that are missing (the agent lists the oldest first). */
+const NEWEST_MAY_MISS: ReadonlySet<string> = new Set([
+  'entries_not_understood',
+  'list_changed_while_read',
+  'list_too_long',
+])
 
 /** What stops when a background task fails, by the first part of its name. */
 const TASK_WORDS: Readonly<Record<string, string>> = {
@@ -473,7 +527,8 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
         } else {
           for (const run of node.automatic) {
             if (run.failuresInARow < WATCH_LIMITS.automaticFailures) continue
-            const key = `${node.nodeId}:${run.capability}:${run.about}`
+            // Without the version: an update of the agent does not make another failure of it.
+            const key = `${node.nodeId}:${run.capability.split('@')[0]}:${run.about}`
             const worst = failing.get(key)
             if (worst === undefined || worst.failuresInARow < run.failuresInARow) {
               failing.set(key, run)
@@ -609,6 +664,7 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
       continue
     }
     const complete = repo.lastCompleteReadMs ?? repo.registeredMs
+    const incomplete = INCOMPLETE_WORDS[repo.incompleteReason ?? ''] ?? INCOMPLETE_UNNAMED
     if (repo.lastOutcome === 'partial' && now - complete > WATCH_LIMITS.listIncompleteMs) {
       out.push({
         code: 'backup_list_incomplete',
@@ -616,12 +672,10 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
         severity: 'warning',
         subject,
         title: `ExponetDB sees only a part of the backups of ${repo.name}.`,
-        cause:
-          'The storage holds more backups than one answer of the server agent carries, so the list was cut off.',
+        cause: incomplete.cause,
         consequence:
           'Backups that are missing from the list are not offered for a restore, and a deleted backup is not noticed.',
-        nextStep:
-          'Update the agent on the server to the newest release. If the list stays cut off, keep fewer backups.',
+        nextStep: incomplete.nextStep,
       })
     }
     if (
@@ -641,7 +695,9 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
           'Look at the backup timer and its log on the server, fix what it reports and start one backup by hand.',
       })
     }
-    if (
+    if (repo.lastOutcome === 'partial' && NEWEST_MAY_MISS.has(repo.incompleteReason ?? '')) {
+      hold('backup_too_old', repo.repositoryId)
+    } else if (
       repo.newestBackupMs !== null &&
       repo.nextBackupDueMs !== null &&
       now > repo.nextBackupDueMs + WATCH_LIMITS.backupGraceMs
@@ -664,7 +720,7 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
   for (const node of facts.nodes) {
     for (const [key, run] of failing) {
       if (!key.startsWith(`${node.nodeId}:`)) continue
-      if (run.capability === 'backup.list@1' && unreadableNodes.has(node.nodeId)) {
+      if (run.capability.startsWith('backup.list@') && unreadableNodes.has(node.nodeId)) {
         hold('capability_failing', key)
         continue
       }

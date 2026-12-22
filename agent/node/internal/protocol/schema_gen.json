@@ -301,6 +301,34 @@
       ],
       "type": "object"
     },
+    "NodeCapBackupListArgs2": {
+      "additionalProperties": false,
+      "properties": {
+        "backupOffset": {
+          "maximum": 1000000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cluster": {
+          "$ref": "#/$defs/NodeClusterRef"
+        },
+        "gapOffset": {
+          "maximum": 10000000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repository": {
+          "$ref": "#/$defs/NodeBackupRepositoryRef"
+        }
+      },
+      "required": [
+        "cluster",
+        "repository",
+        "backupOffset",
+        "gapOffset"
+      ],
+      "type": "object"
+    },
     "NodeCapBackupListResult": {
       "additionalProperties": false,
       "properties": {
@@ -570,6 +598,334 @@
         "backups",
         "archive",
         "truncated"
+      ],
+      "type": "object"
+    },
+    "NodeCapBackupListResult2": {
+      "additionalProperties": false,
+      "properties": {
+        "archive": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "description": "Archive id (major-version and history id).",
+                "maxLength": 32,
+                "type": "string",
+                "untrusted": true
+              },
+              "listed": {
+                "description": "Whether the node could list the segments; without it the archive is not proven continuous.",
+                "type": "boolean"
+              },
+              "max": {
+                "anyOf": [
+                  {
+                    "description": "Newest WAL segment.",
+                    "maxLength": 24,
+                    "type": "string",
+                    "untrusted": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "min": {
+                "anyOf": [
+                  {
+                    "description": "Oldest WAL segment.",
+                    "maxLength": 24,
+                    "type": "string",
+                    "untrusted": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "min",
+              "max",
+              "listed"
+            ],
+            "type": "object"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "backups": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "error": {
+                "type": "boolean"
+              },
+              "finishedAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "full",
+                  "differential",
+                  "incremental",
+                  "logical"
+                ],
+                "type": "string"
+              },
+              "label": {
+                "description": "pgBackRest label or restic snapshot id.",
+                "maxLength": 128,
+                "type": "string",
+                "untrusted": true
+              },
+              "lsnStart": {
+                "anyOf": [
+                  {
+                    "pattern": "^[0-9A-F]{1,8}\\/[0-9A-F]{1,8}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "lsnStop": {
+                "anyOf": [
+                  {
+                    "pattern": "^[0-9A-F]{1,8}\\/[0-9A-F]{1,8}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "postgresMajor": {
+                "anyOf": [
+                  {
+                    "maximum": 99,
+                    "minimum": 9,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "repositorySizeBytes": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "sizeBytes": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "startedAt": {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "walStart": {
+                "anyOf": [
+                  {
+                    "description": "First WAL segment.",
+                    "maxLength": 24,
+                    "type": "string",
+                    "untrusted": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "label",
+              "kind",
+              "startedAt",
+              "finishedAt",
+              "lsnStart",
+              "lsnStop",
+              "walStart",
+              "sizeBytes",
+              "repositorySizeBytes",
+              "postgresMajor",
+              "error"
+            ],
+            "type": "object"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "backupsTotal": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "catalogDigest": {
+          "description": "Over the whole list (backups, archive ids, gaps), not the page: pages with another digest belong to another state of the repository. The newest segment is left out, because it moves with every archived segment.",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "engineVersion": {
+          "anyOf": [
+            {
+              "description": "Engine version of the node.",
+              "maxLength": 32,
+              "type": "string",
+              "untrusted": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gaps": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "after": {
+                "description": "The first segment present after the missing ones.",
+                "maxLength": 24,
+                "type": "string",
+                "untrusted": true
+              },
+              "archiveId": {
+                "description": "The archive id with the gap.",
+                "maxLength": 32,
+                "type": "string",
+                "untrusted": true
+              },
+              "before": {
+                "description": "The last segment present before the missing ones.",
+                "maxLength": 24,
+                "type": "string",
+                "untrusted": true
+              }
+            },
+            "required": [
+              "archiveId",
+              "before",
+              "after"
+            ],
+            "type": "object"
+          },
+          "maxItems": 2000,
+          "type": "array"
+        },
+        "gapsTotal": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stanza": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "cipher": {
+                  "enum": [
+                    "aes-256-cbc",
+                    "none",
+                    "unknown"
+                  ],
+                  "type": "string"
+                },
+                "message": {
+                  "description": "The engine status text (redacted on the host).",
+                  "maxLength": 256,
+                  "type": "string",
+                  "untrusted": true
+                },
+                "status": {
+                  "enum": [
+                    "ok",
+                    "missing",
+                    "error"
+                  ],
+                  "type": "string"
+                },
+                "systemIdentifier": {
+                  "anyOf": [
+                    {
+                      "description": "PostgreSQL system_identifier (uint64 as decimal text).",
+                      "pattern": "^[0-9]{1,20}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "status",
+                "message",
+                "systemIdentifier",
+                "cipher"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "pgBackRest only."
+        },
+        "unreadArchives": {
+          "description": "Archive ids beyond the ones in `archive`.",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unreadBackups": {
+          "description": "Entries the engine lists that the agent could not read (an unknown kind, label or time); they are in no page.",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "engineVersion",
+        "stanza",
+        "catalogDigest",
+        "backupsTotal",
+        "gapsTotal",
+        "unreadBackups",
+        "unreadArchives",
+        "backups",
+        "archive",
+        "gaps"
       ],
       "type": "object"
     },
@@ -6391,6 +6747,24 @@
       "reloadStep": null,
       "result": {
         "$ref": "#/$defs/NodeCapBackupListResult"
+      },
+      "runSeconds": 300,
+      "sealedFields": [],
+      "settleSeconds": 95
+    },
+    "backup.list@2": {
+      "args": {
+        "$ref": "#/$defs/NodeCapBackupListArgs2"
+      },
+      "effectStep": null,
+      "kind": "read",
+      "major": 2,
+      "name": "backup.list",
+      "path": "helper",
+      "reconcile": "none",
+      "reloadStep": null,
+      "result": {
+        "$ref": "#/$defs/NodeCapBackupListResult2"
       },
       "runSeconds": 300,
       "sealedFields": [],
