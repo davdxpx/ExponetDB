@@ -214,7 +214,7 @@ export function carryForward(
   const entries = new Map(expected.entries.map((e) => [entryId(e), e]))
   const was = new Map(before.entries.map((e) => [entryId(e), e]))
   const is = new Map(after.entries.map((e) => [entryId(e), e]))
-  // An object that is as expected after the run hides nothing.
+  // What the run left new or changed, and not as expected.
   const touched = after.entries.filter(
     (e) => was.get(entryId(e))?.hash !== e.hash && entries.get(entryId(e))?.hash !== e.hash,
   )
@@ -229,7 +229,14 @@ export function carryForward(
     const elsewhere =
       from !== undefined &&
       (wanted?.hash !== from.hash || open.has(id)) &&
-      touched.some((other) => other.class === from.class && entryId(other) !== id)
+      (touched.some((other) => other.class === from.class && entryId(other) !== id) ||
+        // Or it took the name of one that looked just like it does since it was changed: what the
+        // migrations had made of it is gone, and the name shows no difference.
+        (to === undefined &&
+          (wanted !== undefined || open.has(id)) &&
+          after.entries.some(
+            (other) => other.class === from.class && sameValue(other.attributes, from.attributes),
+          )))
     if (elsewhere) moved.push(from)
     if (
       to !== undefined &&

@@ -237,6 +237,10 @@ describe('an expected schema carried past a gap', () => {
     expect(moved([a1, b1], [a9, b1], [b9])).toEqual(['a'])
     expect(moved([a1, b1], [a9, b1], [a1, b9])).toEqual(['a'])
     expect(moved([a1, b1], [a9, b1], [entry('a', 2), entry('b', 2)])).toEqual(['a'])
+    // Onto the name of one that looks just the same: what was expected of it is lost.
+    expect(moved([a1, b9], [a9, b9], [b9])).toEqual(['a'])
+    // Made by hand altogether: nothing was expected of it.
+    expect(moved([b9], [a9, b9], [b9])).toEqual([])
     // As expected before, or nothing it could be now.
     expect(moved([a1], [a1], [b1])).toEqual([])
     expect(moved([a1, c1], [a9, c1], [c1])).toEqual([])

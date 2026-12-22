@@ -336,7 +336,8 @@ refused as `drift_open`, and added its own objects to the findings.
   positions are structure.
 - **Renames.** The schemas know objects by name. When a migration changed or
   removed an object that was changed outside, and the same run left another of
-  its class (table, column, index, …) new or changed, the two may be one object
+  its class (table, column, index, …) new or changed and not as expected, or
+  removed the object while another looks exactly like it, the two may be one object
   under a new name. The schema is then not known (`expected_schema_unknown`)
   until a person accepts it. This is asked on purpose without looking at names or
   definitions, so it is sometimes said without need. An object the run removed
@@ -348,7 +349,9 @@ refused as `drift_open`, and added its own objects to the findings.
   partition of a table with a column added by hand), and so is what was missing:
   a table that had lost a part by hand, was archived under a new name and made
   anew with that part, shows no deviation any more. The statements of a bundle
-  would tell; the schemas before and after it do not.
+  would tell; the schemas before and after it do not. The same goes for an index,
+  constraint, trigger or rule renamed onto the name of one that a migration
+  dropped and that had the definition the change made outside gave it.
 - The worker stores the schema an operation starts from when no snapshot saw it
   before. Where one of the documents a run needs is missing, or was taken in
   another scope or version, beyond 20 runs, and after an interrupted migration
