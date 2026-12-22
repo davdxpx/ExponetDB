@@ -14,7 +14,7 @@ if [ $# -ge 3 ]; then second="$(cd "$3" && pwd)"; fi
 fail() { echo "verify-release.sh: $1" >&2; exit 1; }
 
 (cd "$release" && sha256sum --check --strict --quiet "exponetdb-node-$version.SHA256SUMS")
-[ "$(find "$release" -type f | wc -l)" -eq 4 ] || fail "the release has not exactly 4 files"
+[ "$(find "$release" -type f | wc -l)" -eq 5 ] || fail "the release has not exactly 5 files"
 
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
@@ -27,6 +27,18 @@ for arch in amd64 arm64; do
   diff <(find . -type f ! -name "$sums" | sed 's|^\./||' | LC_ALL=C sort) \
     <(sed 's/^[0-9a-f]\{64\}  //' "$sums" | LC_ALL=C sort) || fail "$name: files and checksums differ"
   cmp "exponetdb-node-$version.cdx.json" "$release/exponetdb-node-$version.cdx.json"
+  # The manifest names exactly this archive and exactly these files.
+  manifest="$release/exponetdb-node-$version.manifest.json"
+  jq -e --arg a "$arch" --arg n "$name.tar.gz" --arg s "$(sha256sum < "$release/$name.tar.gz" | cut -d' ' -f1)" \
+    --arg v "$version" --argjson z "$(stat -c %s "$release/$name.tar.gz")" \
+    '.version == $v and (.architectures[$a] | .name == $n and .sha256 == $s and .size == $z)' \
+    "$manifest" > /dev/null || fail "the manifest does not name $name.tar.gz"
+  diff <(jq -r --arg a "$arch" '.architectures[$a].files[] | "\(.sha256)  \(.size) \(.executable) \(.path)"' "$manifest" | LC_ALL=C sort) \
+    <(find . -type f | sed 's|^\./||' | while read -r f; do
+      x=false
+      if [ -x "$f" ]; then x=true; fi
+      echo "$(sha256sum < "$f" | cut -d' ' -f1)  $(stat -c %s "$f") $x $f"
+    done | LC_ALL=C sort) || fail "$name: the manifest names other files"
   # Every shipped file is in the bill of materials with its checksum.
   while read -r sum file; do
     [ "$file" = "exponetdb-node-$version.cdx.json" ] && continue

@@ -24,6 +24,7 @@ import {
   serverFor,
   type TestServer,
   testRolePassword,
+  withHealthCondition,
   withStatementStatistics,
   withSuperuser,
 } from '@exponetdb/testkit'
@@ -761,63 +762,68 @@ describe.each([17, 18] as const)('cancel and terminate on PostgreSQL %i', (major
     }
   }, 60_000)
 
-  it('a COPY FROM that keeps reading rows is never stalled, and a stalled terminate does not match it (review D-1)', async () => {
-    await runAsSuperuser(server, databaseOf(target), [`GRANT INSERT ON TABLE t TO ${role}`])
-    const application = `perf-copy-${major}`
-    const client = await appSession(server, databaseOf(target), role, application)
-    const copy = new SlowCopy('COPY t (id) FROM STDIN')
-    client.query(copy as never)
-    const opened = await h.workerConnector.forTarget(target, 'operator', 'test/copy')
-    let feeding: ReturnType<typeof setInterval> | undefined
-    try {
-      await copy.started
-      let row = 0
-      // A slow client: one row every two seconds, for longer than the stalled threshold.
-      feeding = setInterval(() => copy.send(`${++row}\n`), 2_000)
-      const b = await backendOf(server, application)
-      await new Promise((r) => setTimeout(r, (STALLED_SECONDS + 5) * 1000))
-      // Sampled while it waits on ClientRead (between two rows): the condition without the
-      // COPY exclusion holds, the shared predicate does not.
-      let seen: { waiting: boolean; old: boolean; stalled: boolean } | undefined
-      for (let i = 0; i < 40 && seen?.waiting !== true; i++) {
-        seen = await withSuperuser(server, 'postgres', async (c) => {
-          const r = await c.query(
-            `SELECT a.wait_event = 'ClientRead' AS waiting,
+  it(
+    'a COPY FROM that keeps reading rows is never stalled, and a stalled terminate does not match it (review D-1)',
+    () =>
+      withHealthCondition(server, async () => {
+        await runAsSuperuser(server, databaseOf(target), [`GRANT INSERT ON TABLE t TO ${role}`])
+        const application = `perf-copy-${major}`
+        const client = await appSession(server, databaseOf(target), role, application)
+        const copy = new SlowCopy('COPY t (id) FROM STDIN')
+        client.query(copy as never)
+        const opened = await h.workerConnector.forTarget(target, 'operator', 'test/copy')
+        let feeding: ReturnType<typeof setInterval> | undefined
+        try {
+          await copy.started
+          let row = 0
+          // A slow client: one row every two seconds, for longer than the stalled threshold.
+          feeding = setInterval(() => copy.send(`${++row}\n`), 2_000)
+          const b = await backendOf(server, application)
+          await new Promise((r) => setTimeout(r, (STALLED_SECONDS + 5) * 1000))
+          // Sampled while it waits on ClientRead (between two rows): the condition without the
+          // COPY exclusion holds, the shared predicate does not.
+          let seen: { waiting: boolean; old: boolean; stalled: boolean } | undefined
+          for (let i = 0; i < 40 && seen?.waiting !== true; i++) {
+            seen = await withSuperuser(server, 'postgres', async (c) => {
+              const r = await c.query(
+                `SELECT a.wait_event = 'ClientRead' AS waiting,
                     (a.state = 'active' AND a.wait_event = 'ClientRead'
                        AND a.query_start <= clock_timestamp() - interval '60 seconds') AS old,
                     ${stalledSession(sql`a`).text} AS stalled
                FROM pg_stat_activity a WHERE a.pid = $1`,
-            [b.pid],
+                [b.pid],
+              )
+              return r.rows[0] as { waiting: boolean; old: boolean; stalled: boolean }
+            })
+            if (seen?.waiting !== true) await new Promise((r) => setTimeout(r, 50))
+          }
+          expect(seen).toEqual({ waiting: true, old: true, stalled: false })
+          expect(
+            await signalSession(opened.session, 'connections.terminate', {
+              ...b,
+              condition: 'stalled',
+            }),
+          ).toBe('not_matched')
+          const plan = await h.serve.transaction('test.perf.copy_stalled', (tx) =>
+            planTerminate(tx, context(), a, target.targetId, {
+              pid: b.pid,
+              backendStart: b.backendStart,
+              condition: 'stalled',
+              reason: 'test',
+            }),
           )
-          return r.rows[0] as { waiting: boolean; old: boolean; stalled: boolean }
-        })
-        if (seen?.waiting !== true) await new Promise((r) => setTimeout(r, 50))
-      }
-      expect(seen).toEqual({ waiting: true, old: true, stalled: false })
-      expect(
-        await signalSession(opened.session, 'connections.terminate', {
-          ...b,
-          condition: 'stalled',
-        }),
-      ).toBe('not_matched')
-      const plan = await h.serve.transaction('test.perf.copy_stalled', (tx) =>
-        planTerminate(tx, context(), a, target.targetId, {
-          pid: b.pid,
-          backendStart: b.backendStart,
-          condition: 'stalled',
-          reason: 'test',
-        }),
-      )
-      const refused = await execute(plan)
-      expect(refused.refused).toMatchObject({ code: 'PLAN_STALE' })
-    } finally {
-      if (feeding !== undefined) clearInterval(feeding)
-      copy.end()
-      await copy.done.catch(() => undefined)
-      await opened.session.close()
-      await client.end().catch(() => undefined)
-    }
-  }, 120_000)
+          const refused = await execute(plan)
+          expect(refused.refused).toMatchObject({ code: 'PLAN_STALE' })
+        } finally {
+          if (feeding !== undefined) clearInterval(feeding)
+          copy.end()
+          await copy.done.catch(() => undefined)
+          await opened.session.close()
+          await client.end().catch(() => undefined)
+        }
+      }),
+    240_000,
+  )
 })
 
 describe('a cluster without an operator credential', () => {

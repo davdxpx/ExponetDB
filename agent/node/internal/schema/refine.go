@@ -133,7 +133,7 @@ func Refine(key string, args canon.Object) error {
 				return fail("/steps/"+strconv.Itoa(i), "create needs a schema; update takes none")
 			}
 		}
-	case "restore.prepare@1", "restore.execute@1":
+	case "restore.prepare@1", "restore.execute@1", "restore.execute@2":
 		// RestoreTargetSchema: at most one of time and lsn.
 		target, _ := args.Get("target")
 		if t, ok := target.(canon.Object); ok && present(t, "time") && present(t, "lsn") {

@@ -104,7 +104,7 @@ export function protectionBlocks(p: BackupProtection, now: number): Block[] {
           p.pitrWindow === null ? 'none' : `${p.pitrWindow.from} to ${p.pitrWindow.to}`,
         ],
         [
-          'Last verified backup',
+          'Last backup with checked files',
           p.lastVerifiedBackupAt === null ? 'never' : ago(p.lastVerifiedBackupAt, now),
         ],
         [
@@ -149,6 +149,12 @@ function acknowledged(input: CommandInput, name: string, meaning: string): true 
   return true
 }
 
+/** What a drill counted in the restored cluster; a drill without numbers proves nothing. */
+const countsText = (counts: Drill['counts']): string =>
+  counts == null
+    ? 'not counted'
+    : `${counts.tables} tables, ${counts.rows} rows, ${counts.roles} roles in ${counts.databases.length} databases`
+
 function drillBlocks(d: Drill, now: number): Block[] {
   return [
     {
@@ -163,6 +169,7 @@ function drillBlocks(d: Drill, now: number): Block[] {
         ['Selection', d.selection],
         ['Repository', d.repositoryId],
         ['Restore', d.restoreId],
+        ['Counted', countsText(d.counts)],
         ['Measured RTO', d.measuredRtoSeconds === null ? null : seconds(d.measuredRtoSeconds)],
         ['Started', ago(d.startedAt, now)],
         ['Finished', ago(d.finishedAt, now)],
@@ -247,7 +254,7 @@ export const backupCommands: readonly CommandSpec[] = [
       { title: 'REPOS', align: 'right' },
       { title: 'PROTECTION' },
       { title: 'RPO', align: 'right' },
-      { title: 'LAST VERIFIED' },
+      { title: 'FILES CHECKED' },
       { title: 'DRILLS' },
       { title: 'REASONS', flexible: true },
     ],
@@ -347,7 +354,8 @@ export const backupCommands: readonly CommandSpec[] = [
       { title: 'REPOSITORY' },
       { title: 'KIND' },
       { title: 'STATE' },
-      { title: 'VERIFIED' },
+      { title: 'FILES CHECKED' },
+      { title: 'RESTORED' },
       { title: 'SIZE', align: 'right' },
       { title: 'STARTED' },
       { title: 'NOTE' },
@@ -359,6 +367,11 @@ export const backupCommands: readonly CommandSpec[] = [
       b.kind,
       b.state,
       b.verification.state,
+      b.restoreTest === undefined
+        ? '-'
+        : b.restoreTest.state === 'passed'
+          ? `counted, ${ago(b.restoreTest.at, now)}`
+          : b.restoreTest.state,
       bytes(b.sizeBytes),
       ago(b.startedAt, now),
       b.divergence === 'none' ? '-' : 'missing in engine',
@@ -714,7 +727,7 @@ export const backupCommands: readonly CommandSpec[] = [
   {
     path: ['backup', 'verify'],
     summary:
-      'Verify one backup with the engine’s verify command; it counts as verified only after the run passed.',
+      'Verify one backup with the engine’s verify command; its files count as checked only after the run passed.',
     description: 'An inline operation (low). Waits by default; exit 0 only when the verify passed.',
     group: 'backup',
     args: [CLUSTER_ARG, { name: 'backup', description: 'A backup id (bkp_…).', required: true }],
@@ -921,7 +934,8 @@ export const backupCommands: readonly CommandSpec[] = [
   }),
   fieldListCommand({
     path: ['drill', 'list'],
-    summary: 'Drills of a cluster with their outcome and measured duration.',
+    summary:
+      'Drills of a cluster with their outcome, the counted tables and rows, and the measured duration.',
     description: 'A drill recorded from the offline runbook is an attestation and shows as such.',
     group: 'backup',
     args: [CLUSTER_ARG],
@@ -938,6 +952,8 @@ export const backupCommands: readonly CommandSpec[] = [
       { title: 'SELECTION' },
       { title: 'MODE' },
       { title: 'OUTCOME' },
+      { title: 'TABLES', align: 'right' },
+      { title: 'ROWS', align: 'right' },
       { title: 'RTO', align: 'right' },
       { title: 'REPOSITORY' },
       { title: 'RESTORE' },
@@ -948,6 +964,8 @@ export const backupCommands: readonly CommandSpec[] = [
       d.selection,
       d.mode === 'offline_runbook' ? 'offline (attested)' : 'control plane',
       d.outcome,
+      d.counts == null ? '-' : String(d.counts.tables),
+      d.counts == null ? '-' : String(d.counts.rows),
       seconds(d.measuredRtoSeconds),
       d.repositoryId,
       dash(d.restoreId),

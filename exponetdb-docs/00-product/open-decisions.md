@@ -1934,7 +1934,9 @@ History:
 - **Status.** DECIDED on 2026-11-02 under the owner's delegation to the fix session of the
   verification campaign: (a) confirmed for `amcheck`, and S2-D2 answered: a drill may carry a
   data check (`rowCounts`, bounds per table, check `row_counts`), and one without it passes on
-  replay, probes and `amcheck` only and records `row_counts` as not configured; a replay that
+  replay, probes and `amcheck` only and records `row_counts` as not configured (superseded
+  on 2026-12-22 for the data check: every drill counts every table, check `census`,
+  [`restore.md` §3](../09-backups-and-restore/restore.md#3-execution-phases)); a replay that
   stops at the start of the newest archived segment fails the drill (VC-004). Found on
   2026-10-27 by the test campaign, TC-010 / D-02.
 - **Question.** The node's `amcheck` check reports `not_run` when a database of the
@@ -2653,6 +2655,7 @@ under that delegation here, with the option and the reason; the owner can revisi
 | B1-D4 | `operation.force_release`, as defined before G1 (a `high` planned operation, a person, re-authentication at apply), as the exit of `needs_attention` for every kind, with a stated outcome and a reason, rather than per-kind retry rules | one action closes the dead end for every kind, present and future |
 | D0-01 | a production `migration.verify` that names a stuck operation needs an approval and a fresh re-authentication | closing an operation on production is a recovery like `migration.resume` |
 | OD-60, S2-D2 | (a) for `amcheck`; a drill may carry row-count bounds (`row_counts`); without them it passes without a data check and says so; a short replay fails it | a mandatory data check needs bounds only the person knows; the replay end catches the deleted segment without one |
+| OD-102 | Where the private key that signs agent releases lives (ADR-0042) | **decided** 2026-12-22 by the owner: (a); the signing step is built and waits for the keys | (a) in a GitHub environment of its own that only `main` can use, plus a second key kept offline | the first signed agent release and with it agent updates through ExponetDB | decided; the owner creates the keys |
 | S2-D1, D-R1-2 | the node computes WAL gaps itself (a `repo-ls` listing) and `backup.verify` fails on a gap after the start of the backups it verifies | pgBackRest's verify does not report a missing segment between two others; nothing else can see it |
 | VC-079, VC-153 (evidence) | an evidence row counts only when an operation of the evidence target listed the migration, the evidence target's ledger agrees with its mirror and the verification is mirrored; no override | the mirror exists to catch tampering; a hand-written row quoting a genuine operation id passed every earlier check |
 | VC-023 (generation) | a mirror of another generation is a divergence; nothing is mirrored for it until `ledger.reconcile` adopts the ledger; the bump itself stays unbuilt | a restore that bumps the generation must not switch the divergence check off or re-adopt the restored ledger |
@@ -2890,3 +2893,26 @@ owner's words in the initiative's `status.md`): option (a), as built. Every
   decision (D-20).
 - **Blocks.** Nothing.
 - **Owner decision needed.** Yes.
+
+## OD-102. The key that signs agent releases
+
+**[DECIDED]** 2026-12-22 by the owner: option (a).
+
+- **Added.** 2026-12-22 ([ADR-0042](../01-architecture/adr/0042-agent-updates-through-exponetdb.md) §2).
+- **Context.** A host accepts a new agent only with a signature it can check
+  itself. Whoever holds the private key can sign a release; installing it
+  still needs a job signed by the worker. The person's approval is enforced by
+  the Control Plane and does not hold against a taken-over worker (ADR-0042
+  §8).
+- **Options.** (a) the key is a secret of a GitHub environment used by one
+  release job and restricted to `main`; a second key is created at the same
+  time and kept offline by the owner for loss or theft. Releases stay
+  automatic; a taken-over build could sign. (b) the owner signs every agent
+  release by hand with a key that never leaves their computer: the strongest
+  separation, and every release waits for the owner. (c) as (a), and the
+  environment asks the owner to release the job each time: a click per
+  release, the key still held by GitHub.
+- **Default.** (a).
+- **Blocks.** The first signed agent release. The check, the switch and the
+  return are built and tested with test keys.
+- **Owner decision needed.** Decided; only the owner can create the keys.

@@ -10,7 +10,7 @@ import {
   verifyAuditChain,
 } from '@exponetdb/audit'
 import { expireRoleBindings, oauth, pruneAuthState } from '@exponetdb/auth'
-import { maintainDrillFindings } from '@exponetdb/backups'
+import { closeReleasedRuns, maintainDrillFindings } from '@exponetdb/backups'
 import {
   type ControlStore,
   claimDueTask,
@@ -359,9 +359,10 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
     name: 'backups.findings',
     intervalSeconds: 5 * MINUTE,
     run: async (ctx) => {
-      await ctx.store.transaction('backups.findings.maintain', (tx) =>
-        maintainDrillFindings(tx, ctx.runtime.clock.nowMs()),
-      )
+      await ctx.store.transaction('backups.findings.maintain', async (tx) => {
+        await closeReleasedRuns(tx, null)
+        await maintainDrillFindings(tx, ctx.runtime.clock.nowMs())
+      })
       return undefined
     },
   },

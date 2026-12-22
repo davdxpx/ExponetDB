@@ -514,6 +514,10 @@ export type BackupEntry = {
   readonly postgresMajor: number | null
   readonly repositoryId: string
   readonly repositorySizeBytes: number | null
+  readonly restoreTest?: {
+    readonly at: string | null
+    readonly state: "passed" | "failed" | "never"
+  }
   readonly sizeBytes: number | null
   readonly startedAt: string
   readonly state: "running" | "succeeded" | "failed"
@@ -1302,6 +1306,7 @@ export type DriftFinding = {
 
 export type Drill = {
   readonly clusterId: string
+  readonly counts?: RestoreCounts | null
   readonly finishedAt: string | null
   readonly id: string
   readonly measuredRtoSeconds: number | null
@@ -1802,7 +1807,7 @@ export type ImportReport = {
   readonly unresolved: number
 }
 
-export type InspectableCapability = "postgres.status@1" | "postgres.restart.plan@2" | "postgres.config.inspect@2" | "postgres.config.plan@2" | "postgres.hba.inspect@2" | "postgres.tls.inspect@1" | "postgres.roles.inspect@2" | "postgres.roles.plan@2" | "postgres.extensions.inspect@1" | "system.health@1" | "system.reboot_required@1" | "disk.stats@1" | "memory.stats@1" | "cpu.stats@1" | "service.status@1" | "log.inspect@2" | "wal.status@1" | "wal.archive_status@1" | "packages.audit@1" | "packages.plan_update@1" | "agent.diagnostics@2" | "backup.list@1" | "backup.list@2" | "backup.timers@1" | "run.status@1" | "restore.prepare@1"
+export type InspectableCapability = "postgres.status@1" | "postgres.restart.plan@2" | "postgres.config.inspect@2" | "postgres.config.plan@2" | "postgres.hba.inspect@2" | "postgres.tls.inspect@1" | "postgres.roles.inspect@2" | "postgres.roles.plan@2" | "postgres.extensions.inspect@1" | "system.health@1" | "system.reboot_required@1" | "disk.stats@1" | "memory.stats@1" | "cpu.stats@1" | "service.status@1" | "log.inspect@2" | "wal.status@1" | "wal.archive_status@1" | "packages.audit@1" | "packages.plan_update@1" | "agent.diagnostics@2" | "backup.list@1" | "backup.list@2" | "backup.timers@1" | "run.status@1" | "run.status@2" | "restore.prepare@1"
 
 export type Installation = {
   readonly contracts: {
@@ -3410,6 +3415,7 @@ export type ResolutionKind = "retry" | "wait" | "replan" | "fix_input" | "ask_hu
 export type Restore = {
   readonly checks: readonly RestoreCheck[]
   readonly clusterId: string
+  readonly counts?: RestoreCounts | null
   readonly createdAt: string
   readonly destination: {
     readonly kind: "scratch" | "new_cluster"
@@ -3441,9 +3447,23 @@ export type Restore = {
 }
 
 export type RestoreCheck = {
-  readonly check: "recovery_target_reached" | "probe_simple" | "probe_extended" | "amcheck" | "fingerprint" | "ledger_head" | "row_counts"
+  readonly check: "recovery_target_reached" | "probe_simple" | "probe_extended" | "amcheck" | "fingerprint" | "ledger_head" | "row_counts" | "census" | "databases_present"
   readonly detail: string | null
   readonly outcome: "passed" | "failed" | "not_run" | "error"
+}
+
+export type RestoreCounts = {
+  readonly databases: ReadonlyArray<{
+    readonly emptyTables: number
+    readonly grants: number
+    readonly name: string
+    readonly policies: number
+    readonly rows: number
+    readonly tables: number
+  }>
+  readonly roles: number
+  readonly rows: number
+  readonly tables: number
 }
 
 export type RestoreList = {

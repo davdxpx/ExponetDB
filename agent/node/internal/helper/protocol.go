@@ -107,10 +107,10 @@ var operations = map[string]operation{
 	OpBackupRun:      {"backup.run@1", true, nil},
 	OpBackupVerify:   {"backup.verify@1", true, nil},
 	OpBackupExpire:   {"backup.expire@1", true, nil},
-	OpRunStatus:      {"run.status@1", false, nil},
+	OpRunStatus:      {"run.status@1", false, []string{runStatusCensus}},
 	OpRunCancel:      {"run.cancel@1", true, nil},
 	OpRestorePrepare: {"restore.prepare@1", false, nil},
-	OpRestoreExecute: {"restore.execute@1", true, nil},
+	OpRestoreExecute: {"restore.execute@1", true, []string{restoreExecuteCensus}},
 	OpRestoreVerify:  {"restore.verify@1", true, nil},
 	OpRestoreDiscard: {"restore.discard@1", true, nil},
 }

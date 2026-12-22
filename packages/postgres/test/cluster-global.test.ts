@@ -1,3 +1,4 @@
+import { cpuTime } from '@exponetdb/testkit'
 import fc from 'fast-check'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { catalogNamedLater } from '../src/parser/cluster-global.ts'
@@ -741,12 +742,10 @@ describe('the search_path check of the guard strictness', () => {
   }
   const best = (text: string): number => {
     let ms = Number.POSITIVE_INFINITY
-    // The best of seven: the full parallel run of the workspace starves a process in bursts, and a
-    // burst in every one of three runs read as a slowdown once (the quadratic regex took minutes).
+    // The best of seven CPU times: collection and compilation inside one run are not the parser's
+    // work (the quadratic regex took minutes).
     for (let i = 0; i < 7; i++) {
-      const t0 = performance.now()
-      guardStrictness([text])
-      ms = Math.min(ms, performance.now() - t0)
+      ms = Math.min(ms, cpuTime(() => guardStrictness([text])).ms)
     }
     return ms
   }

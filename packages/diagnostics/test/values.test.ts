@@ -1,3 +1,4 @@
+import { cpuTime } from '@exponetdb/testkit'
 import { describe, expect, it } from 'vitest'
 import { typedValue } from '../src/data-read/values.ts'
 
@@ -35,8 +36,8 @@ describe('json and jsonb values (Wave 7 review)', () => {
   it('stays linear on a value with many numbers (up to the JSON cap)', () => {
     const many = `[${Array.from({ length: 12_000 }, (_, i) => i).join(',')}]`
     expect(many.length).toBeLessThan(65_536)
-    const started = performance.now()
-    expect((typedValue(many, JSONB, 'jsonb') as number[]).length).toBe(12_000)
-    expect(performance.now() - started).toBeLessThan(2_000)
+    const { ms, value } = cpuTime(() => typedValue(many, JSONB, 'jsonb') as number[])
+    expect(value.length).toBe(12_000)
+    expect(ms).toBeLessThan(2_000)
   })
 })

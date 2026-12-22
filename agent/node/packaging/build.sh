@@ -6,8 +6,9 @@
 # next to them the systemd units, the sysusers.d and tmpfiles.d files, the
 # installation runbook, the licenses, the bill of materials (CycloneDX) and a
 # SHA256SUMS file over all of it. <output directory>/release/ holds what a
-# GitHub release carries: one archive per architecture, the bill of materials
-# and the checksums of these three files.
+# GitHub release carries: one archive per architecture, the bill of materials,
+# the manifest an agent checks before it updates itself (ADR-0042 §2; signed
+# later, by the release workflow) and the checksums of these four files.
 #
 # Never the e2e test seams: the release build has no build tags. The
 # binaries carry no key, certificate or installation identity; a node gets
@@ -111,6 +112,10 @@ for arch in amd64 arm64; do
     --directory "$staging" "$name" | gzip --no-name --best > "$out/release/$name.tar.gz"
 done
 install -m 0644 "$out/$sbom" "$out/release/$sbom"
+manifest="exponetdb-node-$version.manifest.json"
+env -u GOOS -u GOARCH go run ./packaging/manifest -version "$version" -commit "$commit" \
+  -archives "$out/release" -unpacked "$staging" > "$staging/$manifest"
+install -m 0644 "$staging/$manifest" "$out/release/$manifest"
 (cd "$out/release" && sha256sum -- "exponetdb-node-$version-linux-amd64.tar.gz" \
-  "exponetdb-node-$version-linux-arm64.tar.gz" "$sbom" > "exponetdb-node-$version.SHA256SUMS")
+  "exponetdb-node-$version-linux-arm64.tar.gz" "$sbom" "$manifest" > "exponetdb-node-$version.SHA256SUMS")
 cat "$out/SHA256SUMS-$version" "$out/release/exponetdb-node-$version.SHA256SUMS"
