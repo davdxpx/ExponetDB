@@ -1,5 +1,8 @@
 import { TargetError } from './errors.ts'
 
+/** The connection failures that count for the breaker. */
+type BreakerCode = 'TARGET_UNAVAILABLE' | 'TARGET_TLS_FAILED'
+
 /**
  * Connection budget and circuit breaker ([postgres-adapter.md §3](../../../exponetdb-docs/03-database-model/postgres-adapter.md#3-driver-and-connections)).
  *
@@ -85,7 +88,8 @@ export class ConnectionBudget {
  * After `threshold` consecutive connection failures within `windowMs`, the
  * key (a target or cluster) is open for `openMs`: callers get
  * `TARGET_UNAVAILABLE` (`circuit_open`) at once instead of piling up
- * connection attempts. One success closes it.
+ * connection attempts. The code stays that one, because nothing was tried now;
+ * `behind` names the last real failure. One success closes it.
  */
 export class CircuitBreaker {
   readonly #threshold: number
@@ -94,6 +98,7 @@ export class CircuitBreaker {
   readonly #now: () => number
   readonly #failures = new Map<string, number[]>()
   readonly #openUntil = new Map<string, number>()
+  readonly #lastCode = new Map<string, BreakerCode>()
 
   constructor(
     options: {
@@ -114,7 +119,12 @@ export class CircuitBreaker {
     const until = this.#openUntil.get(key)
     if (until !== undefined) {
       if (this.#now() < until) {
-        throw new TargetError('TARGET_UNAVAILABLE', 'circuit_open')
+        const behind = this.#lastCode.get(key)
+        throw new TargetError(
+          'TARGET_UNAVAILABLE',
+          'circuit_open',
+          behind === undefined ? {} : { behind },
+        )
       }
       this.#openUntil.delete(key)
       this.#failures.delete(key)
@@ -131,8 +141,9 @@ export class CircuitBreaker {
     this.#openUntil.delete(key)
   }
 
-  failure(key: string): void {
+  failure(key: string, code: BreakerCode = 'TARGET_UNAVAILABLE'): void {
     const now = this.#now()
+    this.#lastCode.set(key, code)
     const recent = (this.#failures.get(key) ?? []).filter((t) => now - t < this.#windowMs)
     recent.push(now)
     this.#failures.set(key, recent)

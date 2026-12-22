@@ -217,7 +217,11 @@ cause of a 500 could not be found. The redaction corpus
   next batch; the other tasks are short and idempotent and finish their run
   (REV-STAB F5).
   `maintenance.loop_failed` and `operations.loop_failed` carry the error's
-  class and codes (`describeError`).
+  class and codes (`describeError`). `operations.step_threw` names the
+  operation and the step an exception stopped; `record` means an
+  exception outside the steps themselves, usually because the Control Store
+  could not be written (for example a full disk): an unfinished operation is
+  claimed again once its lease has run out.
 - **Self-checks** (§5) run as worker maintenance tasks under leases, one
   worker per task: audit partitions (6 h), checkpoint and export (hourly,
   export retries every 5 min), incremental (hourly) and full (daily) chain

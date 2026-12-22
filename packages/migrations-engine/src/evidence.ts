@@ -66,6 +66,8 @@ export interface EvidenceResult {
     readonly generation: number
     readonly verifications: Readonly<Record<string, string>>
   } | null
+  /** Why the evidence target could not be read (`fact: 'unreachable'`); never part of a plan. */
+  readonly unread?: unknown
 }
 
 const RANK: Readonly<Record<EvidenceFact, number>> = {
@@ -321,6 +323,7 @@ export async function collectEvidence(
         lineage: 'unknown',
         items: itemsOf(migrations, 'unreachable', evidence.targetId),
         binding: null,
+        unread: error,
       }
     }
     throw error
