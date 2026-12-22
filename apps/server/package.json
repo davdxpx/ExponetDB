@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:lab": "vitest run --config vitest.lab.config.ts",
+    "test:drills": "vitest run --config vitest.drill.config.ts",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
     "test:host": "vitest run --config vitest.host.config.ts",
     "test:conformance": "vitest run --config vitest.conformance.config.ts",
@@ -36,7 +37,7 @@
     "@exponetdb/secrets": "workspace:*",
     "@hono/node-server": "2.1.11",
     "@modelcontextprotocol/server": "2.3.1",
-    "hono": "4.13.23",
+    "hono": "4.13.27",
     "pg-connection-string": "2.14.1",
     "zod": "4.6.6"
   },

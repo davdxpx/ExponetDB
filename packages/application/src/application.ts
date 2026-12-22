@@ -3334,7 +3334,8 @@ export class Application {
   /**
    * A low-class inline plan (operations-engine.md §1): authorized, planned
    * and accepted in one transaction, executed by the worker. A refusal at
-   * acceptance commits nothing but the plan's invalidation.
+   * acceptance commits nothing but the plan and, when it is stale, its
+   * invalidation; a plan refused because the target could not be read expires.
    */
   async #inline(
     caller: Caller,

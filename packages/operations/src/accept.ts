@@ -3,7 +3,7 @@ import { EXDB_LOCK_NAMESPACE, lockKey2, type Tx } from '@exponetdb/control-store
 import { type Clock, isJsonArray, isJsonObject, newId } from '@exponetdb/kernel'
 import type { Recheck, Requirement } from '@exponetdb/policy'
 import { auditActor, auditClient, type OperationActor, sameCaller } from './actors.ts'
-import { type ChangedBinding, OperationError } from './errors.ts'
+import { type ChangedBinding, OperationError, refusalOf } from './errors.ts'
 import type { KindRegistry } from './kinds.ts'
 import { endPlan, type PlanRecord, readPlan } from './plans.ts'
 import { OPERATION_COLUMNS, type OperationRecord, operationFromRow } from './transitions.ts'
@@ -240,9 +240,13 @@ export async function acceptPlan(
   if (checked === DEADLINE) {
     return { status: 'refused', error: new OperationError('TARGET_UNAVAILABLE') }
   }
-  const changed = checked
-  if (changed.length > 0) {
-    return invalidate(tx, plan, changed, deps)
+  if (checked.length > 0) {
+    const refusal = refusalOf(checked)
+    // Nothing is known to have changed: as past the deadline, the plan stays active.
+    if ('unread' in refusal) {
+      return { status: 'refused', error: new OperationError(refusal.unread) }
+    }
+    return invalidate(tx, plan, refusal.changed, deps)
   }
   const recheck = await deps.recheckPolicy(plan)
   if (recheck.status === 'stale') {

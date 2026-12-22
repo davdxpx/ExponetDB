@@ -395,6 +395,23 @@ describe('budget and breaker', () => {
     breaker.failure('t')
     breaker.check('t')
   })
+
+  it('names the last failure while it is open: waiting does not fix a certificate', () => {
+    const breaker = new CircuitBreaker({ threshold: 2 })
+    breaker.failure('t')
+    breaker.failure('t', 'TARGET_TLS_FAILED')
+    expect(() => breaker.check('t')).toThrow(
+      expect.objectContaining({
+        code: 'TARGET_UNAVAILABLE',
+        reason: 'circuit_open',
+        behind: 'TARGET_TLS_FAILED',
+      }),
+    )
+    breaker.failure('t')
+    expect(() => breaker.check('t')).toThrow(
+      expect.objectContaining({ code: 'TARGET_UNAVAILABLE', behind: 'TARGET_UNAVAILABLE' }),
+    )
+  })
 })
 
 describe('error mapping', () => {
