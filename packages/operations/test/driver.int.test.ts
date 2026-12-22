@@ -19,6 +19,7 @@ import {
 } from '../src/index.ts'
 import {
   decision,
+  expireLease,
   human,
   newPlan,
   serveActor,
@@ -296,7 +297,6 @@ describe('the worker loop', () => {
       workerId: dead,
       kinds: [kind.kind],
       clock: systemClock,
-      leaseMs: 200,
     })
     expect(claim?.operation.operationId).toBe(id)
     await as('exdb_worker').transaction('test.start', (tx) =>
@@ -313,7 +313,7 @@ describe('the worker loop', () => {
       ),
     )
     // The worker dies while "executing": no outcome is recorded, the lease expires.
-    await sleep(300)
+    await expireLease(db, id)
     const result = await run(kind)
     expect(result).toMatchObject({
       status: 'done',
@@ -714,14 +714,14 @@ describe('the approval window', () => {
 // VC-058, VC-007: an unknown outcome parked in needs_attention after one reconcile and was never
 // looked at again, even once the target answered; the change was committed (or not) all along.
 describe('an unknown outcome is reconciled again later', () => {
-  const age = (id: string) =>
+  const age = (id: string, seconds = 40) =>
     db.asSuperuser(async (c) => {
       await c.query('BEGIN')
       await c.query('SET LOCAL session_replication_role = replica')
       await c.query(
-        `UPDATE operations.operations SET updated_at = clock_timestamp() - interval '6 minutes'
+        `UPDATE operations.operations SET updated_at = clock_timestamp() - make_interval(secs => $2)
           WHERE operation_id = $1`,
-        [id],
+        [id, seconds],
       )
       await c.query('COMMIT')
     })
@@ -737,7 +737,7 @@ describe('an unknown outcome is reconciled again later', () => {
       state: 'needs_attention',
       applyOutcome: 'unknown',
     })
-    // Not again at once: the next attempt waits five minutes.
+    // Not again at once: the next attempt waits 30 seconds.
     expect(await run(kind)).toEqual({ status: 'idle' })
     answer = later
     await age(id)
@@ -745,7 +745,7 @@ describe('an unknown outcome is reconciled again later', () => {
   }
 
   it('verifies and succeeds once the ledger shows the change applied, running nothing again', async () => {
-    const { kind, id } = await parked('synthetic.lateapplied', 'applied')
+    const { kind, id } = await parked('migration.apply', 'applied')
     expect(await run(kind)).toMatchObject({
       status: 'done',
       operation: { operationId: id, state: 'succeeded', applyOutcome: 'applied' },
@@ -755,7 +755,7 @@ describe('an unknown outcome is reconciled again later', () => {
   })
 
   it('fails as not applied once the target shows nothing was applied', async () => {
-    const { kind, id } = await parked('synthetic.latenot', 'not_applied')
+    const { kind, id } = await parked('migration.resume', 'not_applied')
     expect(await run(kind)).toMatchObject({
       status: 'done',
       operation: { operationId: id, state: 'failed', applyOutcome: 'not_applied' },
@@ -764,7 +764,7 @@ describe('an unknown outcome is reconciled again later', () => {
   })
 
   it('keeps needing attention, unleased, while the outcome stays unknown, and backs off', async () => {
-    const { kind, id } = await parked('synthetic.lateunknown', 'unknown')
+    const { kind, id } = await parked('migration.baseline', 'unknown')
     await run(kind)
     expect(await readOperation(as('exdb_worker'), id)).toMatchObject({
       state: 'needs_attention',
@@ -772,20 +772,20 @@ describe('an unknown outcome is reconciled again later', () => {
       leaseOwner: null,
     })
     expect(kind.calls).toMatchObject({ execute: 1, reconcile: 2 })
-    // The wait doubles with each attempt: six minutes are not enough now, eleven are.
+    // The wait doubles with each attempt: 40 seconds are not enough now, 70 are.
     await age(id)
     expect(await run(kind)).toEqual({ status: 'idle' })
-    await db.asSuperuser(async (c) => {
-      await c.query('BEGIN')
-      await c.query('SET LOCAL session_replication_role = replica')
-      await c.query(
-        `UPDATE operations.operations SET updated_at = clock_timestamp() - interval '11 minutes'
-          WHERE operation_id = $1`,
-        [id],
-      )
-      await c.query('COMMIT')
-    })
+    await age(id, 70)
     await run(kind)
     expect(kind.calls.reconcile).toBe(3)
+  })
+
+  it('waits five minutes for a kind that no ledger settles: its second look can hold the worker', async () => {
+    const { kind, id } = await parked('synthetic.latenode', 'applied')
+    expect(await run(kind)).toEqual({ status: 'idle' })
+    await age(id, 290)
+    expect(await run(kind)).toEqual({ status: 'idle' })
+    await age(id, 310)
+    expect(await run(kind)).toMatchObject({ status: 'done', operation: { state: 'succeeded' } })
   })
 })

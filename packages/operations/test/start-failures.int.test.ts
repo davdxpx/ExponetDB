@@ -12,6 +12,7 @@ import {
   transitionOperation,
 } from '../src/index.ts'
 import {
+  expireLease,
   human,
   newPlan,
   serveActor,
@@ -104,7 +105,6 @@ describe('a start that cannot finish (STB-01, STB-02, STB-19)', () => {
       workerId: newId('prc', Date.now()),
       kinds: [kind.kind],
       clock: systemClock,
-      leaseMs: 200,
     })
     expect(claim?.operation.operationId).toBe(id)
     // While the lease is live, a worker may be starting it: serve stays refused by the guard.
@@ -121,7 +121,7 @@ describe('a start that cannot finish (STB-01, STB-02, STB-19)', () => {
       name: 'OperationError',
       code: 'operation_state_changed',
     })
-    await sleep(300)
+    await expireLease(db, id)
     const canceled = await cancel(id)
     expect(canceled).toMatchObject({ state: 'canceled', leaseOwner: null })
     expect(kind.calls.execute).toBe(0)
@@ -136,15 +136,17 @@ describe('a start that cannot finish (STB-01, STB-02, STB-19)', () => {
     const id = await queue(kind)
     armed = true
     const worker = newId('prc', Date.now())
-    const run = () =>
+    // The backoff is judged at the claim: a long one holds the operation back however slow the
+    // runner is, none lets it go at once.
+    const run = (startRetryMs: number) =>
       processNextOperation(as('exdb_worker'), {
         workerId: worker,
         kinds: new KindRegistry([kind]),
         clock: systemClock,
         startAttempts: 3,
-        startRetryMs: 100,
+        startRetryMs,
       })
-    expect(await run()).toMatchObject({
+    expect(await run(0)).toMatchObject({
       status: 'start_failed',
       operationId: id,
       code: 'target_read_failed',
@@ -153,11 +155,10 @@ describe('a start that cannot finish (STB-01, STB-02, STB-19)', () => {
     })
     // The lease is given back, so a person can cancel it now; and the claim backs off.
     expect((await lease(id)).owner).toBeNull()
-    expect(await run()).toEqual({ status: 'idle' })
-    await sleep(150)
-    expect(await run()).toMatchObject({ status: 'start_failed', failures: 2, ended: false })
-    await sleep(250)
-    expect(await run()).toMatchObject({
+    expect(await run(60_000)).toEqual({ status: 'idle' })
+    expect(await run(0)).toMatchObject({ status: 'start_failed', failures: 2, ended: false })
+    expect(await run(60_000)).toEqual({ status: 'idle' })
+    expect(await run(0)).toMatchObject({
       status: 'start_failed',
       failures: 3,
       ended: true,
@@ -169,8 +170,7 @@ describe('a start that cannot finish (STB-01, STB-02, STB-19)', () => {
       leaseOwner: null,
     })
     expect(kind.calls).toEqual({ execute: 0, verify: 0, reconcile: 0 })
-    await sleep(500)
-    expect(await run()).toEqual({ status: 'idle' })
+    expect(await run(0)).toEqual({ status: 'idle' })
   })
 
   it('S1b: a once-failed start can be canceled by its person', async () => {
@@ -213,8 +213,6 @@ describe('a start that cannot finish (STB-01, STB-02, STB-19)', () => {
         workerId: worker,
         kinds: new KindRegistry([kind]),
         clock: systemClock,
-        leaseMs: 400,
-        renewMs: 100,
         dispatchDeadlineMs: 200,
         startAttempts: 2,
         startRetryMs: 50,
@@ -233,9 +231,30 @@ describe('a start that cannot finish (STB-01, STB-02, STB-19)', () => {
     expect(rows[0]?.text('code')).toBe('TARGET_UNAVAILABLE')
   })
 
-  it('the lease is renewed during a start that takes longer than the lease but stays inside its deadline', async () => {
+  // A start may take longer than one lease because the lease is renewed meanwhile, and only then.
+  // Both tests watch the lease in the store instead of outlasting a short one: a slow runner loses
+  // a 400 ms lease before the first renewal arrives.
+  it('the lease is renewed again and again while the start is open, and the start commits', async () => {
+    const expiries: string[] = []
+    const expiry = async () => {
+      const { rows } = await as('exdb_worker').query(
+        'test.lease_expiry',
+        `SELECT lease_expires_at::text AS at
+           FROM operations.operations WHERE operation_id = $1`,
+        [id],
+      )
+      return rows[0]?.textOrNull('at') ?? ''
+    }
     const kind = syntheticKind('synthetic.renewed', {
-      bindings: whenArmed(() => new Promise((resolve) => setTimeout(() => resolve([]), 600))),
+      // The start stays open until the lease moved twice: without a renewal, until the deadline.
+      bindings: whenArmed(async (signal) => {
+        while (expiries.length < 3 && signal?.aborted !== true) {
+          const at = await expiry()
+          if (at !== expiries.at(-1)) expiries.push(at)
+          else await sleep(20)
+        }
+        return []
+      }),
     })
     const id = await queue(kind)
     armed = true
@@ -243,19 +262,37 @@ describe('a start that cannot finish (STB-01, STB-02, STB-19)', () => {
       workerId: newId('prc', Date.now()),
       kinds: new KindRegistry([kind]),
       clock: systemClock,
-      leaseMs: 400,
-      renewMs: 100,
-      dispatchDeadlineMs: 5_000,
+      renewMs: 50,
+      dispatchDeadlineMs: 30_000,
     })
     expect(result).toMatchObject({
       status: 'done',
       operation: { operationId: id, state: 'succeeded' },
     })
+    expect(expiries).toHaveLength(3)
+  })
+
+  it('a start whose lease ran out without a renewal does not run', async () => {
+    const kind = syntheticKind('synthetic.not_renewed', {
+      bindings: whenArmed(async () => {
+        await expireLease(db, id)
+        return []
+      }),
+    })
+    const id = await queue(kind)
+    armed = true
+    const result = await processNextOperation(as('exdb_worker'), {
+      workerId: newId('prc', Date.now()),
+      kinds: new KindRegistry([kind]),
+      clock: systemClock,
+    })
+    expect(result).toMatchObject({ status: 'start_failed', code: 'operation_lease_lost' })
+    expect(kind.calls.execute).toBe(0)
   })
 
   it('S5: an older operation whose start keeps failing does not starve a younger, unrelated one', async () => {
     const slow = syntheticKind('synthetic.s5_slow', {
-      bindings: whenArmed(() => new Promise((resolve) => setTimeout(() => resolve([]), 400))),
+      bindings: whenArmed(() => new Promise((resolve) => setTimeout(() => resolve([]), 3_000))),
     })
     const young = syntheticKind('synthetic.s5_young')
     const a = await queue(slow, [`target:${target()}:schema`])
@@ -267,8 +304,8 @@ describe('a start that cannot finish (STB-01, STB-02, STB-19)', () => {
         workerId: worker,
         kinds: new KindRegistry([slow, young]),
         clock: systemClock,
-        dispatchDeadlineMs: 100,
-        startRetryMs: 5_000,
+        dispatchDeadlineMs: 1_000,
+        startRetryMs: 60_000,
       })
     expect(await run()).toMatchObject({ status: 'start_failed', operationId: a })
     expect(await run()).toMatchObject({

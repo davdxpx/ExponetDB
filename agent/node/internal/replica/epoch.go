@@ -1,0 +1,154 @@
+package replica
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/davdxpx/ExponetDB/agent/node/internal/fsafe"
+)
+
+type action string
+
+const (
+	actionNone  action = ""
+	actionFence action = "fence"
+	// actionFenced: the signal is durable. From here on somebody else may be the
+	// primary, and no step starts this server without the signal.
+	actionFenced  action = "fenced"
+	actionPromote action = "promote"
+	actionHold    action = "hold"
+	// actionHoldAsked: a hold began after a promotion was asked for, and has not
+	// yet found out whether that was carried out. Only then may a server without
+	// the signal be started.
+	actionHoldAsked action = "hold-asked"
+	actionFollow    action = "follow"
+	// actionRepromote is a promotion that is being done a second time. The
+	// server accepted writes before it, so the switchover can only go forward.
+	actionRepromote action = "repromote"
+)
+
+type epochRecord struct {
+	Epoch  int64
+	Action action
+}
+
+const epochSchema = "exponetdb.replica-epoch/v1"
+
+func (r epochRecord) bytes() []byte {
+	return []byte(epochSchema + " " + strconv.FormatInt(r.Epoch, 10) + " " + string(r.Action) + "\n")
+}
+
+func parseEpoch(data []byte) (epochRecord, error) {
+	bad := errors.New("replica: the epoch file is damaged")
+	f := strings.Split(strings.TrimSuffix(string(data), "\n"), " ")
+	if len(f) != 3 || f[0] != epochSchema {
+		return epochRecord{}, bad
+	}
+	n, err := strconv.ParseInt(f[1], 10, 64)
+	r := epochRecord{Epoch: n, Action: action(f[2])}
+	if err != nil || n < 1 || string(r.bytes()) != string(data) {
+		return epochRecord{}, bad
+	}
+	switch r.Action {
+	case actionFence, actionFenced, actionPromote, actionRepromote, actionHold, actionHoldAsked, actionFollow:
+		return r, nil
+	}
+	return epochRecord{}, bad
+}
+
+// readEpoch reads the last step the member began. A missing file is a member
+// that never took part in a switchover; a damaged one refuses every step.
+func (m *Member) readEpoch() (epochRecord, error) {
+	path, name, err := fsafe.Split(m.EpochFile)
+	if err != nil {
+		return epochRecord{}, err
+	}
+	dir, err := fsafe.OpenDir(path)
+	if err != nil {
+		return epochRecord{}, err
+	}
+	defer dir.Close()
+	data, _, err := dir.ReadFile(name, 256)
+	if errors.Is(err, fsafe.ErrNotExist) {
+		return epochRecord{}, nil
+	}
+	if err != nil {
+		return epochRecord{}, err
+	}
+	return parseEpoch(data)
+}
+
+// admits says whether a member whose last step was r may do a in epoch e. In
+// one epoch a member has one part: the primary is fenced and then follows, the
+// standby is promoted, or it is held and then follows.
+func (r epochRecord) admits(e int64, a action) bool {
+	if e < 1 || e < r.Epoch {
+		return false
+	}
+	if e > r.Epoch || a == r.Action {
+		return true
+	}
+	return a == actionFenced && r.Action == actionFence ||
+		a == actionFollow && (r.Action == actionFence || r.Action == actionFenced || r.Action == actionHold) ||
+		a == actionHold && r.Action == actionHoldAsked ||
+		a == actionRepromote && r.Action == actionPromote || a == actionPromote && r.Action == actionRepromote
+}
+
+// known refuses a step the member may not do, and reports whether the step had
+// already begun.
+func (m *Member) known(epoch int64, a action) (bool, error) {
+	r, err := m.readEpoch()
+	if err != nil {
+		return false, err
+	}
+	if !r.admits(epoch, a) {
+		return false, ErrSuperseded
+	}
+	return r.Epoch == epoch && r.Action == a, nil
+}
+
+// enter records the step durably before it has any effect.
+func (m *Member) enter(epoch int64, a action) error {
+	known, err := m.known(epoch, a)
+	if err != nil || known {
+		return err
+	}
+	path, name, err := fsafe.Split(m.EpochFile)
+	if err != nil {
+		return err
+	}
+	dir, err := fsafe.OpenDir(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Install(name, epochRecord{Epoch: epoch, Action: a}.bytes(), fsafe.Owner{UID: os.Geteuid(), GID: os.Getegid(), Mode: 0o600})
+}
+
+// lock lets one step run at a time on a member, across processes: the lock file
+// lies beside the epoch file. It waits no longer than the context.
+func (m *Member) lock(ctx context.Context) (func(), error) {
+	f, err := os.OpenFile(m.EpochFile+".lock", os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { _ = f.Close() }, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			_ = f.Close()
+			return nil, err
+		}
+		if err := pause(ctx); err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("replica: another step still runs here: %w", err)
+		}
+	}
+}

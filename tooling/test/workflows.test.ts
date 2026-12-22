@@ -1,4 +1,7 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { isDocsPath, needsHeavyJobs, needsUpdateLab } from '../ci/changes.ts'
@@ -299,6 +302,59 @@ describe('publish-image.yml', () => {
     const on = publish.slice(publish.indexOf('\non:\n'), publish.indexOf('\npermissions:'))
     expect(on).toContain('workflow_dispatch:')
     expect(on).not.toMatch(/\n {2}(?:push|workflow_run|schedule|release):/)
+  })
+
+  /** The step's own script, run as the runner does, with `release` as the input. */
+  function releaseTag(release: string): { status: number | null; output: string } {
+    const step = /- name: Release tag\n[\s\S]*?\n {8}run: \|\n((?: {10}.*\n|\n)+)/.exec(
+      read('publish-image.yml'),
+    )
+    const dir = mkdtempSync(join(tmpdir(), 'exdb-publish-'))
+    try {
+      const output = join(dir, 'output')
+      writeFileSync(output, '')
+      const run = spawnSync(
+        'bash',
+        ['-e', '-c', (step?.[1] ?? 'exit 99').replace(/^ {10}/gm, '')],
+        {
+          env: { PATH: process.env['PATH'], RELEASE: release, GITHUB_OUTPUT: output },
+        },
+      )
+      return { status: run.status, output: readFileSync(output, 'utf8') }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it('takes a release tag, and the branch head without one', () => {
+    for (const version of ['0.10.4.0', '1.0.0.0', '12.34.56.789']) {
+      expect(releaseTag(`exponetdb@${version}`), version).toEqual({
+        status: 0,
+        output: `ref=refs/tags/exponetdb@${version}\nversion=${version}\n`,
+      })
+    }
+    expect(releaseTag('')).toEqual({ status: 0, output: 'ref=\n' })
+  })
+
+  it('refuses everything else and hands nothing to the later steps', () => {
+    for (const release of [
+      'main',
+      '0.10.4.0',
+      'cli@0.9.0',
+      'exponetdb@0.10.4',
+      'exponetdb@0.10.4.0.1',
+      'exponetdb@0.10.04.0',
+      'exponetdb@0.10.4.0-rc.1',
+      'exponetdb@0x10.4.0',
+      ' exponetdb@0.10.4.0',
+      'exponetdb@0.10.4.0 ',
+      'exponetdb@0.10.4.0\n',
+      // One matching line among others: `grep` took it, and the rest became outputs of the step.
+      'exponetdb@0.10.4.0\nref=refs/heads/other',
+      'other\nexponetdb@0.10.4.0',
+    ]) {
+      expect(releaseTag(release), JSON.stringify(release)).toEqual({ status: 1, output: '' })
+    }
   })
 })
 

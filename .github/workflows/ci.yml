@@ -705,6 +705,11 @@ jobs:
           sudo -E env "PATH=$PATH" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
             go test -race -count=1 -tags pgit ./internal/pgwire ./internal/capabilities
 
+      # A short run; a failure names its seed. By hand with more rounds:
+      # verify-host.ts. The tests mostly wait, so more run at once than cores.
+      - name: Switchovers between two servers under faults (pglab)
+        run: sudo -E env "PATH=$PATH" EXDB_REPLICA_ROUNDS=12 go test -tags pglab -count=1 -parallel 8 -run TestPglab ./internal/replica
+
   backup-lab:
     needs: changes
     if: needs.changes.outputs.heavy == 'true'
