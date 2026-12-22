@@ -71,6 +71,8 @@ type Helper struct {
 	// when nil; tests).
 	supervisor supervisor
 	lookupUser func(uid int) (string, error)
+	// noProcess reports that no process has the number (kill(2) when nil; tests).
+	noProcess func(pid int) bool
 
 	// One request at a time: the effect admission and the file preconditions
 	// are not raced by another request.

@@ -1209,65 +1209,146 @@ func restoreDiscard(ctx context.Context, h *Helper, job *verify.Job) (canon.Obje
 	return answer(true, wasRunning)
 }
 
-// servesDirectory reports whether the process named in the directory's postmaster.pid is the
-// server that was started on it (`postgres -D <path>`, as startScratch does).
+// servesDirectory reports whether the process named in the directory's postmaster.pid is a server
+// on it. A postgres of the directory's owner is another cluster's only when the directory it names
+// says so with the same number in its own postmaster.pid; whatever stays unclear is an error, since
+// the files of a running server must not be removed.
 func (h *Helper) servesDirectory(dir *fsafe.Dir, path string, owner int) (bool, error) {
-	data, _, err := dir.ReadFile("postmaster.pid", 4096)
+	pid, err := lockFilePid(dir)
+	if errors.Is(err, fsafe.ErrNotExist) {
+		// The server ended just now and took its file along.
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	first, _, _ := strings.Cut(string(data), "\n")
-	pid, err := strconv.Atoi(strings.TrimSpace(first))
-	if err != nil || pid <= 1 {
+	if pid == 0 {
 		return false, nil
 	}
-	argv, err := os.ReadFile(h.path("/proc/" + strconv.Itoa(pid) + "/cmdline"))
+	if pid == 1 {
+		return false, errors.New("a server that runs in a container")
+	}
+	proc := h.path("/proc/" + strconv.Itoa(pid))
+	info, err := os.Stat(proc)
+	if err == nil {
+		// PostgreSQL serves only a directory its own user owns: another user's is not this one, and
+		// what that user's command line names is not looked at.
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != owner {
+			return false, nil
+		}
+	}
+	argv, err := os.ReadFile(proc + "/cmdline")
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
-		return false, nil
+		// A host can hide other users' processes from /proc (hidepid).
+		if h.processGone(pid) {
+			return false, nil
+		}
+		return false, errors.New("a process that /proc does not show")
 	}
 	if err != nil {
 		return false, err
 	}
 	args := strings.Split(string(argv), "\x00")
-	named := ""
-	for i, arg := range args {
-		if arg == "-D" && i+1 < len(args) {
-			named = args[i+1]
-		} else if rest, ok := strings.CutPrefix(arg, "-D"); ok {
-			named = rest
+	named := serverDirectories(args)
+	for _, n := range named {
+		if same, err := sameDirectory(n, path); same || err != nil {
+			return same, err
 		}
-	}
-	if filepath.IsAbs(named) {
-		if filepath.Clean(named) == path {
-			return true, nil
-		}
-		// The same directory by another name, through a symlink.
-		other, err := os.Stat(named)
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		own, err := os.Stat(path)
-		return err == nil && os.SameFile(own, other), err
 	}
 	if filepath.Base(args[0]) != "postgres" {
 		return false, nil
 	}
-	// A server started by hand (PGDATA only, or a relative path) may be the copy's, so nothing is
-	// removed. PostgreSQL serves only a directory its own user owns: another user's is not it.
-	proc, err := os.Stat(h.path("/proc/" + strconv.Itoa(pid)))
+	for _, n := range named {
+		if lockedBy(n, pid) {
+			return false, nil
+		}
+	}
+	return false, errors.New("a postgres that does not show which directory it serves")
+}
+
+// processGone asks the kernel, without a signal, whether no process has the number.
+func (h *Helper) processGone(pid int) bool {
+	if h.noProcess != nil {
+		return h.noProcess(pid)
+	}
+	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+}
+
+// lockFilePid reads the process number of a data directory's postmaster.pid (0: none in it). A
+// single-user server writes its number negative.
+func lockFilePid(dir *fsafe.Dir) (int, error) {
+	data, _, err := dir.ReadFile("postmaster.pid", 4096)
+	if err != nil {
+		return 0, err
+	}
+	first, _, _ := strings.Cut(string(data), "\n")
+	pid, err := strconv.Atoi(strings.TrimSpace(first))
+	if err != nil {
+		return 0, nil
+	}
+	return max(pid, -pid), nil
+}
+
+// serverDirectories are the directories a postgres command line names: -D and data_directory, in
+// every form PostgreSQL reads.
+func serverDirectories(args []string) []string {
+	var named []string
+	for i, arg := range args {
+		if rest, ok := strings.CutPrefix(arg, "-D"); ok {
+			if rest == "" && i+1 < len(args) {
+				rest = args[i+1]
+			}
+			named = append(named, rest)
+			continue
+		}
+		for _, form := range []string{"--", "-c", ""} {
+			rest, ok := strings.CutPrefix(arg, form)
+			if name, value, set := strings.Cut(rest, "="); ok && set &&
+				strings.ReplaceAll(strings.ToLower(name), "-", "_") == "data_directory" {
+				named = append(named, value)
+				break
+			}
+		}
+	}
+	return named
+}
+
+// sameDirectory reports whether name is path, also through a symlink. A relative name or one that
+// cannot be found from here says nothing (the helper has its own /tmp and sees no /home).
+func sameDirectory(name, path string) (bool, error) {
+	if !filepath.IsAbs(name) {
+		return false, nil
+	}
+	if filepath.Clean(name) == path {
+		return true, nil
+	}
+	other, err := os.Stat(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if st, ok := proc.Sys().(*syscall.Stat_t); ok && int(st.Uid) != owner {
-		return false, nil
+	own, err := os.Stat(path)
+	return err == nil && os.SameFile(own, other), err
+}
+
+// lockedBy reports whether the data directory name carries pid in its own postmaster.pid.
+func lockedBy(name string, pid int) bool {
+	if !filepath.IsAbs(name) {
+		return false
 	}
-	return false, errors.New("a postgres that does not name its directory")
+	real, err := filepath.EvalSymlinks(name)
+	if err != nil {
+		return false
+	}
+	dir, err := fsafe.OpenDir(real)
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	own, err := lockFilePid(dir)
+	return err == nil && own == pid
 }
 
 // pgCtlNotRunning is the exit code of `pg_ctl status` for a directory without a server.
@@ -1282,14 +1363,17 @@ func (h *Helper) stopScratch(ctx context.Context, root *fsafe.Dir, runID, path s
 	}
 	defer dir.Close()
 	pid, err := dir.Lstat("postmaster.pid")
-	if err != nil || pid.Kind != fsafe.KindFile {
+	if err != nil {
+		return false, refuse(CodeFailed, "the scratch directory cannot be read; nothing was removed")
+	}
+	if pid.Kind != fsafe.KindFile {
 		return false, nil
 	}
 	// pg_ctl trusts the number in the file. After a reboot or a kill it can be another process's
 	// by now, even the running cluster's, and pg_ctl would stop that one.
 	serves, err := h.servesDirectory(dir, path, info.UID)
 	if err != nil {
-		return false, refuse(CodeFailed, "the scratch cluster's process cannot be read; nothing was removed")
+		return false, refuse(CodeFailed, "the process in the scratch directory's postmaster.pid may be a server on it; nothing was removed")
 	}
 	if !serves {
 		return false, nil
