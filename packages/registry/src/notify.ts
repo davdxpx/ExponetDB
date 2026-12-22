@@ -445,6 +445,8 @@ export interface ChannelWork {
 /** What may pass by itself: a channel fails for such a reason only when it lasts this long. */
 const PASSING = ['timeout', 'unreachable', 'mail_later', 'http_5xx']
 const PASSING_SECONDS = 200
+/** After three refused logins the channel is tried this rarely, so that the account is not locked. */
+const LOGIN_RETRY_SECONDS = 1800
 
 /**
  * Whether the enabled channels work. A message channel fails when the attempts of a message failed
@@ -472,7 +474,7 @@ export async function channelWork(
           WHERE d.channel_id = c.channel_id AND d.status IN ('failed', 'abandoned')
             AND d.created_at >= c.changed_at AND NOT d.payload ? 'again'
             AND d.attempts - r.running >= 3
-            AND (d.last_error_code <> ALL ($2::text[])
+            AND (d.last_error_code <> ALL ($2::text[]) OR d.attempts - r.running >= 4
                  OR r.running = 0 AND d.last_attempt_at >= d.created_at + make_interval(secs => $3))
             AND NOT EXISTS (SELECT FROM notify.deliveries s
                              WHERE s.channel_id = d.channel_id AND s.status = 'sent' AND s.sent_at > d.created_at)
@@ -557,6 +559,7 @@ export interface DeliveryRun {
 /** The next retry delay in seconds after `attempts` attempts. */
 export function retryDelaySeconds(attempts: number, errorCode?: string): number {
   // Whether a passing reason lasts is asked once more soon, before the channel counts as failing.
+  if (attempts >= 3 && errorCode === 'mail_login') return LOGIN_RETRY_SECONDS
   if (attempts === 3 && errorCode !== undefined && PASSING.includes(errorCode)) return 30
   return DELIVERY_BACKOFF_SECONDS[attempts - 1] ?? 3600
 }
@@ -713,13 +716,8 @@ async function postDelivery(
   return webhookStatusClass(response.status)
 }
 
-/** Messages that show whether a channel works. */
-const PROBES: ReadonlySet<string> = new Set(['notify.channel_test', 'notify.channel_changed'])
-
 /** How often a failing channel is tried, so that its recovery shows soon. */
 const FAILING_RETRY_SECONDS = 300
-/** A refused login is tried less often, so that the account is not locked. */
-const LOGIN_RETRY_FACTOR = 6
 
 /**
  * A failing channel is tried every five minutes: with its newest unsent message, or with a test
@@ -737,14 +735,14 @@ async function retryFailingChannels(
       const { rows } = await tx.query(
         'registry.notify.newest_unsent',
         `SELECT coalesce((SELECT d.last_attempt_at > clock_timestamp() - make_interval(secs => $2
-                                   * CASE WHEN d.last_error_code = 'mail_login' THEN $3 ELSE 1 END)
+                                   * CASE WHEN d.last_error_code = 'mail_login' THEN $3::float8 ELSE 1 END)
                             FROM notify.deliveries d
                            WHERE d.channel_id = $1 AND d.status IN ('failed', 'abandoned')
                            ORDER BY d.last_attempt_at DESC LIMIT 1), true) AS tried,
                 (SELECT d.delivery_id FROM notify.deliveries d
                   WHERE d.channel_id = $1 AND d.status IN ('pending', 'failed')
                   ORDER BY d.created_at DESC LIMIT 1) AS unsent`,
-        [channelId, afterSeconds, LOGIN_RETRY_FACTOR],
+        [channelId, afterSeconds, LOGIN_RETRY_SECONDS / FAILING_RETRY_SECONDS],
       )
       const [row] = rows
       if (row === undefined || row.bool('tried')) return
@@ -753,7 +751,7 @@ async function retryFailingChannels(
         await tx.query(
           'registry.notify.retry_now',
           `UPDATE notify.deliveries SET next_attempt_at = clock_timestamp()
-            WHERE delivery_id = $1 AND status = 'failed' AND next_attempt_at > clock_timestamp()`,
+            WHERE delivery_id = $1 AND status IN ('pending', 'failed') AND next_attempt_at > clock_timestamp()`,
           [unsent],
         )
         return
@@ -809,6 +807,8 @@ export async function attemptDueDeliveries(
   const setAside = new Set<string>()
   /** The channel of each attempt of this run: the one with the fewest goes next. */
   const served: string[] = []
+  /** The messages of this run: each is tried once. */
+  const tried: string[] = []
   const startedMs = performance.now()
   // This may fail without keeping back what is due; the run fails after that.
   const retry = await retryFailingChannels(
@@ -857,6 +857,7 @@ export async function attemptDueDeliveries(
     attempted++
     served.push(claim.text('channel_id'))
     const deliveryId = claim.text('delivery_id')
+    tried.push(deliveryId)
     const attempts = claim.int('attempts')
     let result = attempt(null)
     try {
@@ -904,14 +905,24 @@ export async function attemptDueDeliveries(
       // Another worker recorded it: the rest is that one's to queue.
       if (recorded.length === 0) return
       // The channel works again: what waits for its next retry goes out now.
-      if (taken && (attempts > 1 || PROBES.has(claim.text('event')))) {
+      if (taken) {
         await tx.query(
           'registry.notify.rest_now',
           `UPDATE notify.deliveries SET next_attempt_at = clock_timestamp()
-            WHERE channel_id = $1 AND status = 'failed' AND NOT payload ? 'again'
+            WHERE channel_id = $1 AND status IN ('pending', 'failed') AND NOT payload ? 'again'
               AND next_attempt_at > clock_timestamp()
-              AND next_attempt_at <> last_attempt_at + make_interval(secs => $2)`,
-          [claim.text('channel_id'), CLAIM_SECONDS],
+              AND next_attempt_at IS DISTINCT FROM last_attempt_at + make_interval(secs => $2)
+              AND delivery_id <> ALL ($3::text[])`,
+          [claim.text('channel_id'), CLAIM_SECONDS, tried],
+        )
+      } else if (errorCode === 'mail_login') {
+        // The other messages would be refused as well, and each try brings the lock closer.
+        await tx.query(
+          'registry.notify.login_refused',
+          `UPDATE notify.deliveries SET next_attempt_at = clock_timestamp() + make_interval(secs => $3)
+            WHERE channel_id = $1 AND delivery_id <> $2 AND status IN ('pending', 'failed')
+              AND next_attempt_at < clock_timestamp() + make_interval(secs => $3)`,
+          [claim.text('channel_id'), deliveryId, retryDelaySeconds(attempts, errorCode) + 5],
         )
       }
       if (again === undefined) return

@@ -2004,8 +2004,9 @@ describe('the notification outbox with a webhook channel', () => {
         c.query(`UPDATE notify.deliveries SET next_attempt_at = now() WHERE status = 'failed'`),
       )
     }
-    // One attempt per run after a refused login; the two messages take turns.
+    // One attempt per run after a refused login, and the other message waits: no login for each.
     expect(mails.length - subjects).toBe(3)
+    expect(new Set(mails.slice(subjects).map((m) => m.message.id)).size).toBe(1)
     await deliver()
     await deliver()
     expect(await work('email')).toMatchObject({ errorCode: 'mail_login' })
@@ -2013,12 +2014,16 @@ describe('the notification outbox with a webhook channel', () => {
     mailOutcome = () => Promise.resolve({ refused: 1, later: [] })
     await deliver()
     expect(await work('email')).not.toBeNull()
+    const waiting = mails.length
     await deliver({ failingRetrySeconds: 0 })
     expect(await work('email')).toBeNull()
     const partly = await owner.browser.call('GET', '/api/v1/notification-channels')
     expect(
       partly.body.items.find((c: { kind: string }) => c.kind === 'email').lastDelivery,
     ).toMatchObject({ status: 'sent', errorCode: 'mail_recipient_refused' })
+
+    // Nothing waits any longer: the other message follows at once.
+    expect(mails.length - waiting).toBe(2)
 
     // When every message was given up, a test message finds out that the channel works again.
     mailOutcome = () => Promise.reject(new MailRefused('mail_login'))

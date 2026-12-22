@@ -27,6 +27,7 @@ export async function callHeartbeats(
   const outcomes = await Promise.all(
     rows.map(async (row) => {
       const errorCode = await call(store, keyring, row.text('secret_id'), options)
+      // After a gap in the calls the failures are counted anew.
       await store.query(
         'registry.heartbeat.record',
         `INSERT INTO notify.heartbeats AS h (channel_id, last_success_at, failing_since, last_error_code)
@@ -36,7 +37,8 @@ export async function callHeartbeats(
            SET last_attempt_at = clock_timestamp(), last_error_code = excluded.last_error_code,
                last_success_at = coalesce(excluded.last_success_at, h.last_success_at),
                failing_since = CASE WHEN excluded.last_error_code IS NOT NULL
-                                    THEN coalesce(h.failing_since, clock_timestamp()) END`,
+                                    THEN coalesce(CASE WHEN h.last_attempt_at > clock_timestamp() - interval '3 minutes'
+                                                       THEN h.failing_since END, clock_timestamp()) END`,
         [row.text('channel_id'), errorCode],
       )
       return errorCode
