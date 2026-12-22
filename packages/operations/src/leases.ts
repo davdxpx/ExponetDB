@@ -160,8 +160,17 @@ export async function claimNextOperation(
       // Its reconcile runs again (read-only); the change never does.
       return { operation, next: 'reconcile', takenOver, retried: false }
     }
-    const retried = operation.state === 'needs_attention'
-    if (retried) {
+    let retried = operation.state === 'needs_attention'
+    if (operation.state === 'verifying') {
+      // A requested verification whose worker lost it is still that request.
+      const { rows: requested } = await tx.query(
+        'operations.retry.running',
+        `SELECT EXISTS (SELECT 1 FROM recovery.verification_retries
+                         WHERE operation_id = $1 AND started_at IS NOT NULL) AS retried`,
+        [operation.operationId],
+      )
+      retried = requested[0]?.json('retried') === true
+    } else if (retried) {
       // The operator's request starts now, once; the change itself never runs again.
       const started = await tx.query(
         'operations.retry.start',

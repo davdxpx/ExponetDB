@@ -836,10 +836,23 @@ func TestRestoreDiscardRefusesAServerThatNamesNoDirectory(t *testing.T) {
 	writeFile(t, scratch+"/PG_VERSION", "17\n", 0o600)
 	writeFile(t, scratch+"/postmaster.pid", "4711\n"+scratch+"\n", 0o600)
 	writeFile(t, b.root+"/proc/4711/cmdline", "/usr/lib/postgresql/17/bin/postgres\x00-p\x0055402\x00", 0o600)
+	if err := os.Chown(b.root+"/proc/4711", b.uid, b.gid); err != nil {
+		t.Fatal(err)
+	}
 	b.setUnit(UnitName(runA), "failed")
 	b.mustRefuse(OpRestoreDiscard, b.job("restore.discard", canon.Object{{Name: "runId", Value: canon.String(runA)}}), CodeFailed)
 	if _, err := os.Stat(scratch + "/PG_VERSION"); err != nil {
 		t.Fatalf("the copy was touched: %v", err)
+	}
+	if os.Geteuid() != 0 {
+		return
+	}
+	// The same words from another user's server (a container's) say that the number was reused.
+	if err := os.Chown(b.root+"/proc/4711", b.uid+1, b.gid+1); err != nil {
+		t.Fatal(err)
+	}
+	if r := b.mustCall(OpRestoreDiscard, b.job("restore.discard", canon.Object{{Name: "runId", Value: canon.String(runA)}})); !boolOf(r, "removed") {
+		t.Fatalf("a foreign server kept the copy: %v", r)
 	}
 }
 

@@ -24,6 +24,7 @@ import {
   type ChangedBinding,
   type ExecutionContext,
   type ExecutionOutcome,
+  leaseHeld,
   type NotApplied,
   type OperationKind,
   type PlanRecord,
@@ -442,10 +443,23 @@ const RUNTIME_MAX_MS: Readonly<Record<string, number>> = {
   reverify: 3_600_000,
 }
 
+/** A failure that passes by itself; a refused or wrong statement does not. */
+function isOutage(error: unknown): boolean {
+  return (
+    error instanceof ControlStoreError &&
+    [
+      'control_store_unavailable',
+      'control_store_serialization_failure',
+      'control_store_timeout',
+    ].includes(error.code)
+  )
+}
+
 /**
  * Repeats a verification that a Control Store failure interrupted. A verification that ends in an
  * error waits for a person and holds the cluster meanwhile; these only read, record and discard
- * again, so nothing is lost by repeating them. About five minutes, then the error stands.
+ * again, so nothing is lost by repeating them. Four minutes of pauses, then the error stands. When
+ * the whole store is away the lease ends first, and the next worker verifies.
  */
 export async function throughOutage<T>(
   ctx: Pick<ExecutionContext, 'signal'>,
@@ -456,7 +470,7 @@ export async function throughOutage<T>(
     try {
       return await verify()
     } catch (error) {
-      if (!(error instanceof ControlStoreError) || attempt >= 9 || ctx.signal.aborted) throw error
+      if (!isOutage(error) || attempt >= 9 || ctx.signal.aborted) throw error
       await sleep(Math.min(pauseMs * 2 ** attempt, 60 * pauseMs), ctx.signal)
       if (ctx.signal.aborted) throw error
     }
@@ -1704,6 +1718,8 @@ abstract class RestoreRunKind extends RunKind {
         unread: `the source cluster could not be counted (${nodeFailureReason(end) ?? 'node_failed'})`,
       })
     } catch (error) {
+      // Not about the source: the verification is repeated.
+      if (isOutage(error)) throw error
       // Whatever kept the source from being read, the restored copy is still judged by its own
       // count and still discarded.
       const code = error instanceof NodeError ? error.code.toLowerCase() : 'internal_error'
@@ -1831,6 +1847,10 @@ abstract class RestoreRunKind extends RunKind {
     }
     // A drill is passed only after its scratch cluster is discarded (restore.md §6).
     const discard = await this.job(ctx, 'restore.discard@1', { runId: c.text('runId') })
+    // A worker that lost the operation meanwhile does not know how the discard ended.
+    if (ctx.signal.aborted || (discard.end === 'unproven' && discard.why === 'lease_lost')) {
+      return 'error'
+    }
     const discarded = discard.end === 'succeeded'
     if (discarded) {
       await this.d.store.query(
@@ -1850,7 +1870,8 @@ abstract class RestoreRunKind extends RunKind {
       )
     }
     const passed = allPassed && discarded
-    await this.d.store.transaction('backups.kind.drill.outcome', async (tx) => {
+    const recorded = await this.d.store.transaction('backups.kind.drill.outcome', async (tx) => {
+      if (!(await leaseHeld(tx, ctx.operationId, ctx.leaseOwner))) return false
       await tx.query(
         'backups.kind.drill.outcome',
         `UPDATE backups.drills SET outcome = $2, measured_rto_seconds = $3, finished_at = clock_timestamp()
@@ -1870,7 +1891,9 @@ abstract class RestoreRunKind extends RunKind {
         },
         c.text('clusterId'),
       )
+      return true
     })
+    if (!recorded) return 'error'
     return passed ? 'passed' : 'failed'
   }
 }

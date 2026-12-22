@@ -1211,7 +1211,7 @@ func restoreDiscard(ctx context.Context, h *Helper, job *verify.Job) (canon.Obje
 
 // servesDirectory reports whether the process named in the directory's postmaster.pid is the
 // server that was started on it (`postgres -D <path>`, as startScratch does).
-func (h *Helper) servesDirectory(dir *fsafe.Dir, path string) (bool, error) {
+func (h *Helper) servesDirectory(dir *fsafe.Dir, path string, owner int) (bool, error) {
 	data, _, err := dir.ReadFile("postmaster.pid", 4096)
 	if err != nil {
 		return false, err
@@ -1237,11 +1237,25 @@ func (h *Helper) servesDirectory(dir *fsafe.Dir, path string) (bool, error) {
 			named = rest
 		}
 	}
-	// A server started by hand with PGDATA only: it may be the copy's, so nothing is removed.
-	if named == "" && filepath.Base(args[0]) == "postgres" {
-		return false, errors.New("a postgres that does not name its directory")
+	if filepath.IsAbs(named) {
+		return filepath.Clean(named) == path, nil
 	}
-	return named == path, nil
+	if filepath.Base(args[0]) != "postgres" {
+		return false, nil
+	}
+	// A server started by hand (PGDATA only, or a relative path) may be the copy's, so nothing is
+	// removed. PostgreSQL serves only a directory its own user owns: another user's is not it.
+	proc, err := os.Stat(h.path("/proc/" + strconv.Itoa(pid)))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if st, ok := proc.Sys().(*syscall.Stat_t); ok && int(st.Uid) != owner {
+		return false, nil
+	}
+	return false, errors.New("a postgres that does not name its directory")
 }
 
 // stopScratch stops a scratch cluster that still runs (pg_ctl as the
@@ -1258,7 +1272,7 @@ func (h *Helper) stopScratch(ctx context.Context, root *fsafe.Dir, runID, path s
 	}
 	// pg_ctl trusts the number in the file. After a reboot or a kill it can be another process's
 	// by now, even the running cluster's, and pg_ctl would stop that one.
-	serves, err := h.servesDirectory(dir, path)
+	serves, err := h.servesDirectory(dir, path, info.UID)
 	if err != nil {
 		return false, refuse(CodeFailed, "the scratch cluster's process cannot be read; nothing was removed")
 	}

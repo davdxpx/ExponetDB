@@ -368,6 +368,36 @@ describe('the worker loop', () => {
     })
     expect(kind.calls.execute).toBe(1)
   })
+
+  it('a requested verification stays one when its worker is lost', async () => {
+    const seen: (boolean | undefined)[] = []
+    const kind = syntheticKind('synthetic.retrylost', {
+      verify: async (ctx) => {
+        seen.push(ctx.verificationRetry)
+        return seen.length === 1 ? 'error' : 'passed'
+      },
+    })
+    const id = await queue(kind)
+    expect(await run(kind)).toMatchObject({ operation: { state: 'needs_attention' } })
+    await db.asSuperuser(async (c) => {
+      // The person is not in this database; only the request matters here.
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        'INSERT INTO recovery.verification_retries (operation_id, requested_by_identity_id) VALUES ($1, $2)',
+        [id, human.identityId],
+      )
+    })
+    const lost = await claimNextOperation(as('exdb_worker'), {
+      workerId: newId('prc', Date.now()),
+      kinds: [kind.kind],
+      clock: systemClock,
+      leaseMs: 200,
+    })
+    expect(lost).toMatchObject({ next: 'verify', retried: true })
+    await sleep(300)
+    expect(await run(kind)).toMatchObject({ takenOver: true, operation: { state: 'succeeded' } })
+    expect(seen).toEqual([undefined, true])
+  })
 })
 
 describe('the audit chain', () => {

@@ -1404,31 +1404,45 @@ describe('backups through REST, the worker and a simulated node', () => {
     await refresh(w)
     const listed = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
     await verifyBackup(w.clusterId, listed.body.backups[0].id)
-    // The first write of the outcome fails, after the copy is discarded.
+    // Three times something fails, once each: counting the source, the lease during the discard,
+    // and the write of the outcome after the copy is gone.
     await db.asSuperuser((c) =>
-      c.query(`CREATE SCHEMA drill_test; CREATE SEQUENCE drill_test.drill_outage;
-        CREATE FUNCTION drill_test.drill_outage() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+      c.query(`CREATE SCHEMA drill_test; CREATE SEQUENCE drill_test.census; CREATE SEQUENCE drill_test.lease;
+        CREATE SEQUENCE drill_test.outcome;
+        CREATE FUNCTION drill_test.fail_once() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
         BEGIN
-          IF nextval('drill_test.drill_outage') = 1 THEN
-            RAISE EXCEPTION 'outage' USING ERRCODE = '57P01';
+          IF nextval(TG_ARGV[0]) = 1 THEN
+            IF TG_ARGV[0] = 'drill_test.lease' THEN
+              UPDATE operations.operations SET lease_expires_at = clock_timestamp() - interval '1 second'
+               WHERE operation_id = NEW.operation_id;
+            ELSE
+              RAISE EXCEPTION 'outage' USING ERRCODE = '57P01';
+            END IF;
           END IF;
           RETURN NEW;
         END $$;
-        CREATE TRIGGER drill_outage BEFORE UPDATE ON backups.drills
-          FOR EACH ROW WHEN (NEW.outcome = 'passed') EXECUTE FUNCTION drill_test.drill_outage()`),
+        CREATE TRIGGER drill_census BEFORE INSERT ON nodes.jobs FOR EACH ROW
+          WHEN (NEW.capability = 'postgres.census@1') EXECUTE FUNCTION drill_test.fail_once('drill_test.census');
+        CREATE TRIGGER drill_lease AFTER UPDATE ON nodes.jobs FOR EACH ROW
+          WHEN (NEW.capability = 'restore.discard@1') EXECUTE FUNCTION drill_test.fail_once('drill_test.lease');
+        CREATE TRIGGER drill_outcome BEFORE UPDATE ON backups.drills FOR EACH ROW
+          WHEN (NEW.outcome = 'passed') EXECUTE FUNCTION drill_test.fail_once('drill_test.outcome')`),
     )
     try {
       const DAY = 86_400_000
       await drillPass(Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000)
       await drive()
       const failures = await db.asSuperuser((c) =>
-        c.query('SELECT last_value::int AS n FROM drill_test.drill_outage'),
+        c.query(`SELECT (SELECT last_value FROM drill_test.census)::int AS census,
+          (SELECT last_value FROM drill_test.lease)::int AS lease,
+          (SELECT last_value FROM drill_test.outcome)::int AS outcome`),
       )
-      expect(failures.rows[0]?.n).toBe(2)
+      // The outcome is written once more, never by the worker that lost the lease.
+      expect(failures.rows[0]).toMatchObject({ outcome: 2 })
+      expect(failures.rows[0]?.census).toBeGreaterThan(1)
+      expect(failures.rows[0]?.lease).toBeGreaterThan(1)
     } finally {
-      await db.asSuperuser((c) =>
-        c.query('DROP TRIGGER drill_outage ON backups.drills; DROP SCHEMA drill_test CASCADE'),
-      )
+      await db.asSuperuser((c) => c.query('DROP SCHEMA drill_test CASCADE'))
     }
     const drill = await newestDrill(w.clusterId)
     expect(drill).toMatchObject({ state: 'succeeded', copy: 'discarded', outcome: 'passed' })
@@ -1438,6 +1452,14 @@ describe('backups through REST, the worker and a simulated node', () => {
         [drill.id],
       ),
     )
+    const compared = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT k ->> 'outcome' AS outcome FROM backups.restores, jsonb_array_elements(checks) k
+          WHERE operation_id = $1 AND k ->> 'check' = 'source_comparison'`,
+        [drill.id],
+      ),
+    )
+    expect(compared.rows).toEqual([{ outcome: 'passed' }])
     const names = rows.map((r) => r.name)
     expect(new Set(names).size).toBe(names.length)
     await node.stop()

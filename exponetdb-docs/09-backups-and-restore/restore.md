@@ -245,7 +245,7 @@ pgBackRest repository and starts one drill as the system actor:
   verification is left to a person for three and a quarter hours, then closed the same way. This
   goes on where `EXPONETDB_RESTORE_EXECUTION` was switched off since. A short failure of the Control Store
   does not lead there: the verification is repeated for some minutes, and one that lost its
-  lease meanwhile is taken up by the next worker. A server somebody started on the copy without `-D`
+  lease meanwhile is taken up by the next worker. A server the copy's user started without `-D`
   keeps it from being removed. A drill a person
   started stays theirs to discard. Nobody removes a copy from a host whose node is revoked or does not
   come back; `restore_scratch_left` names it after 24 hours.
