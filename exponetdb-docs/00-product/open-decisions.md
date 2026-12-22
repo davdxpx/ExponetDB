@@ -31,7 +31,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-9 | Approval model for a one-person organization | **resolved 2026-10-05** | option (a): agent proposes, a human approves in the Web App; human-initiated plans may be self-approved with fresh re-authentication; `critical` self-approvals add an explicit acknowledgement, a 10-minute cooling period and a fresh re-authentication at apply | (was Waves 3A, 6) | decided |
 | OD-10 | Future identity architecture | open | ExponetDB stays authorization server for its resources; federates login to the Exponet identity service later | later wave | yes |
 | OD-11 | Exponet brand input for the Web App | **resolved 2026-10-13** (placeholder) | option (b) until the owner supplies a brand: neutral placeholder tokens (an indigo-blue hue near 255, clearly not Supabase green), the wordmark is the text "ExponetDB" in the UI font, Inter and Source Code Pro (OFL, self-hosted); replaceable through the token inputs only | (was Wave 8); a real brand replaces the placeholder later | yes (brand values, when they exist) |
-| OD-12 | High availability and failover for managed clusters | open | no automated failover in V1; observe replication; revisit with a customer commitment | Wave 11 (stance), later | yes |
+| OD-12 | High availability and failover for managed clusters | **resolved 2026-12-22** | option (b): a second server that follows by streaming replication, switched over by hand; no automatic failover ([ADR-0043](../01-architecture/adr/0043-second-server-and-switchover.md)) | (was Wave 11 stance) | decided |
 | OD-13 | Data reads by AI agents on production | **resolved 2026-10-12** | option (a): `dataRead: humans_only` by default per production target, `enabled` by default for nonprod, changed per target by an administrator; masking wherever reads are allowed; an agent is every non-human caller | (was Wave 7) | decided |
 | OD-14 | Strictness of fingerprint lineage for production | **resolved 2026-10-12** | warn for imported legacy projects, require approval after reconciliation | Wave 6 | yes |
 | OD-15 | Policy probes in verification | **resolved 2026-10-12** | not in V1; keep RLS behavior tests in consumer test suites | Wave 6 (scope), later | yes |
@@ -115,6 +115,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-97 | The requester's display name on the approval queue for approvers without `access.read` (OD-8 (a); REV-APR round 4) | **decided** 2026-12-07 by the orchestrating session under the owner's delegation ([D-29](../14-roadmap/maturation/decisions.md)): (a), as built | `GET /approvals` gives every approver (`plans.approve`, Web App session) the requester's display name (never an email) beside the pseudonym `human #n`, also an approver who lacks `access.read`; every other read shows names only with `access.read` in a Web App session. Options: (a) keep the name for approvers, (b) label only, like the other reads. **Default (a), as built**: an approver must know whose change they approve. Not changed silently; see [§ OD-97](#od-97-the-requesters-name-on-the-approval-queue) | nothing blocked | yes |
 | OD-98 | Lock risk of a metadata-only `ADD COLUMN` on production | **decided** 2026-12-07 by the orchestrating session under the owner's delegation ([D-30](../14-roadmap/maturation/decisions.md)): (a), as built (raised 2026-12-06, maturation round 2, UXT-5 N8; D-MIG-7) | (a) keep `high` and the approval (default, built); (b) `medium` when the column is metadata-only and the bundle's `lockTimeout` is short; (c) `medium` for every metadata-only `ADD COLUMN` | nothing | yes |
 | OD-101 | Scope of the session conditions of target health (maturation CI-ROOT) | **decided** 2026-12-07 by the orchestrating session under the owner's delegation ([D-32](../14-roadmap/maturation/decisions.md)): (b); implementation is a follow-up | conditions from the sessions of the whole server, as built; recommendation (b): judge `idle_in_transaction`, `long_running`, `stalled_sessions` and `lock_waits` on the target's own database and keep the server-wide ones (connections, a transaction that holds back the server's horizon) as their own conditions; `xid_age_high` is already per database | nothing | yes |
+| OD-103 | An old primary that comes back after a forced takeover | open | (a) ask the other server first, start anyway after one minute without an answer, and stop as soon as the takeover is known | the forced takeover (ADR-0043 piece 7); not the switchover by hand | yes |
 
 ---
 
@@ -564,7 +565,13 @@ History:
 - **Recommendation.** (a) for the REOSA move, matching REOSA's own stage plan
   ("with a reason", for example a customer commitment); (b) as the next step.
 - **Blocks.** Stance for Wave 11; feature later.
-- **Owner decision needed.** Yes.
+- **Decision.** RESOLVED 2026-12-22 under the owner's delegation, not by the
+  owner in person: option (b), with a switchover by hand and the way back. The
+  reason: one server is a single point of failure, a restore takes as long as
+  the database is large, and a standby by streaming replication adds no system
+  that writes depend on. Automatic failover is only examined; the
+  recommendation is against it with two servers
+  ([ADR-0043 §9](../01-architecture/adr/0043-second-server-and-switchover.md#9-automatic-failover-not-built-and-not-recommended-with-two-servers)).
 
 ## OD-13. Data reads by AI agents on production
 
@@ -2916,3 +2923,27 @@ owner's words in the initiative's `status.md`): option (a), as built. Every
 - **Blocks.** The first signed agent release. The check, the switch and the
   return are built and tested with test keys.
 - **Owner decision needed.** Decided; only the owner can create the keys.
+
+## OD-103. An old primary that comes back after a forced takeover
+
+- **Added.** 2026-12-22 ([ADR-0043 §6](../01-architecture/adr/0043-second-server-and-switchover.md#6-a-forced-takeover-when-the-old-primary-is-gone)).
+- **Question.** The old primary was unreachable, a person made the second
+  server the primary, and then the old host starts again and starts PostgreSQL
+  by itself. What does it do before its agent has heard of the takeover?
+- **Why it matters.** Until it is fenced it accepts writes from every client
+  that still reaches it. But a primary that refuses to start whenever it cannot
+  ask someone turns a harmless reboot into an outage. A switchover by hand is
+  not affected: there the old primary is fenced before the new one is promoted.
+- **Options.** (a) A check before PostgreSQL starts asks the other server
+  directly. If that is a primary on a later timeline, the old one starts
+  read-only. Without an answer it starts normally after one minute, says so,
+  and the agent stops it as soon as it learns of the takeover. (b) The same,
+  but without an answer it stays read-only until a person releases it on the
+  host. (c) No check; the person who forces the takeover answers for the old
+  server being off.
+- **Recommendation.** (a). For two primaries, three things must then coincide:
+  a forced takeover, an old host that comes back although it was reported off,
+  and no connection between the two. Under (b) every reboot of the primary
+  while the second server is away stops all writes, which is far more likely.
+- **Blocks.** The forced takeover only.
+- **Owner decision needed.** Yes.
