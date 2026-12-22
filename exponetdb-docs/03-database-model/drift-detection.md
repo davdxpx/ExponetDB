@@ -214,7 +214,7 @@ scope (counted as `unmanaged`).
 
 **[DECIDED]** (Wave 4, `packages/diagnostics`; order §137 to §142) Until the
 migration engine exists (Wave 6), the expected schema of a target is its
-latest **baseline**: the registration snapshot (taken by `target.register`
+latest **baseline** (since 2026-12-22 only its start, see below): the registration snapshot (taken by `target.register`
 after the identity read-back, stored as the baseline only when it is
 complete) or an accepted drift (`drift.accept`, Wave 8, §5). The provenance is
 recorded (`reason`, operation). Wave 6 supersedes it with the last verified
@@ -300,16 +300,30 @@ refused as `drift_open`, and added its own objects to the findings.
 
 - The expected schema is the baseline, carried forward through the ledger
   mirror: over each migration applied after it that is ExponetDB's own, whose
-  latest verification passed, and whose `fingerprint_before` is exactly the
+  latest verification passed, that ran in one go (was not resumed), and whose
+  `fingerprint_before` is exactly the
   schema reached so far. It ends at the first migration that does not fit. A
   rolled back migration is passed over; if the rollback did not bring the
   schema back, the next migration does not fit.
-- **A change made outside is never adopted.** Before the first migration or
-  between two of them it breaks the chain, because the next migration did not
-  start where the one before ended; after the last one the current schema is
-  not the end of the chain. The target then stays `drifted` until a person
-  accepts the drift or undoes the change. While the chain is broken, later
-  migrations of ExponetDB still show their own objects as drift too.
+- **A change made outside before, between or after operations is not adopted.**
+  Before the first or between two of them it breaks the chain, because the next
+  migration did not start where the one before ended; after the last one the
+  current schema is not the end of the chain. The target then stays `drifted`
+  until a person accepts the drift or undoes the change. While the chain is
+  broken, later migrations of ExponetDB still show their own objects as drift
+  too. Undoing a verified migration by hand is such a change, also when the
+  next migration starts from the schema before it.
+- **A resumed migration** is adopted only when nothing changed while it stood
+  still: the worker stores a snapshot when a migration stops part-way, and the
+  partial schema the resume starts from must be that one. Without the snapshot,
+  or after a second resume that had got further, the target stays `drifted`
+  until a person accepts it. Before this, everything done by hand between the
+  interruption and the resume was adopted with it.
+- **Known limit [PLANNED].** A change another session commits *while* an operation
+  runs is not told apart from the operation's own: the ledger records the
+  schema of the whole database after each migration, and the start of a later
+  migration of the same operation is taken from the one before it. This was so
+  before this change as well.
 - "Applied after the baseline" is judged by the operation: a baseline that a
   migration operation recorded stands right behind the migration that left it;
   behind any other (registration, `drift.accept`) come the migrations whose
@@ -319,20 +333,23 @@ refused as `drift_open`, and added its own objects to the findings.
   checks too and may not write one). `baselineFingerprint` of a check is the
   schema it compared with. Findings that are explained this way resolve
   `cleared`; findings a person accepted keep their resolution `accepted`.
-- The next verified migration records a baseline again when it leaves the
-  schema where the chain ends; the `drift_open` rule of TC-006 applies only
-  when the chain does not lead there.
-- To compare attributes the document of the state is needed. A verified
-  migration's snapshot is therefore stored also when its baseline is refused.
-  When the last states of the chain have no stored document, a drifted target
-  is compared with the newest one that has; what the migrations after it
-  changed is then listed with the drift. A target whose schema equals the end
-  of the chain needs no document and is `clean`.
+- The next verified migration records a baseline again when the chain ends at
+  the schema it left, or when it started at the end of the chain (a rollback, a
+  proven resume). Otherwise the outcome is `drift_open` as in TC-006.
+- To name objects the document of the expected schema is needed. The worker
+  therefore stores the snapshot after a migration also when its verification
+  did not pass or its baseline is refused. When the last states of the chain
+  have no stored document, a target that is not at the end of the chain is compared
+  with the newest one that has; such a check resolves no finding, and it is
+  `not_comparable`, never `clean`, when the target is exactly at that older
+  state. A target whose schema equals the end of the chain needs no document
+  and is `clean`.
 
 Proven by `packages/diagnostics/test/expected-schema.test.ts` (the rule) and
 `packages/migrations-engine/test/expected-schema.int.test.ts` (the real engine
 and store: a corrected verification, a change by hand before, between and after
-migrations, a rollback, an accepted drift, 6,000 findings ended by one check).
+migrations and during an interruption, a migration undone by hand, a rollback, an
+accepted drift, 6,000 findings ended by one check).
 
 - Each drifted object is one finding (`object_added`, `object_removed`,
   `object_changed`), deduplicated by kind, code and object (`C:<code>:<class>:`

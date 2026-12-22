@@ -8,10 +8,15 @@ import {
   RegistrationSnapshotStore,
   runDriftCheck,
 } from '@exponetdb/diagnostics'
-import { runAsSuperuser, serverFor } from '@exponetdb/testkit'
+import { runAsSuperuser, serverFor, superuserClient } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { ingestBundles, planMigrationRollback, planMigrationVerify } from '../src/index.ts'
-import { DEFAULTS, migrationWorld, type Target, type World } from './world.ts'
+import {
+  ingestBundles,
+  planMigrationResume,
+  planMigrationRollback,
+  planMigrationVerify,
+} from '../src/index.ts'
+import { DEFAULTS, migrationWorld, OWNER, type Target, type World } from './world.ts'
 
 /**
  * The expected schema of a target after its migrations (drift-detection.md
@@ -27,6 +32,8 @@ import { DEFAULTS, migrationWorld, type Target, type World } from './world.ts'
  */
 const pg17 = serverFor(17)
 let w: World
+/** false: the schema of an unverified migration is not kept (a worker that died right after it). */
+let keep = true
 
 const deps = () => ({
   store: w.h.worker,
@@ -38,7 +45,11 @@ beforeAll(async () => {
   w = await migrationWorld(
     'exdb_it_mig_expected',
     pg17,
-    { record: (input) => new MigrationBaselineStore(deps()).record(input) },
+    {
+      record: (input) => new MigrationBaselineStore(deps()).record(input),
+      observe: async (input) =>
+        keep ? new MigrationBaselineStore(deps()).observe(input) : undefined,
+    },
     (input) =>
       new RegistrationSnapshotStore({
         store: input.worker,
@@ -167,13 +178,11 @@ describe('a change made by hand', () => {
     await apply(t, 'd_two')
     await correct(t, failed, 'd_one')
     await apply(t, 'd_three')
-    const shown = drifted(await check(t))
-    expect(shown).toContain('public.d_hand')
-    // The corrected migration before it is explained when its schema was stored; never the hand-made one.
-    expect((await check(t)).check.status).toBe('drifted')
+    // The corrected migration is explained; the hand-made change and what came after it are not.
+    expect(drifted(await check(t))).toEqual(['public.d_hand', 'public.d_three', 'public.d_two'])
   })
 
-  it('does not vanish when a migration is applied on top of it and it is undone again', async () => {
+  it('keeps its severity when a migration is applied on top of it', async () => {
     const t = await w.registerTarget('exp-e', 'nonprod')
     await apply(t, 'e_one')
     await byHand(t, 'GRANT SELECT ON public.e_one TO PUBLIC')
@@ -182,6 +191,103 @@ describe('a change made by hand', () => {
     expect(drifted(r)).toEqual(['public.e_one', 'public.e_two'])
     expect(r.items.find(({ item }) => item.entry.key.includes('e_one'))?.item.severity).toBe(
       'critical',
+    )
+  })
+})
+
+describe('a corrected migration that somebody undid by hand', () => {
+  it('stays a deviation, also when the next migration starts from the schema before it', async () => {
+    const t = await w.registerTarget('exp-i', 'nonprod')
+    const failed = await apply(t, 'i_one', { verified: false })
+    await correct(t, failed, 'i_one')
+    // No check ran in between: the schema it left is known from its apply.
+    await byHand(t, 'DROP TABLE public.i_one')
+    const undone = await check(t)
+    expect(undone.check.status).toBe('drifted')
+    expect(drifted(undone)).toEqual(['public.i_one'])
+    await apply(t, 'i_two')
+    expect(drifted(await check(t))).toEqual(['public.i_one', 'public.i_two'])
+  })
+
+  it('is never clean when the schema it left was not kept', async () => {
+    const t = await w.registerTarget('exp-j', 'nonprod')
+    keep = false
+    try {
+      const failed = await apply(t, 'j_one', { verified: false })
+      await correct(t, failed, 'j_one')
+    } finally {
+      keep = true
+    }
+    await byHand(t, 'CREATE TABLE public.j_hand (id int)')
+    expect(drifted(await check(t))).toEqual(['public.j_hand', 'public.j_one'])
+    const before = await open(t)
+    await byHand(t, 'DROP TABLE public.j_hand', 'DROP TABLE public.j_one')
+    expect((await check(t)).check).toMatchObject({ status: 'not_comparable', resolved: 0 })
+    expect(await open(t)).toBe(before)
+    // Back at the expected schema everything ends.
+    await byHand(
+      t,
+      'CREATE TABLE public.j_one (id int)',
+      `ALTER TABLE public.j_one OWNER TO ${OWNER}`,
+    )
+    expect((await check(t)).check.status).toBe('clean')
+    expect(await open(t)).toBe(0)
+  })
+})
+
+describe('a migration that stopped part-way and was resumed', () => {
+  /** A table and a concurrent index whose build runs into a lock timeout: an invalid index is left. */
+  async function stopped(slug: string, name: string) {
+    const t = await w.registerTarget(slug, 'nonprod')
+    await apply(t, name)
+    const id = w.ulid()
+    const plan = await w.plan(t, {
+      bundles: [
+        w.bundle({
+          id,
+          name: 'side',
+          transactional: false,
+          up: `CREATE TABLE public.${name}_side (id int);\nCREATE INDEX CONCURRENTLY ${name}_idx ON public.${name} (id);\n`,
+        }),
+      ],
+    })
+    // CONCURRENTLY waits for this older snapshot after it has built the index.
+    const holder = await superuserClient(pg17, t.database)
+    try {
+      await holder.query('BEGIN ISOLATION LEVEL REPEATABLE READ')
+      await holder.query('SELECT 1')
+      expect(await w.apply(plan)).toMatchObject({ applyOutcome: 'partially_applied' })
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined)
+      await holder.end()
+    }
+    return { t, id }
+  }
+  async function resume(t: Target, id: string) {
+    const plan = await w.h.serve.transaction('test.expected.resume', (tx) =>
+      planMigrationResume(tx, w.ctx, w.a, t.record.targetId, id, { cleanup: true }),
+    )
+    expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
+  }
+
+  it('is expected when nothing was changed while it stood still', async () => {
+    const { t, id } = await stopped('exp-k', 'k_one')
+    await resume(t, id)
+    expect((await check(t)).check.status).toBe('clean')
+    await apply(t, 'k_two')
+    expect((await check(t)).check.status).toBe('clean')
+  })
+
+  it('does not hide what somebody changed by hand while it stood still', async () => {
+    const { t, id } = await stopped('exp-l', 'l_one')
+    await byHand(t, 'CREATE TABLE public.l_hand (id int)', 'GRANT SELECT ON public.l_one TO PUBLIC')
+    await resume(t, id)
+    const r = await check(t)
+    expect(drifted(r)).toEqual(expect.arrayContaining(['public.l_hand', 'public.l_one']))
+    expect(r.items.some(({ item }) => item.severity === 'critical')).toBe(true)
+    await apply(t, 'l_two')
+    expect(drifted(await check(t))).toEqual(
+      expect.arrayContaining(['public.l_hand', 'public.l_one']),
     )
   })
 })

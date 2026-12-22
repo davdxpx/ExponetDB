@@ -39,6 +39,27 @@ export interface ExpectedSchema {
      * replaced when the target's was another (the schema had drifted, TC-006).
      */
     readonly preFingerprint?: string
+    /**
+     * Set for a resumed migration: the operation that stopped part-way and the partial schema
+     * the resume plan started from. Without a snapshot of that operation showing the same schema
+     * nobody can tell what was changed by hand while the migration stood still.
+     */
+    readonly resumed?: {
+      readonly originalOperationId: string
+      readonly partialFingerprint: string
+    }
+  }): Promise<unknown>
+  /**
+   * Keeps the schema an operation left without a passed verification: the document a later
+   * drift check compares with once the verification is corrected, and the evidence a resume
+   * is judged by. Never changes what is expected.
+   */
+  observe?(input: {
+    readonly targetId: string
+    readonly generation: number
+    readonly operationId: string
+    /** The schema the ledger recorded; undefined for a migration that stopped part-way. */
+    readonly fingerprint?: string
   }): Promise<unknown>
 }
 

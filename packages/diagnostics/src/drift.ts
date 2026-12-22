@@ -398,20 +398,24 @@ export async function recordDriftFailure(
  * The state a snapshot is compared with. A migration can finish between the
  * read of the chain and the snapshot; the chain is then read again, and a
  * schema one of the newer verified migrations left is the expected one.
+ * `end` is false when the expected schema has no stored document and an
+ * earlier state stands in for it.
  */
 async function comparedState(
   deps: DriftDeps,
   target: TargetRecord,
   before: ExpectedChain,
   current: string,
-): Promise<string> {
+): Promise<{ readonly fingerprint: string; readonly end: boolean }> {
+  const reached = { fingerprint: current, end: true }
   const expected = expectedState(before)
-  if (expected.fingerprint === current) return current
+  if (expected.fingerprint === current) return reached
   const now = (await expectedChain(deps.store, target)) ?? before
   const from = now.states.findLastIndex((s) => s.fingerprint === expected.fingerprint)
   const moved = now.states.slice(from + 1)
-  if (moved.some((s) => s.fingerprint === current)) return current
-  return (await comparableState(deps.store, now)).fingerprint
+  if (moved.some((s) => s.fingerprint === current)) return reached
+  const { fingerprint } = await comparableState(deps.store, now)
+  return { fingerprint, end: fingerprint === expectedState(now).fingerprint }
 }
 
 /** Runs one drift check of a target against its expected schema and records the outcome. */
@@ -450,7 +454,7 @@ export async function runDriftCheck(
   } catch (error) {
     return recordWithoutFindings(deps, target, requestedBy, startedAt, {
       status: 'failed',
-      baselineFingerprint: baseline.fingerprint,
+      baselineFingerprint: expectedState(chain).fingerprint,
       currentFingerprint: null,
       snapshotId: null,
       errorCode: failureCodeOf(error),
@@ -474,7 +478,7 @@ export async function runDriftCheck(
     )
   }
   const current = snapshot.fingerprint
-  const compared = await comparedState(deps, target, chain, current)
+  const { fingerprint: compared, end } = await comparedState(deps, target, chain, current)
   if (compared === current) {
     expected = snapshot.document
   } else if (compared !== baseline.fingerprint) {
@@ -493,7 +497,10 @@ export async function runDriftCheck(
   }
   const diff = diffDocuments(expected, snapshot.document)
   const matched = diff.matched
-  if (!diff.comparable) {
+  // The schema went back to an earlier state although a later one is expected, and that one's
+  // document is missing: a deviation nobody can name, so never `clean`.
+  const unnamed = !end && compared === current
+  if (!diff.comparable || unnamed) {
     return recordWithoutFindings(
       deps,
       target,
@@ -529,6 +536,8 @@ export async function runDriftCheck(
     const overflowOpen = openByKey.get(OVERFLOW_KEY)
     const recordedObjects = new Set(recorded.map((i) => objectKey(i.entry)))
     const toResolve = open.filter((f) => {
+      // Only a comparison with the expected schema itself shows that a deviation has ended.
+      if (!end) return false
       if (f.dedupKey === OVERFLOW_KEY || keys.has(f.dedupKey)) return false
       const objectPart = f.dedupKey.split(':').slice(2).join(':')
       // An object that still drifts another way keeps its open finding until the
@@ -537,7 +546,8 @@ export async function runDriftCheck(
     })
     const opened = fresh + (omitted > 0 && overflowOpen === undefined ? 1 : 0)
     const updated = recorded.length - fresh + (omitted > 0 && overflowOpen !== undefined ? 1 : 0)
-    const resolvedCount = toResolve.length + (omitted === 0 && overflowOpen !== undefined ? 1 : 0)
+    const resolvedCount =
+      toResolve.length + (end && omitted === 0 && overflowOpen !== undefined ? 1 : 0)
 
     const check = await insertCheck(tx, checkId, target, requestedBy, startedAt, {
       status: items.length === 0 ? 'clean' : 'drifted',
@@ -586,7 +596,7 @@ export async function runDriftCheck(
         },
         checkId,
       })
-    } else if (overflowOpen !== undefined) {
+    } else if (end && overflowOpen !== undefined) {
       await resolveFinding(tx, overflowOpen.findingId, 'cleared', checkId)
     }
     for (const f of toResolve) {

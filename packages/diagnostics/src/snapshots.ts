@@ -282,8 +282,9 @@ function baselineReason(value: string): BaselineRecord['reason'] {
 }
 
 /**
- * The expected schema of a target: the latest baseline of its current
- * generation: the registration snapshot, an accepted drift or, since Wave 6,
+ * The latest recorded baseline of a target's current generation, where its
+ * expected schema starts (`expected-schema.ts` carries it forward): the
+ * registration snapshot, an accepted drift or, since Wave 6,
  * the schema a verified migration left (drift-detection.md §7). Never
  * "whatever is there now".
  */

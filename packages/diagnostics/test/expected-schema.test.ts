@@ -14,6 +14,7 @@ function migration(
     fingerprintBefore: before,
     fingerprintAfter: after,
     reverted: false,
+    resumed: false,
     verification: 'passed',
     startedAfterBaseline: true,
     ...over,
@@ -60,6 +61,12 @@ describe('the expected schema follows verified migrations', () => {
   it('stops at a row without a schema, and at one ExponetDB did not apply', () => {
     expect(path(BASE, [migration('S0', null), migration('S0', 'S2')])).toEqual(['S0'])
     expect(path(BASE, [migration('S0', 'S1', { origin: 'legacy_import' })])).toEqual(['S0'])
+  })
+
+  it('stops at a migration that was interrupted and resumed', () => {
+    expect(path(BASE, [migration('S0', 'S1', { resumed: true }), migration('S1', 'S2')])).toEqual([
+      'S0',
+    ])
   })
 
   it('passes over a rolled back migration only when the schema came back', () => {

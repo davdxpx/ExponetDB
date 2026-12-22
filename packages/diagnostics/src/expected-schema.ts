@@ -19,11 +19,15 @@ import { type BaselineRecord, currentBaseline } from './snapshots.ts'
  * one it left. The expected schema follows the migrations applied after the
  * baseline as long as each one
  *
- * - is a migration of ExponetDB whose latest verification passed, and
+ * - is a migration of ExponetDB whose latest verification passed,
+ * - ran in one go (a resumed one names the schema from before its interruption
+ *   as its start, which says nothing about the time it stood still), and
  * - started exactly where the one before it ended (the first: at the baseline).
  *
  * It stops at the first one that does not. A change made outside between two
- * migrations breaks the chain, so it is never adopted. Migrations that were
+ * operations breaks the chain, so it is not adopted. What the ledger cannot
+ * tell apart is a change another session commits while an operation runs: the
+ * schema the migration left then contains it. Migrations that were
  * rolled back are passed over: if the rollback did not restore the schema,
  * the next migration did not start where the chain stands.
  *
@@ -48,6 +52,8 @@ export interface AppliedMigration {
   readonly fingerprintBefore: string | null
   readonly fingerprintAfter: string | null
   readonly reverted: boolean
+  /** Completed by `migration.resume` after it had stopped part-way. */
+  readonly resumed: boolean
   /** The status of its latest verification, `null` when it never had one. */
   readonly verification: string | null
   /** Its operation started after the baseline was recorded. */
@@ -76,6 +82,7 @@ export function followMigrations(
     if (
       m.origin !== 'exponetdb' ||
       m.verification !== 'passed' ||
+      m.resumed ||
       m.fingerprintBefore !== at ||
       m.fingerprintAfter === null
     ) {
@@ -97,10 +104,12 @@ export async function expectedChain(
   const { rows } = await q.query(
     'observation.expected.applied',
     `SELECT m.origin, m.operation_id, m.fingerprint_before, m.fingerprint_after,
-            m.reverted_at IS NOT NULL AS reverted, v.status AS verification,
+            m.reverted_at IS NOT NULL AS reverted,
+            COALESCE(o.kind = 'migration.resume', false) AS resumed, v.status AS verification,
             COALESCE(s.started_at > b.established_at, false) AS started_after_baseline
        FROM migrations.ledger_mirror m
        JOIN observation.schema_baselines b ON b.baseline_id = $3
+       LEFT JOIN operations.operations o ON o.operation_id = m.operation_id
        LEFT JOIN LATERAL (
          SELECT x.status FROM migrations.verification_mirror x
           WHERE x.target_id = m.target_id AND x.migration_id = m.migration_id
@@ -119,6 +128,7 @@ export async function expectedChain(
     fingerprintBefore: r.textOrNull('fingerprint_before'),
     fingerprintAfter: r.textOrNull('fingerprint_after'),
     reverted: r.bool('reverted'),
+    resumed: r.bool('resumed'),
     verification: r.textOrNull('verification'),
     startedAfterBaseline: r.bool('started_after_baseline'),
   }))
@@ -138,8 +148,8 @@ export function expectedState(chain: ExpectedChain): ExpectedState {
 
 /**
  * The newest state of the chain whose document is stored. A state no snapshot
- * ever saw (two migrations between two checks) has none; the comparison then
- * uses the one before it and also shows what the later migrations changed.
+ * ever saw has none. A comparison with an earlier one can name deviations, but
+ * it can neither show that there are none nor that an earlier one has ended.
  */
 export async function comparableState(q: Queryable, chain: ExpectedChain): Promise<ExpectedState> {
   const { rows } = await q.query(
