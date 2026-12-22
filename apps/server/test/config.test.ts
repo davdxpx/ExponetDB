@@ -438,4 +438,21 @@ describe('one-shot command configuration', () => {
       ),
     ).toEqual([{ variable: 'EXPONETDB_KEYRING', reason: 'not_used_by_migrate' }])
   })
+
+  it('worker accepted audit gaps: ascending ranges, none by default, nothing half read', () => {
+    const gaps = (text: string) =>
+      workerConfig({ ...base, EXPONETDB_AUDIT_ACCEPTED_GAPS: text }).auditAcceptedGaps
+    expect(workerConfig(base).auditAcceptedGaps).toEqual([])
+    expect(gaps('120-480, 900-900')).toEqual([
+      { first: 120, last: 480 },
+      { first: 900, last: 900 },
+    ])
+    const many = Array.from({ length: 17 }, (_, i) => `${i * 2 + 1}-${i * 2 + 1}`).join(',')
+    for (const text of ['x', '5', '0-3', '9-3', '1-5,5-9', '7-9,1-2', '1-2,', '1-1e3', many]) {
+      expect(
+        problems(() => gaps(text)),
+        text,
+      ).toEqual([{ variable: 'EXPONETDB_AUDIT_ACCEPTED_GAPS', reason: 'invalid' }])
+    }
+  })
 })
