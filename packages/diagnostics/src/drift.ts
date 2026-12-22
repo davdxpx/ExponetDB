@@ -59,8 +59,7 @@ import { observeSchema, persistSnapshot, type SnapshotDeps, scopeOfHeader } from
  *   effect for drift with the next baseline.
  * - A failed read records a `failed` check with its code; an incomplete
  *   snapshot records `incomplete`; baselines of another canonicalizer or
- *   PostgreSQL major, and a schema without a difference while the expected
- *   one is not known completely, record `not_comparable`. None of them changes a
+ *   PostgreSQL major record `not_comparable`. None of them changes a
  *   finding (an unreadable or partial view is never "clean").
  * - Each drifted object is one finding (deduplicated by kind, code and
  *   object): seen again it counts an occurrence; gone, it is resolved
@@ -110,6 +109,8 @@ export function dedupKeyOf(code: DriftCode, entry: Pick<CanonicalEntry, 'class' 
 }
 
 const OVERFLOW_KEY = 'C:drift_overflow'
+/** The one finding of a check whose expected schema is not known completely. */
+const UNKNOWN_KEY = 'C:expected_schema_unknown'
 
 /** The drifted objects of a diff, security-relevant first, then in document order. */
 export function driftItems(diff: DocumentDiff): DriftItem[] {
@@ -476,10 +477,11 @@ export async function runDriftCheck(
   const diff = diffDocuments(expected.document, snapshot.document)
   const matched = diff.matched
   // Nothing differs from what is known of the expected schema, but not all of it is known: a
-  // deviation could be there that nobody can name, so never `clean`.
+  // deviation could be there that nobody can name. Never `clean`; one finding says so, which a
+  // person can accept.
   const differing = diff.added.length + diff.removed.length + diff.changed.length
   const unnamed = !whole && differing === 0
-  if (!diff.comparable || unnamed) {
+  if (!diff.comparable) {
     return recordWithoutFindings(
       deps,
       target,
@@ -523,17 +525,25 @@ export async function runDriftCheck(
       // new one is recorded (the cap may have left it out of this check).
       return !objects.has(objectPart) || recordedObjects.has(objectPart)
     })
-    const opened = fresh + (omitted > 0 && overflowOpen === undefined ? 1 : 0)
-    const updated = recorded.length - fresh + (omitted > 0 && overflowOpen !== undefined ? 1 : 0)
+    const unknownOpen = openByKey.has(UNKNOWN_KEY)
+    const opened =
+      fresh +
+      (omitted > 0 && overflowOpen === undefined ? 1 : 0) +
+      (unnamed && !unknownOpen ? 1 : 0)
+    const updated =
+      recorded.length -
+      fresh +
+      (omitted > 0 && overflowOpen !== undefined ? 1 : 0) +
+      (unnamed && unknownOpen ? 1 : 0)
     const resolvedCount =
       toResolve.length + (whole && omitted === 0 && overflowOpen !== undefined ? 1 : 0)
 
     const check = await insertCheck(tx, checkId, target, requestedBy, startedAt, {
-      status: items.length === 0 ? 'clean' : 'drifted',
+      status: items.length === 0 && !unnamed ? 'clean' : 'drifted',
       baselineFingerprint: compared,
       currentFingerprint: current,
       snapshotId: stored.snapshotId,
-      drifted: items.length,
+      drifted: items.length + (unnamed ? 1 : 0),
       matched,
       unmanaged,
       opened,
@@ -553,6 +563,25 @@ export async function runDriftCheck(
         checkId,
       })
       if (out.length < MAX_DRIFT_FINDINGS) out.push({ item, findingId: f.findingId })
+    }
+    if (unnamed) {
+      await recordFinding(tx, {
+        targetId: target.targetId,
+        kind: 'drift',
+        code: 'expected_schema_unknown',
+        severity: 'warning',
+        dedupKey: UNKNOWN_KEY,
+        summary:
+          'The schema that verified migrations left was not stored, so it cannot be told whether something is missing',
+        details: {
+          driftKind: 'C',
+          bucket: 'drifted',
+          securityRelevant: false,
+          baselineFingerprint: compared,
+          currentFingerprint: current,
+        },
+        checkId,
+      })
     }
     if (omitted > 0) {
       await recordFinding(tx, {

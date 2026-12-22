@@ -67,6 +67,14 @@ const check = (t: Target): Promise<DriftResult> => runDriftCheck(deps(), t.recor
 /** The tables with a deviation; a column is reported next to its table and counts as the table. */
 const drifted = (r: DriftResult) =>
   [...new Set(r.items.map(({ item }) => item.entry.key.slice(0, 2).join('.')))].sort()
+/** Nothing differs, but what is expected is not known: one finding, nothing resolved. */
+async function expectUnknown(t: Target) {
+  const r = await check(t)
+  expect(r.check).toMatchObject({ status: 'drifted', drifted: 1, resolved: 0 })
+  expect(r.items).toEqual([])
+  const codes = (await openFindings(w.h.worker, t.record.targetId, 'drift')).map((f) => f.code)
+  expect(codes.filter((c) => c === 'expected_schema_unknown')).toHaveLength(1)
+}
 const byHand = (t: Target, ...statements: string[]) => runAsSuperuser(pg17, t.database, statements)
 const open = async (t: Target) =>
   (await openFindings(w.h.worker, t.record.targetId, 'drift')).length
@@ -268,7 +276,7 @@ describe('a change made by hand', () => {
     const before = await check(t)
     expect(drifted(before)).toEqual(expect.arrayContaining(['public.u_hand', 'public.u_two']))
     await byHand(t, 'DROP TABLE public.u_hand', 'DROP TABLE public.u_two')
-    expect((await check(t)).check).toMatchObject({ status: 'not_comparable', resolved: 0 })
+    await expectUnknown(t)
   })
 
   it('does not make a migration that finishes during a check look undone or foreign', async () => {
@@ -348,8 +356,8 @@ describe('a corrected migration that somebody undid by hand', () => {
     expect(drifted(await check(t))).toEqual(['public.j_hand', 'public.j_one'])
     const before = await open(t)
     await byHand(t, 'DROP TABLE public.j_hand', 'DROP TABLE public.j_one')
-    expect((await check(t)).check).toMatchObject({ status: 'not_comparable', resolved: 0 })
-    expect(await open(t)).toBe(before)
+    await expectUnknown(t)
+    expect(await open(t)).toBe(before + 1)
     // Back at the expected schema everything ends.
     await byHand(
       t,
@@ -372,7 +380,7 @@ describe('an expected schema that is not known', () => {
       })
     await byHand(t, 'DROP TABLE public.w_one')
     await apply(t, 'w_two')
-    expect((await check(t)).check.status).toBe('not_comparable')
+    await expectUnknown(t)
   })
 })
 

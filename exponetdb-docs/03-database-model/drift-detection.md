@@ -232,7 +232,7 @@ before it failed is not adopted (the snapshot must still equal that bundle's
   effect for drift with the next baseline.
 - Statuses: `clean`, `drifted`, `no_baseline` (no complete registration
   snapshot), `incomplete` (the snapshot has a visibility gap),
-  `not_comparable` (no document of the expected schema, see below, or another canonicalizer or PostgreSQL major: the structure
+  `not_comparable` (another canonicalizer or PostgreSQL major: the structure
   is still diffed, nothing is called drift) and `failed` (the read failed;
   the check records the error code). Only `clean` and `drifted` change
   findings; a failed or partial view is never "clean".
@@ -312,8 +312,8 @@ refused as `drift_open`, and added its own objects to the findings.
   Before the first or between two of them it breaks the chain, because the next
   migration did not start where the one before ended; after the last one the
   current schema is not the end of the chain. The target then stays `drifted`
-  until a person accepts the drift or undoes the change. Undoing a verified migration by hand is such a change, also when the
-  next migration starts from the schema before it.
+  until a person accepts the drift or undoes the change. Undoing a verified
+  migration by hand is such a change, also when the next migration starts from the schema before it.
 - **One change made outside is one deviation**, however many migrations follow.
   Behind a gap the expected schema moves on object by object: of each later
   run of verified migrations without a gap, the check compares the schema it
@@ -331,8 +331,11 @@ refused as `drift_open`, and added its own objects to the findings.
 - The worker stores the schema an operation starts from when no snapshot saw it
   before. Where one of the documents a run needs is missing, or was taken in
   another scope or version, and beyond 20 runs, the expected schema is not known
-  completely: the objects of those migrations are listed as drift too, no
-  finding is resolved, and a check without a difference is `not_comparable`.
+  completely: the objects of those migrations are listed as drift too and no
+  finding is resolved. A check without a difference is then still `drifted`,
+  with the one finding `expected_schema_unknown`, never `clean`: something
+  could be missing. It ends when the schema is known again or a person accepts
+  it.
   `baselineFingerprint` of a check stays the state of the chain it started
   from; the schema carried past a gap is not stored and has no fingerprint.
 - A migration that finishes during a check is compared as the snapshot saw it;
@@ -370,10 +373,8 @@ refused as `drift_open`, and added its own objects to the findings.
   therefore stores the snapshot after a migration also when its verification
   did not pass or its baseline is refused. When the last states of the chain
   have no stored document, a target that is not at the end of the chain is compared
-  with the newest one that has; such a check resolves no finding, and it is
-  `not_comparable`, never `clean`, when the target is exactly at that older
-  state; with no open finding there is nothing to accept then, and the way out is
-  the missing change or the next migration. An ordinary case is a plan whose
+  with the newest one that has (`expected_schema_unknown` as above when nothing
+  differs from it). An ordinary case is a plan whose
   first migration passed and whose second did not: only the second one's schema
   is stored, and until it is corrected the first one's objects are listed as well.
   A target whose schema equals the end of the chain needs no document
