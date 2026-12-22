@@ -366,6 +366,11 @@ describe('web sessions', () => {
     expect(await loadSession(h.deps.store, secrets.token, { userAgent: UA })).toBeDefined()
     expect(await loadSession(h.deps.store, `${secrets.token}x`, { userAgent: UA })).toBeUndefined()
     expect(await loadSession(h.deps.store, secrets.csrfToken, { userAgent: UA })).toBeUndefined()
+    // What a recovery, a disabled identity and an operator's reset do.
+    await h.db.asSuperuser((c) =>
+      c.query('UPDATE auth.identities SET session_epoch = session_epoch + 1'),
+    )
+    expect(await loadSession(h.deps.store, secrets.token, { userAgent: UA })).toBeUndefined()
   })
 
   it('verifies CSRF as double submit against the stored hash', async () => {

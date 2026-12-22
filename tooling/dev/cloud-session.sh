@@ -15,6 +15,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 node_version="24.22.1"
+# From https://nodejs.org/dist/v24.22.1/SHASUMS256.txt; change it together with the version.
+node_sha256="6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6"
 say() { printf 'cloud-session: %s\n' "$*" >&2; }
 
 # 1. Node.js as pinned by package.json "engines" (bun run toolchain checks it).
@@ -23,6 +25,7 @@ if [ "$(node --version 2>/dev/null || true)" != "v${node_version}" ]; then
     say "installing Node.js ${node_version}"
     tmp="$(mktemp -d)"
     curl -fsSLo "$tmp/node.tar.xz" "https://nodejs.org/dist/v${node_version}/node-v${node_version}-linux-x64.tar.xz"
+    echo "${node_sha256}  $tmp/node.tar.xz" | sha256sum --check --quiet
     mkdir -p "/opt/node${node_version%%.*}"
     tar -xJf "$tmp/node.tar.xz" -C "/opt/node${node_version%%.*}" --strip-components=1
     rm -rf "$tmp"
@@ -47,7 +50,7 @@ if ! docker info >/dev/null 2>&1; then
 fi
 
 # 3. Dependencies.
-bun install >/dev/null
+bun install --frozen-lockfile >/dev/null
 say "dependencies installed"
 
 # 3b. Chromium for the pinned Playwright. Cloud containers ship a preinstalled
