@@ -30,6 +30,7 @@ import (
 
 // interruptedExcerpt is the excerpt of the statement of a job a crash or a
 // stop cut off (failed, with the steps it journaled).
+// The Control Plane recognizes its beginning (excerptCause in packages/nodes).
 const interruptedExcerpt = "interrupted: the agent stopped while running this job; it is never resumed"
 
 // errIntegrity: a stored statement differs from the digest its stated record

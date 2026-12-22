@@ -891,7 +891,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'backups_list',
-    toolVersion: 3,
+    toolVersion: 4,
     title: 'List backups',
     description:
       'Backups of a cluster as its engine lists them, with verification state, WAL coverage, measured RPO and RTO, the last drill and why the cluster is not protected; no location, key or credential.' +

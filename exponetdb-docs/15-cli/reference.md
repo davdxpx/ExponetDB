@@ -3075,7 +3075,7 @@ exponetdb backup policy set cls_01J… --file policy.yaml
 
 Read the engine catalog of every observed repository of a cluster through its node into the mirror.
 
-An inline operation (low): the node runs backup.list@1 and the mirror is reconciled. Waits by default; exit 0 only when it succeeded.
+An inline operation (low): the node reads the whole list (backup.list) and the mirror is reconciled. Waits by default; exit 0 only when it succeeded.
 
 ```text
 exponetdb backup refresh <cluster> [flags]

@@ -105,6 +105,7 @@ the chosen backup engine package, `libpq5`. Anything else is outside scope (C-3)
 | `wal.status@1` | read | agent | — | current LSN, WAL dir size, `max_wal_size`, replication slots and retained WAL, `pg_stat_wal` |
 | `wal.archive_status@1` | read | agent | — | `pg_stat_archiver`, last archived/failed segment and time, engine-specific archive check |
 | `backup.list@1` | read | helper (engine `info` with fixed argv, run as the engine user through a transient unit; restic `snapshots`) | — | engine catalog: backups, sizes, LSN ranges, archive range, the stanza's `db-system-id` and cipher (Wave 9 Part B, ADR-0037) |
+| `backup.list@2` | read | helper (as `@1`) | — | the same catalog in pages (`backupOffset`, `gapOffset`; at most 500 backups and 2,000 WAL gaps each) under `catalogDigest`, a digest of the whole list, with the totals; each gap with the segment before and after it. What the node could not read is counted (`unreadBackups`, `unreadArchives`) instead of one flag for every cap. `@1` stays for a Control Plane or an agent of an earlier release; its `truncated` is also set when only the gaps (64 per archive id) were cut |
 | `backup.timers@1` | read | helper (`systemctl list-timers`, fixed argv) | — | timers that name pgbackrest, restic or backup: discovered, never changed (adopt mode, ADR-0036 §3) |
 | `backup.run@1` | apply | helper (starts a supervised engine run, ADR-0037) | observable (the run record and the unit say whether it started; the engine catalog shows the label) | kinds: full, differential, incremental, logical dump; pgBackRest always with `--no-expire-auto`; the host's repository mode must allow runs (`adopted_runs`: incremental only; `owned`: all) |
 | `backup.verify@1` | apply (read on repository; starts a run) | helper (engine `verify` with fixed argv; restic `check --read-data-subset`) | idempotent | |
@@ -216,7 +217,9 @@ The control plane uses a capability only if the node reported it in `hello` and 
 is enabled in the node's local configuration. Operators can disable capabilities
 locally (for example `packages.apply_update` on a host managed by another
 process); the control plane then answers `CAPABILITY_UNAVAILABLE` with the reason
-"disabled on node".
+"disabled on node". A disabled `name@major` also disables every later major of
+that name: a release that adds one never offers again what the operator turned
+off.
 
 ## 4. Contract (Wave 5)
 

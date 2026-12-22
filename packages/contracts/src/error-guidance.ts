@@ -1,4 +1,5 @@
 import { ERRORS, type ErrorCode, type ErrorDefinition } from './errors.ts'
+import type { CatalogReadReason, NodeFailureReason } from './node-failures.ts'
 import type { Resolution, ResolutionKind } from './resolution.ts'
 
 export interface ErrorGuidance {
@@ -28,6 +29,192 @@ export interface ErrorGuidance {
 
 const ADMIN = 'ask_admin' as const
 const HUMAN = 'ask_human' as const
+
+type ReasonGuidance = { readonly resolution: ResolutionKind; readonly remediation: string }
+
+const AGENT_LOG =
+  'journalctl -u exponetdb-node -u exponetdb-node-helper on the host shows the cause'
+
+/** The next step per reason a node did not do what a job asked. */
+const NODE_FAILURE_GUIDANCE = {
+  journal_corrupt: {
+    resolution: ADMIN,
+    remediation:
+      'The node agent refuses every job because its journal is full or damaged. If the node reports journal_full (node_status), update the agent to the current release: it makes room by itself (node runbook, section 8.1). Otherwise follow section 8 there. Never edit or delete the journal by hand. Then start the operation again.',
+  },
+  signature_invalid: {
+    resolution: ADMIN,
+    remediation:
+      'The node could not verify the signature of the job. Check that the node trusts the current job key (node_status, node runbook, section 5); if it does not, bring it the key as described there, then start the operation again.',
+  },
+  unknown_signing_key: {
+    resolution: ADMIN,
+    remediation:
+      'The node does not know the key that signed the job (a missed key rotation). Bring the current job key to the node (node runbook, section 5), then start the operation again.',
+  },
+  envelope_invalid: {
+    resolution: ADMIN,
+    remediation:
+      'The node could not read the job, so the agent and the Control Plane do not fit together. Update the node agent to the release of the Control Plane, then start the operation again.',
+  },
+  node_mismatch: {
+    resolution: ADMIN,
+    remediation:
+      'The job reached another node than the one it names. Check for a copied host or a duplicate enrollment (node_status), then start the operation again.',
+  },
+  job_replayed: {
+    resolution: HUMAN,
+    remediation:
+      'The node had already seen this job and never runs one twice. Start the operation again; if it repeats, report it to an administrator.',
+  },
+  nonce_replayed: {
+    resolution: HUMAN,
+    remediation:
+      'The node had already seen this job and never runs one twice. Start the operation again; if it repeats, report it to an administrator.',
+  },
+  args_invalid: {
+    resolution: ADMIN,
+    remediation:
+      'The node does not accept the arguments of the job, usually because the agent is older than the Control Plane. Update the node agent, then start the operation again.',
+  },
+  args_hash_mismatch: {
+    resolution: ADMIN,
+    remediation:
+      'The arguments the node received are not the signed ones, so it refused the job. Report it to an administrator before anything is tried again.',
+  },
+  precondition_failed: {
+    resolution: ADMIN,
+    remediation: `The host is not in the state the job needs: for example the PostgreSQL instance is not running, not mapped or a different one, or the repository is not set up for this node. ${AGENT_LOG}; correct it there, then start the operation again.`,
+  },
+  request_invalid: {
+    resolution: ADMIN,
+    remediation:
+      'The root helper on the host did not accept the request of the agent: the two are from different releases. Install both from the same release and restart them, then start the operation again.',
+  },
+  job_invalid: {
+    resolution: ADMIN,
+    remediation: `The root helper on the host refused the job (signature, time window, arguments or a damaged ledger). Check the clock of the host and that agent and helper are from the same release; ${AGENT_LOG}. Then start the operation again.`,
+  },
+  operation_mismatch: {
+    resolution: ADMIN,
+    remediation:
+      'The host does not allow this capability: it is turned off in the node configuration (disabledCapabilities), or helper and agent are from different releases. Correct it on the host, then start the operation again.',
+  },
+  replayed: {
+    resolution: HUMAN,
+    remediation:
+      'The root helper had already carried out this job and never does so twice. Read the current state first, then start a new operation if it is still needed.',
+  },
+  not_configured: {
+    resolution: ADMIN,
+    remediation:
+      'The configuration of the node does not contain what the job names (the PostgreSQL instance or the repository). Add it on the host (node runbook, backup adoption guide), then start the operation again.',
+  },
+  unsupported: {
+    resolution: ADMIN,
+    remediation: `The host cannot do this: a program or version it needs is missing. ${AGENT_LOG}; install it, then start the operation again.`,
+  },
+  outcome_unknown: {
+    resolution: HUMAN,
+    remediation:
+      'The host could not say whether the step took effect. Read the current state before anything is started again.',
+  },
+  repository_missing: {
+    resolution: ADMIN,
+    remediation:
+      'The backup repository has no stanza for this cluster: it was deleted, moved or never created. Check the location and the stanza in the pgBackRest configuration of the host, then refresh the list again.',
+  },
+  repository_unreadable: {
+    resolution: ADMIN,
+    remediation: `The backup engine could not read the repository: a wrong cipher key, damaged files, or storage it cannot reach. Run "pgbackrest info" for the stanza on the host as the engine user to see the error, correct it, then refresh the list again.`,
+  },
+  failed: {
+    resolution: ADMIN,
+    remediation: `The root helper on the host tried the step and it failed. ${AGENT_LOG}; correct it, then start the operation again.`,
+  },
+  helper_unavailable: {
+    resolution: ADMIN,
+    remediation:
+      'The agent could not reach the root helper on the host. Check it there (systemctl status exponetdb-node-helper.socket exponetdb-node-helper.service), restart it if needed, then start the operation again.',
+  },
+  run_limit: {
+    resolution: HUMAN,
+    remediation: `The step took longer than the node allows and was stopped. Check the load of the host and whether the storage answers slowly, then start the operation again; ${AGENT_LOG}.`,
+  },
+  interrupted: {
+    resolution: HUMAN,
+    remediation:
+      'The step was stopped, for example because the node agent was restarted; it is not resumed. Start the operation again once the node is active (node_status).',
+  },
+  result_invalid: {
+    resolution: ADMIN,
+    remediation:
+      'The answer of the node does not have the agreed form, so it was not used. Update the node agent to the release of the Control Plane, then start the operation again.',
+  },
+  capability_failed: {
+    resolution: ADMIN,
+    remediation: `The node tried the step and it failed. ${AGENT_LOG}; correct it, then start the operation again.`,
+  },
+  proof_invalid: {
+    resolution: ADMIN,
+    remediation:
+      'The node did not prove that it holds the key it generated, so no certificate was issued. Start the operation again; if it repeats, check the node before you trust it.',
+  },
+  statement_invalid: {
+    resolution: ADMIN,
+    remediation:
+      'The answer of the node carries no valid signature, so it was not used. Check the node and its identity (node_status) before anything is started again.',
+  },
+  no_answer: {
+    resolution: HUMAN,
+    remediation:
+      'The node did not take the job in time, or never reported how it ended. Check that the node is active and sends heartbeats (node_status), then start the operation again.',
+  },
+  worker_interrupted: {
+    resolution: HUMAN,
+    remediation:
+      'The Control Plane stopped waiting for the node (a restart of the server). Start the operation again.',
+  },
+} as const satisfies Record<NodeFailureReason, ReasonGuidance>
+
+const IDENTITY_MISMATCH = {
+  identity_mismatch: {
+    resolution: ADMIN,
+    remediation:
+      'The repository holds the backups of another PostgreSQL cluster than the registered one, so nothing of it was read. Check the stanza and the repository index of the record against the pgBackRest configuration of the host.',
+  },
+} as const satisfies Record<string, ReasonGuidance>
+
+const STALE_LIST =
+  'Until then the protection state treats the list as out of date, and no backup is marked as missing.'
+
+/** The next step per reason a backup list was not read completely (`backup.catalog.refresh`). */
+const CATALOG_READ_GUIDANCE = {
+  entries_not_understood: {
+    resolution: ADMIN,
+    remediation: `The backup engine lists backups whose entries the node agent cannot read; all others were read. Update the node agent; if it stays, compare "pgbackrest info" (or "restic snapshots") on the host with the list here. ${STALE_LIST}`,
+  },
+  archives_over_limit: {
+    resolution: ADMIN,
+    remediation: `The repository holds more WAL archive ids than the node reports. Remove archives of PostgreSQL versions that are no longer needed (pgbackrest expire or a new stanza), then refresh again. ${STALE_LIST}`,
+  },
+  list_changed_while_read: {
+    resolution: HUMAN,
+    remediation: `The repository changed during every attempt to read its list, for example while a backup or an expiry ran. Refresh again once it is finished. ${STALE_LIST}`,
+  },
+  list_too_long: {
+    resolution: ADMIN,
+    remediation: `The repository lists more backups or WAL gaps than one refresh reads. Shorten the retention of the repository, then refresh again. ${STALE_LIST}`,
+  },
+  backups_over_limit: {
+    resolution: ADMIN,
+    remediation: `The installed node agent reports at most 1000 backups in one list. Update the node agent: a current one is read page by page, to the end. ${STALE_LIST}`,
+  },
+  wal_gaps_over_limit: {
+    resolution: ADMIN,
+    remediation: `The installed node agent reports at most 64 gaps of the WAL archive and cannot say whether anything else is missing from the list. Update the node agent: a current one is read page by page, to the end. ${STALE_LIST}`,
+  },
+} as const satisfies Record<CatalogReadReason, ReasonGuidance>
 
 /**
  * Resolution class and the missing remediation texts of every catalog code
@@ -292,6 +479,8 @@ export const ERROR_GUIDANCE = {
     resolution: HUMAN,
     remediation:
       'The change is applied but its verification failed; nothing is rolled back automatically. Read the failing expectations (operation_get). If verify.sql is wrong, store a verify revision (same migration id and up.sql, corrected verify.sql) and verify again (migration_verify); if the change is wrong, a forward fix is a new migration that depends on it.',
+    // A catalog refresh reads several repositories: the first one not read, or not completely.
+    byReason: { ...NODE_FAILURE_GUIDANCE, ...CATALOG_READ_GUIDANCE, ...IDENTITY_MISMATCH },
   },
   VERIFICATION_ERROR: {
     resolution: 'retry',
@@ -570,7 +759,12 @@ export const ERROR_GUIDANCE = {
     resolution: ADMIN,
     remediation: 'An administrator must check the node state and its current certificate.',
   },
-  NODE_CAPABILITY_FAILED: { resolution: HUMAN },
+  NODE_CAPABILITY_FAILED: {
+    resolution: HUMAN,
+    remediation:
+      'Look at the node (node_status) and at the log of its agent on the host, correct the cause, then start the operation again.',
+    byReason: NODE_FAILURE_GUIDANCE,
+  },
   HBA_WOULD_LOCK_OUT: { resolution: 'fix_input' },
   NODE_OBSERVATION_STALE: { resolution: 'replan' },
   // ----- Backup and restore -----
@@ -582,10 +776,26 @@ export const ERROR_GUIDANCE = {
     resolution: 'retry',
     pollAfterSeconds: 300,
     remediation: 'Retry later; if the repository stays unreachable, report it to an administrator.',
+    byReason: {
+      repository_missing: {
+        resolution: 'retry',
+        remediation: NODE_FAILURE_GUIDANCE.repository_missing.remediation,
+      },
+      repository_unreadable: {
+        resolution: 'retry',
+        remediation: NODE_FAILURE_GUIDANCE.repository_unreadable.remediation,
+      },
+      retired: {
+        resolution: 'retry',
+        remediation:
+          'The repository was retired while the operation ran. Choose another repository of the cluster, or adopt it again.',
+      },
+    },
   },
   RESTORE_TARGET_MISMATCH: {
     resolution: 'replan',
     remediation: 'Plan the restore again for the destination as it is now.',
+    byReason: IDENTITY_MISMATCH,
   },
   RESTORE_SOURCE_INVALID: {
     resolution: 'fix_input',

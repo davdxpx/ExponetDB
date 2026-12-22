@@ -11855,7 +11855,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "backup.list",
-        "cloud.exponet.db/toolVersion": 3
+        "cloud.exponet.db/toolVersion": 4
       },
       "annotations": {
         "destructiveHint": false,
@@ -12393,7 +12393,6 @@
             "description": "Wave 9 Part B, additive: the repositories, without location or credential.",
             "items": {
               "additionalProperties": false,
-              "description": "No location, credential or key.",
               "properties": {
                 "engine": {
                   "enum": [
@@ -12405,6 +12404,9 @@
                 },
                 "id": {
                   "description": "bkr_ id (ULID).",
+                  "type": "string"
+                },
+                "incompleteReason": {
                   "type": "string"
                 },
                 "layer": {
@@ -12543,6 +12545,11 @@
                     "at"
                   ],
                   "type": "object"
+                },
+                "gapCount": {
+                  "maximum": 10000000,
+                  "minimum": 0,
+                  "type": "integer"
                 },
                 "gaps": {
                   "items": {

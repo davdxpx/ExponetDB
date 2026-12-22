@@ -22,6 +22,7 @@ type Client struct {
 
 // ErrUnavailable: the helper could not be reached or answered nothing; the
 // operation may or may not have run (an effect is then unknown).
+// The Control Plane recognizes this text at the start of an excerpt (excerptCause in packages/nodes).
 var ErrUnavailable = errors.New("helper unavailable")
 
 // Call sends op with the job envelope and waits for the answer until ctx

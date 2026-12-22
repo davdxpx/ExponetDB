@@ -314,6 +314,13 @@ func (l *lab) must(op, capability string, args canon.Object) canon.Object {
 	return r
 }
 
+// list is the first page of backup.list@2 (a lab repository fits into one).
+func (l *lab) list(repo canon.Object) canon.Object {
+	l.t.Helper()
+	return l.must(OpBackupList, "backup.list", canon.Object{{Name: "cluster", Value: l.cluster()}, {Name: "repository", Value: repo},
+		{Name: "backupOffset", Value: canon.Number(0)}, {Name: "gapOffset", Value: canon.Number(0)}})
+}
+
 func (l *lab) cluster() canon.Object {
 	return canon.Object{{Name: "localName", Value: canon.String("17/lab")}, {Name: "systemIdentifier", Value: canon.String(l.sysid())}}
 }
@@ -543,8 +550,8 @@ func TestPglab(t *testing.T) {
 		t.Fatalf("incremental: %v", st)
 	}
 
-	// 3. backup.list@1 parses the engine's catalog.
-	list := l.must(OpBackupList, "backup.list", canon.Object{{Name: "cluster", Value: l.cluster()}, {Name: "repository", Value: l.repo()}})
+	// 3. backup.list@2 parses the engine's catalog.
+	list := l.list(l.repo())
 	out, _ := canon.Canonicalize(list)
 	t.Logf("backup.list: %s", out)
 	fmt.Fprintf(&l.log, "backup.list: %s\n", out)
@@ -692,7 +699,7 @@ func TestPglab(t *testing.T) {
 	if str(st, "state") != "succeeded" {
 		t.Fatalf("expiry: %v", st)
 	}
-	list = l.must(OpBackupList, "backup.list", canon.Object{{Name: "cluster", Value: l.cluster()}, {Name: "repository", Value: l.repo()}})
+	list = l.list(l.repo())
 	out, _ = canon.Canonicalize(list)
 	if strings.Contains(string(out), `"label":"`+full+`"`) || !strings.Contains(string(out), `"label":"`+full2+`"`) {
 		t.Fatalf("after the expiry: %s", out)
@@ -742,11 +749,11 @@ func TestPglab(t *testing.T) {
 	if err := os.Remove(archiveDir + "/" + hole); err != nil {
 		t.Fatal(err)
 	}
-	list = l.must(OpBackupList, "backup.list", canon.Object{{Name: "cluster", Value: l.cluster()}, {Name: "repository", Value: l.repo()}})
+	list = l.list(l.repo())
 	out, _ = canon.Canonicalize(list)
 	fmt.Fprintf(&l.log, "backup.list with a hole (%s removed): %s\n", hole, out)
 	resumes := strings.SplitN(files[len(files)-1], "-", 2)[0]
-	if !strings.Contains(string(out), `"gapEnds":["`+resumes+`"]`) {
+	if !strings.Contains(string(out), `"after":"`+resumes+`"`) || !strings.Contains(string(out), `"gapsTotal":1,`) {
 		t.Fatalf("backup.list does not report the gap ending at %s: %s", resumes, out)
 	}
 	runGap := "run_01M70000000000000000000V03"
@@ -772,7 +779,7 @@ func TestPglab(t *testing.T) {
 	if str(st, "state") != "succeeded" || len(l.labelOf(st)) != 64 {
 		t.Fatalf("logical: %v", st)
 	}
-	list = l.must(OpBackupList, "backup.list", canon.Object{{Name: "cluster", Value: l.cluster()}, {Name: "repository", Value: l.resticRepo()}})
+	list = l.list(l.resticRepo())
 	out, _ = canon.Canonicalize(list)
 	t.Logf("backup.list restic: %s", out)
 	fmt.Fprintf(&l.log, "backup.list restic: %s\n", out)

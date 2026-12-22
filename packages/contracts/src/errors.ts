@@ -10,6 +10,7 @@ import {
   TimestampSchema,
   untrustedText,
 } from './common.ts'
+import { CATALOG_READ_REASONS, NODE_FAILURE_REASONS } from './node-failures.ts'
 import { ResolutionSchema } from './resolution.ts'
 import { ScopeSchema } from './scopes.ts'
 
@@ -843,7 +844,13 @@ export const ERRORS = {
     retryable: false,
     title: 'Verification failed',
     message: 'Verification ran and failed.',
-    details: z.strictObject({ checks: z.array(VerificationCheckSchema).min(1).max(256) }),
+    details: z.union([
+      z.strictObject({ checks: z.array(VerificationCheckSchema).min(1).max(256) }),
+      // Additive: a catalog refresh that did not read every repository's whole list (no checks ran).
+      z.strictObject({
+        reason: z.enum([...CATALOG_READ_REASONS, ...NODE_FAILURE_REASONS, 'identity_mismatch']),
+      }),
+    ]),
   },
   VERIFICATION_ERROR: {
     group: 'migrations',
@@ -1535,8 +1542,8 @@ export const ERRORS = {
     retryable: false,
     title: 'Node capability failed',
     message:
-      'The node ran the capability and reported a failure before it changed the host; the operation shows its message.',
-    remediation: 'Correct what the message names and plan the change again.',
+      'The node did not carry out a step of the operation; the reason names why. This step changed nothing on the host.',
+    details: z.strictObject({ reason: z.enum(NODE_FAILURE_REASONS) }).optional(),
   },
   HBA_WOULD_LOCK_OUT: {
     group: 'targets_clusters_nodes',
@@ -1592,6 +1599,9 @@ export const ERRORS = {
     retryable: true,
     title: 'Backup repository unavailable',
     message: 'The backup repository cannot be reached.',
+    details: z
+      .strictObject({ reason: z.enum(['repository_missing', 'repository_unreadable', 'retired']) })
+      .optional(),
   },
   RESTORE_TARGET_MISMATCH: {
     group: 'backup_and_restore',
@@ -1600,6 +1610,7 @@ export const ERRORS = {
     title: 'Restore target mismatch',
     message:
       'The destination is not the target named in the plan, or its identity or tier differs.',
+    details: z.strictObject({ reason: z.enum(['identity_mismatch']) }).optional(),
   },
   RESTORE_SOURCE_INVALID: {
     group: 'backup_and_restore',

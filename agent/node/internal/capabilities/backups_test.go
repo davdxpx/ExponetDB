@@ -80,6 +80,7 @@ func TestBackupCapabilitiesForwardToTheHelper(t *testing.T) {
 		effect bool
 	}{
 		"backup.list@1":     {helperproto.OpBackupList, false},
+		"backup.list@2":     {helperproto.OpBackupList, false},
 		"backup.timers@1":   {helperproto.OpBackupTimers, false},
 		"backup.run@1":      {helperproto.OpBackupRun, true},
 		"backup.verify@1":   {helperproto.OpBackupVerify, true},

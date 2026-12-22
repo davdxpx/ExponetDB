@@ -9215,7 +9215,7 @@
       "wave": "9"
     },
     {
-      "basis": "architecture.md §3: the mirror is refreshed by backup.list@1",
+      "basis": "architecture.md §3: the mirror is refreshed by backup.list",
       "class": {
         "class": "low",
         "kind": "fixed"
@@ -11457,60 +11457,114 @@
         "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
         "$id": "https://db.exponet.cloud/schemas/errors/VERIFICATION_FAILED",
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "checks": {
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "layer": {
-                  "enum": [
-                    "L0",
-                    "L1",
-                    "L2",
-                    "L3",
-                    "L4"
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "checks": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "layer": {
+                      "enum": [
+                        "L0",
+                        "L1",
+                        "L2",
+                        "L3",
+                        "L4"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "description": "Redacted failure description.",
+                      "maxLength": 1024,
+                      "type": "string",
+                      "untrusted": true
+                    },
+                    "name": {
+                      "description": "Check name from verify.sql or engine-generated.",
+                      "maxLength": 128,
+                      "type": "string",
+                      "untrusted": true
+                    },
+                    "status": {
+                      "enum": [
+                        "passed",
+                        "failed",
+                        "error",
+                        "no_rows"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "layer",
+                    "status"
                   ],
-                  "type": "string"
+                  "type": "object"
                 },
-                "message": {
-                  "description": "Redacted failure description.",
-                  "maxLength": 1024,
-                  "type": "string",
-                  "untrusted": true
-                },
-                "name": {
-                  "description": "Check name from verify.sql or engine-generated.",
-                  "maxLength": 128,
-                  "type": "string",
-                  "untrusted": true
-                },
-                "status": {
-                  "enum": [
-                    "passed",
-                    "failed",
-                    "error",
-                    "no_rows"
-                  ],
-                  "type": "string"
-                }
-              },
-              "required": [
-                "name",
-                "layer",
-                "status"
-              ],
-              "type": "object"
+                "maxItems": 256,
+                "minItems": 1,
+                "type": "array"
+              }
             },
-            "maxItems": 256,
-            "minItems": 1,
-            "type": "array"
+            "required": [
+              "checks"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "entries_not_understood",
+                  "archives_over_limit",
+                  "list_changed_while_read",
+                  "list_too_long",
+                  "backups_over_limit",
+                  "wal_gaps_over_limit",
+                  "journal_corrupt",
+                  "signature_invalid",
+                  "unknown_signing_key",
+                  "envelope_invalid",
+                  "node_mismatch",
+                  "job_replayed",
+                  "nonce_replayed",
+                  "args_invalid",
+                  "args_hash_mismatch",
+                  "precondition_failed",
+                  "request_invalid",
+                  "job_invalid",
+                  "operation_mismatch",
+                  "replayed",
+                  "not_configured",
+                  "unsupported",
+                  "outcome_unknown",
+                  "repository_missing",
+                  "repository_unreadable",
+                  "failed",
+                  "helper_unavailable",
+                  "run_limit",
+                  "interrupted",
+                  "result_invalid",
+                  "capability_failed",
+                  "proof_invalid",
+                  "statement_invalid",
+                  "no_answer",
+                  "worker_interrupted",
+                  "identity_mismatch"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
           }
-        },
-        "required": [
-          "checks"
-        ],
-        "type": "object"
+        ]
       },
       "group": "migrations",
       "message": "Verification ran and failed.",
@@ -12765,10 +12819,54 @@
     },
     {
       "code": "NODE_CAPABILITY_FAILED",
-      "details": null,
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/NODE_CAPABILITY_FAILED",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "enum": [
+              "journal_corrupt",
+              "signature_invalid",
+              "unknown_signing_key",
+              "envelope_invalid",
+              "node_mismatch",
+              "job_replayed",
+              "nonce_replayed",
+              "args_invalid",
+              "args_hash_mismatch",
+              "precondition_failed",
+              "request_invalid",
+              "job_invalid",
+              "operation_mismatch",
+              "replayed",
+              "not_configured",
+              "unsupported",
+              "outcome_unknown",
+              "repository_missing",
+              "repository_unreadable",
+              "failed",
+              "helper_unavailable",
+              "run_limit",
+              "interrupted",
+              "result_invalid",
+              "capability_failed",
+              "proof_invalid",
+              "statement_invalid",
+              "no_answer",
+              "worker_interrupted"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
       "group": "targets_clusters_nodes",
-      "message": "The node ran the capability and reported a failure before it changed the host; the operation shows its message.",
-      "remediation": "Correct what the message names and plan the change again.",
+      "message": "The node did not carry out a step of the operation; the reason names why. This step changed nothing on the host.",
       "retryable": false,
       "status": 422,
       "title": "Node capability failed",
@@ -12866,7 +12964,26 @@
     },
     {
       "code": "BACKUP_REPOSITORY_UNAVAILABLE",
-      "details": null,
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/BACKUP_REPOSITORY_UNAVAILABLE",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "enum": [
+              "repository_missing",
+              "repository_unreadable",
+              "retired"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
       "group": "backup_and_restore",
       "message": "The backup repository cannot be reached.",
       "retryable": true,
@@ -12876,7 +12993,24 @@
     },
     {
       "code": "RESTORE_TARGET_MISMATCH",
-      "details": null,
+      "details": {
+        "$comment": "Generated from packages/contracts by tooling/generators. Do not edit.",
+        "$id": "https://db.exponet.cloud/schemas/errors/RESTORE_TARGET_MISMATCH",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "enum": [
+              "identity_mismatch"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
       "group": "backup_and_restore",
       "message": "The destination is not the target named in the plan, or its identity or tier differs.",
       "retryable": false,

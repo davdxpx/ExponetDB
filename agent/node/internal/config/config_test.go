@@ -37,6 +37,14 @@ func TestParseValid(t *testing.T) {
 	if !c.Disabled("packages.plan_update@1") || c.Disabled("postgres.status@1") {
 		t.Fatal("disabled capabilities")
 	}
+	// A later major of a capability that was switched off stays off after an update; an earlier one,
+	// and a name that only begins alike, is another capability.
+	c.DisabledCapabilities = []string{"backup.list@2"}
+	for key, want := range map[string]bool{"backup.list@1": false, "backup.list@2": true, "backup.list@3": true, "backup.listing@2": false} {
+		if c.Disabled(key) != want {
+			t.Fatalf("%s: disabled %v", key, !want)
+		}
+	}
 	withHelper := strings.Replace(strings.Replace(valid, `"schema"`, `"agentUser": "exponetdb", "schema"`, 1),
 		`"managedInclude"`, `"tlsCertificateFile": "/etc/postgresql/17/main/server.crt", `+
 			`"tlsKeyFile": "/etc/postgresql/17/main/server.key", "managedInclude"`, 1)

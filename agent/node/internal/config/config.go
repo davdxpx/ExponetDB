@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,7 +44,8 @@ type Config struct {
 	// helper accepts (SO_PEERCRED). The helper refuses to start without it.
 	AgentUser string `json:"agentUser,omitempty"`
 	// DisabledCapabilities lists name@major entries the operator turned off;
-	// the agent neither reports nor runs them (capabilities.md §3).
+	// the agent neither reports nor runs them, nor a later major of the same
+	// name (capabilities.md §3).
 	DisabledCapabilities []string `json:"disabledCapabilities"`
 	// RestartIntervalSeconds is the least time between two PostgreSQL
 	// restarts the helper performs on this host (threat model T31): a job
@@ -230,12 +232,21 @@ func (c *Config) Instance(localName string) (Instance, bool) {
 	return Instance{}, false
 }
 
-// Disabled reports whether the operator turned the capability off.
+// Disabled reports whether the operator turned the capability off. An entry
+// also turns off every later major of its name: an update that brings
+// backup.list@2 does not switch on again what backup.list@1 switched off.
 func (c *Config) Disabled(key string) bool {
+	name, major := splitCapability(key)
 	for _, d := range c.DisabledCapabilities {
-		if d == key {
+		if n, m := splitCapability(d); n == name && m <= major {
 			return true
 		}
 	}
 	return false
+}
+
+func splitCapability(key string) (string, int) {
+	name, major, _ := strings.Cut(key, "@")
+	n, _ := strconv.Atoi(major)
+	return name, n
 }
