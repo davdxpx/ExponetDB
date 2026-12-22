@@ -466,6 +466,16 @@ export class MigrationApplyKind implements OperationKind {
           detail: { changedBindings: changed.map((b) => b.binding) },
         }
       }
+      // A change made outside since the last snapshot is told apart from this operation's own only
+      // while the schema it starts from is known.
+      await this.#deps.expected
+        ?.observe?.({
+          targetId: target.targetId,
+          generation: content.target.generation,
+          operationId: ctx.operationId,
+          fingerprint: content.expectedState.schemaFingerprint,
+        })
+        .catch(() => undefined)
       return await this.#run(ctx, fence, content, target, project, session, state.ledgerStateHash)
     } catch (error) {
       if (error instanceof LeaseLost) return 'unknown'

@@ -1,4 +1,5 @@
 import { findTarget } from '@exponetdb/registry'
+import { documentHead } from './documents.ts'
 import { expectedChain, expectedState } from './expected-schema.ts'
 import {
   insertBaseline,
@@ -82,8 +83,9 @@ export class MigrationBaselineStore {
   }
 
   /**
-   * Stores the schema an operation left without a passed verification (complete, and equal to
-   * what the ledger recorded, when it recorded one). It is a snapshot, never a baseline.
+   * Stores the schema an operation started from or left without a passed verification (complete,
+   * and equal to the fingerprint it names, when it names one; a document already stored is
+   * enough then). It is a snapshot, never a baseline.
    */
   async observe(input: {
     readonly targetId: string
@@ -93,6 +95,12 @@ export class MigrationBaselineStore {
   }): Promise<'stored' | 'stale' | 'incomplete' | 'differs'> {
     const target = await findTarget(this.#deps.store, input.targetId)
     if (target === undefined || target.generation !== input.generation) return 'stale'
+    if (
+      input.fingerprint !== undefined &&
+      (await documentHead(this.#deps.store, input.fingerprint)) !== undefined
+    ) {
+      return 'stored'
+    }
     const scope = await projectScope(this.#deps.store, target)
     const snapshot = await observeSchema(this.#deps, target, 'migration', scope)
     if (!snapshot.complete) return 'incomplete'
@@ -100,7 +108,16 @@ export class MigrationBaselineStore {
       return 'differs'
     }
     await this.#deps.store.transaction('observation.migration_observed', (tx) =>
-      persistSnapshot(tx, target, snapshot, 'migration', input.operationId),
+      persistSnapshot(
+        tx,
+        target,
+        snapshot,
+        'migration',
+        // The snapshot of an interruption is the evidence its resume is judged by, found by the
+        // operation. Any other is only a document: the schema the operation started from would
+        // otherwise vouch for one that somebody put back by hand.
+        input.fingerprint === undefined ? input.operationId : null,
+      ),
     )
     return 'stored'
   }

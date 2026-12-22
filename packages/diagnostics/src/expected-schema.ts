@@ -1,6 +1,8 @@
 import type { Queryable } from '@exponetdb/control-store'
+import { type CanonicalDocument, compareEntries, entryId } from '@exponetdb/postgres'
 import type { TargetRecord } from '@exponetdb/registry'
-import { type BaselineRecord, currentBaseline } from './snapshots.ts'
+import { loadDocument } from './documents.ts'
+import { type BaselineRecord, currentBaseline, sameScope, scopeOfHeader } from './snapshots.ts'
 
 /**
  * The expected schema of a target, carried forward from its recorded
@@ -43,7 +45,9 @@ export interface ExpectedState {
 export interface ExpectedChain {
   readonly baseline: BaselineRecord
   /** The baseline's state first, the expected one last (never empty). */
-  readonly states: readonly [ExpectedState, ...ExpectedState[]]
+  readonly states: Run
+  /** Runs of verified migrations after the chain broke, in order ({@link carryPastGaps}). */
+  readonly behind: readonly Run[]
   /**
    * An interrupted migration without proof ({@link AppliedMigration.unproven}) lies after the
    * baseline and after the reviewed schema of a legacy import: only a person may accept what
@@ -100,28 +104,133 @@ export function hasUnproven(
   return later.slice(reviewed + 1).some((m) => m.unproven && !m.reverted)
 }
 
+/** Whether a migration left a schema that ExponetDB can vouch for. */
+const vouched = (
+  m: AppliedMigration,
+): m is AppliedMigration & {
+  readonly fingerprintBefore: string
+  readonly fingerprintAfter: string
+} =>
+  m.origin === 'exponetdb' &&
+  m.verification === 'passed' &&
+  !m.unproven &&
+  m.fingerprintBefore !== null &&
+  m.fingerprintAfter !== null
+
+/**
+ * The migrations after the baseline as runs without a gap. The first run is the
+ * chain, from the baseline to the expected schema; each later one starts at a
+ * schema that something else than a verified migration had changed.
+ */
+function runsOf(baseline: ExpectedState, applied: readonly AppliedMigration[]): [Run, ...Run[]] {
+  const chain: [ExpectedState, ...ExpectedState[]] = [baseline]
+  const runs: [Run, ...Run[]] = [chain]
+  let run: [ExpectedState, ...ExpectedState[]] | undefined = chain
+  for (const m of afterBaseline(baseline, applied)) {
+    if (m.reverted) continue
+    if (!vouched(m)) {
+      run = undefined
+      continue
+    }
+    if (run === undefined || run[run.length - 1]?.fingerprint !== m.fingerprintBefore) {
+      run = [{ fingerprint: m.fingerprintBefore, operationId: m.operationId }]
+      runs.push(run)
+    }
+    run.push({ fingerprint: m.fingerprintAfter, operationId: m.operationId })
+  }
+  return runs
+}
+
+export type Run = readonly [ExpectedState, ...ExpectedState[]]
+
 /** The states the expected schema passed through, from the baseline to the current one. */
 export function followMigrations(
   baseline: ExpectedState,
   applied: readonly AppliedMigration[],
-): readonly [ExpectedState, ...ExpectedState[]] {
-  const states: [ExpectedState, ...ExpectedState[]] = [baseline]
-  let at = baseline.fingerprint
-  for (const m of afterBaseline(baseline, applied)) {
-    if (m.reverted) continue
-    if (
-      m.origin !== 'exponetdb' ||
-      m.verification !== 'passed' ||
-      m.unproven ||
-      m.fingerprintBefore !== at ||
-      m.fingerprintAfter === null
-    ) {
-      break
-    }
-    at = m.fingerprintAfter
-    states.push({ fingerprint: at, operationId: m.operationId })
+): Run {
+  return runsOf(baseline, applied)[0]
+}
+
+/** The runs of verified migrations that lie behind the end of the chain, in order. */
+export function runsBehindGaps(
+  baseline: ExpectedState,
+  applied: readonly AppliedMigration[],
+): readonly Run[] {
+  return runsOf(baseline, applied).slice(1)
+}
+
+/**
+ * What a run of verified migrations changed, applied to the expected schema
+ * object by object: an object moves on only when the run found it exactly as
+ * expected. One that was changed outside before the run keeps its expected
+ * entry, so it stays a deviation, whatever the run did to it.
+ */
+export function carryForward(
+  expected: CanonicalDocument,
+  before: CanonicalDocument,
+  after: CanonicalDocument,
+): CanonicalDocument {
+  const entries = new Map(expected.entries.map((e) => [entryId(e), e]))
+  const was = new Map(before.entries.map((e) => [entryId(e), e]))
+  const is = new Map(after.entries.map((e) => [entryId(e), e]))
+  for (const id of new Set([...was.keys(), ...is.keys()])) {
+    const to = is.get(id)
+    if (was.get(id)?.hash === to?.hash || entries.get(id)?.hash !== was.get(id)?.hash) continue
+    if (to === undefined) entries.delete(id)
+    else entries.set(id, to)
   }
-  return states
+  return { header: expected.header, entries: [...entries.values()].sort(compareEntries) }
+}
+
+/** The most runs one check carries the expected schema over; each needs two documents. */
+export const MAX_RUNS = 20
+
+/**
+ * The expected schema carried forward past the gaps of the chain, so that a
+ * change made outside is reported as itself and not together with everything
+ * ExponetDB migrated after it. Of each run the oldest and the newest state with
+ * a stored document are compared; what lies outside them, a run in another
+ * scope or version, and runs beyond {@link MAX_RUNS} stay unexplained.
+ */
+export async function carryPastGaps(
+  q: Queryable,
+  chain: ExpectedChain,
+  expected: CanonicalDocument,
+  /** The live snapshot's document, which may not be stored yet. */
+  current: { readonly fingerprint: string; readonly document: CanonicalDocument },
+): Promise<CanonicalDocument> {
+  if (chain.behind.length === 0) return expected
+  const stored = await storedOf(q, chain.behind.flat())
+  stored.add(current.fingerprint)
+  const load = async (fingerprint: string) =>
+    fingerprint === current.fingerprint ? current.document : await loadDocument(q, fingerprint)
+  let carried = expected
+  for (const run of chain.behind.slice(0, MAX_RUNS)) {
+    const known = run.filter((s) => stored.has(s.fingerprint))
+    const from = known[0]
+    const to = known[known.length - 1]
+    if (from === undefined || to === undefined || from.fingerprint === to.fingerprint) continue
+    const before = await load(from.fingerprint)
+    const after = await load(to.fingerprint)
+    if (!sameKind(before, expected) || !sameKind(after, expected)) continue
+    carried = carryForward(carried, before, after)
+  }
+  return carried
+}
+
+/** Taken with the same canonicalizer, PostgreSQL major and managed scope. */
+const sameKind = (a: CanonicalDocument, b: CanonicalDocument) =>
+  a.header.canonicalizer === b.header.canonicalizer &&
+  a.header.pgMajor === b.header.pgMajor &&
+  sameScope(scopeOfHeader(a.header), scopeOfHeader(b.header))
+
+async function storedOf(q: Queryable, states: readonly ExpectedState[]): Promise<Set<string>> {
+  const { rows } = await q.query(
+    'observation.expected.stored',
+    'SELECT fingerprint FROM observation.schema_documents WHERE fingerprint = ANY ($1::text[])',
+    [[...new Set(states.map((s) => s.fingerprint))]],
+  )
+  return new Set(rows.map((r) => r.text('fingerprint')))
 }
 
 /** A plan's content as jsonb; an escaped NUL, which jsonb refuses, is replaced (VC-056). */
@@ -187,6 +296,7 @@ export async function expectedChain(
   return {
     baseline,
     states: followMigrations(from, applied),
+    behind: runsBehindGaps(from, applied),
     unproven: hasUnproven(from, applied),
   }
 }
@@ -202,11 +312,6 @@ export function expectedState(chain: ExpectedChain): ExpectedState {
  * it can neither show that there are none nor that an earlier one has ended.
  */
 export async function comparableState(q: Queryable, chain: ExpectedChain): Promise<ExpectedState> {
-  const { rows } = await q.query(
-    'observation.expected.stored',
-    'SELECT fingerprint FROM observation.schema_documents WHERE fingerprint = ANY ($1::text[])',
-    [[...new Set(chain.states.map((s) => s.fingerprint))]],
-  )
-  const stored = new Set(rows.map((r) => r.text('fingerprint')))
+  const stored = await storedOf(q, chain.states)
   return chain.states.findLast((s) => stored.has(s.fingerprint)) ?? chain.states[0]
 }

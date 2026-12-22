@@ -29,6 +29,7 @@ import { brand, type Page, type PageRequest, type TargetRecord } from '@exponetd
 import { loadDocument } from './documents.ts'
 import { DiagnosticsError, DocumentCorrupt, failureCodeOf } from './errors.ts'
 import {
+  carryPastGaps,
   comparableState,
   type ExpectedChain,
   expectedChain,
@@ -407,8 +408,13 @@ async function comparedState(
   target: TargetRecord,
   before: ExpectedChain,
   current: string,
-): Promise<{ readonly fingerprint: string; readonly end: boolean }> {
-  const reached = { fingerprint: current, end: true }
+): Promise<{
+  readonly fingerprint: string
+  readonly end: boolean
+  /** The chain as last read. */
+  readonly chain: ExpectedChain
+}> {
+  const reached = { fingerprint: current, end: true, chain: before }
   const expected = expectedState(before)
   if (expected.fingerprint === current) return reached
   const now = (await expectedChain(deps.store, target)) ?? before
@@ -416,7 +422,7 @@ async function comparedState(
   const moved = now.states.slice(from + 1)
   if (moved.some((s) => s.fingerprint === current)) return reached
   const { fingerprint } = await comparableState(deps.store, now)
-  return { fingerprint, end: fingerprint === expectedState(now).fingerprint }
+  return { fingerprint, end: fingerprint === expectedState(now).fingerprint, chain: now }
 }
 
 /** Runs one drift check of a target against its expected schema and records the outcome. */
@@ -479,12 +485,17 @@ export async function runDriftCheck(
     )
   }
   const current = snapshot.fingerprint
-  const { fingerprint: compared, end } = await comparedState(deps, target, chain, current)
+  const {
+    fingerprint: compared,
+    end,
+    chain: latest,
+  } = await comparedState(deps, target, chain, current)
   if (compared === current) {
     expected = snapshot.document
-  } else if (compared !== baseline.fingerprint) {
+  } else {
     try {
-      expected = await loadDocument(deps.store, compared)
+      if (compared !== baseline.fingerprint) expected = await loadDocument(deps.store, compared)
+      expected = await carryPastGaps(deps.store, latest, expected, snapshot)
     } catch (error) {
       if (!(error instanceof DocumentCorrupt)) throw error
       return recordWithoutFindings(deps, target, requestedBy, startedAt, {

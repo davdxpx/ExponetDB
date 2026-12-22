@@ -152,12 +152,12 @@ describe('a verification that failed and was corrected later', () => {
     expect((await check(t)).check.status).toBe('clean')
     const failed = await apply(t, 'a_two', { verified: false })
     await apply(t, 'a_three')
-    // Not verified yet: what it and its successor changed is not expected.
-    expect(drifted(await check(t))).toEqual(['public.a_three', 'public.a_two'])
-    expect(await open(t)).toBe(4)
+    // Not verified yet: what it changed is not expected; what its successor changed is.
+    expect(drifted(await check(t))).toEqual(['public.a_two'])
+    expect(await open(t)).toBe(2)
 
     await correct(t, failed, 'a_two')
-    expect((await check(t)).check).toMatchObject({ status: 'clean', drifted: 0, resolved: 4 })
+    expect((await check(t)).check).toMatchObject({ status: 'clean', drifted: 0, resolved: 2 })
     expect(await open(t)).toBe(0)
 
     await apply(t, 'a_four')
@@ -185,7 +185,7 @@ describe('a change made by hand', () => {
     await byHand(t, 'CREATE TABLE public.c_hand (id int)')
     await apply(t, 'c_one')
     await apply(t, 'c_two')
-    expect(drifted(await check(t))).toContain('public.c_hand')
+    expect(drifted(await check(t))).toEqual(['public.c_hand'])
   })
 
   it('stays a deviation when it lies between two verified migrations, also after a corrected one', async () => {
@@ -195,8 +195,46 @@ describe('a change made by hand', () => {
     await apply(t, 'd_two')
     await correct(t, failed, 'd_one')
     await apply(t, 'd_three')
-    // The corrected migration is explained; the hand-made change and what came after it are not.
-    expect(drifted(await check(t))).toEqual(['public.d_hand', 'public.d_three', 'public.d_two'])
+    expect(drifted(await check(t))).toEqual(['public.d_hand'])
+  })
+
+  it('shows as one deviation, however many migrations follow, and ends when it is undone', async () => {
+    const t = await w.registerTarget('exp-p', 'nonprod')
+    await apply(t, 'p_one')
+    await byHand(t, 'ALTER TABLE public.p_one ADD COLUMN by_hand int')
+    for (const name of ['p_two', 'p_three', 'p_four']) await apply(t, name)
+    // Two migrations of one operation: no snapshot was taken between them.
+    const plan = await w.plan(t, {
+      bundles: ['p_five', 'p_six'].map((name) =>
+        w.bundle({ name: name.replace('_', '-'), up: table(name), verify: checks(name, true) }),
+      ),
+    })
+    expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
+    const r = await check(t)
+    expect(r.items.map(({ item }) => [item.code, item.entry.key.join('.')])).toEqual([
+      ['object_added', 'public.p_one.by_hand'],
+    ])
+    await byHand(t, 'ALTER TABLE public.p_one DROP COLUMN by_hand')
+    expect((await check(t)).check.status).toBe('clean')
+    // The gap stays in the ledger; later migrations are still told apart from a change by hand.
+    await apply(t, 'p_seven')
+    expect((await check(t)).check.status).toBe('clean')
+    await byHand(t, 'DROP TABLE public.p_three')
+    expect(drifted(await check(t))).toEqual(['public.p_three'])
+  })
+
+  it('stays a deviation when a later migration changes the same object', async () => {
+    const t = await w.registerTarget('exp-q', 'nonprod')
+    await apply(t, 'q_one')
+    await byHand(t, 'GRANT SELECT ON public.q_one TO PUBLIC')
+    const up = 'ALTER TABLE public.q_one SET (fillfactor = 70);\n'
+    const plan = await w.plan(t, {
+      bundles: [w.bundle({ name: 'q-two', up, verify: checks('q_one', true) })],
+    })
+    expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
+    const r = await check(t)
+    expect(drifted(r)).toEqual(['public.q_one'])
+    expect(r.items[0]?.item.severity).toBe('critical')
   })
 
   it('keeps its severity when a migration is applied on top of it', async () => {
@@ -205,7 +243,7 @@ describe('a change made by hand', () => {
     await byHand(t, 'GRANT SELECT ON public.e_one TO PUBLIC')
     await apply(t, 'e_two')
     const r = await check(t)
-    expect(drifted(r)).toEqual(['public.e_one', 'public.e_two'])
+    expect(drifted(r)).toEqual(['public.e_one'])
     expect(r.items.find(({ item }) => item.entry.key.includes('e_one'))?.item.severity).toBe(
       'critical',
     )
@@ -223,7 +261,7 @@ describe('a corrected migration that somebody undid by hand', () => {
     expect(undone.check.status).toBe('drifted')
     expect(drifted(undone)).toEqual(['public.i_one'])
     await apply(t, 'i_two')
-    expect(drifted(await check(t))).toEqual(['public.i_one', 'public.i_two'])
+    expect(drifted(await check(t))).toEqual(['public.i_one'])
   })
 
   it('is never clean when the schema it left was not kept', async () => {
@@ -309,6 +347,42 @@ describe('a migration that stopped part-way and was resumed', () => {
     expect((await check(t)).check.status).toBe('clean')
   })
 
+  it('is not adopted when somebody put the schema back to where the operation had started', async () => {
+    const t = await w.registerTarget('exp-s', 'nonprod')
+    await apply(t, 's_one')
+    // A change by hand first: no earlier snapshot shows the schema the operation starts from.
+    await byHand(t, 'CREATE TABLE public.s_hand (id int)')
+    const id = w.ulid()
+    const plan = await w.plan(t, {
+      bundles: [
+        w.bundle({
+          id,
+          name: 'two-steps',
+          transactional: false,
+          verify: checks('s_one', true),
+          up: 'ALTER TABLE public.s_one SET (fillfactor = 70);\nCREATE INDEX CONCURRENTLY s_idx ON public.s_one (id);\n',
+        }),
+      ],
+    })
+    const holder = await superuserClient(pg17, t.database)
+    try {
+      await holder.query('BEGIN ISOLATION LEVEL REPEATABLE READ')
+      await holder.query('SELECT 1')
+      expect(await w.apply(plan)).toMatchObject({ applyOutcome: 'partially_applied' })
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined)
+      await holder.end()
+    }
+    await byHand(t, 'DROP INDEX public.s_idx', 'ALTER TABLE public.s_one RESET (fillfactor)')
+    const again = await w.h.serve.transaction('test.expected.resume_start', (tx) =>
+      planMigrationResume(tx, w.ctx, w.a, t.record.targetId, id, {}),
+    )
+    expect(await w.apply(again)).toMatchObject({ state: 'succeeded' })
+    expect(drifted(await check(t))).toEqual(
+      expect.arrayContaining(['public.s_hand', 'public.s_idx']),
+    )
+  })
+
   it('is not adopted when no snapshot of the interruption was kept', async () => {
     keep = false
     const { t, id } = await stopped('exp-o', 'o_one').finally(() => {
@@ -361,34 +435,53 @@ describe('a migration that was resumed twice', () => {
       ),
     )
 
-  it('is not adopted when what the first resume did was undone by hand', async () => {
-    const t = await w.registerTarget('exp-n', 'nonprod')
-    await apply(t, 'n_one')
-    const id = w.ulid()
-    const plan = await w.plan(t, {
-      bundles: [
-        w.bundle({
-          id,
-          name: 'three-steps',
-          transactional: false,
-          verify: checks('n_side', true),
-          up: 'CREATE TABLE public.n_side (id int);\nALTER TABLE public.n_one SET (fillfactor = 70);\nCREATE INDEX CONCURRENTLY n_idx ON public.n_one (id);\n',
-        }),
-      ],
-    })
-    const lock = ['BEGIN', 'LOCK TABLE public.n_one IN SHARE UPDATE EXCLUSIVE MODE']
-    expect(await held(t, lock, () => w.apply(plan))).toMatchObject({
-      applyOutcome: 'partially_applied',
-    })
-    const snapshot = ['BEGIN ISOLATION LEVEL REPEATABLE READ', 'SELECT 1']
-    expect(await held(t, snapshot, () => resumeAt(t, id, false))).toMatchObject({
-      applyOutcome: 'partially_applied',
-    })
-    // Back to the schema of the first interruption: its snapshot alone would vouch for the resume.
-    await byHand(t, 'DROP INDEX public.n_idx', 'ALTER TABLE public.n_one RESET (fillfactor)')
-    expect(await resumeAt(t, id, false)).toMatchObject({ state: 'succeeded' })
-    expect((await check(t)).check.status).toBe('drifted')
-  })
+  it.each([
+    ['exp-n', 'n', 'partially_applied'],
+    // What a person who releases a stuck operation may state about it (operation.force_release).
+    ['exp-r', 'r', 'not_applied'],
+  ])(
+    'is not adopted when what the first resume did was undone by hand (%s, %s, recorded %s)',
+    async (slug, x, recorded) => {
+      const t = await w.registerTarget(slug, 'nonprod')
+      await apply(t, `${x}_one`)
+      const id = w.ulid()
+      const plan = await w.plan(t, {
+        bundles: [
+          w.bundle({
+            id,
+            name: 'three-steps',
+            transactional: false,
+            verify: checks(`${x}_side`, true),
+            up: `CREATE TABLE public.${x}_side (id int);\nALTER TABLE public.${x}_one SET (fillfactor = 70);\nCREATE INDEX CONCURRENTLY ${x}_idx ON public.${x}_one (id);\n`,
+          }),
+        ],
+      })
+      const lock = ['BEGIN', `LOCK TABLE public.${x}_one IN SHARE UPDATE EXCLUSIVE MODE`]
+      expect(await held(t, lock, () => w.apply(plan))).toMatchObject({
+        applyOutcome: 'partially_applied',
+      })
+      const snapshot = ['BEGIN ISOLATION LEVEL REPEATABLE READ', 'SELECT 1']
+      const first = await held(t, snapshot, () => resumeAt(t, id, false))
+      expect(first).toMatchObject({ applyOutcome: 'partially_applied' })
+      await w.h.db.asSuperuser(async (c) => {
+        await c.query('BEGIN')
+        await c.query('SET LOCAL session_replication_role = replica')
+        await c.query(
+          'UPDATE operations.operations SET apply_outcome = $2 WHERE operation_id = $1',
+          [first.operationId, recorded],
+        )
+        await c.query('COMMIT')
+      })
+      // Back to the schema of the first interruption: its snapshot alone would vouch for the resume.
+      await byHand(
+        t,
+        `DROP INDEX public.${x}_idx`,
+        `ALTER TABLE public.${x}_one RESET (fillfactor)`,
+      )
+      expect(await resumeAt(t, id, false)).toMatchObject({ state: 'succeeded' })
+      expect((await check(t)).check.status).toBe('drifted')
+    },
+  )
 })
 
 describe('a rolled back migration', () => {
@@ -401,7 +494,7 @@ describe('a rolled back migration', () => {
     )
     expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
     await apply(t, 'f_three')
-    expect(drifted(await check(t))).toEqual(['public.f_one', 'public.f_three'])
+    expect(drifted(await check(t))).toEqual(['public.f_one'])
     await correct(t, failed, 'f_one')
     expect((await check(t)).check.status).toBe('clean')
   })
