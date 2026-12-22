@@ -395,6 +395,148 @@ describe('publish-image.yml', () => {
     expect(on).not.toMatch(/\n {2}(?:push|workflow_run|schedule|release):/)
   })
 
+  it('makes the bill before the push, signs the pushed digest, and sets the release tag last', () => {
+    const publish = read('publish-image.yml')
+    const order = [
+      '- name: Role-start smoke test',
+      '- name: Bill of materials',
+      '- name: Push to ghcr.io',
+      '- name: The package is private',
+      '- name: Sign the bill of materials',
+      '- name: Release tag on the signed image',
+    ]
+    const at = order.map((o) => publish.indexOf(o))
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+    expect(at).not.toContain(-1)
+    const open = '$' + '{{'
+    expect(publish).toContain(`subject-digest: ${open} steps.push.outputs.digest }}`)
+    // The build copies the whole folder: the tool must not lie in it yet.
+    expect(publish.indexOf('path: .release-tool')).toBeGreaterThan(publish.indexOf('docker build '))
+    expect(code(publish).match(/docker push .*VERSION/g)).toHaveLength(1)
+    // A step that failed stops the rest: no push without a bill, no release tag without a signature.
+    expect(code(publish)).not.toContain('continue-on-error')
+    expect(publish.match(/^ {8}if: .*$/gm)).toEqual([
+      `        if: ${open} env.VERSION != '' }}`,
+      `        if: ${open} failure() && steps.push.outputs.digest != '' && steps.tag.outputs.started != 'true' }}`,
+    ])
+  })
+
+  /** Runs a step with a `docker` that answers `imagetools inspect` as told and notes its calls. */
+  function dockerStep(name: string, inspect: string, env: Record<string, string>, curl = 'exit 9') {
+    const step = new RegExp(
+      `- name: ${name.replace(/[.]/g, '\\$&')}\\n(?:(?! {6}- ).*\\n)*? {8}run: \\|\\n((?: {10}.*\\n|\\n)+)`,
+    ).exec(read('publish-image.yml'))
+    const dir = mkdtempSync(join(tmpdir(), 'exdb-publish-'))
+    try {
+      writeFileSync(
+        join(dir, 'docker'),
+        `#!/usr/bin/env bash\nif [ "$1" = login ]; then cat >/dev/null; fi\necho "$*" >> "$CALLS"\nif [ "$1" = buildx ]; then\n${inspect}\nfi\n`,
+        { mode: 0o755 },
+      )
+      writeFileSync(join(dir, 'curl'), `#!/usr/bin/env bash\n${curl}\n`, { mode: 0o755 })
+      const calls = join(dir, 'calls')
+      const run = spawnSync(
+        'bash',
+        // As the runner does without `shell:`, so without pipefail.
+        ['-e', '-c', (step?.[1] ?? 'exit 99').replace(/^ {10}/gm, '')],
+        {
+          encoding: 'utf8',
+          env: {
+            PATH: `${dir}:${process.env['PATH']}`,
+            CALLS: calls,
+            IMAGE: 'r.example/i',
+            COMMIT: 'c1',
+            GITHUB_ACTOR: 'a',
+            REGISTRY_TOKEN: 't',
+            GITHUB_OUTPUT: join(dir, 'output'),
+            GITHUB_STEP_SUMMARY: join(dir, 'summary'),
+            ...env,
+          },
+        },
+      )
+      const read = (name: string) =>
+        existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : ''
+      const pushes = read('calls')
+        .split('\n')
+        .filter((l) => l.startsWith('push '))
+      return { status: run.status, output: run.stdout, pushes, outputs: read('output') }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const DIGEST = `sha256:${'a'.repeat(64)}`
+
+  it('pushes only when the release tag is certainly free, and never that tag itself', () => {
+    const push = (inspect: string, env: Record<string, string> = { VERSION: '1.0.0.0' }) =>
+      dockerStep('Push to ghcr.io', inspect, env)
+    const free = push(
+      `case "$*" in *:1.0.0.0*) echo "ERROR: r.example/i:1.0.0.0: not found" >&2; exit 1;; *) echo ${DIGEST};; esac`,
+    )
+    expect(free).toMatchObject({ status: 0, pushes: ['push r.example/i:c1'] })
+    expect(push(`echo ${DIGEST}`, {})).toMatchObject({ status: 0, pushes: ['push r.example/i:c1'] })
+    const taken = push(`echo ${DIGEST}`)
+    expect(taken).toMatchObject({ status: 1, pushes: [] })
+    expect(taken.output).toContain('is already published')
+    const unclear = push('echo "ERROR: 503 Service Unavailable" >&2; exit 1')
+    expect(unclear).toMatchObject({ status: 1, pushes: [] })
+    expect(unclear.output).toContain('cannot tell whether')
+  })
+
+  it('refuses a release tag that is not the signed image', () => {
+    const tag = (digest: string) =>
+      dockerStep('Release tag on the signed image', `echo ${digest}`, {
+        VERSION: '1.0.0.0',
+        DIGEST,
+      })
+    expect(tag(DIGEST).status).toBe(0)
+    const other = tag(`sha256:${'b'.repeat(64)}`)
+    expect(other.status).toBe(1)
+    expect(other.output).toContain('delete this version')
+  })
+
+  it('says that the release tag may exist when the registry does not answer', () => {
+    const lost = dockerStep('Release tag on the signed image', 'echo "ERROR: 503" >&2; exit 1', {
+      VERSION: '1.0.0.0',
+      DIGEST,
+    })
+    expect(lost.status).toBe(1)
+    expect(lost.output).toContain('cannot tell whether r.example/i:1.0.0.0 is published')
+    // Keeps the message for a missing release tag from being written.
+    expect(lost.outputs).toContain('started=true')
+  })
+
+  it('takes the version tag of a release only from main', () => {
+    const release = (GITHUB_REF: string, RELEASE = 'exponetdb@1.0.0.0') =>
+      dockerStep('Release tag', '', { RELEASE, GITHUB_REF })
+    expect(release('refs/heads/main')).toMatchObject({
+      status: 0,
+      outputs: 'ref=refs/tags/exponetdb@1.0.0.0\nversion=1.0.0.0\n',
+    })
+    const branch = release('refs/heads/other')
+    expect(branch).toMatchObject({ status: 1, outputs: '' })
+    expect(branch.output).toContain('from main')
+    expect(release('refs/heads/other', '').status).toBe(0)
+  })
+
+  it('calls the package private only when the registry refused an anonymous read', () => {
+    const answer = (token: string, status: string) =>
+      dockerStep(
+        'The package is private',
+        '',
+        {},
+        `case "$*" in *ghcr.io/token*) ${token};; *) printf ${status};; esac`,
+      ).status
+    const token = `printf '{"token":"x"}\\n200'`
+    // What the registry answers for a private package today.
+    expect(answer(`printf '{"errors":[{"code":"DENIED"}]}\\n403'`, '500')).toBe(0)
+    for (const other of ['\\n200', '{}\\n200', '\\n000', '{"errors":[]}\\n503', '<html>\\n200']) {
+      expect(answer(`printf '${other}'`, '404'), other).toBe(1)
+    }
+    for (const status of ['401', '403', '404']) expect(answer(token, status)).toBe(0)
+    for (const status of ['200', '500', '000']) expect(answer(token, status)).toBe(1)
+    expect(answer('exit 6', '404')).not.toBe(0)
+  })
+
   /** The step's own script, run as the runner does, with `release` as the input. */
   function releaseTag(release: string): { status: number | null; output: string } {
     const step = /- name: Release tag\n[\s\S]*?\n {8}run: \|\n((?: {10}.*\n|\n)+)/.exec(
@@ -408,7 +550,12 @@ describe('publish-image.yml', () => {
         'bash',
         ['-e', '-c', (step?.[1] ?? 'exit 99').replace(/^ {10}/gm, '')],
         {
-          env: { PATH: process.env['PATH'], RELEASE: release, GITHUB_OUTPUT: output },
+          env: {
+            PATH: process.env['PATH'],
+            RELEASE: release,
+            GITHUB_REF: 'refs/heads/main',
+            GITHUB_OUTPUT: output,
+          },
         },
       )
       return { status: run.status, output: readFileSync(output, 'utf8') }
