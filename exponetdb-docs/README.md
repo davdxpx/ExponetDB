@@ -221,6 +221,7 @@ task in order. "Must" means the implementation will be reviewed against it.
 - [`authorization.md`](./08-auth-and-security/authorization.md): RBAC, scopes, tiers, effective permission
 - [`federation.md`](./08-auth-and-security/federation.md): future `auth.exponet.cloud`
 - [`secrets.md`](./08-auth-and-security/secrets.md): envelope encryption, key management, rotation
+- [`attack-tests.md`](./08-auth-and-security/attack-tests.md): the attacks that are tried, each with its test
 - [`threat-model.md`](./08-auth-and-security/threat-model.md): trust boundaries, threats, mitigations
 - [`ai-agent-safety.md`](./08-auth-and-security/ai-agent-safety.md): safety model for AI clients
 
