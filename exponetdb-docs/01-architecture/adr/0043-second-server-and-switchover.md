@@ -300,7 +300,8 @@ unclean stop in a fence, a silent connection, WAL that is gone, a missed
 promotion, and slots that are lost or still in use.
 
 On 2026-12-22 the version described here passed a run of 240 rounds (seed
-20261227): 190 switchovers, 50 given up, and none of about 209,700 confirmed
+20261222): 193 switchovers, 63 given up (some of them too late, then finished
+forward), and none of about 206,600 confirmed
 rows lost. Long runs of earlier versions had failed twice, without a lost row:
 one server was wrongly refused as foreign after a crash (that case has its own
 test now), and one standby did not start any more (§7). The lab builds such a
