@@ -370,8 +370,10 @@ owner's pgBackRest setup, adopted then owned in Part B of Wave 9 (OD-52).
   `ghcr.io/davdxpx/exponetdb:<commit>`, by the manual workflow
   [`publish-image`](../../.github/workflows/publish-image.yml): the same
   build as the CI `image` job, the non-root check and the role-start smoke
-  test on that image, the push, and a final step that fails the run if an
-  anonymous client can read the manifest. A merge pushes nothing (private
+  test on that image, its bill of materials, the push, a step that fails the
+  run if an anonymous client can read the manifest, the signature of the bill for
+  the pushed digest, and last the version tag
+  ([versioning.md §8](./versioning.md#8-images-and-deployment)). A merge pushes nothing (private
   packages count against the account's package storage). This is not a public
   release ([OD-19](../00-product/open-decisions.md#od-19-exponetdb-license)).
   **[PLANNED]** `app-01` pulls from it after the owner has logged in to

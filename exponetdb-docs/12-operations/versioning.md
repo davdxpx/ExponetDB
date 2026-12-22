@@ -393,7 +393,7 @@ Releasing never deploys and never pushes an image; deployments stay the
 owner's ([`deployment.md`](./deployment.md), records under
 [`deployments/`](./deployments/)). To publish the image of a release, run
 `publish-image` by hand with the input `release` = `exponetdb@<version>`: it
-builds the tag's commit, checks that `apps/server/package.json` says the same
+builds the tag's commit, checks that `apps/server/version.json` says the same
 version, refuses a version tag that is already published, and pushes
 `ghcr.io/davdxpx/exponetdb:<commit>` and `:<version>` (never `latest`).
 
@@ -401,6 +401,31 @@ version, refuses a version tag that is already published, and pushes
 `tooling/release/sbom.ts` lists what is in the Control Plane, as CycloneDX 1.6:
 every npm package that `apps/server` and `apps/web` need at runtime, with the
 lockfile's hash, and the base images with their digests.
+
+*Of the image* that `publish-image` pushes: also every Debian package in it.
+`publish-image.yml` signs it for the image's digest.
+
+- When making it fails, the run stops before the push: nothing is published.
+- When the signature or the check for a private package fails, the commit tag is
+  pushed but the version tag is not; the run is red and says so. Run it again:
+  it builds and signs a new image. The version tag is set last and only on the
+  signed digest; when the registry does not confirm it, the run says what to
+  look at.
+- A release is published only from `main`'s workflow. An image of another branch
+  is signed in that branch's name, so the check below refuses it.
+- To check an image and print its bill: the package is private, so this needs a
+  `docker login ghcr.io` that may read it. The digest is in the run's summary.
+
+  ```sh
+  gh attestation verify oci://ghcr.io/davdxpx/exponetdb@sha256:<digest> \
+    --repo davdxpx/ExponetDB --predicate-type https://cyclonedx.org/bom \
+    --signer-workflow davdxpx/ExponetDB/.github/workflows/publish-image.yml \
+    --source-ref refs/heads/main \
+    --format json --jq '.[].verificationResult.statement.predicate'
+  ```
+
+- The repository is public, so anyone can read the signature, and with it the
+  image's name, digest and bill, but not the image.
 
 *Limits.* **An image that a server builds itself has no signature**, also when
 it is built from a release tag: no signature names its digest. Only that server
