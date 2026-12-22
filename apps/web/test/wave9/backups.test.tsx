@@ -589,9 +589,9 @@ describe('backups of a target', () => {
     const other = 'nod_01M4S9000000000000000000N2'
     const place = (provesServerLoss: boolean) => ({
       comparison: {
-        outcome: 'not_run',
+        outcome: 'not_run' as const,
         detail: 'the source cluster could not be asked (node_offline)',
-        host: 'other',
+        host: 'other' as const,
         provesServerLoss,
         source: null,
       },

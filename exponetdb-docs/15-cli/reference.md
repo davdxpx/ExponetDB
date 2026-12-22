@@ -3050,7 +3050,7 @@ exponetdb backup attest-offline-key bkr_01J… --statement "Passphrase in the pa
 
 Plan a new revision of a cluster’s backup policy (high: a person applies it with a fresh re-authentication).
 
-The file holds schedules (kind, repository, five-field UTC cron, enabled), retention, the archive timeout, the RPO and RTO objectives, the drill cadence and the size floor.
+The file holds schedules (kind, repository, five-field UTC cron, enabled), retention, the archive timeout, the RPO and RTO objectives, the drill cadence, the size floor and the node on another server that runs the drills (drillNodeId, null for the cluster’s own server).
 
 ```text
 exponetdb backup policy set <cluster> [flags]
