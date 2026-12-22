@@ -109,6 +109,7 @@ interface Host {
   cancelInterrupted?: boolean
   /** The scratch directory cannot be removed. */
   discardFails?: boolean
+  copyInUse?: boolean
 }
 
 const walSegment = (n: number) => `0000000100000000${n.toString(16).toUpperCase().padStart(8, '0')}`
@@ -319,6 +320,11 @@ function answer(host: Host) {
         return { runId, state: 'stopping' }
       case 'restore.discard@1':
         // The agent journals the step before it asks the helper: every refusal may have had an effect.
+        if (host.copyInUse === true)
+          return new NodeFailure(
+            ['remove_scratch:running'],
+            "helper refused (failed): the process in the scratch directory's postmaster.pid may be a server on it; nothing was removed",
+          )
         if (host.discardFails === true || (host.restoreHangs !== undefined && !host.canceled))
           return new NodeFailure(
             ['remove_scratch:running'],
@@ -1331,7 +1337,8 @@ describe('backups through REST, the worker and a simulated node', () => {
     await drive()
     expect(discards()).toBe(2)
     host.discardFails = false
-    // Two hours later (the node's last sign of life moves with the clock, so the attempts move back).
+    // A server may use the copy: the operation says so and what to do, and the copy stays.
+    host.copyInUse = true
     await db.asSuperuser(async (c) => {
       await c.query('SET session_replication_role = replica')
       await c.query(
@@ -1341,6 +1348,27 @@ describe('backups through REST, the worker and a simulated node', () => {
     expect(await drillPass(now)).toBeUndefined()
     await drive()
     expect(discards()).toBe(3)
+    const { rows: refused } = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT operation_id AS id FROM operations.operations WHERE kind = 'restore.discard' ORDER BY created_at DESC LIMIT 1`,
+      ),
+    )
+    const shown = await owner.browser.call('GET', `/api/v1/operations/${refused[0].id}`)
+    expect(shown.body).toMatchObject({ state: 'failed', applyOutcome: 'not_applied' })
+    expect(JSON.stringify(shown.body)).toContain('copy_in_use')
+    expect(JSON.stringify(shown.body)).toContain('delete its postmaster.pid')
+    expect(await newestDrill(w.clusterId)).toMatchObject({ copy: 'ready' })
+    host.copyInUse = false
+    // Ten hours later (the node's last sign of life moves with the clock, so the attempts move back).
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE operations.operations SET created_at = created_at - interval '10 hours' WHERE kind = 'restore.discard'`,
+      )
+    })
+    expect(await drillPass(now)).toBeUndefined()
+    await drive()
+    expect(discards()).toBe(4)
     expect(await newestDrill(w.clusterId)).toMatchObject({ copy: 'discarded', outcome: 'failed' })
 
     // Two nights later, the verification of a drill ends in an error in the middle: its operation

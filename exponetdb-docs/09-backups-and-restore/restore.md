@@ -313,6 +313,7 @@ A drill that leaves a scratch cluster behind is not `passed` until
 | Failure | Behavior |
 |---|---|
 | Space insufficient during restore | a drill is stopped at its reserve (§6), before the disk is full; a recovery fails when it is; scratch removed by `restore.discard` (automatic for drills, planned for recovery) |
+| A server may still use the copy at `restore.discard` | nothing is removed; the operation ends `not_applied` with the reason `copy_in_use` and the next step; a drill of the schedule is discarded again by itself later |
 | WAL gap discovered during recovery | restore stops at the last consistent point; outcome `failed` with the reached LSN; never silently "good enough" |
 | Verification fails | outcome `failed`; for recovery the target stays on the old placement (or `suspended` if the old cluster is gone); never auto-promoted |
 | Agent or host lost mid-restore | the run is a unit of its own and ends with its server stopped, whatever happens to the agent; a lost worker's operation is taken over and observed on, and one whose verification ended in an error is closed as above; a start nobody can confirm is `needs_attention` and asked again; scratch state is inspected by `restore.prepare` on re-plan |

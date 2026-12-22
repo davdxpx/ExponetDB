@@ -190,6 +190,11 @@ const NODE_FAILURE_GUIDANCE = {
     remediation:
       'The node did not prove that it holds the key it generated, so no certificate was issued. Start the operation again; if it repeats, check the node before you trust it.',
   },
+  copy_in_use: {
+    resolution: ADMIN,
+    remediation:
+      'Nothing was removed: the process that the postmaster.pid of the restored copy names may be a server on that copy. Look at it on the host (its number is the first line of postmaster.pid in /var/lib/exponetdb-node-engine/scratch/<run id>). If it serves the copy, stop it, then discard the copy again. If it is another server, discard again after it has ended, or first make sure that no server uses the copy and delete its postmaster.pid.',
+  },
   statement_invalid: {
     resolution: ADMIN,
     remediation:

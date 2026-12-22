@@ -1373,6 +1373,7 @@ func (h *Helper) stopScratch(ctx context.Context, root *fsafe.Dir, runID, path s
 	// by now, even the running cluster's, and pg_ctl would stop that one.
 	serves, err := h.servesDirectory(dir, path, info.UID)
 	if err != nil {
+		// The Control Plane recognizes the start of this text (excerptCause in packages/nodes).
 		return false, refuse(CodeFailed, "the process in the scratch directory's postmaster.pid may be a server on it; nothing was removed")
 	}
 	if !serves {

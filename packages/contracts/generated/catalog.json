@@ -10759,6 +10759,7 @@
               "result_invalid",
               "capability_failed",
               "proof_invalid",
+              "copy_in_use",
               "statement_invalid",
               "no_answer",
               "worker_interrupted",
@@ -11610,6 +11611,7 @@
                   "result_invalid",
                   "capability_failed",
                   "proof_invalid",
+                  "copy_in_use",
                   "statement_invalid",
                   "no_answer",
                   "worker_interrupted",
@@ -12894,6 +12896,7 @@
               "result_invalid",
               "capability_failed",
               "proof_invalid",
+              "copy_in_use",
               "statement_invalid",
               "no_answer",
               "worker_interrupted"
@@ -13008,6 +13011,7 @@
               "result_invalid",
               "capability_failed",
               "proof_invalid",
+              "copy_in_use",
               "statement_invalid",
               "no_answer",
               "worker_interrupted"

@@ -2180,6 +2180,14 @@ export class RestoreDiscardKind implements OperationKind {
  */
 function discardOutcome(end: JobEnd): ExecutionOutcome {
   if (end.end === 'unproven' && end.why === 'lease_lost') return 'unknown'
+  if (end.end === 'failed' && end.cause === 'copy_in_use') {
+    // The one refusal that says itself that nothing was removed, and what a person can do.
+    return {
+      outcome: 'not_applied',
+      errorCode: 'NODE_CAPABILITY_FAILED',
+      detail: { capability: 'restore.discard@1', jobId: end.jobId, reason: 'copy_in_use' },
+    }
+  }
   const outcome = outcomeOf(end, 'restore.discard@1') ?? 'unknown'
   return outcome === 'unknown' ? 'partially_applied' : outcome
 }

@@ -40,6 +40,8 @@ export const NODE_FAILURE_REASONS = [
   'result_invalid',
   'capability_failed',
   'proof_invalid',
+  // restore.discard: a process may be a server on the copy, so nothing was removed.
+  'copy_in_use',
   // No statement of the node proves an end.
   'statement_invalid',
   'no_answer',

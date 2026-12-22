@@ -469,7 +469,8 @@ prefix in front of it (the run limit) leaves the job unknown.
 `packages/contracts`: the rejection reason (also of a delivery rejection, such
 as `journal_corrupt`), the helper's code, or what stopped the job
 (`helper_unavailable`, `run_limit`, `interrupted`, `result_invalid`,
-`statement_invalid`, `no_answer`, `worker_interrupted`); `capability_failed`
+`statement_invalid`, `no_answer`, `worker_interrupted`), or that a restored
+copy may still be in use (`copy_in_use`: nothing was removed); `capability_failed`
 when the node said no more. Each has its own next step
 ([`error-model.md` §4.2](../02-control-plane/error-model.md#42-installation-preconditions-of-precondition_failed-maturation-dbx-2026-12-05)).
 The reason never changes what is proven: a delivery rejection still proves
