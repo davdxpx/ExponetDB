@@ -29,7 +29,7 @@ export interface MailMessage {
 /** What went wrong, as the closed code a delivery stores; never the server's words. */
 export class MailRefused extends Error {
   override readonly name = 'MailRefused'
-  readonly code: 'mail_tls' | 'mail_login' | 'mail_refused' | 'mail_later'
+  readonly code: 'mail_tls' | 'mail_login' | 'mail_login_later' | 'mail_refused' | 'mail_later'
   constructor(code: MailRefused['code']) {
     super(code)
     this.code = code
@@ -174,7 +174,8 @@ class Conversation {
   async expect(expected: number, refusal: 'mail_login' | 'mail_refused' | 'mail_tls') {
     const reply = await this.reply()
     if (Math.floor(reply.code / 100) !== expected) {
-      throw new MailRefused(Math.floor(reply.code / 100) === 4 ? 'mail_later' : refusal)
+      if (Math.floor(reply.code / 100) !== 4) throw new MailRefused(refusal)
+      throw new MailRefused(refusal === 'mail_login' ? 'mail_login_later' : 'mail_later')
     }
     return reply
   }

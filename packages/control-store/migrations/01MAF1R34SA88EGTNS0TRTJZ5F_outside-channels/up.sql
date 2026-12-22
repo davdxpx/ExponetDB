@@ -7,19 +7,20 @@ ALTER TABLE notify.channels ADD CONSTRAINT channels_kind_check
 ALTER TABLE notify.channels ADD CONSTRAINT channels_sealed_check
   CHECK (endpoint_host IS NOT NULL AND secret_id IS NOT NULL);
 
--- The last call of each heartbeat channel, written by the worker only. A call is no delivery: it
--- carries nothing, and a missed one is never made up for.
-CREATE TABLE notify.heartbeats (
+-- How the attempts on each channel went: messages and the calls of a heartbeat, written by the
+-- worker only. It belongs to one revision of the channel: attempts with other settings do not count.
+CREATE TABLE notify.channel_health (
   channel_id      text        PRIMARY KEY REFERENCES notify.channels (channel_id) ON DELETE RESTRICT,
-  last_attempt_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  revision        integer     NOT NULL CHECK (revision >= 1),
+  last_attempt_at timestamptz NOT NULL,
   last_success_at timestamptz,
-  -- Since when every call failed; null while they succeed.
+  -- The failures in a row, and since when; none while the attempts succeed.
+  failures        integer     NOT NULL CHECK (failures >= 0),
   failing_since   timestamptz,
-  last_error_code text        CHECK (last_error_code IS NULL OR last_error_code ~ '^[a-z][a-z0-9_]{0,63}$')
+  last_error_code text        CHECK (last_error_code ~ '^[a-z][a-z0-9_]{0,63}$'),
+  CHECK ((failures = 0) = (failing_since IS NULL)),
+  CHECK ((failures = 0) = (last_error_code IS NULL))
 );
-GRANT SELECT ON notify.heartbeats TO exdb_serve, exdb_worker;
-GRANT INSERT, UPDATE (last_attempt_at, last_success_at, failing_since, last_error_code) ON notify.heartbeats TO exdb_worker;
-
--- Whether a channel still works is asked every few seconds: what failed on it, and what was sent since.
-CREATE INDEX deliveries_failed ON notify.deliveries (channel_id, created_at) WHERE status IN ('failed', 'abandoned');
-CREATE INDEX deliveries_sent ON notify.deliveries (channel_id, sent_at) WHERE status = 'sent';
+GRANT SELECT ON notify.channel_health TO exdb_serve, exdb_worker;
+GRANT INSERT, UPDATE (revision, last_attempt_at, last_success_at, failures, failing_since, last_error_code)
+  ON notify.channel_health TO exdb_worker;

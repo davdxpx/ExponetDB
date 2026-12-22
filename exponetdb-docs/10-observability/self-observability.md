@@ -258,7 +258,7 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
 | `clock_skewed` | the clock of a node, or of the worker, is more than 30 s from the Control Store's | warning |
 | `disk_filling` | a watched file system or its inodes are 90 % full (critical from 95 %); ends below 88 % | warning, critical |
 | `operations_stuck` | a request that nothing blocks waits for 5 minutes while nothing runs, or a worker lost its claim for 2 minutes | critical |
-| `channel_failing` | through an enabled channel nothing goes out: a message failed three times (about 3 minutes; when the reason may pass by itself, such as no answer, an attempt after that has to fail too, about 4 minutes) and none was taken since, or the calls of a heartbeat fail for 4 minutes | critical |
+| `channel_failing` | through an enabled channel nothing goes out: at least three attempts in a row failed over about 3 minutes (about 4 when the reason may pass by itself, such as no answer), whatever messages they carried, or the calls of a heartbeat fail for 4 minutes | critical |
 | `maintenance_failing` | a background task fails repeatedly or runs far past its budget | warning; critical when the audit chain is found changed or damaged |
 
 ### 8.2 Rules
@@ -305,15 +305,21 @@ A channel of each kind is added under Settings, Notifications, or with
 `POST /notification-channels`. Its settings are sealed in the secrets store. Adding
 one sends a first message, so a wrong address or password shows at once as the
 last delivery of the channel. The codes of a mail that failed are `mail_tls`,
-`mail_login`, `mail_refused`, `mail_later` (the server asks to try again),
+`mail_login`, `mail_login_later` (the server puts off the login), `mail_refused`,
+`mail_later` (the server asks to try again),
 `timeout`, `unreachable` and `address_refused`. When the server
 refuses some recipients, the others get the mail, with the code
 `mail_recipient_refused`; those it asks to try later get it later as a delivery of
 their own. When the answer of the mail
-server is lost, the message is sent again with the same `Message-ID`. A failing channel is
-tried every 5 minutes (every 30 when the login is refused, so that the account is
-not locked), with a test message (`notify.channel_test`) when everything else was
-given up. When a message gets through again, those that wait follow at once. A
+server is lost, the message is sent again with the same `Message-ID`. After a failure
+the channel is tried every minute until it is known to fail, then every 5
+minutes, with a test message (`notify.channel_test`) when everything else was
+given up. After a refused login all its messages wait: 1 minute, 2 after the second
+refusal in a row, then 30 (10 when the server only puts the login off), so that the
+account is not locked. How the attempts went is kept per channel and per revision of
+its settings (`notify.channel_health`), so what was tried with old settings never
+counts for new ones. A message that the server refuses while later ones get
+through does not make the channel fail. When a message gets through again, those that wait follow at once. A
 channel that gets new settings is announced at the new place, not at the old one;
 a mail that still waits for some recipients then goes to all of the new ones.
 

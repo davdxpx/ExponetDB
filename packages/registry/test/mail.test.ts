@@ -177,6 +177,7 @@ describe('the mail client', () => {
 
   it.each([
     [{ AUTH: '535 no' }, 'mail_login'],
+    [{ AUTH: '454 too many logins' }, 'mail_login_later'],
     [{ MAIL: '550 no' }, 'mail_refused'],
     [{ RCPT: '550 nobody' }, 'mail_refused'],
     [{ RCPT: '451 later' }, 'mail_later'],

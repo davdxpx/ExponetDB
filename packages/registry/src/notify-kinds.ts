@@ -7,15 +7,11 @@ import type { Tx } from '@exponetdb/control-store'
 import { type JsonObject, newId } from '@exponetdb/kernel'
 import type { ChangedBinding, ExecutionContext, PlanRecord } from '@exponetdb/operations'
 import { createSecret, type Keyring } from '@exponetdb/secrets'
+import type { ChannelKind } from './channel-health.ts'
 import type { Body } from './content.ts'
 import { RegistryError } from './errors.ts'
 import { RegistryKind } from './kind-base.ts'
-import {
-  type ChannelKind,
-  EMAIL_SECRET_PURPOSE,
-  HEARTBEAT_SECRET_PURPOSE,
-  WEBHOOK_SECRET_PURPOSE,
-} from './notify.ts'
+import { EMAIL_SECRET_PURPOSE, HEARTBEAT_SECRET_PURPOSE, WEBHOOK_SECRET_PURPOSE } from './notify.ts'
 import { type RegistryPlanContext, storeRegistryPlan } from './plans.ts'
 import type { RegistryActor } from './policy.ts'
 

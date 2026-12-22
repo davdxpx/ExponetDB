@@ -25,7 +25,7 @@ import {
   parseKeyring,
   registerActiveKey,
 } from '@exponetdb/secrets'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { composeAccess, workerKinds } from '../src/composition/access.ts'
 import type { ServeConfig } from '../src/config/env.ts'
 import { createPublicApp, httpMetrics } from '../src/interfaces/http/app.ts'
@@ -1704,7 +1704,7 @@ describe('the notification outbox with a webhook channel', () => {
     if (answer === 0) throw new TypeError('fetch failed')
     return new Response(null, { status: answer })
   }
-  const deliver = (options: { failingRetrySeconds?: number } = {}) =>
+  const deliver = () =>
     attemptDueDeliveries(storeOf(db, 'exdb_worker'), keyring, {
       fetch: fakeFetch,
       mail: async (server, message) => {
@@ -1712,7 +1712,6 @@ describe('the notification outbox with a webhook channel', () => {
         return mailOutcome()
       },
       clock: systemClock,
-      ...options,
     })
   // Assembled at run time so the repository secret scan does not match a synthetic secret.
   const SECRET = ['whsec', '0123456789abcdef0123456789abcdef'].join('-')
@@ -1992,78 +1991,142 @@ describe('the notification outbox with a webhook channel', () => {
           payload: { text: 'test' },
         }),
       )
+    /** Moves the attempts so far into the past; when a message was queued never changes. */
+    const pass = (seconds: number) =>
+      db.asSuperuser(async (c) => {
+        await c.query(
+          `UPDATE notify.channel_health
+              SET last_attempt_at = last_attempt_at - make_interval(secs => $1),
+                  failing_since = failing_since - make_interval(secs => $1)`,
+          [seconds],
+        )
+        await c.query(
+          `UPDATE notify.deliveries SET next_attempt_at = next_attempt_at - make_interval(secs => $1),
+                  last_attempt_at = last_attempt_at - make_interval(secs => $1)
+            WHERE status IN ('pending', 'failed')`,
+          [seconds],
+        )
+      })
     expect(await work('email')).toBeNull()
-    const subjects = mails.length
+    mails.length = 0
     mailOutcome = () => Promise.reject(new MailRefused('mail_login'))
-    await queue()
-    await queue()
-    for (let attempt = 0; attempt < 3; attempt++) {
-      expect(await work('email')).toBeNull()
+    // However many messages come, the channel logs in after 1 and 2 minutes, then every 30.
+    let minutesToFailing: number | undefined
+    for (let minute = 0; minute < 30; minute++) {
+      await queue()
       await deliver()
-      await db.asSuperuser((c) =>
-        c.query(`UPDATE notify.deliveries SET next_attempt_at = now() WHERE status = 'failed'`),
-      )
+      await deliver()
+      if ((await work('email')) !== null) minutesToFailing ??= minute
+      await pass(60)
     }
-    // One attempt per run after a refused login, and the other message waits: no login for each.
-    expect(mails.length - subjects).toBe(3)
-    expect(new Set(mails.slice(subjects).map((m) => m.message.id)).size).toBe(1)
-    await deliver()
-    await deliver()
+    expect(mails).toHaveLength(3)
+    expect(minutesToFailing).toBe(3)
     expect(await work('email')).toMatchObject({ errorCode: 'mail_login' })
-    // It works again: a retry, five minutes after the last one, shows it.
+    // It works again: the next login shows it, and everything that waited follows at once.
     mailOutcome = () => Promise.resolve({ refused: 1, later: [] })
+    mails.length = 0
     await deliver()
-    expect(await work('email')).not.toBeNull()
-    const waiting = mails.length
-    await deliver({ failingRetrySeconds: 0 })
+    expect(mails).toHaveLength(0)
+    await pass(240)
+    await deliver()
     expect(await work('email')).toBeNull()
+    expect(mails).toHaveLength(30)
     const partly = await owner.browser.call('GET', '/api/v1/notification-channels')
     expect(
       partly.body.items.find((c: { kind: string }) => c.kind === 'email').lastDelivery,
     ).toMatchObject({ status: 'sent', errorCode: 'mail_recipient_refused' })
 
-    // Nothing waits any longer: the other message follows at once.
-    expect(mails.length - waiting).toBe(2)
-
-    // When every message was given up, a test message finds out that the channel works again.
-    mailOutcome = () => Promise.reject(new MailRefused('mail_login'))
+    // One message gets through and then nothing: the one still waiting shows that the channel fails.
+    const outcomes: (string | null)[] = ['unreachable', 'unreachable', null]
+    mailOutcome = () => {
+      const code = outcomes.length === 0 ? 'unreachable' : outcomes.shift()
+      return code === null ? Promise.resolve(TAKEN) : Promise.reject(new Error('no route'))
+    }
+    await queue()
     await queue()
     await deliver()
+    await pass(60)
+    await deliver()
+    expect(await work('email')).toBeNull()
+    for (let minute = 0; minute < 4; minute++) {
+      await pass(60)
+      await deliver()
+    }
+    expect(await work('email')).toMatchObject({ errorCode: 'unreachable' })
+
+    // When every message was given up, a test message finds out that the channel works again.
     await db.asSuperuser((c) =>
-      c.query(
-        `UPDATE notify.deliveries SET status = 'abandoned', attempts = 9 WHERE status = 'failed'`,
-      ),
+      c.query(`UPDATE notify.deliveries SET status = 'abandoned' WHERE status = 'failed'`),
     )
-    expect(await work('email')).toMatchObject({ errorCode: 'mail_login' })
     mailOutcome = () => Promise.resolve(TAKEN)
     mails.length = 0
     await deliver()
     expect(mails).toHaveLength(0)
-    await deliver({ failingRetrySeconds: 0 })
+    await pass(300)
+    await deliver()
     expect(mails.map((m) => m.message.subject).join()).toContain('This channel works again.')
     expect(await work('email')).toBeNull()
 
-    // A reason that may pass by itself has to last for some minutes as well.
+    // A reason that may pass by itself has to last longer than three attempts.
     mailOutcome = () => Promise.reject(new MailRefused('mail_later'))
     await queue()
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (const seconds of [0, 60, 60, 60]) {
+      await pass(seconds)
       await deliver()
-      await db.asSuperuser((c) =>
-        c.query(`UPDATE notify.deliveries SET next_attempt_at = now() WHERE status = 'failed'`),
-      )
     }
     expect(await work('email')).toBeNull()
-    const lasting = await channelWork(storeOf(db, 'exdb_worker'), 0)
-    expect(lasting.find((c) => c.kind === 'email')?.failing).toMatchObject({
-      errorCode: 'mail_later',
-    })
-
-    // It passed in time: the attempt after it goes through, and what waited follows at once.
-    await queue()
-    mailOutcome = () => Promise.resolve(TAKEN)
-    mails.length = 0
+    await pass(60)
     await deliver()
-    expect(mails).toHaveLength(2)
+    expect(await work('email')).toMatchObject({ errorCode: 'mail_later' })
+    await pass(300)
+    mailOutcome = () => Promise.resolve(TAKEN)
+    await deliver()
+    expect(await work('email')).toBeNull()
+
+    // One message the server never takes is not the channel's failure while others get through.
+    mailOutcome = () => Promise.reject(new MailRefused('mail_refused'))
+    await queue()
+    await deliver()
+    mailOutcome = () =>
+      mails.at(-1)?.message.id === mails[0]?.message.id
+        ? Promise.reject(new MailRefused('mail_refused'))
+        : Promise.resolve(TAKEN)
+    mails.splice(0, mails.length - 1)
+    await queue()
+    await deliver()
+    expect(mails).toHaveLength(3)
+    for (let hour = 0; hour < 5; hour++) {
+      await pass(3600)
+      await deliver()
+    }
+    expect(mails).toHaveLength(8)
+    expect(await work('email')).toBeNull()
+
+    // A message that is being sent is not sent by a second worker at the same time.
+    mailOutcome = () => Promise.reject(new Error('no route'))
+    await queue()
+    for (const seconds of [0, 60, 60, 60, 60]) {
+      await pass(seconds)
+      await deliver()
+    }
+    expect(await work('email')).not.toBeNull()
+    await pass(300)
+    await queue()
+    mails.length = 0
+    let release = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    mailOutcome = () => held.then(() => TAKEN)
+    const slow = deliver()
+    await vi.waitFor(() => expect(mails).toHaveLength(1))
+    await deliver()
+    expect(mails).toHaveLength(1)
+    release()
+    await slow
+    expect(await work('email')).toBeNull()
+    await pass(3600)
+    await deliver()
 
     // Whom the server puts off gets the message later, alone, and the channel does not count as failing.
     await db.asSuperuser((c) =>

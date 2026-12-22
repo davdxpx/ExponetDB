@@ -63,6 +63,7 @@ export {
   reviewOverdueDays,
   runBreakGlassLifecycle,
 } from './breakglass-lifecycle.ts'
+export { type ChannelKind, type ChannelWork, channelWork } from './channel-health.ts'
 export {
   Connector,
   type ConnectorOptions,
@@ -158,10 +159,7 @@ export { createMailSender, MailRefused, type MailSender, sendMail } from './mail
 export {
   acknowledgeNotification,
   attemptDueDeliveries,
-  type ChannelKind,
   type ChannelView,
-  type ChannelWork,
-  channelWork,
   DELIVERY_ABANDON_HOURS,
   DELIVERY_BACKOFF_SECONDS,
   type DeliveryRun,

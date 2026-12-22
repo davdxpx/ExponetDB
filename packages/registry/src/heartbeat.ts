@@ -1,5 +1,6 @@
 import type { ControlStore } from '@exponetdb/control-store'
 import { type Keyring, readSecret } from '@exponetdb/secrets'
+import { recordAttempt } from './channel-health.ts'
 import { deliveryErrorCode, type Fetcher } from './notify.ts'
 import { webhookStatusClass } from './webhook-fetch.ts'
 
@@ -21,26 +22,18 @@ export async function callHeartbeats(
 ): Promise<HeartbeatRun> {
   const { rows } = await store.query(
     'registry.heartbeat.channels',
-    `SELECT channel_id, secret_id FROM notify.channels
+    `SELECT channel_id, secret_id, revision, clock_timestamp()::text AS started_at FROM notify.channels
       WHERE state = 'enabled' AND kind = 'heartbeat' ORDER BY channel_id LIMIT 32`,
   )
   const outcomes = await Promise.all(
     rows.map(async (row) => {
       const errorCode = await call(store, keyring, row.text('secret_id'), options)
-      // After a gap in the calls the failures are counted anew.
-      await store.query(
-        'registry.heartbeat.record',
-        `INSERT INTO notify.heartbeats AS h (channel_id, last_success_at, failing_since, last_error_code)
-         VALUES ($1, CASE WHEN $2::text IS NULL THEN clock_timestamp() END,
-                 CASE WHEN $2::text IS NOT NULL THEN clock_timestamp() END, $2)
-         ON CONFLICT (channel_id) DO UPDATE
-           SET last_attempt_at = clock_timestamp(), last_error_code = excluded.last_error_code,
-               last_success_at = coalesce(excluded.last_success_at, h.last_success_at),
-               failing_since = CASE WHEN excluded.last_error_code IS NOT NULL
-                                    THEN coalesce(CASE WHEN h.last_attempt_at > clock_timestamp() - interval '3 minutes'
-                                                       THEN h.failing_since END, clock_timestamp()) END`,
-        [row.text('channel_id'), errorCode],
-      )
+      await recordAttempt(store, {
+        channelId: row.text('channel_id'),
+        revision: row.int('revision'),
+        startedAt: row.text('started_at'),
+        errorCode,
+      })
       return errorCode
     }),
   )

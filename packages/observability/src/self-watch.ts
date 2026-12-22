@@ -340,6 +340,7 @@ function taskWords(task: string): string {
 /** Why a channel fails, by the code of its last attempt. */
 const CHANNEL_CAUSES: Readonly<Record<string, string>> = {
   mail_login: 'the mail server refused the user name or the password',
+  mail_login_later: 'the mail server puts off the login',
   mail_tls: 'the mail server offers no valid encryption',
   mail_refused: 'the mail server refused the message or every recipient',
   mail_later: 'the mail server asks to try again later',
