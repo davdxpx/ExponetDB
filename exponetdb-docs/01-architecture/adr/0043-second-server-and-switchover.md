@@ -85,9 +85,11 @@ and the files the next start will read, and refuses, with nothing changed:
 A primary beside the history of a later timeline is refused too: its own
 promotion was cut short and has to be repeated first (§3).
 
-The fenced server is checked again before its end is reported. A recovery
-target written after that, by a person or another tool, is not
-caught until the next step.
+Before one of these steps starts a server that holds the signal, it reads the
+recovery targets without the server (`postgres -C`), and does not start one that has any: it
+could reach its target before anybody asks it. The fenced server is checked
+again before its end is reported. A recovery target written after a step, by a
+person or another tool, is not caught until the next one.
 
 A lock of our own (a masked unit, a changed `pg_hba.conf`, a role without
 `LOGIN`) was rejected: each can be undone by an ordinary restart, by a person
@@ -131,7 +133,9 @@ refuses every step.
 A step may also end between stopping and starting a server. Its repetition
 starts the server again, but only one that comes up as a standby, one whose
 fence had begun, or one whose own promotion may be unfinished. Any other stopped
-server may be a primary, and no step starts it. A repeated Follow restarts a
+server may be a primary, and no step starts it: also not a standby that became
+a primary though no step asked for it. A person then decides which of the two
+servers goes on. A repeated Follow restarts a
 standby that streams neither on the new timeline nor on its way there: an attempt that broke off can
 leave it looking for a timeline that never began.
 
@@ -145,22 +149,37 @@ one release and written only by the next.
 A switchover is given up in three steps, in this order:
 
 1. **Hold** the standby in a new epoch. It refuses the earlier promotion from
-   then on. If a promotion had been asked for, the server is restarted:
-   PostgreSQL forgets the request at a start, so what the server is afterwards
-   is final. The slot made for the old primary is dropped. A standby that does
-   not accept connections within 10 s after its restart is held too, and
+   then on, and the standby is always restarted: PostgreSQL forgets a promotion
+   somebody asked for, and a setting that only the running server still had.
+   The slot made for the old primary is dropped. A standby that does
+   not accept connections within 10 s after that is held too, and
    reported as down (its slot goes when it can be reached again): with `standby.signal` still there it was
-   never promoted, because PostgreSQL removes that file first. If it turns out to have been promoted, giving up is no longer
+   never promoted, because PostgreSQL removes that file first. A server in
+   recovery without that file is about to be a primary: Hold waits for the end of
+   its promotion and never calls it held. If it turns out to have been promoted, giving up is no longer
    possible, and the switchover goes forward with Promote in a later epoch.
 2. Fence the old primary in the same epoch (it may never have been).
 3. Promote the old primary in the next epoch. It continues on a new timeline,
    and the standby follows it.
 
-The Control Plane starts step 3 only with the node-signed answer of step 1,
-and only if the held standby's position, where it is known, is not past the end
-reported in step 2. If the switchover was given up because of the standby's
-configuration, that is corrected before the release: a recovery target could
-otherwise end the held standby's recovery later (§2).
+A standby with a recovery target is not held, because it could end its recovery
+after the old primary was released. Hold answers with the setting's name, and
+the old primary stays fenced. The way on: remove the setting on the standby and
+repeat Hold in the same epoch; until then it stays off.
+
+Configuration files that cannot be read to their end (a bad line, a missing
+included file) may hide such a setting: PostgreSQL then says nothing about the
+files after that place. Hold leaves the standby off and reports it
+as **unchecked**, also when the files could not be read for another reason. The
+old primary is released only after the files were corrected and Hold was
+repeated. Any other fault in the standby's configuration does not keep the old
+primary from being released. If the standby's machine is lost and Hold gets no
+answer at all, releasing the old primary is a forced takeover (§6), for a person
+only.
+
+The Control Plane starts step 3 only with the node-signed answer of step 1 that
+says neither "promoted" nor "unchecked", and only if the held standby's position,
+where it is known, is not past the end reported in step 2.
 
 ### 6. A forced takeover when the old primary is gone
 
@@ -176,7 +195,8 @@ operation, for a person only, never retried and never automatic:
   and this server is built again anyway;
 - before any other order reaches the old member, or a member that is built
   again, its record moves to the takeover's epoch and to a part that is not
-  "promote" or "hold": those two let Promote start a stopped server (§4);
+  "promote", "repromote" or "hold-asked": those let Promote start a stopped
+  server (§4);
 - when it comes back it holds WAL the new primary never had. It is not made to
   follow; it is built again (§7).
 
@@ -296,7 +316,10 @@ these is taken out:
 - the start of a server that an earlier attempt left stopped or that went down in
   its promotion, and the rule that no other server is started;
 - Hold's answer for a standby that does not start, and its refusal to give one
-  when the signal is gone;
+  when the signal is gone, at first and after the stop; its check for a recovery
+  target, the same check before a start, the restart of every standby,
+  "unchecked", and the rule that only
+  a promotion that was asked for lets Hold start a server without the signal;
 - in Follow: the proof that WAL arrives, the new connection, the timeline that is
   really replayed, the comparison with the history, the restart of a server that
   was started to stay on its timeline or looks for one that never began;

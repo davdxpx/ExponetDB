@@ -11,7 +11,7 @@
 //     hand. The file is durable before the end of the primary's history is
 //     reported, and so before anybody else is promoted. One thing would
 //     end that state again, a recovery target in the configuration; a server
-//     that has one is refused before anything happens.
+//     that has one is refused, and never started as a standby.
 //   - Every step carries the epoch of its switchover. A member keeps the
 //     highest epoch it acted on, durably, and refuses a step of a lower one, so
 //     a step that arrives late (a delayed or repeated job) does nothing.
@@ -51,6 +51,10 @@ var (
 	ErrDiverged = errors.New("replica: the server wrote WAL the new primary does not have")
 	// ErrOtherHistory: the server belongs to another cluster or timeline.
 	ErrOtherHistory = errors.New("replica: the server has another history")
+	// ErrPromotedItself: the standby became a primary though no step asked for
+	// it, and is stopped now. No step starts it. A person decides which of the two
+	// servers goes on, and builds the other one again.
+	ErrPromotedItself = errors.New("replica: the standby promoted itself and is stopped")
 	// ErrUnfinished: the primary's own promotion was cut short and has to be
 	// repeated before the server can be fenced.
 	ErrUnfinished = errors.New("replica: the server's last promotion is not finished")
@@ -66,6 +70,8 @@ const (
 	steady = time.Second
 	// heldWait is how long Hold waits for a server that may not come up at all.
 	heldWait = 10 * time.Second
+	// askWait is how long Hold waits for one answer of a server that may hang.
+	askWait = 5 * time.Second
 )
 
 // LSN is a write-ahead log position.
@@ -118,12 +124,20 @@ type State struct {
 // Held is what Hold found.
 type Held struct {
 	State
-	// Promoted: the server accepted writes of its own after the primary was
-	// fenced. The switchover can only go forward. The rest may be empty then.
+	// Promoted: the server is no standby any more and may have accepted writes
+	// of its own. The old primary must not be released; the switchover can only
+	// go forward. The rest may be empty then.
 	Promoted bool
 	// Down: the server was not promoted and did not accept connections in time,
 	// because it is broken or still replays much WAL. Its position is not known.
 	Down bool
+	// Unchecked, only with Down: the settings of the next start could not be
+	// read, so the server was not started. A line that PostgreSQL refuses may hide
+	// a recovery target, which would make it a primary by itself after a later
+	// start. The fenced primary must not be released on this answer: correct the
+	// files ("postgres -C recovery_target" on the host says what is wrong) and
+	// repeat Hold.
+	Unchecked bool
 }
 
 // Server starts and stops the PostgreSQL service of a member.
@@ -134,6 +148,12 @@ type Server interface {
 	// Stop is a fast shutdown. Stopping a stopped server is no error. It returns
 	// nil only when no server runs on the data directory, however it was started.
 	Stop(ctx context.Context) error
+	// Setting returns the value the next start would use, with every
+	// configuration file and command-line option of the service, whether or not
+	// the server runs (postgres -C). Nothing but the line's end is cut off. The
+	// fence rests on it: an option of the service that is left out here is not
+	// checked.
+	Setting(ctx context.Context, name string) (string, error)
 }
 
 // Member is one PostgreSQL server of a replicated cluster, on its own host.
@@ -365,12 +385,43 @@ func (m *Member) intoRecovery(ctx context.Context) (*pgwire.Conn, error) {
 	}
 }
 
-// start starts the server and waits until it accepts connections.
+// errUnread: the configuration of a server that would start as a standby cannot
+// be read, so the server was not started.
+var errUnread = errors.New("replica: the server's configuration cannot be read")
+
+// errDown: the server cannot be started or does not accept connections. Where it
+// would come up as a standby, its recovery targets were checked.
+var errDown = errors.New("replica: the server does not come up")
+
+// start starts the server and waits until it accepts connections. A standby
+// with a recovery target is not started: it could end its recovery before
+// anybody asks it.
 func (m *Member) start(ctx context.Context) (*pgwire.Conn, error) {
-	if err := m.Server.Start(ctx); err != nil {
-		return nil, fmt.Errorf("replica: start the server: %w", err)
+	signal, err := m.hasSignal()
+	if err != nil {
+		return nil, err
 	}
-	return m.ready(ctx)
+	for _, name := range recoveryTargets {
+		if !signal {
+			break
+		}
+		v, err := m.Server.Setting(ctx, name)
+		if err != nil {
+			// The reason may quote a value of the configuration.
+			return nil, fmt.Errorf("%w (postgres -C %s on the host says why)", errUnread, name)
+		}
+		if v != "" {
+			return nil, fmt.Errorf("%w: %s: %s", ErrConfiguration, name, targetSet)
+		}
+	}
+	if err := m.Server.Start(ctx); err != nil {
+		return nil, fmt.Errorf("%w: %w", errDown, err)
+	}
+	c, err := m.ready(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errDown, err)
+	}
+	return c, nil
 }
 
 // standing connects to the server, and starts it first when it can only come up
@@ -493,11 +544,11 @@ func (m *Member) Promote(ctx context.Context, epoch int64, end Position, slot st
 	}
 	connect, step := m.standing, actionPromote
 	switch rec.Action {
-	case actionPromote, actionHold:
+	case actionPromote, actionHoldAsked:
 		// Its promotion may have ended in a crash: down, and without the signal.
-		// It has not been fenced since, so nobody else was promoted. A forced
-		// takeover breaks that reasoning and has to replace this record first
-		// (ADR-0043 §6).
+		// The other server was fenced before that was asked for, and is released
+		// only when Hold found this one not promoted. A forced takeover breaks
+		// that reasoning and has to replace this record first (ADR-0043 §6).
 		connect = m.start
 	case actionRepromote:
 		connect, step = m.start, actionRepromote
@@ -515,7 +566,7 @@ func (m *Member) Promote(ctx context.Context, epoch int64, end Position, slot st
 		return Promotion{}, ErrOtherHistory
 	}
 	if !s.InRecovery && s.Timeline == end.Timeline && s.LSN >= end.LSN &&
-		(rec.Action == actionPromote || rec.Action == actionRepromote || rec.Action == actionHold) {
+		(rec.Action == actionPromote || rec.Action == actionRepromote || rec.Action == actionHoldAsked) {
 		// PostgreSQL crashed inside the promotion and came back as a primary
 		// without a new timeline. It has everything, but an unfinished timeline
 		// may lie beside it. Take it back into recovery on its own timeline and
@@ -546,7 +597,17 @@ func (m *Member) Promote(ctx context.Context, epoch int64, end Position, slot st
 		}
 	}
 	if !s.InRecovery {
-		return m.promoted(ctx, c, epoch, end, step)
+		// Also a promotion that this package did not make: from here on it counts.
+		p, err := m.promoted(ctx, c, epoch, end, step)
+		if err != nil {
+			return Promotion{}, err
+		}
+		if step == actionPromote {
+			if err := m.enter(epoch, step); err != nil {
+				return Promotion{}, err
+			}
+		}
+		return p, ensureSlot(ctx, c, slot)
 	}
 	if err := m.checkConfiguration(ctx, c); err != nil {
 		return Promotion{}, err
@@ -661,6 +722,13 @@ func parseHistory(history string) ([]Switch, error) {
 // server accepts writes, so with the signal it was not promoted. Its slot then
 // stays until the next Hold or Follow that reaches it. The caller's deadline has
 // to leave heldWait after the stop.
+//
+// Every Hold restarts the standby: a promotion that somebody asked for, and a
+// setting that only the running server still has, cannot be seen otherwise.
+//
+// A standby with a recovery target is not held (ErrConfiguration, with the
+// setting's name): it could end its recovery later. The way on is to remove the
+// setting and repeat Hold in the same epoch.
 func (m *Member) Hold(ctx context.Context, epoch int64) (Held, error) {
 	unlock, err := m.lock(ctx)
 	if err != nil {
@@ -671,7 +739,12 @@ func (m *Member) Hold(ctx context.Context, epoch int64) (Held, error) {
 	if err != nil {
 		return Held{}, err
 	}
-	if !rec.admits(epoch, actionHold) {
+	asked := rec.Action == actionPromote || rec.Action == actionHoldAsked
+	hold := actionHold
+	if asked {
+		hold = actionHoldAsked
+	}
+	if !rec.admits(epoch, hold) {
 		return Held{}, ErrSuperseded
 	}
 	if rec.Action == actionRepromote {
@@ -679,26 +752,37 @@ func (m *Member) Hold(ctx context.Context, epoch int64) (Held, error) {
 		// The record stays, so that every later step knows.
 		return Held{Promoted: true}, nil
 	}
-	if err := m.enter(epoch, actionHold); err != nil {
+	if err := m.enter(epoch, hold); err != nil {
 		return Held{}, err
 	}
-	connect := m.standing
-	if rec.Action == actionPromote || rec.Action == actionHold {
-		// A promotion may have been asked for and still be under way, also when
-		// an earlier hold did not get to its end.
-		// PostgreSQL forgets the request at a start; what the server is after
-		// it is final.
-		// Without the signal the request was carried out, and a stop would only
-		// set back a crash recovery.
-		signal, err := m.hasSignal()
-		if err != nil {
+	// A promotion may have been asked for and still be under way, by a step or by
+	// a person, and the server may run with settings its files no longer have.
+	// A stop ends both. Without the signal a promotion was carried out, and a
+	// stop would only set back a crash recovery.
+	signal, err := m.hasSignal()
+	if err != nil {
+		return Held{}, err
+	}
+	if s, err := m.ask(ctx); signal && (err != nil || s.InRecovery) {
+		if err := m.Server.Stop(ctx); err != nil {
+			return Held{}, fmt.Errorf("replica: stop the standby: %w", err)
+		}
+		if signal, err = m.hasSignal(); err != nil {
 			return Held{}, err
 		}
-		if s, err := m.Inspect(ctx); signal && (err != nil || s.InRecovery) {
-			if err := m.Server.Stop(ctx); err != nil {
-				return Held{}, fmt.Errorf("replica: stop the standby: %w", err)
-			}
+		if !signal && !asked {
+			return Held{}, ErrPromotedItself
 		}
+		if signal && asked {
+			// The promotion was not carried out, and never will be.
+			if err := m.enter(epoch, actionHold); err != nil {
+				return Held{}, err
+			}
+			asked = false
+		}
+	}
+	connect := m.standing
+	if asked {
 		connect = m.start
 	}
 	wait, cancel := context.WithTimeout(ctx, heldWait)
@@ -707,26 +791,55 @@ func (m *Member) Hold(ctx context.Context, epoch int64) (Held, error) {
 	if err != nil {
 		// Also when the service manager reports the failed start.
 		signal, serr := m.hasSignal()
-		if serr != nil || ctx.Err() != nil {
+		if serr != nil || ctx.Err() != nil || errors.Is(err, ErrConfiguration) {
 			return Held{}, err
 		}
 		if signal {
-			return Held{Down: true}, nil
+			return Held{Down: true, Unchecked: !errors.Is(err, errDown)}, nil
 		}
 		if c, err = m.ready(ctx); err != nil {
-			return Held{}, err
+			return Held{}, fmt.Errorf("%w; without %s Hold starts it only after a promotion a step asked for, so a person decides which server goes on", err, signalFile)
 		}
 	}
 	defer c.Close()
-	s, err := readState(ctx, c)
+	s, err := m.settled(ctx, c)
 	if err != nil {
 		return Held{}, err
 	}
 	if !s.InRecovery {
 		return Held{State: s, Promoted: true}, nil
 	}
+	if err := checkTargets(ctx, c); err != nil {
+		return Held{}, err
+	}
 	// The slot of the promotion that does not happen.
 	return Held{State: s}, dropSlots(ctx, c)
+}
+
+// ask is Inspect for a server that may hang.
+func (m *Member) ask(ctx context.Context) (State, error) {
+	ctx, cancel := context.WithTimeout(ctx, askWait)
+	defer cancel()
+	return m.Inspect(ctx)
+}
+
+// settled reads what the server is once that is final. PostgreSQL removes the
+// signal some time before a promoted server leaves recovery: in recovery and
+// without the signal it is about to accept writes, now or at its next start.
+func (m *Member) settled(ctx context.Context, c *pgwire.Conn) (State, error) {
+	for {
+		s, err := readState(ctx, c)
+		if err != nil || !s.InRecovery {
+			return s, err
+		}
+		signal, err := m.hasSignal()
+		if err != nil || signal {
+			return s, err
+		}
+		if err := pause(ctx); err != nil {
+			return State{}, fmt.Errorf("replica: the server is in recovery without %s and can become a primary; if no promotion is under way, build the standby again: %w", signalFile, err)
+		}
+	}
 }
 
 // ----- slots and follow -----

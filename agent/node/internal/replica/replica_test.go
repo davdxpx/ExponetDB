@@ -39,11 +39,11 @@ func TestParseHistory(t *testing.T) {
 
 // A member never goes back an epoch, and within one it has one part.
 func TestEpochAdmits(t *testing.T) {
-	all := []action{actionFence, actionPromote, actionRepromote, actionHold, actionFollow}
+	all := []action{actionFence, actionPromote, actionRepromote, actionHold, actionHoldAsked, actionFollow}
 	allowed := map[string]bool{
 		"fence>fence": true, "fence>follow": true, "promote>promote": true,
 		"promote>repromote": true, "repromote>promote": true, "repromote>repromote": true,
-		"hold>hold": true, "hold>follow": true, "follow>follow": true,
+		"hold>hold": true, "hold>follow": true, "hold-asked>hold-asked": true, "hold-asked>hold": true, "follow>follow": true,
 	}
 	for _, last := range all {
 		r := epochRecord{Epoch: 5, Action: last}
@@ -100,6 +100,9 @@ type countingServer struct{ stops, starts int }
 
 func (s *countingServer) Stop(context.Context) error  { s.stops++; return nil }
 func (s *countingServer) Start(context.Context) error { s.starts++; return nil }
+func (s *countingServer) Setting(context.Context, string) (string, error) {
+	return "", nil
+}
 
 // A step of an earlier switchover changes nothing, not even the signal file.
 func TestSupersededStepsTouchNothing(t *testing.T) {

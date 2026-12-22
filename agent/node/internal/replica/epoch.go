@@ -19,7 +19,11 @@ const (
 	actionFence   action = "fence"
 	actionPromote action = "promote"
 	actionHold    action = "hold"
-	actionFollow  action = "follow"
+	// actionHoldAsked: a hold began after a promotion was asked for, and has not
+	// yet found out whether that was carried out. Only then may a server without
+	// the signal be started.
+	actionHoldAsked action = "hold-asked"
+	actionFollow    action = "follow"
 	// actionRepromote is a promotion that is being done a second time. The
 	// server accepted writes before it, so the switchover can only go forward.
 	actionRepromote action = "repromote"
@@ -48,7 +52,7 @@ func parseEpoch(data []byte) (epochRecord, error) {
 		return epochRecord{}, bad
 	}
 	switch r.Action {
-	case actionFence, actionPromote, actionRepromote, actionHold, actionFollow:
+	case actionFence, actionPromote, actionRepromote, actionHold, actionHoldAsked, actionFollow:
 		return r, nil
 	}
 	return epochRecord{}, bad
@@ -87,6 +91,7 @@ func (r epochRecord) admits(e int64, a action) bool {
 		return true
 	}
 	return a == actionFollow && (r.Action == actionFence || r.Action == actionHold) ||
+		a == actionHold && r.Action == actionHoldAsked ||
 		a == actionRepromote && r.Action == actionPromote || a == actionPromote && r.Action == actionRepromote
 }
 

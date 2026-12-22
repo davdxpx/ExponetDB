@@ -115,6 +115,19 @@ func (n *node) Stop(ctx context.Context) error {
 	return n.stop(ctx, "fast")
 }
 
+func (n *node) Setting(ctx context.Context, name string) (string, error) {
+	cmd := exec.CommandContext(ctx, n.bin+"/postgres", "-C", name, "-D", n.dir+"/data")
+	cmd.Dir = "/"
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: n.cred}
+	// Only its output: notices about the files go to the error stream.
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", name, err)
+	}
+	return strings.TrimSuffix(string(out), "\n"), nil
+}
+
 // crash ends the server without a shutdown; the service manager starts it again.
 func (n *node) crash(ctx context.Context) error {
 	n.down.Lock()
@@ -626,7 +639,13 @@ func (p *pair) switchover(from, to *node) (primary, standby *node) {
 		p.epoch++
 		e := p.epoch
 		// First make sure the standby is not and will not be promoted.
-		held := until(p, "hold "+to.name, func(ctx context.Context) (Held, error) { return to.member.Hold(ctx, e) })
+		held := until(p, "hold "+to.name, func(ctx context.Context) (Held, error) {
+			h, err := to.member.Hold(ctx, e)
+			if err == nil && h.Unchecked {
+				err = errors.New("the standby's configuration was not checked")
+			}
+			return h, err
+		})
 		if held.Promoted {
 			p.log("%s had been promoted: only forward", to.name)
 			p.stats["given up too late"]++
@@ -1014,6 +1033,12 @@ func TestPglabWaitsForTheLastWrite(t *testing.T) {
 // A promotion that was asked for and not finished does not happen after Hold
 // has answered.
 func TestPglabHoldEndsAPendingPromotion(t *testing.T) {
+	t.Run("by_a_step", func(t *testing.T) { holdEndsAPendingPromotion(t, true) })
+	// A person asked for it: nothing here knows.
+	t.Run("by_hand", func(t *testing.T) { holdEndsAPendingPromotion(t, false) })
+}
+
+func holdEndsAPendingPromotion(t *testing.T, recorded bool) {
 	t.Parallel()
 	majors := labMajors(t)
 	p := newPair(t, "/usr/lib/postgresql/"+majors[len(majors)-1]+"/bin", 1)
@@ -1022,8 +1047,10 @@ func TestPglabHoldEndsAPendingPromotion(t *testing.T) {
 	defer cancel()
 	// What Promote leaves when its process dies right after it asked, with a
 	// server too slow to act on it.
-	if err := b.member.enter(2, actionPromote); err != nil {
-		t.Fatal(err)
+	if recorded {
+		if err := b.member.enter(2, actionPromote); err != nil {
+			t.Fatal(err)
+		}
 	}
 	v, err := b.one(ctx, `SELECT pid::text AS v FROM pg_stat_activity WHERE backend_type = 'startup'`)
 	if err != nil {
@@ -1046,6 +1073,11 @@ func TestPglabHoldEndsAPendingPromotion(t *testing.T) {
 	held, err := b.member.Hold(ctx, 3)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The request is settled: from here on no step may start this server without
+	// its signal.
+	if r, err := b.member.readEpoch(); err != nil || r != (epochRecord{3, actionHold}) {
+		t.Fatalf("the record says %+v, %v", r, err)
 	}
 	time.Sleep(2 * time.Second)
 	after, err := b.member.Inspect(ctx)

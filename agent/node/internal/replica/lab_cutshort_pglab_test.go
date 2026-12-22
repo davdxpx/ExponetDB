@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/davdxpx/ExponetDB/agent/node/internal/pgwire"
 )
 
 // Steps that end in the middle, and servers that are not what a step expects.
@@ -170,13 +172,21 @@ func TestPglabFollowsPastATimelineThatNeverBegan(t *testing.T) {
 // A standby that does not start any more can still be held, and the old primary
 // goes on.
 func TestPglabHoldsAStandbyThatDoesNotStart(t *testing.T) {
-	for _, asked := range []bool{false, true} {
-		t.Run(fmt.Sprintf("promotion_asked_%v", asked), func(t *testing.T) {
+	for _, c := range []struct {
+		name, line       string
+		asked, unchecked bool
+	}{
+		{"library_missing", "shared_preload_libraries = 'missing'\n", false, false},
+		{"library_missing_promotion_asked", "shared_preload_libraries = 'missing'\n", true, false},
+		{"files_unreadable", "nonsense\n", false, true},
+		{"files_unreadable_promotion_asked", "nonsense\n", true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			p, a, b, ctx := labPair(t)
 			if _, err := a.member.Fence(ctx, 2); err != nil {
 				t.Fatal(err)
 			}
-			if asked {
+			if c.asked {
 				if err := b.member.enter(2, actionPromote); err != nil {
 					t.Fatal(err)
 				}
@@ -189,12 +199,21 @@ func TestPglabHoldsAStandbyThatDoesNotStart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(name, append(conf, "nonsense\n"...), 0o644); err != nil {
+			if err := os.WriteFile(name, append(append([]byte{}, conf...), c.line...), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			held, err := b.member.Hold(ctx, 3)
-			if err != nil || !held.Down || held.Promoted {
+			if err != nil || !held.Down || held.Unchecked != c.unchecked || held.Promoted || b.running() {
 				t.Fatalf("held: %+v %v", held, err)
+			}
+			if c.unchecked {
+				// Not enough to release the old primary: first the files, then again.
+				if err := os.WriteFile(name, conf, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if held, err = b.member.Hold(ctx, 3); err != nil || held.Down || held.Unchecked || held.Promoted {
+					t.Fatalf("held after the correction: %+v %v", held, err)
+				}
 			}
 			end, err := a.member.Fence(ctx, 3)
 			if err != nil {
@@ -334,6 +353,255 @@ func TestPglabCutShortInTheSecondPromotion(t *testing.T) {
 	}
 }
 
+// A standby with a recovery target ends its recovery by itself. It is never
+// reported as held, and never started.
+func TestPglabHoldRefusesARecoveryTarget(t *testing.T) {
+	const target = "recovery_target_name = 'ahead'\nrecovery_target_action = 'promote'\n"
+	auto := func(t *testing.T, n *node, text string) {
+		t.Helper()
+		if err := os.WriteFile(n.dir+"/data/postgresql.auto.conf", []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restart := func(t *testing.T, ctx context.Context, n *node) {
+		t.Helper()
+		for _, f := range []func(context.Context) error{n.Stop, n.Start} {
+			if err := f(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c, err := n.member.ready(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.Close()
+	}
+	refused := func(t *testing.T, held Held, err error) {
+		t.Helper()
+		if !errors.Is(err, ErrConfiguration) || !strings.Contains(err.Error(), "recovery_target_name") {
+			t.Fatalf("held: %+v %v", held, err)
+		}
+	}
+	// The file is clean again, but the server still runs with the target.
+	t.Run("loaded", func(t *testing.T) {
+		_, a, b, ctx := labPair(t)
+		auto(t, b, target)
+		restart(t, ctx, b)
+		auto(t, b, "")
+		if held, err := b.member.Hold(ctx, 2); err != nil || !held.InRecovery {
+			t.Fatalf("held: %+v %v", held, err)
+		}
+		if err := within(ctx, 2*time.Second, func(ctx context.Context) error { return reachTarget(ctx, a, b) }); err == nil {
+			t.Fatal("a held standby promoted itself")
+		}
+	})
+	// An option the service manager adds is not in the files, and what reads the
+	// settings missed it: the server that runs is asked too.
+	t.Run("missed_by_the_first_look", func(t *testing.T) {
+		_, _, b, ctx := labPair(t)
+		auto(t, b, target)
+		m := *b.member
+		m.Server = noSettings{b}
+		held, err := m.Hold(ctx, 2)
+		refused(t, held, err)
+	})
+	// The next start would read it.
+	t.Run("in_the_files", func(t *testing.T) {
+		_, _, b, ctx := labPair(t)
+		auto(t, b, target)
+		held, err := b.member.Hold(ctx, 2)
+		refused(t, held, err)
+		auto(t, b, "")
+		if held, err := b.member.Hold(ctx, 2); err != nil || held.Promoted || held.Down {
+			t.Fatalf("held after the correction: %+v %v", held, err)
+		}
+	})
+	t.Run("stopped", func(t *testing.T) {
+		p, a, b, ctx := labPair(t)
+		if err := b.Stop(ctx); err != nil {
+			t.Fatal(err)
+		}
+		auto(t, b, target)
+		if err := a.exec(ctx, `SELECT pg_create_restore_point('ahead')`); err != nil {
+			t.Fatal(err)
+		}
+		held, err := b.member.Hold(ctx, 2)
+		refused(t, held, err)
+		s, err := a.member.Inspect(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		promo := Promotion{Timeline: s.Timeline, LSN: s.LSN}
+		if err := b.member.Follow(ctx, 2, p.upstream(a, b), promo); !errors.Is(err, ErrConfiguration) {
+			t.Fatalf("following said %v", err)
+		}
+		if b.running() {
+			t.Fatal("the standby was started")
+		}
+		auto(t, b, "")
+		if held, err := b.member.Hold(ctx, 2); err != nil || held.Promoted || held.Down {
+			t.Fatalf("held after the correction: %+v %v", held, err)
+		}
+		if err := b.member.Follow(ctx, 2, p.upstream(a, b), promo); err != nil {
+			t.Fatal(err)
+		}
+	})
+	// It reaches its target while it is being stopped.
+	t.Run("promoted_until_it_stopped", func(t *testing.T) {
+		_, a, b, ctx := labPair(t)
+		auto(t, b, target)
+		restart(t, ctx, b)
+		auto(t, b, "")
+		m := *b.member
+		m.Connect = func(context.Context) (*pgwire.Conn, error) { return nil, errors.New("no answer") }
+		m.Server = beforeStop{Server: b, f: func() error { return reachTarget(ctx, a, b) }}
+		if held, err := m.Hold(ctx, 2); !errors.Is(err, ErrPromotedItself) || b.running() {
+			t.Fatalf("held: %+v %v", held, err)
+		}
+	})
+	// Held, then promoted by somebody and stopped. No step asked for that
+	// promotion, and the old primary still writes.
+	t.Run("not_started_after_it_promoted_itself", func(t *testing.T) {
+		_, a, b, ctx := labPair(t)
+		if _, err := b.member.Hold(ctx, 2); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.exec(ctx, `SELECT pg_promote(true)`); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.Stop(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for i, f := range []func(context.Context) error{
+			func(ctx context.Context) error { _, err := b.member.Hold(ctx, 2); return err },
+			func(ctx context.Context) error { _, err := b.member.Hold(ctx, 3); return err },
+			func(ctx context.Context) error { _, err := b.member.Promote(ctx, 4, Position{}, slotOf(a)); return err },
+		} {
+			if err := within(ctx, time.Second, f); err == nil || b.running() {
+				t.Fatalf("step %d: %v, running %v", i, err, b.running())
+			}
+		}
+	})
+	// PostgreSQL stops reading at such a line, and says nothing about the files
+	// after it. The standby stays off until the files are corrected.
+	for name, line := range map[string]string{"bad_line": "nonsense\n", "missing_file": "include 'missing.conf'\n"} {
+		t.Run("hidden_by_a_"+name, func(t *testing.T) {
+			_, _, b, ctx := labPair(t)
+			file := b.dir + "/data/postgresql.conf"
+			conf, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			auto(t, b, target)
+			if err := os.WriteFile(file, append(append([]byte{}, conf...), line...), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if held, err := b.member.Hold(ctx, 2); err != nil || !held.Unchecked || !held.Down || held.Promoted || b.running() {
+				t.Fatalf("held: %+v %v", held, err)
+			}
+			if err := os.WriteFile(file, conf, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			held, err := b.member.Hold(ctx, 2)
+			refused(t, held, err)
+			auto(t, b, "")
+			if held, err := b.member.Hold(ctx, 2); err != nil || held != (Held{State: held.State}) || !held.InRecovery {
+				t.Fatalf("held after the correction: %+v %v", held, err)
+			}
+		})
+	}
+}
+
+// noSettings is a server whose settings are not seen before its start.
+type noSettings struct{ Server }
+
+func (noSettings) Setting(context.Context, string) (string, error) { return "", nil }
+
+// reachTarget lets the standby b end its recovery at the target 'ahead'.
+func reachTarget(ctx context.Context, a, b *node) error {
+	if err := a.exec(ctx, `SELECT pg_create_restore_point('ahead')`); err != nil {
+		return err
+	}
+	for {
+		if s, err := b.member.Inspect(ctx); err == nil && !s.InRecovery {
+			return nil
+		}
+		if err := pause(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+// A standby somebody promoted by hand after the fence: the switchover goes
+// forward, the record says so, and the old primary has its slot.
+func TestPglabTakesOverAPromotionByHand(t *testing.T) {
+	p, a, b, ctx := labPair(t)
+	end, err := a.member.Fence(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.exec(ctx, `SELECT pg_promote(true)`); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := b.member.Hold(ctx, 3); err != nil || !held.Promoted {
+		t.Fatalf("held: %+v %v", held, err)
+	}
+	promo, err := b.member.Promote(ctx, 4, end, slotOf(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.member.Fence(ctx, 3); !errors.Is(err, ErrSuperseded) {
+		t.Fatalf("a late fence said %v", err)
+	}
+	if err := a.member.Follow(ctx, 4, p.upstream(b, a), promo); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.check(b, a); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// beforeStop lets something happen just before the server is stopped.
+type beforeStop struct {
+	Server
+	f func() error
+}
+
+func (s beforeStop) Stop(ctx context.Context) error {
+	if err := s.f(); err != nil {
+		return err
+	}
+	return s.Server.Stop(ctx)
+}
+
+// PostgreSQL removes the signal before a promoted server leaves recovery. In
+// between it is not held.
+func TestPglabHoldWaitsForAPromotionOnItsWay(t *testing.T) {
+	_, _, b, ctx := labPair(t)
+	if err := b.member.enter(2, actionPromote); err != nil {
+		t.Fatal(err)
+	}
+	// A directory without the signal beside a server that still is in recovery:
+	// the real moment between the two is too short to be met.
+	m := *b.member
+	m.DataDirectory = t.TempDir()
+	if err := within(ctx, time.Second, func(ctx context.Context) error { _, err := m.Hold(ctx, 3); return err }); err == nil || !strings.Contains(err.Error(), "can become a primary") {
+		t.Fatalf("a standby without the signal: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		done <- b.exec(ctx, `SELECT pg_promote(true)`)
+	}()
+	held, err := m.Hold(ctx, 3)
+	if err != nil || !held.Promoted {
+		t.Fatalf("held: %+v %v", held, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Every step that stops a server finishes when it is repeated, wherever it
 // ended the first time.
 func TestPglabRepeatsAfterStopAndStart(t *testing.T) {
@@ -409,6 +677,16 @@ func TestPglabNeverStartsAPrimary(t *testing.T) {
 	} {
 		if err := within(ctx, time.Second, f); err == nil || a.running() {
 			t.Fatalf("%s: %v, running %v", what, err, a.running())
+		}
+	}
+	// Nor when the order is repeated, or another follows a refused hold.
+	for i, f := range []func(context.Context) error{
+		func(ctx context.Context) error { _, err := a.member.Hold(ctx, 3); return err },
+		func(ctx context.Context) error { _, err := a.member.Hold(ctx, 3); return err },
+		func(ctx context.Context) error { _, err := a.member.Promote(ctx, 4, Position{}, slotOf(a)); return err },
+	} {
+		if err := within(ctx, time.Second, f); err == nil || a.running() {
+			t.Fatalf("step %d: %v, running %v", i, err, a.running())
 		}
 	}
 }

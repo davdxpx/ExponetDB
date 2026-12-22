@@ -71,9 +71,42 @@ func noUpstream(timeline string) []byte {
 		"recovery_target_timeline = '" + timeline + "'\n")
 }
 
-// ErrConfiguration: the server's own configuration would break the step.
-// Nothing was changed.
+// ErrConfiguration: the server's own configuration would break the step. The
+// step did not happen. A server that was stopped for it stays off until the step
+// is repeated.
 var ErrConfiguration = errors.New("replica: the server's configuration does not allow this step")
+
+// recoveryTargets are the settings that make a standby end its recovery by
+// itself.
+var recoveryTargets = []string{"recovery_target", "recovery_target_lsn", "recovery_target_name", "recovery_target_time", "recovery_target_xid"}
+
+const (
+	targetSet = "a recovery target is set"
+	// targetsSQL finds them in what is loaded and in the files the next start
+	// reads.
+	targetsSQL = `SELECT '` + targetSet + `' AS why, name FROM pg_catalog.pg_settings
+			WHERE name IN ('recovery_target', 'recovery_target_lsn', 'recovery_target_name', 'recovery_target_time', 'recovery_target_xid')
+			AND setting <> ''
+		UNION SELECT '` + targetSet + `', name FROM pg_catalog.pg_file_settings
+			WHERE name IN ('recovery_target', 'recovery_target_lsn', 'recovery_target_name', 'recovery_target_time', 'recovery_target_xid')
+			AND setting <> ''`
+)
+
+// checkTargets refuses a server that could end its recovery by itself. Hold
+// asks for no more than that: what else is wrong with the standby must not keep
+// the fenced primary from being released.
+func checkTargets(ctx context.Context, c *pgwire.Conn) error {
+	rows, err := c.Query(ctx, targetsSQL+` ORDER BY 1, 2 LIMIT 1`)
+	return refused(rows, err)
+}
+
+// refused is the answer to a query for reasons.
+func refused(rows *pgwire.Rows, err error) error {
+	if err != nil || len(rows.Each()) == 0 {
+		return err
+	}
+	return fmt.Errorf("%w: %s: %s", ErrConfiguration, rows.Each()[0].Text("name"), rows.Each()[0].Text("why"))
+}
 
 // checkConfiguration refuses what would undo the fence or keep the server from
 // coming back, in what is loaded and in the files the next start reads:
@@ -89,13 +122,7 @@ var ErrConfiguration = errors.New("replica: the server's configuration does not 
 //
 // Only the names of settings are reported, never a value.
 func (m *Member) checkConfiguration(ctx context.Context, c *pgwire.Conn) error {
-	rows, err := c.Query(ctx, `
-		SELECT 'a recovery target is set' AS why, name FROM pg_catalog.pg_settings
-			WHERE name IN ('recovery_target', 'recovery_target_lsn', 'recovery_target_name', 'recovery_target_time', 'recovery_target_xid')
-			AND setting <> ''
-		UNION SELECT 'a recovery target is set', name FROM pg_catalog.pg_file_settings
-			WHERE name IN ('recovery_target', 'recovery_target_lsn', 'recovery_target_name', 'recovery_target_time', 'recovery_target_xid')
-			AND setting <> ''
+	rows, err := c.Query(ctx, targetsSQL+`
 		UNION SELECT 'another file than ExponetDB''s sets it', name FROM pg_catalog.pg_file_settings
 			WHERE name IN ('primary_conninfo', 'primary_slot_name', 'recovery_target_timeline') AND sourcefile <> $1
 		UNION SELECT 'the server was started with it', name FROM pg_catalog.pg_settings
@@ -107,13 +134,7 @@ func (m *Member) checkConfiguration(ctx context.Context, c *pgwire.Conn) error {
 		UNION SELECT 'a line is refused or waits for a restart', name FROM pg_catalog.pg_settings
 			WHERE pending_restart AND name <> 'recovery_target_timeline'
 		ORDER BY 1, 2 LIMIT 1`, m.ConnectionFile)
-	if err != nil {
-		return err
-	}
-	if len(rows.Each()) == 0 {
-		return nil
-	}
-	return fmt.Errorf("%w: %s: %s", ErrConfiguration, rows.Each()[0].Text("name"), rows.Each()[0].Text("why"))
+	return refused(rows, err)
 }
 
 // checkIncluded refuses a server that does not read ConnectionFile, which was
