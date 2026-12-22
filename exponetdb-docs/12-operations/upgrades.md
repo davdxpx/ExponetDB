@@ -112,7 +112,7 @@ about 6 s after the gateway.
 - The server publishes a supported agent version range; agents report their
   version in heartbeats; outside the range the node is `degraded` and only read
   capabilities are dispatched.
-- **By hand, until an image carries an agent release.** The operator installs
+- **By hand.** The operator installs
   the package of a `node-agent` release on the host
   ([`node-runbook.md` §2.2](./node-runbook.md#22-by-hand), "The layout for
   updates": an agent whose files were only copied is never updated through
@@ -123,8 +123,9 @@ about 6 s after the gateway.
   [`control-plane.md` §9.10](../07-node-agent/control-plane.md#910-updating-the-agent-nodeagentupdate)):
   a person plans it on the node page or with `exponetdb node update-agent
   <node>`; production needs an approval. The installed version guards the new
-  one and returns by itself. `packages.apply_update` never touches the agent.
-  **[PLANNED]** The release in the image is the last missing part.
+  one and returns by itself. The offered release is the one in the image
+  ([`deployment.md` §6](./deployment.md#6-releases)). `packages.apply_update`
+  never touches the agent.
 - Protocol changes are additive within a major protocol version; capabilities
   carry their own versions (`backup.run@1`), and the server dispatches only
   versions the agent advertises.

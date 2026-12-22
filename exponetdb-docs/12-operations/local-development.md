@@ -260,7 +260,7 @@ as PID 1 and run in the CI job `node-host-scenarios` only (its scenario `capabil
 **[DECIDED]** (Wave 6, Part A §8 and §9.) The same flows also run as
 **independent host scenarios** in `apps/server/test/host/` (enrollment,
 config, hba, roles and TLS, job keys, crash points, partition, journal,
-identity, production, secrets). Each builds its own world
+identity, production, secrets, update). Each builds its own world
 (`apps/server/test/support/host-world.ts`): its own Control Store database,
 agent and helper state, and a PostgreSQL 17 cluster recreated by
 `tooling/dev/node-clusters.sh` before it starts, so one scenario's leftovers
@@ -268,6 +268,8 @@ never reach another. The script removes the cluster's configuration and data
 directories after `pg_dropcluster`, which keeps files it did not create (a
 managed fragment, TLS files, `*.exponetdb-previous` copies); a recreated
 cluster that still holds such a file is refused as `fixture_stale`.
+The scenario `update` (ADR-0042) installs the agent at the places of a real
+host and needs systemd as PID 1; it refuses a machine that has an agent.
 
 ```sh
 cd apps/server && sudo -E env "PATH=$PATH" EXDB_NODE_E2E_AGENT_USER=exdbagent \

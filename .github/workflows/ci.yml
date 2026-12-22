@@ -529,9 +529,12 @@ jobs:
           persist-credentials: false
 
       # Base images are pinned by digest in the Dockerfile; the commit is the
-      # only build input that varies.
+      # only build input that varies. This image is never deployed, so its build
+      # does not wait for an agent release that is being published.
       - name: Build the image
-        run: docker build --build-arg EXPONETDB_BUILD_COMMIT="${GITHUB_SHA}" -t exponetdb:ci .
+        run: |
+          docker build --build-arg EXPONETDB_BUILD_COMMIT="${GITHUB_SHA}" \
+            --build-arg EXPONETDB_AGENT_PACKAGE_WAIT=no -t exponetdb:ci .
 
       - name: Image runs as a non-root user
         run: test "$(docker image inspect exponetdb:ci --format '{{.Config.User}}')" = node
@@ -850,6 +853,7 @@ jobs:
           - journal
           - identity
           - production
+          - update
           - secrets
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0

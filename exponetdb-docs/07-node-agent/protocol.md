@@ -497,4 +497,5 @@ the installed one reads.
 
 **[OBSERVED]** Implemented in `agent/node/internal/agentrelease` (check) and
 `tooling/release/agent-signature.ts` (signature at the release). The agent checks a download with it, the root helper
-its own copy; ADR-0042 §10 names the next piece.
+its own copy, and the build of the Control Plane's image what it takes in
+(the same signature code as the release).

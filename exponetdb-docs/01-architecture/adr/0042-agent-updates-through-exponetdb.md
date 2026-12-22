@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed**; of §10, pieces 1 to 3 and the operation of piece 4 are built; no image carries a package yet, so every plan is refused. The key question OD-102 is decided. Revised the same day after an independent review (systemd 255 and ext4 tested in containers) |
+| Status | **Proposed**; the four pieces of §10 are built. An image offers an update from the first agent release on that is signed; until the owner's release keys are in the repository there is none, and every plan is refused. The key question OD-102 is decided. Revised the same day after an independent review (systemd 255 and ext4 tested in containers) |
 | Date | 2026-12-22 |
 | Replaces | "No agent self-update in V1" ([`upgrades.md` §2](../../12-operations/upgrades.md#2-node-agent), [`07-node-agent/architecture.md` §6](../../07-node-agent/architecture.md#6-packaging-installation-and-upgrades)), once the last piece of §10 is merged |
 | Builds on | [ADR-0024](./0024-node-trust-model.md) (job keys, job identity), [ADR-0037](./0037-durable-long-running-node-capabilities.md) (short signed jobs around a supervised unit) |
@@ -102,11 +102,28 @@ Control Plane is not taken over as well (§8).
 ### 3. The way to the host
 
 - The Control Plane image carries the signed package of the newest
-  `node-agent` release that is an ancestor of the image's commit;
-  `publish-image` fetches it and checks it with the same code as the host. So
-  the offered agent is one this Control Plane was built after, no role needs
-  access to the internet for it, and nothing is stored in the Control Store.
-  An image without a package offers no update.
+  `node-agent` release that is an ancestor of the image's commit: the one
+  `agent/node/VERSION` names. So the offered agent is one this Control Plane
+  was built after, no role needs access to the internet for it, and nothing is
+  stored in the Control Store. An image without a package offers no update.
+- The **build of the image** fetches the package
+  (`tooling/release/image-agent-package.ts`, a step of the `Dockerfile`), not a
+  workflow: an image is also built on a server, straight from a release tag.
+  The files are public and need no credential. The step checks the signature
+  with the release keys of that commit, and the archives and every file against
+  the manifest, held to the same golden vectors as the host's check. A package
+  that is there but not what was signed stops the build. One signed with a key
+  this commit no longer lists is left out instead: the commit that removes a
+  stolen key (§2) still has the release signed with it in `VERSION`, and it
+  must build. Whoever could swap the signature could also take it away.
+- **A package that is not there never stops it**, nor does GitHub out of
+  reach: otherwise the agent could hold back an urgent release of the Control
+  Plane. The build then says so in a warning, the gateway logs
+  `gateway.agent_package` with `none`, and a plan is refused with
+  `agent_release_missing`. A cut publishes its releases some minutes before
+  the agent's package is attached, so the build waits for the package of a
+  release of the last 30 minutes, at most 15 minutes. CI builds without waiting:
+  its images are not deployed.
 - The gateway serves the package in pieces of at most 512 KiB on one new
   endpoint of the existing mutual-TLS session. A request names the job, a
   file digest from the manifest and an offset; never a path or an address. The

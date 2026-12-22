@@ -365,6 +365,19 @@ owner's pgBackRest setup, adopted then owned in Part B of Wave 9 (OD-52).
   checks and the rollback are the card of [`upgrades.md` §1.1](./upgrades.md#11-the-upgrade-card).
 - Agent releases are separate artifacts with their own version and a
   compatibility range with the server ([`upgrades.md`](./upgrades.md)).
+- **Building the image** (`docker build .`) needs the network: for the base
+  images, the packages of the lockfile, and the signed agent release that
+  `agent/node/VERSION` names (`github.com` and `api.github.com`, without a
+  credential). Only the last one is optional: without it the build says
+  "WARNING: this image carries no node agent release" and that image offers no
+  agent update. Right after a release the step may wait up to 15 minutes for
+  the agent's package; `--build-arg EXPONETDB_AGENT_PACKAGE_WAIT=no` turns the
+  wait off, as CI does. A package that still has a wrong signature or digest at
+  the third download stops the build, and the last lines of the output say what
+  to do. Automation that stops after a failed build then rolls out no further
+  release until a person has looked: intended for a forged package.
+  Docker keeps the result of the step: to build the same commit again after the
+  package has come, use `docker build --no-cache`.
 - **[DECIDED]** (owner, 2026-11-02) The release image is also published to a
   **private** package on the GitHub Container Registry,
   `ghcr.io/davdxpx/exponetdb:<commit>`, by the manual workflow

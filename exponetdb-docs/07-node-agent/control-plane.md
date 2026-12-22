@@ -157,8 +157,8 @@ endpoint but `enroll`. Per request:
   When the gateway starts it reads manifest and signature and looks for every
   file in its size; a release that is not whole is logged as an error and not
   offered, and the gateway serves everything else.
-  Whether the content is right is the host's to check. **[PLANNED]** (ADR-0042 §10, piece 4) No image
-  carries one yet.
+  Whether the content is right is the host's to check. How the release gets into the image:
+  [ADR-0042 §3](../01-architecture/adr/0042-agent-updates-through-exponetdb.md#3-the-way-to-the-host).
 
 Heartbeats and hello facts are gateway-sourced observations: shown with their
 source, never deciding an operation.
@@ -803,8 +803,8 @@ through REST and the CLI only.
 `node update-agent`, the button on the node page; human only, no MCP tool)
 The agent and the root helper of one node go to the release this Control
 Plane's image carries. The caller names the node and nothing else.
-**[PLANNED]** (ADR-0042 §10, piece 4) No image carries a release yet; until
-then every plan is refused with `agent_release_missing`.
+An image built without a signed release refuses every plan with
+`agent_release_missing` ([`deployment.md` §6](../12-operations/deployment.md#6-releases)).
 
 - **Plan:** the node is live. Refused with `REGISTRY_CONFLICT` when the image
   carries no release (`agent_release_missing`), when it is not higher than the
