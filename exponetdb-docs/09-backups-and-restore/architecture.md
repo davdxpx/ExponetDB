@@ -111,7 +111,7 @@ Only the repository's own reasons (`repository_missing`,
 | Metric | Computed from | Shown as |
 |---|---|---|
 | **Achievable RPO now** | `now − latest archived WAL time` (L1); without a healthy archive: `now − latest verified off-host backup` | duration, green/amber/red against the environment's objective |
-| **Last backup with checked files** | newest backup with `verification = passed` per kind (the engine checked its files; not a proof that it restores) | age |
+| **Last physical backup checked** | newest pgBackRest backup with `verification = passed` per kind (the engine checked its files; not a proof that it restores) | age |
 | **PITR window** | oldest base backup with continuous WAL from it to now | from–to |
 | **Measured RTO** | last passed drill's restore + recovery + verification duration (since 2026-12-22 with the count of every table, so an upper bound for a recovery, which does not count), scaled by data size growth since | duration, with drill date |
 | **Proven** | a drill restored a backup, counted what it holds and passed within the drill cadence ([`restore.md` §6](./restore.md#6-drills)) | yes / overdue / never |
@@ -171,9 +171,20 @@ A run is `succeeded` only if **all** hold:
 6. the copy reached its repository (object exists with the expected size and
    lock).
 
-Verification (`backup.verify@1`) is separate and scheduled: engine `verify`,
+Verification (`backup.verify@1`, for logical backups `@2`) is separate and scheduled: engine `verify`,
 `pg_verifybackup` where applicable, and the restore drills in
 [`restore.md`](./restore.md). "Backed up" and "verified" are separate fields.
+
+**[DECIDED]** (2026-12-22) A logical backup is verified by reading its whole
+snapshot (`backup.verify@2`): every file the engine lists arrives, every stored
+block matches its hash, every dump unpacks to its last row, the roles file is
+complete. It says that the files are whole, not that they restore. So a passed
+one shows as checked on the backup itself and nowhere else: it is no "verified
+backup" for the protection state, the RPO or `migration.destructive-backup`
+(it may hold some of the databases only), and no drill can start from it yet.
+A verification that did not pass names its reason with the next step:
+`backup_damaged` (a logical backup), `backup_check_failed` (pgBackRest: a bad
+file, a WAL gap or an archive that could not be listed) or `backup_not_read`.
 
 **[DECIDED]** (test campaign TC-011, D-03) `pgbackrest verify` exits 0 when it
 reports a corrupt, missing or invalid file, so the exit code says nothing about the
