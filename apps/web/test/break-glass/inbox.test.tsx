@@ -121,6 +121,7 @@ describe('the external channels', () => {
           name: `on-call${String.fromCodePoint(0x202e)}`,
           endpointHost: 'hooks.example.test',
           state: 'enabled',
+          quietHours: null,
           revision: 1,
           changedByOperationId: 'op_01JZ0000000000000000000003',
           changedAt: T0,
@@ -146,6 +147,47 @@ describe('the external channels', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${NEW_PLAN}`))
   })
 
+  it('shows the quiet hours of a channel and plans to change or end them', async () => {
+    const user = userEvent.setup()
+    const w = inboxWorld([])
+    w.on(
+      'GET',
+      CHANNELS,
+      channelList([
+        {
+          channelId: CHANNEL,
+          kind: 'email',
+          name: 'on-call',
+          endpointHost: 'smtp.example.test',
+          state: 'enabled',
+          quietHours: { from: '22:00', to: '06:30', timeZone: 'Europe/Berlin' },
+          revision: 1,
+          changedByOperationId: 'op_01JZ0000000000000000000003',
+          changedAt: T0,
+          lastDelivery: null,
+        },
+      ]),
+    )
+    const bodies: unknown[] = []
+    w.on('POST', `${CHANNELS}/${CHANNEL}/change-plans`, (request) => {
+      bodies.push(request.body)
+      return { status: 201, json: { id: NEW_PLAN } }
+    })
+    const { router } = mountApp('/settings/notifications', w)
+    expect(await screen.findByText('Quiet from 22:00 to 06:30 (Europe/Berlin)')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Quiet hours…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Plan quiet hours' })
+    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
+    expect(await within(dialog).findByText('Nothing is changed yet.')).toBeInTheDocument()
+    fireEvent.change(within(dialog).getByLabelText('To'), { target: { value: '22:00' } })
+    expect(await within(dialog).findByText('Enter two different times.')).toBeInTheDocument()
+    expect(bodies).toEqual([])
+    await user.selectOptions(within(dialog).getByLabelText('Quiet hours'), 'no')
+    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${NEW_PLAN}`))
+    expect(bodies).toEqual([{ quietHours: null }])
+  })
+
   it('plans a new webhook channel with a fresh proof, checking the endpoint and the secret first', async () => {
     const user = userEvent.setup()
     const w = inboxWorld([])
@@ -157,6 +199,7 @@ describe('the external channels', () => {
         name: 'on-call',
         webhookEndpoint: 'https://hooks.example.test/exdb',
         secret,
+        quietHours: { from: '22:00', to: '07:00', timeZone: 'Europe/Berlin' },
       })
       return { status: 201, json: { id: NEW_PLAN } }
     })
@@ -176,6 +219,8 @@ describe('the external channels', () => {
     fireEvent.change(within(dialog).getByLabelText('Endpoint (https URL)'), {
       target: { value: 'https://hooks.example.test/exdb' },
     })
+    await user.selectOptions(within(dialog).getByLabelText('Quiet hours'), 'yes')
+    await user.selectOptions(within(dialog).getByLabelText('Time zone'), 'Europe/Berlin')
     await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
     await confirmWithCode(user)
     await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${NEW_PLAN}`))

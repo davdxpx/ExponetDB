@@ -268,6 +268,7 @@ function ChannelRow({ channel }: { readonly channel: Channel }): ReactNode {
   const { client } = useApi()
   const createPlan = usePlanAction()
   const [failure, setFailure] = useState<string | undefined>()
+  const [quieting, setQuieting] = useState(false)
   const enabled = channel.state === 'enabled'
   return (
     <li
@@ -296,11 +297,27 @@ function ChannelRow({ channel }: { readonly channel: Channel }): ReactNode {
           ? t('breakGlass.channels.lastDelivery.none')
           : `${channel.lastDelivery.status}${channel.lastDelivery.errorCode === null ? '' : ` (${channel.lastDelivery.errorCode})`}, ${formatUtc(channel.lastDelivery.at)}`}
       </span>
+      {channel.quietHours === null ? null : (
+        <span className="text-foreground-light">
+          {t('breakGlass.channels.quiet.now', { ...channel.quietHours })}
+        </span>
+      )}
+      {channel.kind === 'heartbeat' ? null : (
+        <Button
+          type="button"
+          variant="default"
+          size="tiny"
+          className="ml-auto"
+          onClick={() => setQuieting(true)}
+        >
+          {t('breakGlass.channels.quiet.change')}
+        </Button>
+      )}
       <Button
         type="button"
         variant="default"
         size="tiny"
-        className="ml-auto"
+        {...(channel.kind === 'heartbeat' ? { className: 'ml-auto' } : {})}
         onClick={() => {
           setFailure(undefined)
           createPlan(() =>
@@ -318,7 +335,124 @@ function ChannelRow({ channel }: { readonly channel: Channel }): ReactNode {
           {failure}
         </p>
       )}
+      {quieting ? <ChangeQuietHours channel={channel} onClose={() => setQuieting(false)} /> : null}
     </li>
+  )
+}
+
+const EMPTY_QUIET = { quiet: 'no', quietFrom: '22:00', quietTo: '07:00', timeZone: '' }
+type QuietForm = typeof EMPTY_QUIET
+
+const ownTimeZone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone
+
+function quietFormOf(quiet: Channel['quietHours']): QuietForm {
+  return quiet === null
+    ? { ...EMPTY_QUIET, timeZone: ownTimeZone() }
+    : { quiet: 'yes', quietFrom: quiet.from, quietTo: quiet.to, timeZone: quiet.timeZone }
+}
+
+const quietHoursOf = (form: QuietForm) =>
+  form.quiet === 'yes' ? { from: form.quietFrom, to: form.quietTo, timeZone: form.timeZone } : null
+
+const quietProblem = (form: QuietForm): string | undefined =>
+  form.quiet === 'yes' &&
+  (form.quietFrom === '' || form.quietTo === '' || form.quietFrom === form.quietTo)
+    ? t('breakGlass.channels.quiet.invalid')
+    : undefined
+
+/** Whether warnings wait at night, and when that is. */
+function QuietFields({
+  form,
+  onChange,
+}: {
+  readonly form: QuietForm
+  readonly onChange: (change: Partial<QuietForm>) => void
+}): ReactNode {
+  const id = useId()
+  const time = (field: 'quietFrom' | 'quietTo', label: string) => (
+    <Field id={`${id}-${field}`} label={label}>
+      <Input
+        id={`${id}-${field}`}
+        type="time"
+        value={form[field]}
+        onChange={(e) => onChange({ [field]: e.target.value })}
+      />
+    </Field>
+  )
+  const zones = [...new Set([form.timeZone, 'UTC', ...Intl.supportedValuesOf('timeZone')])]
+  return (
+    <>
+      <Field
+        id={`${id}-quiet`}
+        label={t('breakGlass.channels.quiet')}
+        description={t('breakGlass.channels.quiet.hint')}
+      >
+        <NativeSelect
+          id={`${id}-quiet`}
+          value={form.quiet}
+          onChange={(e) => onChange({ quiet: e.target.value })}
+          aria-describedby={`${id}-quiet-description`}
+          options={[
+            { value: 'no', label: t('breakGlass.channels.quiet.no') },
+            { value: 'yes', label: t('breakGlass.channels.quiet.yes') },
+          ]}
+        />
+      </Field>
+      {form.quiet === 'yes' ? (
+        <>
+          <div className="grid grid-cols-2 gap-3">
+            {time('quietFrom', t('breakGlass.channels.quiet.from'))}
+            {time('quietTo', t('breakGlass.channels.quiet.to'))}
+          </div>
+          <Field id={`${id}-zone`} label={t('breakGlass.channels.quiet.zone')}>
+            <NativeSelect
+              id={`${id}-zone`}
+              value={form.timeZone}
+              onChange={(e) => onChange({ timeZone: e.target.value })}
+              options={zones.map((zone) => ({ value: zone, label: zone.replaceAll('_', ' ') }))}
+            />
+          </Field>
+        </>
+      ) : null}
+    </>
+  )
+}
+
+function ChangeQuietHours({
+  channel,
+  onClose,
+}: {
+  readonly channel: Channel
+  readonly onClose: () => void
+}): ReactNode {
+  const { client } = useApi()
+  const createPlan = usePlanAction()
+  const [form, setForm] = useState<QuietForm>(() => quietFormOf(channel.quietHours))
+  const same =
+    JSON.stringify(quietFormOf(channel.quietHours)) === JSON.stringify(form)
+      ? t('breakGlass.channels.quiet.same')
+      : undefined
+  return (
+    <FormDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+      title={t('breakGlass.channels.quiet.title')}
+      description={t('breakGlass.channels.quiet.description')}
+      submitLabel={t('breakGlass.channels.plan')}
+      problem={quietProblem(form) ?? same}
+      onSubmit={() =>
+        createPlan(() =>
+          client.operation('planNotificationChannelChange', {
+            params: { channel: channel.channelId },
+            body: { quietHours: quietHoursOf(form) },
+          }),
+        )
+      }
+    >
+      <QuietFields form={form} onChange={(change) => setForm((f) => ({ ...f, ...change }))} />
+    </FormDialog>
   )
 }
 
@@ -359,11 +493,13 @@ const ADDRESS =
   /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/
 const isAddress = (text: string) => ADDRESS.test(text)
 
-const requestOf = (kind: Channel['kind'], form: ChannelForm) => {
+const requestOf = (kind: Channel['kind'], form: ChannelForm, quiet: QuietForm) => {
   const { name } = form
+  const quietHours = quietHoursOf(quiet)
+  const calm = quietHours === null ? {} : { quietHours }
   switch (kind) {
     case 'webhook':
-      return { kind, name, webhookEndpoint: form.endpoint, secret: form.secret }
+      return { kind, name, webhookEndpoint: form.endpoint, secret: form.secret, ...calm }
     case 'heartbeat':
       return { kind, name, heartbeatEndpoint: form.endpoint }
     case 'email':
@@ -378,6 +514,7 @@ const requestOf = (kind: Channel['kind'], form: ChannelForm) => {
           from: form.from,
           to: addressesOf(form.to),
         },
+        ...calm,
       }
   }
 }
@@ -394,6 +531,7 @@ function AddChannel({
   const id = useId()
   const [kind, setKind] = useState<Channel['kind']>('email')
   const [form, setForm] = useState<ChannelForm>(EMPTY_CHANNEL)
+  const [quiet, setQuiet] = useState<QuietForm>(() => quietFormOf(null))
   const text = (
     field: keyof ChannelForm,
     label: string,
@@ -427,16 +565,19 @@ function AddChannel({
       open={open}
       onOpenChange={(next) => {
         // The secrets never stay in the page once the dialog is closed.
-        if (!next) setForm(EMPTY_CHANNEL)
+        if (!next) {
+          setForm(EMPTY_CHANNEL)
+          setQuiet(quietFormOf(null))
+        }
         onOpenChange(next)
       }}
       title={t('breakGlass.channels.add.title')}
       description={t('breakGlass.channels.add.description')}
       submitLabel={t('breakGlass.channels.plan')}
-      problem={formProblem(kind, form)}
+      problem={formProblem(kind, form) ?? (kind === 'heartbeat' ? undefined : quietProblem(quiet))}
       onSubmit={() =>
         createPlan(() =>
-          client.operation('planNotificationChannel', { body: requestOf(kind, form) }),
+          client.operation('planNotificationChannel', { body: requestOf(kind, form, quiet) }),
         )
       }
     >
@@ -494,6 +635,9 @@ function AddChannel({
             hint: t('breakGlass.channels.secret.hint'),
           })
         : null}
+      {kind === 'heartbeat' ? null : (
+        <QuietFields form={quiet} onChange={(change) => setQuiet((q) => ({ ...q, ...change }))} />
+      )}
     </FormDialog>
   )
 }

@@ -276,7 +276,9 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
   the gateway or its server. With several workers, all of them wait: the end of the gap
   is stored with the task.
 - **No all-clear after one good answer.** An alert ends when its condition has
-  been absent for 2 minutes. The alert about a damaged audit log ends only when a
+  been absent for 2 minutes. One that comes and goes needs longer, by how often it
+  opened within 24 hours: 10 minutes the second time, 30 the third, then an hour. It
+  stays open meanwhile and nobody is told again. The alert about a damaged audit log ends only when a
   check of the whole log passes. A severity only rises while an alert is open.
 - **Every alert says** what happened, why, what follows from it and what to do
   next, in stored text without identifiers, secrets or error text of a server.
@@ -291,8 +293,8 @@ transaction that changes the alert:
   alerts beside the Control Plane's health on Overview;
 - through `GET /installation/health`, field `alerts`, for callers with
   `policy.manage`; other callers get no such field;
-- on every enabled webhook channel: event `alert.opened`, `alert.escalated` or
-  `alert.resolved`, with the whole message in `text` and the fields in `alert`,
+- on every enabled webhook channel: event `alert.opened`, `alert.escalated`,
+  `alert.resolved` or, for several at once, `alert.summary`, with the whole message in `text` and the fields in `alert`,
   signed and retried like every other delivery;
 - by e-mail through every enabled e-mail channel: the title in the subject, then
   what happened, what follows and the next step. Any SMTP server with TLS and a
@@ -328,6 +330,31 @@ it fails a second time and no newer one waits. A webhook therefore has to accept
 `notify.channel_test` like any other event. When a message gets through again, those that wait follow at once. A
 channel that gets new settings is announced at the new place, not at the old one;
 a mail that still waits for some recipients then goes to all of the new ones.
+
+**Fewer and better messages** (`packages/registry/src/alert-messages.ts`). They hold
+for webhook and e-mail channels; the Web App shows every alert on its own, at once.
+
+- **One round, one message.** What one round of the watch finds is told together, as the
+  event `alert.summary`: the critical ones first, what is over last. Its `text` has every
+  word when it fits, else titles and next steps; `alerts` names the first ten with
+  their ids. A single change keeps its own event.
+- **Quiet hours** belong to a channel: from, to and an IANA time zone, every day, set
+  under Settings, Notifications or as `quietHours` of the channel. Warnings and their end wait
+  in `notify.alert_queue` and are told together within about 15 seconds after the quiet
+  hours. A critical alert goes out at once, with all that waits, and so does its end.
+  Break-glass messages, changes of a channel and test messages never wait. A heartbeat has no
+  quiet hours. A time zone the runtime does not know keeps nothing back.
+- **Reminders** (`alert.reminder`, also in quiet hours): an open critical alert that no owner or
+  admin acknowledged is told again after 1 hour, 3 hours later, then every 24 hours.
+  Acknowledging its notification in the Web App ends that, for everybody. An
+  acknowledgement from before it became critical does not count.
+- **The weekly message** (`notify.weekly`): Monday from 08:00 in the time zone of the
+  quiet hours, else UTC, after them if they last longer. It says that all is well, or
+  which alerts are open, and on which day the next one comes, so that its absence is
+  noticed. It goes out only while the watch and the delivery work, once per channel and
+  week (`notify.weekly_messages`), beginning with the first Monday after the channel was added.
+
+Reminders and the weekly message are the task `notify.reminders`, in a lane of its own.
 
 Alerts are **not audited** on purpose: an alert has to go out while the audit
 chain cannot be written. Names of servers and paths come from outside: characters
@@ -392,5 +419,5 @@ nothing of ExponetDB.
 - A request that waits for another one to give up a lock is not reported as stuck,
   also when that other one waits for a person (`needs_attention`).
 - Only file systems the agent is configured to report are watched.
-- **[PLANNED]** quiet hours, a summary for alerts that come
-  and go, and a weekly message that all is well.
+- An alert that keeps coming back stays open for up to an hour after its cause is gone.
+- Alerts that begin in different rounds, 15 seconds apart, are separate messages.
