@@ -352,6 +352,20 @@ func TestNoCopyOfAnotherHostsClusterStays(t *testing.T) {
 			}
 		}
 	})
+	t.Run("said of its own run only", func(t *testing.T) {
+		b := newForeignEnv(t)
+		b.control(sysid)
+		b.mustCall(OpRestoreExecute, b.job("restore.execute", restoreJobArgs(runA, 55402)))
+		rec := b.record(runA)
+		b.setUnit(rec.Unit, "failed")
+		root := b.root + "/var/lib/exponetdb-node-engine/scratch"
+		if err := errors.Join(os.Rename(root, root+"2"), os.Symlink(root+"2", root)); err != nil {
+			t.Fatal(err)
+		}
+		if st := b.status(rec); strings.Contains(str(st, "excerpt"), "could not be removed") {
+			t.Fatalf("%v", st)
+		}
+	})
 	t.Run("without its run directory", func(t *testing.T) {
 		b := left(t)
 		if err := os.RemoveAll(b.runsRoot() + "/" + runA); err != nil {

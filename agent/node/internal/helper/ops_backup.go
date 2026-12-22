@@ -1088,10 +1088,12 @@ func runStatus(ctx context.Context, h *Helper, job *verify.Job) (canon.Object, *
 	res := h.collect(rec, runDir, st)
 	if s, _ := res.Get("state"); s != canon.String("running") && s != canon.String("starting") {
 		// What is left here is looked for again every hour.
-		if left, err := h.sweepForeign(ctx, args.RunID); err != nil || left > 0 {
-			for i, m := range res {
-				if text, ok := m.Value.(canon.String); ok && m.Name == "excerpt" {
-					res[i].Value = canon.String(Redact(string(text)+"\nthe copy of this drill could not be removed yet; the helper tries again every hour", 2048))
+		if lent, err := marked(runDir, h.rootUID()); err == nil && lent {
+			if left, err := h.sweepForeign(ctx, args.RunID); err != nil || left > 0 {
+				for i, m := range res {
+					if text, ok := m.Value.(canon.String); ok && m.Name == "excerpt" {
+						res[i].Value = canon.String(Redact(string(text)+"\nthe copy of this drill could not be removed yet; the helper tries again every hour", 2048))
+					}
 				}
 			}
 		}

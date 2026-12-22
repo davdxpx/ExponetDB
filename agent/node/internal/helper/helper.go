@@ -79,6 +79,8 @@ type Helper struct {
 	// One request at a time: the effect admission and the file preconditions
 	// are not raced by another request.
 	mu sync.Mutex
+	// sweeps counts the passes that looked for left copies (foreign.go).
+	sweeps int
 }
 
 func (h *Helper) trust() (*Trust, error) { return LoadTrust(h.TrustPath, h.TrustOwner) }

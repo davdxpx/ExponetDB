@@ -320,7 +320,7 @@ const SweepEvery = time.Hour
 // one stopped.
 var sweepStep = 5 * time.Second
 
-const maxSweeps = 120
+const maxSweeps = 12
 
 // copyLeft: no drill by entry starts beside a copy that should be gone.
 const copyLeft = "a copy of an earlier drill is still on this host and could not be removed yet; the helper tries again every hour"
@@ -376,6 +376,12 @@ func (h *Helper) sweepForeign(ctx context.Context, only string) (int, error) {
 		}
 	}
 	left := 0
+	if only == "" && len(names) > 0 {
+		// Another one comes first each time, so a copy that takes a whole pass holds up none for good.
+		h.sweeps++
+		first := h.sweeps % len(names)
+		names = append(names[first:len(names):len(names)], names[:first]...)
+	}
 	for _, name := range names {
 		if !runIDRE.MatchString(name) {
 			continue

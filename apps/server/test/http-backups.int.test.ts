@@ -2959,12 +2959,61 @@ describe('a drill on another machine (ADR-0044)', () => {
     expect(host.calls).toContain('restore.execute@2')
     // The copy may still be on that disk until someone says that the server is gone.
     expect(await left()).toBe(true)
+    expect(other.host.calls.filter((call) => call === 'restore.discard@1')).toHaveLength(1)
     await sql(
       `UPDATE registry.servers SET state = 'retired', retired_at = now(),
               retired_by_operation_id = (SELECT max(operation_id) FROM operations.operations) WHERE server_id = $1`,
       other.serverId,
     )
     expect(await left()).toBe(false)
+    await node.stop()
+  })
+
+  it('clears the copy through the new node when the same server is enrolled again', async () => {
+    const { w, node } = await setup('nonprod')
+    await scheduleOnly(w)
+    await adopt(w)
+    await refresh(w)
+    const other = await secondNode()
+    const policyPath = `/api/v1/clusters/${w.clusterId}/backup-policy`
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    await planAndApply(policyPath, { ...POLICY, drillNodeId: other.node.nodeId })
+    // The name survives a policy without a drill node, and an agent that reports no cluster.
+    await planAndApply(policyPath, { ...POLICY, drillNodeId: null })
+    const sql = (text: string, id: string) =>
+      db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query(text, [id])
+      })
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    await sql(`UPDATE nodes.nodes SET clusters = '[]' WHERE node_id = $1`, node.nodeId)
+    await planAndApply(policyPath, { ...POLICY, drillNodeId: other.node.nodeId })
+    await drillPass(night())
+    await drive()
+    await sql(
+      `UPDATE backups.restores SET state = 'ready', discarded_at = NULL WHERE cluster_id = $1`,
+      w.clusterId,
+    )
+    await other.node.stop()
+    await sql(`UPDATE nodes.nodes SET state = 'revoked' WHERE node_id = $1`, other.node.nodeId)
+
+    const calls: string[] = []
+    const again = await simulatedNode(
+      db,
+      keyring,
+      { ...w, serverId: other.serverId },
+      answer({ ...other.host, calls }),
+      { holdsNoCluster: true },
+    )
+    again.start()
+    await planAndApply(policyPath, { ...POLICY, drillNodeId: again.nodeId })
+    await age(w)
+    await drillPass(systemClock.nowMs())
+    await drive()
+    expect(calls).toContain('restore.discard@1')
+    expect((await read('restores')).restores[0].state).toBe('discarded')
+    await again.stop()
     await node.stop()
   })
 

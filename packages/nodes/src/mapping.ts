@@ -183,7 +183,10 @@ export async function mapDrillNode(
 }
 
 /** What the agents of the cluster's own server say about it now, or said before they were replaced. */
-async function lastReport(q: Queryable, cluster: MappableCluster): Promise<ServedNode['clusters']> {
+async function lastReport(
+  q: Queryable,
+  cluster: Pick<MappableCluster, 'serverId' | 'systemIdentifier'>,
+): Promise<ServedNode['clusters']> {
   const { rows } = await q.query(
     'nodes.mapping.last_report',
     `SELECT clusters FROM nodes.nodes WHERE server_id = $1 AND clusters @> $2::jsonb
@@ -197,7 +200,11 @@ async function lastReport(q: Queryable, cluster: MappableCluster): Promise<Serve
 
 /** The cluster's name on its own server where an agent reports exactly one, else null. */
 export async function reportedLocalName(q: Queryable, clusterId: string): Promise<string | null> {
-  const clusters = await lastReport(q, await mappable(q, clusterId))
+  const cluster = await getCluster(q, clusterId)
+  if (cluster === undefined || cluster.serverId === null || cluster.systemIdentifier === null)
+    return null
+  const { serverId, systemIdentifier } = cluster
+  const clusters = await lastReport(q, { serverId, systemIdentifier })
   return clusters.length === 1 ? (clusters[0]?.localName ?? null) : null
 }
 

@@ -328,7 +328,8 @@ write ([`node-runbook.md` §11](../12-operations/node-runbook.md#11-a-machine-fo
 - No copy stays: the run empties its directory before it reports its end, and the node's helper removes what a
   kill or a power loss left, at its start and every hour. A copy it cannot remove refuses the next drill there,
   and the run's status says so.
-- A machine that was given up with a recorded copy does not hold up the drills elsewhere. `restore_scratch_left`
+- A server that is enrolled again gets the discard of its old copy through its new node. A machine that was given
+  up with a recorded copy does not hold up the drills elsewhere. `restore_scratch_left`
   stays open until the server is retired in the registry, which says that its disk is gone.
 - `restore.verify@1` is refused there.
 - A recovery never runs there.

@@ -207,9 +207,9 @@ async function clearLeft(
         AND NOT (o.state = 'needs_attention' AND a.actor_kind <> 'system'
                  AND a.state IN ('queued', 'awaiting_approval'))
       WHERE x.cluster_id = $1 AND x.purpose = 'drill' AND x.state NOT IN ('discarded', 'promoted')
-        -- A node that was given up answers no discard any more.
-        AND NOT EXISTS (SELECT 1 FROM nodes.nodes n WHERE n.node_id = x.node_id
-                           AND n.state IN ('revoked', 'decommissioned', 'binding_failed'))
+        -- Where the node was given up and no newer one is on its server, nobody answers a discard.
+        AND EXISTS (SELECT 1 FROM nodes.nodes n JOIN nodes.nodes l ON l.server_id = n.server_id
+                     WHERE n.node_id = x.node_id AND l.state NOT IN ('revoked', 'decommissioned', 'binding_failed'))
         AND o.actor_kind = 'system' AND o.apply_outcome IS DISTINCT FROM 'not_applied'
         -- An unknown start is asked again by the operation itself; then its drill ends and discards.
         -- One whose verification ended in an error may still be verified again by a person while
@@ -273,11 +273,10 @@ async function scheduleOne(
   if (obstacle !== undefined) throw new DrillRefused(obstacle)
   // Asked before a verification starts: an agent that cannot count what it restored gets none.
   // One that cannot cancel a run could not be held to the time limit.
-  const { node } = await drillNodeFor(tx, clusterId, nowMs, [
+  await drillNodeFor(tx, clusterId, nowMs, [
     ...(RUN_CAPABILITIES['restore.drill'] ?? []),
     'run.cancel@1',
   ])
-  if (await copyLeftOn(tx, clusterId, node.serverId)) throw new DrillRefused('scratch_left')
   // One repository that cannot be restored from now never keeps the others from their drill.
   for (const repository of await repositoriesInTurn(tx, clusterId, facts.attempts)) {
     const outcome = await drillFrom(tx, context, clusterId, repository, facts, nowMs)
@@ -412,20 +411,20 @@ async function obstacleOf(tx: Tx, clusterId: string): Promise<string | undefined
   }
   if (rows.some((row) => row.json('own') === true)) return 'cluster_busy'
   if (rows.length > 0) return 'elsewhere'
-  return undefined
-}
-
-/** A copy of an earlier drill still on that server's disk: another one beside it could fill the volume. */
-async function copyLeftOn(tx: Tx, clusterId: string, serverId: string): Promise<boolean> {
-  const { rows } = await tx.query(
+  // A copy of an earlier drill still on the disk the next one would use: beside it the volume could fill.
+  const { rows: left } = await tx.query(
     'backups.scheduled_drill.left',
     `SELECT 1 AS one FROM backups.restores x JOIN nodes.nodes n ON n.node_id = x.node_id
        LEFT JOIN operations.operations o ON o.operation_id = x.operation_id
       WHERE x.cluster_id = $1 AND x.purpose = 'drill' AND x.state NOT IN ('discarded', 'promoted')
-        AND n.server_id = $2 AND o.apply_outcome IS DISTINCT FROM 'not_applied' LIMIT 1`,
-    [clusterId, serverId],
+        AND n.server_id = coalesce(
+              (SELECT d.server_id FROM backups.policies p JOIN nodes.nodes d ON d.node_id = p.body ->> 'drillNodeId'
+                WHERE p.cluster_id = $1 AND p.state = 'active'),
+              (SELECT c.server_id FROM registry.clusters c WHERE c.cluster_id = $1))
+        AND o.apply_outcome IS DISTINCT FROM 'not_applied' LIMIT 1`,
+    [clusterId],
   )
-  return rows.length > 0
+  return left.length > 0 ? 'scratch_left' : undefined
 }
 
 interface DrillRepository {

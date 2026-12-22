@@ -563,19 +563,18 @@ function DrillCompared({ comparison }: { readonly comparison: Drill['comparison'
           <UntrustedName name={detail} />
         </li>
       )}
-      <li className="list-none text-foreground-light">
-        {t(
-          host === 'source'
-            ? 'wave9.list.drill.sameServer'
-            : provesServerLoss === undefined
-              ? 'wave9.list.drill.otherServer'
-              : provesServerLoss
-                ? 'wave9.list.drill.otherServerProof'
-                : 'wave9.list.drill.otherServerDisk',
-        )}
-      </li>
+      <li className="list-none text-foreground-light">{placeText(host, provesServerLoss)}</li>
     </ul>
   )
+}
+
+/** Where a drill ran, and what that proves about the loss of the cluster's server. */
+function placeText(host: 'source' | 'other', provesServerLoss: boolean | undefined): string {
+  if (host === 'source') return t('wave9.list.drill.sameServer')
+  if (provesServerLoss === undefined) return t('wave9.list.drill.otherServer')
+  return provesServerLoss
+    ? t('wave9.list.drill.otherServerProof')
+    : t('wave9.list.drill.otherServerDisk')
 }
 
 function DrillsTable({ drills }: { readonly drills: readonly Drill[] }): ReactNode {
