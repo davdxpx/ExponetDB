@@ -62,8 +62,8 @@ export interface AppliedMigration {
   /**
    * Completed by `migration.resume`, and nothing proves that the schema stayed as it was between
    * the interruption and the resume: no snapshot the interrupted operation took shows the partial
-   * schema the resume plan started from. A second resume that had got further than the first
-   * operation finds none either.
+   * schema the resume plan started from. A migration that was resumed more than once is never
+   * proven: the first operation's snapshot says nothing about what an earlier resume did.
    */
   readonly unproven: boolean
   /** The status of its latest verification, `null` when it never had one. */
@@ -123,6 +123,10 @@ export function followMigrations(
   return states
 }
 
+/** A plan's content as jsonb; an escaped NUL, which jsonb refuses, is replaced (VC-056). */
+const CONTENT = (alias: string) =>
+  `(replace(${alias}.body, '\\u0000', '\\ufffd')::jsonb -> 'content')`
+
 /** The expected schema's chain of a target, or `undefined` without a baseline. */
 export async function expectedChain(
   q: Queryable,
@@ -136,13 +140,21 @@ export async function expectedChain(
             m.reverted_at IS NOT NULL AS reverted,
             CASE WHEN o.kind = 'migration.resume' THEN NOT EXISTS (
               SELECT FROM operations.plan_bodies p
-                CROSS JOIN LATERAL (SELECT p.body::jsonb -> 'content' AS content) c
+                CROSS JOIN LATERAL (SELECT ${CONTENT('p')} AS content OFFSET 0) c
                 JOIN observation.schema_snapshots x
                   ON x.target_id = m.target_id AND x.generation = m.generation
                  AND x.purpose = 'migration' AND x.complete
                  AND x.operation_id = c.content -> 'resume' ->> 'originalOperationId'
                  AND x.fingerprint = c.content -> 'expectedState' ->> 'schemaFingerprint'
-               WHERE p.plan_id = o.plan_id) ELSE false END AS unproven, v.status AS verification,
+               WHERE p.plan_id = o.plan_id
+                 AND NOT EXISTS (
+                   SELECT FROM operations.operations o2
+                     JOIN operations.plans p2 ON p2.plan_id = o2.plan_id AND p2.target_id = m.target_id
+                     JOIN operations.plan_bodies b2 ON b2.plan_id = o2.plan_id
+                    WHERE o2.kind = 'migration.resume' AND o2.operation_id <> o.operation_id
+                      AND o2.apply_outcome NOT IN ('not_started', 'not_applied')
+                      AND ${CONTENT('b2')} -> 'resume' ->> 'originalOperationId' = x.operation_id)
+              ) ELSE false END AS unproven, v.status AS verification,
             COALESCE(s.started_at > b.established_at, false) AS started_after_baseline
        FROM migrations.ledger_mirror m
        JOIN observation.schema_baselines b ON b.baseline_id = $3

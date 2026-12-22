@@ -309,6 +309,15 @@ describe('a migration that stopped part-way and was resumed', () => {
     expect((await check(t)).check.status).toBe('clean')
   })
 
+  it('is not adopted when no snapshot of the interruption was kept', async () => {
+    keep = false
+    const { t, id } = await stopped('exp-o', 'o_one').finally(() => {
+      keep = true
+    })
+    await resume(t, id)
+    expect((await check(t)).check.status).toBe('drifted')
+  })
+
   it('does not hide what somebody changed by hand while it stood still', async () => {
     const { t, id } = await stopped('exp-l', 'l_one')
     await byHand(t, 'CREATE TABLE public.l_hand (id int)', 'GRANT SELECT ON public.l_one TO PUBLIC')
@@ -330,6 +339,55 @@ describe('a migration that stopped part-way and was resumed', () => {
     expect(drifted(await check(t))).toEqual(
       expect.arrayContaining(['public.l_hand', 'public.l_one']),
     )
+  })
+})
+
+describe('a migration that was resumed twice', () => {
+  /** Runs `work` while another session holds a lock or an old snapshot. */
+  async function held<T>(t: Target, statements: readonly string[], work: () => Promise<T>) {
+    const holder = await superuserClient(pg17, t.database)
+    try {
+      for (const s of statements) await holder.query(s)
+      return await work()
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined)
+      await holder.end()
+    }
+  }
+  const resumeAt = async (t: Target, id: string, cleanup: boolean) =>
+    w.apply(
+      await w.h.serve.transaction('test.expected.resume_twice', (tx) =>
+        planMigrationResume(tx, w.ctx, w.a, t.record.targetId, id, cleanup ? { cleanup } : {}),
+      ),
+    )
+
+  it('is not adopted when what the first resume did was undone by hand', async () => {
+    const t = await w.registerTarget('exp-n', 'nonprod')
+    await apply(t, 'n_one')
+    const id = w.ulid()
+    const plan = await w.plan(t, {
+      bundles: [
+        w.bundle({
+          id,
+          name: 'three-steps',
+          transactional: false,
+          verify: checks('n_side', true),
+          up: 'CREATE TABLE public.n_side (id int);\nALTER TABLE public.n_one SET (fillfactor = 70);\nCREATE INDEX CONCURRENTLY n_idx ON public.n_one (id);\n',
+        }),
+      ],
+    })
+    const lock = ['BEGIN', 'LOCK TABLE public.n_one IN SHARE UPDATE EXCLUSIVE MODE']
+    expect(await held(t, lock, () => w.apply(plan))).toMatchObject({
+      applyOutcome: 'partially_applied',
+    })
+    const snapshot = ['BEGIN ISOLATION LEVEL REPEATABLE READ', 'SELECT 1']
+    expect(await held(t, snapshot, () => resumeAt(t, id, false))).toMatchObject({
+      applyOutcome: 'partially_applied',
+    })
+    // Back to the schema of the first interruption: its snapshot alone would vouch for the resume.
+    await byHand(t, 'DROP INDEX public.n_idx', 'ALTER TABLE public.n_one RESET (fillfactor)')
+    expect(await resumeAt(t, id, false)).toMatchObject({ state: 'succeeded' })
+    expect((await check(t)).check.status).toBe('drifted')
   })
 })
 

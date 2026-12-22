@@ -265,7 +265,8 @@ reports the migration's own change with the rest. Before this, the next
 verified migration recorded the live schema, out-of-band `GRANT ... TO
 PUBLIC` included, as expected: the critical finding was resolved `cleared`
 with nothing accepted. A baseline that adopts a schema as it is (the legacy
-import, `baseline:<slug>`) names no starting fingerprint and is unchanged.
+import, `baseline:<slug>`) names no starting fingerprint and is unchanged,
+except after an interrupted migration without proof (2026-12-22, below).
 Proven by `packages/diagnostics/test/diagnostics.int.test.ts` ("the expected
 schema after a verified migration") and
 `packages/migrations-engine/test/recovery.int.test.ts` (the kinds pass it).
@@ -318,7 +319,7 @@ refused as `drift_open`, and added its own objects to the findings.
 - **A resumed migration** is adopted only when nothing changed while it stood
   still: the worker stores a snapshot when a migration stops part-way, and the
   partial schema the resume starts from must be that one. Without the snapshot,
-  or after a second resume that had got further, the target stays `drifted`
+  or when it was resumed more than once, the target stays `drifted`
   until a person accepts it; the re-verification of a legacy import
   (`baseline:<slug>`) does not adopt it either. Before this, everything done by hand between the
   interruption and the resume was adopted with it.
