@@ -33,6 +33,7 @@ import {
 import {
   APPROVAL_WINDOW_SECONDS,
   approvalWindowStart,
+  LEDGER_SETTLED_KINDS,
   type PlanRecord,
 } from '@exponetdb/operations'
 import { planBreakGlass, planGrantStatus } from '@exponetdb/registry'
@@ -941,13 +942,6 @@ export function decisionsOf(value: unknown): OperationApproval['decisions'] {
   return out
 }
 
-/** The kinds whose unknown outcome the target's ledger settles when a worker reads it again. */
-const FOUND_OUT_BY_LEDGER: readonly string[] = [
-  'migration.apply',
-  'migration.resume',
-  'migration.baseline',
-]
-
 /**
  * Whether the operation a queued one waits for is stuck (maturation AGT,
  * L3): `needs_attention` keeps its domains until a person resolves it. Only a
@@ -969,7 +963,7 @@ async function blockingOf(
                WHERE m.operation_id = o.operation_id AND m.error_code = 'MIGRATION_INCOMPLETE'
             ) AS checked_again
        FROM operations.operations o WHERE o.operation_id = $1`,
-    [operationId, FOUND_OUT_BY_LEDGER],
+    [operationId, LEDGER_SETTLED_KINDS],
   )
   const state = rows[0]?.text('state')
   if (!isId('op', operationId)) return undefined
@@ -1051,7 +1045,7 @@ export function resolutionOfOperation(o: {
       if (
         o.applyOutcome === 'unknown' &&
         o.incomplete !== true &&
-        FOUND_OUT_BY_LEDGER.includes(o.kind)
+        LEDGER_SETTLED_KINDS.includes(o.kind)
       ) {
         return {
           kind: 'ask_human',

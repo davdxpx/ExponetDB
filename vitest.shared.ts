@@ -105,7 +105,7 @@ export const e2eConfig = defineConfig({
 // disposable PostgreSQL clusters on this host (tooling/dev/node-clusters.sh),
 // as root, with EXDB_TEST_PG_URL for the Control Store. Never skipped: without
 // root, EXDB_NODE_CLUSTERS or EXDB_NODE_E2E_AGENT_USER they fail. Only run
-// where such a host is provided (the CI job node-pg, local-development.md §5b).
+// where such a host is provided (the CI job node-host-scenarios, local-development.md §5b).
 export const hostConfig = defineConfig({
   ...sharedConfig,
   test: {

@@ -37,8 +37,8 @@ import { organization, placeTarget } from './support/node-world.ts'
  *
  * A host test (vitest.host.config.ts): needs root (the helper),
  * EXDB_NODE_CLUSTERS and EXDB_NODE_E2E_AGENT_USER (an OS user the clusters
- * map to exponetdb_node) and fails without them; CI runs it in the job that
- * creates those clusters (node-pg). The restart and the failed-unit read run
+ * map to exponetdb_node) and fails without them; CI runs it as the scenario
+ * `capabilities` of the job node-host-scenarios. The restart and the failed-unit read run
  * only on a host with systemd as PID 1.
  */
 

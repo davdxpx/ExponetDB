@@ -453,13 +453,16 @@ it logs `operations.claim_paused` once with the reason and
 it already runs finishes.
 
 **[DECIDED]** (verification campaign fix VC-058, VC-007, 2026-11-02; the first
-wait shortened from five minutes on 2026-12-22) An
+wait of migrations shortened on 2026-12-22) An
 operation in `needs_attention` whose apply outcome is `unknown` is claimed
-again 30 seconds after it last changed, and its kind's read-only
+again five minutes after it last changed, a `migration.apply`,
+`migration.resume` or `migration.baseline` after 30 seconds (one read of the
+target's ledger settles them; a look that asks a node can hold the worker for
+minutes when the node does not answer). Its kind's read-only
 `reconcile` runs again (never the change): `applied` moves it to
 `verifying` and on, `not_applied` ends it `failed` / `not_applied`, and
 `unknown` leaves it as it was, unleased, for the next attempt; the wait doubles with every claim
-(a takeover counts too, so the first wait after a lost worker is a minute), up to six hours. For a
+(a takeover counts too, so the first wait after a lost worker is twice as long), up to six hours. For a
 migration the target's ledger decides, so a lost COMMIT reply followed by a
 target restart reconciles once the target answers.
 

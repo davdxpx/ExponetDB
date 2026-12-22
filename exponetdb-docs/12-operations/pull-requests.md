@@ -99,13 +99,23 @@ runners (unchanged), plus:
   Documentation only means `exponetdb-docs/**` (except the shipped
   `node-runbook.md`), top-level Markdown (except `THIRD_PARTY_NOTICES.md`),
   the issue forms, the PR template and `labels.yml`. Then the heavy jobs
-  (PostgreSQL, browser, image, Go, node host, backup lab, host scenarios)
-  are skipped. The TypeScript job always runs: its unit tests read the
-  documentation (gate records, metrics, limits, third-party register). A
+  (PostgreSQL, browser, image, MCP lab, Go, node host, backup lab, host
+  scenarios) are skipped. The TypeScript and unit test jobs always run: the
+  unit tests read the documentation (gate records, metrics, limits, third-party register). A
   push to `main` always runs everything, and an unreadable diff counts as
   code.
 - **`workflows`**: a pinned actionlint over every workflow (with the
   runner's shellcheck for every `run:` script) and the parse of `labels.yml`.
+- **Parts** (2026-12-22). A check that is long because it is many suites runs
+  in parts on runners of their own, so a pull request waits for the longest
+  part, not for the sum: the unit tests (`unit`: the Web App in two shards,
+  every other package), the integration tests (`postgres`: the server, the
+  migration engine, every other package; each part with its own PostgreSQL
+  servers), the lab suites (`image`, `mcp-lab`) and the host scenarios. The
+  last part of a split is written as an exclusion, so a new package runs
+  without a change to `ci.yml`, and `tooling/test/workflows.test.ts` fails
+  when a part, a lab file or a host scenario is left out. Locally
+  `bun run test` and `bun run test:integration` still run everything.
 - **Cache**: only Bun's download cache, keyed on `bun.lock`.
   `bun install --frozen-lockfile` checks every package against the lockfile's
   integrity hashes, and GitHub never shows a pull request's cache to `main`.
