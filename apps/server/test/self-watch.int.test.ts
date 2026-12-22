@@ -70,6 +70,8 @@ let node: SimulatedNode
 /** Whether the simulated storage and archiver can be read. */
 let storageReadable = true
 let archiveReadable = true
+/** Whether the agent's privileged helper answers. */
+let helperRuns = true
 
 const HOUR = 3_600_000
 const worker = () => storeOf(db, 'exdb_worker')
@@ -100,6 +102,7 @@ function answer(capability: string): JsonObject | NodeFailure {
           }
         : new NodeFailure([], 'the archiver view is not readable')
     case 'backup.list@1':
+      if (!helperRuns) return new NodeFailure([], 'the helper cannot be reached')
       return storageReadable
         ? {
             engineVersion: '2.60.0',
@@ -358,6 +361,7 @@ async function deliver() {
 beforeEach(async () => {
   storageReadable = true
   archiveReadable = true
+  helperRuns = true
   node.refusing = undefined
   await node.heartbeat()
   await refreshAndWatch()
@@ -423,10 +427,12 @@ describe('known silent failures raise an alert that says what to do', () => {
 
   it('a job ExponetDB runs by itself that does not succeed any more', async () => {
     archiveReadable = false
+    helperRuns = false
     await refreshAndWatch()
+    // The agent answered that its helper is gone: not a word about the storage.
     expect(await openCodes()).toEqual([])
     await refreshAndWatch()
-    expect(await openCodes()).toEqual(['capability_failing'])
+    expect(new Set(await openCodes())).toEqual(new Set(['capability_failing']))
   })
 
   it('an agent that stops to answer explains what follows from it: one alert', async () => {
@@ -631,7 +637,7 @@ describe('the alarm path', () => {
         .toEqual(expect.arrayContaining(['self.watch', 'notify.deliver']))
       // Its first round begins to settle, and leaves that for whichever worker takes the next.
       const watch = (await finished()).find((t) => t.task === 'self.watch')
-      expect(watch?.lastReason).toMatch(/^settling_\d{13}$/)
+      expect(watch?.lastReason).toMatch(/^watching_since_\d{13}$/)
       expect((await finished()).map((t) => t.task)).not.toContain('backups.catalog_refresh')
     } finally {
       release()

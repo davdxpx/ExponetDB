@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  AUDIT_BROKEN_KEY,
   duration,
   evaluateWatch,
   type NodeFacts,
@@ -84,9 +85,9 @@ function facts(over: Partial<WatchFacts> = {}): WatchFacts {
         failuresInARow: 0,
         hangingForMs: null,
         failuresTolerated: 12,
-        auditBroken: false,
       },
     ],
+    audit: { broken: false, provenSince: false },
     openKeys: new Set(),
     ...over,
   }
@@ -282,6 +283,22 @@ describe('the self-watch', () => {
       expect(codes({ ...f, nowMs: NOW + 30 * SECOND })).toEqual(['gateway_down'])
     })
 
+    it('a job that ran out behind a long one is not unanswered', () => {
+      const ranOut = { expiredUnfetchedMs: NOW - MINUTE }
+      expect(codes(facts({ nodes: [node({ ...ranOut, jobRunning: true })] }))).toEqual([])
+      expect(codes(facts({ nodes: [node(ranOut)] }))).toEqual(['node_jobs_unanswered'])
+    })
+
+    it('after an outage a list gets the time to be read again', () => {
+      const old = { repositories: [repository({ lastReadMs: NOW - HOUR })] }
+      const recent = NOW - 5 * MINUTE
+      expect(codes(facts(old))).toEqual(['backup_list_stale'])
+      expect(codes(facts({ ...old, watchingSinceMs: recent }))).toEqual([])
+      expect(codes(facts({ ...old, nodes: [node({ lastHelloMs: recent })] }))).toEqual([])
+      const gateway = { lastSeenMs: NOW, liveSinceMs: recent, crashes: 0 }
+      expect(codes(facts({ ...old, gateway }))).toEqual([])
+    })
+
     it('an agent that just came back is not blamed for the jobs that waited for it', () => {
       const back = node({ waitingJobSinceMs: NOW - 10 * MINUTE, lastHelloMs: NOW - 20 * SECOND })
       expect(codes(facts({ nodes: [back] }))).toEqual([])
@@ -429,17 +446,11 @@ describe('the self-watch', () => {
   })
 
   it('a background task that fails or hangs, with what stops', () => {
-    const task = { failuresInARow: 0, hangingForMs: null, failuresTolerated: 3, auditBroken: false }
+    const task = { failuresInARow: 0, hangingForMs: null, failuresTolerated: 3 }
     const f = facts({
       tasks: [
         { ...task, task: 'notify.deliver', failuresInARow: 3 },
         { ...task, task: 'drift.schedule', hangingForMs: 20 * MINUTE },
-        {
-          ...task,
-          task: 'audit.verify_full',
-          failuresInARow: 1,
-          auditBroken: true,
-        },
         { ...task, task: 'plans.expire', failuresInARow: 2 },
         // The check could not run: not a word about the log itself.
         { ...task, task: 'audit.verify_incremental', failuresInARow: 1 },
@@ -448,8 +459,17 @@ describe('the self-watch', () => {
     expect(evaluateWatch(f).conditions).toMatchObject([
       { severity: 'warning', consequence: 'Alerts are not sent to the outside.' },
       { severity: 'warning', title: 'The background task drift.schedule hangs.' },
-      { severity: 'critical', title: 'The audit log of ExponetDB was changed or damaged.' },
     ])
+  })
+
+  it('a broken audit log stays an alert until a check of the whole log passes', () => {
+    const broken = facts({ audit: { broken: true, provenSince: false } })
+    expect(only(broken)).toMatchObject({ key: AUDIT_BROKEN_KEY, severity: 'critical' })
+    const openKeys = new Set([AUDIT_BROKEN_KEY])
+    // The hourly check from the newest checkpoint passes, or fails for another reason.
+    expect(evaluateWatch(facts({ openKeys }))).toEqual({ conditions: [], undecided: openKeys })
+    const proven = facts({ openKeys, audit: { broken: false, provenSince: true } })
+    expect(evaluateWatch(proven)).toEqual({ conditions: [], undecided: new Set() })
   })
 
   it('every text fits the store and names cause, consequence and next step', () => {

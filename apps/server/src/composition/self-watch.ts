@@ -2,6 +2,7 @@ import type { ChainFailureReason } from '@exponetdb/audit'
 import { nextRun, parseCron } from '@exponetdb/backups'
 import { databaseNowMs, HEARTBEAT_STALE_SECONDS, type Queryable } from '@exponetdb/control-store'
 import {
+  AUDIT_BROKEN_KEY,
   AUTOMATIC_CAPABILITIES,
   type CapabilityRunFacts,
   type DrillFacts,
@@ -67,6 +68,7 @@ export async function readWatchFacts(q: Queryable, input: WatchInput): Promise<W
     drills: await readDrills(q),
     operations: await readOperations(q),
     tasks: await readTasks(q, input.tasks),
+    audit: await readAudit(q),
     openKeys: await readOpenKeys(q),
   }
 }
@@ -183,7 +185,8 @@ async function readNodes(q: Queryable): Promise<NodeFacts[]> {
       newestStatement: statement === undefined ? null : jobFacts(statement),
       waitingJobSinceMs: msOrNull(row, 'waiting'),
       expiredUnfetchedMs:
-        unfetchedMs !== null && (newestCompleted === null || newestCompleted < unfetchedMs)
+        unfetched !== undefined &&
+        (newestCompleted === null || newestCompleted < ms(unfetched, 'created'))
           ? unfetchedMs
           : null,
       jobRunning: row.bool('running'),
@@ -251,15 +254,18 @@ async function readRepositories(q: Queryable): Promise<RepositoryFacts[]> {
                         AND k.divergence = 'none' AND k.finished_at IS NOT NULL
                       ORDER BY k.started_at DESC LIMIT 15) b) AS backups
        FROM backups.repositories r JOIN registry.clusters c USING (cluster_id)
-       -- The last read the storage answered. A job that expired, was refused or lost its worker
-       -- says nothing about the storage; when only such reads follow, the list gets stale.
+       -- The last read the storage answered: a listing, or the helper's word about the storage. A
+       -- job that expired, was refused, was interrupted or found no helper says nothing about the
+       -- storage: that is capability_failing, and when only such reads follow the list gets stale.
        LEFT JOIN LATERAL (
          SELECT x.outcome, x.error_code, x.observed_at FROM backups.reconciliations x
           WHERE x.repository_id = r.repository_id AND x.observed_at > clock_timestamp() - interval '7 days'
             AND (x.outcome <> 'failed' OR x.error_code = 'RESTORE_TARGET_MISMATCH'
                  OR EXISTS (SELECT FROM nodes.jobs j
                              WHERE j.job_id = x.job_id AND j.state = 'completed'
-                               AND j.node_signature_valid AND j.outcome IN ('succeeded', 'failed')))
+                               AND j.node_signature_valid
+                               AND (j.outcome = 'succeeded' OR j.outcome = 'failed' AND j.completion ->> 'outputExcerpt'
+                                    ~ '^helper refused \\((repository_unreadable|repository_missing)\\): ')))
           ORDER BY x.observed_at DESC LIMIT 1) a ON true
       WHERE r.state <> 'retired' AND r.ownership <> 'external' AND c.state <> 'retired'
       ORDER BY r.repository_id LIMIT 500`,
@@ -378,7 +384,7 @@ async function readOperations(q: Queryable): Promise<WatchFacts['operations']> {
 }
 
 /** What the audit chain check fails with when the chain is wrong (packages/audit verify.ts). */
-const CHAIN_FAILURES: ReadonlySet<string> = new Set([
+const CHAIN_FAILURES = [
   'anchor_missing',
   'checkpoint_mismatch',
   'sequence_gap',
@@ -387,12 +393,25 @@ const CHAIN_FAILURES: ReadonlySet<string> = new Set([
   'invalid_event',
   'columns_mismatch',
   'hash_mismatch',
-] satisfies ChainFailureReason[])
+] satisfies ChainFailureReason[]
+
+async function readAudit(q: Queryable): Promise<WatchFacts['audit']> {
+  const { rows } = await q.query(
+    'self_watch.audit',
+    `SELECT coalesce(bool_or(t.last_outcome = 'failed' AND t.last_reason = ANY ($1::text[])), false) AS broken,
+            coalesce(bool_or(t.task = 'audit.verify_full' AND t.last_outcome = 'succeeded'
+              AND t.last_started_at > (SELECT a.opened_at FROM notify.alerts a
+                                        WHERE a.state = 'open' AND a.dedup_key = $2)), false) AS proven
+       FROM control.maintenance_tasks t WHERE t.task IN ('audit.verify_incremental', 'audit.verify_full')`,
+    [[...CHAIN_FAILURES], AUDIT_BROKEN_KEY],
+  )
+  return { broken: rows[0]?.bool('broken') ?? false, provenSince: rows[0]?.bool('proven') ?? false }
+}
 
 async function readTasks(q: Queryable, watched: readonly WatchedTask[]): Promise<TaskFacts[]> {
   const { rows } = await q.query(
     'self_watch.tasks',
-    `SELECT task, consecutive_failures, last_outcome, last_reason,
+    `SELECT task, consecutive_failures,
             CASE WHEN lease_owner IS NOT NULL AND lease_expires_at > clock_timestamp()
                  THEN extract(epoch FROM clock_timestamp() - last_started_at)::float8 * 1000 END AS running
        FROM control.maintenance_tasks WHERE task = ANY ($1::text[]) ORDER BY task`,
@@ -408,10 +427,6 @@ async function readTasks(q: Queryable, watched: readonly WatchedTask[]): Promise
         task: task.name,
         failuresInARow: row.int('consecutive_failures'),
         hangingForMs: over > 0 ? over : null,
-        auditBroken:
-          task.name.startsWith('audit.verify') &&
-          row.textOrNull('last_outcome') === 'failed' &&
-          CHAIN_FAILURES.has(row.textOrNull('last_reason') ?? ''),
         failuresTolerated: failuresTolerated(task),
       },
     ]

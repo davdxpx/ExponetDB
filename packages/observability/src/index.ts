@@ -48,6 +48,7 @@ export {
 } from './metrics.ts'
 export { containsSecretPattern, redactText, SECRET_PATTERNS, type SecretPattern } from './redact.ts'
 export {
+  AUDIT_BROKEN_KEY,
   AUTOMATIC_CAPABILITIES,
   type CapabilityRunFacts,
   type DrillFacts,

@@ -13,6 +13,7 @@ import type { Runtime } from './runtime.ts'
  * it ends; the refresh of the backup catalog only reads, holds no exclusivity domain and has to
  * run meanwhile, because a storage that can no longer be read is alerted within minutes
  * (self-observability.md §8). The common loop still claims it when it is free: the lease decides.
+ * Only for kinds without an effect: both loops are one owner, so a lapsed lease can change loops.
  */
 const MEANWHILE: ReadonlySet<string> = new Set(['backup.catalog.refresh'])
 

@@ -94,6 +94,9 @@ const HOUR = 3600
 /** The lease a maintenance task is claimed with, renewed while it runs (STB-08). */
 export const TASK_LEASE_SECONDS = 300
 const TASK_RENEW_MS = 60_000
+/** A worker that was killed must not keep the alarm path (below) for the full lease. */
+const ALARM_LEASE_SECONDS = 90
+const ALARM_RENEW_MS = 20_000
 /**
  * How long a task may run before readiness says it hangs (STB-08). A task is never abandoned or
  * run twice for running long: its lease is renewed while its worker lives, and the overrun is
@@ -235,12 +238,14 @@ async function rewrap(ctx: TaskContext): Promise<string | undefined> {
 
 /** A watch that did not run for this long starts over: what it finds is judged after it settled. */
 const WATCH_GAP_MS = 60_000
-const SETTLING = /^settling_([1-9][0-9]{12})$/
+const WATCHING_SINCE = /^watching_since_([1-9][0-9]{12})$/
+/** How long the end of a gap matters: until a list that was not read since is called stale. */
+const GAP_REMEMBERED_MS = WATCH_LIMITS.listStaleMs + 5 * 60_000
 
 /**
  * Since when the watch runs without a gap, in database time (no worker ran, or the Control Store was
- * away: every heartbeat is old then, and nothing is gone). While it settles, the task's reason
- * carries the end of the gap, so another worker that takes the next round settles with it.
+ * away: every heartbeat is old then, and nothing is gone). While it matters, the task's reason
+ * carries the end of the gap, so another worker that takes the next round knows it too.
  */
 async function watchingSince(ctx: TaskContext, nowMs: number): Promise<number> {
   const last = (await taskStates(ctx.store)).find((t) => t.task === SELF_WATCH)
@@ -248,7 +253,7 @@ async function watchingSince(ctx: TaskContext, nowMs: number): Promise<number> {
   if (finished === undefined || nowMs - finished > WATCH_GAP_MS || last?.lastOutcome === 'failed') {
     return nowMs
   }
-  return Number(SETTLING.exec(last?.lastReason ?? '')?.[1] ?? 0)
+  return Number(WATCHING_SINCE.exec(last?.lastReason ?? '')?.[1] ?? 0)
 }
 
 async function selfWatch(ctx: TaskContext): Promise<string | undefined> {
@@ -269,8 +274,8 @@ async function selfWatch(ctx: TaskContext): Promise<string | undefined> {
       count: round.opened + round.escalated + round.resolved,
     })
   }
-  return nowMs - watchingSinceMs < WATCH_LIMITS.settleMs
-    ? `settling_${Math.round(watchingSinceMs)}`
+  return nowMs - watchingSinceMs < GAP_REMEMBERED_MS
+    ? `watching_since_${Math.round(watchingSinceMs)}`
     : undefined
 }
 
@@ -545,7 +550,9 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
         if (stopped) {
           return
         }
-        const name = await claimDueTask(ctx.store, workerId, names, TASK_LEASE_SECONDS)
+        const alarm = names.every((n) => ALARM_PATH.includes(n))
+        const leaseSeconds = alarm ? ALARM_LEASE_SECONDS : TASK_LEASE_SECONDS
+        const name = await claimDueTask(ctx.store, workerId, names, leaseSeconds)
         const task = WORKER_TASKS.find((t) => t.name === name)
         if (task === undefined) {
           return
@@ -559,23 +566,29 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
         // REV-STAB F5: a renewal the store refuses means the lease is gone (another worker may
         // run the task now): the task is told through its signal and stops where it can.
         const lease = new AbortController()
-        const renewal = setInterval(() => {
-          void renewTask(ctx.store, task.name, workerId, TASK_LEASE_SECONDS)
-            .catch(() => true)
-            .then((held) => {
-              if (!held && !lease.signal.aborted) {
-                ctx.runtime.logger.warn('maintenance.lease_lost', { task: task.name })
-                lease.abort(new TaskFailure('lease_lost'))
-              }
-            })
-          if (!overdueLogged && performance.now() - started > taskBudgetSeconds(task.name) * 1000) {
-            overdueLogged = true
-            ctx.runtime.logger.warn('maintenance.task_overdue', {
-              task: task.name,
-              durationMs: Math.round(performance.now() - started),
-            })
-          }
-        }, TASK_RENEW_MS)
+        const renewal = setInterval(
+          () => {
+            void renewTask(ctx.store, task.name, workerId, leaseSeconds)
+              .catch(() => true)
+              .then((held) => {
+                if (!held && !lease.signal.aborted) {
+                  ctx.runtime.logger.warn('maintenance.lease_lost', { task: task.name })
+                  lease.abort(new TaskFailure('lease_lost'))
+                }
+              })
+            if (
+              !overdueLogged &&
+              performance.now() - started > taskBudgetSeconds(task.name) * 1000
+            ) {
+              overdueLogged = true
+              ctx.runtime.logger.warn('maintenance.task_overdue', {
+                task: task.name,
+                durationMs: Math.round(performance.now() - started),
+              })
+            }
+          },
+          alarm ? ALARM_RENEW_MS : TASK_RENEW_MS,
+        )
         try {
           const skipped = await task.run({ ...ctx, signal: lease.signal })
           if (skipped !== undefined) {

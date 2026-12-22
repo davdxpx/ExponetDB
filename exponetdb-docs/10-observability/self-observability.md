@@ -249,7 +249,7 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
 | `node_refuses_jobs` | the agent is connected and refuses jobs, for example because its journal is full or damaged or its clock is not trusted | critical |
 | `node_jobs_unanswered` | the agent is connected and leaves jobs unanswered for 2 minutes | critical |
 | `capability_failing` | a job ExponetDB runs by itself (`backup.list@1`, `wal.archive_status@1`) failed twice in a row for the same cluster | warning |
-| `backup_storage_unreadable`, `backup_storage_mismatch` | the last read the storage itself answered failed, or it holds another database cluster. A job that expired, was refused or lost its worker says nothing about the storage | critical |
+| `backup_storage_unreadable`, `backup_storage_mismatch` | the last read the storage itself answered failed, or it holds another database cluster. A job that expired, was refused or interrupted, or found no helper says nothing about the storage | critical |
 | `backup_list_stale` | the last good read of the storage is older than 15 minutes | warning |
 | `backup_list_incomplete` | the storage was only partly read for 30 minutes | warning |
 | `backup_too_old` | the next backup, with the time a backup usually takes, is 2 hours overdue by the backup policy or, without one, by the rhythm of the last backups; or a storage has no backup 26 hours after it was added | critical |
@@ -271,10 +271,12 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
   nodes are no longer judged.
 - **No alarm about a restart.** After its own start, or after a gap of more than
   60 seconds in its own runs, the watch waits 2 minutes before it calls another
-  part gone or stuck. With several workers, all of them wait: the end of the gap
+  part gone or stuck; a backup list gets 15 minutes from the return of the watch,
+  the gateway or its server. With several workers, all of them wait: the end of the gap
   is stored with the task.
 - **No all-clear after one good answer.** An alert ends when its condition has
-  been absent for 2 minutes. A severity only rises while an alert is open.
+  been absent for 2 minutes. The alert about a damaged audit log ends only when a
+  check of the whole log passes. A severity only rises while an alert is open.
 - **Every alert says** what happened, why, what follows from it and what to do
   next, in stored text without identifiers, secrets or error text of a server.
 
@@ -311,6 +313,10 @@ the sum of the intervals. So that the sum holds while other work goes on:
 
 ### 8.4 Limits
 
+- The self-watch cannot report its own failure: it shows as a failing task in the
+  installation's health.
+- Refreshes of several clusters run one after the other. A server that is connected
+  and never answers can delay the others by some minutes.
 - The self-watch is a task of the worker. When the worker, its Control Store or
   the whole host is gone, **nothing raises an alert**. **[PLANNED]** a watcher
   outside the installation.

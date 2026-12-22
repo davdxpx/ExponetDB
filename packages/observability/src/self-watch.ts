@@ -146,8 +146,6 @@ export interface TaskFacts {
   readonly failuresInARow: number
   /** How long the task has been running past its budget; null when it is not. */
   readonly hangingForMs: number | null
-  /** The audit log itself was found changed or damaged, not the check that failed. */
-  readonly auditBroken: boolean
   /** How many failures in a row are a condition, by the task's interval. */
   readonly failuresTolerated: number
 }
@@ -171,9 +169,18 @@ export interface WatchFacts {
     readonly oldestLostLeaseMs: number | null
   }
   readonly tasks: readonly TaskFacts[]
+  readonly audit: {
+    /** A check found the audit log itself changed or damaged (not: the check failed). */
+    readonly broken: boolean
+    /** Since the open alert about that, a check of the whole log passed. */
+    readonly provenSince: boolean
+  }
   /** The keys of the alerts open now (hysteresis, and what stays open while undecided). */
   readonly openKeys: ReadonlySet<string>
 }
+
+/** The alert about the audit log itself; it ends only when a check of the whole log passes. */
+export const AUDIT_BROKEN_KEY = 'maintenance_failing:audit_log'
 
 // ----- thresholds -----
 
@@ -487,7 +494,14 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
     const read = repo.lastReadMs
     if (read === null || now - read > WATCH_LIMITS.listStaleMs) {
       for (const code of codes) hold(code, repo.repositoryId)
-      const since = Math.max(read ?? repo.registeredMs, facts.watchingSinceMs)
+      // While the watch, the gateway or the server was away nothing could be read.
+      const server = facts.nodes.find((n) => n.nodeId === repo.nodeId)
+      const since = Math.max(
+        read ?? repo.registeredMs,
+        facts.watchingSinceMs,
+        facts.gateway.liveSinceMs ?? 0,
+        server?.lastHelloMs ?? 0,
+      )
       const explained = [...failing.keys()].some((k) => k.startsWith(`${repo.nodeId}:`))
       if (!explained && now - since > WATCH_LIMITS.listStaleMs) {
         out.push({
@@ -679,21 +693,23 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
     }
   }
 
+  if (facts.audit.broken) {
+    out.push({
+      code: 'maintenance_failing',
+      key: AUDIT_BROKEN_KEY,
+      severity: 'critical',
+      subject: { kind: 'installation' },
+      title: 'The audit log of ExponetDB was changed or damaged.',
+      cause: 'The check of its chain found entries that do not fit together.',
+      consequence: 'The record of who did what cannot be trusted from that entry on.',
+      nextStep:
+        'Treat it as a security incident: change nothing, keep the exported checkpoints and follow incident runbook RB-12.',
+    })
+  } else if (!facts.audit.provenSince && facts.openKeys.has(AUDIT_BROKEN_KEY)) {
+    // The hourly check starts at the newest checkpoint and does not see older damage again.
+    undecided.add(AUDIT_BROKEN_KEY)
+  }
   for (const task of facts.tasks) {
-    if (task.auditBroken) {
-      out.push({
-        code: 'maintenance_failing',
-        key: `maintenance_failing:${task.task}`,
-        severity: 'critical',
-        subject: { kind: 'installation' },
-        title: 'The audit log of ExponetDB was changed or damaged.',
-        cause: 'The check of its chain found entries that do not fit together.',
-        consequence: 'The record of who did what cannot be trusted from that entry on.',
-        nextStep:
-          'Treat it as a security incident: change nothing, keep the exported checkpoints and follow incident runbook RB-12.',
-      })
-      continue
-    }
     const failed = task.failuresInARow >= task.failuresTolerated
     if (!failed && task.hangingForMs === null) continue
     out.push({
@@ -757,7 +773,9 @@ function jobsUnanswered(node: NodeFacts, now: number): WatchCondition | undefine
     // An agent that just came back gets the time to fetch what waited for it.
     now - Math.max(node.waitingJobSinceMs, node.lastHelloMs ?? 0) > WATCH_LIMITS.jobUnansweredMs
   const expired =
-    node.expiredUnfetchedMs !== null && now - node.expiredUnfetchedMs < WATCH_LIMITS.expiredJobMs
+    node.expiredUnfetchedMs !== null &&
+    !node.jobRunning &&
+    now - node.expiredUnfetchedMs < WATCH_LIMITS.expiredJobMs
   if (!waiting && !expired) return undefined
   return {
     code: 'node_jobs_unanswered',
