@@ -7,7 +7,7 @@ import { BackupError } from './errors.ts'
 import { SCHEDULED_DRILL_MAX_MS } from './kinds.ts'
 import {
   type BackupPlanContext,
-  nodeFor,
+  drillNodeFor,
   planBackupVerify,
   planDrill,
   planRestoreDiscard,
@@ -270,7 +270,7 @@ async function scheduleOne(
   if (obstacle !== undefined) throw new DrillRefused(obstacle)
   // Asked before a verification starts: an agent that cannot count what it restored gets none.
   // One that cannot cancel a run could not be held to the time limit.
-  await nodeFor(tx, clusterId, nowMs, [
+  await drillNodeFor(tx, clusterId, nowMs, [
     ...(RUN_CAPABILITIES['restore.drill'] ?? []),
     'run.cancel@1',
   ])

@@ -3,7 +3,7 @@ import { maintainDrillFindings, RestoreDrillKind } from '@exponetdb/backups'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { canonicalize, type JsonObject, newId, systemClock } from '@exponetdb/kernel'
 import { computePlanHash, sha256Hex } from '@exponetdb/kernel/hash'
-import { initPki } from '@exponetdb/nodes'
+import { initPki, nodePolicySubject } from '@exponetdb/nodes'
 import { createLogger, MetricsRegistry } from '@exponetdb/observability'
 import {
   type DispatchAdmission,
@@ -12,6 +12,7 @@ import {
   processNextOperation,
   readPlan,
 } from '@exponetdb/operations'
+import { registryChains } from '@exponetdb/registry'
 import {
   generateKeyringText,
   type Keyring,
@@ -2765,6 +2766,178 @@ describe('backups through REST, the worker and a simulated node', () => {
     )
     expect(Number(audit.rows[0]?.n)).toBeGreaterThan(0)
     await node.stop()
+  })
+})
+
+describe('a drill on another machine (ADR-0044)', () => {
+  const POLICY = {
+    schedules: [],
+    retention: { fullCount: 2, differentialCount: null, logicalDays: null },
+    archiveTimeoutSeconds: null,
+    objectives: { rpoSeconds: null, rtoSeconds: null },
+    drillCadenceDays: 7,
+  }
+
+  /** A node on a server of its own; `holds`: it reports this cluster besides. */
+  async function secondNode(holds?: World) {
+    const w = await registryWorld(db)
+    const host: Host = {
+      systemIdentifier: w.systemIdentifier,
+      labels: [FULL],
+      runs: new Map(),
+      calls: [],
+      runLabel: INCREMENTAL,
+    }
+    const node = await simulatedNode(
+      db,
+      keyring,
+      { ...w, systemIdentifier: holds?.systemIdentifier ?? w.systemIdentifier },
+      answer(host),
+      holds === undefined ? { holdsNoCluster: true } : {},
+    )
+    node.start()
+    return { node, host, serverId: w.serverId }
+  }
+
+  /** The node's last heartbeat is an hour old, as after the loss of its server. */
+  const silence = (nodeId: string) =>
+    db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE nodes.nodes SET last_heartbeat_at = now() - interval '1 hour' WHERE node_id = $1`,
+        [nodeId],
+      )
+    })
+
+  it('runs where the policy says, also without the cluster, and never moves to the source by itself', async () => {
+    const { w, node, host } = await setup('nonprod')
+    await scheduleOnly(w)
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    const other = await secondNode()
+    const standby = await secondNode(w)
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    const policyPath = `/api/v1/clusters/${w.clusterId}/backup-policy`
+    const drillPath = `/api/v1/clusters/${w.clusterId}/drills`
+    const refusal = async (path: string, body: unknown) => {
+      const r = await owner.browser.call('POST', path, body)
+      return [r.status, r.body?.details?.reason ?? r.body?.code]
+    }
+    const latest = { repositoryId, selection: { kind: 'latest' } }
+
+    expect(await refusal(policyPath, { ...POLICY, drillNodeId: node.nodeId })).toEqual([
+      409,
+      'drill_node_is_source',
+    ])
+    expect(await refusal(policyPath, { ...POLICY, drillNodeId: standby.node.nodeId })).toEqual([
+      409,
+      'drill_node_holds_cluster',
+    ])
+    await standby.node.stop()
+    const set = await planAndApply(policyPath, { ...POLICY, drillNodeId: other.node.nodeId })
+    expect(set.operation.state).toBe('succeeded')
+    expect((await read('backup-policy')).policy.drillNodeId).toBe(other.node.nodeId)
+    // A client that does not know the member leaves it out.
+    expect(await refusal(policyPath, POLICY)).toEqual([409, 'policy_drill_node_omitted'])
+
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    expect(await refusal(drillPath, { ...latest, nodeId: node.nodeId })).toEqual([
+      409,
+      'drill_node_not_named',
+    ])
+    const drill = await planAndApply(drillPath, latest)
+    expect(drill.operation.state).toBe('succeeded')
+    const ran = ['restore.prepare@1', 'restore.execute@2', 'restore.discard@1']
+    expect(other.host.calls).toEqual(expect.arrayContaining(ran))
+    expect(host.calls.filter((call) => call.startsWith('restore.'))).toEqual([])
+    expect((await read('restores')).restores[0].destination.nodeId).toBe(other.node.nodeId)
+    const [first] = (await read('drills')).drills
+    expect(first).toMatchObject({
+      outcome: 'passed',
+      comparison: { outcome: 'passed', host: 'other', provesServerLoss: true },
+    })
+
+    // The cluster's own server is gone: the weekly drill is for exactly this.
+    await node.stop()
+    await silence(node.nodeId)
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE backups.drills SET started_at = started_at - interval '8 days', finished_at = finished_at - interval '8 days'
+          WHERE cluster_id = $1`,
+        [w.clusterId],
+      )
+    })
+    const night = Math.floor(systemClock.nowMs() / 86_400_000) * 86_400_000 + 3_600_000
+    expect(await drillPass(night)).toBeUndefined()
+    await drive()
+    // Its id is of the schedule's moved hour, so it is listed behind the other one.
+    const { drills } = await read('drills')
+    expect(drills).toHaveLength(2)
+    const alone = drills.find((d: { id: string }) => d.id !== first.id)
+    expect(alone).toMatchObject({
+      outcome: 'passed',
+      comparison: { outcome: 'not_run', host: 'other', source: null },
+    })
+    expect(alone.comparison.detail).toContain('node_offline')
+    expect((await read('restores')).restores.map((r: { state: string }) => r.state)).toEqual([
+      'discarded',
+      'discarded',
+    ])
+
+    // Without the named node there is no drill, and none on the cluster's own server.
+    await other.node.stop()
+    await silence(other.node.nodeId)
+    expect((await refusal(drillPath, latest))[1]).toBe('NODE_OFFLINE')
+    expect((await read('drills')).drills).toHaveLength(2)
+  })
+
+  it('does not run a plan whose place the policy changed, and null brings the drills back', async () => {
+    const { w, node, host } = await setup('nonprod')
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    const other = await secondNode()
+    const policyPath = `/api/v1/clusters/${w.clusterId}/backup-policy`
+    const drillPath = `/api/v1/clusters/${w.clusterId}/drills`
+    const backups = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+    await verifyBackup(w.clusterId, backups.body.backups[0].id)
+    const latest = { repositoryId, selection: { kind: 'latest' } }
+    const planned = await owner.browser.call('POST', drillPath, latest)
+    expect(planned.status).toBe(201)
+    await planAndApply(policyPath, { ...POLICY, drillNodeId: other.node.nodeId })
+    await owner.reauth()
+    const stale = await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
+    expect([stale.status, stale.body?.code]).toEqual([409, 'PLAN_STALE'])
+    await planAndApply(policyPath, { ...POLICY, drillNodeId: null })
+    expect((await planAndApply(drillPath, latest)).operation.state).toBe('succeeded')
+    expect(host.calls).toContain('restore.execute@2')
+    expect(other.host.calls).not.toContain('restore.execute@2')
+    const drills = await owner.browser.call('GET', drillPath)
+    expect(drills.body.drills[0].comparison).toMatchObject({
+      host: 'source',
+      provesServerLoss: false,
+    })
+    await node.stop()
+    await other.node.stop()
+  })
+
+  it('counts the server of a drill node as production when the cluster is', async () => {
+    const { w, node } = await setup('prod')
+    const other = await secondNode()
+    const store = storeOf(db, 'exdb_serve')
+    const tiers = async () => [
+      (await registryChains(store).server(other.serverId))?.tier,
+      (await nodePolicySubject(store, { serverId: other.serverId })).tier,
+    ]
+    expect(await tiers()).toEqual([undefined, undefined])
+    await planAndApply(`/api/v1/clusters/${w.clusterId}/backup-policy`, {
+      ...POLICY,
+      drillNodeId: other.node.nodeId,
+    })
+    expect(await tiers()).toEqual(['prod', 'prod'])
+    await node.stop()
+    await other.node.stop()
   })
 })
 

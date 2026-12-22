@@ -256,6 +256,8 @@ function ClusterBackups({
             <div className="flex flex-col gap-3">
               <PolicyFacts policy={value.policy} />
               <PlanPolicy
+                // The form starts from the policy in force, also after a new revision.
+                key={value.policy?.id ?? 'none'}
                 clusterId={clusterId}
                 policy={value.policy}
                 repositories={summaries}
@@ -538,7 +540,7 @@ function DrillCounts({ counts }: { readonly counts: Drill['counts'] }): ReactNod
 /** The comparison with the running source cluster, and what the place of the drill proves. */
 function DrillCompared({ comparison }: { readonly comparison: Drill['comparison'] }): ReactNode {
   if (comparison == null) return null
-  const { outcome, detail, host, source } = comparison
+  const { outcome, detail, host, provesServerLoss, source } = comparison
   return (
     <ul className="m-0 mt-1 flex flex-col gap-0.5 pl-0" data-comparison={outcome}>
       <li className={outcome === 'failed' ? 'list-none text-destructive' : 'list-none'}>
@@ -562,7 +564,15 @@ function DrillCompared({ comparison }: { readonly comparison: Drill['comparison'
         </li>
       )}
       <li className="list-none text-foreground-light">
-        {t(host === 'source' ? 'wave9.list.drill.sameServer' : 'wave9.list.drill.otherServer')}
+        {t(
+          host === 'source'
+            ? 'wave9.list.drill.sameServer'
+            : provesServerLoss === undefined
+              ? 'wave9.list.drill.otherServer'
+              : provesServerLoss
+                ? 'wave9.list.drill.otherServerProof'
+                : 'wave9.list.drill.otherServerDisk',
+        )}
       </li>
     </ul>
   )

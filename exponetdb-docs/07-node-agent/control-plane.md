@@ -283,6 +283,13 @@ made, when it is accepted and again under the operation's locks:
 - the node accepted every capability the operation needs in its last
   `hello`, otherwise `CAPABILITY_UNAVAILABLE`.
 
+**A drill on another machine** ([ADR-0044](../01-architecture/adr/0044-restore-drills-on-another-machine.md)) is the
+one exception: `restore.drill` goes to the node the cluster's backup policy names (`drillNodeId`).
+That node is live, on another server, and does not report the cluster itself
+(`drill_node_is_source`, `drill_node_holds_cluster`); the job's `cluster` is what the agent on the
+cluster's own server reported last, whether or not it answers now. A discard goes to
+the node that has the copy, whatever became of the cluster.
+
 The operation's tier is the cluster's derived tier; a cluster without one
 counts as production (fail closed). The plan's subject names the cluster,
 its server, the node and the tier.

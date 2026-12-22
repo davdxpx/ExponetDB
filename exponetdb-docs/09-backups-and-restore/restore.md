@@ -303,10 +303,30 @@ on its own count. The record (`comparison`) holds both sides' numbers.
 
 **A drill on the cluster's own server does not prove that the loss of that server can be
 survived.** The record names where it ran (`comparison.host`: `source` or `other`), and the
-Web App and the CLI say so.
+Web App and the CLI say so. `comparison.provesServerLoss` is true for a drill on another server from
+a repository in object storage; a `posix` repository is a directory whose place is not known.
 
 A drill that leaves a scratch cluster behind is not `passed` until
 `restore.discard@1` has run; a scratch cluster older than 24 hours is a finding.
+
+### 6.1 A drill on another machine
+
+**[DECIDED]** (2026-12-22, [ADR-0044](../01-architecture/adr/0044-restore-drills-on-another-machine.md)) A cluster's drills
+can run on a server that does not hold it. Two sides have to name each other: the backup policy
+names the node (`drillNodeId`), and the operator of that host allows the cluster in a file only root can
+write ([`node-runbook.md` §11](../12-operations/node-runbook.md#11-a-machine-for-restore-drills)).
+
+- Every drill of the cluster then runs there, those of the schedule and those a person starts. When that
+  node cannot, the drill does not move to the cluster's own server: it is refused with the reason, and
+  `backup_drill_overdue` opens as in §6.
+- It also runs while the cluster's own server is gone. Then nothing can be compared (`comparison.outcome`
+  `not_run`), and the drill rests on its own count. A backup has to be verified for a drill (§6), and
+  only the cluster's own server verifies: without it the last verified backup is used.
+- The host needs twice the backup's size free, also for a drill a person starts, runs one restore at a
+  time, and an aborted drill's server is killed at once.
+- No copy stays: the run empties its directory before it reports its end, and the node's helper removes what a
+  kill or a power loss left, at its start and every hour. `restore.verify@1` is refused there.
+- A recovery never runs there.
 
 ## 7. Failure handling
 

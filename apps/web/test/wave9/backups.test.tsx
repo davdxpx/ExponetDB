@@ -583,6 +583,90 @@ describe('backups of a target', () => {
     expect(await axeViolations()).toEqual([])
   })
 
+  it('says what a drill on another server proves, and lets the policy choose that server', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    const other = 'nod_01M4S9000000000000000000N2'
+    const place = (provesServerLoss: boolean) => ({
+      comparison: {
+        outcome: 'not_run',
+        detail: 'the source cluster could not be asked (node_offline)',
+        host: 'other',
+        provesServerLoss,
+        source: null,
+      },
+    })
+    w.drills = list('drills', [
+      drill(place(true)),
+      drill({ id: 'drl_01M4S9000000000000000000D3', ...place(false) }),
+    ])
+    w.cluster = clusterRead()
+    const [own] = servingNode([]).items
+    w.nodes = {
+      items: [
+        own,
+        { ...own, id: other, serverId: 'srv_01M4S9000000000000000000S2' },
+        {
+          ...own,
+          id: 'nod_01M4S9000000000000000000N3',
+          serverId: 'srv_01M4S9000000000000000000S3',
+          state: 'revoked',
+        },
+      ],
+      nextCursor: null,
+    }
+    const policy = {
+      id: 'bpl_01M4S9000000000000000000L1',
+      clusterId: CLUSTER,
+      revision: 3,
+      state: 'active',
+      operationId: 'op_01M4S9000000000000000000P1',
+      createdAt: new Date().toISOString(),
+      schedules: [],
+      retention: { fullCount: 4, differentialCount: null, logicalDays: null },
+      archiveTimeoutSeconds: null,
+      objectives: { rpoSeconds: null, rtoSeconds: null },
+      drillCadenceDays: 7,
+      sizeFloorPercent: 50,
+    }
+    w.policy = {
+      clusterId: CLUSTER,
+      policy: { ...policy, drillNodeId: other },
+      source: 'control_store',
+      observedAt: new Date().toISOString(),
+    }
+    mountWave9(PATH, w)
+    const shown = await waitFor(() => {
+      const found = [...document.querySelectorAll('[data-comparison]')]
+      expect(found).toHaveLength(2)
+      return found
+    })
+    expect(shown[0]).toHaveTextContent('proves that the backup survives the loss')
+    expect(shown[1]).toHaveTextContent("may be on the cluster's server: does not prove")
+    await waitFor(() =>
+      expect(document.querySelector('[data-policy]')).toHaveTextContent(
+        `Another server (${other})`,
+      ),
+    )
+    await user.click(within(action('policy')).getByRole('button', { name: 'Plan a policy change' }))
+    const dialog = await screen.findByRole('dialog')
+    const choice = within(dialog).getByLabelText('Drills run on')
+    expect(choice).toHaveValue(other)
+    // Not the cluster's own node, which has its own entry, and not a revoked one.
+    await waitFor(() =>
+      expect([...choice.querySelectorAll('option')].map((o) => o.value)).toEqual(['', other]),
+    )
+    expect(await axeViolations()).toEqual([])
+    await user.selectOptions(choice, '')
+    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
+    await waitFor(() =>
+      expect(w.sent.find((s) => s.path.endsWith('/backup-policy'))?.body).toMatchObject({
+        drillCadenceDays: 7,
+        drillNodeId: null,
+      }),
+    )
+  })
+
   it('verifies a backup as an operation that started, not as verified', async () => {
     const user = userEvent.setup()
     const w = world()

@@ -110,7 +110,11 @@ describe('the restored cluster against its source', () => {
     databases,
     ...over,
   })
-  const facts = { host: 'source', observedAt: '2026-12-22T12:00:00.000Z' } as const
+  const facts = {
+    host: 'source',
+    provesServerLoss: false,
+    observedAt: '2026-12-22T12:00:00.000Z',
+  } as const
   const compare = (s: JsonObject | undefined, unread?: string) =>
     compareWithSource(restored, s, unread === undefined ? facts : { ...facts, unread })
 
@@ -124,6 +128,7 @@ describe('the restored cluster against its source', () => {
     expect(result).toMatchObject({
       outcome: 'passed',
       host: 'source',
+      provesServerLoss: false,
       source: { tables: 45, roles: 5, databases: [{ name: 'app', tables: 40 }, { name: 'new' }] },
     })
   })

@@ -378,6 +378,10 @@ export const BackupPolicyBodySchema = z
     }),
     drillCadenceDays: z.int().min(1).max(366),
     sizeFloorPercent: z.int().min(1).max(100).default(50),
+    drillNodeId: NodeIdSchema.nullable().optional().meta({
+      description:
+        "The node on another server that runs this cluster's restore drills; its host allows it in foreign-clusters.json. null, or left out while none is set: the node of the cluster's own server.",
+    }),
   })
   .meta({ id: 'BackupPolicyBody' })
 
@@ -708,6 +712,10 @@ export const DrillComparisonSchema = z
     host: z.enum(['source', 'other']).meta({
       description:
         "Where the drill ran. source: on the cluster's own server, so it does not prove that the loss of that server can be survived.",
+    }),
+    provesServerLoss: z.boolean().optional().meta({
+      description:
+        "Whether a passed drill proves that the backup survives the loss of the cluster's server: it ran on another one, from a repository in object storage. Left out by drills from before it was recorded.",
     }),
     source: z
       .object({

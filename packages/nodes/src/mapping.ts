@@ -143,6 +143,55 @@ export async function mapCluster(
   nowMs: number,
   options: { readonly nodeId?: string } = {},
 ): Promise<{ readonly mapping: ClusterMapping; readonly node: ServedNode }> {
+  const cluster = await mappable(q, clusterId)
+  const node = await servedNode(q, { serverId: cluster.serverId }, nowMs)
+  if (options.nodeId !== undefined && node.nodeId !== options.nodeId) {
+    throw unmapped()
+  }
+  return { node, mapping: mappingOf(cluster, node, node.nodeId) }
+}
+
+/**
+ * Maps a cluster to a node that does not hold it, for a drill there
+ * (ADR-0044). The cluster keeps the name its own server's agent reported
+ * last, also when that server is gone: the drill is for that case. Whether
+ * the node may do it is in a file of its host, which only its helper reads.
+ */
+export async function mapDrillNode(
+  q: Queryable,
+  clusterId: string,
+  nodeId: string,
+  nowMs: number,
+): Promise<{ readonly mapping: ClusterMapping; readonly node: ServedNode }> {
+  const cluster = await mappable(q, clusterId)
+  const { rows } = await q.query(
+    'nodes.mapping.last_report',
+    `SELECT clusters FROM nodes.nodes WHERE server_id = $1 AND clusters @> $2::jsonb
+      ORDER BY (state IN ('pending_binding', 'active', 'degraded')) DESC, enrolled_at DESC LIMIT 1`,
+    [cluster.serverId, JSON.stringify([{ systemIdentifier: cluster.systemIdentifier }])],
+  )
+  const mapping = mappingOf(
+    cluster,
+    { clusters: localClusters(json(rows[0]?.json('clusters') ?? [])) },
+    nodeId,
+  )
+  const node = await servedNode(q, { nodeId }, nowMs)
+  if (node.serverId === cluster.serverId) {
+    throw new NodeError('REGISTRY_CONFLICT', { reason: 'drill_node_is_source' })
+  }
+  if (node.clusters.some((c) => c.systemIdentifier === cluster.systemIdentifier)) {
+    throw new NodeError('REGISTRY_CONFLICT', { reason: 'drill_node_holds_cluster' })
+  }
+  return { node, mapping }
+}
+
+type MappableCluster = NonNullable<Awaited<ReturnType<typeof getCluster>>> & {
+  readonly serverId: string
+  readonly systemIdentifier: string
+}
+
+/** The cluster, refused when no node can act on it. */
+async function mappable(q: Queryable, clusterId: string): Promise<MappableCluster> {
   const cluster = await getCluster(q, clusterId)
   if (cluster === undefined) {
     throw new NodeError('NOT_FOUND')
@@ -156,14 +205,20 @@ export async function mapCluster(
   if (cluster.state !== 'active' || cluster.systemIdentifier === null) {
     throw new NodeError('REGISTRY_CONFLICT', { reason: 'cluster_not_confirmed' })
   }
-  if (cluster.serverId === null) {
+  const { serverId, systemIdentifier } = cluster
+  if (serverId === null) {
     throw unmapped()
   }
-  const node = await servedNode(q, { serverId: cluster.serverId }, nowMs)
-  if (options.nodeId !== undefined && node.nodeId !== options.nodeId) {
-    throw unmapped()
-  }
-  const matches = node.clusters.filter((c) => c.systemIdentifier === cluster.systemIdentifier)
+  return { ...cluster, serverId, systemIdentifier }
+}
+
+/** `reported`: what the agent on the cluster's own server said it has. */
+function mappingOf(
+  cluster: MappableCluster,
+  reported: Pick<ServedNode, 'clusters'>,
+  nodeId: string,
+): ClusterMapping {
+  const matches = reported.clusters.filter((c) => c.systemIdentifier === cluster.systemIdentifier)
   if (matches.length > 1) {
     // A physical standby or a copied data directory on the same host: the
     // agent's identity check passes for every one of them, so none is taken.
@@ -174,16 +229,13 @@ export async function mapCluster(
     throw unmapped()
   }
   return {
-    node,
-    mapping: {
-      clusterId,
-      serverId: cluster.serverId,
-      nodeId: node.nodeId,
-      tier: cluster.derivedTier ?? 'prod',
-      localName: local.localName,
-      systemIdentifier: cluster.systemIdentifier,
-      caBundle: cluster.caBundle,
-    },
+    clusterId: cluster.clusterId,
+    serverId: cluster.serverId,
+    nodeId,
+    tier: cluster.derivedTier ?? 'prod',
+    localName: local.localName,
+    systemIdentifier: cluster.systemIdentifier,
+    caBundle: cluster.caBundle,
   }
 }
 

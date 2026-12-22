@@ -112,6 +112,9 @@ only for role and extension management.
 ## 4. Things the agent refuses even if asked by a valid job
 
 - Restoring over the data directory of a running registered cluster (V1).
+- Restoring a cluster the host does not hold, unless the operator's root-owned `foreign-clusters.json` allows a
+  drill of it; what that lets a taken-over control plane do is in
+  [ADR-0044](../01-architecture/adr/0044-restore-drills-on-another-machine.md#what-a-taken-over-control-plane-gains).
 - Changing the PostgreSQL major version through packages.
 - Installing packages outside the allowlist.
 - Writing files outside the allowlisted destinations.

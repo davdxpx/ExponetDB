@@ -806,6 +806,26 @@ export const ERROR_GUIDANCE = {
         remediation:
           "The node agent of this cluster's server is not live: it is not active, or its last heartbeat is older than four heartbeat intervals. Start the agent on the host, wait until the node page shows it active with a recent heartbeat and this cluster among its reported clusters, then plan the adoption again.",
       },
+      policy_drill_node_omitted: {
+        resolution: 'fix_input',
+        remediation:
+          "The current policy names a node for restore drills (drillNodeId) and the new one does not mention it. Repeat the node to keep it, or send null to run the drills on the cluster's own server again.",
+      },
+      drill_node_not_named: {
+        resolution: 'fix_input',
+        remediation:
+          "The cluster's backup policy names another node for its restore drills. Leave the node out of the request, or change the policy first.",
+      },
+      drill_node_is_source: {
+        resolution: 'fix_input',
+        remediation:
+          "This node serves the cluster's own server. Name a node on another server, or null: without a name the drills run on the cluster's own server.",
+      },
+      drill_node_holds_cluster: {
+        resolution: 'fix_input',
+        remediation:
+          'The agent of this node reports this very cluster on its host, for example a standby or a copy of the data directory. Restore drills run only on a host that does not hold the cluster.',
+      },
       cluster_unmapped: {
         resolution: ADMIN,
         remediation:

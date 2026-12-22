@@ -180,6 +180,10 @@ type engineRun struct {
 	// effect: the engine began changing a repository or a scratch directory;
 	// a stop after it is reported failed, never canceled (ADR-0037 §4).
 	effect bool
+	// foreign: a drill on a host that does not hold the cluster. Nothing of
+	// the copy is kept: an abort kills its server at once, and the run empties
+	// the directory before it says how it ended.
+	foreign bool
 }
 
 func (e *engineRun) now() string { return e.o.now().UTC().Format(time.RFC3339Nano) }
@@ -232,11 +236,17 @@ func EngineRun(ctx context.Context, o EngineOptions) error {
 	e := &engineRun{o: o, rec: &rec, work: work, out: &tail{n: 32 * 1024},
 		outcome: runOutcome{Schema: OutcomeSchema, State: "failed", Checks: []checkItem{}, Phases: []phaseItem{}}}
 	defer func() { _, _ = work.RemoveAll(context.Background(), "secrets") }()
+	if e.foreign, err = marked(runDir, o.RecordOwner); err != nil {
+		return errors.New("engine-run: the run directory cannot be read")
+	}
 	if msg := e.validate(); msg != "" {
 		e.outcome.Excerpt = msg
 		return e.finish(ctx)
 	}
 	e.dispatch(ctx)
+	if e.foreign && rec.Purpose == "restore" {
+		e.emptyScratch()
+	}
 	return e.finish(ctx)
 }
 

@@ -253,6 +253,9 @@ func runCommand(ctx context.Context, cfg *config.Config, store *state.Store, v *
 		return err
 	}
 	logger.Info("agent started", "version", version, "commit", commit)
+	if err := helper.Wake(ctx); err != nil {
+		logger.Warn("the root helper could not be woken", "error", err.Error())
+	}
 	return a.Run(ctx)
 }
 

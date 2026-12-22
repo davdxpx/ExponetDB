@@ -119,6 +119,7 @@ export function compareWithSource(
   source: JsonObject | undefined,
   facts: {
     readonly host: 'source' | 'other'
+    readonly provesServerLoss: boolean
     readonly observedAt: string
     /** The drill stopped at a chosen time: a table may have been filled only after it. */
     readonly pointInTime?: boolean
@@ -126,16 +127,24 @@ export function compareWithSource(
   },
 ): ComparisonCheck {
   const check = 'source_comparison' as const
-  const { host } = facts
+  const { host, provesServerLoss } = facts
   const restored = countsOf(census)
   const ended = isJsonObject(census) ? census['nextTransactionId'] : undefined
   if (restored === undefined || typeof ended !== 'number') {
-    return { check, host, source: null, outcome: 'not_run', detail: 'nothing was counted' }
+    return {
+      check,
+      host,
+      provesServerLoss,
+      source: null,
+      outcome: 'not_run',
+      detail: 'nothing was counted',
+    }
   }
   if (source === undefined) {
     return {
       check,
       host,
+      provesServerLoss,
       source: null,
       outcome: 'not_run',
       detail: facts.unread ?? 'the source cluster was not read',
@@ -165,6 +174,7 @@ export function compareWithSource(
     return {
       check,
       host,
+      provesServerLoss,
       source: recorded,
       outcome: 'not_run',
       detail:
@@ -196,6 +206,7 @@ export function compareWithSource(
   return {
     check,
     host,
+    provesServerLoss,
     source: recorded,
     outcome: problems.length === 0 ? 'passed' : 'failed',
     detail: cut(

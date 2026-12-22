@@ -4167,6 +4167,19 @@
             "minimum": 1,
             "type": "integer"
           },
+          "drillNodeId": {
+            "anyOf": [
+              {
+                "description": "nod_ id (ULID).",
+                "pattern": "^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The node on another server that runs this cluster's restore drills; its host allows it in foreign-clusters.json. null, or left out while none is set: the node of the cluster's own server."
+          },
           "id": {
             "description": "bpl_ id (ULID).",
             "pattern": "^bpl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
@@ -4318,6 +4331,19 @@
             "maximum": 366,
             "minimum": 1,
             "type": "integer"
+          },
+          "drillNodeId": {
+            "anyOf": [
+              {
+                "description": "nod_ id (ULID).",
+                "pattern": "^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The node on another server that runs this cluster's restore drills; its host allows it in foreign-clusters.json. null, or left out while none is set: the node of the cluster's own server."
           },
           "objectives": {
             "additionalProperties": false,
@@ -9054,6 +9080,10 @@
               "error"
             ],
             "type": "string"
+          },
+          "provesServerLoss": {
+            "description": "Whether a passed drill proves that the backup survives the loss of the cluster's server: it ran on another one, from a repository in object storage. Left out by drills from before it was recorded.",
+            "type": "boolean"
           },
           "source": {
             "anyOf": [

@@ -44,6 +44,7 @@ import {
   compareWithSource,
   type ExpectedDatabase,
 } from './census.ts'
+import { mapDrill } from './drill-node.ts'
 import { BackupError } from './errors.ts'
 import { readListing } from './listing.ts'
 import { PGBACKREST_LABEL, RUN_CAPABILITIES } from './plans.ts'
@@ -564,14 +565,7 @@ abstract class RunKind implements OperationKind {
       throw error
     }
     try {
-      const { mapping, node } = await mapCluster(
-        this.d.store,
-        c.text('clusterId'),
-        this.d.clock.nowMs(),
-        {
-          nodeId: e.text('nodeId'),
-        },
-      )
+      const { mapping, node } = await this.place(c.text('clusterId'), e.text('nodeId'))
       const changed: ChangedBinding[] = []
       for (const key of ['localName', 'systemIdentifier'] as const) {
         if (mapping[key] !== e.text(key))
@@ -580,10 +574,17 @@ abstract class RunKind implements OperationKind {
       requireCapabilities(node, RUN_CAPABILITIES[this.kind] ?? [])
       return [...changed, ...(await this.more(plan, c, e))]
     } catch (error) {
-      if (error instanceof NodeError) return [{ binding: 'node', actual: error.code.toLowerCase() }]
+      // A policy that names another node for drills by now is a refusal of the backup domain.
+      if (error instanceof NodeError || error instanceof BackupError)
+        return [{ binding: 'node', actual: error.code.toLowerCase() }]
       if (error instanceof ContentInvalid) return [{ binding: 'content', actual: 'invalid' }]
       throw error
     }
+  }
+
+  /** The cluster on the node the plan names. */
+  protected place(clusterId: string, nodeId: string): ReturnType<typeof mapCluster> {
+    return mapCluster(this.d.store, clusterId, this.d.clock.nowMs(), { nodeId })
   }
 
   protected cluster(c: Body): JsonObject {
@@ -1782,12 +1783,15 @@ abstract class RestoreRunKind extends RunKind {
     const ended = isJsonObject(census ?? null) ? obj(census)['nextTransactionId'] : undefined
     const { rows } = await this.d.store.query(
       'backups.kind.drill.host',
-      `SELECT n.server_id = c.server_id AS source FROM nodes.nodes n, registry.clusters c
-        WHERE n.node_id = $1 AND c.cluster_id = $2`,
-      [c.text('nodeId'), c.text('clusterId')],
+      `SELECT n.server_id = c.server_id AS source, r.provider
+         FROM nodes.nodes n, registry.clusters c, backups.repositories r
+        WHERE n.node_id = $1 AND c.cluster_id = $2 AND r.repository_id = $3`,
+      [c.text('nodeId'), c.text('clusterId'), c.text('repositoryId')],
     )
     // Never "another machine" without knowing it.
     const host = rows[0]?.json('source') === false ? 'other' : 'source'
+    // A posix repository is a directory on some host, which may be the cluster's own.
+    const provesServerLoss = host === 'other' && rows[0]?.text('provider') !== 'posix'
     try {
       const { mapping, node } = await mapCluster(
         this.d.store,
@@ -1795,7 +1799,7 @@ abstract class RestoreRunKind extends RunKind {
         this.d.clock.nowMs(),
       )
       if (typeof ended !== 'number')
-        return compareWithSource(census, undefined, { host, observedAt: at() })
+        return compareWithSource(census, undefined, { host, provesServerLoss, observedAt: at() })
       requireCapabilities(node, ['postgres.census@1'])
       const end = await this.job(
         ctx,
@@ -1805,6 +1809,7 @@ abstract class RestoreRunKind extends RunKind {
       )
       return compareWithSource(census, end.end === 'succeeded' ? end.result : undefined, {
         host,
+        provesServerLoss,
         pointInTime: obj(c.raw('source'))['pointInTime'] != null,
         observedAt: at(),
         unread: `the source cluster could not be counted (${nodeFailureReason(end) ?? 'node_failed'})`,
@@ -1818,6 +1823,7 @@ abstract class RestoreRunKind extends RunKind {
       const reason = error instanceof NodeError ? error.details?.['reason'] : undefined
       return compareWithSource(census, undefined, {
         host,
+        provesServerLoss,
         observedAt: at(),
         unread:
           reason === 'capability_unsupported'
@@ -2011,6 +2017,10 @@ export class RestoreDrillKind extends RestoreRunKind {
   readonly actionClass = 'standard'
   protected purpose() {
     return 'drill' as const
+  }
+
+  protected override place(clusterId: string, nodeId: string) {
+    return mapDrill(this.d.store, clusterId, this.d.clock.nowMs(), nodeId)
   }
 }
 

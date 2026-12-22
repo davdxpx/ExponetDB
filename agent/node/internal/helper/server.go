@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -102,6 +103,10 @@ func (s *Server) serveConn(ctx context.Context, c *net.UnixConn) {
 	}
 	_ = c.SetReadDeadline(time.Now().Add(ioTimeout))
 	data, err := helperproto.ReadFrame(c)
+	if errors.Is(err, io.EOF) {
+		// The agent only woke the helper (helperclient.Wake).
+		return
+	}
 	if err != nil {
 		s.logf("helper: unreadable request")
 		return

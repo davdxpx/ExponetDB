@@ -261,7 +261,7 @@ export function effectiveClusterTier(
  * The policy subject of a node or cluster change as the registry derives it
  * now: the effective tier of the affected cluster ({@link effectiveClusterTier}),
  * or, for a node-wide kind, of the node's server (production when any of its
- * clusters is; nonprod only when every one is). A cluster or server whose
+ * clusters is, one whose restore drills run there included; nonprod only when every one is). A cluster or server whose
  * tier is unknown (or no longer registered) has none: the rules treat the
  * tier as unknown and require what production requires (fail closed).
  */
@@ -289,7 +289,11 @@ export async function nodePolicySubject(
     `SELECT st.derived_tier,
             (SELECT coalesce(json_agg(json_build_array(ct.derived_tier, c.declared_tier)), '[]'::json)::text
                FROM registry.clusters c JOIN registry.cluster_tiers ct ON ct.cluster_id = c.cluster_id
-              WHERE c.server_id = st.server_id AND c.state <> 'retired') AS clusters
+              WHERE c.state <> 'retired' AND (c.server_id = st.server_id
+                 -- Its restore drills bring the data of this cluster here (ADR-0044).
+                 OR c.cluster_id IN (SELECT p.cluster_id FROM backups.policies p
+                      JOIN nodes.nodes n ON n.node_id = p.body ->> 'drillNodeId'
+                     WHERE p.state = 'active' AND n.server_id = st.server_id))) AS clusters
        FROM registry.server_tiers st WHERE st.server_id = $1`,
     [subject.serverId],
   )

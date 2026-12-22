@@ -25,6 +25,18 @@ type Client struct {
 // The Control Plane recognizes this text at the start of an excerpt (excerptCause in packages/nodes).
 var ErrUnavailable = errors.New("helper unavailable")
 
+// Wake starts the helper through its socket and asks for nothing: after a
+// restart of the host the helper has work of its own (it removes what an
+// ended drill left) and would otherwise wait for the first job.
+func (c *Client) Wake(ctx context.Context) error {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", c.Socket)
+	if err != nil {
+		return errors.Join(ErrUnavailable, err)
+	}
+	return conn.Close()
+}
+
 // Call sends op with the job envelope and waits for the answer until ctx
 // ends. A refusal is a *helperproto.ErrorBody.
 func (c *Client) Call(ctx context.Context, op string, envelope canon.Object) (canon.Object, error) {

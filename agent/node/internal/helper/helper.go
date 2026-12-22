@@ -71,6 +71,8 @@ type Helper struct {
 	// when nil; tests).
 	supervisor supervisor
 	lookupUser func(uid int) (string, error)
+	// lookupName finds a system user's ids (os/user when nil; tests).
+	lookupName func(name string) (uid, gid int, err error)
 	// noProcess reports that no process has the number (kill(2) when nil; tests).
 	noProcess func(pid int) bool
 
