@@ -8,7 +8,13 @@ import {
   TableHeader,
   TableRow,
 } from '@exponetdb/ui'
-import { ObservedTime, StateMessage, UntrustedName, useLinkComponent } from '@exponetdb/ui-patterns'
+import {
+  formatCount,
+  ObservedTime,
+  StateMessage,
+  UntrustedName,
+  useLinkComponent,
+} from '@exponetdb/ui-patterns'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
@@ -51,6 +57,7 @@ import {
   isDiscardable,
   type Restore,
   type Runbook,
+  restoreTestTone,
   restoreTone,
   runTone,
 } from './model.ts'
@@ -448,6 +455,21 @@ function BackupsTable(props: {
                     <ObservedTime observedAt={backup.verification.verifiedAt} />
                   </div>
                 )}
+                {backup.restoreTest === undefined ? null : (
+                  <div className="mt-2">
+                    <ToneBadge
+                      tone={restoreTestTone(backup.restoreTest.state)}
+                      data-restore-test={backup.restoreTest.state}
+                    >
+                      {t(`wave9.restoreTest.${backup.restoreTest.state}`)}
+                    </ToneBadge>
+                    {backup.restoreTest.at === null ? null : (
+                      <div className="mt-1 text-foreground-light">
+                        <ObservedTime observedAt={backup.restoreTest.at} />
+                      </div>
+                    )}
+                  </div>
+                )}
                 {backup.divergence === 'missing_in_engine' ? (
                   <div className="mt-1 text-destructive" data-divergence="">
                     {t('wave9.list.backup.missing')}
@@ -486,6 +508,33 @@ function BackupsTable(props: {
   )
 }
 
+/** The numbers a drill counted in the restored cluster; a drill without them proves nothing. */
+function DrillCounts({ counts }: { readonly counts: Drill['counts'] }): ReactNode {
+  if (counts == null) return <Missing>{t('wave9.list.drill.notCounted')}</Missing>
+  return (
+    <ul className="m-0 flex flex-col gap-0.5 pl-0 tabular-nums">
+      <li className="list-none">
+        {t('wave9.list.drill.tables', { count: formatCount(counts.tables) })}
+      </li>
+      <li className="list-none">
+        {t('wave9.list.drill.rows', { count: formatCount(counts.rows) })}
+      </li>
+      <li className="list-none">
+        {t('wave9.list.drill.roles', { count: formatCount(counts.roles) })}
+      </li>
+      {counts.databases.map((database) => (
+        <li key={database.name} className="list-none text-foreground-light">
+          <UntrustedName name={database.name} mono />{' '}
+          {t('wave9.list.drill.database', {
+            tables: formatCount(database.tables),
+            rows: formatCount(database.rows),
+          })}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function DrillsTable({ drills }: { readonly drills: readonly Drill[] }): ReactNode {
   return (
     <div className="min-w-0 overflow-x-auto">
@@ -495,6 +544,7 @@ function DrillsTable({ drills }: { readonly drills: readonly Drill[] }): ReactNo
           <TableRow>
             <TableHead scope="col">{t('wave9.list.column.drill')}</TableHead>
             <TableHead scope="col">{t('wave9.list.column.outcome')}</TableHead>
+            <TableHead scope="col">{t('wave9.list.column.counted')}</TableHead>
             <TableHead scope="col">{t('wave9.list.column.rto')}</TableHead>
             <TableHead scope="col">{t('wave9.list.column.time')}</TableHead>
           </TableRow>
@@ -525,6 +575,9 @@ function DrillsTable({ drills }: { readonly drills: readonly Drill[] }): ReactNo
                   <ToneBadge tone={drillTone(drill)} data-outcome={drill.outcome}>
                     {t(`wave9.drillOutcome.${drill.outcome}`)}
                   </ToneBadge>
+                </TableCell>
+                <TableCell className="align-top text-xs" data-counts="">
+                  <DrillCounts counts={drill.counts} />
                 </TableCell>
                 <TableCell className="align-top text-sm">
                   {drill.outcome === 'passed' && drill.measuredRtoSeconds !== null ? (

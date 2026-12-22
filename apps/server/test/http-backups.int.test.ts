@@ -119,6 +119,7 @@ function damaged(host: Host, capability: string): JsonObject | NodeFailure | und
     case 'backup.run@1':
     case 'backup.verify@1':
     case 'restore.execute@1':
+    case 'restore.execute@2':
       return new NodeFailure(
         ['start_run:running'],
         `start_refused (${code}): the repository cannot be used`,
@@ -276,20 +277,22 @@ function answer(host: Host) {
           refusals: [],
         }
       case 'restore.execute@1':
+      case 'restore.execute@2':
         startedRowCounts = args['rowCounts']
         host.runs.set(runId, { purpose: 'restore', startJobId: job.jobId, label: null })
         return started(args)
       case 'restore.discard@1':
         return { runId, removed: true, wasRunning: true }
-      case 'run.status@1': {
+      case 'run.status@1':
+      case 'run.status@2': {
         const run = host.runs.get(runId)
         if (run === undefined) {
-          return statusOf(runId, null, 'not_found', null)
+          return forMajor(capability, statusOf(runId, null, 'not_found', null))
         }
         if (run.purpose === 'backup' && run.label !== null && !host.labels.includes(run.label)) {
           host.labels.push(run.label)
         }
-        return statusOf(runId, run, 'succeeded', args)
+        return forMajor(capability, statusOf(runId, run, 'succeeded', args))
       }
       default:
         throw new Error(`no answer for ${capability}`)
@@ -308,6 +311,34 @@ let replayReached = '0/9000060'
 /** The row-count bounds the last restore start carried (VC-004). */
 let startedRowCounts: unknown
 const AMCHECK_DETAIL = '497 indexes checked in 3 of 5 databases; amcheck is missing in the others'
+
+/** What the simulated node counts in the restored cluster; null: it could not finish. */
+let census: JsonObject | null
+let censusOutcome: 'passed' | 'failed'
+const counted = (tables: number, rows: number): JsonObject => ({
+  roles: 3,
+  databases: [{ name: 'app', tables, emptyTables: 0, rows, grants: 4, policies: 1 }],
+})
+
+/** `run.status@2` states the census of a restore; `run.status@1` knows neither it nor its check. */
+function forMajor(capability: string, status: JsonObject): JsonObject {
+  const outcome = status['outcome'] as JsonObject | null
+  if (capability !== 'run.status@2' || outcome === null) return status
+  const restore = status['purpose'] === 'restore'
+  return {
+    ...status,
+    outcome: {
+      ...outcome,
+      census: restore ? census : null,
+      checks: restore
+        ? [
+            ...(outcome['checks'] as JsonObject[]),
+            { check: 'census', outcome: censusOutcome, detail: null },
+          ]
+        : [],
+    },
+  }
+}
 
 function statusOf(
   runId: string,
@@ -482,6 +513,8 @@ async function setup(
 ): Promise<{ w: World; node: SimulatedNode; host: Host }> {
   const w = await registryWorld(db)
   await placeTarget(db, w, tier)
+  census = counted(12, 3400)
+  censusOutcome = 'passed'
   const host: Host = {
     systemIdentifier: w.systemIdentifier,
     labels: [FULL],
@@ -533,6 +566,16 @@ async function planAndApply(path: string, body: unknown) {
     await drive()
   }
   return { plan: planned.body, operation: await view(applied.body.id) }
+}
+
+async function verifyBackup(clusterId: string, backupId: string): Promise<void> {
+  const verified = await owner.browser.call(
+    'POST',
+    `/api/v1/clusters/${clusterId}/backups/${backupId}/verify`,
+    {},
+  )
+  expect(verified.status, JSON.stringify(verified.body)).toBe(202)
+  await drive()
 }
 
 /** One run of the worker's own task (VC-038): the generator had no caller outside this test. */
@@ -901,7 +944,7 @@ describe('backups through REST, the worker and a simulated node', () => {
     })
     expect(drill.operation.state).toBe('succeeded')
     expect(host.calls).toEqual(
-      expect.arrayContaining(['restore.prepare@1', 'restore.execute@1', 'restore.discard@1']),
+      expect.arrayContaining(['restore.prepare@1', 'restore.execute@2', 'restore.discard@1']),
     )
     // The passed drill resolves the finding.
     await findingsPass()
@@ -911,7 +954,19 @@ describe('backups through REST, the worker and a simulated node', () => {
     expect(drills.body.drills[0].measuredRtoSeconds).toBeGreaterThan(0)
     const restores = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/restores`)
     const restore = restores.body.restores[0]
-    expect(restore).toMatchObject({ purpose: 'drill', state: 'discarded' })
+    expect(restore).toMatchObject({
+      purpose: 'drill',
+      state: 'discarded',
+      counts: { tables: 12, rows: 3400, roles: 3, databases: [{ name: 'app', grants: 4 }] },
+    })
+    // The record of the drill holds the counted numbers, and the backup says it was restored.
+    expect(drills.body.drills[0].counts).toEqual(restore.counts)
+    const tested = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+    expect(tested.body.backups[0].restoreTest).toMatchObject({
+      state: 'passed',
+      at: drills.body.drills[0].finishedAt,
+    })
+    expect(catalog.body.backups[0].restoreTest).toEqual({ state: 'never', at: null })
     // The fingerprint and the ledger head are not checked in V1, and say so.
     expect(restore.checks).toEqual(
       expect.arrayContaining([
@@ -1204,6 +1259,107 @@ describe('backups through REST, the worker and a simulated node', () => {
     expect(drills.body.drills.map((d: { outcome: string }) => d.outcome).slice(0, 2)).toEqual([
       'failed',
       'passed',
+    ])
+    await node.stop()
+  })
+
+  it('never passes a drill that brought back no table, was not counted, or lacks a production database', async () => {
+    const { w, node } = await setup('nonprod')
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    const backupId = (await read('backups')).backups[0].id as string
+    // Files checked is not restored and counted.
+    await verifyBackup(w.clusterId, backupId)
+    expect((await read('backups')).backups[0]).toMatchObject({
+      verification: { state: 'passed' },
+      restoreTest: { state: 'never' },
+    })
+    // Both databases were registered before the backup was taken, so the backup must hold them.
+    await placeTarget(db, w, 'prod')
+    await db.asSuperuser(async (c) => {
+      await c.query(`SET session_replication_role = replica`)
+      await c.query(
+        `UPDATE registry.placements SET valid_from = '2026-01-01'
+          WHERE database_id IN (SELECT database_id FROM registry.databases WHERE cluster_id = $1)`,
+        [w.clusterId],
+      )
+    })
+    const holds = (databases: Record<string, number>): JsonObject => ({
+      roles: 3,
+      databases: Object.entries(databases).map(([name, tables]) => ({
+        name,
+        tables,
+        emptyTables: 0,
+        rows: 10 * tables,
+        grants: 0,
+        policies: 0,
+      })),
+    })
+    const present = 'databases_present'
+    const cases: [string, JsonObject | null, 'passed' | 'failed', Record<string, string>][] = [
+      // The node fails zero tables itself; its word alone is not believed either.
+      [
+        'zero tables',
+        holds({ app_production: 0, app_staging: 0 }),
+        'passed',
+        { census: 'failed', [present]: 'failed' },
+      ],
+      ['not counted', null, 'failed', { census: 'failed', [present]: 'error' }],
+      ['database missing', holds({ app_staging: 12 }), 'passed', { [present]: 'failed' }],
+      [
+        'production database empty',
+        holds({ app_production: 0, app_staging: 12 }),
+        'passed',
+        { census: 'passed', [present]: 'failed' },
+      ],
+      [
+        'whole',
+        holds({ app_production: 12, app_staging: 0 }),
+        'passed',
+        { census: 'passed', [present]: 'passed' },
+      ],
+    ]
+    for (const [name, numbers, said, checks] of cases) {
+      census = numbers
+      censusOutcome = said
+      const drill = await planAndApply(`/api/v1/clusters/${w.clusterId}/drills`, {
+        repositoryId,
+        selection: { kind: 'latest' },
+      })
+      const passes = name === 'whole'
+      expect([name, drill.operation.state]).toEqual([
+        name,
+        passes ? 'succeeded' : 'verification_failed',
+      ])
+      const restore = (await read('restores')).restores[0]
+      const outcomes = Object.fromEntries(
+        restore.checks.map((k: { check: string; outcome: string }) => [k.check, k.outcome]),
+      )
+      expect(outcomes, name).toMatchObject(checks)
+      expect((await read('drills')).drills[0].outcome, name).toBe(passes ? 'passed' : 'failed')
+      expect((await read('backups')).backups[0].restoreTest.state, name).toBe(
+        passes ? 'passed' : 'failed',
+      )
+    }
+    await node.stop()
+  })
+
+  it('refuses a drill on a node that cannot count, and says what to do', async () => {
+    const { w, node } = await setup('nonprod', ['restore.execute@2', 'run.status@2'])
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    const listed = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+    await verifyBackup(w.clusterId, listed.body.backups[0].id)
+    const drill = await owner.browser.call('POST', `/api/v1/clusters/${w.clusterId}/drills`, {
+      repositoryId,
+      selection: { kind: 'latest' },
+    })
+    expect([drill.status, drill.body?.code, drill.body?.details?.reason]).toEqual([
+      409,
+      'CAPABILITY_UNAVAILABLE',
+      'capability_unsupported',
     ])
     await node.stop()
   })

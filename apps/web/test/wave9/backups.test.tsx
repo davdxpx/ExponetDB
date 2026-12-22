@@ -500,6 +500,45 @@ describe('backups of a target', () => {
     })
   })
 
+  it('calls a backup proven only once it was restored and counted, and shows the counted numbers', async () => {
+    const w = world()
+    const [first] = catalog().backups
+    const states = ['never', 'passed', 'failed'] as const
+    w.catalog = catalog({
+      backups: states.map((state, i) => ({
+        ...first,
+        id: `bkp_01M4S900000000000000000T${i}`,
+        verification: { state: 'passed', verifiedAt: new Date().toISOString() },
+        restoreTest: { state, at: null },
+      })),
+    } as never)
+    w.drills = list('drills', [
+      drill(),
+      drill({ id: 'drl_01M4S9000000000000000000D3', counts: null }),
+    ])
+    mountWave9(PATH, w)
+    const shown = await waitFor(() => {
+      const found = [...document.querySelectorAll('[data-restore-test]')]
+      expect(found).toHaveLength(3)
+      return found
+    })
+    expect(shown.map((b) => b.textContent)).toEqual([
+      'Never restored',
+      'Restored and counted',
+      'Restore drill failed',
+    ])
+    const counts = await waitFor(() => {
+      const found = [...document.querySelectorAll('[data-counts]')]
+      expect(found).toHaveLength(2)
+      return found
+    })
+    expect(counts[0]).toHaveTextContent('Tables: 42')
+    expect(counts[0]).toHaveTextContent('Rows: 123,456')
+    expect(counts[0]).toHaveTextContent('Roles: 5')
+    expect(counts[1]).toHaveTextContent('Not counted')
+    expect(await axeViolations()).toEqual([])
+  })
+
   it('verifies a backup as an operation that started, not as verified', async () => {
     const user = userEvent.setup()
     const w = world()
@@ -509,7 +548,7 @@ describe('backups of a target', () => {
       if (found === null) throw new Error('none')
       return found as HTMLElement
     })
-    expect(row).toHaveTextContent('Not verified')
+    expect(row).toHaveTextContent('Files not checked')
     await user.click(within(row).getByRole('button', { name: 'Verify' }))
     await user.click(await screen.findByRole('button', { name: 'Start verification' }))
     const notice = await waitFor(() => {
@@ -517,7 +556,7 @@ describe('backups of a target', () => {
       if (found === null) throw new Error('none')
       return found as HTMLElement
     })
-    expect(notice).toHaveTextContent('The backup is not verified until the run passed.')
+    expect(notice).toHaveTextContent('The files count as checked only after the run passed.')
     expect(within(notice).getByRole('link')).toHaveAttribute(
       'href',
       `/changes/operations/${OPERATION}`,

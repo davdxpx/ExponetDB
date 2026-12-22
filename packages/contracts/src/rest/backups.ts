@@ -35,7 +35,7 @@ export const BACKUP_LAYERS = ['l1_physical', 'l2_logical', 'l3_offprovider'] as 
 export const BackupLayerSchema = z.enum(BACKUP_LAYERS).meta({
   id: 'BackupLayer',
   description:
-    'l1_physical: base backups and continuous WAL (pgBackRest); l2_logical: pg_dump per database and the globals; l3_offprovider: an encrypted copy on another storage provider (restic).',
+    'l1_physical: base backups and continuous WAL (pgBackRest); l2_logical: pg_dump and the globals; l3_offprovider: an encrypted copy at another provider (restic).',
 })
 
 export const BACKUP_ENGINES = ['pgbackrest', 'pg_dump', 'restic'] as const
@@ -52,7 +52,7 @@ export const StorageProviderSchema = z.enum(STORAGE_PROVIDERS).meta({
   id: 'StorageProvider',
   'x-extensible-enum': STORAGE_PROVIDERS,
   description:
-    'A label only: no lock or durability property is ever derived from it (ADR-0036 §2). posix: a directory on a host, for disposable labs; never counted as off-host.',
+    'A label only: it proves no lock or durability (ADR-0036 §2). posix: a directory on a host, for labs; never off-host.',
 })
 
 export const REPOSITORY_OWNERSHIP = [
@@ -64,7 +64,7 @@ export const REPOSITORY_OWNERSHIP = [
 export const RepositoryOwnershipSchema = z.enum(REPOSITORY_OWNERSHIP).meta({
   id: 'RepositoryOwnership',
   description:
-    'external: known, not read; adopted_observed: ExponetDB reads the catalog and may restore from it into scratch, never writes; adopted_runs: in addition ExponetDB may start runs with the host configuration (incremental backups without automatic expiry, verifies), never changing configuration, schedules, keys or retention; owned: ExponetDB writes configuration and schedules (refused until its capability exists, ADR-0036 §3).',
+    'external: known, not read; adopted_observed: read, and restored into scratch, never written; adopted_runs: also starts incremental backups and verifies with the host configuration, never changing configuration, schedules, keys or retention; owned: also writes configuration and schedules (not built, ADR-0036 §3).',
 })
 
 export const LockModeSchema = z
@@ -73,7 +73,7 @@ export const LockModeSchema = z
 export const LockCapabilitySchema = z.enum(['unknown', 'unsupported', 'unproven', 'proven']).meta({
   id: 'BackupLockCapability',
   description:
-    'proven only after a recorded delete and overwrite attempt with the writer credential failed (ADR-0036 §2); every other value renders as not proven.',
+    'proven only after a recorded delete and overwrite attempt with the writer credential failed (ADR-0036 §2).',
 })
 
 export const RepositoryStateSchema = z
@@ -408,10 +408,7 @@ export const BackupEntrySchema = z
   .object({
     id: BackupIdSchema,
     repositoryId: BackupRepositoryIdSchema,
-    engineLabel: untrustedText(
-      128,
-      'The engine label (pgBackRest backup label, restic snapshot id).',
-    ),
+    engineLabel: untrustedText(128, 'pgBackRest backup label, restic snapshot id.'),
     kind: BackupKindSchema,
     state: z.enum(['running', 'succeeded', 'failed']),
     startedAt: TimestampSchema,
@@ -433,9 +430,17 @@ export const BackupEntrySchema = z
       state: z.enum(['pending', 'passed', 'failed']),
       verifiedAt: TimestampSchema.nullable(),
     }),
+    /** Additive: the newest finished drill of this backup, unlike `verification` (its files). */
+    restoreTest: z
+      .object({
+        state: z.enum(['passed', 'failed', 'never']),
+        at: TimestampSchema.nullable(),
+      })
+      .meta({ description: 'passed: a drill restored it and counted its rows.' })
+      .optional(),
     divergence: z.enum(['none', 'missing_in_engine']).meta({
       description:
-        'missing_in_engine: the mirror holds it but the latest engine catalog did not list it (finding backup_catalog_divergence); never counted as protection.',
+        'missing_in_engine: the latest engine catalog did not list it; never counted as protection.',
     }),
     firstSeenAt: TimestampSchema,
     lastSeenAt: TimestampSchema,
@@ -473,6 +478,8 @@ export const ProtectionReasonSchema = z
       'drill_never',
       'drill_overdue',
       'drill_failed',
+      // Drills passed, but none counted what it restored.
+      'drill_not_counted',
       'lock_not_proven',
       'offline_key_unconfirmed',
       'engine_advisory',
@@ -486,12 +493,12 @@ export const BackupProtectionSchema = z
   .object({
     state: z.enum(['protected', 'at_risk', 'unprotected', 'unproven', 'unknown']),
     reasons: z.array(ProtectionReasonSchema).max(32).meta({
-      description: 'Why the state is not protected (empty only when protected).',
+      description: 'Empty only when protected.',
     }),
     rpo: z.object({
       achievableSeconds: z.int().min(0).nullable().meta({
         description:
-          'Measured (C-30): now minus the latest archived WAL time of a healthy, reconciled repository, else minus the newest verified off-host backup; null when neither is known.',
+          'Measured (C-30): now minus the latest archived WAL time of a healthy, reconciled repository, else the newest verified off-host backup; null when neither is known.',
       }),
       uncertaintySeconds: z.int().min(0).nullable(),
       basis: z.enum(['wal_archive', 'verified_backup', 'none']),
@@ -499,7 +506,7 @@ export const BackupProtectionSchema = z
     }),
     rto: z.object({
       measuredSeconds: z.int().min(0).nullable().meta({
-        description: 'From the last passed drill only; failed or aborted drills never count.',
+        description: 'From the last passed, counted drill only.',
       }),
       drillId: DrillIdSchema.nullable(),
       drillAt: TimestampSchema.nullable(),
@@ -663,11 +670,34 @@ export const RestoreCheckSchema = z
       'fingerprint',
       'ledger_head',
       'row_counts',
+      'census',
+      'databases_present',
     ]),
     outcome: z.enum(['passed', 'failed', 'not_run', 'error']),
     detail: untrustedText(512, 'Redacted detail.').nullable(),
   })
   .meta({ id: 'RestoreCheck' })
+
+/** What a restored cluster held, counted by the node: every table was read. */
+export const RestoreCountsSchema = z
+  .object({
+    tables: z.int().min(0),
+    rows: z.int().min(0),
+    roles: z.int().min(0),
+    databases: z
+      .array(
+        z.object({
+          name: untrustedText(63, 'Database name.'),
+          tables: z.int().min(0),
+          emptyTables: z.int().min(0),
+          rows: z.int().min(0),
+          grants: z.int().min(0),
+          policies: z.int().min(0),
+        }),
+      )
+      .max(256),
+  })
+  .meta({ id: 'RestoreCounts' })
 
 export const RestoreSchema = z
   .object({
@@ -704,6 +734,8 @@ export const RestoreSchema = z
       )
       .max(8),
     checks: z.array(RestoreCheckSchema).max(16),
+    /** Additive; null: nothing was counted. */
+    counts: RestoreCountsSchema.nullable().optional(),
     planId: PlanIdSchema,
     operationId: OperationIdSchema.nullable(),
     createdAt: TimestampSchema,
@@ -724,6 +756,8 @@ export const DrillSchema = z
     }),
     outcome: z.enum(['pending', 'passed', 'failed', 'aborted', 'attested']),
     measuredRtoSeconds: z.int().min(0).nullable(),
+    /** Additive; null: nothing was counted, so the drill proves no data. */
+    counts: RestoreCountsSchema.nullable().optional(),
     startedAt: TimestampSchema.nullable(),
     finishedAt: TimestampSchema.nullable(),
   })
@@ -821,6 +855,7 @@ export type BackupPolicyBody = z.infer<typeof BackupPolicyBodySchema>
 export type RestorePlanRequest = z.infer<typeof RestorePlanRequestSchema>
 export type DrillPlanRequest = z.infer<typeof DrillPlanRequestSchema>
 export type BackupProtection = z.infer<typeof BackupProtectionSchema>
+export type RestoreCounts = z.infer<typeof RestoreCountsSchema>
 export type BackupDependency = z.infer<typeof BackupDependencySchema>
 
 /** The generated offline runbook (ADR-0038 §6): plain POSIX shell with placeholders, no secret. */

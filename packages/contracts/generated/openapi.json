@@ -3730,7 +3730,7 @@
       "BackupEntry": {
         "properties": {
           "divergence": {
-            "description": "missing_in_engine: the mirror holds it but the latest engine catalog did not list it (finding backup_catalog_divergence); never counted as protection.",
+            "description": "missing_in_engine: the latest engine catalog did not list it; never counted as protection.",
             "enum": [
               "none",
               "missing_in_engine"
@@ -3738,7 +3738,7 @@
             "type": "string"
           },
           "engineLabel": {
-            "description": "The engine label (pgBackRest backup label, restic snapshot id).",
+            "description": "pgBackRest backup label, restic snapshot id.",
             "maxLength": 128,
             "type": "string",
             "x-untrusted": true
@@ -3846,6 +3846,37 @@
               }
             ]
           },
+          "restoreTest": {
+            "description": "passed: a drill restored it and counted its rows.",
+            "properties": {
+              "at": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "enum": [
+                  "passed",
+                  "failed",
+                  "never"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "at"
+            ],
+            "type": "object"
+          },
           "sizeBytes": {
             "anyOf": [
               {
@@ -3948,7 +3979,7 @@
         "type": "string"
       },
       "BackupLayer": {
-        "description": "l1_physical: base backups and continuous WAL (pgBackRest); l2_logical: pg_dump per database and the globals; l3_offprovider: an encrypted copy on another storage provider (restic).",
+        "description": "l1_physical: base backups and continuous WAL (pgBackRest); l2_logical: pg_dump and the globals; l3_offprovider: an encrypted copy at another provider (restic).",
         "enum": [
           "l1_physical",
           "l2_logical",
@@ -3957,7 +3988,7 @@
         "type": "string"
       },
       "BackupLockCapability": {
-        "description": "proven only after a recorded delete and overwrite attempt with the writer credential failed (ADR-0036 §2); every other value renders as not proven.",
+        "description": "proven only after a recorded delete and overwrite attempt with the writer credential failed (ADR-0036 §2).",
         "enum": [
           "unknown",
           "unsupported",
@@ -4517,7 +4548,7 @@
             ]
           },
           "reasons": {
-            "description": "Why the state is not protected (empty only when protected).",
+            "description": "Empty only when protected.",
             "items": {
               "pattern": "^[a-z][a-z0-9_]{0,63}$",
               "type": "string",
@@ -4533,6 +4564,7 @@
                 "drill_never",
                 "drill_overdue",
                 "drill_failed",
+                "drill_not_counted",
                 "lock_not_proven",
                 "offline_key_unconfirmed",
                 "engine_advisory",
@@ -4556,7 +4588,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "Measured (C-30): now minus the latest archived WAL time of a healthy, reconciled repository, else minus the newest verified off-host backup; null when neither is known."
+                "description": "Measured (C-30): now minus the latest archived WAL time of a healthy, reconciled repository, else the newest verified off-host backup; null when neither is known."
               },
               "basis": {
                 "enum": [
@@ -4637,7 +4669,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "From the last passed drill only; failed or aborted drills never count."
+                "description": "From the last passed, counted drill only."
               },
               "objectiveSeconds": {
                 "anyOf": [
@@ -8867,6 +8899,16 @@
             "description": "cls_ id (ULID).",
             "pattern": "^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RestoreCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "finishedAt": {
             "anyOf": [
@@ -24037,7 +24079,7 @@
         "type": "object"
       },
       "RepositoryOwnership": {
-        "description": "external: known, not read; adopted_observed: ExponetDB reads the catalog and may restore from it into scratch, never writes; adopted_runs: in addition ExponetDB may start runs with the host configuration (incremental backups without automatic expiry, verifies), never changing configuration, schedules, keys or retention; owned: ExponetDB writes configuration and schedules (refused until its capability exists, ADR-0036 §3).",
+        "description": "external: known, not read; adopted_observed: read, and restored into scratch, never written; adopted_runs: also starts incremental backups and verifies with the host configuration, never changing configuration, schedules, keys or retention; owned: also writes configuration and schedules (not built, ADR-0036 §3).",
         "enum": [
           "external",
           "adopted_observed",
@@ -24092,6 +24134,16 @@
             "description": "cls_ id (ULID).",
             "pattern": "^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
             "type": "string"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RestoreCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "createdAt": {
             "description": "RFC 3339, UTC (Z).",
@@ -24366,7 +24418,9 @@
               "amcheck",
               "fingerprint",
               "ledger_head",
-              "row_counts"
+              "row_counts",
+              "census",
+              "databases_present"
             ],
             "type": "string"
           },
@@ -24397,6 +24451,80 @@
           "check",
           "outcome",
           "detail"
+        ],
+        "type": "object"
+      },
+      "RestoreCounts": {
+        "properties": {
+          "databases": {
+            "items": {
+              "properties": {
+                "emptyTables": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "grants": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "name": {
+                  "description": "Database name.",
+                  "maxLength": 63,
+                  "type": "string",
+                  "x-untrusted": true
+                },
+                "policies": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "rows": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "tables": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "name",
+                "tables",
+                "emptyTables",
+                "rows",
+                "grants",
+                "policies"
+              ],
+              "type": "object"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "roles": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rows": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tables": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tables",
+          "rows",
+          "roles",
+          "databases"
         ],
         "type": "object"
       },
@@ -27825,7 +27953,7 @@
         "type": "object"
       },
       "StorageProvider": {
-        "description": "A label only: no lock or durability property is ever derived from it (ADR-0036 §2). posix: a directory on a host, for disposable labs; never counted as off-host.",
+        "description": "A label only: it proves no lock or durability (ADR-0036 §2). posix: a directory on a host, for labs; never off-host.",
         "enum": [
           "hetzner_object_storage",
           "cloudflare_r2",

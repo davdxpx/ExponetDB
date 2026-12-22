@@ -176,7 +176,7 @@ exit codes are in [`README.md`](./README.md).
 | [`restore discard`](#restore-discard) | remote | plan | Plan discarding a scratch restore: stop its temporary cluster and remove its directory on the node. |
 | [`restore runbook`](#restore-runbook) | remote | read | Write the offline restore runbook of a repository (plain POSIX shell, placeholders for every secret) to a new file. |
 | [`drill plan`](#drill-plan) | remote | plan | Plan a restore drill into scratch on a node: the latest backup, an older one, a random point in time, or a named backup or time. |
-| [`drill list`](#drill-list) | remote | read | Drills of a cluster with their outcome and measured duration. |
+| [`drill list`](#drill-list) | remote | read | Drills of a cluster with their outcome, the counted tables and rows, and the measured duration. |
 | [`drill record-offline`](#drill-record-offline) | remote | mutation | Record a drill you ran from the offline runbook with the Control Plane stopped: an attestation, shown as such. |
 | [`audit list`](#audit-list) | remote | read | Audit events, newest first (actors pseudonymous). |
 | [`audit show`](#audit-show) | remote | read | One audit event by id (searched newest first within the filters). |
@@ -3243,7 +3243,7 @@ exponetdb drill plan cls_01J… --repository bkr_01J… --selection pitr:2026-10
 
 ### drill list
 
-Drills of a cluster with their outcome and measured duration.
+Drills of a cluster with their outcome, the counted tables and rows, and the measured duration.
 
 A drill recorded from the offline runbook is an attestation and shows as such.
 

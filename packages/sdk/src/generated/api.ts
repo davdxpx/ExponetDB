@@ -514,6 +514,10 @@ export type BackupEntry = {
   readonly postgresMajor: number | null
   readonly repositoryId: string
   readonly repositorySizeBytes: number | null
+  readonly restoreTest?: {
+    readonly at: string | null
+    readonly state: "passed" | "failed" | "never"
+  }
   readonly sizeBytes: number | null
   readonly startedAt: string
   readonly state: "running" | "succeeded" | "failed"
@@ -1302,6 +1306,7 @@ export type DriftFinding = {
 
 export type Drill = {
   readonly clusterId: string
+  readonly counts?: RestoreCounts | null
   readonly finishedAt: string | null
   readonly id: string
   readonly measuredRtoSeconds: number | null
@@ -3377,6 +3382,7 @@ export type ResolutionKind = "retry" | "wait" | "replan" | "fix_input" | "ask_hu
 export type Restore = {
   readonly checks: readonly RestoreCheck[]
   readonly clusterId: string
+  readonly counts?: RestoreCounts | null
   readonly createdAt: string
   readonly destination: {
     readonly kind: "scratch" | "new_cluster"
@@ -3408,9 +3414,23 @@ export type Restore = {
 }
 
 export type RestoreCheck = {
-  readonly check: "recovery_target_reached" | "probe_simple" | "probe_extended" | "amcheck" | "fingerprint" | "ledger_head" | "row_counts"
+  readonly check: "recovery_target_reached" | "probe_simple" | "probe_extended" | "amcheck" | "fingerprint" | "ledger_head" | "row_counts" | "census" | "databases_present"
   readonly detail: string | null
   readonly outcome: "passed" | "failed" | "not_run" | "error"
+}
+
+export type RestoreCounts = {
+  readonly databases: ReadonlyArray<{
+    readonly emptyTables: number
+    readonly grants: number
+    readonly name: string
+    readonly policies: number
+    readonly rows: number
+    readonly tables: number
+  }>
+  readonly roles: number
+  readonly rows: number
+  readonly tables: number
 }
 
 export type RestoreList = {

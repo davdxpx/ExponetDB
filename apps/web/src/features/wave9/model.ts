@@ -227,6 +227,7 @@ const REASON_KEYS: Readonly<Record<string, MessageKey>> = {
   rpo_above_objective: 'wave9.reason.rpoAboveObjective',
   rpo_unknown: 'wave9.reason.rpoUnknown',
   drill_never: 'wave9.reason.drillNever',
+  drill_not_counted: 'wave9.reason.drillNotCounted',
   drill_overdue: 'wave9.reason.drillOverdue',
   drill_failed: 'wave9.reason.drillFailed',
   lock_not_proven: 'wave9.reason.lockNotProven',
@@ -387,11 +388,20 @@ export function restoreTone(state: Restore['state']): Tone {
 export function backupTone(entry: BackupEntry): Tone {
   if (entry.divergence !== 'none' || entry.state === 'failed') return 'bad'
   if (entry.state === 'running') return 'neutral'
-  return entry.verification.state === 'passed'
-    ? 'good'
-    : entry.verification.state === 'failed'
-      ? 'bad'
-      : 'neutral'
+  // Checked files are no proof: only a backup that was restored and counted is good.
+  return entry.verification.state === 'failed' ? 'bad' : 'neutral'
+}
+
+/** What a restore drill proved about a backup: passed only when it was restored and counted. */
+export function restoreTestTone(state: NonNullable<BackupEntry['restoreTest']>['state']): Tone {
+  switch (state) {
+    case 'passed':
+      return 'good'
+    case 'failed':
+      return 'bad'
+    case 'never':
+      return 'neutral'
+  }
 }
 
 /** The runbook's digest as the browser computes it over the script's UTF-8 bytes, or `undefined` when it cannot. */

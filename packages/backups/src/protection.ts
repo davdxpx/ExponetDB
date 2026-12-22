@@ -66,6 +66,8 @@ export interface DrillFact {
   readonly outcome: 'pending' | 'passed' | 'failed' | 'aborted' | 'attested'
   readonly finishedAtMs: number | null
   readonly measuredRtoSeconds: number | null
+  /** The restored data was counted; a drill that only started a cluster proves no data. */
+  readonly counted: boolean
 }
 
 export interface PolicyFact {
@@ -250,7 +252,7 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
   // offline drill is an attestation (C-35) and never proves the RTO.
   const measured = input.drills.filter((d) => d.mode === 'control_plane' && d.finishedAtMs !== null)
   const passed = measured
-    .filter((d) => d.outcome === 'passed')
+    .filter((d) => d.outcome === 'passed' && d.counted)
     .sort((a, b) => (b.finishedAtMs ?? 0) - (a.finishedAtMs ?? 0))
   const lastPassed = passed[0]
   const lastFinished = [...measured]
@@ -262,7 +264,7 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
     reasons.add('drill_failed')
   } else if (lastPassed === undefined) {
     drillState = 'never'
-    reasons.add('drill_never')
+    reasons.add(measured.some((d) => d.outcome === 'passed') ? 'drill_not_counted' : 'drill_never')
   } else if (
     cadenceDays === null ||
     nowMs - (lastPassed.finishedAtMs ?? 0) > cadenceDays * 86_400_000

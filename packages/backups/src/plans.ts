@@ -21,6 +21,7 @@ import {
   requireBackupExecution,
   requireRestoreExecution,
 } from './activation.ts'
+import type { ExpectedDatabase } from './census.ts'
 import { CronInvalid, parseCron } from './cron.ts'
 import { BackupError, conflict } from './errors.ts'
 import {
@@ -72,7 +73,8 @@ export const RUN_CAPABILITIES: Readonly<Record<string, readonly NodeCapabilityKe
   'backup.catalog.refresh': ['backup.list@1'],
   'backup.run': ['backup.run@1', 'run.status@1', 'backup.list@1'],
   'backup.verify': ['backup.verify@1', 'run.status@1'],
-  'restore.drill': ['restore.prepare@1', 'restore.execute@1', 'run.status@1', 'restore.discard@1'],
+  // A drill counts what it restored, or it proves nothing (restore.md §6).
+  'restore.drill': ['restore.prepare@1', 'restore.execute@2', 'run.status@2', 'restore.discard@1'],
   'restore.execute': ['restore.prepare@1', 'restore.execute@1', 'run.status@1'],
   'restore.discard': ['restore.discard@1'],
 }
@@ -429,6 +431,32 @@ export async function planBackupRun(
 
 // ----- restores and drills -----
 
+/**
+ * The registered databases the backup must hold: placed on the cluster before it was taken. One
+ * registered later may be missing from an older backup and says nothing about it.
+ */
+async function expectedDatabases(
+  tx: Tx,
+  clusterId: string,
+  backupId: string,
+): Promise<ExpectedDatabase[]> {
+  const { rows } = await tx.query(
+    'backups.plans.expected_databases',
+    `SELECT d.name, t.tier
+       FROM registry.databases d
+       JOIN registry.placements p ON p.database_id = d.database_id AND p.valid_to IS NULL
+       JOIN registry.targets t ON t.target_id = p.target_id AND t.state <> 'decommissioned'
+       JOIN backups.catalog c ON c.backup_id = $2
+      WHERE d.cluster_id = $1 AND d.state = 'registered' AND p.valid_from <= c.started_at
+      ORDER BY d.name LIMIT 256`,
+    [clusterId, backupId],
+  )
+  return rows.map((row) => ({ name: row.text('name'), tables: row.text('tier') === 'prod' }))
+}
+
+/** Whether the node counts what it restores (its restore and its run status of the second major). */
+export const COUNTED_RESTORE: readonly NodeCapabilityKey[] = ['restore.execute@2', 'run.status@2']
+
 async function selectable(tx: Tx, repositoryId: string): Promise<SelectableBackup[]> {
   const { rows } = await tx.query(
     'backups.plans.selectable',
@@ -542,6 +570,8 @@ async function planRestoreLike(
   if (s.systemIdentifier !== null && s.systemIdentifier !== mapping.systemIdentifier) {
     throw new BackupError('RESTORE_TARGET_MISMATCH')
   }
+  // A drill needs a node that counts; a recovery runs with an older one too, uncounted.
+  const counted = COUNTED_RESTORE.every((key) => node.capabilities.has(key))
   const tier = clusterTier(cluster)
   const placement = d.targetId === null ? null : await currentPlacement(tx, d.targetId, d.clusterId)
   const restoreId = newId('rst', nowOf(context))
@@ -580,7 +610,11 @@ async function planRestoreLike(
       'probe_extended',
       'amcheck',
       ...(d.rowCounts === undefined || d.rowCounts.length === 0 ? [] : ['row_counts']),
+      ...(counted ? ['census'] : []),
     ],
+    expectedDatabases: counted
+      ? (await expectedDatabases(tx, d.clusterId, s.backupId)).map((e) => ({ ...e }))
+      : [],
     rowCounts: (d.rowCounts ?? []).map((r) => ({ ...r })),
     reason: d.reason,
   }
@@ -611,7 +645,7 @@ async function planRestoreLike(
     analysis: {
       effect:
         d.purpose === 'drill'
-          ? 'The node prepares a scratch directory named by the run, restores into it, starts a localhost-only temporary cluster, runs the checks, stops it and discards the scratch directory. No registered cluster or target is touched.'
+          ? 'The node prepares a scratch directory named by the run, restores into it, starts a localhost-only temporary cluster, runs the checks, reads and counts every table, stops it and discards the scratch directory. No registered cluster or target is touched.'
           : 'The node restores into a new cluster directory named by the run and starts it on a localhost port; the target is not switched (a placement move is a separate critical plan) and the old cluster stays.',
       dataLossWindow: s.pointInTime,
       activation:
