@@ -770,13 +770,19 @@ abstract class RunKind implements OperationKind {
 
   /**
    * Whether an operation somebody asked for is queued: the worker runs one at a time, so it waits
-   * for this one. One that waits for a third operation would not start any sooner.
+   * for this one. One that waits for a third operation would not start any sooner, and reading the
+   * backup list again is not worth a drill.
    */
   async #othersWait(ctx: ExecutionContext): Promise<boolean> {
     const { rows } = await this.d.store.query(
       'backups.kind.run.others_wait',
       `SELECT 1 AS one FROM operations.operations o
-        WHERE o.state = 'queued' AND o.actor_kind <> 'system' AND o.lease_owner IS NULL
+        WHERE (o.state = 'queued' AND o.actor_kind <> 'system'
+               OR o.state = 'needs_attention' AND EXISTS (
+                 SELECT 1 FROM recovery.verification_retries r
+                  WHERE r.operation_id = o.operation_id AND r.started_at IS NULL))
+          AND (o.lease_expires_at IS NULL OR o.lease_expires_at < clock_timestamp())
+          AND o.kind <> 'backup.catalog.refresh'
           AND NOT EXISTS (
             SELECT 1 FROM operations.operation_events w JOIN operations.operation_locks l
                 ON l.domain_key = w.detail ->> 'domain' AND l.operation_id = w.detail ->> 'blockingOperationId'
@@ -806,9 +812,10 @@ abstract class RunKind implements OperationKind {
   }
 
   /**
-   * Whether this operation stopped its own run before its limit, for an operation that waited: the
-   * end then says nothing about the backup. Read from the records, so that a worker that takes the
-   * verification over sees it too. The engine reports such a run as failed.
+   * Whether this operation asked its own run to stop before its limit, for an operation that
+   * waited: how the run ended then says nothing about the backup. A cancel whose answer was lost
+   * counts, because it may have stopped the run. Read from the records, so that a worker that
+   * takes the verification over sees it too. The engine reports such a run as failed.
    */
   protected async gaveWay(
     ctx: ExecutionContext,
@@ -825,10 +832,14 @@ abstract class RunKind implements OperationKind {
         ORDER BY j.created_at LIMIT 1`,
       [ctx.operationId, c.text('runId'), this.observeLimit(ctx, c)],
     )
+    // The first one decides: a later one finds the run ended, by the first.
     const jobId = rows[0]?.text('job_id')
     if (jobId === undefined) return false
     const end = await judgedEnd(this.d, jobId, 'run.cancel@1')
-    return end?.end === 'succeeded' && end.result['state'] === 'stopping'
+    return !(
+      end?.end === 'succeeded' &&
+      ['already_finished', 'not_found'].includes(String(end.result['state']))
+    )
   }
 
   protected observeLimit(_ctx: ExecutionContext, c: Body): number {
@@ -1938,7 +1949,11 @@ abstract class RestoreRunKind extends RunKind {
       )
     }
     const passed = allPassed && discarded
-    const gaveWay = await this.gaveWay(ctx, c, status)
+    // What a finished check found stays found.
+    const found = nodeChecks.some(
+      (k) => ['amcheck', 'row_counts'].includes(String(k['check'])) && k['outcome'] === 'failed',
+    )
+    const gaveWay = !found && (await this.gaveWay(ctx, c, status))
     const outcome = passed ? 'passed' : gaveWay ? 'aborted' : 'failed'
     const recorded = await this.d.store.transaction('backups.kind.drill.outcome', async (tx) => {
       if (!(await leaseHeld(tx, ctx.operationId, ctx.leaseOwner))) return false

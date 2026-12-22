@@ -554,7 +554,7 @@ export const ERROR_GUIDANCE = {
       gave_way: {
         resolution: 'none',
         remediation:
-          'ExponetDB stopped its own scheduled drill or backup verification, because an operation somebody asked for was waiting. Nothing is wrong with the backup; it is tried again on another night.',
+          'ExponetDB stopped its own scheduled drill or backup verification, because an operation somebody asked for was waiting. This says nothing about the backup. It is tried again on another night, at most three times a week.',
       },
     },
   },

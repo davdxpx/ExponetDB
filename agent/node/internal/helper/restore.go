@@ -715,9 +715,11 @@ func (e *engineRun) amcheck(ctx context.Context, port int) (string, string) {
 		// foreign as soon as the database has any such class.
 		idx, err := c.Query(ctx, `WITH foreign_family AS (
 				SELECT DISTINCT ap.amprocfamily AS oid FROM pg_catalog.pg_amproc ap
+				JOIN pg_catalog.pg_opfamily bf ON bf.oid = ap.amprocfamily
+				JOIN pg_catalog.pg_am ba ON ba.oid = bf.opfmethod AND ba.amname = 'btree'
 				JOIN pg_catalog.pg_proc p ON p.oid = ap.amproc::pg_catalog.oid
 				WHERE NOT ((p.prolang = 12 AND p.oid < 16384)
-					OR (p.prolang = 13 AND p.probin LIKE '$libdir/%' AND EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
+					OR (p.prolang = 13 AND p.probin ~ '^[$]libdir/[A-Za-z0-9_.-]+$' AND EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
 						WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass AND d.objid = p.oid
 						  AND d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass AND d.deptype = 'e'))))
 			SELECT c.oid::int8 AS oid, EXISTS (
@@ -743,7 +745,8 @@ func (e *engineRun) amcheck(ctx context.Context, port int) (string, string) {
 			}
 			if _, err := c.Query(ctx, `SELECT `+nsp+`.bt_index_check($1::pg_catalog.oid::pg_catalog.regclass)`, r.Text("oid")); err != nil {
 				var pe *pgwire.Error
-				if !errors.As(err, &pe) {
+				// A server or a statement that was stopped says nothing about the index.
+				if !errors.As(err, &pe) || strings.HasPrefix(pe.Code, "57") {
 					_ = c.Close()
 					return "error", "the index check was interrupted"
 				}

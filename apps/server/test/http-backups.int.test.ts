@@ -98,11 +98,15 @@ interface Host {
   listRefused?: boolean
   /** A restore runs without an end until it is canceled; it started this long ago. */
   restoreHangs?: number | undefined
+  /** A restore still runs at this many looks at it. */
+  restoreLooks?: number
   /** A backup verification runs without an end until it is canceled. */
   verifyHangs?: boolean
   canceled?: boolean
   /** No cancel arrives. */
   cancelLost?: boolean
+  /** The cancel stops the run, but the agent states a failure. */
+  cancelInterrupted?: boolean
   /** The scratch directory cannot be removed. */
   discardFails?: boolean
 }
@@ -310,6 +314,8 @@ function answer(host: Host) {
         if (host.cancelLost === true)
           return new NodeFailure([], 'helper refused (failed): no answer')
         host.canceled = true
+        if (host.cancelInterrupted === true)
+          return new NodeFailure(['stop_unit:running'], 'the agent was interrupted')
         return { runId, state: 'stopping' }
       case 'restore.discard@1':
         // The agent journals the step before it asks the helper: every refusal may have had an effect.
@@ -327,6 +333,11 @@ function answer(host: Host) {
         }
         if (run.purpose === 'backup' && run.label !== null && !host.labels.includes(run.label)) {
           host.labels.push(run.label)
+        }
+        if (run.purpose === 'restore' && (host.restoreLooks ?? 0) > 0) {
+          host.restoreLooks = (host.restoreLooks ?? 0) - 1
+          const ended = statusOf(runId, run, 'succeeded', args)
+          return { ...ended, finishedAt: null, exitCode: null, state: 'running', outcome: null }
         }
         if (
           (run.purpose === 'restore' && host.restoreHangs !== undefined) ||
@@ -1494,10 +1505,41 @@ describe('backups through REST, the worker and a simulated node', () => {
       return { state: (await view(id)).state, reason: (await errorDetail(id))?.['reason'] }
     }
 
-    // The verification before the drill.
+    const { repositoryId } = (await read('backups')).backups[0]
+    await planAndApply(`/api/v1/backup-repositories/${repositoryId}/ownership`, {
+      to: 'adopted_runs',
+      acknowledge: { hostConfigurationUnchanged: true },
+    })
+    // Somebody's backup run, queued after what the system started.
+    const asked = async () => {
+      const before = host.calls.filter((call) => call === 'backup.run@1').length
+      await planAndApply(`/api/v1/clusters/${w.clusterId}/backup-runs`, {
+        repositoryId,
+        kind: 'incremental',
+      })
+      expect(host.calls.filter((call) => call === 'backup.run@1')).toHaveLength(before + 1)
+    }
+
+    // The verification before the drill, whose worker is lost while the cancel is answered badly.
+    await db.asSuperuser((c) =>
+      c.query(`CREATE SCHEMA way_test; CREATE SEQUENCE way_test.lost;
+        CREATE FUNCTION way_test.lose() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+        BEGIN
+          IF nextval('way_test.lost') = 1 THEN
+            UPDATE operations.operations SET lease_expires_at = clock_timestamp() - interval '1 second'
+             WHERE operation_id = NEW.operation_id;
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER lose AFTER UPDATE ON nodes.jobs FOR EACH ROW
+          WHEN (NEW.capability = 'run.cancel@1' AND NEW.state = 'completed') EXECUTE FUNCTION way_test.lose()`),
+    )
     host.verifyHangs = true
+    host.cancelInterrupted = true
     await drillPass(night)
-    expect((await refresh(w)).state).toBe('succeeded')
+    await asked()
+    await db.asSuperuser((c) => c.query('DROP SCHEMA way_test CASCADE'))
+    host.cancelInterrupted = false
     expect(await newest('backup.verify')).toEqual({
       state: 'verification_failed',
       reason: 'gave_way',
@@ -1511,7 +1553,7 @@ describe('backups through REST, the worker and a simulated node', () => {
     await verifyBackup(w.clusterId, backup.id)
     host.restoreHangs = 60_000
     await drillPass(night)
-    expect((await refresh(w)).state).toBe('succeeded')
+    await asked()
     expect(await newest('restore.drill')).toEqual({
       state: 'verification_failed',
       reason: 'gave_way',
@@ -1519,6 +1561,77 @@ describe('backups through REST, the worker and a simulated node', () => {
     expect(await newestDrill(w.clusterId)).toMatchObject({ copy: 'discarded', outcome: 'aborted' })
     await findingsPass()
     expect(await openFindings(w.clusterId)).not.toContain('backup_drill_failed')
+
+    // Also when nobody knows whether the cancel arrived; the next pass removes the copy.
+    const later = () =>
+      db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query(
+          `UPDATE operations.operations SET created_at = created_at - interval '2 days' WHERE kind = 'restore.drill'`,
+        )
+      })
+    await later()
+    host.canceled = false
+    host.cancelLost = true
+    await drillPass(night)
+    await asked()
+    expect(await newestDrill(w.clusterId)).toMatchObject({ outcome: 'aborted' })
+    await findingsPass()
+    expect(await openFindings(w.clusterId)).not.toContain('backup_drill_failed')
+    host.cancelLost = false
+    expect(await drillPass(systemClock.nowMs())).toBeUndefined()
+    await drive()
+    expect(await newestDrill(w.clusterId)).toMatchObject({ copy: 'discarded' })
+
+    // Not for an operation that waits for a third one: it would not start any sooner.
+    await later()
+    const waiting = await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      const { rows } = await c.query(
+        `SELECT operation_id AS id FROM operations.operations
+          WHERE actor_kind = 'human' AND state = 'succeeded' ORDER BY created_at DESC LIMIT 2`,
+      )
+      const [id, holder] = rows.map((r) => r.id as string)
+      await c.query(
+        `UPDATE operations.operations SET state = 'queued', kind = 'test.waiting', apply_outcome = 'not_started',
+           verification_outcome = 'pending' WHERE operation_id = $1`,
+        [id],
+      )
+      await c.query(
+        `INSERT INTO operations.operation_locks (domain_key, operation_id) VALUES ('node:nod_01M70000000000000000000C01:packages', $1)`,
+        [holder],
+      )
+      await c.query(
+        `INSERT INTO operations.operation_events (operation_id, kind, detail)
+         VALUES ($1, 'locks_waiting', jsonb_build_object('domain', 'node:nod_01M70000000000000000000C01:packages', 'blockingOperationId', $2::text))`,
+        [id, holder],
+      )
+      return id
+    })
+    host.canceled = false
+    host.restoreHangs = undefined
+    host.restoreLooks = 2
+    // The pause between two looks, 30 seconds otherwise.
+    const drillKind = kinds.find((k) => k.kind === 'restore.drill') as unknown as {
+      d: { statusPollMs?: number }
+    }
+    drillKind.d.statusPollMs = 50
+    const cancels = () => host.calls.filter((call) => call === 'run.cancel@1').length
+    const before = cancels()
+    await drillPass(night)
+    await drive()
+    delete drillKind.d.statusPollMs
+    expect(cancels()).toBe(before)
+    expect(await newestDrill(w.clusterId)).toMatchObject({ state: 'succeeded', outcome: 'passed' })
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `DELETE FROM operations.operation_locks WHERE domain_key = 'node:nod_01M70000000000000000000C01:packages'`,
+      )
+      await c.query(`UPDATE operations.operations SET state = 'canceled' WHERE operation_id = $1`, [
+        waiting,
+      ])
+    })
 
     // Not a drill a person started, and the system never removes its copy.
     host.canceled = false
@@ -1535,7 +1648,7 @@ describe('backups through REST, the worker and a simulated node', () => {
     await drive()
     expect(host.calls.filter((c) => c === 'restore.discard@1').length).toBe(before)
     await node.stop()
-  })
+  }, 180_000)
 
   it('cancels a drill of the schedule that does not end within three hours, and removes its copy', async () => {
     const { w, node, host } = await setup('nonprod')

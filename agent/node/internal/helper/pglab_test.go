@@ -905,18 +905,26 @@ func TestPglab(t *testing.T) {
 		CREATE OPERATOR CLASS public.own_ops FOR TYPE int USING btree AS
 			OPERATOR 1 <, OPERATOR 2 <=, OPERATOR 3 =, OPERATOR 4 >=, OPERATOR 5 >, FUNCTION 1 public.cmp(int, int);
 		CREATE TABLE public.own (a int, b int[]); INSERT INTO public.own SELECT g, ARRAY[g] FROM generate_series(1, 50) g;
-		CREATE INDEX ON public.own (a public.own_ops); CREATE INDEX ON public.own (b)`, called))
+		CREATE INDEX ON public.own (a public.own_ops); CREATE INDEX ON public.own (b);
+		CREATE EXTENSION hstore;
+		CREATE FUNCTION public.far_cmp(hstore, hstore) RETURNS int LANGUAGE c IMMUTABLE AS '$libdir/../lib/hstore', 'hstore_cmp';
+		ALTER EXTENSION hstore ADD FUNCTION public.far_cmp(hstore, hstore);
+		CREATE OPERATOR CLASS public.far_ops FOR TYPE hstore USING btree AS
+			OPERATOR 1 #<#, OPERATOR 2 #<=#, OPERATOR 3 =, OPERATOR 4 #>=#, OPERATOR 5 #>#, FUNCTION 1 public.far_cmp(hstore, hstore);
+		CREATE TABLE public.far AS SELECT 'a=>1'::hstore AS h;
+		CREATE INDEX ON public.far (h); CREATE INDEX ON public.far (h public.far_ops)`, called))
 	if err := os.Remove(called); err != nil {
 		t.Fatalf("building the index did not call the function: %v", err)
 	}
 	outcome, detail := e.amcheck(context.Background(), labPort)
-	if outcome != "not_run" || !strings.Contains(detail, "; 2 indexes compare with functions of the database itself") {
+	if outcome != "not_run" || !strings.Contains(detail, "; 3 indexes compare with functions of the database itself") {
 		t.Fatalf("amcheck beside a foreign operator class: %s, %s", outcome, detail)
 	}
 	if _, err := os.Stat(called); !os.IsNotExist(err) {
 		t.Fatal("the index check ran a function of the database")
 	}
-	l.sql("app", "DROP TABLE public.own; DROP OPERATOR FAMILY public.own_ops USING btree CASCADE; DROP FUNCTION public.cmp(int, int)")
+	l.sql("app", `DROP TABLE public.own, public.far; DROP OPERATOR FAMILY public.own_ops USING btree CASCADE;
+		DROP FUNCTION public.cmp(int, int); DROP OPERATOR FAMILY public.far_ops USING btree CASCADE; DROP EXTENSION hstore`)
 
 	// 10. A cancel while a backup runs: the engine began its effect, so the
 	// run ends failed, never canceled (ADR-0037 §4).
