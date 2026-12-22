@@ -55,6 +55,7 @@ export {
   claimNextOperation,
   LEASE_MS,
   LEASE_RENEW_MS,
+  LEDGER_SETTLED_KINDS,
   leaseHeld,
   type NextStep,
   releaseQueuedLease,
