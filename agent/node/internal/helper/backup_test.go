@@ -259,8 +259,13 @@ func statusArgs(rec runRecord) canon.Object {
 func (b *benv) status(rec runRecord) canon.Object {
 	b.t.Helper()
 	r := b.mustCall(OpRunStatus, b.job("run.status", statusArgs(rec)))
-	if err := b.h.Schema.ValidateResult("run.status@1", r); err != nil {
+	if err := b.h.Schema.ValidateResult("run.status@2", r); err != nil {
 		b.t.Fatalf("run.status result: %v", err)
+	}
+	// An earlier Control Plane asks for the first major: the same run without the census.
+	first := b.mustCall(OpRunStatus, b.job("run.status", statusArgs(rec), major(1)))
+	if err := b.h.Schema.ValidateResult("run.status@1", first); err != nil {
+		b.t.Fatalf("run.status@1 result: %v", err)
 	}
 	return r
 }
@@ -445,7 +450,7 @@ func TestRunStatusIsBoundToItsStartJob(t *testing.T) {
 	st := b.mustCall(OpRunStatus, b.job("run.status", canon.Object{{Name: "runId", Value: canon.String(runA)},
 		{Name: "startJobId", Value: canon.String("job_01M60000000000000000000003")},
 		{Name: "startArgsHash", Value: canon.String("sha256:" + strings.Repeat("a", 64))}}))
-	if str(st, "state") != "not_found" || b.h.Schema.ValidateResult("run.status@1", st) != nil {
+	if str(st, "state") != "not_found" || b.h.Schema.ValidateResult("run.status@2", st) != nil {
 		t.Fatalf("%v", st)
 	}
 	b.mustCall(OpBackupRun, b.job("backup.run", runArgs(runA, "full", pgbrRepo())))
@@ -1430,7 +1435,7 @@ func FuzzEngineOutputs(f *testing.F) {
 		for _, m := range res {
 			status = append(status, m)
 		}
-		if err := sv.ValidateResult("run.status@1", status); err != nil {
+		if err := sv.ValidateResult("run.status@2", status); err != nil {
 			t.Fatalf("run.status: %v", err)
 		}
 	})

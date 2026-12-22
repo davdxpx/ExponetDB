@@ -885,6 +885,35 @@ type CapRestoreExecuteArgs struct {
 	Target RestoreTarget `json:"target"`
 }
 
+// CapRestoreExecuteArgs2 is part of an exponetdb.node/v1 message.
+// restore.execute@1 with the check `census`: the node reads every table of the
+// restored cluster and counts it (run.status@2 reports the numbers).
+type CapRestoreExecuteArgs2 struct {
+	Checks []string `json:"checks"`
+	// The source cluster: its system identifier must equal the stanza's.
+	Cluster ClusterRef `json:"cluster"`
+	Port    int64      `json:"port"`
+	// One of: "drill", "recovery".
+	Purpose    string                           `json:"purpose"`
+	Repository BackupRepositoryRef              `json:"repository"`
+	RowCounts  []CapRestoreExecuteArgs2RowCount `json:"rowCounts"`
+	// Pattern: ^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+	RunID  string        `json:"runId"`
+	Target RestoreTarget `json:"target"`
+}
+
+// CapRestoreExecuteArgs2RowCount is part of an exponetdb.node/v1 message.
+type CapRestoreExecuteArgs2RowCount struct {
+	// Pattern: ^[A-Za-z0-9_][A-Za-z0-9_$-]{0,62}$
+	Database string `json:"database"`
+	Max      int64  `json:"max"`
+	Min      int64  `json:"min"`
+	// Pattern: ^[a-z_][a-z0-9_]{0,62}$
+	Schema string `json:"schema"`
+	// Pattern: ^[a-z_][a-z0-9_]{0,62}$
+	Table string `json:"table"`
+}
+
 // CapRestoreExecuteArgsRowCount is part of an exponetdb.node/v1 message.
 type CapRestoreExecuteArgsRowCount struct {
 	// Pattern: ^[A-Za-z0-9_][A-Za-z0-9_$-]{0,62}$
@@ -1147,6 +1176,78 @@ type CapRunStatusResult struct {
 	// One of: "starting", "running", "succeeded", "failed", "canceled", "lost",
 	// "not_found".
 	State string `json:"state"`
+}
+
+// CapRunStatusResult2 is part of an exponetdb.node/v1 message. run.status@1
+// with the census of a restore (restore.execute@2).
+type CapRunStatusResult2 struct {
+	// The engine output, redacted on the host, last lines only.
+	Excerpt  string `json:"excerpt"`
+	ExitCode *int64 `json:"exitCode"`
+	// RFC 3339, UTC (Z).
+	FinishedAt *string                      `json:"finishedAt"`
+	Found      bool                         `json:"found"`
+	Outcome    *CapRunStatusResult2Outcome  `json:"outcome"`
+	Progress   *CapRunStatusResult2Progress `json:"progress"`
+	// One of: "backup", "verify", "expire", "restore", "reverify".
+	Purpose *string `json:"purpose"`
+	// Pattern: ^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+	RunID string `json:"runId"`
+	// Pattern: ^sha256:[0-9a-f]{64}$
+	StartArgsHash *string `json:"startArgsHash"`
+	// Pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+	StartJobID *string `json:"startJobId"`
+	// RFC 3339, UTC (Z).
+	StartedAt *string `json:"startedAt"`
+	// One of: "starting", "running", "succeeded", "failed", "canceled", "lost",
+	// "not_found".
+	State string `json:"state"`
+}
+
+// CapRunStatusResult2Outcome is part of an exponetdb.node/v1 message.
+type CapRunStatusResult2Outcome struct {
+	// null when the run took none or could not finish it.
+	Census *RestoreCensus                    `json:"census"`
+	Checks []CapRunStatusResult2OutcomeCheck `json:"checks"`
+	// The backup label or snapshot the run produced.
+	Label  *string                           `json:"label"`
+	Phases []CapRunStatusResult2OutcomePhase `json:"phases"`
+	Port   *int64                            `json:"port"`
+	// RFC 3339, UTC (Z).
+	RecoveryReachedAt *string `json:"recoveryReachedAt"`
+	// Pattern: ^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$
+	RecoveryReachedLsn *string `json:"recoveryReachedLsn"`
+	Timeline           *int64  `json:"timeline"`
+	VerifyErrors       *int64  `json:"verifyErrors"`
+}
+
+// CapRunStatusResult2OutcomeCheck is part of an exponetdb.node/v1 message.
+type CapRunStatusResult2OutcomeCheck struct {
+	// One of: "recovery_target_reached", "probe_simple", "probe_extended",
+	// "amcheck", "row_counts", "fingerprint_inputs", "census".
+	Check string `json:"check"`
+	// Redacted detail.
+	Detail *string `json:"detail"`
+	// One of: "passed", "failed", "not_run", "error".
+	Outcome string `json:"outcome"`
+}
+
+// CapRunStatusResult2OutcomePhase is part of an exponetdb.node/v1 message.
+type CapRunStatusResult2OutcomePhase struct {
+	// RFC 3339, UTC (Z).
+	FinishedAt *string `json:"finishedAt"`
+	// One of: "restore", "recover", "verify", "stop".
+	Name string `json:"name"`
+	// One of: "running", "passed", "failed".
+	Outcome string `json:"outcome"`
+	// RFC 3339, UTC (Z).
+	StartedAt string `json:"startedAt"`
+}
+
+// CapRunStatusResult2Progress is part of an exponetdb.node/v1 message.
+type CapRunStatusResult2Progress struct {
+	Bytes   *int64   `json:"bytes"`
+	Percent *float64 `json:"percent"`
 }
 
 // CapRunStatusResultOutcome is part of an exponetdb.node/v1 message.
@@ -1794,6 +1895,30 @@ type RenewResponse struct {
 	CertificateExpiresAt string `json:"certificateExpiresAt"`
 }
 
+// RestoreCensus is part of an exponetdb.node/v1 message. What the restored
+// cluster holds, counted by the node before the scratch cluster is stopped.
+// Tables are ordinary and partitioned tables outside the system schemas, the
+// schema of ExponetDB and the members of extensions. Numbers and database
+// names only, never a value of a row.
+type RestoreCensus struct {
+	Databases []RestoreCensusDatabase `json:"databases"`
+	// Roles of the cluster, without the built-in ones.
+	Roles int64 `json:"roles"`
+}
+
+// RestoreCensusDatabase is part of an exponetdb.node/v1 message.
+type RestoreCensusDatabase struct {
+	EmptyTables int64 `json:"emptyTables"`
+	// Privileges granted on the counted tables, one per grantee and privilege.
+	Grants int64 `json:"grants"`
+	// Database name.
+	Name     string `json:"name"`
+	Policies int64  `json:"policies"`
+	// Counted, not estimated: every row was read.
+	Rows   int64 `json:"rows"`
+	Tables int64 `json:"tables"`
+}
+
 // RestoreTarget is part of an exponetdb.node/v1 message.
 type RestoreTarget struct {
 	// Pattern: ^[0-9]{8}-[0-9]{6}F(_[0-9]{8}-[0-9]{6}[DI])?$
@@ -1945,10 +2070,12 @@ var CapabilityKeys = []string{
 	"postgres.tls.rotate@1",
 	"restore.discard@1",
 	"restore.execute@1",
+	"restore.execute@2",
 	"restore.prepare@1",
 	"restore.verify@1",
 	"run.cancel@1",
 	"run.status@1",
+	"run.status@2",
 	"service.status@1",
 	"system.health@1",
 	"system.reboot_required@1",
@@ -2026,6 +2153,8 @@ func NewCapabilityArgs(key string) (any, bool) {
 		return &CapRestoreDiscardArgs{}, true
 	case "restore.execute@1":
 		return &CapRestoreExecuteArgs{}, true
+	case "restore.execute@2":
+		return &CapRestoreExecuteArgs2{}, true
 	case "restore.prepare@1":
 		return &CapRestorePrepareArgs{}, true
 	case "restore.verify@1":
@@ -2033,6 +2162,8 @@ func NewCapabilityArgs(key string) (any, bool) {
 	case "run.cancel@1":
 		return &CapRunCancelArgs{}, true
 	case "run.status@1":
+		return &CapRunStatusArgs{}, true
+	case "run.status@2":
 		return &CapRunStatusArgs{}, true
 	case "service.status@1":
 		return &CapServiceStatusArgs{}, true
@@ -2118,6 +2249,8 @@ func NewCapabilityResult(key string) (any, bool) {
 		return &CapRestoreDiscardResult{}, true
 	case "restore.execute@1":
 		return &CapRunStartedResult{}, true
+	case "restore.execute@2":
+		return &CapRunStartedResult{}, true
 	case "restore.prepare@1":
 		return &CapRestorePrepareResult{}, true
 	case "restore.verify@1":
@@ -2126,6 +2259,8 @@ func NewCapabilityResult(key string) (any, bool) {
 		return &CapRunCancelResult{}, true
 	case "run.status@1":
 		return &CapRunStatusResult{}, true
+	case "run.status@2":
+		return &CapRunStatusResult2{}, true
 	case "service.status@1":
 		return &CapServiceStatusResult{}, true
 	case "system.health@1":

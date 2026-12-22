@@ -541,6 +541,8 @@ func (e *engineRun) runChecks(ctx context.Context, port int, checks []string, t 
 			outcome, detail = e.amcheck(ctx, port)
 		case "row_counts":
 			outcome, detail = e.rowCounts(ctx, port)
+		case "census":
+			outcome, detail = e.census(ctx, port)
 		default:
 			continue
 		}

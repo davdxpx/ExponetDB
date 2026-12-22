@@ -12220,6 +12220,7 @@
           "backup.list@2",
           "backup.timers@1",
           "run.status@1",
+          "run.status@2",
           "restore.prepare@1"
         ],
         "type": "string"

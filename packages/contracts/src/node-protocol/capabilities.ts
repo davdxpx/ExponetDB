@@ -1455,68 +1455,118 @@ const RunStatusArgs = z
     startArgsHash: Sha256DigestSchema,
   })
   .meta({ id: 'NodeCapRunStatusArgs' })
+/** The checks a restore run reports; `census` came with the second major. */
+const RESTORE_RUN_CHECKS = [
+  'recovery_target_reached',
+  'probe_simple',
+  'probe_extended',
+  'amcheck',
+  'row_counts',
+  'fingerprint_inputs',
+] as const
+
+const runOutcomeShape = <const C extends readonly [string, ...string[]]>(checks: C) => ({
+  label: untrustedText(128, 'The backup label or snapshot the run produced.').nullable(),
+  verifyErrors: CountSchema.nullable(),
+  recoveryReachedLsn: LsnSchema.nullable(),
+  recoveryReachedAt: TimestampSchema.nullable(),
+  timeline: z.int().min(1).nullable(),
+  port: z.int().min(55400).max(55499).nullable(),
+  checks: z
+    .array(
+      z.strictObject({
+        check: z.enum(checks),
+        outcome: z.enum(['passed', 'failed', 'not_run', 'error']),
+        detail: untrustedText(512, 'Redacted detail.').nullable(),
+      }),
+    )
+    .max(16),
+  phases: z
+    .array(
+      z.strictObject({
+        name: z.enum(['restore', 'recover', 'verify', 'stop']),
+        startedAt: TimestampSchema,
+        finishedAt: TimestampSchema.nullable(),
+        outcome: z.enum(['running', 'passed', 'failed']),
+      }),
+    )
+    .max(8),
+})
+
+const runStatusShape = {
+  runId: RunIdSchema,
+  found: z.boolean(),
+  startJobId: z
+    .string()
+    .regex(/^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$/)
+    .nullable(),
+  startArgsHash: Sha256DigestSchema.nullable(),
+  purpose: z.enum(['backup', 'verify', 'expire', 'restore', 'reverify']).nullable(),
+  state: z.enum(['starting', 'running', 'succeeded', 'failed', 'canceled', 'lost', 'not_found']),
+  startedAt: TimestampSchema.nullable(),
+  finishedAt: TimestampSchema.nullable(),
+  exitCode: z.int().min(-1).max(255).nullable(),
+  progress: z
+    .strictObject({
+      percent: z.number().min(0).max(100).nullable(),
+      bytes: BytesSchema.nullable(),
+    })
+    .nullable(),
+  excerpt: untrustedText(2048, 'The engine output, redacted on the host, last lines only.'),
+}
 const RunStatusResult = z
   .strictObject({
-    runId: RunIdSchema,
-    found: z.boolean(),
-    startJobId: z
-      .string()
-      .regex(/^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$/)
-      .nullable(),
-    startArgsHash: Sha256DigestSchema.nullable(),
-    purpose: z.enum(['backup', 'verify', 'expire', 'restore', 'reverify']).nullable(),
-    state: z.enum(['starting', 'running', 'succeeded', 'failed', 'canceled', 'lost', 'not_found']),
-    startedAt: TimestampSchema.nullable(),
-    finishedAt: TimestampSchema.nullable(),
-    exitCode: z.int().min(-1).max(255).nullable(),
-    progress: z
-      .strictObject({
-        percent: z.number().min(0).max(100).nullable(),
-        bytes: BytesSchema.nullable(),
-      })
-      .nullable(),
-    excerpt: untrustedText(2048, 'The engine output, redacted on the host, last lines only.'),
-    outcome: z
-      .strictObject({
-        label: untrustedText(128, 'The backup label or snapshot the run produced.').nullable(),
-        verifyErrors: CountSchema.nullable(),
-        recoveryReachedLsn: LsnSchema.nullable(),
-        recoveryReachedAt: TimestampSchema.nullable(),
-        timeline: z.int().min(1).nullable(),
-        port: z.int().min(55400).max(55499).nullable(),
-        checks: z
-          .array(
-            z.strictObject({
-              check: z.enum([
-                'recovery_target_reached',
-                'probe_simple',
-                'probe_extended',
-                'amcheck',
-                'row_counts',
-                'fingerprint_inputs',
-              ]),
-              outcome: z.enum(['passed', 'failed', 'not_run', 'error']),
-              detail: untrustedText(512, 'Redacted detail.').nullable(),
-            }),
-          )
-          .max(16),
-        phases: z
-          .array(
-            z.strictObject({
-              name: z.enum(['restore', 'recover', 'verify', 'stop']),
-              startedAt: TimestampSchema,
-              finishedAt: TimestampSchema.nullable(),
-              outcome: z.enum(['running', 'passed', 'failed']),
-            }),
-          )
-          .max(8),
-      })
-      .nullable(),
+    ...runStatusShape,
+    outcome: z.strictObject(runOutcomeShape(RESTORE_RUN_CHECKS)).nullable(),
   })
   .meta({
     id: 'NodeCapRunStatusResult',
     description:
       'The run as the node knows it, bound to the job that started it (ADR-0037 §1); the terminal outcome is node-signed in this statement.',
+  })
+
+/** How many databases one census lists. */
+export const RESTORE_CENSUS_DATABASES = 256
+
+const RestoreCensusSchema = z
+  .strictObject({
+    roles: CountSchema.meta({ description: 'Roles of the cluster, without the built-in ones.' }),
+    databases: z
+      .array(
+        z.strictObject({
+          name: untrustedText(63, 'Database name.'),
+          tables: CountSchema,
+          emptyTables: CountSchema,
+          rows: CountSchema.meta({ description: 'Counted, not estimated: every row was read.' }),
+          grants: CountSchema.meta({
+            description: 'Privileges granted on the counted tables, one per grantee and privilege.',
+          }),
+          policies: CountSchema,
+        }),
+      )
+      .max(RESTORE_CENSUS_DATABASES),
+  })
+  .meta({
+    id: 'NodeRestoreCensus',
+    description:
+      'What the restored cluster holds, counted by the node before the scratch cluster is stopped. Tables are ordinary and partitioned tables outside the system schemas, the schema of ExponetDB and the members of extensions. Numbers and database names only, never a value of a row.',
+  })
+
+const RunStatusResult2 = z
+  .strictObject({
+    ...runStatusShape,
+    outcome: z
+      .strictObject({
+        ...runOutcomeShape([...RESTORE_RUN_CHECKS, 'census'] as const),
+        census: RestoreCensusSchema.nullable().meta({
+          description: 'null when the run took none or could not finish it.',
+        }),
+      })
+      .nullable(),
+  })
+  .meta({
+    id: 'NodeCapRunStatusResult2',
+    description: 'run.status@1 with the census of a restore (restore.execute@2).',
   })
 
 const RunCancelArgs = z.strictObject({ runId: RunIdSchema }).meta({ id: 'NodeCapRunCancelArgs' })
@@ -1583,43 +1633,47 @@ const RestorePrepareResult = z
   })
   .meta({ id: 'NodeCapRestorePrepareResult' })
 
-const RestoreExecuteArgs = z
-  .strictObject({
-    cluster: ClusterRefSchema.meta({
-      description: "The source cluster: its system identifier must equal the stanza's.",
-    }),
-    repository: BackupRepositoryRefSchema,
-    runId: RunIdSchema,
-    purpose: z.enum(['drill', 'recovery']),
-    target: RestoreTargetSchema,
-    port: z.int().min(55400).max(55499),
-    checks: z
-      .array(
-        z.enum([
-          'recovery_target_reached',
-          'probe_simple',
-          'probe_extended',
-          'amcheck',
-          'row_counts',
-        ]),
-      )
-      .max(8),
-    rowCounts: z
-      .array(
-        z.strictObject({
-          database: SafeDatabaseNameSchema,
-          schema: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
-          table: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
-          min: CountSchema,
-          max: CountSchema,
-        }),
-      )
-      .max(32),
-  })
+const RESTORE_CHECKS = [
+  'recovery_target_reached',
+  'probe_simple',
+  'probe_extended',
+  'amcheck',
+  'row_counts',
+] as const
+
+const restoreExecuteShape = <const C extends readonly [string, ...string[]]>(checks: C) => ({
+  cluster: ClusterRefSchema.meta({
+    description: "The source cluster: its system identifier must equal the stanza's.",
+  }),
+  repository: BackupRepositoryRefSchema,
+  runId: RunIdSchema,
+  purpose: z.enum(['drill', 'recovery']),
+  target: RestoreTargetSchema,
+  port: z.int().min(55400).max(55499),
+  checks: z.array(z.enum(checks)).max(8),
+  rowCounts: z
+    .array(
+      z.strictObject({
+        database: SafeDatabaseNameSchema,
+        schema: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
+        table: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
+        min: CountSchema,
+        max: CountSchema,
+      }),
+    )
+    .max(32),
+})
+const RestoreExecuteArgs = z.strictObject(restoreExecuteShape(RESTORE_CHECKS)).meta({
+  id: 'NodeCapRestoreExecuteArgs',
+  description:
+    'Restores into the node-chosen scratch directory of the run and starts a temporary cluster on the given localhost port; never over the data directory of any instance (ADR-0038 §3).',
+})
+const RestoreExecuteArgs2 = z
+  .strictObject(restoreExecuteShape([...RESTORE_CHECKS, 'census'] as const))
   .meta({
-    id: 'NodeCapRestoreExecuteArgs',
+    id: 'NodeCapRestoreExecuteArgs2',
     description:
-      'Restores into the node-chosen scratch directory of the run and starts a temporary cluster on the given localhost port; never over the data directory of any instance (ADR-0038 §3).',
+      'restore.execute@1 with the check `census`: the node reads every table of the restored cluster and counts it (run.status@2 reports the numbers).',
   })
 const RestoreReverifyArgs = z
   .strictObject({
@@ -1992,6 +2046,9 @@ export const NODE_CAPABILITIES = {
     { reconcile: 'idempotent', effectStep: 'start_run', runSeconds: 120 },
   ),
   'run.status@1': capability('run.status', 'read', 'helper', RunStatusArgs, RunStatusResult),
+  'run.status@2': capability('run.status', 'read', 'helper', RunStatusArgs, RunStatusResult2, {
+    major: 2,
+  }),
   'run.cancel@1': capability('run.cancel', 'apply', 'helper', RunCancelArgs, RunCancelResult, {
     reconcile: 'observable',
     effectStep: 'stop_run',
@@ -2011,6 +2068,14 @@ export const NODE_CAPABILITIES = {
     RestoreExecuteArgs,
     StartedRunResult,
     { reconcile: 'observable', effectStep: 'start_run', runSeconds: 120 },
+  ),
+  'restore.execute@2': capability(
+    'restore.execute',
+    'apply',
+    'helper',
+    RestoreExecuteArgs2,
+    StartedRunResult,
+    { reconcile: 'observable', effectStep: 'start_run', runSeconds: 120, major: 2 },
   ),
   'restore.verify@1': capability(
     'restore.verify',

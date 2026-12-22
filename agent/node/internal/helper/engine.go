@@ -254,7 +254,7 @@ func (e *engineRun) validate() string {
 	}
 	e.args = args
 	want := map[string]string{"backup.run@1": "backup", "backup.verify@1": "verify", "backup.expire@1": "expire",
-		"restore.execute@1": "restore", "restore.verify@1": "reverify"}[e.rec.Capability]
+		"restore.execute@1": "restore", restoreExecuteCensus: "restore", "restore.verify@1": "reverify"}[e.rec.Capability]
 	if want != e.rec.Purpose {
 		return "the run's purpose does not fit its capability"
 	}
