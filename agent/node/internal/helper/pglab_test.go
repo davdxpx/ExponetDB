@@ -9,6 +9,8 @@ package helper
 //
 //	go test -tags pglab -count=1 -run TestPglab -v ./internal/helper/
 //
+// EXDB_PGLAB_MAJOR runs it against another installed PostgreSQL major.
+//
 // systemd is not available here: the supervisor runs each engine run as a
 // direct child (this test binary, re-executed as the PostgreSQL user, runs
 // the engine-run program), and the engine user's catalog reads as direct
@@ -264,7 +266,7 @@ func (l *lab) job(name string, args canon.Object) []byte {
 	sum := sha256.Sum256(b)
 	nonce := make([]byte, 16)
 	_, _ = rand.Read(nonce)
-	major := 1
+	name, major := splitMajor(name)
 	envelope := canon.Object{
 		{Name: "jobId", Value: canon.String("job_" + string(id) + "0")},
 		{Name: "operationId", Value: canon.String(operationID)},
@@ -286,6 +288,28 @@ func (l *lab) job(name string, args canon.Object) []byte {
 	return out
 }
 
+// splitMajor reads "name@2"; a name alone is the first major.
+func splitMajor(key string) (string, int) {
+	name, m, ok := strings.Cut(key, "@")
+	if !ok {
+		return name, 1
+	}
+	n, _ := strconv.Atoi(m)
+	return name, n
+}
+
+func fullKey(key string) string {
+	name, major := splitMajor(key)
+	return name + "@" + strconv.Itoa(major)
+}
+
+func labMajor() string {
+	if m := os.Getenv("EXDB_PGLAB_MAJOR"); m != "" {
+		return m
+	}
+	return "17"
+}
+
 func (l *lab) call(op, capability string, args canon.Object) (canon.Object, *ErrorBody) {
 	l.t.Helper()
 	req, _ := json.Marshal(Request{V: Version, Op: op, Job: l.job(capability, args)})
@@ -295,7 +319,7 @@ func (l *lab) call(op, capability string, args canon.Object) (canon.Object, *Err
 	}
 	v, _ := canon.Parse(resp.Result)
 	r := v.(canon.Object)
-	if err := l.h.Schema.ValidateResult(capability+"@1", r); err != nil {
+	if err := l.h.Schema.ValidateResult(fullKey(capability), r); err != nil {
 		l.t.Fatalf("%s result outside the contract: %v", capability, err)
 	}
 	out, _ := canon.Canonicalize(r)
@@ -317,12 +341,12 @@ func (l *lab) must(op, capability string, args canon.Object) canon.Object {
 // list is the first page of backup.list@2 (a lab repository fits into one).
 func (l *lab) list(repo canon.Object) canon.Object {
 	l.t.Helper()
-	return l.must(OpBackupList, "backup.list", canon.Object{{Name: "cluster", Value: l.cluster()}, {Name: "repository", Value: repo},
+	return l.must(OpBackupList, "backup.list@2", canon.Object{{Name: "cluster", Value: l.cluster()}, {Name: "repository", Value: repo},
 		{Name: "backupOffset", Value: canon.Number(0)}, {Name: "gapOffset", Value: canon.Number(0)}})
 }
 
 func (l *lab) cluster() canon.Object {
-	return canon.Object{{Name: "localName", Value: canon.String("17/lab")}, {Name: "systemIdentifier", Value: canon.String(l.sysid())}}
+	return canon.Object{{Name: "localName", Value: canon.String(labMajor() + "/lab")}, {Name: "systemIdentifier", Value: canon.String(l.sysid())}}
 }
 
 func (l *lab) sysid() string {
@@ -423,7 +447,7 @@ func TestPglab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := &lab{t: t, dir: dir, uid: uid, gid: gid, pgBin: "/usr/lib/postgresql/17/bin", data: dir + "/pg/data", sock: dir + "/pg/sock",
+	l := &lab{t: t, dir: dir, uid: uid, gid: gid, pgBin: "/usr/lib/postgresql/" + labMajor() + "/bin", data: dir + "/pg/data", sock: dir + "/pg/sock",
 		conf: dir + "/etc/pgbackrest.conf"}
 	t.Cleanup(func() {
 		_ = exec.Command(l.pgBin+"/pg_ctl", "-D", l.data, "-m", "immediate", "stop").Run()
@@ -514,7 +538,7 @@ func TestPglab(t *testing.T) {
 	l.h = &Helper{
 		Config: &config.Config{Schema: config.Schema, StateDirectory: "/var/lib/exponetdb-node", HelperSocket: "/run/x.sock",
 			PgBackRestConfig: l.conf, Instances: []config.Instance{{
-				LocalName: "17/lab", Unit: "postgresql@17-lab.service", Port: labPort, SocketDirectory: l.sock, DataDirectory: l.data,
+				LocalName: labMajor() + "/lab", Unit: "postgresql@" + labMajor() + "-lab.service", Port: labPort, SocketDirectory: l.sock, DataDirectory: l.data,
 				ConfigFile: l.data + "/postgresql.conf", HbaFile: l.data + "/pg_hba.conf", ManagedInclude: l.data + "/conf.d/90.conf"}}},
 		Schema: sv, Clock: l.clk, Ledger: ledger, Runner: ExecRunner{}, TrustPath: trustPath, TrustOwner: 0,
 		StagingDirectory: dir + "/state", StateDirectory: dir + "/state",
@@ -562,7 +586,7 @@ func TestPglab(t *testing.T) {
 		t.Fatalf("pgbackrest version: unreadable %q", engineVersion)
 	}
 	for _, want := range []string{`"label":"` + full + `"`, `"label":"` + incr + `"`, `"kind":"incremental"`, `"systemIdentifier":"` + l.sysid() + `"`,
-		`"cipher":"aes-256-cbc"`, `"engineVersion":"` + engineVersion + `"`, `"postgresMajor":17`, `"status":"ok"`} {
+		`"cipher":"aes-256-cbc"`, `"engineVersion":"` + engineVersion + `"`, `"postgresMajor":` + labMajor(), `"status":"ok"`} {
 		if !strings.Contains(string(out), want) {
 			t.Fatalf("backup.list lacks %s", want)
 		}
@@ -722,7 +746,7 @@ func TestPglab(t *testing.T) {
 
 	// 8b. VC-005: a WAL segment missing after the newest backup's start. pgbackrest verify says
 	// ok; the node lists the archive and finds the hole, in backup.list and in backup.verify.
-	archiveDir := dir + "/repo/archive/lab/17-1/0000000100000000"
+	archiveDir := dir + "/repo/archive/lab/" + labMajor() + "-1/0000000100000000"
 	segmentFiles := func() []string {
 		entries, _ := os.ReadDir(archiveDir)
 		var names []string
