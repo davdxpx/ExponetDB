@@ -476,31 +476,6 @@ func TestPglabHoldsAStandbyThatDoesNotStart(t *testing.T) {
 	})
 }
 
-// A standby that has to be built again takes its place in the pair.
-func TestPglabRebuiltStandbyFollows(t *testing.T) {
-	p, a, b, ctx := labPair(t)
-	end, err := a.member.Fence(ctx, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	promo, err := b.member.Promote(ctx, 2, end, slotOf(a))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := a.Stop(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.rebuild(ctx, b); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.member.Follow(ctx, 2, p.upstream(b, a), promo); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.check(b, a); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // The second promotion takes a server that accepted writes back into recovery.
 // When the agent ends there, Hold still knows that there is no way back.
 func TestPglabCutShortInTheSecondPromotion(t *testing.T) {

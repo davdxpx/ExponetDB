@@ -80,6 +80,118 @@ func (d *Dir) Stat() (Info, error) {
 	return infoOf(&st), nil
 }
 
+// Move gives the entry from the name to, in the same directory, durably. An
+// existing entry is never replaced, except an empty directory by a directory.
+func (d *Dir) Move(from, to string) error {
+	if err := validName(from); err != nil {
+		return err
+	}
+	if err := validName(to); err != nil {
+		return err
+	}
+	source, err := d.Lstat(from)
+	if err != nil {
+		return err
+	}
+	if source.Kind == KindNone {
+		return ErrNotExist
+	}
+	target, err := d.Lstat(to)
+	if err != nil {
+		return err
+	}
+	// rename(2) itself refuses to put a directory over one that is not empty.
+	if target.Kind != KindNone && (target.Kind != KindDir || source.Kind != KindDir) {
+		return ErrExist
+	}
+	if err := d.rename(from, to); err != nil {
+		if errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST) {
+			return ErrExist
+		}
+		return err
+	}
+	return d.syncFor(to)
+}
+
+// Exchange swaps two entries of the directory in one step, durably: neither name
+// is ever missing. A file system that cannot do that refuses (EINVAL).
+func (d *Dir) Exchange(a, b string) error {
+	if err := validName(a); err != nil {
+		return err
+	}
+	if err := validName(b); err != nil {
+		return err
+	}
+	from, err := syscall.BytePtrFromString(a)
+	if err != nil {
+		return err
+	}
+	to, err := syscall.BytePtrFromString(b)
+	if err != nil {
+		return err
+	}
+	if err := d.fault(BeforeRename, b); err != nil {
+		return err
+	}
+	const exchange = 2
+	if _, _, errno := syscall.Syscall6(sysRenameat2, uintptr(d.fd), uintptr(unsafe.Pointer(from)),
+		uintptr(d.fd), uintptr(unsafe.Pointer(to)), exchange, 0); errno != 0 {
+		return errno
+	}
+	if err := d.fault(AfterRename, b); err != nil {
+		return err
+	}
+	return d.syncFor(b)
+}
+
+// SameMount reports whether both directories lie on one mount. A bind mount has
+// the device of the directory it shows, so the device alone does not tell.
+func (d *Dir) SameMount(other *Dir) (bool, error) {
+	mine, err := mountID(d.fd)
+	if err != nil {
+		return false, err
+	}
+	theirs, err := mountID(other.fd)
+	return err == nil && mine == theirs, err
+}
+
+// MountsBelow reports whether something is mounted anywhere below the directory
+// name. Such a mount moves along with a rename, and a removal would go through it.
+func (d *Dir) MountsBelow(name string) (bool, error) {
+	if err := validName(name); err != nil {
+		return false, err
+	}
+	path, err := filepath.EvalSymlinks(fmt.Sprintf("/proc/self/fd/%d", d.fd))
+	if err != nil {
+		return false, err
+	}
+	below := filepath.Join(path, name) + "/"
+	data, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return false, err
+	}
+	unescape := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+	for _, line := range strings.Split(string(data), "\n") {
+		if f := strings.Fields(line); len(f) > 4 && strings.HasPrefix(unescape.Replace(f[4]), below) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func mountID(fd int) (string, error) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/self/fdinfo/%d", fd))
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if id, ok := strings.CutPrefix(line, "mnt_id:"); ok {
+			return strings.TrimSpace(id), nil
+		}
+	}
+	return "", errors.New("fsafe: the mount of a directory cannot be read")
+}
+
 // Mkdir creates the directory name exclusively with the owner and mode (set
 // on the new directory's own descriptor, never by path) and syncs the parent.
 func (d *Dir) Mkdir(name string, o Owner) error {
