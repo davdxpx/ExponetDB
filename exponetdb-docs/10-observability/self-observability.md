@@ -435,8 +435,8 @@ nothing of ExponetDB.
   second alert, and the first one stays open.
 - While several databases of a cluster are away and some come back, one more that fails is
   told only when more are away than before.
-- A change that ExponetDB clears up by itself later (it looks again after 5 minutes and more) can
-  have raised `operation_needs_person` before; others waited for it until then.
+- A change that ExponetDB clears up by itself later (it looks again after 5 minutes, a migration
+  after 30 seconds) can have raised `operation_needs_person` before; others waited for it.
 - PostgreSQL counts only attempts to archive that failed. A command that never returns, or none
   at all with archiving turned on, shows late: as a disk that fills or a backup that is overdue.
 - `wal_archive_failing` as a warning can be a single failure that PostgreSQL makes good a minute

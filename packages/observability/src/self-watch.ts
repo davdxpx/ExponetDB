@@ -305,7 +305,7 @@ export const WATCH_LIMITS = {
   databaseUnsampledMs: 3 * MINUTE,
   /** Databases that failed within this time of each other failed for one reason. */
   databaseTogetherMs: MINUTE,
-  /** ExponetDB looks again by itself only after 5 minutes and more; others wait until then. */
+  /** ExponetDB looks again by itself after 30 seconds (a migration) or 5 minutes (the rest). */
   needsPersonMs: 4 * MINUTE,
   queuedMs: 5 * MINUTE,
   lostLeaseMs: 2 * MINUTE,
