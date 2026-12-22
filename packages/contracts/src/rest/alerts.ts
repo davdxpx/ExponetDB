@@ -21,6 +21,7 @@ export const ALERT_CODES = [
   'backup_list_stale',
   'backup_list_incomplete',
   'backup_too_old',
+  'backup_storage_missing',
   'wal_archive_failing',
   'restore_drill_due',
   'node_certificate_expiring',

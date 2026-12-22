@@ -253,6 +253,7 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
 | `backup_list_stale` | the last good read of the storage is older than 15 minutes | warning |
 | `backup_list_incomplete` | the storage was only partly read for 30 minutes; the alert names what is missing ([reasons](../09-backups-and-restore/architecture.md#3-catalog)) | warning |
 | `backup_too_old` | the next backup, with the time a backup usually takes, is 2 hours overdue by the backup policy or, without one, by the rhythm of the last backups; or a storage has no backup 26 hours after it was added. For 30 minutes not judged while the newest backups may be missing from the list | critical |
+| `backup_storage_missing` | a cluster holds a production database that ExponetDB manages, and for 24 hours no backup repository of it has been registered (counted from the first of these databases, or from the retirement of the last repository). Not for a cluster that a provider runs (`external`) | warning |
 | `wal_archive_failing` | the last attempt of PostgreSQL to archive its change log (WAL) failed (warning), and the answer of the server before it said the same with nothing archived in between (critical); or archiving is turned off although a storage for physical backups needs it (warning) | warning, critical |
 | `restore_drill_due` | the drill findings of the cluster: failed, overdue, never run | critical when failed, else warning |
 | `node_certificate_expiring` | the node's certificate ends within 12 hours | critical |
@@ -449,8 +450,8 @@ nothing of ExponetDB.
   later. It is told at once, because the next look comes only 4 minutes later.
 - Findings (drift, advisors, slow statements, long transactions, waits) are not alerts. They are
   shown in the Web App and tell nobody outside. A suspended database is judged only by its identity.
-- A cluster without a registered backup storage raises no alert about missing backups; its
-  protection reads `unknown`. Without a backup policy no restore drill is due.
+- A cluster without a registered backup repository raises an alert only for production
+  databases that ExponetDB manages. For others its protection reads `unknown`. Without a backup policy no restore drill is due.
 - A server that is gone and the database on it are two alerts, told in one message when they
   begin in the same round: the database may also be unreachable while its server answers.
 - A failure of a job that people start (a backup, a restore) is shown on its

@@ -64,6 +64,7 @@ export {
   type RepositoryFacts,
   type RoleFacts,
   type TaskFacts,
+  type UnprotectedFacts,
   utcTime,
   WATCH_LIMITS,
   type WatchAlertCode,

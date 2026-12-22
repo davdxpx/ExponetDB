@@ -27,6 +27,7 @@ export type WatchAlertCode =
   | 'backup_list_stale'
   | 'backup_list_incomplete'
   | 'backup_too_old'
+  | 'backup_storage_missing'
   | 'wal_archive_failing'
   | 'restore_drill_due'
   | 'node_certificate_expiring'
@@ -144,6 +145,14 @@ export interface RepositoryFacts {
   readonly nextBackupDueMs: number | null
 }
 
+/** A cluster with a production database for which ExponetDB knows no backup storage. */
+export interface UnprotectedFacts {
+  readonly clusterId: string
+  readonly name: string
+  /** Since the first of these databases is there, or the last storage was retired. */
+  readonly sinceMs: number
+}
+
 export interface DrillFacts {
   readonly clusterId: string
   readonly name: string
@@ -228,6 +237,7 @@ export interface WatchFacts {
   readonly gateway: RoleFacts
   readonly nodes: readonly NodeFacts[]
   readonly repositories: readonly RepositoryFacts[]
+  readonly unprotected: readonly UnprotectedFacts[]
   readonly drills: readonly DrillFacts[]
   readonly archives: readonly ArchiveFacts[]
   readonly databases: readonly DatabaseFacts[]
@@ -295,6 +305,8 @@ export const WATCH_LIMITS = {
   backupGraceMs: 2 * HOUR,
   /** A new storage gets a day and two hours for its first backup. */
   firstBackupMs: 26 * HOUR,
+  /** Time to set up the backups of a new production database. */
+  noStorageMs: 24 * HOUR,
   certificateMs: 12 * HOUR,
   clockSkewMs: 30 * SECOND,
   diskWarnPercent: 90,
@@ -318,6 +330,7 @@ export const WATCH_LIMITS = {
 
 /** `2026-01-31 12:45 UTC`. */
 export function utcTime(ms: number): string {
+  if (Number.isNaN(new Date(ms).getTime())) return 'an unknown time'
   return `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`
 }
 
@@ -890,6 +903,22 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
           'Look at the log of PostgreSQL on the server for the reason, mostly the backup storage or its access key. Backup runbook RB-06 has every step.',
       })
     }
+  }
+
+  for (const cluster of facts.unprotected) {
+    if (now - cluster.sinceMs <= WATCH_LIMITS.noStorageMs) continue
+    out.push({
+      code: 'backup_storage_missing',
+      key: `backup_storage_missing:${cluster.clusterId}`,
+      severity: 'warning',
+      subject: { kind: 'cluster', id: cluster.clusterId },
+      title: `ExponetDB knows of no backups of ${cluster.name}, which holds a production database.`,
+      cause: `No backup repository of this cluster has been registered since ${utcTime(cluster.sinceMs)}.`,
+      consequence:
+        'If the server is lost, the data may be gone. Backups made without ExponetDB are not checked by it.',
+      nextStep:
+        'Set up a backup repository on the server if there is none. Then open the Backups page of a database on this cluster and choose "Adopt a repository".',
+    })
   }
 
   for (const drill of facts.drills) {

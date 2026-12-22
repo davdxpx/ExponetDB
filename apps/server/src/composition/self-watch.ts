@@ -15,6 +15,7 @@ import {
   type RepositoryFacts,
   type RoleFacts,
   type TaskFacts,
+  type UnprotectedFacts,
   type WatchFacts,
 } from '@exponetdb/observability'
 import { channelWork } from '@exponetdb/registry'
@@ -69,6 +70,7 @@ export async function readWatchFacts(q: Queryable, input: WatchInput): Promise<W
     gateway: roles.gateway,
     nodes,
     repositories: await readRepositories(q),
+    unprotected: await readUnprotected(q),
     drills: await readDrills(q),
     archives: await readArchives(q),
     databases: await readDatabases(q),
@@ -389,6 +391,30 @@ export function nextBackupDue(
     .toSorted((a, b) => b - a)
   const usual = pauses.length < 2 ? 7 * DAY_MS : (pauses[pauses.length < 5 ? 0 : 1] ?? 7 * DAY_MS)
   return newest + usual * 1.25 + takes
+}
+
+/** Not those a provider runs (`external`): a repository of theirs cannot be registered. */
+async function readUnprotected(q: Queryable): Promise<UnprotectedFacts[]> {
+  const { rows } = await q.query(
+    'self_watch.unprotected',
+    `SELECT c.cluster_id, c.display_name,
+            ${EPOCH_MS(`greatest(min(l.valid_from), (SELECT max(r.retired_at) FROM backups.repositories r
+                                                      WHERE r.cluster_id = c.cluster_id))`)} AS since
+       FROM registry.clusters c
+       JOIN registry.databases d USING (cluster_id)
+       JOIN registry.placements l ON l.database_id = d.database_id AND l.valid_to IS NULL
+       JOIN registry.targets t ON t.target_id = l.target_id
+      WHERE t.tier = 'prod' AND t.state IN ('active', 'suspended')
+        AND c.state <> 'retired' AND c.management_mode <> 'external'
+        AND NOT EXISTS (SELECT FROM backups.repositories r
+                         WHERE r.cluster_id = c.cluster_id AND r.state <> 'retired')
+      GROUP BY c.cluster_id, c.display_name ORDER BY c.cluster_id LIMIT 500`,
+  )
+  return rows.map((row) => ({
+    clusterId: row.text('cluster_id'),
+    name: row.text('display_name'),
+    sinceMs: ms(row, 'since'),
+  }))
 }
 
 async function readDrills(q: Queryable): Promise<DrillFacts[]> {

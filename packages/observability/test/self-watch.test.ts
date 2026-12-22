@@ -124,6 +124,7 @@ function facts(over: Partial<WatchFacts> = {}): WatchFacts {
     gateway: { lastSeenMs: NOW - 5 * SECOND, liveSinceMs: NOW - DAY, crashes: 0 },
     nodes: [node()],
     repositories: [repository()],
+    unprotected: [],
     drills: [],
     archives: [archive()],
     databases: [database()],
@@ -533,6 +534,17 @@ describe('the self-watch', () => {
     })
   })
 
+  it('a production database without any backup storage, after a day to set one up', () => {
+    const unprotected = (sinceMs: number) =>
+      facts({ unprotected: [{ clusterId: CLUSTER, name: 'main', sinceMs }] })
+    expect(codes(unprotected(NOW - 23 * HOUR))).toEqual([])
+    expect(only(unprotected(NOW - 25 * HOUR))).toMatchObject({
+      code: 'backup_storage_missing',
+      severity: 'warning',
+      subject: { kind: 'cluster', id: CLUSTER },
+    })
+  })
+
   describe('the archive of the change log', () => {
     const failing = { failing: true }
 
@@ -860,6 +872,7 @@ describe('the self-watch', () => {
           needPerson: [{ operationId: 'op_1', sinceMs: NOW - HOUR }],
         },
       }),
+      facts({ unprotected: [{ clusterId: CLUSTER, name, sinceMs: NOW - DAY * 2 }] }),
       ...(['failed', 'overdue', 'never_run'] as const).map((problem) =>
         facts({ drills: [{ clusterId: 'cls_01M0000000000000000000000A', name, problem }] }),
       ),
