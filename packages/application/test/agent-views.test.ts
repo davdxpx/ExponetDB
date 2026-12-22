@@ -213,6 +213,10 @@ describe('resolutionOfOperation', () => {
       }).reason,
     ).toContain('Unless decided by T')
     expect(r({ state: 'queued' })).toMatchObject({ kind: 'wait', pollAfterSeconds: 10 })
+    // Refused before anything ran: no migration has a condition to look at, failure has the cause.
+    const refused = r({ state: 'failed', errorCode: 'TARGET_TLS_FAILED' })
+    expect(refused.kind).toBe('replan')
+    expect(refused.reason).toMatch(/^Nothing ran .* failure names the cause/)
     expect(r({ state: 'queued', waitingFor: { operationId: 'op_X' } }).reason).toContain('op_X')
     expect(
       r({

@@ -2,7 +2,7 @@ import type { ControlStore, Tx } from '@exponetdb/control-store'
 import type { Clock, ProcessInstanceId } from '@exponetdb/kernel'
 import { BINDING_CHECK_DEADLINE_MS } from './accept.ts'
 import { WORKER_ACTOR } from './actors.ts'
-import { type ChangedBinding, OperationError } from './errors.ts'
+import { type ChangedBinding, OperationError, refusalOf } from './errors.ts'
 import type { ExecutionContext, KindRegistry, OperationKind } from './kinds.ts'
 import {
   type Claim,
@@ -394,6 +394,8 @@ async function drive(
           const revoked = changed.some((b) => b.binding === 'authorization')
           // The plan's break-glass grant was revoked or expired (break-glass.md §8.5).
           const grantEnded = changed.find((b) => b.binding === 'break_glass')
+          // The target could not be read: its cause, not a plan that no longer fits it.
+          const refusal = refusalOf(changed)
           return transitionOperation(
             tx,
             {
@@ -413,10 +415,12 @@ async function drive(
                         state: String(grantEnded.actual),
                       },
                     }
-                  : {
-                      errorCode: 'PLAN_STALE',
-                      detail: { changedBindings: changed.map((b) => b.binding) },
-                    }),
+                  : 'unread' in refusal
+                    ? { errorCode: refusal.unread }
+                    : {
+                        errorCode: 'PLAN_STALE',
+                        detail: { changedBindings: refusal.changed.map((b) => b.binding) },
+                      }),
             },
             clock,
           )

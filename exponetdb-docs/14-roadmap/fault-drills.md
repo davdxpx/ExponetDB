@@ -175,5 +175,3 @@ until it is explained: it is never repeated until it is green, and never switche
 - The managed databases of a drill are single servers. Failover to a second server is not drilled here.
 - A full disk is drilled for PostgreSQL and for the storage, not for the host of the worker.
 - The wrong clock is the clock of the worker process. The databases keep the right time.
-- An unreachable database or an expired certificate at the start ends the operation as not started.
-  The error code is then `PLAN_STALE`, which names the refusal but not its cause.

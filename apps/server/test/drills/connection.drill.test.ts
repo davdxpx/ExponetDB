@@ -39,6 +39,11 @@ afterAll(async () => {
 describe('the connection to the target', () => {
   it('is gone before the change starts: nothing runs, and the answer says so', async () => {
     const change = await d.plan()
+    // Asked for while the line is already cut: refused with the cause, and the plan is not spent.
+    d.target.setMode({ kind: 'refuse' })
+    d.target.cut()
+    expect(await d.refusedApply(change)).toBe('TARGET_UNAVAILABLE')
+    d.target.setMode({ kind: 'pass' })
     // Accepting reads the target too, so the operation is accepted first and the line cut behind it.
     worker.freeze()
     const id = await d.apply(change)
@@ -48,6 +53,7 @@ describe('the connection to the target', () => {
     expect(await d.settle(id, change)).toMatchObject({
       state: 'failed',
       applyOutcome: 'not_started',
+      errorCode: 'TARGET_UNAVAILABLE',
     })
     d.target.setMode({ kind: 'pass' })
     await d.expectUsable()
@@ -138,6 +144,10 @@ describe('the connection to the target', () => {
 describe('the certificate of the target', () => {
   it('has expired before the change starts: nothing runs, and a new certificate is enough', async () => {
     const change = await d.plan()
+    d.target.presentCertificate(expiredServerCertificate())
+    d.target.cut()
+    expect(await d.refusedApply(change)).toBe('TARGET_TLS_FAILED')
+    d.target.presentCertificate()
     worker.freeze()
     const id = await d.apply(change)
     d.target.presentCertificate(expiredServerCertificate())
@@ -146,6 +156,7 @@ describe('the certificate of the target', () => {
     expect(await d.settle(id, change)).toMatchObject({
       state: 'failed',
       applyOutcome: 'not_started',
+      errorCode: 'TARGET_TLS_FAILED',
     })
     d.target.presentCertificate()
     await d.expectUsable()

@@ -9,6 +9,7 @@ import {
   leaseHeld,
   type OperationKind,
   type PlanRecord,
+  unreadBinding,
 } from '@exponetdb/operations'
 import type { MigrationFacts } from '@exponetdb/policy'
 import {
@@ -432,13 +433,17 @@ export class MigrationRollbackKind implements OperationKind {
     ) {
       return [{ binding: 'target', actual: target?.state ?? 'missing' }]
     }
-    const { opened, project } = await this.#state(
-      c,
-      target,
-      this.#deps.connector,
-      'observer',
-      `bindings/${target.targetId}`,
-    )
+    const project = await projectRegistry(this.#deps.store, c.projectId)
+    let opened: Awaited<ReturnType<Connector['forTarget']>>
+    try {
+      opened = await this.#deps.connector.forTarget(
+        target,
+        'observer',
+        `bindings/${target.targetId}`,
+      )
+    } catch (error) {
+      return [unreadBinding(error)]
+    }
     // REV-STAB F4: a check the start abandoned (its deadline) stops reading the target.
     const stop = () => void opened.session.close().catch(() => undefined)
     if (options.signal?.aborted === true) stop()
@@ -473,8 +478,8 @@ export class MigrationRollbackKind implements OperationKind {
         changed.push({ binding: 'execution_role_exception', actual: 'changed' })
       }
       return changed
-    } catch {
-      return [{ binding: 'target', actual: 'unreachable' }]
+    } catch (error) {
+      return [unreadBinding(error)]
     } finally {
       await opened.session.close()
     }

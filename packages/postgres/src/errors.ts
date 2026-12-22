@@ -98,6 +98,8 @@ export class TargetError extends SafeError {
   readonly server: ServerFields
   /** `details.databasePrivilege` for 42501: a database privilege, not an ExponetDB authorization. */
   readonly databasePrivilege: boolean
+  /** For `circuit_open`: the code of the last failure behind the open breaker. */
+  readonly behind: TargetErrorCode | undefined
 
   constructor(
     code: TargetErrorCode,
@@ -105,6 +107,7 @@ export class TargetError extends SafeError {
     options: {
       readonly sqlstate?: string
       readonly server?: ServerFields
+      readonly behind?: TargetErrorCode
       readonly cause?: unknown
     } = {},
   ) {
@@ -114,6 +117,7 @@ export class TargetError extends SafeError {
     this.reason = reason
     this.sqlstate = options.sqlstate
     this.server = options.server ?? {}
+    this.behind = options.behind
     this.databasePrivilege = code === 'PERMISSION_DENIED'
   }
 }

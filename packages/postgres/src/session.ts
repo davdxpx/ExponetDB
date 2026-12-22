@@ -528,7 +528,7 @@ export class TargetSession {
       await client.end().catch(() => undefined)
       const mapped = mapDriverError(error, 'connect')
       if (mapped.code === 'TARGET_UNAVAILABLE' || mapped.code === 'TARGET_TLS_FAILED') {
-        options.breaker?.breaker.failure(options.breaker.key)
+        options.breaker?.breaker.failure(options.breaker.key, mapped.code)
       }
       throw mapped
     }

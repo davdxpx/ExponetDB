@@ -8,6 +8,7 @@ import {
   type ExecutionOutcome,
   type OperationKind,
   type PlanRecord,
+  unreadBinding,
 } from '@exponetdb/operations'
 import type { LedgerRecord } from '@exponetdb/postgres'
 import {
@@ -292,6 +293,10 @@ export class LedgerReconcileKind implements OperationKind {
     } catch {
       return [{ binding: 'content', actual: 'invalid' }]
     }
+    const target = await findTarget(this.#deps.store, c.targetId)
+    if (target === undefined || target.state !== 'active' || target.generation !== c.generation) {
+      return [{ binding: 'target', actual: target?.state ?? 'missing' }]
+    }
     try {
       const { state, found } = await this.#observe(c, 'ledger-reconcile-bindings')
       const changed: ChangedBinding[] = []
@@ -303,10 +308,7 @@ export class LedgerReconcileKind implements OperationKind {
       }
       return changed
     } catch (error) {
-      if (error instanceof MigrationError && error.code === 'TARGET_UNAVAILABLE') {
-        return [{ binding: 'target', actual: 'unavailable' }]
-      }
-      return [{ binding: 'target', actual: 'unreachable' }]
+      return [unreadBinding(error)]
     }
   }
 
