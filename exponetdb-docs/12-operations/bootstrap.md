@@ -234,7 +234,7 @@ moves to `db-01` in Wave 11 (OD-7b).
 |---|---|
 | ExponetDB's PostgreSQL roles on managed clusters | `credential.rotate`: new SCRAM verifier applied via `postgres.roles.apply` (node); single-password rotation (existing sessions stay valid, new sessions use the new password); new secret version activated after a verified test login ([`../03-database-model/credentials-and-roles.md` §5](../03-database-model/credentials-and-roles.md#5-exponetdbs-own-credentials-lifecycle)) |
 | Control Store process-role passwords | rotate in Coolify and in the Control Store (`ALTER ROLE … PASSWORD` with a verifier, executed by `exdb_migrate` in a maintenance job), redeploy |
-| Keyring | add new active key, re-wrap job, retire old key ([`../08-auth-and-security/secrets.md` §3](../08-auth-and-security/secrets.md#3-rotation)) |
+| Keyring | three steps, so that no role stops being ready: add, activate, remove ([`../08-auth-and-security/secrets.md` §3.1](../08-auth-and-security/secrets.md#31-changing-the-master-key-without-an-outage)) |
 | Issuing CA | new intermediate from the offline root (ceremony §4), overlap |
 | Job-signing key | signed `config.update` announcing the new key, overlap 7 days |
 | Agent client certificates | automatic renewal at 48 h of 72 h |
