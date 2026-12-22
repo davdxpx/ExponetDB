@@ -745,7 +745,7 @@ describe('an unknown outcome is reconciled again later', () => {
   }
 
   it('verifies and succeeds once the ledger shows the change applied, running nothing again', async () => {
-    const { kind, id } = await parked('synthetic.lateapplied', 'applied')
+    const { kind, id } = await parked('migration.apply', 'applied')
     expect(await run(kind)).toMatchObject({
       status: 'done',
       operation: { operationId: id, state: 'succeeded', applyOutcome: 'applied' },
@@ -755,7 +755,7 @@ describe('an unknown outcome is reconciled again later', () => {
   })
 
   it('fails as not applied once the target shows nothing was applied', async () => {
-    const { kind, id } = await parked('synthetic.latenot', 'not_applied')
+    const { kind, id } = await parked('migration.resume', 'not_applied')
     expect(await run(kind)).toMatchObject({
       status: 'done',
       operation: { operationId: id, state: 'failed', applyOutcome: 'not_applied' },
@@ -764,7 +764,7 @@ describe('an unknown outcome is reconciled again later', () => {
   })
 
   it('keeps needing attention, unleased, while the outcome stays unknown, and backs off', async () => {
-    const { kind, id } = await parked('synthetic.lateunknown', 'unknown')
+    const { kind, id } = await parked('migration.baseline', 'unknown')
     await run(kind)
     expect(await readOperation(as('exdb_worker'), id)).toMatchObject({
       state: 'needs_attention',
@@ -778,5 +778,14 @@ describe('an unknown outcome is reconciled again later', () => {
     await age(id, 70)
     await run(kind)
     expect(kind.calls.reconcile).toBe(3)
+  })
+
+  it('waits five minutes for a kind that no ledger settles: its second look can hold the worker', async () => {
+    const { kind, id } = await parked('synthetic.latenode', 'applied')
+    expect(await run(kind)).toEqual({ status: 'idle' })
+    await age(id, 290)
+    expect(await run(kind)).toEqual({ status: 'idle' })
+    await age(id, 310)
+    expect(await run(kind)).toMatchObject({ status: 'done', operation: { state: 'succeeded' } })
   })
 })
