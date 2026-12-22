@@ -75,18 +75,22 @@ func tempDir(t *testing.T) string {
 
 func TestEpochFile(t *testing.T) {
 	m := &Member{EpochFile: filepath.Join(tempDir(t), "epoch")}
-	if err := m.enter(3, actionPromote); err != nil {
-		t.Fatal(err)
-	}
-	r, err := m.readEpoch()
-	if err != nil || r != (epochRecord{3, actionPromote}) {
-		t.Fatalf("%+v %v", r, err)
+	// The timeline is kept by the steps that do not know one.
+	for _, s := range []struct{ epoch, timeline, want int64 }{{1, 0, 0}, {2, 5, 5}, {2, 6, 6}, {2, 4, 4}, {3, 0, 4}} {
+		if err := m.enterOn(s.epoch, actionPromote, s.timeline); err != nil {
+			t.Fatal(err)
+		}
+		r, err := m.readEpoch()
+		if err != nil || r != (epochRecord{s.epoch, actionPromote, s.want}) {
+			t.Fatalf("%+v %v", r, err)
+		}
 	}
 	if err := m.enter(2, actionFence); !errors.Is(err, ErrSuperseded) {
 		t.Fatalf("an earlier epoch: %v", err)
 	}
-	for _, damaged := range []string{"", "exponetdb.replica-epoch/v1 3 promote", "exponetdb.replica-epoch/v1 03 promote\n",
-		"exponetdb.replica-epoch/v1 3 other\n", "exponetdb.replica-epoch/v2 3 promote\n"} {
+	for _, damaged := range []string{"", "exponetdb.replica-epoch/v1 3 promote 1", "exponetdb.replica-epoch/v1 03 promote 1\n", "exponetdb.replica-epoch/v1 3 promote -1\n",
+		"exponetdb.replica-epoch/v1 3 promote\n", "exponetdb.replica-epoch/v1 3 promote 01\n",
+		"exponetdb.replica-epoch/v1 3 other 1\n", "exponetdb.replica-epoch/v2 3 promote 1\n"} {
 		if err := os.WriteFile(m.EpochFile, []byte(damaged), 0o600); err != nil {
 			t.Fatal(err)
 		}
