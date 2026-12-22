@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url'
 /**
  * Which CI jobs a change needs (pull-requests.md §5). A pull request that
  * changes documentation only skips the heavy jobs (PostgreSQL, browser,
- * image, Go, host and backup labs); the TypeScript job always runs, because
- * its unit tests read the documentation (gate records, metrics, limits).
+ * image, Go, host, MCP and backup labs); the TypeScript and unit test jobs always
+ * run, because the unit tests read the documentation (gate records, metrics, limits).
  * A push to main always runs everything.
  *
  *   bun tooling/ci/changes.ts <base-sha> <head-sha>   → `heavy=true|false` in $GITHUB_OUTPUT

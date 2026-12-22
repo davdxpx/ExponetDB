@@ -275,3 +275,4 @@ task in order. "Must" means the implementation will be reviewed against it.
 - [`gates/8.md`](./14-roadmap/gates/8.md): G8 gate record (Web App; in progress, Wave 8 authorized 2026-10-13)
 - [`orders/wave-8-order.md`](./14-roadmap/orders/wave-8-order.md): the owner's Wave 8 order (Web App and Supabase UI source adoption)
 - [`test-strategy.md`](./14-roadmap/test-strategy.md): test layers and matrix
+- [`project-history.md`](./14-roadmap/project-history.md): archive of how Waves 0 to 10 went, moved out of `CLAUDE.md`
