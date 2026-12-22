@@ -786,8 +786,32 @@ func TestPglab(t *testing.T) {
 	if c := l.must(OpRunCancel, "run.cancel", canon.Object{{Name: "runId", Value: canon.String(runRestore)}}); str(c, "state") != "already_finished" {
 		t.Fatalf("cancel: %v", c)
 	}
-	d := l.must(OpRestoreDiscard, "restore.discard", canon.Object{{Name: "runId", Value: canon.String(runRestore)}})
-	if !boolOf(d, "removed") {
+	// A copy whose pid file names the running source cluster, as after a reboot: that one stays up.
+	source := strings.TrimSpace(l.sql("postgres", "SELECT split_part(pg_read_file('postmaster.pid'), E'\\n', 1)"))
+	stale := dir + "/engine/scratch/" + runLowDisk
+	if err := os.Mkdir(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{"PG_VERSION": strings.TrimSpace(l.sql("postgres", "SELECT current_setting('server_version_num')::int / 10000")) + "\n", "postmaster.pid": source + "\n"} {
+		if err := os.WriteFile(stale+"/"+name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(stale+"/"+name, l.uid, l.gid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chown(stale, l.uid, l.gid); err != nil {
+		t.Fatal(err)
+	}
+	d := l.must(OpRestoreDiscard, "restore.discard", canon.Object{{Name: "runId", Value: canon.String(runLowDisk)}})
+	if !boolOf(d, "removed") || boolOf(d, "wasRunning") {
+		t.Fatalf("discard of a stale copy: %v", d)
+	}
+	// The copy's own server, still running, is stopped first.
+	l.as(l.pgBin+"/pg_ctl", "-D", scratch, "-w", "-l", "/dev/null", "-o",
+		fmt.Sprintf("-c config_file=%s/%s -c port=%v", scratch, scratchConf, port), "start")
+	d = l.must(OpRestoreDiscard, "restore.discard", canon.Object{{Name: "runId", Value: canon.String(runRestore)}})
+	if !boolOf(d, "removed") || !boolOf(d, "wasRunning") {
 		t.Fatalf("discard: %v", d)
 	}
 	if _, err := os.Lstat(scratch); !os.IsNotExist(err) {

@@ -56,7 +56,10 @@ func watchSpace(ctx context.Context, path string) (context.Context, *spaceWatch,
 // copied sets the reserve for the replay and the checks, whose use nobody
 // knows beforehand: half of what is free once the files are there.
 func (w *spaceWatch) copied() {
-	if free, err := freeSpace(w.path); err == nil {
-		w.reserve.Store(free / 2)
+	free, err := freeSpace(w.path)
+	if err != nil {
+		w.stop(errDrillSpace)
+		return
 	}
+	w.reserve.Store(free / 2)
 }

@@ -71,6 +71,9 @@ func TestADrillStopsBeforeTheDiskIsFull(t *testing.T) {
 				return false
 			}
 			free.Store(left)
+			if purpose == "recovery" {
+				time.Sleep(50 * time.Millisecond) // many looks of a watch, if there were one
+			}
 			return purpose == "drill"
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -88,7 +91,7 @@ func TestADrillStopsBeforeTheDiskIsFull(t *testing.T) {
 		t.Fatalf("%v", st)
 	}
 	_, st = restore(runB, "recovery", 1)
-	if strings.Contains(str(st, "excerpt"), errDrillSpace.Error()) {
+	if e := str(st, "excerpt"); strings.Contains(e, errDrillSpace.Error()) || strings.Contains(e, "cancel request") {
 		t.Fatalf("a recovery was stopped: %v", st)
 	}
 }

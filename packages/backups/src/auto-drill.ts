@@ -4,6 +4,7 @@ import { acceptPlan, type PlanRecord, WORKER_ACTOR } from '@exponetdb/operations
 import { type RegistryAcceptContext, registryAcceptDependencies } from '@exponetdb/registry'
 import { DRILL_COUNTED } from './census.ts'
 import { BackupError } from './errors.ts'
+import { SCHEDULED_DRILL_MAX_MS } from './kinds.ts'
 import {
   type BackupPlanContext,
   nodeFor,
@@ -126,9 +127,7 @@ export async function scheduleDrills(
   const verifying: string[] = []
   const refused: Refusal[] = []
   const failed: { clusterId: string; error: unknown }[] = []
-  // An installation that has not activated restores into scratch runs none.
   const pass = { clearing, drills, verifying, refused, failed }
-  if (context.plan.execution.restores === 'disabled') return pass
   const { rows } = await worker.query(
     'backups.scheduled_drill.clusters',
     `SELECT DISTINCT r.cluster_id FROM backups.repositories r JOIN registry.clusters c USING (cluster_id)
@@ -147,6 +146,8 @@ export async function scheduleDrills(
       else failed.push({ clusterId, error })
     }
   }
+  // An installation that has not activated restores into scratch runs none.
+  if (context.plan.execution.restores === 'disabled') return pass
   for (const row of rows) {
     const clusterId = row.text('cluster_id')
     const skipped: Refusal[] = []
@@ -192,6 +193,7 @@ async function clearLeft(
   clusterId: string,
 ): Promise<boolean> {
   await lockSchedule(tx)
+  const nowMs = context.plan.policy.clock.nowMs()
   const { rows } = await tx.query(
     'backups.scheduled_drill.leftovers',
     `SELECT x.restore_id, count(a.operation_id)::int AS attempts, max(a.created_at) AS last_attempt,
@@ -203,11 +205,13 @@ async function clearLeft(
       WHERE x.cluster_id = $1 AND x.purpose = 'drill' AND x.state NOT IN ('discarded', 'promoted')
         AND o.actor_kind = 'system' AND o.apply_outcome IS DISTINCT FROM 'not_applied'
         -- An unknown start is asked again by the operation itself; then its drill ends and discards.
-        AND (o.state IN ${OVER} OR (o.state = 'needs_attention' AND o.apply_outcome <> 'unknown'))
+        -- One whose verification ended in an error may still be verified again by a person while
+        -- its run can go on; after the limit of a drill it is over.
+        AND (o.state IN ${OVER} OR (o.state = 'needs_attention' AND o.apply_outcome <> 'unknown'
+                                    AND x.created_at < $2::timestamptz))
       GROUP BY x.restore_id, x.created_at ORDER BY x.created_at`,
-    [clusterId],
+    [clusterId, new Date(nowMs - SCHEDULED_DRILL_MAX_MS - 15 * 60_000).toISOString()],
   )
-  const nowMs = context.plan.policy.clock.nowMs()
   const due = rows.find(
     (r) =>
       r.json('open') !== true && discardDue(r.int('attempts'), r.dateOrNull('last_attempt'), nowMs),

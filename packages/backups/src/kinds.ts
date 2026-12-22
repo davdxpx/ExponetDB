@@ -1905,14 +1905,19 @@ export class RestoreDiscardKind implements OperationKind {
 
   async execute(ctx: ExecutionContext): Promise<ExecutionOutcome> {
     const c = Body.content(ctx.plan)
-    try {
-      requireRestoreExecution(
-        this.#d.execution(),
-        c.text('purpose') === 'drill' ? 'drill' : 'recovery',
-      )
-    } catch (error) {
-      if (error instanceof BackupError) return { outcome: 'not_applied', errorCode: error.code }
-      throw error
+    // A drill's copy is removed also where restores were switched off since: only a recovered
+    // cluster needs their activation.
+    if (c.text('purpose') !== 'drill') {
+      try {
+        requireRestoreExecution(this.#d.execution(), 'recovery')
+      } catch (error) {
+        if (error instanceof BackupError) return { outcome: 'not_applied', errorCode: error.code }
+        throw error
+      }
+    }
+    if (ctx.plan.actor.kind === 'system') {
+      const running = await this.#stopRun(ctx, c)
+      if (running !== undefined) return running
     }
     const end = await runJob(
       this.#d,
@@ -1927,7 +1932,43 @@ export class RestoreDiscardKind implements OperationKind {
       ctx.leaseOwner,
       ctx.readmit,
     )
-    if (end.end !== 'succeeded') return outcomeOf(end, 'restore.discard@1') ?? 'unknown'
+    if (end.end !== 'succeeded') return discardOutcome(end)
+    await this.#record(c)
+    return 'applied'
+  }
+
+  /** The engine run of a drill nobody observes any more ends first: its directory is in use until then. */
+  async #stopRun(ctx: ExecutionContext, c: Body): Promise<ExecutionOutcome | undefined> {
+    for (let look = 0; look < 12; look++) {
+      const end = await runJob(
+        this.#d,
+        {
+          nodeId: c.text('nodeId'),
+          operationId: ctx.operationId,
+          capability: 'run.cancel@1',
+          args: () => ({ runId: c.text('runId') }),
+          windowSeconds: APPLY_JOB_SECONDS,
+        },
+        ctx.signal,
+        ctx.leaseOwner,
+        ctx.readmit,
+      )
+      if (end.end !== 'succeeded') {
+        const outcome = outcomeOf(end, 'run.cancel@1') ?? 'unknown'
+        return outcome === 'unknown' && !ctx.signal.aborted ? 'partially_applied' : outcome
+      }
+      if (end.result['state'] !== 'stopping') return undefined
+      await sleep(this.#d.statusPollMs ?? 15_000, ctx.signal)
+      if (ctx.signal.aborted) return 'unknown'
+    }
+    return {
+      outcome: 'not_applied',
+      errorCode: 'REGISTRY_CONFLICT',
+      detail: { reason: 'run_active' },
+    }
+  }
+
+  async #record(c: Body): Promise<void> {
     // Closes the rows a superseded drill left open.
     await closeReleasedRuns(this.#d.store, c.text('clusterId'))
     await this.#d.store.query(
@@ -1935,7 +1976,6 @@ export class RestoreDiscardKind implements OperationKind {
       `UPDATE backups.restores SET state = 'discarded' WHERE restore_id = $1 AND state NOT IN ('discarded', 'promoted')`,
       [c.text('restoreId')],
     )
-    return 'applied'
   }
 
   async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
@@ -1948,7 +1988,7 @@ export class RestoreDiscardKind implements OperationKind {
     return rows[0]?.text('state') === 'discarded' ? 'passed' : 'failed'
   }
 
-  async reconcile(ctx: ExecutionContext): Promise<'applied' | 'not_applied' | 'unknown'> {
+  async reconcile(ctx: ExecutionContext): Promise<ReconcileOutcome> {
     const { rows } = await this.#d.store.query(
       'backups.kind.discard.own_job',
       `SELECT job_id FROM nodes.jobs WHERE operation_id = $1 AND capability = 'restore.discard@1' ORDER BY created_at DESC LIMIT 1`,
@@ -1956,9 +1996,25 @@ export class RestoreDiscardKind implements OperationKind {
     )
     const jobId = rows[0]?.text('job_id')
     if (jobId === undefined) return 'not_applied'
-    const end = await judgedEnd(this.#d, jobId, 'restore.discard@1')
-    return end?.end === 'succeeded' ? 'applied' : 'unknown'
+    const end =
+      (await judgedEnd(this.#d, jobId, 'restore.discard@1')) ??
+      (await settleJob(this.#d, jobId, 'restore.discard@1', ctx.signal))
+    if (ctx.signal.aborted) return 'unknown'
+    if (end.end !== 'succeeded') return discardOutcome(end)
+    await this.#record(Body.content(ctx.plan))
+    return 'applied'
   }
+}
+
+/**
+ * A discard that did not succeed is over, even when it may have removed a part or was never
+ * answered: the capability is idempotent, so the next discard finishes it, and this one must not
+ * hold the cluster until a person looks.
+ */
+function discardOutcome(end: JobEnd): ExecutionOutcome {
+  if (end.end === 'unproven' && end.why === 'lease_lost') return 'unknown'
+  const outcome = outcomeOf(end, 'restore.discard@1') ?? 'unknown'
+  return outcome === 'unknown' ? 'partially_applied' : outcome
 }
 
 export function backupRunKinds(deps: BackupRunKindDeps): OperationKind[] {

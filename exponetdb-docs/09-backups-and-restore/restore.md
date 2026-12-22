@@ -235,12 +235,19 @@ pgBackRest repository and starts one drill as the system actor:
   at a time, for its catalogs. A backup the host starts itself (a timer outside ExponetDB) can
   run at the same time: that is safe, and both take longer.
 - **Time.** A drill of the schedule that has not ended after three hours is canceled
-  (`run.cancel@1`) and its copy discarded.
+  (`run.cancel@1`) and its copy discarded. If the cancel does not arrive, because the node
+  is away, the run goes on until the node is back and the discard below ends it, or until the host's own
+  limit of 24 hours. A drill a person started is canceled after that limit.
 - **Its copy** holds production data. The drill discards it, passed or failed. When it could
-  not (the node was away, the removal failed, or the operation ended in
-  `needs_attention` with an error in its verification), the next pass of the task discards it at any
-  hour, then after one, two, four hours and so on, at least once a day, and closes the
-  operation that still held the cluster. A drill a person started stays theirs to discard.
+  not (the node was away or the removal failed), the next pass of the task ends a run that is
+  still there and discards the copy, at any hour, then after one, two, four hours and so on, at
+  least once a day while the node answers. An operation that ended in `needs_attention` with an error in its
+  verification is left to a person for three and a quarter hours, then closed the same way. This
+  goes on where `EXPONETDB_RESTORE_EXECUTION` was switched off since. A drill a person
+  started stays theirs to discard. Nobody removes a copy from a host whose node is revoked or does not
+  come back; `restore_scratch_left` names it after 24 hours.
+- **Agent.** The watch of the free space is in the agent, from the release that has
+  `postgres.census@1`. An agent that cannot count starts no scheduled drill.
 - **What.** The repository drilled longest ago, so two repositories take turns; and
   in turn the newest backup, a random point in time and an older backup. What a
   repository cannot offer gives way to its newest backup, and a repository that
@@ -292,7 +299,7 @@ A drill that leaves a scratch cluster behind is not `passed` until
 | Space insufficient during restore | a drill is stopped at its reserve (§6), before the disk is full; a recovery fails when it is; scratch removed by `restore.discard` (automatic for drills, planned for recovery) |
 | WAL gap discovered during recovery | restore stops at the last consistent point; outcome `failed` with the reached LSN; never silently "good enough" |
 | Verification fails | outcome `failed`; for recovery the target stays on the old placement (or `suspended` if the old cluster is gone); never auto-promoted |
-| Agent or host lost mid-restore | the run is a unit of its own and ends with its server stopped, whatever happens to the agent; a lost worker's operation is taken over and observed on; a start nobody can confirm is `needs_attention` and asked again; scratch state is inspected by `restore.prepare` on re-plan |
+| Agent or host lost mid-restore | the run is a unit of its own and ends with its server stopped, whatever happens to the agent; a lost worker's operation is taken over and observed on, and one whose verification ended in an error is closed as above; a start nobody can confirm is `needs_attention` and asked again; scratch state is inspected by `restore.prepare` on re-plan |
 | Engine cannot read the backup (version) | caught at planning by `engineCanRead` |
 
 ## 8. MCP and agents

@@ -744,12 +744,17 @@ export async function planRestoreDiscard(
   const tier = cluster === undefined ? undefined : clusterTier(cluster)
   const purpose = row.text('purpose') === 'drill' ? 'drill' : 'recovery'
   // Discarding a recovered cluster is a recovery-level action: its activation and a higher class.
-  requireRestoreExecution(context.execution, purpose)
+  // A drill's copy may always go, also after restores were switched off.
+  if (purpose === 'recovery') requireRestoreExecution(context.execution, purpose)
   await nodeFor(
     tx,
     clusterId,
     nowOf(context),
-    RUN_CAPABILITIES['restore.discard'] ?? [],
+    [
+      ...(RUN_CAPABILITIES['restore.discard'] ?? []),
+      // The system ends a run that is still there itself.
+      ...(actor === 'system' ? (['run.cancel@1'] as const) : []),
+    ],
     row.text('node_id'),
   )
   return storeRegistryPlan(tx, context, actor, {

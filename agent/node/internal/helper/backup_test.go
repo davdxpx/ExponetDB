@@ -769,7 +769,8 @@ func TestRestoreDiscard(t *testing.T) {
 	scratch := b.root + "/var/lib/exponetdb-node-engine/scratch/" + runA
 	writeFile(t, scratch+"/base/1/1234", "data", 0o600)
 	writeFile(t, scratch+"/PG_VERSION", "17\n", 0o600)
-	writeFile(t, scratch+"/postmaster.pid", "1\n", 0o600)
+	writeFile(t, scratch+"/postmaster.pid", "4711\n"+scratch+"\n", 0o600)
+	writeFile(t, b.root+"/proc/4711/cmdline", "/usr/lib/postgresql/17/bin/postgres\x00-D\x00"+scratch+"\x00-c\x00port=55402\x00", 0o600)
 	outside := b.root + "/precious"
 	writeFile(t, outside+"/keep", "keep", 0o600)
 	if err := os.Symlink(outside, scratch+"/pg_tblspc_link"); err != nil {
@@ -796,6 +797,33 @@ func TestRestoreDiscard(t *testing.T) {
 	}
 	if r := discard(runA); boolOf(r, "removed") {
 		t.Fatalf("idempotent: %v", r)
+	}
+}
+
+// After a reboot the number in a left postmaster.pid can be the running cluster's: pg_ctl would
+// stop that one. The copy is removed without touching any process.
+func TestRestoreDiscardLeavesAForeignProcessAlone(t *testing.T) {
+	for name, argv := range map[string]string{
+		"production": "/usr/lib/postgresql/17/bin/postgres\x00-D\x00/var/lib/postgresql/17/main\x00",
+		"a backend":  "postgres: app app [local] idle",
+		"nobody":     "",
+	} {
+		b := newBackupEnv(t)
+		b.mustCall(OpRestoreExecute, b.job("restore.execute", restoreJobArgs(runA, 55402)))
+		scratch := b.root + "/var/lib/exponetdb-node-engine/scratch/" + runA
+		writeFile(t, scratch+"/PG_VERSION", "17\n", 0o600)
+		writeFile(t, scratch+"/postmaster.pid", "4711\n"+scratch+"\n", 0o600)
+		if argv != "" {
+			writeFile(t, b.root+"/proc/4711/cmdline", argv, 0o600)
+		}
+		b.setUnit(UnitName(runA), "failed")
+		r := b.mustCall(OpRestoreDiscard, b.job("restore.discard", canon.Object{{Name: "runId", Value: canon.String(runA)}}))
+		if !boolOf(r, "removed") || boolOf(r, "wasRunning") {
+			t.Fatalf("%s: %v", name, r)
+		}
+		if ctl := b.run.find(SystemdRun, "pg_ctl"); len(ctl) != 0 {
+			t.Fatalf("%s: %v", name, ctl)
+		}
 	}
 }
 

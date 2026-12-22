@@ -99,6 +99,8 @@ interface Host {
   /** A restore runs without an end until it is canceled; it started this long ago. */
   restoreHangs?: number
   canceled?: boolean
+  /** No cancel arrives. */
+  cancelLost?: boolean
   /** The scratch directory cannot be removed. */
   discardFails?: boolean
 }
@@ -298,11 +300,19 @@ function answer(host: Host) {
           startedAt: new Date(Date.now() - (host.restoreHangs ?? 0)).toISOString(),
         }
       case 'run.cancel@1':
+        if (host.restoreHangs === undefined || host.canceled === true)
+          return { runId, state: 'already_finished' }
+        if (host.cancelLost === true)
+          return new NodeFailure([], 'helper refused (failed): no answer')
         host.canceled = true
         return { runId, state: 'stopping' }
       case 'restore.discard@1':
-        if (host.discardFails === true)
-          return new NodeFailure([], 'helper refused (failed): it was not removed completely')
+        // The agent journals the step before it asks the helper: every refusal may have had an effect.
+        if (host.discardFails === true || (host.restoreHangs !== undefined && !host.canceled))
+          return new NodeFailure(
+            ['remove_scratch:running'],
+            'helper refused (failed): it was not removed completely',
+          )
         return { runId, removed: true, wasRunning: true }
       case 'run.status@1':
       case 'run.status@2': {
@@ -1346,7 +1356,19 @@ describe('backups through REST, the worker and a simulated node', () => {
         [id],
       )
     })
-    expect(await drillPass(now)).toBeUndefined()
+    // As long as its run could still go on, a person may have it verified again.
+    await drillPass(now)
+    await drive()
+    expect(await newestDrill(w.clusterId)).toMatchObject({ state: 'needs_attention' })
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE backups.restores SET created_at = created_at - interval '4 hours' WHERE operation_id = $1`,
+        [id],
+      )
+    })
+    // Also where restores were switched off since.
+    expect(await drillPass(now, { ...EXECUTION, restores: 'disabled' })).toBeUndefined()
     await drive()
     expect(await newestDrill(w.clusterId)).toEqual({
       id,
@@ -1379,6 +1401,35 @@ describe('backups through REST, the worker and a simulated node', () => {
       outcome: 'failed',
     })
     await node.stop()
+
+    // The cancel did not arrive: the run goes on on the host. The next pass ends it, then removes the copy.
+    const away = await setup('nonprod')
+    await scheduleOnly(away.w)
+    await adopt(away.w)
+    await refresh(away.w)
+    const listed = await owner.browser.call('GET', `/api/v1/clusters/${away.w.clusterId}/backups`)
+    await verifyBackup(away.w.clusterId, listed.body.backups[0].id)
+    away.host.restoreHangs = 3 * 3_600_000 + 60_000
+    away.host.cancelLost = true
+    await drillPass(Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000)
+    await drive()
+    expect(await newestDrill(away.w.clusterId)).toMatchObject({
+      state: 'verification_failed',
+      copy: 'needs_attention',
+      outcome: 'failed',
+    })
+    away.host.cancelLost = false
+    expect(await drillPass(systemClock.nowMs())).toBeUndefined()
+    await drive()
+    expect(away.host.calls.filter((c) => /^(run.cancel|restore.discard)/.test(c))).toEqual([
+      'run.cancel@1',
+      'restore.discard@1',
+      'run.cancel@1',
+      'run.cancel@1',
+      'restore.discard@1',
+    ])
+    expect(await newestDrill(away.w.clusterId)).toMatchObject({ copy: 'discarded' })
+    await away.node.stop()
   })
 
   it('judges the drills of each repository by its own', async () => {

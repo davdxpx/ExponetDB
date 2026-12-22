@@ -1209,6 +1209,34 @@ func restoreDiscard(ctx context.Context, h *Helper, job *verify.Job) (canon.Obje
 	return answer(true, wasRunning)
 }
 
+// servesDirectory reports whether the process named in the directory's postmaster.pid is the
+// server that was started on it (`postgres -D <path>`, as startScratch does).
+func (h *Helper) servesDirectory(dir *fsafe.Dir, path string) (bool, error) {
+	data, _, err := dir.ReadFile("postmaster.pid", 4096)
+	if err != nil {
+		return false, err
+	}
+	first, _, _ := strings.Cut(string(data), "\n")
+	pid, err := strconv.Atoi(strings.TrimSpace(first))
+	if err != nil || pid <= 1 {
+		return false, nil
+	}
+	argv, err := os.ReadFile(h.path("/proc/" + strconv.Itoa(pid) + "/cmdline"))
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	args := strings.Split(string(argv), "\x00")
+	for i := 1; i < len(args)-1; i++ {
+		if args[i] == "-D" && args[i+1] == path {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // stopScratch stops a scratch cluster that still runs (pg_ctl as the
 // directory's owner: fast, then immediate). It reports whether it ran.
 func (h *Helper) stopScratch(ctx context.Context, root *fsafe.Dir, runID, path string, info fsafe.Info) (bool, *Refusal) {
@@ -1219,6 +1247,15 @@ func (h *Helper) stopScratch(ctx context.Context, root *fsafe.Dir, runID, path s
 	defer dir.Close()
 	pid, err := dir.Lstat("postmaster.pid")
 	if err != nil || pid.Kind != fsafe.KindFile {
+		return false, nil
+	}
+	// pg_ctl trusts the number in the file. After a reboot or a kill it can be another process's
+	// by now, even the running cluster's, and pg_ctl would stop that one.
+	serves, err := h.servesDirectory(dir, path)
+	if err != nil {
+		return false, refuse(CodeFailed, "the scratch cluster's process cannot be read; nothing was removed")
+	}
+	if !serves {
 		return false, nil
 	}
 	version, _, err := dir.ReadFile("PG_VERSION", 16)
