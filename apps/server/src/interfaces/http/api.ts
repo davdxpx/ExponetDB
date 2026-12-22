@@ -355,7 +355,9 @@ async function channelIdempotency(
   body: { readonly mail?: MailSettings | undefined },
 ): Promise<ReturnType<typeof idempotency>> {
   const key = call.c.req.header('idempotency-key')
-  if (body.mail === undefined || key === undefined) return idempotency(call)
+  if (body.mail === undefined || key === undefined || !isIdempotencyKey(key)) {
+    return idempotency(call)
+  }
   const password = (await slowHash(body.mail.password, key, 32)) as Buffer
   return idempotency(call, {
     ...body,

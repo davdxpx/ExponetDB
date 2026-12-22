@@ -444,12 +444,13 @@ export interface ChannelWork {
 
 /** What may pass by itself: a channel fails for such a reason only when it lasts this long. */
 const PASSING = ['timeout', 'unreachable', 'mail_later', 'http_5xx']
-const PASSING_SECONDS = 240
+const PASSING_SECONDS = 200
 
 /**
  * Whether the enabled channels work. A message channel fails when the attempts of a message failed
- * three times (about 3 minutes; 4 when the reason may pass by itself) and nothing was
- * taken since that message was queued; a heartbeat when its calls fail for five minutes. What was
+ * three times (about 3 minutes; when the reason may pass by itself, only when an attempt after that
+ * failed as well) and nothing was
+ * taken since that message was queued; a heartbeat when its calls fail for four minutes. What was
  * before the last change of the channel does not count, nor does an attempt that still runs, nor
  * a rest of recipients who are told later.
  */
@@ -465,22 +466,22 @@ export async function channelWork(
        FROM notify.channels c
        LEFT JOIN LATERAL (
          SELECT d.created_at AS since, d.last_error_code AS error_code FROM notify.deliveries d
+          CROSS JOIN LATERAL (
+            SELECT CASE WHEN d.status = 'failed' AND d.next_attempt_at = d.last_attempt_at
+                             + make_interval(secs => $1) THEN 1 ELSE 0 END AS running) r
           WHERE d.channel_id = c.channel_id AND d.status IN ('failed', 'abandoned')
-            AND d.last_attempt_at > c.changed_at AND NOT d.payload ? 'again'
-            AND d.attempts - CASE WHEN d.status = 'failed' AND d.next_attempt_at = d.last_attempt_at
-                                       + make_interval(secs => $1) THEN 1 ELSE 0 END
-                >= 3
+            AND d.created_at >= c.changed_at AND NOT d.payload ? 'again'
+            AND d.attempts - r.running >= 3
             AND (d.last_error_code <> ALL ($2::text[])
-                 OR d.created_at < clock_timestamp() - make_interval(secs => $3))
+                 OR r.running = 0 AND d.last_attempt_at >= d.created_at + make_interval(secs => $3))
             AND NOT EXISTS (SELECT FROM notify.deliveries s
                              WHERE s.channel_id = d.channel_id AND s.status = 'sent' AND s.sent_at > d.created_at)
           ORDER BY d.created_at LIMIT 1) f ON true
        LEFT JOIN LATERAL (
          SELECT greatest(h.failing_since, c.changed_at) AS since, h.last_error_code AS error_code
            FROM notify.heartbeats h
-          WHERE h.channel_id = c.channel_id AND h.last_attempt_at > c.changed_at
-            AND greatest(h.failing_since, c.changed_at) < clock_timestamp() - interval '5 minutes'
-            AND h.failing_since IS NOT NULL) b ON true
+          WHERE h.channel_id = c.channel_id AND h.failing_since IS NOT NULL
+            AND h.last_attempt_at >= greatest(h.failing_since, c.changed_at) + interval '4 minutes') b ON true
       WHERE c.state = 'enabled' ORDER BY c.channel_id LIMIT 32`,
     [CLAIM_SECONDS, PASSING, passingSeconds],
   )
@@ -554,7 +555,9 @@ export interface DeliveryRun {
 }
 
 /** The next retry delay in seconds after `attempts` attempts. */
-export function retryDelaySeconds(attempts: number): number {
+export function retryDelaySeconds(attempts: number, errorCode?: string): number {
+  // Whether a passing reason lasts is asked once more soon, before the channel counts as failing.
+  if (attempts === 3 && errorCode !== undefined && PASSING.includes(errorCode)) return 30
   return DELIVERY_BACKOFF_SECONDS[attempts - 1] ?? 3600
 }
 
@@ -710,8 +713,13 @@ async function postDelivery(
   return webhookStatusClass(response.status)
 }
 
+/** Messages that show whether a channel works. */
+const PROBES: ReadonlySet<string> = new Set(['notify.channel_test', 'notify.channel_changed'])
+
 /** How often a failing channel is tried, so that its recovery shows soon. */
 const FAILING_RETRY_SECONDS = 300
+/** A refused login is tried less often, so that the account is not locked. */
+const LOGIN_RETRY_FACTOR = 6
 
 /**
  * A failing channel is tried every five minutes: with its newest unsent message, or with a test
@@ -728,13 +736,15 @@ async function retryFailingChannels(
     await store.transaction('registry.notify.retry_failing', async (tx) => {
       const { rows } = await tx.query(
         'registry.notify.newest_unsent',
-        `SELECT coalesce((SELECT max(d.last_attempt_at) FROM notify.deliveries d
-                           WHERE d.channel_id = $1 AND d.status IN ('failed', 'abandoned'))
-                         > clock_timestamp() - make_interval(secs => $2), true) AS tried,
+        `SELECT coalesce((SELECT d.last_attempt_at > clock_timestamp() - make_interval(secs => $2
+                                   * CASE WHEN d.last_error_code = 'mail_login' THEN $3 ELSE 1 END)
+                            FROM notify.deliveries d
+                           WHERE d.channel_id = $1 AND d.status IN ('failed', 'abandoned')
+                           ORDER BY d.last_attempt_at DESC LIMIT 1), true) AS tried,
                 (SELECT d.delivery_id FROM notify.deliveries d
                   WHERE d.channel_id = $1 AND d.status IN ('pending', 'failed')
                   ORDER BY d.created_at DESC LIMIT 1) AS unsent`,
-        [channelId, afterSeconds],
+        [channelId, afterSeconds, LOGIN_RETRY_FACTOR],
       )
       const [row] = rows
       if (row === undefined || row.bool('tried')) return
@@ -800,17 +810,21 @@ export async function attemptDueDeliveries(
   /** The channel of each attempt of this run: the one with the fewest goes next. */
   const served: string[] = []
   const startedMs = performance.now()
-  await retryFailingChannels(
+  // This may fail without keeping back what is due; the run fails after that.
+  const retry = await retryFailingChannels(
     store,
     options.clock,
     options.failingRetrySeconds ?? FAILING_RETRY_SECONDS,
+  ).then(
+    () => ({}),
+    (error: unknown) => ({ error }),
   )
   /** Channels that hung or refused the login before: they come after those that work. */
   const slow = (
     await store.query(
       'registry.notify.slow',
       `SELECT DISTINCT channel_id FROM notify.deliveries
-        WHERE status = 'failed' AND last_error_code = ANY ($1::text[])`,
+        WHERE status = 'failed' AND last_error_code = ANY ($1::text[]) AND NOT payload ? 'again'`,
       [[...SET_ASIDE]],
     )
   ).rows.map((row) => row.text('channel_id'))
@@ -830,8 +844,8 @@ export async function attemptDueDeliveries(
                                     AND x.channel_id <> ALL ($2::text[])
                                   ORDER BY x.channel_id = ANY ($4::text[]),
                                            coalesce(cardinality(array_positions($3::text[], x.channel_id)), 0),
-                                           x.next_attempt_at, x.delivery_id LIMIT 1 FOR UPDATE SKIP LOCKED)
-          RETURNING d.delivery_id, d.channel_id, d.event, d.grant_id, d.payload::text AS payload, d.attempts,
+                                           x.payload ? 'again', x.next_attempt_at, x.delivery_id LIMIT 1 FOR UPDATE SKIP LOCKED)
+          RETURNING d.delivery_id, d.channel_id, d.event, d.grant_id, d.payload::text AS payload, d.payload ? 'again' AS is_rest, d.attempts,
                     (SELECT c.secret_id FROM notify.channels c WHERE c.channel_id = d.channel_id) AS secret_id,
                     (SELECT c.kind FROM notify.channels c WHERE c.channel_id = d.channel_id) AS channel_kind,
                     (SELECT c.state FROM notify.channels c WHERE c.channel_id = d.channel_id) AS channel_state`,
@@ -875,16 +889,31 @@ export async function attemptDueDeliveries(
       const hold = await holdRows(tx, {
         grants: again === undefined || grantId === null ? [] : [grantId],
       })
-      await tx.query(
+      const { rows: recorded } = await tx.query(
         'registry.notify.outcome',
         taken
           ? `UPDATE notify.deliveries SET status = 'sent', sent_at = clock_timestamp(), last_error_code = $2
-              WHERE delivery_id = $1 AND status IN ('pending', 'failed')`
+              WHERE delivery_id = $1 AND status IN ('pending', 'failed') RETURNING delivery_id`
           : `UPDATE notify.deliveries SET status = 'failed', last_error_code = $2,
                     next_attempt_at = clock_timestamp() + make_interval(secs => $3)
-              WHERE delivery_id = $1 AND status IN ('pending', 'failed')`,
-        taken ? [deliveryId, errorCode] : [deliveryId, errorCode, retryDelaySeconds(attempts)],
+              WHERE delivery_id = $1 AND status IN ('pending', 'failed') RETURNING delivery_id`,
+        taken
+          ? [deliveryId, errorCode]
+          : [deliveryId, errorCode, retryDelaySeconds(attempts, errorCode ?? undefined)],
       )
+      // Another worker recorded it: the rest is that one's to queue.
+      if (recorded.length === 0) return
+      // The channel works again: what waits for its next retry goes out now.
+      if (taken && (attempts > 1 || PROBES.has(claim.text('event')))) {
+        await tx.query(
+          'registry.notify.rest_now',
+          `UPDATE notify.deliveries SET next_attempt_at = clock_timestamp()
+            WHERE channel_id = $1 AND status = 'failed' AND NOT payload ? 'again'
+              AND next_attempt_at > clock_timestamp()
+              AND next_attempt_at <> last_attempt_at + make_interval(secs => $2)`,
+          [claim.text('channel_id'), CLAIM_SECONDS],
+        )
+      }
       if (again === undefined) return
       hold.requireGrant(grantId, 'delivery')
       const rest = newId('ndl', options.clock.nowMs())
@@ -902,10 +931,14 @@ export async function attemptDueDeliveries(
         [rest, retryDelaySeconds(1)],
       )
     })
-    if (errorCode !== null && SET_ASIDE.has(errorCode)) setAside.add(claim.text('channel_id'))
+    // One full mailbox does not hold up the others.
+    const oneMailbox = claim.bool('is_rest') && errorCode === 'mail_later'
+    if (errorCode !== null && SET_ASIDE.has(errorCode) && !oneMailbox)
+      setAside.add(claim.text('channel_id'))
     if (taken) sent++
     else failed++
   }
   if ('error' in abandonment) throw abandonment.error
+  if ('error' in retry) throw retry.error
   return { attempted, sent, failed, abandoned: abandonment.abandoned }
 }

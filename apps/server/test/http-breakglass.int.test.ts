@@ -2053,6 +2053,13 @@ describe('the notification outbox with a webhook channel', () => {
       errorCode: 'mail_later',
     })
 
+    // It passed in time: the attempt after it goes through, and what waited follows at once.
+    await queue()
+    mailOutcome = () => Promise.resolve(TAKEN)
+    mails.length = 0
+    await deliver()
+    expect(mails).toHaveLength(2)
+
     // Whom the server puts off gets the message later, alone, and the channel does not count as failing.
     await db.asSuperuser((c) =>
       c.query(`UPDATE notify.deliveries SET next_attempt_at = now() WHERE status = 'failed'`),

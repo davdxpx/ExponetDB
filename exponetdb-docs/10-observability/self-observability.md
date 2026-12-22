@@ -258,7 +258,7 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
 | `clock_skewed` | the clock of a node, or of the worker, is more than 30 s from the Control Store's | warning |
 | `disk_filling` | a watched file system or its inodes are 90 % full (critical from 95 %); ends below 88 % | warning, critical |
 | `operations_stuck` | a request that nothing blocks waits for 5 minutes while nothing runs, or a worker lost its claim for 2 minutes | critical |
-| `channel_failing` | through an enabled channel nothing goes out: a message failed three times (about 3 minutes; 4 minutes when the reason may pass by itself, such as no answer) and none was taken since, or the calls of a heartbeat fail for 5 minutes | critical |
+| `channel_failing` | through an enabled channel nothing goes out: a message failed three times (about 3 minutes; when the reason may pass by itself, such as no answer, an attempt after that has to fail too, about 4 minutes) and none was taken since, or the calls of a heartbeat fail for 4 minutes | critical |
 | `maintenance_failing` | a background task fails repeatedly or runs far past its budget | warning; critical when the audit chain is found changed or damaged |
 
 ### 8.2 Rules
@@ -311,9 +311,11 @@ refuses some recipients, the others get the mail, with the code
 `mail_recipient_refused`; those it asks to try later get it later as a delivery of
 their own. When the answer of the mail
 server is lost, the message is sent again with the same `Message-ID`. A failing channel is
-tried every 5 minutes, with a test message when everything else was given up, so
-its alert ends soon after it works again. A channel that
-gets new settings is announced at the new place, not at the old one.
+tried every 5 minutes (every 30 when the login is refused, so that the account is
+not locked), with a test message (`notify.channel_test`) when everything else was
+given up. When a message gets through again, those that wait follow at once. A
+channel that gets new settings is announced at the new place, not at the old one;
+a mail that still waits for some recipients then goes to all of the new ones.
 
 Alerts are **not audited** on purpose: an alert has to go out while the audit
 chain cannot be written. Names of servers and paths come from outside: characters
@@ -347,7 +349,8 @@ nothing of ExponetDB.
   every message channel fails (`channel_failing`). A worker that runs but no longer
   looks or sends is as silent as one that is gone, so the alarm outside can also
   mean: ExponetDB runs, but its messages do not get out. The calls begin again when a
-  message gets through, at most about 5 minutes after the channel works again.
+  message gets through, about 5 minutes after the channel
+  works again (up to 30 after a refused login, at once with new settings).
 - Set the service to a period of 1 minute and 2 minutes of grace. A host that is gone
   is then reported after about 3 minutes, a watch that hangs after at most 5. A
   restart of the worker takes less than the grace.
