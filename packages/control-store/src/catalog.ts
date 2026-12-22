@@ -86,6 +86,11 @@ const QUERIES: readonly string[] = [
      FROM pg_catalog.pg_db_role_setting s, LATERAL unnest(s.setconfig) AS c(value)
     WHERE s.setdatabase IN (0, (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database()))
       AND (s.setrole = 0 OR s.setrole IN (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname IN (${ROLES})))`,
+  // The right to change a setting only superusers may (it can switch off triggers).
+  `SELECT 'parameter ' || p.parname || ' may be changed: ' || CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE ${ROLE('a.grantee')} END
+          || ':' || a.privilege_type AS line
+     FROM pg_catalog.pg_parameter_acl p, pg_catalog.aclexplode(p.paracl) a
+    WHERE a.grantee = 0 OR NOT (SELECT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.oid = a.grantee)`,
   `SELECT 'database: owner=' || ${ROLE('d.datdba')} || ' encoding=' || pg_catalog.pg_encoding_to_char(d.encoding)
           || ' collate=' || d.datcollate || ' ctype=' || d.datctype
           || ' grants=' || ${ACL('d.datacl', 'd', 'd.datdba')} AS line

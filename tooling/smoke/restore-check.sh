@@ -166,6 +166,8 @@ altered broken-row '/^COPY control\.maintenance_tasks /,/^\\\.$/s/^([a-z_.]+)\t[
 refuses broken-row 'ERROR:  22007' "$work/broken-row.sql" "$work/keyring.json" &
 altered reach "s/^(-- PostgreSQL database cluster dump complete)$/GRANT pg_read_all_data TO monitoring;\n\1/"
 refuses reach 'definition_differs' "$work/reach.sql" "$work/keyring.json" &
+altered parameter "s/^(-- PostgreSQL database cluster dump complete)$/GRANT SET ON PARAMETER session_replication_role TO exdb_worker;\n\1/"
+refuses parameter 'definition_differs' "$work/parameter.sql" "$work/keyring.json" &
 batch
 grep -qE '^psql:<stdin>:[0-9]+: ERROR' "$work/broken-row.err" || bad "the failing line is not named"
 if grep -q secret-value "$work/broken-row.err" "$work/broken-row.out"; then bad "a value of the export was printed"; fi
