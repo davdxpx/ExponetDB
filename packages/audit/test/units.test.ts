@@ -1,6 +1,6 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { expectOk, parseId } from '@exponetdb/kernel'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
@@ -124,6 +124,16 @@ describe('file checkpoint sink', () => {
     })
   })
 
+  it('shows a file only when it is complete, and leaves nothing else behind', async () => {
+    const sink = fileCheckpointExporter(dir)
+    await sink.export(document(4))
+    await sink.export(document(4))
+    const { installationId } = document(4)
+    const names = await readdir(join(dir, dirname(checkpointKey(document(4)))))
+    expect(names.filter((n) => !/^[0-9]{20}\.json$/.test(n))).toEqual([])
+    expect(await sink.list(installationId)).toContain(4)
+  })
+
   it('reports an unwritable directory as an export failure', async () => {
     const file = join(dir, 'not-a-directory')
     await writeFile(file, 'x')
@@ -178,7 +188,27 @@ describe('S3 Signature Version 4', () => {
     expect(String(error)).not.toContain('secret detail')
   })
 
-  it('treats an existing object as exported only when it holds the same bytes', async () => {
+  it('stops reading a copy that is larger than any checkpoint', async () => {
+    let sent = 0
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1
+        controller.enqueue(new Uint8Array(1024))
+      },
+    })
+    const sink = s3CheckpointExporter({
+      endpoint: 'https://storage.example',
+      region: 'eu-central',
+      bucket: 'audit',
+      accessKeyId: 'a',
+      secretAccessKey: 'b',
+      fetch: async () => new Response(endless),
+    })
+    expect(await sink.read(document(1).installationId, 1)).toHaveLength(4097)
+    expect(sent).toBeLessThan(10)
+  })
+
+  it('treats an existing object as exported only when it anchors the same event', async () => {
     const stored = checkpointBytes(document(5))
     const responses = (body: Uint8Array) => {
       let call = 0
@@ -202,6 +232,43 @@ describe('S3 Signature Version 4', () => {
         document(5),
       ),
     ).rejects.toMatchObject({ detailCode: 'conflict' })
+  })
+
+  it('never reads another answer than a complete list as a list', async () => {
+    const installationId = document(1).installationId
+    const listing = (body: string, status = 200) =>
+      s3CheckpointExporter({
+        endpoint: 'https://storage.example',
+        region: 'eu-central',
+        bucket: 'audit',
+        accessKeyId: 'a',
+        secretAccessKey: 'b',
+        fetch: async () => new Response(body, { status }),
+      }).list(installationId)
+    const page = (inner: string) => `<ListBucketResult>${inner}</ListBucketResult>`
+    const done = '<IsTruncated>false</IsTruncated>'
+    const key = (name: string) => `<Contents><Key>${name}</Key></Contents>`
+    expect(await listing(page(done))).toEqual([])
+    expect(
+      await listing(
+        page(
+          key(checkpointKey(document(7))) +
+            key(checkpointKey(document(3))) +
+            key(`${installationId}/audit-checkpoints/notes.txt`) +
+            key(`other/${checkpointKey(document(9))}`) +
+            done,
+        ),
+      ),
+    ).toEqual([3, 7])
+    for (const body of [
+      '',
+      '<html>login</html>',
+      page(''),
+      page('<IsTruncated>true</IsTruncated>'),
+    ]) {
+      await expect(listing(body), body).rejects.toMatchObject({ detailCode: 'list_malformed' })
+    }
+    await expect(listing(page(done), 403)).rejects.toMatchObject({ detailCode: 'http_403' })
   })
 
   it('sends a conditional, integrity-checked, optionally locked PUT', async () => {
