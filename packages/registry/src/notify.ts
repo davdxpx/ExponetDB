@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto'
 import { appendAuditEvent } from '@exponetdb/audit'
+import { type InstallationAlert, InstallationAlertSchema } from '@exponetdb/contracts'
 import type { ControlStore, Queryable, Tx } from '@exponetdb/control-store'
 import {
   type Clock,
@@ -32,6 +33,8 @@ export type InProductKind =
   | 'breakglass.review_due'
   | 'breakglass.review_overdue'
   | 'notification.delivery_abandoned'
+  | 'installation.alert'
+  | 'installation.alert_resolved'
 
 /** Seconds before the n-th retry (after attempt n); hourly after the list (break-glass.md §8.8). */
 export const DELIVERY_BACKOFF_SECONDS = [60, 120, 300, 600, 1800, 3600] as const
@@ -55,6 +58,8 @@ export interface NotificationSubject {
   readonly activatedBy: { readonly identityId: string; readonly label?: string | null } | null
   readonly riskTier: string | null
   readonly notificationMode: string | null
+  /** Only on the kinds of the self-watch (alerts.ts): the alert as it was when this was written. */
+  readonly alert?: InstallationAlert
 }
 
 /** The active owners, and with `admins` the active admins, bound globally. */
@@ -175,6 +180,7 @@ function subjectOf(value: unknown): NotificationSubject {
   const o = isJsonObject(value as never) ? (value as JsonObject) : {}
   const text = (k: string) => (typeof o[k] === 'string' ? (o[k] as string) : null)
   const by = o['activatedBy']
+  const alert = InstallationAlertSchema.safeParse(o['alert'])
   return {
     grantId: text('grantId'),
     activationId: text('activationId'),
@@ -196,6 +202,7 @@ function subjectOf(value: unknown): NotificationSubject {
         : null,
     riskTier: text('riskTier'),
     notificationMode: text('notificationMode'),
+    ...(alert.success ? { alert: alert.data } : {}),
   }
 }
 
@@ -461,26 +468,12 @@ export function retryDelaySeconds(attempts: number): number {
   return DELIVERY_BACKOFF_SECONDS[attempts - 1] ?? 3600
 }
 
-/**
- * Attempts due deliveries (worker only): each is claimed (attempts + 1, held for a minute) in its
- * own transaction, posted once with a 10-second timeout and no redirects, and recorded `sent`
- * on a 2xx answer or `failed` with the next attempt after the backoff. A delivery still unsent 72
- * hours after it was queued is `abandoned`; the caller announces those.
- */
-export async function attemptDueDeliveries(
-  store: ControlStore,
-  keyring: Keyring,
-  options: {
-    readonly fetch: Fetcher
-    readonly clock: Clock
-    readonly limit?: number
-    readonly timeoutMs?: number
-  },
-): Promise<DeliveryRun> {
+/** How the abandonment of deliveries is announced and audited, in one transaction. */
+async function abandonDeliveries(store: ControlStore, clock: Clock): Promise<string[]> {
   // Abandoned and announced in one transaction (REV-BG F-4): an abandonment is never silent. A
   // delivery is abandoned only after at least one attempt, so a worker stopped for longer than
   // the window still tries each once before giving up.
-  const abandoned = await store.transaction('registry.notify.abandon', async (tx) => {
+  return store.transaction('registry.notify.abandon', async (tx) => {
     const { rows } = await tx.query(
       'registry.notify.abandon',
       `UPDATE notify.deliveries SET status = 'abandoned'
@@ -503,7 +496,7 @@ export async function attemptDueDeliveries(
       }),
     })
     for (const row of rows) {
-      await recordInProduct(tx, hold, options.clock, {
+      await recordInProduct(tx, hold, clock, {
         kind: 'notification.delivery_abandoned',
         recipients: everyone,
         subject: {
@@ -534,11 +527,38 @@ export async function attemptDueDeliveries(
           },
           result: { status: 'failed', errorCode: 'DELIVERY_ABANDONED' },
         },
-        { clock: options.clock },
+        { clock: clock },
       )
     }
     return rows.map((r) => r.text('delivery_id'))
   })
+}
+
+/**
+ * Attempts due deliveries (worker only): each is claimed (attempts + 1, held for a minute) in its
+ * own transaction, posted once with a 10-second timeout and no redirects, and recorded `sent`
+ * on a 2xx answer or `failed` with the next attempt after the backoff. A delivery still unsent 72
+ * hours after it was queued is `abandoned`; those are announced here. A channel that
+ * does not answer costs one attempt per run, so it cannot hold up the others.
+ */
+export async function attemptDueDeliveries(
+  store: ControlStore,
+  keyring: Keyring,
+  options: {
+    readonly fetch: Fetcher
+    readonly clock: Clock
+    readonly limit?: number
+    readonly timeoutMs?: number
+  },
+): Promise<DeliveryRun> {
+  // An abandonment is audited, and the audit chain may be what an alert is about: when it cannot
+  // be written, what is due is still sent, and the run fails after that.
+  const abandonment = await abandonDeliveries(store, options.clock).then(
+    (abandoned) => ({ abandoned }),
+    (error: unknown) => ({ error }),
+  )
+  /** Channels that let an attempt time out in this run: the next one of theirs waits for the next run. */
+  const unanswered = new Set<string>()
   let attempted = 0
   let sent = 0
   let failed = 0
@@ -551,11 +571,12 @@ export async function attemptDueDeliveries(
                 next_attempt_at = clock_timestamp() + make_interval(secs => $1)
           WHERE d.delivery_id = (SELECT x.delivery_id FROM notify.deliveries x
                                   WHERE x.status IN ('pending', 'failed') AND x.next_attempt_at <= clock_timestamp()
+                                    AND x.channel_id <> ALL ($2::text[])
                                   ORDER BY x.next_attempt_at, x.delivery_id LIMIT 1 FOR UPDATE SKIP LOCKED)
           RETURNING d.delivery_id, d.channel_id, d.event, d.payload::text AS payload, d.attempts,
                     (SELECT c.secret_id FROM notify.channels c WHERE c.channel_id = d.channel_id) AS secret_id,
                     (SELECT c.state FROM notify.channels c WHERE c.channel_id = d.channel_id) AS channel_state`,
-        [CLAIM_SECONDS],
+        [CLAIM_SECONDS, [...unanswered]],
       )
       return rows[0]
     })
@@ -623,8 +644,10 @@ export async function attemptDueDeliveries(
         errorCode === null ? [deliveryId] : [deliveryId, errorCode, retryDelaySeconds(attempts)],
       ),
     )
+    if (errorCode === 'timeout') unanswered.add(claim.text('channel_id'))
     if (errorCode === null) sent++
     else failed++
   }
-  return { attempted, sent, failed, abandoned }
+  if ('error' in abandonment) throw abandonment.error
+  return { attempted, sent, failed, abandoned: abandonment.abandoned }
 }

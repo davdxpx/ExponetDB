@@ -212,6 +212,7 @@ import {
   findTarget,
   getProject,
   holdRows,
+  listOpenAlerts,
   lockBreakGlassGrants,
   planBreakGlass,
   type RegistryAcceptContext,
@@ -1458,9 +1459,23 @@ export class Application {
     if (sources === undefined) {
       throw new AuthError('CONTROL_PLANE_DEGRADED')
     }
-    return readInstallationHealth(this.#d.auth.store, this.#d.policy.clock, sources, {
+    const health = await readInstallationHealth(this.#d.auth.store, this.#d.policy.clock, sources, {
       volumeBytes: this.#d.controlStoreVolumeBytes,
     })
+    // The alerts name servers and clusters: only for whoever may manage the installation, the
+    // people the alerts are sent to (notify.channel.list is their read of the alarm path).
+    const manages = await this.#d.authorizer.authorize(
+      this.#d.auth.store,
+      {
+        action: 'notify.channel.list',
+        principal: principalOf(caller),
+        ...(caller.kind === 'bearer' ? { resource: caller.resource } : {}),
+      },
+      INSTALLATION,
+    )
+    return manages.allowed
+      ? { ...health, alerts: await listOpenAlerts(this.#d.auth.store) }
+      : health
   }
 
   /**

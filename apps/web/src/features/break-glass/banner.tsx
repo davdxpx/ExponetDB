@@ -17,7 +17,15 @@ import {
   notificationsQuery,
   targetGrantsQuery,
 } from './keys.ts'
-import { activatePath, bannerOrder, grantPath, notificationText, usesOf } from './model.ts'
+import {
+  activatePath,
+  bannerOrder,
+  grantPath,
+  isOpenAlert,
+  notificationText,
+  usesOf,
+  withoutSettledAlerts,
+} from './model.ts'
 import { RevokeGrantButton } from './revoke.tsx'
 
 /**
@@ -29,7 +37,8 @@ import { RevokeGrantButton } from './revoke.tsx'
  *    never blocked).
  * 2. For every person with unacknowledged in-product notifications (every
  *    owner and admin after an activation; escalations, revocations,
- *    reviews due and overdue): the most urgent one in one sentence, with
+ *    reviews due and overdue; alerts of the self-watch and their end): the
+ *    most urgent one in one sentence, with
  *    Acknowledge, and how many more wait in the inbox.
  * 3. On a target's pages, for owners and admins: the active grants on that
  *    target (how many, until when, which rules), never the reason.
@@ -141,13 +150,19 @@ function Notifications({ manager }: { readonly manager: boolean }): ReactNode {
   const unread = (read.data?.items ?? []).filter((n) => n.acknowledgedAt === null)
   // The activator's own activation notice is not stacked under their own grant's strip (UXT-4
   // N10): the strip says the same; the notice stays in the inbox to acknowledge there.
-  const items = bannerOrder(unread.filter((n) => !ownActivation(n, me.identity.id)))
+  const items = bannerOrder(
+    withoutSettledAlerts(unread).filter((n) => !ownActivation(n, me.identity.id)),
+  )
   const first = items[0]
   if (first === undefined) return null
   const hidden = unread.length - items.length
   const more = Math.max((read.data?.unacknowledged ?? unread.length) - hidden, items.length) - 1
   const grant = first.subject.grantId === null ? undefined : grantPath(first.subject.grantId)
-  const urgent = first.kind === 'breakglass.activated' || first.kind === 'breakglass.escalated'
+  const alert = first.subject.alert !== undefined
+  const urgent =
+    first.kind === 'breakglass.activated' ||
+    first.kind === 'breakglass.escalated' ||
+    isOpenAlert(first)
   const acknowledge = (): void => {
     setPending(true)
     setFailure(undefined)
@@ -160,7 +175,7 @@ function Notifications({ manager }: { readonly manager: boolean }): ReactNode {
   }
   return (
     <section
-      aria-label={t('breakGlass.banner.label')}
+      aria-label={alert ? t('alerts.banner.label') : t('breakGlass.banner.label')}
       className={urgent ? STRIP_WARNING : STRIP_NEUTRAL}
       data-banner="notification"
       data-kind={first.kind}
@@ -183,6 +198,14 @@ function Notifications({ manager }: { readonly manager: boolean }): ReactNode {
       {manager && grant !== undefined ? (
         <Link href={grant} className="text-sm underline underline-offset-2 focus-ring">
           {t('breakGlass.banner.open')}
+        </Link>
+      ) : null}
+      {isOpenAlert(first) ? (
+        <Link
+          href="/settings/notifications"
+          className="text-sm underline underline-offset-2 focus-ring"
+        >
+          {t('alerts.banner.details')}
         </Link>
       ) : null}
       <Button type="button" variant="default" size="tiny" loading={pending} onClick={acknowledge}>

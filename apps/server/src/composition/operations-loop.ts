@@ -9,6 +9,15 @@ import type { RoleServices } from './role.ts'
 import type { Runtime } from './runtime.ts'
 
 /**
+ * Kinds that also have a loop of their own. A backup or a restore keeps the common loop busy until
+ * it ends; the refresh of the backup catalog only reads, holds no exclusivity domain and has to
+ * run meanwhile, because a storage that can no longer be read is alerted within minutes
+ * (self-observability.md §8). The common loop still claims it when it is free: the lease decides.
+ * Only for kinds without an effect: both loops are one owner, so a lapsed lease can change loops.
+ */
+const MEANWHILE: ReadonlySet<string> = new Set(['backup.catalog.refresh'])
+
+/**
  * The worker's operations loop over the kinds this build registers (Wave
  * 3A: the access kinds). Operations of kinds this build does not know are
  * never claimed. `admit` is the dispatch admission (Wave 5 correction F2).
@@ -29,13 +38,10 @@ export function operationsLoop(
     },
   )
   let stopped = false
-  let timer: NodeJS.Timeout | undefined
-  let running: Promise<void> = Promise.resolve()
-
   let paused: string | undefined
 
-  async function tick(): Promise<void> {
-    if (stopped || kinds.names().length === 0) {
+  async function tick(kinds: KindRegistry): Promise<void> {
+    if (stopped) {
       return
     }
     // VC-064: a Control Store migrated by another build is not this build's; nothing is claimed.
@@ -86,27 +92,37 @@ export function operationsLoop(
     }
   }
 
-  return {
-    start() {
-      if (kinds.names().length === 0) {
-        runtime.logger.info('operations.no_kinds_registered', { count: 0 })
-        return
-      }
+  const loops = [kinds, new KindRegistry(productKinds.filter((k) => MEANWHILE.has(k.kind)))]
+    .filter((own) => own.names().length > 0)
+    .map((own) => {
+      let timer: NodeJS.Timeout | undefined
+      let running: Promise<void> = Promise.resolve()
       const loop = () => {
-        running = tick().finally(() => {
+        running = tick(own).finally(() => {
           if (!stopped) {
             timer = setTimeout(loop, pollMs)
           }
         })
       }
-      loop()
+      return {
+        start: loop,
+        async stop() {
+          clearTimeout(timer)
+          await running
+        },
+      }
+    })
+
+  return {
+    start() {
+      if (loops.length === 0) {
+        runtime.logger.info('operations.no_kinds_registered', { count: 0 })
+      }
+      for (const loop of loops) loop.start()
     },
     async stop() {
       stopped = true
-      if (timer !== undefined) {
-        clearTimeout(timer)
-      }
-      await running
+      await Promise.all(loops.map((loop) => loop.stop()))
     },
   }
 }

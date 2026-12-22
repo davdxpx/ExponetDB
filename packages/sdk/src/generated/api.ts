@@ -1825,6 +1825,18 @@ export type Installation = {
   readonly version: string
 }
 
+export type InstallationAlert = {
+  readonly alertId: string
+  readonly cause: string
+  readonly code: string
+  readonly consequence: string
+  readonly nextStep: string
+  readonly openedAt: string
+  readonly resolvedAt: string | null
+  readonly severity: "warning" | "critical"
+  readonly title: string
+}
+
 export type InstallationComponent = {
   readonly component: string
   readonly observedAt: string
@@ -1837,6 +1849,7 @@ export type InstallationComponent = {
 }
 
 export type InstallationHealth = {
+  readonly alerts?: readonly InstallationAlert[]
   readonly components: readonly InstallationComponent[]
   readonly observedAt?: string
   readonly state: ControlPlaneHealthState
@@ -2533,7 +2546,7 @@ export type NodeStatus = {
 export type Notification = {
   readonly acknowledgedAt: string | null
   readonly createdAt: string
-  readonly kind: "breakglass.activated" | "breakglass.escalated" | "breakglass.revoked" | "breakglass.review_due" | "breakglass.review_overdue" | "notification.delivery_abandoned"
+  readonly kind: "breakglass.activated" | "breakglass.escalated" | "breakglass.revoked" | "breakglass.review_due" | "breakglass.review_overdue" | "notification.delivery_abandoned" | "installation.alert" | "installation.alert_resolved"
   readonly notificationId: string
   readonly subject: {
     readonly activatedBy: ({
@@ -2541,6 +2554,7 @@ export type Notification = {
       readonly label?: string | null
     }) | null
     readonly activationId: string | null
+    readonly alert?: InstallationAlert
     readonly expiresAt: string | null
     readonly grantId: string | null
     readonly notificationMode: BreakGlassNotificationMode | null

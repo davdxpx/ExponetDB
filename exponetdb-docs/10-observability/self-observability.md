@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Baseline (Wave 0), accepted 2026-10-05; Wave 2 implementation (§7) accepted with G2 on 2026-10-05 |
+| Status | Baseline (Wave 0), accepted 2026-10-05; Wave 2 implementation (§7) accepted with G2 on 2026-10-05; the self-watch and its alerts (§8) since 2026-12-22 |
 | Applies to | Wave 2 (logging, tracing, metrics foundations), every later wave |
 | Read before | [`../03-database-model/statement-redaction.md` §6](../03-database-model/statement-redaction.md#6-logs-of-exponetdb-itself), [`../08-auth-and-security/secrets.md`](../08-auth-and-security/secrets.md) |
 
@@ -100,7 +100,8 @@ Scheduled checks whose failures become findings on the **installation** subject
 `packages/application/src/installation-health.ts`) `GET /installation/health`
 serves the Control Plane's health as components (Control Store, workers,
 maintenance tasks, samplers, data-read workers, gateway, keyring, audit chain)
-with their source, time, reason codes and counts. **What is not built, as a
+with their source, time, reason codes and counts. Since 2026-12-22 the answer also carries the open alerts of the self-watch
+(`alerts`, §8) for callers who manage the installation. **What is not built, as a
 limit and not a gap in the answer:** these self-checks do not write findings.
 A finding belongs to a target (`observation.findings` needs one), and the
 Control Store is never a managed target, so "findings on the installation
@@ -227,3 +228,107 @@ cause of a 500 could not be found. The redaction corpus
   failing three times in a row, turns the worker `degraded`. Findings on the
   installation subject come with the Web App (Wave 8). Sampler, certificate
   and clock-skew checks come with the waves that build those parts.
+
+## 8. Self-watch: silent failures become alerts
+
+**[OBSERVED]** (2026-12-22) A backup that quietly stops is worse than an error
+message. The worker therefore judges every 15 seconds whether ExponetDB and the
+servers it looks after still do their work, and turns what does not into an
+**alert**: in words, once per cause, to people and to the outside. Rules:
+`evaluateWatch` in [`packages/observability`](../../packages/observability/README.md)
+(pure); facts: `apps/server/src/composition/self-watch.ts` (reads the Control
+Store only); storage and announcements: `packages/registry/src/alerts.ts`
+(table `notify.alerts`).
+
+### 8.1 What is watched
+
+| Alert | Raised when | Severity |
+|---|---|---|
+| `web_down`, `gateway_down` | no sign of life of the role for 150 s, or 3 crashes in 10 minutes (the gateway only while nodes exist) | critical |
+| `node_unreachable` | the node agent sent no heartbeat for 2 minutes | critical |
+| `node_refuses_jobs` | the agent is connected and refuses jobs, for example because its journal is full or damaged or its clock is not trusted | critical |
+| `node_jobs_unanswered` | the agent is connected and leaves jobs unanswered for 2 minutes, or connects again and again while the jobs of several operations run out (then the alert takes about 20 to 40 minutes, longer with more storages) | critical |
+| `capability_failing` | a job ExponetDB runs by itself (`backup.list`, `wal.archive_status`) failed twice in a row for the same cluster | warning |
+| `backup_storage_unreadable`, `backup_storage_mismatch` | the last read the storage itself answered failed, or it holds another database cluster. A job that expired, was refused or interrupted, or found no helper says nothing about the storage | critical |
+| `backup_list_stale` | the last good read of the storage is older than 15 minutes | warning |
+| `backup_list_incomplete` | the storage was only partly read for 30 minutes; the alert names what is missing ([reasons](../09-backups-and-restore/architecture.md#3-catalog)) | warning |
+| `backup_too_old` | the next backup, with the time a backup usually takes, is 2 hours overdue by the backup policy or, without one, by the rhythm of the last backups; or a storage has no backup 26 hours after it was added. For 30 minutes not judged while the newest backups may be missing from the list | critical |
+| `restore_drill_due` | the drill findings of the cluster: failed, overdue, never run | critical when failed, else warning |
+| `node_certificate_expiring` | the node's certificate ends within 12 hours | critical |
+| `clock_skewed` | the clock of a node, or of the worker, is more than 30 s from the Control Store's | warning |
+| `disk_filling` | a watched file system or its inodes are 90 % full (critical from 95 %); ends below 88 % | warning, critical |
+| `operations_stuck` | a request that nothing blocks waits for 5 minutes while nothing runs, or a worker lost its claim for 2 minutes | critical |
+| `maintenance_failing` | a background task fails repeatedly or runs far past its budget | warning; critical when the audit chain is found changed or damaged |
+
+### 8.2 Rules
+
+- **One cause, one alert.** A node that does not answer explains its unread
+  backup list, its old disk figures and its unanswered jobs. Only the cause is
+  reported. A gateway that is gone explains every silent node.
+- **What cannot be judged is not judged.** When the facts of a condition are too
+  old, it opens nothing, and an open alert of it stays open instead of being
+  called over. A gateway that missed its heartbeats is not yet gone, but its
+  nodes are no longer judged.
+- **No alarm about a restart.** After its own start, or after a gap of more than
+  60 seconds in its own runs, the watch waits 2 minutes before it calls another
+  part gone or stuck; a backup list gets 15 minutes from the return of the watch,
+  the gateway or its server. With several workers, all of them wait: the end of the gap
+  is stored with the task.
+- **No all-clear after one good answer.** An alert ends when its condition has
+  been absent for 2 minutes. The alert about a damaged audit log ends only when a
+  check of the whole log passes. A severity only rises while an alert is open.
+- **Every alert says** what happened, why, what follows from it and what to do
+  next, in stored text without identifiers, secrets or error text of a server.
+
+### 8.3 How an alert reaches people
+
+Opening, a rise of the severity and the end are each announced in the
+transaction that changes the alert:
+
+- in the Web App: a notification for every owner and admin (kinds
+  `installation.alert`, `installation.alert_resolved`), the banner, and the open
+  alerts beside the Control Plane's health on Overview;
+- through `GET /installation/health`, field `alerts`, for callers with
+  `policy.manage`; other callers get no such field;
+- on every enabled webhook channel: event `alert.opened`, `alert.escalated` or
+  `alert.resolved`, with the whole message in `text` and the fields in `alert`,
+  signed and retried like every other delivery.
+
+Alerts are **not audited** on purpose: an alert has to go out while the audit
+chain cannot be written. Names of servers and paths come from outside: characters
+that break a line, hide or turn text are stored as their code points. The rows of `notify.alerts` cannot be deleted, reopened
+or reworded (guard trigger).
+
+**Time to the alarm.** The slowest path is a backup storage that stops being
+readable right after it was read: 4 minutes to the next automatic read, up to
+15 seconds each for the watch and the delivery, up to 5 seconds each for the
+loop to notice that a task is due. That is under 5 minutes, and a test asserts
+the sum of the intervals. So that the sum holds while other work goes on:
+
+- `self.watch`, `notify.deliver` and `backups.catalog_refresh` each run in a lane
+  of their own, beside the lane of all other background tasks;
+- the operation `backup.catalog.refresh` has a loop of its own beside the common
+  one, which a backup or a restore keeps busy until it ends;
+- a receiver that does not answer costs one attempt per run, not one per message.
+
+### 8.4 Limits
+
+- The self-watch cannot report its own failure: it shows as a failing task in the
+  installation's health.
+- Refreshes of several clusters run one after the other. A server that is connected
+  and never answers can delay the others by some minutes.
+- The self-watch is a task of the worker. When the worker, its Control Store or
+  the whole host is gone, **nothing raises an alert**. **[PLANNED]** a watcher
+  outside the installation.
+- `backup_too_old`, `backup_list_stale` and `backup_list_incomplete` need the
+  time of their limit by nature; the five minutes count from that limit.
+- A failure of a job that people start (a backup, a restore) is shown on its
+  operation, not as an alert. A missing backup is alerted when it is overdue.
+- How full the agent's journal is, is not known; the alert comes when the agent
+  refuses a job. On a server without a backup storage ExponetDB starts no job by
+  itself, so there a full journal shows with the first job a person starts.
+- A request that waits for another one to give up a lock is not reported as stuck,
+  also when that other one waits for a person (`needs_attention`).
+- Only file systems the agent is configured to report are watched.
+- **[PLANNED]** e-mail as a channel, quiet hours, a summary for alerts that come
+  and go, and a weekly message that all is well.

@@ -12344,6 +12344,103 @@
         ],
         "type": "object"
       },
+      "InstallationAlert": {
+        "properties": {
+          "alertId": {
+            "description": "alr_ id (ULID).",
+            "pattern": "^alr_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "cause": {
+            "description": "What ExponetDB observed.",
+            "maxLength": 600,
+            "type": "string",
+            "x-untrusted": true
+          },
+          "code": {
+            "description": "What fails, as a stable code.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_.:-]*$",
+            "type": "string",
+            "x-extensible-enum": [
+              "web_down",
+              "gateway_down",
+              "node_unreachable",
+              "node_refuses_jobs",
+              "node_jobs_unanswered",
+              "capability_failing",
+              "backup_storage_unreadable",
+              "backup_storage_mismatch",
+              "backup_list_stale",
+              "backup_list_incomplete",
+              "backup_too_old",
+              "restore_drill_due",
+              "node_certificate_expiring",
+              "clock_skewed",
+              "disk_filling",
+              "operations_stuck",
+              "maintenance_failing"
+            ]
+          },
+          "consequence": {
+            "description": "What does not work until it is fixed.",
+            "maxLength": 600,
+            "type": "string",
+            "x-untrusted": true
+          },
+          "nextStep": {
+            "description": "What a person does about it.",
+            "maxLength": 600,
+            "type": "string",
+            "x-untrusted": true
+          },
+          "openedAt": {
+            "description": "RFC 3339, UTC (Z).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "resolvedAt": {
+            "anyOf": [
+              {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "severity": {
+            "enum": [
+              "warning",
+              "critical"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "description": "What is wrong, in one sentence.",
+            "maxLength": 200,
+            "type": "string",
+            "x-untrusted": true
+          }
+        },
+        "required": [
+          "alertId",
+          "code",
+          "severity",
+          "title",
+          "cause",
+          "consequence",
+          "nextStep",
+          "openedAt",
+          "resolvedAt"
+        ],
+        "type": "object"
+      },
       "InstallationComponent": {
         "properties": {
           "component": {
@@ -12420,6 +12517,14 @@
       "InstallationHealth": {
         "description": "Control Plane health; distinct from target health (C-29).",
         "properties": {
+          "alerts": {
+            "description": "Additive (self-monitoring, 2026-12): the open alerts of the self-watch, critical first, then newest first. Present only for a caller who may manage the installation (`policy.manage`), because the alerts name servers and clusters; an absent list says nothing about alerts.",
+            "items": {
+              "$ref": "#/components/schemas/InstallationAlert"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
           "components": {
             "items": {
               "$ref": "#/components/schemas/InstallationComponent"
@@ -16981,7 +17086,9 @@
               "breakglass.revoked",
               "breakglass.review_due",
               "breakglass.review_overdue",
-              "notification.delivery_abandoned"
+              "notification.delivery_abandoned",
+              "installation.alert",
+              "installation.alert_resolved"
             ],
             "type": "string"
           },
@@ -17035,6 +17142,10 @@
                     "type": "null"
                   }
                 ]
+              },
+              "alert": {
+                "$ref": "#/components/schemas/InstallationAlert",
+                "description": "Only on `installation.alert` and `installation.alert_resolved`: the alert as it was when the notification was written."
               },
               "expiresAt": {
                 "anyOf": [

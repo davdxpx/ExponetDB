@@ -2219,6 +2219,9 @@ History:
   (b) Keep the manual refresh and make the state honest in the Web App only (a "refresh to
   see" hint). (c) A read path outside operations (a node job without an operation), which the
   node model forbids.
+- **Amended 2026-12-22.** The interval is now **4 minutes** (about 360 refreshes per cluster per
+  day instead of 288), so that a backup storage that stops being readable is alerted within
+  5 minutes ([self-observability.md §8](../10-observability/self-observability.md#8-self-watch-silent-failures-become-alerts)).
 - **Decision.** (a), every **5 minutes** per cluster (the task `backups.catalog_refresh`), one
   open refresh per cluster at a time, for every cluster with a repository that is neither
   retired nor `external`. 5 minutes and not the 10 named in the session: a 10-minute cadence

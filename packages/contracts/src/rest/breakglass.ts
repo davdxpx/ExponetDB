@@ -17,6 +17,7 @@ import {
   TimestampSchema,
   untrustedText,
 } from '../common.ts'
+import { InstallationAlertSchema } from './alerts.ts'
 import {
   BreakGlassActivateRequestSchema,
   BreakGlassGrantRecordSchema,
@@ -348,6 +349,9 @@ export const NOTIFICATION_KINDS_V2 = [
   'breakglass.review_due',
   'breakglass.review_overdue',
   'notification.delivery_abandoned',
+  // Self-monitoring (2026-12): an alert opened (or rose), and one that is over.
+  'installation.alert',
+  'installation.alert_resolved',
 ] as const
 
 export const NotificationSchema = z
@@ -377,6 +381,10 @@ export const NotificationSchema = z
         .nullable(),
       riskTier: BreakGlassRiskTierSchema.nullable(),
       notificationMode: BreakGlassNotificationModeSchema.nullable(),
+      alert: InstallationAlertSchema.optional().meta({
+        description:
+          'Only on `installation.alert` and `installation.alert_resolved`: the alert as it was when the notification was written.',
+      }),
     }),
   })
   .meta({ id: 'Notification' })

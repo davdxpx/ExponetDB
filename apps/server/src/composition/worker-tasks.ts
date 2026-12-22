@@ -14,6 +14,7 @@ import { closeReleasedRuns, maintainDrillFindings } from '@exponetdb/backups'
 import {
   type ControlStore,
   claimDueTask,
+  databaseNowMs,
   finishTask,
   overdueTasks,
   pruneHeartbeats,
@@ -24,19 +25,33 @@ import {
 } from '@exponetdb/control-store'
 import type { InstallationId, ProcessInstanceId, SecretId } from '@exponetdb/kernel'
 import { bindPendingNodes, judgeCompletions, sweepJobs } from '@exponetdb/nodes'
-import { describeError, type Gauge, type HealthCheck, pass, warn } from '@exponetdb/observability'
+import {
+  describeError,
+  evaluateWatch,
+  type Gauge,
+  type HealthCheck,
+  pass,
+  WATCH_LIMITS,
+  warn,
+} from '@exponetdb/observability'
 import {
   expireAwaitingApprovals,
   expirePlans,
   pruneIdempotencyKeys,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
-import { attemptDueDeliveries, runBreakGlassLifecycle, webhookFetch } from '@exponetdb/registry'
+import {
+  applyAlertEvaluation,
+  attemptDueDeliveries,
+  runBreakGlassLifecycle,
+  webhookFetch,
+} from '@exponetdb/registry'
 import { type Keyring, rewrapBatch } from '@exponetdb/secrets'
 import type { AuditExportConfig } from '../config/env.ts'
 import { type OperationalCounts, operationalGauges, readOperationalCounts } from './ops-metrics.ts'
 import type { ObservationTasks } from './registry.ts'
 import type { Runtime } from './runtime.ts'
+import { readWatchFacts } from './self-watch.ts'
 import { TaskFailure } from './task-failure.ts'
 
 /**
@@ -79,6 +94,9 @@ const HOUR = 3600
 /** The lease a maintenance task is claimed with, renewed while it runs (STB-08). */
 export const TASK_LEASE_SECONDS = 300
 const TASK_RENEW_MS = 60_000
+/** A worker that was killed must not keep the alarm path (below) for the full lease. */
+const ALARM_LEASE_SECONDS = 90
+const ALARM_RENEW_MS = 20_000
 /**
  * How long a task may run before readiness says it hangs (STB-08). A task is never abandoned or
  * run twice for running long: its lease is renewed while its worker lives, and the overrun is
@@ -218,7 +236,64 @@ async function rewrap(ctx: TaskContext): Promise<string | undefined> {
   return undefined
 }
 
+/** A watch that did not run for this long starts over: what it finds is judged after it settled. */
+const WATCH_GAP_MS = 60_000
+const WATCHING_SINCE = /^watching_since_([1-9][0-9]{12})$/
+/** How long the end of a gap matters: until a list that was not read since is called stale. */
+const GAP_REMEMBERED_MS = WATCH_LIMITS.listStaleMs + 5 * 60_000
+
+/**
+ * Since when the watch runs without a gap, in database time (no worker ran, or the Control Store was
+ * away: every heartbeat is old then, and nothing is gone). While it matters, the task's reason
+ * carries the end of the gap, so another worker that takes the next round knows it too.
+ */
+async function watchingSince(ctx: TaskContext, nowMs: number): Promise<number> {
+  const last = (await taskStates(ctx.store)).find((t) => t.task === SELF_WATCH)
+  const finished = last?.lastFinishedAt?.getTime()
+  if (finished === undefined || nowMs - finished > WATCH_GAP_MS || last?.lastOutcome === 'failed') {
+    return nowMs
+  }
+  return Number(WATCHING_SINCE.exec(last?.lastReason ?? '')?.[1] ?? 0)
+}
+
+async function selfWatch(ctx: TaskContext): Promise<string | undefined> {
+  const nowMs = await databaseNowMs(ctx.store)
+  const watchingSinceMs = await watchingSince(ctx, nowMs)
+  const facts = await readWatchFacts(ctx.store, {
+    watchingSinceMs,
+    processNowMs: () => ctx.runtime.clock.nowMs(),
+    tasks: WORKER_TASKS.map((t) => ({
+      name: t.name,
+      intervalSeconds: t.intervalSeconds,
+      budgetSeconds: taskBudgetSeconds(t.name),
+    })),
+  })
+  const round = await applyAlertEvaluation(ctx.store, ctx.runtime.clock, evaluateWatch(facts))
+  if (round.opened + round.escalated + round.resolved > 0) {
+    ctx.runtime.logger.warn('self_watch.alerts_changed', {
+      count: round.opened + round.escalated + round.resolved,
+    })
+  }
+  return nowMs - watchingSinceMs < GAP_REMEMBERED_MS
+    ? `watching_since_${Math.round(watchingSinceMs)}`
+    : undefined
+}
+
+const SELF_WATCH = 'self.watch'
+/**
+ * The tasks of the alarm path, each in a lane of its own in the maintenance loop; the other tasks
+ * run one after the other. A task that hangs, a receiver that does not answer or an audit check of
+ * an hour must not keep a failure from being read, found or sent.
+ */
+const ALARM_PATH: readonly string[] = [SELF_WATCH, 'notify.deliver', 'backups.catalog_refresh']
+
 export const WORKER_TASKS: readonly TaskDefinition[] = [
+  {
+    // Self-monitoring (2026-12): what fails silently becomes an alert (self-observability.md §8).
+    name: SELF_WATCH,
+    intervalSeconds: 15,
+    run: selfWatch,
+  },
   {
     name: 'audit.partitions',
     intervalSeconds: 6 * HOUR,
@@ -265,10 +340,11 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
     },
   },
   {
-    // OD-73: the catalog mirror is refreshed by the system every 5 minutes, so it stays inside
-    // the 10-minute window the backup policy hooks read and the 30-minute protection window.
+    // OD-73: the catalog mirror is refreshed by the system every 4 minutes, so it stays inside
+    // the 10-minute window the backup policy hooks read and the 30-minute protection window, and
+    // a storage that can no longer be read is alerted within 5 minutes (self-observability.md §8).
     name: 'backups.catalog_refresh',
-    intervalSeconds: 5 * MINUTE,
+    intervalSeconds: 4 * MINUTE,
     run: (ctx) => ctx.observation?.refreshBackupCatalogs() ?? Promise.resolve('observation_off'),
   },
   {
@@ -449,7 +525,10 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
   },
 ]
 
-/** The maintenance loop: claims one due task at a time, runs it, records the outcome. */
+/**
+ * The maintenance loop: two lanes, the alarm path and everything else; each claims one due task at
+ * a time, runs it and records the outcome.
+ */
 export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, pollMs = 5000) {
   const names = WORKER_TASKS.map((t) => t.name)
   const runs = ctx.runtime.metrics.counter<'task' | 'outcome'>(
@@ -460,11 +539,9 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
       outcome: { values: ['succeeded', 'failed', 'skipped'] },
     },
   )
-  let timer: NodeJS.Timeout | undefined
   let stopped = false
-  let running: Promise<void> = Promise.resolve()
 
-  async function tick(): Promise<void> {
+  async function tick(names: readonly string[]): Promise<void> {
     if (stopped) {
       return
     }
@@ -474,7 +551,9 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
         if (stopped) {
           return
         }
-        const name = await claimDueTask(ctx.store, workerId, names, TASK_LEASE_SECONDS)
+        const alarm = names.every((n) => ALARM_PATH.includes(n))
+        const leaseSeconds = alarm ? ALARM_LEASE_SECONDS : TASK_LEASE_SECONDS
+        const name = await claimDueTask(ctx.store, workerId, names, leaseSeconds)
         const task = WORKER_TASKS.find((t) => t.name === name)
         if (task === undefined) {
           return
@@ -488,23 +567,29 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
         // REV-STAB F5: a renewal the store refuses means the lease is gone (another worker may
         // run the task now): the task is told through its signal and stops where it can.
         const lease = new AbortController()
-        const renewal = setInterval(() => {
-          void renewTask(ctx.store, task.name, workerId, TASK_LEASE_SECONDS)
-            .catch(() => true)
-            .then((held) => {
-              if (!held && !lease.signal.aborted) {
-                ctx.runtime.logger.warn('maintenance.lease_lost', { task: task.name })
-                lease.abort(new TaskFailure('lease_lost'))
-              }
-            })
-          if (!overdueLogged && performance.now() - started > taskBudgetSeconds(task.name) * 1000) {
-            overdueLogged = true
-            ctx.runtime.logger.warn('maintenance.task_overdue', {
-              task: task.name,
-              durationMs: Math.round(performance.now() - started),
-            })
-          }
-        }, TASK_RENEW_MS)
+        const renewal = setInterval(
+          () => {
+            void renewTask(ctx.store, task.name, workerId, leaseSeconds)
+              .catch(() => true)
+              .then((held) => {
+                if (!held && !lease.signal.aborted) {
+                  ctx.runtime.logger.warn('maintenance.lease_lost', { task: task.name })
+                  lease.abort(new TaskFailure('lease_lost'))
+                }
+              })
+            if (
+              !overdueLogged &&
+              performance.now() - started > taskBudgetSeconds(task.name) * 1000
+            ) {
+              overdueLogged = true
+              ctx.runtime.logger.warn('maintenance.task_overdue', {
+                task: task.name,
+                durationMs: Math.round(performance.now() - started),
+              })
+            }
+          },
+          alarm ? ALARM_RENEW_MS : TASK_RENEW_MS,
+        )
         try {
           const skipped = await task.run({ ...ctx, signal: lease.signal })
           if (skipped !== undefined) {
@@ -528,23 +613,35 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
     }
   }
 
+  const lanes = [
+    ...ALARM_PATH.map((name) => [name]),
+    names.filter((name) => !ALARM_PATH.includes(name)),
+  ].map((own) => {
+    let timer: NodeJS.Timeout | undefined
+    let running: Promise<void> = Promise.resolve()
+    const loop = () => {
+      running = tick(own).finally(() => {
+        if (!stopped) {
+          timer = setTimeout(loop, pollMs)
+        }
+      })
+    }
+    return {
+      start: loop,
+      async stop() {
+        clearTimeout(timer)
+        await running
+      },
+    }
+  })
+
   return {
     start() {
-      const loop = () => {
-        running = tick().finally(() => {
-          if (!stopped) {
-            timer = setTimeout(loop, pollMs)
-          }
-        })
-      }
-      loop()
+      for (const lane of lanes) lane.start()
     },
     async stop() {
       stopped = true
-      if (timer !== undefined) {
-        clearTimeout(timer)
-      }
-      await running
+      await Promise.all(lanes.map((lane) => lane.stop()))
       await releaseTasks(ctx.store, workerId).catch(() => 0)
     },
   }

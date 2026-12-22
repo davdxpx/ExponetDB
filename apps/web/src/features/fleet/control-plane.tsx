@@ -1,6 +1,12 @@
 import type { InstallationHealth } from '@exponetdb/sdk/operations'
 import { Card, cn } from '@exponetdb/ui'
-import { ObservedTime, ReadableView, UntrustedName, UntrustedText } from '@exponetdb/ui-patterns'
+import {
+  formatUtc,
+  ObservedTime,
+  ReadableView,
+  UntrustedName,
+  UntrustedText,
+} from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
@@ -8,7 +14,9 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
 import { holds } from '../access/fields.tsx'
+import { AlertBody } from '../alerts/alert-body.tsx'
 import { inlineName } from '../consent/inline-name.ts'
+import { SeverityBadge } from '../target-ops/paged.tsx'
 import { HealthChip } from './health.tsx'
 import { controlPlaneQuery } from './keys.ts'
 
@@ -78,6 +86,28 @@ function ControlPlaneBody({ health }: { readonly health: InstallationHealth }): 
         <HealthChip state={CP_CHIP[health.state]} />
         <span>{t('fleet.cp.state', { state: t(`fleet.cp.state.${health.state}`) })}</span>
       </p>
+      {(health.alerts ?? []).length === 0 ? null : (
+        <div data-alerts className="flex flex-col gap-3 border-b border-strong px-4 py-3">
+          <h3 className="m-0 text-sm font-medium">{t('fleet.cp.alerts')}</h3>
+          <ul className="m-0 flex list-none flex-col gap-4 p-0 text-sm">
+            {(health.alerts ?? []).map((alert) => (
+              <li
+                key={alert.alertId}
+                data-alert={alert.code}
+                className="flex flex-wrap items-start gap-x-3 gap-y-1"
+              >
+                <SeverityBadge severity={alert.severity} />
+                <span className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
+                  <AlertBody alert={alert} />
+                  <span className="text-xs text-foreground-lighter">
+                    {t('fleet.cp.alerts.since', { at: formatUtc(alert.openedAt) ?? '' })}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {health.components.length === 0 ? (
         <p className="m-0 px-4 py-3 text-sm text-foreground-light">{t('fleet.cp.none')}</p>
       ) : (

@@ -17,6 +17,7 @@ ExponetDB's correctness depends on it.
 | `metrics.ts` | registry of counters, gauges and histograms rendered as Prometheus text; every label declares a closed value set or a pattern with a distinct-value cap; id-like values (prefixed ids, ULIDs, UUIDs) become `other` |
 | `tracing.ts` | OpenTelemetry: W3C trace context always; OTLP/HTTP export only when an endpoint is configured (otherwise no-op spans, no startup failure); span attributes allowlisted; errors set status to the code only |
 | `health.ts` | liveness vs readiness; named checks (`critical` / `degrading`), timeouts, a throwing or hanging check counts as failed; public projection is the status only |
+| `self-watch.ts` | `evaluateWatch`: the pure rules that turn facts about the installation into alerts in words ([self-observability.md §8](../../exponetdb-docs/10-observability/self-observability.md#8-self-watch-silent-failures-become-alerts)); reads nothing and stores nothing |
 | `error-sink.ts` | optional error reporting interface (Sentry-compatible transports can implement it); receives only the safe error projection |
 
 ## Does not own
@@ -34,7 +35,8 @@ interfaces), what each role checks (composition root).
 `createLogger`, `sanitizeFields`, `redactText`, `describeError`, `SafeError`,
 `withCorrelation`, `newRequestId`, `MetricsRegistry`, `LABELS`,
 `setupTracing`, `Readiness`, `pass`/`warn`/`fail`, `publicReadiness`,
-`readinessHttpStatus`, `reportError`.
+`readinessHttpStatus`, `reportError`, `evaluateWatch`, `WATCH_LIMITS`,
+`AUTOMATIC_CAPABILITIES`.
 
 ## Security properties
 

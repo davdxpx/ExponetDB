@@ -80,7 +80,7 @@ Rules:
 | `restores` (`rst_`) | source (backup or point in time), destination, purpose (`drill`, `recovery`, `clone`), plan, timings per phase, verification results, disposal |
 
 The mirror is refreshed by `backup.list` after every backup job and on a
-schedule (the worker's `backups.catalog_refresh`, every 5 minutes, OD-73). A mirror entry without an engine catalog entry is a finding
+schedule (the worker's `backups.catalog_refresh`, every 4 minutes, OD-73). A mirror entry without an engine catalog entry is a finding
 (finding `backup_catalog_divergence`), never silently trusted.
 
 **[DECIDED]** (2026-12-22) **The list is read completely, however long it
@@ -145,7 +145,7 @@ read the catalog mirror **after** a refresh younger than 10 minutes; a stale
 mirror counts as "no backup" for policy purposes. A refresh is the operation
 `backup.catalog.refresh`. **[DECIDED]** (OD-73, owner, 2026-11-09; supersedes the VC-038
 decision that only a person or a client starts one) The worker also starts it on its own: the
-task `backups.catalog_refresh` (every 5 minutes) plans and accepts one refresh as the system
+task `backups.catalog_refresh` (every 4 minutes) plans and accepts one refresh as the system
 actor (`system:worker`) for every cluster with a repository that is neither retired nor
 `external`, unless a refresh of that cluster is already open (a per-cluster lock and the open
 operation are checked first). The kind is `low` and read-only on the host (the engine's own

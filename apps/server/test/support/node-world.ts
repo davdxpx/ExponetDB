@@ -445,7 +445,12 @@ export interface SimulatedNode {
   readonly presented: Presented
   /** The jobs the node claimed, in order (capability keys). */
   readonly claimed: string[]
-  heartbeat(): Promise<void>
+  /** While set, the node refuses every job with this reason before it starts one, as an agent does. */
+  refusing: 'journal_corrupt' | 'clock_untrusted' | 'expired' | undefined
+  heartbeat(report?: {
+    readonly lastErrors?: readonly string[]
+    readonly usedPercent?: number
+  }): Promise<void>
   /** Claims and answers jobs until stopped. */
   start(): void
   stop(): Promise<void>
@@ -565,7 +570,7 @@ export async function simulatedNode(
       journal: { inFlight: [] },
     }),
   )
-  const heartbeat = async () => {
+  const heartbeat: SimulatedNode['heartbeat'] = async (report = {}) => {
     await gateway.heartbeat(
       presented,
       HeartbeatRequestSchema.parse({
@@ -577,13 +582,20 @@ export async function simulatedNode(
           load1: 0.5,
           load5: 0.4,
           load15: 0.3,
-          mounts: [{ path: '/', usedBytes: 25, totalBytes: 100, inodesUsedPercent: 1 }],
+          mounts: [
+            {
+              path: '/',
+              usedBytes: report.usedPercent ?? 25,
+              totalBytes: 100,
+              inodesUsedPercent: 1,
+            },
+          ],
         },
         clusters: [],
         nodeCertificateExpiresAt: enrolled.certificateExpiresAt,
         clockSkewMs: 0,
         inFlightJobs: [],
-        agent: { queueSize: 0, bufferedResults: 0, lastErrors: [] },
+        agent: { queueSize: 0, bufferedResults: 0, lastErrors: [...(report.lastErrors ?? [])] },
       }),
     )
   }
@@ -618,7 +630,7 @@ export async function simulatedNode(
         nodeSignature: { alg: 'Ed25519' as const, value },
       })
     }
-    const rejectionReason = options.rejects?.()
+    const rejectionReason = node.refusing ?? options.rejects?.()
     if (rejectionReason !== undefined) {
       await state({
         jobId,
@@ -697,10 +709,11 @@ export async function simulatedNode(
           }
     await state(unsigned)
   }
-  return {
+  const node: SimulatedNode = {
     nodeId,
     presented,
     claimed,
+    refusing: undefined,
     heartbeat,
     start() {
       if (!stopped) return
@@ -716,4 +729,5 @@ export async function simulatedNode(
       await loop
     },
   }
+  return node
 }
