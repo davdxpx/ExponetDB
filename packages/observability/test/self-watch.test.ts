@@ -278,20 +278,25 @@ describe('the self-watch', () => {
     expect(partial('a_later_reason')[0]?.cause).toBe(words[5])
 
     // The newest backup may be what is missing: then nobody can say that it is overdue.
-    const overdue = (incompleteReason: string) =>
-      codes(
+    // But only for a while: backups that stopped must not stay hidden behind the list.
+    const overdue = (incompleteReason: string, completeMs = NOW - 5 * MINUTE) =>
+      evaluateWatch(
         facts({
           repositories: [
             repository({
               lastOutcome: 'partial',
               incompleteReason,
+              lastCompleteReadMs: completeMs,
               nextBackupDueMs: NOW - DAY,
             }),
           ],
         }),
-      )
+      ).conditions
     expect(overdue('list_too_long')).toEqual([])
-    expect(overdue('backups_over_limit')).toEqual(['backup_too_old'])
+    expect(overdue('backups_over_limit').map((c) => c.code)).toEqual(['backup_too_old'])
+    const lasting = overdue('entries_not_understood', NOW - DAY)
+    expect(lasting.map((c) => c.code)).toEqual(['backup_list_incomplete', 'backup_too_old'])
+    expect(lasting[1]?.cause).toContain('a newer one may exist')
   })
 
   it('a newer agent whose list job fails over an unreadable storage: one alert', () => {

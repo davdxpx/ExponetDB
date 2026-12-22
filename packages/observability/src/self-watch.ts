@@ -695,7 +695,10 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
           'Look at the backup timer and its log on the server, fix what it reports and start one backup by hand.',
       })
     }
-    if (repo.lastOutcome === 'partial' && NEWEST_MAY_MISS.has(repo.incompleteReason ?? '')) {
+    const newestMayMiss =
+      repo.lastOutcome === 'partial' && NEWEST_MAY_MISS.has(repo.incompleteReason ?? '')
+    // For a while the next read may bring them; a list that stays incomplete hides nothing for good.
+    if (newestMayMiss && now - complete <= WATCH_LIMITS.listIncompleteMs) {
       hold('backup_too_old', repo.repositoryId)
     } else if (
       repo.newestBackupMs !== null &&
@@ -708,7 +711,11 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
         severity: 'critical',
         subject,
         title: `The backup of ${repo.name} is overdue.`,
-        cause: `The newest usable backup finished at ${utcTime(repo.newestBackupMs)}; the next one was expected by ${utcTime(repo.nextBackupDueMs)}.`,
+        cause: `The newest usable backup finished at ${utcTime(repo.newestBackupMs)}; the next one was expected by ${utcTime(repo.nextBackupDueMs)}.${
+          newestMayMiss
+            ? ' The list is incomplete, so a newer one may exist without being seen.'
+            : ''
+        }`,
         consequence: `After a loss, a restore starts from a backup that is ${duration(now - repo.newestBackupMs)} old and may take much longer.`,
         nextStep:
           'Look at the backup timer and its log on the server, fix what it reports and start one backup by hand.',
