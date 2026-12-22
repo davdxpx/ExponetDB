@@ -1997,6 +1997,7 @@ describe('the notification outbox with a webhook channel', () => {
         await c.query(
           `UPDATE notify.channel_health
               SET last_attempt_at = last_attempt_at - make_interval(secs => $1),
+                  counted_at = counted_at - make_interval(secs => $1),
                   failing_since = failing_since - make_interval(secs => $1)`,
           [seconds],
         )
@@ -2064,7 +2065,7 @@ describe('the notification outbox with a webhook channel', () => {
     expect(mails).toHaveLength(0)
     await pass(300)
     await deliver()
-    expect(mails.map((m) => m.message.subject).join()).toContain('This channel works again.')
+    expect(mails.map((m) => m.message.subject).join()).toContain('This channel works.')
     expect(await work('email')).toBeNull()
 
     // A reason that may pass by itself has to last longer than three attempts.
@@ -2083,23 +2084,69 @@ describe('the notification outbox with a webhook channel', () => {
     await deliver()
     expect(await work('email')).toBeNull()
 
-    // One message the server never takes is not the channel's failure while others get through.
-    mailOutcome = () => Promise.reject(new MailRefused('mail_refused'))
-    await queue()
-    await deliver()
-    mailOutcome = () =>
-      mails.at(-1)?.message.id === mails[0]?.message.id
-        ? Promise.reject(new MailRefused('mail_refused'))
-        : Promise.resolve(TAKEN)
-    mails.splice(0, mails.length - 1)
-    await queue()
-    await deliver()
-    expect(mails).toHaveLength(3)
-    for (let hour = 0; hour < 5; hour++) {
+    // One message the other side never takes is not the channel's failure: a single test message
+    // tells, there is no alert, and it is tried less and less often, also after a short outage.
+    for (const code of ['mail_refused', 'mail_later'] as const) {
+      mails.length = 0
+      const bad = () => mails.filter((m) => m.message.id === mails[0]?.message.id).length
+      const others = () => mails.length - bad()
+      mailOutcome = () =>
+        mails.at(-1)?.message.id === mails[0]?.message.id
+          ? Promise.reject(new MailRefused(code))
+          : Promise.resolve(TAKEN)
+      await queue()
+      for (let minute = 0; minute < 20; minute++) {
+        await deliver()
+        expect(await work('email')).toBeNull()
+        await pass(60)
+      }
+      expect(others()).toBe(1)
+      const refuse = mailOutcome
+      mailOutcome = () => Promise.reject(new Error('no route'))
       await pass(3600)
       await deliver()
+      mailOutcome = refuse
+      const tries = bad()
+      for (let minute = 0; minute < 30; minute++) {
+        await pass(60)
+        await deliver()
+        expect(await work('email')).toBeNull()
+      }
+      expect(others()).toBe(2)
+      expect(bad() - tries).toBeLessThanOrEqual(3)
+      await db.asSuperuser((c) =>
+        c.query(`UPDATE notify.deliveries SET status = 'abandoned' WHERE status = 'failed'`),
+      )
     }
-    expect(mails).toHaveLength(8)
+
+    // The first of a burst gets through, then the other side takes nothing more: that shows in time.
+    let taken = 1
+    mailOutcome = () =>
+      taken-- > 0 ? Promise.resolve(TAKEN) : Promise.reject(new MailRefused('mail_refused'))
+    for (let n = 0; n < 3; n++) await queue()
+    let minutes = 0
+    for (; minutes < 10 && (await work('email')) === null; minutes++) {
+      await deliver()
+      await pass(60)
+    }
+    expect(minutes).toBeLessThanOrEqual(5)
+    mailOutcome = () => Promise.resolve(TAKEN)
+    await pass(300)
+    await deliver()
+    expect(await work('email')).toBeNull()
+
+    // Nor does a steady flow of new messages hide that none gets through.
+    mailOutcome = () => Promise.reject(new Error('no route'))
+    let rounds = 0
+    for (; rounds < 40 && (await work('email')) === null; rounds++) {
+      await queue()
+      await deliver()
+      await pass(15)
+    }
+    expect(rounds).toBeLessThanOrEqual(16)
+    mailOutcome = () => Promise.resolve(TAKEN)
+    await pass(300)
+    await deliver()
     expect(await work('email')).toBeNull()
 
     // A message that is being sent is not sent by a second worker at the same time.

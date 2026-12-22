@@ -313,13 +313,15 @@ refuses some recipients, the others get the mail, with the code
 their own. When the answer of the mail
 server is lost, the message is sent again with the same `Message-ID`. After a failure
 the channel is tried every minute until it is known to fail, then every 5
-minutes, with a test message (`notify.channel_test`) when everything else was
-given up. After a refused login all its messages wait: 1 minute, 2 after the second
+minutes, with its newest message or, when none is left, with a test message
+(`notify.channel_test`). After a refused login all its messages wait: 1 minute, 2 after the second
 refusal in a row, then 30 (10 when the server only puts the login off), so that the
 account is not locked. How the attempts went is kept per channel and per revision of
 its settings (`notify.channel_health`), so what was tried with old settings never
-counts for new ones. A message that the server refuses while later ones get
-through does not make the channel fail. When a message gets through again, those that wait follow at once. A
+counts for new ones. A message that is refused, or gets no answer, may itself be the reason: when it
+fails a second time and no newer one waits, a test message tells whether it is
+the message or the channel, and a message older than the last success never makes
+the channel fail for such a reason. When a message gets through again, those that wait follow at once. A
 channel that gets new settings is announced at the new place, not at the old one;
 a mail that still waits for some recipients then goes to all of the new ones.
 

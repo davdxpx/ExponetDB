@@ -13,8 +13,14 @@ export type ChannelKind = 'webhook' | 'email' | 'heartbeat'
 export const LOGIN_REFUSED = ['mail_login', 'mail_login_later'] as const
 /** What may pass by itself: a channel fails for such a reason only when it lasts longer. */
 const PASSING = ['timeout', 'unreachable', 'mail_later', 'http_5xx']
-/** What may be the fault of one message, not of the channel. */
-const OF_ONE_MESSAGE = ['mail_refused', 'http_4xx']
+/** What may be the fault of one message: only a message newer than the last success can tell. */
+export const OF_ONE_MESSAGE: readonly string[] = [
+  'mail_refused',
+  'mail_later',
+  'http_4xx',
+  'http_5xx',
+  'timeout',
+]
 
 /** Failures this close together are one: several messages of one run met the same minute. */
 const SAME_ROUND_SECONDS = 20
@@ -47,49 +53,52 @@ export interface ChannelAttempt {
 }
 
 /**
- * Records one attempt. Nothing is recorded when the channel got other settings since, nor when a
- * message is refused that is older than the last success: then it may be the message.
+ * Records one attempt. Nothing is recorded when the channel got other settings since, when a newer
+ * attempt succeeded, or when the failure may be the fault of a message older than the last success.
  */
 export async function recordAttempt(q: Queryable | Tx, attempt: ChannelAttempt): Promise<void> {
+  const { errorCode } = attempt
   await q.query(
     'registry.channel_health.record',
     `INSERT INTO notify.channel_health AS h (channel_id, revision, last_attempt_at, last_success_at,
-                                             failures, failing_since, last_error_code)
-     SELECT c.channel_id, c.revision, $3::timestamptz,
-            CASE WHEN $4::text IS NULL THEN $3::timestamptz END,
-            CASE WHEN $4::text IS NULL THEN 0 ELSE 1 END,
-            CASE WHEN $4::text IS NOT NULL THEN $3::timestamptz END, $4::text
-       FROM notify.channels c
+                                             failures, counted_at, failing_since, last_error_code, logins_refused)
+     SELECT c.channel_id, c.revision, a.at, CASE WHEN a.code IS NULL THEN a.at END,
+            CASE WHEN a.code IS NULL THEN 0 ELSE 1 END, a.at,
+            CASE WHEN a.code IS NOT NULL THEN a.at END, a.code,
+            CASE WHEN a.code = ANY ($6::text[]) THEN 1 ELSE 0 END
+       FROM notify.channels c, (SELECT $3::timestamptz AS at, $4::text AS code) a
       WHERE c.channel_id = $1 AND c.revision = $2
-        AND NOT ($4::text IS NOT NULL AND $4::text = ANY ($6::text[])
-                 AND EXISTS (SELECT FROM notify.deliveries d JOIN notify.channel_health x USING (channel_id)
-                              WHERE d.delivery_id = $5 AND x.revision = c.revision
-                                AND d.created_at < x.last_success_at))
+        AND NOT ($9 AND EXISTS (SELECT FROM notify.deliveries d JOIN notify.channel_health x USING (channel_id)
+                                 WHERE d.delivery_id = $5 AND x.revision = c.revision
+                                   AND d.created_at < x.last_success_at))
      ON CONFLICT (channel_id) DO UPDATE
-       SET revision = excluded.revision,
-           last_attempt_at = greatest(h.last_attempt_at, excluded.last_attempt_at),
-           last_success_at = coalesce(excluded.last_success_at, h.last_success_at),
-           last_error_code = excluded.last_error_code,
-           (failures, failing_since) = (
-             SELECT CASE WHEN excluded.failures = 0 THEN 0
-                         WHEN NOT s.goes_on THEN 1
-                         WHEN excluded.last_attempt_at < h.last_attempt_at + make_interval(secs => $7) THEN h.failures
-                         ELSE h.failures + 1 END,
-                    CASE WHEN excluded.failures = 0 THEN NULL
-                         WHEN NOT s.goes_on THEN excluded.failing_since
-                         ELSE h.failing_since END
-               FROM (SELECT h.failures > 0 AND h.revision = excluded.revision
-                            AND ($5::text IS NOT NULL
-                                 OR excluded.last_attempt_at < h.last_attempt_at + make_interval(secs => $8)) AS goes_on) s)`,
+       SET (revision, last_attempt_at, last_success_at, failures, counted_at, failing_since, last_error_code,
+            logins_refused) = (
+             SELECT excluded.revision, greatest(h.last_attempt_at, excluded.last_attempt_at),
+                    coalesce(excluded.last_success_at, CASE WHEN s.same THEN h.last_success_at END),
+                    CASE WHEN s.goes_on THEN h.failures + CASE WHEN s.new_round THEN 1 ELSE 0 END
+                         ELSE excluded.failures END,
+                    CASE WHEN s.goes_on AND NOT s.new_round THEN h.counted_at ELSE excluded.counted_at END,
+                    CASE WHEN s.goes_on THEN h.failing_since ELSE excluded.failing_since END,
+                    excluded.last_error_code,
+                    CASE WHEN s.goes_on THEN h.logins_refused ELSE 0 END + excluded.logins_refused
+               FROM (SELECT h.revision = excluded.revision AS same,
+                            h.revision = excluded.revision AND h.failures > 0 AND excluded.failures > 0
+                              AND ($5::text IS NOT NULL
+                                   OR excluded.last_attempt_at < h.last_attempt_at + make_interval(secs => $8)) AS goes_on,
+                            excluded.last_attempt_at >= h.counted_at + make_interval(secs => $7) AS new_round) s)
+       WHERE excluded.failures = 0 OR h.revision <> excluded.revision OR h.last_success_at IS NULL
+             OR excluded.last_attempt_at >= h.last_success_at`,
     [
       attempt.channelId,
       attempt.revision,
       attempt.startedAt,
-      attempt.errorCode,
+      errorCode,
       attempt.deliveryId ?? null,
-      OF_ONE_MESSAGE,
+      [...LOGIN_REFUSED],
       SAME_ROUND_SECONDS,
       HEARTBEAT_GAP_SECONDS,
+      errorCode !== null && OF_ONE_MESSAGE.includes(errorCode),
     ],
   )
 }
@@ -140,7 +149,7 @@ export async function channelWork(q: Queryable): Promise<ChannelWork[]> {
 export async function pausedChannels(q: Queryable): Promise<string[]> {
   const { rows } = await q.query(
     'registry.channel_health.paused',
-    `SELECT h.channel_id, h.failures, h.last_error_code,
+    `SELECT h.channel_id, h.logins_refused, h.last_error_code,
             extract(epoch FROM clock_timestamp() - h.last_attempt_at)::float8 AS age
        FROM notify.channel_health h JOIN notify.channels c USING (channel_id, revision)
       WHERE h.last_error_code = ANY ($1::text[])`,
@@ -149,7 +158,8 @@ export async function pausedChannels(q: Queryable): Promise<string[]> {
   return rows
     .filter(
       (r) =>
-        (r.json('age') as number) < loginPauseSeconds(r.int('failures'), r.text('last_error_code')),
+        (r.json('age') as number) <
+        loginPauseSeconds(r.int('logins_refused'), r.text('last_error_code')),
     )
     .map((r) => r.text('channel_id'))
 }

@@ -8,7 +8,7 @@ const TITLES: Readonly<Record<string, string>> = {
   'breakglass.escalated': 'A break-glass activation was not acknowledged.',
   'breakglass.revoked': 'Break-glass was revoked.',
   'notify.channel_changed': 'A notification channel was added or changed.',
-  'notify.channel_test': 'This channel works again.',
+  'notify.channel_test': 'This channel works.',
 }
 
 const FOOTER =

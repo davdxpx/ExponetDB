@@ -20,6 +20,7 @@ import {
   channelWork,
   LOGIN_REFUSED,
   loginPauseSeconds,
+  OF_ONE_MESSAGE,
   pausedChannels,
   recordAttempt,
 } from './channel-health.ts'
@@ -668,10 +669,45 @@ const FAILING_RETRY_SECONDS = 300
 /** After a failure: soon, whatever the message waits for, to know in time whether the channel fails. */
 const DOUBTFUL_RETRY_SECONDS = 60
 
+const TEST_MESSAGE = 'notify.channel_test'
+
+/** The newest message that waits and can tell how the channel is: one after the last success. */
+async function newestTelling(tx: Tx, channelId: string): Promise<string | null> {
+  const { rows } = await tx.query(
+    'registry.notify.newest_unsent',
+    `SELECT d.delivery_id FROM notify.deliveries d
+      WHERE d.channel_id = $1 AND d.status IN ('pending', 'failed') AND NOT d.payload ? 'again'
+        AND NOT EXISTS (SELECT FROM notify.channel_health h JOIN notify.channels c USING (channel_id, revision)
+                         WHERE h.channel_id = d.channel_id AND d.created_at < h.last_success_at)
+      ORDER BY d.created_at DESC LIMIT 1`,
+    [channelId],
+  )
+  return rows[0]?.text('delivery_id') ?? null
+}
+
+async function queueTestMessage(tx: Tx, clock: Clock, channelId: string): Promise<void> {
+  const deliveryId = newId('ndl', clock.nowMs())
+  await tx.query(
+    'registry.notify.test_message',
+    `INSERT INTO notify.deliveries (delivery_id, channel_id, event, payload)
+     VALUES ($1, $2, $3, $4::jsonb)`,
+    [
+      deliveryId,
+      channelId,
+      TEST_MESSAGE,
+      JSON.stringify({
+        event: TEST_MESSAGE,
+        deliveryId,
+        text: 'A message could not be sent through this channel. This one shows that the channel works. What was missed is in the Web App under Settings, Notifications.',
+      }),
+    ],
+  )
+}
+
 /**
  * A channel whose last attempt failed is tried every minute until it is known to fail, then every
- * five minutes: with its newest unsent message, or with a test message when all were given up.
- * Without this an alert about it would come late and outlive its cause.
+ * five minutes: with its newest message, or with a test message when none can tell. Without this an
+ * alert about it would come late and outlive its cause.
  */
 async function retryFailingChannels(store: ControlStore, clock: Clock): Promise<void> {
   const failing = new Set(
@@ -690,17 +726,13 @@ async function retryFailingChannels(store: ControlStore, clock: Clock): Promise<
   }))) {
     await store.transaction('registry.notify.retry_failing', async (tx) => {
       const { rows } = await tx.query(
-        'registry.notify.newest_unsent',
-        `SELECT (SELECT h.last_attempt_at > clock_timestamp() - make_interval(secs => $2)
-                   FROM notify.channel_health h WHERE h.channel_id = $1) AS tried,
-                (SELECT d.delivery_id FROM notify.deliveries d
-                  WHERE d.channel_id = $1 AND d.status IN ('pending', 'failed') AND NOT d.payload ? 'again'
-                  ORDER BY d.created_at DESC LIMIT 1) AS unsent`,
+        'registry.notify.tried',
+        `SELECT 1 FROM notify.channel_health
+          WHERE channel_id = $1 AND last_attempt_at > clock_timestamp() - make_interval(secs => $2)`,
         [channelId, afterSeconds],
       )
-      const [row] = rows
-      if (row === undefined || row.bool('tried')) return
-      const unsent = row.textOrNull('unsent')
+      if (rows.length > 0) return
+      const unsent = await newestTelling(tx, channelId)
       if (unsent !== null) {
         await tx.query(
           'registry.notify.retry_now',
@@ -712,21 +744,7 @@ async function retryFailingChannels(store: ControlStore, clock: Clock): Promise<
         )
         return
       }
-      const deliveryId = newId('ndl', clock.nowMs())
-      await tx.query(
-        'registry.notify.test_message',
-        `INSERT INTO notify.deliveries (delivery_id, channel_id, event, payload)
-         VALUES ($1, $2, 'notify.channel_test', $3::jsonb)`,
-        [
-          deliveryId,
-          channelId,
-          JSON.stringify({
-            event: 'notify.channel_test',
-            deliveryId,
-            text: 'ExponetDB could not send anything through this channel for some time. This message shows that it works again. What was missed is in the Web App under Settings, Notifications.',
-          }),
-        ],
-      )
+      await queueTestMessage(tx, clock, channelId)
     })
   }
 }
@@ -867,6 +885,20 @@ export async function attemptDueDeliveries(
           errorCode: taken ? null : errorCode,
           deliveryId,
         })
+      }
+      // Refused twice: a test message tells whether it is this message or the channel. Again after
+      // a day, when the message is still tried.
+      if (
+        !claim.bool('is_rest') &&
+        !taken &&
+        attempts % 24 === 2 &&
+        claim.text('event') !== TEST_MESSAGE &&
+        OF_ONE_MESSAGE.some((code) => code === errorCode)
+      ) {
+        const newest = await newestTelling(tx, claim.text('channel_id'))
+        if (newest === null || newest === deliveryId) {
+          await queueTestMessage(tx, options.clock, claim.text('channel_id'))
+        }
       }
       // The channel works again: what waits for its next retry goes out now, what failed in this
       // run a minute later.
