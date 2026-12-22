@@ -1,3 +1,4 @@
+export { cpuTime } from './cpu-time.ts'
 export {
   type ClusterGlobalHistory,
   clusterGlobalHistory,
