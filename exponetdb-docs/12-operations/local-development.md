@@ -98,7 +98,8 @@ jobs, the integration suites included. The image job is separate because it
 needs a Docker daemon: `bun run smoke:image` builds the image and runs the
 role-start smoke test (`tooling/smoke/roles.sh`: bootstrap SQL, migrate,
 serve, worker and gateway healthy from one image, graceful shutdown, no
-secret in any log), as CI does.
+secret in any log) and the rehearsal of a lost Control Store
+(`tooling/smoke/restore-check.sh`), as CI does.
 
 The generated superuser password and S3 secret are written to
 `.exdb-dev-superuser` and `.exdb-dev-s3-secret` (mode 0600, git-ignored). The

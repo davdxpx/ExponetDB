@@ -19,6 +19,15 @@ export {
   MIGRATE_LOGIN,
   SHIPPED_BUNDLES_DIR,
 } from './bundles.ts'
+export type { CatalogDifference } from './catalog.ts'
+export {
+  DUMP_REPORT_FORMAT,
+  type DumpProblem,
+  type DumpReport,
+  type DumpSequence,
+  type DumpTable,
+  inspectDump,
+} from './dump.ts'
 export { ControlStoreError, type ControlStoreErrorCode, toControlStoreError } from './errors.ts'
 export {
   beat,
@@ -62,6 +71,16 @@ export {
   type TaskState,
   taskStates,
 } from './maintenance.ts'
+export {
+  bundleSubset,
+  CHECK_SUPERUSER,
+  checkRestoredStore,
+  RestoreCheckError,
+  type RestoreCheckOptions,
+  type RestoreCheckRefusal,
+  type StoreCheck,
+  type StoreFinding,
+} from './restore-check.ts'
 export {
   CONTROL_STORE_DATABASE,
   CONTROL_STORE_ROLES,

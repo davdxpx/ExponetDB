@@ -538,6 +538,9 @@ jobs:
       - name: Role-start smoke test (bootstrap, migrate, serve, worker, gateway, shutdown)
         run: bash tooling/smoke/roles.sh exponetdb:ci
 
+      - name: The Control Store is gone (its export is proven, damaged ones are refused, it comes back)
+        run: bash tooling/smoke/restore-check.sh exponetdb:ci
+
       # Order §57 and §58: the CLI's local test lab on this runner's Docker,
       # from the image just built (up, smoke runs, run lock, resume, refusal
       # of foreign containers, export, destroy).
