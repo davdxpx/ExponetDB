@@ -909,14 +909,16 @@ func TestRestoreDiscardIgnoresAnotherUsersProcess(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs a second user")
 	}
-	for _, named := range []string{"/etc/passwd/x", "the copy"} {
+	for named, uid := range map[string]int{"/etc/passwd/x": 1, "the copy": 1, "/etc/passwd/root": 0} {
 		b, scratch := leftCopy(t, "4711", func(_ *benv, scratch string) string {
 			if named == "the copy" {
 				return "/usr/lib/postgresql/17/bin/postgres\x00-D\x00" + scratch + "\x00"
 			}
 			return "postgres\x00-D\x00" + named + "\x00"
 		})
-		if err := os.Chown(b.root+"/proc/4711", b.uid+1, b.gid+1); err != nil {
+		// Another user's, or root's (a setuid program anybody can start with these words).
+		other := uid * (b.uid + 1)
+		if err := os.Chown(b.root+"/proc/4711", other, other); err != nil {
 			t.Fatal(err)
 		}
 		if r := b.mustCall(OpRestoreDiscard, discardJob(b)); !boolOf(r, "removed") || boolOf(r, "wasRunning") {
@@ -958,7 +960,7 @@ func TestRestoreDiscardRefusesAServerThatDoesNotShowItsDirectory(t *testing.T) {
 		"PGDATA only":         bin + "-p\x0055402\x00",
 		"a relative path":     bin + "-D\x00copy\x00",
 		"a link that is gone": bin + "-D\x00/nonexistent/link\x00",
-		"a configuration directory, no lock file": bin + "-D\x00/etc\x00",
+		"no lock file there":  bin + "-D\x00/etc\x00",
 	} {
 		b, scratch := leftCopy(t, "4711", func(*benv, string) string { return argv })
 		b.mustRefuse(OpRestoreDiscard, discardJob(b), CodeFailed)
