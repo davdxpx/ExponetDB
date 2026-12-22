@@ -148,7 +148,8 @@ A switchover is given up in three steps, in this order:
    then on. If a promotion had been asked for, the server is restarted:
    PostgreSQL forgets the request at a start, so what the server is afterwards
    is final. The slot made for the old primary is dropped. A standby that does
-   not start any more is held too: with `standby.signal` still there it was
+   not accept connections within 10 s after its restart is held too, and
+   reported as down (its slot goes when it can be reached again): with `standby.signal` still there it was
    never promoted, because PostgreSQL removes that file first. If it turns out to have been promoted, giving up is no longer
    possible, and the switchover goes forward with Promote in a later epoch.
 2. Fence the old primary in the same epoch (it may never have been).
@@ -157,7 +158,9 @@ A switchover is given up in three steps, in this order:
 
 The Control Plane starts step 3 only with the node-signed answer of step 1,
 and only if the held standby's position, where it is known, is not past the end
-reported in step 2.
+reported in step 2. If the switchover was given up because of the standby's
+configuration, that is corrected before the release: a recovery target could
+otherwise end the held standby's recovery later (§2).
 
 ### 6. A forced takeover when the old primary is gone
 
@@ -272,11 +275,13 @@ promotion, a step cut short at every stop and start and then repeated, an
 unclean stop in a fence, a silent connection, WAL that is gone, a missed
 promotion, and slots that are lost or still in use.
 
-On 2026-12-22, one run of 300 rounds passed (seed 20261224): 242 switchovers,
-58 given up, and none of about 247,700 confirmed rows lost. A run on the same
-day had found a server that was wrongly refused as foreign after a crash; no row
-was lost there either, and that case has its own test now. CI runs 12 rounds
-and the directed tests.
+On 2026-12-22 the version described here passed a run of 240 rounds (seed
+20261227): 190 switchovers, 50 given up, and none of about 209,700 confirmed
+rows lost. Long runs of earlier versions had failed twice, without a lost row:
+one server was wrongly refused as foreign after a crash (that case has its own
+test now), and one standby did not start any more (§7). The lab builds such a
+standby again, and fails when that happens often. CI runs 12 rounds and the
+directed tests.
 
 The lab was checked against broken versions of the steps. It fails when any of
 these is taken out:
@@ -288,11 +293,13 @@ these is taken out:
   unfinished timeline;
 - the slot before the promotion, the second promotion after a crash and its
   record;
-- the start of a server that an earlier attempt left stopped, and the rule that
-  no other server is started;
+- the start of a server that an earlier attempt left stopped or that went down in
+  its promotion, and the rule that no other server is started;
+- Hold's answer for a standby that does not start, and its refusal to give one
+  when the signal is gone;
 - in Follow: the proof that WAL arrives, the new connection, the timeline that is
   really replayed, the comparison with the history, the restart of a server that
-  was started to stay on its timeline;
+  was started to stay on its timeline or looks for one that never began;
 - the replacement of a lost slot, and the end of a sender that still holds one.
 
 It does not fail without two others. The wait in §2 step 4 is a second

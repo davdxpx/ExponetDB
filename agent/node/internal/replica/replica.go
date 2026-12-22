@@ -121,8 +121,8 @@ type Held struct {
 	// Promoted: the server accepted writes of its own after the primary was
 	// fenced. The switchover can only go forward. The rest may be empty then.
 	Promoted bool
-	// Down: the server was not promoted and does not accept connections either.
-	// Its position is not known.
+	// Down: the server was not promoted and did not accept connections in time,
+	// because it is broken or still replays much WAL. Its position is not known.
 	Down bool
 }
 
@@ -131,7 +131,8 @@ type Server interface {
 	// Start returns once the service was started; it need not accept
 	// connections yet. Starting a running server is no error.
 	Start(ctx context.Context) error
-	// Stop is a fast shutdown. Stopping a stopped server is no error.
+	// Stop is a fast shutdown. Stopping a stopped server is no error. It returns
+	// nil only when no server runs on the data directory, however it was started.
 	Stop(ctx context.Context) error
 }
 
@@ -657,7 +658,9 @@ func parseHistory(history string) ([]Switch, error) {
 //
 // A standby that does not start any more is held too, or the fenced primary
 // could never be released: PostgreSQL removes the signal before a promoted
-// server accepts writes, so with the signal it was not promoted.
+// server accepts writes, so with the signal it was not promoted. Its slot then
+// stays until the next Hold or Follow that reaches it. The caller's deadline has
+// to leave heldWait after the stop.
 func (m *Member) Hold(ctx context.Context, epoch int64) (Held, error) {
 	unlock, err := m.lock(ctx)
 	if err != nil {
@@ -685,7 +688,13 @@ func (m *Member) Hold(ctx context.Context, epoch int64) (Held, error) {
 		// an earlier hold did not get to its end.
 		// PostgreSQL forgets the request at a start; what the server is after
 		// it is final.
-		if s, err := m.Inspect(ctx); err != nil || s.InRecovery {
+		// Without the signal the request was carried out, and a stop would only
+		// set back a crash recovery.
+		signal, err := m.hasSignal()
+		if err != nil {
+			return Held{}, err
+		}
+		if s, err := m.Inspect(ctx); signal && (err != nil || s.InRecovery) {
 			if err := m.Server.Stop(ctx); err != nil {
 				return Held{}, fmt.Errorf("replica: stop the standby: %w", err)
 			}
@@ -696,11 +705,17 @@ func (m *Member) Hold(ctx context.Context, epoch int64) (Held, error) {
 	defer cancel()
 	c, err := connect(wait)
 	if err != nil {
-		// Also a service manager that reports the failed start.
-		if signal, serr := m.hasSignal(); serr != nil || !signal || ctx.Err() != nil {
+		// Also when the service manager reports the failed start.
+		signal, serr := m.hasSignal()
+		if serr != nil || ctx.Err() != nil {
 			return Held{}, err
 		}
-		return Held{Down: true}, nil
+		if signal {
+			return Held{Down: true}, nil
+		}
+		if c, err = m.ready(ctx); err != nil {
+			return Held{}, err
+		}
 	}
 	defer c.Close()
 	s, err := readState(ctx, c)

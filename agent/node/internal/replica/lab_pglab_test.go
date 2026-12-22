@@ -133,6 +133,7 @@ type agent struct {
 	rnd   *rand.Rand
 	odds  int    // one call in odds ends the agent; 0 is never
 	dies  string // the next call that ends it: "stop" or "start"
+	skip  int    // that many calls of dies pass first
 	ended int
 }
 
@@ -140,8 +141,10 @@ var errAgentEnded = errors.New("the agent ended here")
 
 func (a *agent) do(ctx context.Context, what string, f func(context.Context) error) error {
 	a.mu.Lock()
-	before, after := false, a.dies == what
-	if after {
+	before, after := false, a.dies == what && a.skip == 0
+	if a.dies == what && a.skip > 0 {
+		a.skip--
+	} else if after {
 		a.dies = ""
 	} else if a.odds > 0 && a.rnd.Intn(a.odds) == 0 {
 		before = a.rnd.Intn(2) == 0
@@ -701,9 +704,10 @@ func (n *node) unstartable() bool {
 	if err != nil {
 		return false
 	}
-	log = log[max(0, len(log)-2000):]
-	return strings.Contains(string(log), "previous recovered WAL file came from timeline") &&
-		strings.Contains(string(log), "shutting down due to startup process failure")
+	i := strings.LastIndex(string(log), "starting PostgreSQL")
+	last := string(log[max(0, i):])
+	return strings.Contains(last, "previous recovered WAL file came from timeline") &&
+		strings.Contains(last, "shutting down due to startup process failure")
 }
 
 // rebuild makes the standby again from the primary.
@@ -895,6 +899,10 @@ func TestPglabSwitchover(t *testing.T) {
 				t.Fatal(err)
 			}
 			p.stats["agent ended"] = primary.agent().ended + standby.agent().ended
+			// Rare, and PostgreSQL's own doing. Often would be a defect of a step.
+			if n := p.stats["built again"]; n > 1+share/20 {
+				t.Fatalf("%d of %d rounds needed a new standby", n, share)
+			}
 			acked := len(p.ackedRows())
 			if acked == 0 || p.refused == 0 {
 				t.Fatalf("the writers proved nothing: %d confirmed, %d refused", acked, p.refused)

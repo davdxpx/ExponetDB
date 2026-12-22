@@ -224,14 +224,39 @@ func TestPglabHoldsAStandbyThatDoesNotStart(t *testing.T) {
 	// Without the signal it may have been promoted: no answer.
 	t.Run("without_the_signal", func(t *testing.T) {
 		_, _, b, ctx := labPair(t)
+		if err := b.member.enter(2, actionPromote); err != nil {
+			t.Fatal(err)
+		}
 		if err := b.Stop(ctx); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Remove(b.dir + "/data/" + signalFile); err != nil {
 			t.Fatal(err)
 		}
-		if h, err := b.member.Hold(ctx, 3); err == nil {
-			t.Fatalf("held: %+v", h)
+		name := b.dir + "/data/postgresql.conf"
+		conf, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, append(conf, "nonsense\n"...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := within(ctx, heldWait+3*time.Second, func(ctx context.Context) error {
+			h, err := b.member.Hold(ctx, 3)
+			if err == nil {
+				t.Errorf("held: %+v", h)
+			}
+			return err
+		}); err == nil {
+			t.FailNow()
+		}
+		// It comes up after the short wait: Hold waits on, and says promoted.
+		time.AfterFunc(heldWait+2*time.Second, func() {
+			_ = os.WriteFile(name, conf, 0o644)
+			_ = b.Start(ctx)
+		})
+		if h, err := b.member.Hold(ctx, 3); err != nil || !h.Promoted {
+			t.Fatalf("held: %+v %v", h, err)
 		}
 	})
 }
@@ -274,8 +299,14 @@ func TestPglabCutShortInTheSecondPromotion(t *testing.T) {
 			crashInPromotion(t, ctx, b, end, true)
 			p.acked = []string{"between"}
 			b.agent().dies = at
+			if at == "start" {
+				b.agent().skip = 1 // the one that makes sure the server runs
+			}
 			if _, err := b.member.Promote(ctx, 2, end, slotOf(a)); !errors.Is(err, errAgentEnded) {
 				t.Fatalf("the promotion said %v", err)
+			}
+			if signal, err := b.member.hasSignal(); err != nil || signal != (at == "start") {
+				t.Fatalf("the promotion ended elsewhere: signal %v, %v", signal, err)
 			}
 			held, err := b.member.Hold(ctx, 3)
 			if err != nil || !held.Promoted {
@@ -331,6 +362,9 @@ func TestPglabRepeatsAfterStopAndStart(t *testing.T) {
 				t.Fatal(err)
 			}
 			a.agent().dies = at
+			if at == "start" {
+				a.agent().skip = 1 // the one that makes sure the server runs
+			}
 			if err := a.member.Follow(ctx, 2, p.upstream(b, a), promo); !errors.Is(err, errAgentEnded) {
 				t.Fatalf("following said %v", err)
 			}
