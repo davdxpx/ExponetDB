@@ -28,6 +28,7 @@ import {
   LABEL,
   type Pending,
   pendingFor,
+  type RefusedCut,
   type RepoRef,
   renderPlan,
   renderRelease,
@@ -43,7 +44,8 @@ import {
  *   bun run release plan [--json]                 what the next cut would do (read-only)
  *   bun run release drafts                         refresh the draft releases (pending versions)
  *   bun run release cut --trigger <t> [options]    cut releases (schedule | immediate | manual;
- *                                                  immediate releases every pending urgent merge)
+ *                                                  immediate releases every pending urgent merge and
+ *                                                  makes up for a scheduled cut that CI refused)
  *       --components a,b|all   manual: the components to cut (default: every pending one)
  *       --dry-run              compute and print, change nothing
  *   bun run release bootstrap <commit> [--components a,b] [--dry-run]
@@ -70,6 +72,9 @@ const BRANCH = 'main'
 const MAX_ATTEMPTS = 5
 const FALLBACK_AUTHOR = { name: '𝕏0L0™', email: 'davdxpx@gmail.com' }
 const CI_WORKFLOW = 'ci.yml'
+const RELEASE_WORKFLOW = 'release.yml'
+/** The step of release.yml that runs only when `cut` was refused because of CI. */
+export const REFUSED_STEP = 'Refused because CI of main is not green'
 
 export class ReleaseError extends Error {}
 
@@ -477,6 +482,23 @@ async function ciGate(ctx: Context, head: string): Promise<string | undefined> {
   return undefined
 }
 
+/**
+ * The last scheduled cut, when it was refused because of CI: the next green CI run makes up for
+ * it. Read from the runs themselves, so nothing has to be stored. A later scheduled run that
+ * succeeded settles it; one that was canceled or failed for another reason does not.
+ */
+async function refusedCut(ctx: Context, gh: GitHub): Promise<RefusedCut | undefined> {
+  for (const run of await gh.scheduledRuns(RELEASE_WORKFLOW, BRANCH)) {
+    if (run.conclusion === 'success') return undefined
+    const steps = await gh.runSteps(run.id)
+    // The step is skipped unless the cut said so.
+    if (!steps.some((s) => s.name === REFUSED_STEP && s.conclusion === 'success')) continue
+    const head = ctx.git.resolve(run.head_sha)
+    return { url: run.html_url, had: (sha) => ctx.git.isAncestor(sha, head) }
+  }
+  return undefined
+}
+
 function today(): string {
   return new Date().toISOString().slice(0, 10)
 }
@@ -545,6 +567,16 @@ interface CutOptions {
 }
 
 async function cut(ctx: Context, o: CutOptions): Promise<number> {
+  let refused: RefusedCut | undefined
+  if (o.trigger === 'immediate' && ctx.gh !== undefined) {
+    try {
+      refused = await refusedCut(ctx, ctx.gh)
+    } catch (e) {
+      // An urgent release never waits for this answer, whatever failed; the next run asks again.
+      const why = e instanceof Error ? e.message : String(e)
+      notice(ctx, 'warning', `whether a scheduled cut was refused is unknown: ${why}`)
+    }
+  }
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     if (o.fetch) fetchMain(ctx)
     const head = ctx.git.resolve(remoteMain(ctx))
@@ -575,7 +607,7 @@ async function cut(ctx: Context, o: CutOptions): Promise<number> {
     }
     const hold = await readHold(ctx)
     const decision = decideCut(
-      { trigger: o.trigger, requested: o.requested },
+      { trigger: o.trigger, requested: o.requested, refused },
       plan.pendings,
       COMPONENTS,
       hold,
@@ -606,10 +638,17 @@ async function cut(ctx: Context, o: CutOptions): Promise<number> {
     log(ctx, renderPlan(cutting, ctx.repo))
     const blocked = o.dryRun && ctx.gh === undefined ? undefined : await ciGate(ctx, head)
     if (blocked !== undefined) {
+      if (decision.onlyMakesUp === true) {
+        // The scheduled run is red already; the newest commit is not checked yet, or failed.
+        notice(ctx, 'notice', `not made up for yet: ${blocked}. The next green CI run tries again.`)
+        return reportProblems(ctx, plan)
+      }
+      const file = ctx.env['GITHUB_OUTPUT']
+      if (file !== undefined && file.length > 0) appendFileSync(file, 'refused=ci\n')
       notice(
         ctx,
         'error',
-        `not released: ${blocked}. A later scheduled run or a manual cut releases once CI is green.`,
+        `not released: ${blocked}. ${o.trigger === 'schedule' ? 'The next green CI run of main makes up for it' : 'Cut again once CI is green'}.`,
       )
       return 1
     }
