@@ -55,14 +55,16 @@ export interface ExpectedChain {
   readonly states: Run
   /** Runs of verified migrations after the chain broke, in order ({@link expectedDocument}). */
   readonly behind: readonly Run[]
-  /** How many migrations the ledger mirror holds. */
-  readonly applied: number
+  /** The migrations the ledger mirror holds that are not rolled back, whatever their verification. */
+  readonly applied: readonly ExpectedState['operationId'][]
   /**
    * An interrupted migration without proof ({@link AppliedMigration.unproven}) lies after the
    * baseline and after the reviewed schema of a legacy import: only a person may accept what
    * came with it.
    */
   readonly unproven: boolean
+  /** The same of one whose verification passed: what it left is expected, but nobody knows what that is. */
+  readonly unknown: boolean
 }
 
 /** A mirrored ledger row, in the order the target applied them. */
@@ -103,14 +105,20 @@ function afterBaseline(
   return own >= 0 ? applied.slice(own + 1) : applied.filter((m) => m.startedAfterBaseline)
 }
 
-/** Whether an unproven interrupted migration lies after the baseline and after the last import. */
+/**
+ * Whether an unproven interrupted migration lies after the baseline and after the last import;
+ * `verified`: one whose verification passed.
+ */
 export function hasUnproven(
   baseline: ExpectedState,
   applied: readonly AppliedMigration[],
+  verified = false,
 ): boolean {
   const later = afterBaseline(baseline, applied)
   const reviewed = later.findLastIndex((m) => m.origin === 'baseline')
-  return later.slice(reviewed + 1).some((m) => m.unproven && !m.reverted)
+  return later
+    .slice(reviewed + 1)
+    .some((m) => m.unproven && !m.reverted && (!verified || m.verification === 'passed'))
 }
 
 /** Whether a migration left a schema that ExponetDB can vouch for. */
@@ -194,6 +202,9 @@ export function carryForward(
       else entries.set(id, to)
     } else if (wanted?.hash === to?.hash) {
       // The run brought it back to what is expected.
+    } else if (from !== undefined && to === undefined) {
+      // The run removed it: whatever was changed outside before is gone with it.
+      entries.delete(id)
     } else if (wanted !== undefined && from !== undefined && to !== undefined) {
       const { entry, conflict } = carryAttributes(wanted, from, to)
       entries.set(id, entry)
@@ -282,7 +293,7 @@ export async function expectedDocument(
   let whole =
     start.fingerprint === expectedState(chain).fingerprint &&
     chain.behind.length <= MAX_RUNS &&
-    !chain.unproven
+    !chain.unknown
   const conflicts: ObjectRef[] = []
   for (const run of chain.behind.slice(0, MAX_RUNS)) {
     const known = run.filter((s) => stored.has(s.fingerprint))
@@ -318,9 +329,9 @@ export function chainSeen(
   const known = [before.states, ...before.behind].map((run) => run.map(name))
   const runs = [after.states, ...after.behind]
   if (JSON.stringify(known) === JSON.stringify(runs.map((run) => run.map(name)))) return before
-  // Only a verification was corrected: every migration was there before.
+  // Only a verification was corrected: no migration was applied or rolled back.
   if (
-    after.applied === before.applied &&
+    after.applied.join() === before.applied.join() &&
     after.baseline.baselineId === before.baseline.baselineId
   ) {
     return after
@@ -419,8 +430,9 @@ export async function expectedChain(
     baseline,
     states: followMigrations(from, applied),
     behind: runsBehindGaps(from, applied),
-    applied: applied.length,
+    applied: applied.filter((m) => !m.reverted).map((m) => m.operationId),
     unproven: hasUnproven(from, applied),
+    unknown: hasUnproven(from, applied, true),
   }
 }
 

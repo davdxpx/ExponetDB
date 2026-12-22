@@ -95,6 +95,13 @@ const side = (name: string) =>
 const checks = (name: string, ok: boolean) =>
   `-- check: ${name}\nSELECT count(*) ${ok ? '>=' : '<'} 0 AS ok FROM public.${name};\n`
 
+async function rollback(t: Target, migrationId: string) {
+  const plan = await w.h.serve.transaction('test.expected.rollback', (tx) =>
+    planMigrationRollback(tx, w.ctx, w.a, t.record.targetId, migrationId, {}),
+  )
+  expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
+}
+
 /** Applies one migration that creates one table; `verified: false` makes its verification fail. */
 async function apply(
   t: Target,
@@ -265,8 +272,17 @@ describe('a change made by hand', () => {
     })
     expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
     expect((await check(t)).check).toMatchObject({ status: 'drifted', drifted: 1 })
-    // Neither change is there any more: the migration's is missing.
-    await byHand(t, 'ALTER TABLE public.x_one RESET (fillfactor)')
+    // Neither change is there any more: the migration's is missing. Said next to other deviations.
+    await byHand(
+      t,
+      'ALTER TABLE public.x_one RESET (fillfactor)',
+      'CREATE TABLE public.x_other (id int)',
+    )
+    expect(drifted(await check(t))).toEqual(['public.x_other'])
+    const codes = (await openFindings(w.h.worker, t.record.targetId, 'drift')).map((f) => f.code)
+    expect(codes).toContain('expected_schema_unknown')
+    await byHand(t, 'DROP TABLE public.x_other')
+    await check(t)
     await expectUnknown(t)
     await apply(t, 'x_three')
     await expectUnknown(t)
@@ -346,6 +362,9 @@ describe('a change made by hand', () => {
     }
     expect(drifted(await during('after', () => apply(t, 'v_three')))).toEqual(['public.v_hand'])
     expect(drifted(await during('before', () => apply(t, 'v_four')))).toEqual(['public.v_hand'])
+    // Rolled back right after the snapshot: its objects are not foreign.
+    const undo = await apply(t, 'v_five', { down: true })
+    expect(drifted(await during('after', () => rollback(t, undo)))).toEqual(['public.v_hand'])
   })
 
   it('keeps its severity when a migration is applied on top of it', async () => {
@@ -389,7 +408,7 @@ describe('a corrected migration that somebody undid by hand', () => {
     const before = await open(t)
     await byHand(t, 'DROP TABLE public.j_hand', 'DROP TABLE public.j_one')
     await expectUnknown(t)
-    expect(await open(t)).toBe(before + 1)
+    expect(await open(t)).toBe(before)
     // Back at the expected schema everything ends.
     await byHand(
       t,
@@ -519,8 +538,22 @@ describe('a migration that stopped part-way and was resumed', () => {
     // Undone by hand it is missing: only a person may decide that this is fine.
     await byHand(t, 'DROP TABLE public.o_one_side', 'DROP INDEX IF EXISTS public.o_one_idx')
     await expectUnknown(t)
-    await apply(t, 'o_two')
+    const undo = await apply(t, 'o_two', { down: true })
     expect((await check(t)).check.status).toBe('drifted')
+    // Nor does a rollback adopt it.
+    await rollback(t, undo)
+    expect((await check(t)).check.status).toBe('drifted')
+  })
+
+  it('is not expected when its verification failed: undone by hand nothing is left', async () => {
+    keep = false
+    const { t, id } = await stopped('exp-y', 'y_one', false).finally(() => {
+      keep = true
+    })
+    await resume(t, id, 'verification_failed')
+    expect((await check(t)).check.status).toBe('drifted')
+    await byHand(t, 'DROP TABLE public.y_one_side', 'DROP INDEX IF EXISTS public.y_one_idx')
+    expect((await check(t)).check.status).toBe('clean')
   })
 
   it('does not hide what somebody changed by hand while it stood still', async () => {
@@ -620,10 +653,7 @@ describe('a rolled back migration', () => {
     const t = await w.registerTarget('exp-f', 'nonprod')
     const failed = await apply(t, 'f_one', { verified: false })
     const undo = await apply(t, 'f_two', { down: true })
-    const plan = await w.h.serve.transaction('test.expected.rollback', (tx) =>
-      planMigrationRollback(tx, w.ctx, w.a, t.record.targetId, undo, {}),
-    )
-    expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
+    await rollback(t, undo)
     await apply(t, 'f_three')
     expect(drifted(await check(t))).toEqual(['public.f_one'])
     await correct(t, failed, 'f_one')

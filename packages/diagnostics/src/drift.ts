@@ -476,11 +476,9 @@ export async function runDriftCheck(
   const { fingerprint: compared, whole, conflicts } = expected
   const diff = diffDocuments(expected.document, snapshot.document)
   const matched = diff.matched
-  // Nothing differs from what is known of the expected schema, but not all of it is known: a
-  // deviation could be there that nobody can name. Never `clean`; one finding says so, which a
-  // person can accept.
+  // Not all of the expected schema is known: a deviation could be there that nobody can name.
+  // Never `clean`; one finding says so, next to those that can be named, which a person can accept.
   const differing = diff.added.length + diff.removed.length + diff.changed.length
-  const unnamed = differing === 0 && (!whole || conflicts.length > 0)
   if (!diff.comparable) {
     return recordWithoutFindings(
       deps,
@@ -500,6 +498,8 @@ export async function runDriftCheck(
     )
   }
   const items = driftItems(diff)
+  const named = new Set(items.map((i) => objectKey(i.entry)))
+  const unnamed = !whole || conflicts.some((c) => !named.has(objectKey(c)))
   const checkId = newId('smp', Date.now())
   return deps.store.transaction('observation.drift.record', async (tx) => {
     await lockTarget(tx, target.targetId)
@@ -507,7 +507,6 @@ export async function runDriftCheck(
     const open = await openFindings(tx, target.targetId, 'drift')
     const openByKey = new Map<string, FindingRecord>(open.map((f) => [f.dedupKey, f]))
     const keys = new Set(items.map((i) => i.dedupKey))
-    const objects = new Set(items.map((i) => objectKey(i.entry)))
 
     const { recorded, fresh, omitted, omittedCritical, omittedSecurity } = capDriftItems(
       items,
@@ -521,13 +520,13 @@ export async function runDriftCheck(
     const toResolve = open.filter((f) => {
       // Only a comparison with the expected schema itself shows that a deviation has ended.
       if (!whole) return false
-      if (f.dedupKey === UNKNOWN_KEY) return conflicts.length === 0
+      if (f.dedupKey === UNKNOWN_KEY) return !unnamed
       if (f.dedupKey === OVERFLOW_KEY || keys.has(f.dedupKey)) return false
       const objectPart = f.dedupKey.split(':').slice(2).join(':')
       if (inConflict.has(objectPart)) return false
       // An object that still drifts another way keeps its open finding until the
       // new one is recorded (the cap may have left it out of this check).
-      return !objects.has(objectPart) || recordedObjects.has(objectPart)
+      return !named.has(objectPart) || recordedObjects.has(objectPart)
     })
     const unknownOpen = openByKey.has(UNKNOWN_KEY)
     const opened =
@@ -617,7 +616,7 @@ export async function runDriftCheck(
       await resolveFinding(
         tx,
         f.findingId,
-        objects.has(objectPart) ? 'superseded' : 'cleared',
+        named.has(objectPart) ? 'superseded' : 'cleared',
         checkId,
       )
     }

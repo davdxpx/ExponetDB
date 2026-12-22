@@ -82,8 +82,10 @@ export class MigrationBaselineStore {
         chain !== undefined && chain.behind.length > 0
           ? past
           : expected === undefined ||
-            expected === input.fingerprint ||
-            (input.resumed !== true && expected === input.preFingerprint)
+            // What a resumed migration without proof left is expected, but not known.
+            (chain?.unknown !== true &&
+              (expected === input.fingerprint ||
+                (input.resumed !== true && expected === input.preFingerprint)))
       // The re-verification of a legacy import names no start: it checked the ledger's chain
       // itself, which cannot show what was changed while a migration stood still.
       const adoptable = follows || (input.preFingerprint === undefined && chain?.unproven !== true)

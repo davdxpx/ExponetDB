@@ -134,8 +134,9 @@ describe('the chain a snapshot saw while a migration finished', () => {
     baseline: {} as ExpectedChain['baseline'],
     states: followMigrations(BASE, applied),
     behind: runsBehindGaps(BASE, applied),
-    applied: applied.length,
+    applied: applied.map((m) => m.operationId),
     unproven: false,
+    unknown: false,
   })
   const one = migration('S0', 'S1')
   const seen = (before: AppliedMigration[], after: AppliedMigration[], fingerprint: string) => {
@@ -201,18 +202,20 @@ describe('an expected schema carried past a gap', () => {
     const conflicts = (e: Tables, b: Tables, a: Tables) =>
       carryForward(doc(e), doc(b), doc(a)).conflicts.map((c) => c.key[1])
     expect(conflicts({ a: 1 }, { a: 9 }, { a: 2 })).toEqual(['a'])
-    expect(conflicts({ a: 1 }, { a: 9 }, {})).toEqual(['a'])
     expect(conflicts({}, { a: 9 }, { a: 2 })).toEqual(['a'])
-    // Untouched by the run, or brought back to what is expected.
+    expect(conflicts({ a: 1 }, {}, { a: 2 })).toEqual(['a'])
+    // Removed by the run, untouched by it, or brought back to what is expected.
+    expect(conflicts({ a: 1 }, { a: 9 }, {})).toEqual([])
     expect(conflicts({ a: 1 }, { a: 9 }, { a: 9, b: 1 })).toEqual([])
     expect(conflicts({ a: 1 }, { a: 9 }, { a: 1 })).toEqual([])
     expect(conflicts({}, { a: 9 }, {})).toEqual([])
   })
 
   it('keeps the expected entry of an object the run did not find as expected', () => {
-    // Changed, removed and added by hand before the run, which then changed or removed it.
+    // Changed, removed and added by hand before the run, which then changed it.
     expect(carry({ a: 1 }, { a: 9 }, { a: 2 })).toEqual(['a:1'])
-    expect(carry({ a: 1 }, { a: 9 }, {})).toEqual(['a:1'])
+    // Removed by the run: nothing of the change by hand is left.
+    expect(carry({ a: 1 }, { a: 9 }, {})).toEqual([])
     expect(carry({ a: 1 }, {}, { a: 2 })).toEqual(['a:1'])
     expect(carry({}, { a: 9 }, { a: 2 })).toEqual([])
     // Only what was still as expected moves on.

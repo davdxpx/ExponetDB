@@ -321,12 +321,13 @@ refused as `drift_open`, and added its own objects to the findings.
   expected in its new form if the run found it exactly as expected; of an
   object somebody had changed before, only the attributes that were still as
   expected move on, so it stays a deviation, whatever the run did to it.
-  Undoing one of these migrations by hand is a deviation as well, also when the
+  Undoing what one of these migrations changed is a deviation as well, also when the
   schema is then the recorded baseline again.
 - When the change made outside is undone, the target is `clean`, and the next
   verified migration records a baseline, which closes the gap. That does not
   hold where the two depend on each other: when a migration changed the very
-  attribute, or the whole object, that was changed outside before, nobody can
+  attribute of an object, or an object as a whole, that was changed outside
+  before (other than by removing it), nobody can
   say what it would have left otherwise (all grants of an object are one
   attribute). Such an object stays a deviation, or `expected_schema_unknown`
   when nothing differs, until a person accepts it. The same goes for a column
@@ -337,8 +338,8 @@ refused as `drift_open`, and added its own objects to the findings.
   another scope or version, beyond 20 runs, and after an interrupted migration
   that was resumed and verified without proof, the expected schema is not known
   completely: the objects of those migrations are listed as drift too and no
-  finding is resolved. A check without a difference is then still `drifted`,
-  with the one finding `expected_schema_unknown`, never `clean`: something
+  finding is resolved. The check then has the finding `expected_schema_unknown`
+  next to those it can name, and is never `clean`: something
   could be missing. It ends when the schema is known again or a person accepts
   it.
   `baselineFingerprint` of a check stays the state of the chain it started
@@ -361,6 +362,13 @@ refused as `drift_open`, and added its own objects to the findings.
   schema of the whole database after each migration, and the start of a later
   migration of the same operation is taken from the one before it. This was so
   before this change as well.
+- **Known limit [PLANNED].** A migration that finds its change already made by
+  hand (`CREATE INDEX IF NOT EXISTS` after the same index was created by hand,
+  `DROP … IF EXISTS`) changes nothing, so the schemas before and after it do not
+  show that it wanted the object as it is. The object stays a deviation. Accept
+  it: undoing it by hand instead ends the finding, although the migration's
+  object is then missing. This was so before this change as well; closing it
+  takes the objects a bundle's statements name.
 - "Applied after the baseline" is judged by the operation: a baseline that a
   migration operation recorded stands right behind the migration that left it;
   behind any other (registration, `drift.accept`) come the migrations whose
