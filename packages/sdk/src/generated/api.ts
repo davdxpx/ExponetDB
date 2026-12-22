@@ -2587,6 +2587,7 @@ export type NotificationChannel = {
     readonly status: "pending" | "sent" | "failed" | "abandoned"
   }) | null
   readonly name: string
+  readonly quietHours: QuietHours | null
   readonly revision: number
   readonly state: "enabled" | "disabled"
 }
@@ -2594,6 +2595,7 @@ export type NotificationChannel = {
 export type NotificationChannelChangeRequest = {
   readonly heartbeatEndpoint?: string
   readonly mail?: MailSettings
+  readonly quietHours?: QuietHours | null
   readonly secret?: string
   readonly state?: "enabled" | "disabled"
   readonly webhookEndpoint?: string
@@ -2602,12 +2604,14 @@ export type NotificationChannelChangeRequest = {
 export type NotificationChannelCreateRequest = ({
   readonly kind: "webhook"
   readonly name: string
+  readonly quietHours?: QuietHours
   readonly secret: string
   readonly webhookEndpoint: string
 }) | ({
   readonly kind: "email"
   readonly mail: MailSettings
   readonly name: string
+  readonly quietHours?: QuietHours
 }) | ({
   readonly heartbeatEndpoint: string
   readonly kind: "heartbeat"
@@ -3374,6 +3378,12 @@ export type QueryStats = {
     readonly from: string
     readonly to: string
   }
+}
+
+export type QuietHours = {
+  readonly from: string
+  readonly timeZone: string
+  readonly to: string
 }
 
 export type RawStatement = {

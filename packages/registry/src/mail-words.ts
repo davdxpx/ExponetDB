@@ -40,16 +40,42 @@ export function mailWords(event: string, payload: JsonObject): { subject: string
       }
     }
     return {
-      subject: `[ExponetDB] ${a.severity === 'critical' ? 'Critical' : 'Warning'}: ${a.title}`,
+      subject: `[ExponetDB] ${event === 'alert.reminder' ? 'Not acknowledged: ' : ''}${a.severity === 'critical' ? 'Critical' : 'Warning'}: ${a.title}`,
       text: [
         a.title,
         `What happened: ${a.cause}`,
         `What follows: ${a.consequence}`,
         `Next step: ${a.nextStep}`,
         `Since: ${a.openedAt}`,
+        ...(event === 'alert.reminder'
+          ? [
+              'Nobody has acknowledged this yet. To end these reminders, acknowledge it in the Web App under Settings, Notifications.',
+            ]
+          : []),
         FOOTER,
         '',
       ].join('\n\n'),
+    }
+  }
+  if (event === 'alert.summary') {
+    const n = (key: string) => (typeof payload[key] === 'number' ? (payload[key] as number) : 0)
+    const counts = [
+      ...(n('critical') === 0 ? [] : [`${n('critical')} critical`]),
+      ...(n('warnings') === 0
+        ? []
+        : [`${n('warnings')} ${n('warnings') === 1 ? 'warning' : 'warnings'}`]),
+      ...(n('over') === 0 ? [] : [`${n('over')} over`]),
+    ]
+    return {
+      subject: `[ExponetDB] Alerts: ${counts.join(', ')}`,
+      text: `${String(payload['text'] ?? '')}\n\n${FOOTER}\n`,
+    }
+  }
+  if (event === 'notify.weekly') {
+    const open = typeof payload['open'] === 'number' ? payload['open'] : 0
+    return {
+      subject: `[ExponetDB] Weekly: ${open === 0 ? 'all is well' : `${open} ${open === 1 ? 'alert' : 'alerts'} open`}`,
+      text: `${String(payload['text'] ?? '')}\n\n${FOOTER}\n`,
     }
   }
   const title = TITLES[event] ?? `ExponetDB reports: ${event}`

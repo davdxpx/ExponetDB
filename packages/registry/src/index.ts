@@ -1,11 +1,11 @@
 /** The keyring type the connector and the excused-value key take (from the secrets package). */
 export type { Keyring } from '@exponetdb/secrets'
+export { alertText, remindOfAlerts, sendWeekly } from './alert-messages.ts'
 export {
   ALERT_CLEAR_SECONDS,
   type AlertCondition,
   type AlertEvaluation,
   type AlertRound,
-  alertText,
   applyAlertEvaluation,
   listOpenAlerts,
 } from './alerts.ts'

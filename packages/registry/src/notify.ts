@@ -4,6 +4,7 @@ import {
   type InstallationAlert,
   InstallationAlertSchema,
   MailSettingsSchema,
+  type QuietHours,
 } from '@exponetdb/contracts'
 import type { ControlStore, Queryable, Tx } from '@exponetdb/control-store'
 import {
@@ -30,6 +31,7 @@ import {
 import { holdRows, type RowHold } from './holds.ts'
 import { MailRefused, type MailSender, type MailServer } from './mail.ts'
 import { mailWords } from './mail-words.ts'
+import { quietHoursOf } from './quiet-hours.ts'
 import { webhookStatusClass } from './webhook-fetch.ts'
 
 /**
@@ -150,6 +152,23 @@ export async function enabledExternalChannels(q: Queryable): Promise<number> {
     `SELECT count(*)::int AS n FROM notify.channels WHERE state = 'enabled' AND kind <> 'heartbeat'`,
   )
   return rows[0]?.int('n') ?? 0
+}
+
+/** Queues one delivery on one channel, of an event that belongs to no break-glass grant. */
+export async function queueDelivery(
+  tx: Tx,
+  clock: Clock,
+  channelId: string,
+  event: string,
+  payload: JsonObject,
+): Promise<void> {
+  const deliveryId = newId('ndl', clock.nowMs())
+  await tx.query(
+    'registry.notify.queue_one',
+    `INSERT INTO notify.deliveries (delivery_id, channel_id, event, payload)
+     VALUES ($1, $2, $3, $4::jsonb)`,
+    [deliveryId, channelId, event, JSON.stringify({ ...payload, event, deliveryId })],
+  )
 }
 
 /**
@@ -327,6 +346,7 @@ export interface ChannelView {
   readonly name: string
   readonly endpointHost: string | null
   readonly state: 'enabled' | 'disabled'
+  readonly quietHours: QuietHours | null
   readonly revision: number
   readonly changedByOperationId: string
   readonly changedAt: string
@@ -344,6 +364,7 @@ export async function listChannels(
     'registry.notify.channels',
     `WITH c AS (SELECT clock_timestamp() AS now)
      SELECT ch.channel_id, ch.kind, ch.name, ch.endpoint_host, ch.state, ch.revision,
+            ch.quiet_from, ch.quiet_to, ch.quiet_zone,
             ch.changed_by_operation_id, ${TS('ch.changed_at')} AS changed_at,
             coalesce(d.status, CASE WHEN h.last_error_code IS NULL THEN 'sent' ELSE 'failed' END) AS last_status,
             ${TS('coalesce(d.last_attempt_at, d.created_at, h.last_attempt_at)')} AS last_at,
@@ -365,6 +386,7 @@ export async function listChannels(
         name: r.text('name'),
         endpointHost: r.textOrNull('endpoint_host'),
         state: r.text('state') as 'enabled' | 'disabled',
+        quietHours: quietHoursOf(r),
         revision: r.int('revision'),
         changedByOperationId: r.text('changed_by_operation_id'),
         changedAt: r.text('changed_at'),
@@ -696,22 +718,9 @@ async function newestTelling(
 }
 
 async function queueTestMessage(tx: Tx, clock: Clock, channelId: string): Promise<void> {
-  const deliveryId = newId('ndl', clock.nowMs())
-  await tx.query(
-    'registry.notify.test_message',
-    `INSERT INTO notify.deliveries (delivery_id, channel_id, event, payload)
-     VALUES ($1, $2, $3, $4::jsonb)`,
-    [
-      deliveryId,
-      channelId,
-      TEST_MESSAGE,
-      JSON.stringify({
-        event: TEST_MESSAGE,
-        deliveryId,
-        text: 'A message could not be sent through this channel. This one shows that the channel works. What was missed is in the Web App under Settings, Notifications.',
-      }),
-    ],
-  )
+  await queueDelivery(tx, clock, channelId, TEST_MESSAGE, {
+    text: 'A message could not be sent through this channel. This one shows that the channel works. What was missed is in the Web App under Settings, Notifications.',
+  })
   await recordTested(tx, channelId)
 }
 

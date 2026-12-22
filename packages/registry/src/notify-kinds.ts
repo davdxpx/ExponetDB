@@ -2,18 +2,20 @@ import type {
   MailSettings,
   NotificationChannelChangeRequest,
   NotificationChannelCreateRequest,
+  QuietHours,
 } from '@exponetdb/contracts'
 import type { Tx } from '@exponetdb/control-store'
 import { type JsonObject, newId } from '@exponetdb/kernel'
 import type { ChangedBinding, ExecutionContext, PlanRecord } from '@exponetdb/operations'
 import { createSecret, type Keyring } from '@exponetdb/secrets'
 import type { ChannelKind } from './channel-health.ts'
-import type { Body } from './content.ts'
+import { Body } from './content.ts'
 import { RegistryError } from './errors.ts'
 import { RegistryKind } from './kind-base.ts'
 import { EMAIL_SECRET_PURPOSE, HEARTBEAT_SECRET_PURPOSE, WEBHOOK_SECRET_PURPOSE } from './notify.ts'
 import { type RegistryPlanContext, storeRegistryPlan } from './plans.ts'
 import type { RegistryActor } from './policy.ts'
+import { quietHoursOf, timeZoneKnown } from './quiet-hours.ts'
 
 /**
  * The external channels of the notification outbox are changed only by their own operations
@@ -97,6 +99,28 @@ function changedSettings(
   return named[0]
 }
 
+/** Refuses a time zone nobody could tell the time of. */
+function requireTimeZone(quiet: QuietHours | null | undefined): void {
+  if (quiet && !timeZoneKnown(quiet.timeZone)) {
+    throw new RegistryError('VALIDATION_FAILED', {
+      errors: [
+        {
+          path: '/quietHours/timeZone',
+          code: 'unknown_time_zone',
+          message: 'This time zone is not known. Name one like Europe/Berlin.',
+        },
+      ],
+    })
+  }
+}
+
+/** The quiet hours a plan names: from, to and time zone, or three nulls. */
+function quietOf(c: Body): readonly [string | null, string | null, string | null] {
+  if (c.raw('quietHours') === null || !c.has('quietHours')) return [null, null, null]
+  const quiet = new Body(c.raw('quietHours'), 'content.quietHours')
+  return [quiet.text('from'), quiet.text('to'), quiet.text('timeZone')]
+}
+
 async function seal(
   tx: Tx,
   keyring: Keyring,
@@ -125,6 +149,8 @@ export async function planChannelCreate(
   actor: RegistryActor,
   input: NotificationChannelCreateRequest,
 ): Promise<PlanRecord> {
+  const quietHours = input.kind === 'heartbeat' ? null : (input.quietHours ?? null)
+  requireTimeZone(quietHours)
   const channelId = newId('nch', context.policy.clock.nowMs())
   const sealed = await seal(tx, keyring, context, channelId, settingsOf(input))
   return storeRegistryPlan(tx, context, actor, {
@@ -137,9 +163,15 @@ export async function planChannelCreate(
       name: input.name,
       endpointHost: sealed.host,
       secretId: sealed.secretId,
+      quietHours: quietHours === null ? null : { ...quietHours },
     },
     expectedState: { exists: false },
-    analysis: { kind: input.kind, endpointHost: sealed.host, enabledAfter: true },
+    analysis: {
+      kind: input.kind,
+      endpointHost: sealed.host,
+      enabledAfter: true,
+      quietHours: quietHours === null ? null : { ...quietHours },
+    },
   })
 }
 
@@ -153,7 +185,8 @@ export async function planChannelChange(
 ): Promise<PlanRecord> {
   const { rows } = await tx.query(
     'registry.notify.channel_for_change',
-    'SELECT kind, state, revision, endpoint_host, secret_id FROM notify.channels WHERE channel_id = $1',
+    `SELECT kind, state, revision, endpoint_host, secret_id, quiet_from, quiet_to, quiet_zone
+       FROM notify.channels WHERE channel_id = $1`,
     [channelId],
   )
   const current = rows[0]
@@ -170,11 +203,29 @@ export async function planChannelChange(
       ],
     })
   }
+  requireTimeZone(input.quietHours)
+  if (input.quietHours && current.text('kind') === 'heartbeat') {
+    throw new RegistryError('VALIDATION_FAILED', {
+      errors: [
+        {
+          path: '/quietHours',
+          code: 'other_channel_kind',
+          message: 'A heartbeat has no quiet hours: it would look as if ExponetDB were gone.',
+        },
+      ],
+    })
+  }
+  const quietBefore = quietHoursOf(current)
+  const quietHours = input.quietHours === undefined ? quietBefore : input.quietHours
+  const quietChanged =
+    quietBefore?.from !== quietHours?.from ||
+    quietBefore?.to !== quietHours?.to ||
+    quietBefore?.timeZone !== quietHours?.timeZone
   const state = input.state ?? (current.text('state') as 'enabled' | 'disabled')
   const settings = changedSettings(current.text('kind') as ChannelKind, input)
   const sealed =
     settings === undefined ? undefined : await seal(tx, keyring, context, channelId, settings)
-  if (sealed === undefined && state === current.text('state')) {
+  if (sealed === undefined && !quietChanged && state === current.text('state')) {
     throw new RegistryError('REGISTRY_CONFLICT', { reason: 'no_change' })
   }
   return storeRegistryPlan(tx, context, actor, {
@@ -186,12 +237,15 @@ export async function planChannelChange(
       state,
       endpointHost: sealed?.host ?? current.textOrNull('endpoint_host'),
       secretId: sealed?.secretId ?? current.textOrNull('secret_id'),
+      quietHours: quietHours === null ? null : { ...quietHours },
     },
     expectedState: { revision: current.int('revision') },
     analysis: {
       stateBefore: current.text('state'),
       stateAfter: state,
       endpointChanged: sealed !== undefined,
+      quietHoursBefore: quietBefore === null ? null : { ...quietBefore },
+      quietHoursAfter: quietHours === null ? null : { ...quietHours },
       endpointHost: sealed?.host ?? current.textOrNull('endpoint_host'),
     },
   })
@@ -253,8 +307,8 @@ export class NotificationChannelCreateKind extends RegistryKind {
       const { rowCount } = await tx.query(
         'registry.kind.notify.channel_create',
         `INSERT INTO notify.channels (channel_id, kind, name, endpoint_host, secret_id, state, revision,
-           created_by_operation_id, changed_by_operation_id)
-         VALUES ($1, $6, $2, $3, $4, 'enabled', 1, $5, $5)`,
+           created_by_operation_id, changed_by_operation_id, quiet_from, quiet_to, quiet_zone)
+         VALUES ($1, $6, $2, $3, $4, 'enabled', 1, $5, $5, $7, $8, $9)`,
         [
           c.text('channelId'),
           c.text('name'),
@@ -262,6 +316,7 @@ export class NotificationChannelCreateKind extends RegistryKind {
           c.text('secretId'),
           ctx.operationId,
           kind,
+          ...quietOf(c),
         ],
       )
       if (rowCount !== 1) return false
@@ -323,7 +378,7 @@ export class NotificationChannelChangeKind extends RegistryKind {
         'registry.kind.notify.channel_change',
         `UPDATE notify.channels
             SET state = $2, endpoint_host = $3, secret_id = $4, revision = revision + 1,
-                changed_by_operation_id = $5
+                changed_by_operation_id = $5, quiet_from = $6, quiet_to = $7, quiet_zone = $8
           WHERE channel_id = $1 RETURNING kind, name`,
         [
           c.text('channelId'),
@@ -331,6 +386,7 @@ export class NotificationChannelChangeKind extends RegistryKind {
           c.textOrNull('endpointHost'),
           c.textOrNull('secretId'),
           ctx.operationId,
+          ...quietOf(c),
         ],
       )
       const changed = rows[0]

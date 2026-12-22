@@ -512,6 +512,26 @@ export const MailSettingsSchema = z
 /** Webhook and e-mail carry messages; a heartbeat calls a watcher outside, which alarms by itself. */
 export const NOTIFICATION_CHANNEL_KINDS = ['webhook', 'email', 'heartbeat'] as const
 
+const TimeOfDaySchema = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/)
+
+export const QuietHoursSchema = z
+  .strictObject({
+    from: TimeOfDaySchema.meta({ description: 'When they begin, as HH:MM.' }),
+    to: TimeOfDaySchema.meta({
+      description: 'When they end, as HH:MM; before `from` when they go past midnight.',
+    }),
+    timeZone: z
+      .string()
+      .regex(/^[A-Za-z][A-Za-z0-9_+/-]{0,63}$/)
+      .meta({ description: 'The IANA time zone of both times, such as Europe/Berlin.' }),
+  })
+  .refine((v) => v.from !== v.to, { message: 'The quiet hours begin and end at the same time.' })
+  .meta({
+    id: 'QuietHours',
+    description:
+      'Every day in this time, warnings wait and are told together at the end. Critical alerts and break-glass messages always go out.',
+  })
+
 export const NotificationChannelSchema = z
   .object({
     channelId: NotificationChannelIdSchema,
@@ -522,6 +542,7 @@ export const NotificationChannelSchema = z
         'The host of the endpoint or of the mail server (the URL, the addresses and the secrets are never returned).',
     }),
     state: z.enum(['enabled', 'disabled']),
+    quietHours: QuietHoursSchema.nullable(),
     revision: z.int().min(1),
     changedByOperationId: OperationIdSchema,
     changedAt: TimestampSchema,
@@ -568,11 +589,13 @@ export const NotificationChannelCreateRequestSchema = z
       name: ChannelNameSchema,
       webhookEndpoint: WebhookEndpointSchema,
       secret: WebhookSecretSchema,
+      quietHours: QuietHoursSchema.optional(),
     }),
     z.strictObject({
       kind: z.literal('email'),
       name: ChannelNameSchema,
       mail: MailSettingsSchema,
+      quietHours: QuietHoursSchema.optional(),
     }),
     z.strictObject({
       kind: z.literal('heartbeat'),
@@ -590,6 +613,9 @@ export const NotificationChannelChangeRequestSchema = z
     mail: MailSettingsSchema.optional().meta({ description: 'Only on an e-mail channel.' }),
     heartbeatEndpoint: WebhookEndpointSchema.optional().meta({
       description: 'Only on a heartbeat channel.',
+    }),
+    quietHours: QuietHoursSchema.nullable().optional().meta({
+      description: 'Not on a heartbeat channel; null ends the quiet hours.',
     }),
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), {
@@ -610,6 +636,7 @@ export type BreakGlassTimelineEntry = z.infer<typeof BreakGlassTimelineEntrySche
 export type BreakGlassTargetSummary = z.infer<typeof BreakGlassTargetSummarySchema>
 export type Notification = z.infer<typeof NotificationSchema>
 export type NotificationList = z.infer<typeof NotificationListSchema>
+export type QuietHours = z.infer<typeof QuietHoursSchema>
 export type MailSettings = z.infer<typeof MailSettingsSchema>
 export type NotificationChannelKind = (typeof NOTIFICATION_CHANNEL_KINDS)[number]
 export type NotificationChannelView = z.infer<typeof NotificationChannelSchema>

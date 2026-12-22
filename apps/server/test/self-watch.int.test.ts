@@ -23,7 +23,12 @@ import {
   type OperationKind,
   processNextOperation,
 } from '@exponetdb/operations'
-import { applyAlertEvaluation, attemptDueDeliveries } from '@exponetdb/registry'
+import {
+  applyAlertEvaluation,
+  attemptDueDeliveries,
+  remindOfAlerts,
+  sendWeekly,
+} from '@exponetdb/registry'
 import {
   generateKeyringText,
   type Keyring,
@@ -556,21 +561,27 @@ describe('a job that did not get through', () => {
   })
 })
 
-describe('the alarm path', () => {
-  const condition = (key: string): WatchCondition => ({
-    code: 'operations_stuck',
-    key,
-    severity: 'critical',
-    subject: { kind: 'installation' },
-    title: 'ExponetDB does not work on its requests.',
-    cause: 'A request waits for a worker.',
-    consequence: 'Nothing that was asked for starts.',
-    nextStep: 'Look at the worker.',
-  })
-  const raise = (...conditions: WatchCondition[]) =>
-    applyAlertEvaluation(worker(), systemClock, { conditions, undecided: new Set() })
+const condition = (
+  key: string,
+  severity: WatchCondition['severity'] = 'critical',
+): WatchCondition => ({
+  code: 'operations_stuck',
+  key,
+  severity,
+  subject: { kind: 'installation' },
+  title: `ExponetDB does not work on its requests (${key}).`,
+  cause: 'A request waits for a worker.',
+  consequence: 'Nothing that was asked for starts.',
+  nextStep: 'Look at the worker.',
+})
+const raise = (...conditions: WatchCondition[]) =>
+  applyAlertEvaluation(worker(), systemClock, { conditions, undecided: new Set() })
 
+describe('the alarm path', () => {
   it('gives a receiver that does not answer one attempt per run', async () => {
+    // Three rounds, so three messages.
+    await raise(condition('one'))
+    await raise(condition('one'), condition('two'))
     await raise(condition('one'), condition('two'), condition('three'))
     const run = await attemptDueDeliveries(worker(), keyring, {
       mail: noMail,
@@ -783,6 +794,170 @@ describe('the alarm path', () => {
       ),
     )
     expect(await alarmPathWorks(worker())).toBe(false)
+  })
+})
+
+describe('fewer and better messages', () => {
+  const at = (iso: string) => ({ ...systemClock, nowMs: () => Date.parse(iso) })
+  const NIGHT = at('2027-01-05T02:00:00Z')
+  const MORNING = at('2027-01-05T06:00:00Z')
+  const round = (clock: typeof systemClock, ...conditions: WatchCondition[]) =>
+    applyAlertEvaluation(worker(), clock, { conditions, undecided: new Set() }, { clearSeconds: 0 })
+  /** Every alert as if it had been quiet for so long. */
+  const quietFor = (seconds: number) =>
+    db.asSuperuser((c) =>
+      c.query(
+        `UPDATE notify.alerts SET clear_since = clear_since - make_interval(secs => $1)
+          WHERE clear_since IS NOT NULL AND state = 'open'`,
+        [seconds],
+      ),
+    )
+
+  async function setQuietHours(quietHours: unknown) {
+    const list = await owner.browser.call('GET', '/api/v1/notification-channels')
+    const [channel] = list.body.items
+    await owner.reauth()
+    const path = `/api/v1/notification-channels/${channel.channelId}/change-plans`
+    await planAndApply(path, { quietHours })
+    await deliver()
+    const after = await owner.browser.call('GET', '/api/v1/notification-channels')
+    expect(after.body.items[0].quietHours).toEqual(quietHours)
+    return path
+  }
+
+  it('tells what began in one round as one message, critical first', async () => {
+    await raise(condition('low', 'warning'), condition('high'))
+    const [message, ...more] = await deliver()
+    expect(more).toEqual([])
+    expect(message).toMatchObject({ event: 'alert.summary', critical: 1, warnings: 1, over: 0 })
+    expect(message?.text).toMatch(/^Critical: .*\(high\).*Next step: .*\n\nWarning: .*\(low\)/)
+  })
+
+  it('stays within the size of a message with many long alerts', async () => {
+    const long = Array.from({ length: 30 }, (_, n) => ({
+      ...condition(`long-${n}`),
+      title: `${n} ${'"ä'.repeat(98)}`,
+      cause: 'ä'.repeat(600),
+      nextStep: '"'.repeat(600),
+    }))
+    await raise(...long)
+    const [message, ...more] = await deliver()
+    expect(more).toEqual([])
+    expect(message?.text).toMatch(/And \d+ more, in the Web App\.$/)
+  })
+
+  it('keeps warnings back in quiet hours and tells them together at the end', async () => {
+    const path = await setQuietHours({ from: '22:00', to: '06:30', timeZone: 'Europe/Berlin' })
+    const night = [condition('a', 'warning'), condition('b', 'warning')]
+    await round(NIGHT, ...night)
+    expect(await deliver()).toEqual([])
+    // People who look into the Web App see them at once.
+    expect(await openCodes()).toHaveLength(2)
+    // One of them ends in the same night.
+    await round(NIGHT, condition('a', 'warning'))
+    await round(NIGHT, condition('a', 'warning'))
+    expect(await deliver()).toEqual([])
+    // 07:00 in Berlin.
+    await round(MORNING, condition('a', 'warning'))
+    const [message, ...more] = await deliver()
+    expect(more).toEqual([])
+    expect(message).toMatchObject({ event: 'alert.summary', critical: 0, warnings: 1, over: 1 })
+    expect(message?.text).toMatch(/\(a\)[\s\S]*Over: .*\(b\)/)
+    await round(MORNING, condition('a', 'warning'))
+    expect(await deliver()).toEqual([])
+
+    // A critical alert goes out at night, with what waited, and so does its end.
+    await round(NIGHT, condition('a', 'warning'), condition('c', 'warning'))
+    expect(await deliver()).toEqual([])
+    await round(NIGHT, condition('a', 'warning'), condition('c', 'warning'), condition('d'))
+    expect((await deliver()).map((m) => m.event)).toEqual(['alert.summary'])
+    await round(NIGHT, condition('a', 'warning'), condition('c', 'warning'))
+    await round(NIGHT, condition('a', 'warning'), condition('c', 'warning'))
+    expect((await deliver()).map((m) => m.event)).toEqual(['alert.resolved'])
+    // A warning that rises is critical.
+    await round(NIGHT, condition('a'), condition('c', 'warning'))
+    expect((await deliver()).map((m) => m.event)).toEqual(['alert.escalated'])
+
+    await owner.reauth()
+    const refused = await owner.browser.call('POST', path, {
+      quietHours: { from: '22:00', to: '06:00', timeZone: 'Europe/Nowhere' },
+    })
+    expect(refused.status, refused.text).toBe(422)
+    await setQuietHours(null)
+  })
+
+  it('an alert that comes and goes stays open for longer instead of ringing each time', async () => {
+    const flapping = condition('flapping')
+    const events = async () => (await deliver()).map((m) => m.event)
+    await raise(flapping)
+    await raise()
+    await quietFor(121)
+    await raise()
+    expect(await events()).toEqual(['alert.opened', 'alert.resolved'])
+    // The second time within a day: 10 minutes.
+    await raise(flapping)
+    await raise()
+    await quietFor(121)
+    await raise()
+    expect(await events()).toEqual(['alert.opened'])
+    // It is back: the same alert, nobody is told again.
+    await raise(flapping)
+    expect(await events()).toEqual([])
+    await raise()
+    await quietFor(601)
+    await raise()
+    expect(await events()).toEqual(['alert.resolved'])
+  })
+
+  it('reminds of a critical alert until somebody acknowledges it', async () => {
+    const remind = (...afterSeconds: [number, number, number]) =>
+      remindOfAlerts(worker(), systemClock, { afterSeconds })
+    await raise(condition('open'), condition('low', 'warning'))
+    await deliver()
+    expect(await remindOfAlerts(worker(), systemClock)).toBe(0)
+    expect(await remind(0, 3600, 3600)).toBe(1)
+    const [reminder, ...more] = await deliver()
+    expect(more).toEqual([])
+    expect(reminder?.event).toBe('alert.reminder')
+    expect(reminder?.text).toMatch(
+      /^Nobody has acknowledged this yet\..*Next step: .*acknowledge it/,
+    )
+    // The next one is due only after its own pause.
+    expect(await remind(0, 3600, 3600)).toBe(0)
+    expect(await remind(3600, 0, 3600)).toBe(1)
+    await deliver()
+
+    const inbox = await owner.browser.call('GET', '/api/v1/me/notifications')
+    const mine = inbox.body.items.find(
+      (n: { kind: string; subject: { alert?: { title: string } } }) =>
+        n.kind === 'installation.alert' && n.subject.alert?.title.includes('(open)'),
+    )
+    const acknowledged = await owner.browser.call(
+      'POST',
+      `/api/v1/me/notifications/${mine.notificationId}/acknowledge`,
+      {},
+    )
+    expect(acknowledged.status, acknowledged.text).toBe(200)
+    expect(await remind(0, 0, 0)).toBe(0)
+  })
+
+  it('says once a week that all is well, or what is open', async () => {
+    const week = 7 * 24 * HOUR
+    const later = (ms: number) => ({ ...systemClock, nowMs: () => Date.now() + ms })
+    // The week the channel was added in has no message yet.
+    expect(await sendWeekly(worker(), later(-week))).toBe(0)
+    expect(await sendWeekly(worker(), later(2 * week))).toBe(1)
+    expect(await sendWeekly(worker(), later(2 * week))).toBe(0)
+    const [well] = await deliver()
+    expect(well).toMatchObject({ event: 'notify.weekly', open: 0 })
+    expect(well?.text).toMatch(/^All is well: [\s\S]* comes on Monday, \d+ \w+ \d{4}\./)
+
+    await raise(condition('open'))
+    await deliver()
+    expect(await sendWeekly(worker(), later(3 * week))).toBe(1)
+    const [open] = await deliver()
+    expect(open).toMatchObject({ event: 'notify.weekly', open: 1 })
+    expect(open?.text).toContain('Critical: ExponetDB does not work on its requests (open).')
   })
 })
 

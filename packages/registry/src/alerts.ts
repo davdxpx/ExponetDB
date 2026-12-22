@@ -1,15 +1,16 @@
 import type { AlertCode, InstallationAlert } from '@exponetdb/contracts'
 import type { ControlStore, Queryable } from '@exponetdb/control-store'
-import { type AlertId, type Clock, newId } from '@exponetdb/kernel'
+import { type Clock, newId } from '@exponetdb/kernel'
+import { ALERT_COLUMNS, type AlertEvent, alertOf, noteAlert, tellAlerts } from './alert-messages.ts'
 import { holdRows } from './holds.ts'
-import { ownersAndAdmins, queueExternal, recordInProduct } from './notify.ts'
+import { ownersAndAdmins, recordInProduct } from './notify.ts'
 
 /**
  * The alerts of the self-watch (self-monitoring, 2026-12; self-observability.md
  * §8). The worker evaluates what fails now; this module keeps one open alert
  * per condition and announces its opening, a rise of its severity and its end:
- * an in-product notification to every owner and admin and a delivery on every
- * enabled external channel, in the transaction that changes the alert.
+ * an in-product notification to every owner and admin, and one message on every
+ * enabled external channel (alert-messages.ts), in the transaction that changes the alert.
  *
  * Nothing here is audited on purpose: an alert must still go out while the
  * audit chain cannot be written.
@@ -38,6 +39,11 @@ export interface AlertEvaluation {
 
 /** How long a condition must be gone before its alert ends, so one good answer is no all-clear. */
 export const ALERT_CLEAR_SECONDS = 120
+/**
+ * The same for an alert that comes and goes: by how often it opened within 24 hours, this time
+ * included. It stays open then instead of raising a new alarm each time.
+ */
+const CLEAR_SECONDS_BY_OPENINGS = [ALERT_CLEAR_SECONDS, 600, 1800, 3600] as const
 
 export interface AlertRound {
   readonly opened: number
@@ -45,42 +51,15 @@ export interface AlertRound {
   readonly resolved: number
 }
 
-const TS = (column: string) =>
-  `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
-
-const COLUMNS = `alert_id, code, severity, title, cause, consequence, next_step,
-  ${TS('opened_at')} AS opened_at, ${TS('resolved_at')} AS resolved_at`
-
-function alertOf(row: Awaited<ReturnType<Queryable['query']>>['rows'][number]): InstallationAlert {
-  return {
-    alertId: row.text('alert_id') as AlertId,
-    code: row.text('code'),
-    severity: row.text('severity') as InstallationAlert['severity'],
-    title: row.text('title'),
-    cause: row.text('cause'),
-    consequence: row.text('consequence'),
-    nextStep: row.text('next_step'),
-    openedAt: row.text('opened_at'),
-    resolvedAt: row.textOrNull('resolved_at'),
-  }
-}
-
 /** The open alerts, critical first, then newest first. */
 export async function listOpenAlerts(q: Queryable, limit = 100): Promise<InstallationAlert[]> {
   const { rows } = await q.query(
     'registry.alerts.open',
-    `SELECT ${COLUMNS} FROM notify.alerts WHERE state = 'open'
+    `SELECT ${ALERT_COLUMNS} FROM notify.alerts WHERE state = 'open'
       ORDER BY (severity = 'critical') DESC, opened_at DESC, alert_id DESC LIMIT $1`,
     [limit],
   )
   return rows.map(alertOf)
-}
-
-/** One message in words, ready for a chat or a mail (the webhook's `text`). */
-export function alertText(event: string, alert: InstallationAlert): string {
-  return event === 'alert.resolved'
-    ? `Over: ${alert.title}`
-    : `${alert.title} ${alert.cause} ${alert.consequence} Next step: ${alert.nextStep}`
 }
 
 /**
@@ -119,14 +98,18 @@ export async function applyAlertEvaluation(
     const { rows } = await tx.query(
       'registry.alerts.lock_open',
       `SELECT alert_id, dedup_key, severity, clear_since IS NOT NULL AS clearing,
-              coalesce(clear_since <= clock_timestamp() - make_interval(secs => $1), false) AS over
-         FROM notify.alerts WHERE state = 'open' ORDER BY alert_id FOR UPDATE`,
-      [options.clearSeconds ?? ALERT_CLEAR_SECONDS],
+              coalesce(clear_since <= clock_timestamp() - make_interval(secs => ($1::int[])[least(
+                (SELECT count(*) FROM notify.alerts b
+                  WHERE b.dedup_key = a.dedup_key AND b.opened_at > a.opened_at - interval '24 hours'),
+                cardinality($1::int[]))]), false) AS over
+         FROM notify.alerts a WHERE state = 'open' ORDER BY alert_id FOR UPDATE`,
+      [
+        options.clearSeconds === undefined
+          ? [...CLEAR_SECONDS_BY_OPENINGS]
+          : [options.clearSeconds],
+      ],
     )
-    const announce = async (
-      event: 'alert.opened' | 'alert.escalated' | 'alert.resolved',
-      alert: InstallationAlert,
-    ) => {
+    const announce = async (event: AlertEvent, alert: InstallationAlert) => {
       await recordInProduct(tx, hold, clock, {
         kind: event === 'alert.resolved' ? 'installation.alert_resolved' : 'installation.alert',
         recipients: people,
@@ -144,12 +127,7 @@ export async function applyAlertEvaluation(
           alert,
         },
       })
-      await queueExternal(tx, hold, clock, {
-        event,
-        grantId: null,
-        activationId: null,
-        payload: { text: alertText(event, alert), alert: { ...alert } },
-      })
+      await noteAlert(tx, alert.alertId, event)
     }
     let opened = 0
     let escalated = 0
@@ -167,10 +145,10 @@ export async function applyAlertEvaluation(
         const { rows: changed } = await tx.query(
           'registry.alerts.clear',
           undecided
-            ? `UPDATE notify.alerts SET clear_since = NULL WHERE alert_id = $1 RETURNING ${COLUMNS}`
+            ? `UPDATE notify.alerts SET clear_since = NULL WHERE alert_id = $1 RETURNING ${ALERT_COLUMNS}`
             : row.bool('over')
-              ? `UPDATE notify.alerts SET state = 'resolved' WHERE alert_id = $1 RETURNING ${COLUMNS}`
-              : `UPDATE notify.alerts SET clear_since = clock_timestamp() WHERE alert_id = $1 RETURNING ${COLUMNS}`,
+              ? `UPDATE notify.alerts SET state = 'resolved' WHERE alert_id = $1 RETURNING ${ALERT_COLUMNS}`
+              : `UPDATE notify.alerts SET clear_since = clock_timestamp() WHERE alert_id = $1 RETURNING ${ALERT_COLUMNS}`,
           [alertId],
         )
         if (!undecided && row.bool('over') && changed[0] !== undefined) {
@@ -184,7 +162,7 @@ export async function applyAlertEvaluation(
           'registry.alerts.escalate',
           `UPDATE notify.alerts SET severity = 'critical', title = $2, cause = $3, consequence = $4,
                   next_step = $5, clear_since = NULL
-            WHERE alert_id = $1 RETURNING ${COLUMNS}`,
+            WHERE alert_id = $1 RETURNING ${ALERT_COLUMNS}`,
           [alertId, condition.title, condition.cause, condition.consequence, condition.nextStep],
         )
         if (changed[0] !== undefined) {
@@ -206,7 +184,7 @@ export async function applyAlertEvaluation(
         `INSERT INTO notify.alerts (alert_id, code, dedup_key, severity, subject_kind, subject_id,
            title, cause, consequence, next_step)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-         ON CONFLICT (dedup_key) WHERE state = 'open' DO NOTHING RETURNING ${COLUMNS}`,
+         ON CONFLICT (dedup_key) WHERE state = 'open' DO NOTHING RETURNING ${ALERT_COLUMNS}`,
         [
           newId('alr', clock.nowMs()),
           c.code,
@@ -225,6 +203,8 @@ export async function applyAlertEvaluation(
         await announce('alert.opened', alertOf(inserted[0]))
       }
     }
+    // Also what waited for the end of quiet hours.
+    await tellAlerts(tx, clock)
     return { opened, escalated, resolved }
   })
 }

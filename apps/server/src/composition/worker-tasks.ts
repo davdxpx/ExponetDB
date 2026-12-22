@@ -45,8 +45,10 @@ import {
   attemptDueDeliveries,
   callHeartbeats,
   channelWork,
+  remindOfAlerts,
   runBreakGlassLifecycle,
   sendMail,
+  sendWeekly,
   webhookFetch,
 } from '@exponetdb/registry'
 import { type Keyring, rewrapBatch } from '@exponetdb/secrets'
@@ -293,6 +295,7 @@ const ALARM_PATH: readonly string[] = [
   SELF_WATCH,
   DELIVERY,
   'notify.heartbeat',
+  'notify.reminders',
   'backups.catalog_refresh',
 ]
 
@@ -488,6 +491,18 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
       if (run.failed > 0) {
         ctx.runtime.logger.warn('notify.heartbeat_failed', { failed: run.failed })
       }
+      return undefined
+    },
+  },
+  {
+    // Reminders of critical alerts nobody acknowledged, and the weekly message (§8.3): it says that
+    // the watch and the delivery work, so it waits while they do not.
+    name: 'notify.reminders',
+    intervalSeconds: MINUTE,
+    run: async (ctx) => {
+      await remindOfAlerts(ctx.store, ctx.runtime.clock)
+      if (!(await alarmPathWorks(ctx.store))) return 'alarm_path_not_working'
+      await sendWeekly(ctx.store, ctx.runtime.clock)
       return undefined
     },
   },

@@ -1,0 +1,18 @@
+schema: exponetdb.migration/v1
+id: 01MAFBW0VS550PCEZC84FQGH73
+name: alert-calm
+description: |
+  Self-monitoring (self-observability.md §8.3, 2026-12): quiet hours of a
+  notification channel, alerts that wait for them to end or are told together,
+  reminders of a critical alert nobody acknowledged, and the weekly message.
+  Additive: new columns that are empty or zero on every existing row, two new
+  tables, two indexes.
+dependsOn:
+  - 01MAF1R34SA88EGTNS0TRTJZ5F
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql
