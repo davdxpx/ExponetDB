@@ -790,9 +790,8 @@ func TestRestoreDiscard(t *testing.T) {
 	if data, err := os.ReadFile(outside + "/keep"); err != nil || string(data) != "keep" {
 		t.Fatal("the removal followed a symlink")
 	}
-	// The status of a stopped cluster was asked as the engine user (when the
-	// test runs as root; otherwise the test user owns everything).
-	if ctl := b.run.find(SystemdRun, "pg_ctl status -D "+scratch); len(ctl) != 1 && b.uid != b.h.rootUID() {
+	// The status of a stopped cluster was asked as the engine user.
+	if ctl := b.run.find(SystemdRun, "pg_ctl status -D "+scratch); len(ctl) != 1 {
 		t.Fatalf("%v", ctl)
 	}
 	if r := discard(runA); boolOf(r, "removed") {
@@ -842,6 +841,35 @@ func TestRestoreDiscardStopsAServerNamedThroughALink(t *testing.T) {
 	b.mustCall(OpRestoreDiscard, b.job("restore.discard", canon.Object{{Name: "runId", Value: canon.String(runA)}}))
 	if ctl := b.run.find(SystemdRun, "pg_ctl"); len(ctl) == 0 {
 		t.Fatal("the copy's server was not stopped")
+	}
+}
+
+// Only pg_ctl's own "no server running" says so: a status that did not run says nothing about a
+// server that was just seen on the copy, before the stop as after it.
+func TestRestoreDiscardKeepsACopyWhoseServerCannotBeAsked(t *testing.T) {
+	for name, codes := range map[string][]int{"before the stop": {203}, "after the stop": {0, 4}} {
+		b := newBackupEnv(t)
+		b.mustCall(OpRestoreExecute, b.job("restore.execute", restoreJobArgs(runA, 55402)))
+		scratch := b.root + "/var/lib/exponetdb-node-engine/scratch/" + runA
+		writeFile(t, scratch+"/PG_VERSION", "17\n", 0o600)
+		writeFile(t, scratch+"/postmaster.pid", "4711\n"+scratch+"\n", 0o600)
+		writeFile(t, b.root+"/proc/4711/cmdline", "/usr/lib/postgresql/17/bin/postgres\x00-D\x00"+scratch+"\x00", 0o600)
+		b.setUnit(UnitName(runA), "failed")
+		asked := 0
+		b.run.fn = func(c Command) (Output, error) {
+			if c.Path == SystemdRun && strings.Contains(strings.Join(c.Args, " "), "pg_ctl status") {
+				asked++
+				return Output{ExitCode: codes[asked-1]}, nil
+			}
+			return b.answer(c)
+		}
+		b.mustRefuse(OpRestoreDiscard, b.job("restore.discard", canon.Object{{Name: "runId", Value: canon.String(runA)}}), CodeFailed)
+		if asked != len(codes) {
+			t.Fatalf("%s: asked %d times", name, asked)
+		}
+		if _, err := os.Stat(scratch + "/PG_VERSION"); err != nil {
+			t.Fatalf("%s: the copy was touched: %v", name, err)
+		}
 	}
 }
 
