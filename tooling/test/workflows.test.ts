@@ -106,7 +106,7 @@ describe('ci.yml', () => {
         expect.any(String),
       ])
     }
-    expect(job).toContain('FILTER: $' + '{{ matrix.filter }}')
+    expect(job).toContain('PACKAGES: $' + '{{ matrix.filter }}')
     expect(job).toContain('bun run test:integration "$' + '{filter[@]}"')
     // The packed CLI runs in one part.
     expect(job.match(/^ {12}cli: true$/gm)).toHaveLength(1)

@@ -360,9 +360,9 @@ jobs:
 
       - name: Integration tests against PostgreSQL 17 and the managed-target matrix
         env:
-          FILTER: ${{ matrix.filter }}
+          PACKAGES: ${{ matrix.filter }}
         run: |
-          read -ra filter <<<"$FILTER"
+          read -ra filter <<<"$PACKAGES"
           bun run test:integration "${filter[@]}"
 
       # Order §60 and §68: the packed CLI, installed outside the monorepo from
