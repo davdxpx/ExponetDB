@@ -122,10 +122,21 @@ Trigger: Control Plane `down` (every role not ready with
    (`ALTER ROLE restore_admin_20261102_1530 NOLOGIN`, as a superuser of the
    platform) and record its name in the incident.
 3. **Integrity.** `control-store status` must be `current`; `audit verify`
-   must pass; compare the latest exported checkpoint (bucket) with the
-   restored chain: `audit verify --from-checkpoint <seq>` for the newest
-   exported checkpoint whose sequence exists in the restore. Events after the
-   dump are lost; record the gap as part of the incident. **[DECIDED]**
+   must pass. Note the last sequence of the restored chain (`lastSeq` of
+   `audit verify`), **before** a role starts and writes new events. Then compare
+   it with the exported checkpoints: `audit verify-copies` in a one-off
+   container of the worker's image, with the worker's environment and export
+   mount, and `EXPONETDB_CONTROL_STORE_URL` pointing at the restored database
+   (the worker itself stays stopped until step 5). If it passes, no exported
+   checkpoint was lost: set nothing. Otherwise the first copy it names must
+   lie after that last sequence and be `event_missing`; anything else is a
+   security incident (RB-12). Events after the dump are lost; record the gap
+   as part of the incident, and set `EXPONETDB_AUDIT_ACCEPTED_GAPS` for the
+   worker to
+   `<last restored sequence + 1>-<sequence of the newest exported checkpoint>`
+   (its file name). Keep the gaps of earlier restores; where two overlap,
+   write one that covers both. `audit verify-copies` must then pass; without the setting
+   the audit check stays failed. **[DECIDED]**
    (VC-143) checkpoints are made and exported **hourly** (`audit.checkpoint`):
    the newest exported checkpoint proves the chain up to its sequence and
    time, the restored head says where the dump ended, and the events between

@@ -14,8 +14,9 @@ that writes, checks, anchors and prunes the chain.
 | `chain.ts` | the chain hash `ac1` (frozen from the first stored event; golden vectors `tooling/golden/audit-chain.json`), genesis value `ac1:genesis:<installation id>` |
 | `writer.ts` | `appendAuditEvent(tx, input)`: validates `exponetdb.audit/v1`, appends in the caller's transaction under the chain lock (`audit_event_invalid`, `audit_append_failed`) |
 | `verify.ts` | `verifyAuditChain`: read-only recomputation from genesis, a checkpoint or a retention boundary; reports the first failing `seq` and a reason |
+| `archive.ts` | `verifyAgainstArchive`: compares the chain with the exported checkpoint copies, the only check that also finds a consistent rewrite or a removed end |
 | `checkpoints.ts` | checkpoints of the chain head, export of pending checkpoints (oldest first, stops at the first failure, records each export), export state |
-| `export/` | checkpoint documents (`exponetdb.audit-checkpoint/v1`, canonical JSON), a file sink and an S3-compatible sink (Signature Version 4 without an SDK, `If-None-Match: *`, optional object lock) |
+| `export/` | checkpoint documents (`exponetdb.audit-checkpoint/v1`, canonical JSON), a file sink (a copy appears only when complete) and an S3-compatible sink (Signature Version 4 without an SDK, `If-None-Match: *`, optional object lock) |
 | `pseudonym.ts` | keyed pseudonyms (`hmac-sha256:`) for IP addresses and user agents; the key is supplied by the composition root, never stored in audit rows |
 | `retention.ts` | the `retention.audit` setting (default `permanent`, at least 400 days), partition upkeep, `exponetdb audit prune` (one partition and its `retention.pruned` event per transaction) |
 
@@ -38,8 +39,8 @@ command-line wiring (`apps/server`).
 - The database recomputes `ac1` for every insert and refuses a gap, a fork,
   a forged hash, mismatching query columns and time running backwards
   (`EXA02` to `EXA04`), whatever the writer does.
-- Exported checkpoints detect a consistent rewrite by a superuser or the
-  owner; export credentials are held in memory and never appear in errors.
+- The comparison with the exported checkpoints detects a consistent rewrite by
+  a superuser or the owner; export credentials are held in memory and never appear in errors.
 - Events carry identity ids and pseudonymous labels, never names, e-mail
   addresses, raw IPs or user agents; `reason` is untrusted and capped.
 
@@ -47,7 +48,8 @@ command-line wiring (`apps/server`).
 
 An audit append failure fails the audited change (same transaction). An
 export failure never blocks writes: it is reported, retried on the next run
-and blocks retention. Verification is read-only and has no repair mode. An
+and blocks retention. Copies that cannot be read are an error, never an empty
+list. Verification is read-only and has no repair mode. An
 invalid retention setting prunes nothing.
 
 ## Tests

@@ -1,12 +1,17 @@
 import {
+  type AcceptedGap,
+  type ArchiveVerification,
   appendAuditEvent,
-  type CheckpointExporter,
+  type CheckpointArchive,
+  CheckpointExportError,
   checkpointExportState,
   createCheckpoint,
   ensureAuditPartitions,
   exportPendingCheckpoints,
   fileCheckpointExporter,
+  RECENT_COPIES,
   s3CheckpointExporter,
+  verifyAgainstArchive,
   verifyAuditChain,
 } from '@exponetdb/audit'
 import { expireRoleBindings, oauth, pruneAuthState } from '@exponetdb/auth'
@@ -51,7 +56,8 @@ export interface TaskContext {
   readonly runtime: Runtime
   readonly keyring: Keyring
   readonly installationId: InstallationId
-  readonly exporter: CheckpointExporter | undefined
+  readonly exporter: CheckpointArchive | undefined
+  readonly acceptedGaps?: readonly AcceptedGap[]
   readonly state: WorkerTaskState
   /** Wave 4: credential verification, health sampling, scheduled drift checks, sample partitions. */
   readonly observation?: ObservationTasks
@@ -64,7 +70,6 @@ export interface TaskContext {
 
 export interface WorkerTaskState {
   lastExportError: string | undefined
-  lastVerification: { readonly scope: 'incremental' | 'full'; readonly ok: boolean } | undefined
 }
 
 interface TaskDefinition {
@@ -93,7 +98,7 @@ export function taskBudgetSeconds(task: string): number {
   return TASK_BUDGET_SECONDS[task] ?? 15 * MINUTE
 }
 
-export function checkpointExporter(config: AuditExportConfig): CheckpointExporter | undefined {
+export function checkpointExporter(config: AuditExportConfig): CheckpointArchive | undefined {
   switch (config.kind) {
     case 'none':
       return undefined
@@ -116,7 +121,13 @@ async function exportCheckpoints(ctx: TaskContext): Promise<string | undefined> 
   if (ctx.exporter === undefined) {
     return 'export_unconfigured'
   }
-  const run = await exportPendingCheckpoints(ctx.store, ctx.installationId, ctx.exporter)
+  const run = await exportPendingCheckpoints(
+    ctx.store,
+    ctx.installationId,
+    ctx.exporter,
+    undefined,
+    ctx.acceptedGaps,
+  )
   if (run.failed !== undefined) {
     ctx.state.lastExportError = 'export_failed'
     ctx.runtime.logger.warn('audit.checkpoint_export_failed', {
@@ -145,10 +156,9 @@ async function verify(
     ...(fromCheckpointSeq === undefined ? {} : { fromCheckpointSeq }),
     ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
   })
-  const ok = result.ok || (!result.ok && result.reason === 'empty_chain')
-  ctx.state.lastVerification = { scope, ok }
-  verifiedGauge(ctx).set({ scope }, ok ? 1 : 0)
-  if (!ok && !result.ok) {
+  const record = (ok: boolean) => verifiedGauge(ctx).set({ scope }, ok ? 1 : 0)
+  if (!result.ok && result.reason !== 'empty_chain') {
+    record(false)
     ctx.runtime.logger.error('audit.chain_verification_failed', {
       seq: result.firstFailingSeq,
       reason: result.reason,
@@ -156,7 +166,52 @@ async function verify(
     })
     throw new TaskFailure(result.reason)
   }
+  if (ctx.exporter !== undefined) {
+    try {
+      await verifyCopies(ctx, ctx.exporter, scope)
+    } catch (error) {
+      if (error instanceof TaskFailure && error.reason !== 'lease_lost') record(false)
+      throw error
+    }
+  }
+  record(true)
   return undefined
+}
+
+/**
+ * The chain against its checkpoint copies outside the database (audit.md §4.5): hourly the newest
+ * ones, daily all. Copies that cannot be read prove nothing, so the check fails then too. The
+ * daily check walks the whole chain first, so after a failure here it runs again hourly only.
+ */
+async function verifyCopies(
+  ctx: TaskContext,
+  archive: CheckpointArchive,
+  scope: 'incremental' | 'full',
+): Promise<void> {
+  const retrySeconds = scope === 'full' ? HOUR : undefined
+  let result: ArchiveVerification
+  try {
+    result = await verifyAgainstArchive(ctx.store, ctx.installationId, archive, {
+      ...(scope === 'incremental' ? { newest: RECENT_COPIES } : {}),
+      ...(ctx.acceptedGaps === undefined ? {} : { acceptedGaps: ctx.acceptedGaps }),
+      ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+    })
+  } catch (error) {
+    if (!(error instanceof CheckpointExportError)) throw error
+    ctx.runtime.logger.warn('audit.checkpoint_copies_unreadable', {
+      reason: error.detailCode,
+      check: scope,
+    })
+    throw new TaskFailure('checkpoint_copies_unreadable', retrySeconds)
+  }
+  if (!result.ok) {
+    ctx.runtime.logger.error('audit.checkpoint_copies_differ', {
+      seq: result.firstFailingSeq,
+      reason: result.detail,
+      check: scope,
+    })
+    throw new TaskFailure(result.reason, retrySeconds)
+  }
 }
 
 const operationalSetters = new WeakMap<
@@ -481,6 +536,7 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
         }
         let outcome: 'succeeded' | 'failed' | 'skipped' = 'succeeded'
         let reason: string | null = null
+        let retrySeconds: number | undefined
         // STB-08: the lease is renewed while the task runs, so no other worker runs it a second
         // time; past its budget the overrun is logged once (readiness reports it as well).
         const started = performance.now()
@@ -514,13 +570,16 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
         } catch (error) {
           outcome = 'failed'
           reason = error instanceof TaskFailure ? error.reason : 'task_failed'
+          retrySeconds = error instanceof TaskFailure ? error.retrySeconds : undefined
           ctx.runtime.logger.warn('maintenance.task_failed', { task: task.name, reason })
         } finally {
           clearInterval(renewal)
         }
         runs.inc({ task: task.name, outcome })
         const next =
-          outcome === 'failed' ? Math.min(task.intervalSeconds, 5 * MINUTE) : task.intervalSeconds
+          outcome === 'failed'
+            ? Math.min(task.intervalSeconds, retrySeconds ?? 5 * MINUTE)
+            : task.intervalSeconds
         await finishTask(ctx.store, task.name, workerId, outcome, reason, next)
       }
     } catch (error) {
@@ -550,6 +609,8 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
   }
 }
 
+const VERIFY_TASKS: readonly string[] = ['audit.verify_incremental', 'audit.verify_full']
+
 /** Worker readiness: degraded while checkpoints are not exported or verification failed. */
 export function workerChecks(ctx: TaskContext): readonly HealthCheck[] {
   return [
@@ -570,8 +631,14 @@ export function workerChecks(ctx: TaskContext): readonly HealthCheck[] {
     {
       name: 'audit_chain',
       severity: 'degrading',
+      // From the recorded outcomes: neither a passing hourly check nor a restart of the worker
+      // hides a failed full one.
       run: async () =>
-        ctx.state.lastVerification?.ok === false ? warn('audit_chain_unverified') : pass(),
+        (await taskStates(ctx.store)).some(
+          (t) => VERIFY_TASKS.includes(t.task) && t.lastOutcome === 'failed',
+        )
+          ? warn('audit_chain_unverified')
+          : pass(),
     },
     {
       name: 'maintenance',

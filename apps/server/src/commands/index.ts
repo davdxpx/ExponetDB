@@ -3,6 +3,7 @@ import { bootstrapOwnerCommand, recoverOwnerCommand } from '../composition/acces
 import {
   auditPrune,
   auditVerify,
+  auditVerifyCopies,
   bootstrapSql,
   CommandRefused,
   keyringAddKey,
@@ -85,6 +86,8 @@ Node agent PKI (login exdb_worker, once per installation):
 
 Audit:
   audit verify [--from-checkpoint <seq>]   read-only recomputation of the chain
+  audit verify-copies                      the chain against every exported checkpoint copy
+                                           (in the worker container, with its configuration)
   audit prune [--max-partitions <n>]       retention (login exdb_audit_maint)
 
 Other:
@@ -442,6 +445,13 @@ async function audit(sub: string | undefined, rest: readonly string[], io: Io): 
         commandRuntime(io, config, config.logLevel),
         positiveInt(f.get('--from-checkpoint'), undefined),
       )
+      json(io, result)
+      return result.ok ? 0 : 1
+    }
+    case 'verify-copies': {
+      flags(rest, [])
+      const config = workerConfig(io.env)
+      const result = await auditVerifyCopies(config, commandRuntime(io, config, config.logLevel))
       json(io, result)
       return result.ok ? 0 : 1
     }

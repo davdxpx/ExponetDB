@@ -1,4 +1,11 @@
 export {
+  type ArchiveMismatch,
+  type ArchiveOptions,
+  type ArchiveVerification,
+  RECENT_COPIES,
+  verifyAgainstArchive,
+} from './archive.ts'
+export {
   AC1_DOMAIN,
   AC1_HASH,
   AUDIT_EVENT_OPTIONAL,
@@ -11,7 +18,9 @@ export {
   isGenesis,
 } from './chain.ts'
 export {
+  type AcceptedGap,
   type Checkpoint,
+  type CheckpointArchive,
   type CheckpointDocument,
   type CheckpointExporter,
   type CheckpointExportState,
@@ -22,11 +31,8 @@ export {
   type ExportRun,
   exportPendingCheckpoints,
 } from './checkpoints.ts'
-export {
-  CheckpointExportError,
-  checkpointBytes,
-  checkpointKey,
-} from './export/document.ts'
+export { checkpointBytes, checkpointKey } from './export/document.ts'
+export { CheckpointExportError } from './export/error.ts'
 export { fileCheckpointExporter } from './export/file.ts'
 export {
   type S3ExporterOptions,
