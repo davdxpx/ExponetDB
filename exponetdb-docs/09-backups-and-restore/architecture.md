@@ -80,7 +80,7 @@ Rules:
 | `restores` (`rst_`) | source (backup or point in time), destination, purpose (`drill`, `recovery`, `clone`), plan, timings per phase, verification results, disposal |
 
 The mirror is refreshed by `backup.list@1` after every backup job and on a
-schedule (the worker's `backups.catalog_refresh`, every 5 minutes, OD-73). A mirror entry without an engine catalog entry is a finding
+schedule (the worker's `backups.catalog_refresh`, every 4 minutes, OD-73). A mirror entry without an engine catalog entry is a finding
 (finding `backup_catalog_divergence`), never silently trusted.
 
 ## 4. Freshness, RPO and RTO as measured values

@@ -74,7 +74,7 @@ ExponetDB start runs either.
    `adopted_observed`, state `observing`, revision 1.
 4. **Observe.** A catalog refresh runs on request:
    `exponetdb backup refresh <cluster>` (or the Web App's refresh, or
-   `POST /clusters/{id}/backups/refresh`), and **[DECIDED]** (OD-73) every 5
+   `POST /clusters/{id}/backups/refresh`), and **[DECIDED]** (OD-73) every 4
    minutes as the worker's own operation (`backups.catalog_refresh`,
    [`architecture.md` §5](./architecture.md#5-operations)). A mirror
    older than 30 minutes (the node was offline, every refresh failed) keeps

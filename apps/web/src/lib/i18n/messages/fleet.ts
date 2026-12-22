@@ -121,6 +121,8 @@ export const fleetMessages = {
   'fleet.cp.unobserved.body':
     'ExponetDB could not observe these components. They are not healthy: nothing is known about them.',
   'fleet.cp.unobserved.row': '{component}: {reason}',
+  'fleet.cp.alerts': 'Open alerts',
+  'fleet.cp.alerts.since': 'Since {at}',
   'fleet.cp.none': 'The server listed no component.',
   // Health words (targets list and overview).
   'health.healthy': 'Healthy',

@@ -1,6 +1,15 @@
 /** The keyring type the connector and the excused-value key take (from the secrets package). */
 export type { Keyring } from '@exponetdb/secrets'
 export {
+  ALERT_CLEAR_SECONDS,
+  type AlertCondition,
+  type AlertEvaluation,
+  type AlertRound,
+  alertText,
+  applyAlertEvaluation,
+  listOpenAlerts,
+} from './alerts.ts'
+export {
   applyRegistryPlan,
   BREAK_GLASS_USE_PROOF_SECONDS,
   type RegistryAcceptContext,

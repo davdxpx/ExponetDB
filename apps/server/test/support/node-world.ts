@@ -436,7 +436,12 @@ export interface SimulatedNode {
   readonly presented: Presented
   /** The jobs the node claimed, in order (capability keys). */
   readonly claimed: string[]
-  heartbeat(): Promise<void>
+  /** While set, the node refuses every job with this reason before it starts one, as an agent does. */
+  refusing: 'journal_corrupt' | 'clock_untrusted' | undefined
+  heartbeat(report?: {
+    readonly lastErrors?: readonly string[]
+    readonly usedPercent?: number
+  }): Promise<void>
   /** Claims and answers jobs until stopped. */
   start(): void
   stop(): Promise<void>
@@ -553,7 +558,7 @@ export async function simulatedNode(
       journal: { inFlight: [] },
     }),
   )
-  const heartbeat = async () => {
+  const heartbeat: SimulatedNode['heartbeat'] = async (report = {}) => {
     await gateway.heartbeat(
       presented,
       HeartbeatRequestSchema.parse({
@@ -565,13 +570,20 @@ export async function simulatedNode(
           load1: 0.5,
           load5: 0.4,
           load15: 0.3,
-          mounts: [{ path: '/', usedBytes: 25, totalBytes: 100, inodesUsedPercent: 1 }],
+          mounts: [
+            {
+              path: '/',
+              usedBytes: report.usedPercent ?? 25,
+              totalBytes: 100,
+              inodesUsedPercent: 1,
+            },
+          ],
         },
         clusters: [],
         nodeCertificateExpiresAt: enrolled.certificateExpiresAt,
         clockSkewMs: 0,
         inFlightJobs: [],
-        agent: { queueSize: 0, bufferedResults: 0, lastErrors: [] },
+        agent: { queueSize: 0, bufferedResults: 0, lastErrors: [...(report.lastErrors ?? [])] },
       }),
     )
   }
@@ -590,6 +602,33 @@ export async function simulatedNode(
     const capability = envelope['capability']
     const key = isJsonObject(capability) ? `${capability['name']}@${capability['major']}` : '?'
     claimed.push(key)
+    if (node.refusing !== undefined) {
+      const refusal = {
+        jobId,
+        nodeId,
+        finishedAt: new Date().toISOString(),
+        outcome: 'rejected' as const,
+        rejectionReason: node.refusing,
+        result: null,
+        steps: [],
+        outputExcerpt: null,
+      }
+      const value = signResult(
+        nsk,
+        {
+          installationId: db.installationId,
+          nodeId,
+          jobId,
+          argsHash: String(envelope['argsHash']),
+        },
+        refusal,
+      )
+      await gateway.complete(presented, jobId, {
+        ...refusal,
+        nodeSignature: { alg: 'Ed25519' as const, value },
+      })
+      return
+    }
     await gateway.start(presented, jobId, { jobId, nodeId, startedAt: new Date().toISOString() })
     const args = isJsonObject(envelope['args']) ? envelope['args'] : {}
     const operationId = String(envelope['operationId'])
@@ -663,10 +702,11 @@ export async function simulatedNode(
       nodeSignature: { alg: 'Ed25519' as const, value },
     })
   }
-  return {
+  const node: SimulatedNode = {
     nodeId,
     presented,
     claimed,
+    refusing: undefined,
     heartbeat,
     start() {
       if (!stopped) return
@@ -682,4 +722,5 @@ export async function simulatedNode(
       await loop
     },
   }
+  return node
 }

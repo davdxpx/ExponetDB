@@ -1,0 +1,20 @@
+schema: exponetdb.migration/v1
+id: 01MAEXBQ7VTRDMR2ENS24Y4504
+name: installation-alerts
+description: |
+  Self-monitoring (self-observability.md §8, 2026-12): the alerts the worker
+  opens when a part of ExponetDB or of a managed server fails silently, each
+  with its cause, its consequence and the next step in words, and their
+  resolution; and two new kinds of in-product notification that announce
+  them. Additive: one new table; the closed list of notification kinds grows
+  by two, every existing row stays valid, and the earlier verify.sql files
+  stay true.
+dependsOn:
+  - 01M969TV2ZSQF76DTK1NA6PF2X
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql

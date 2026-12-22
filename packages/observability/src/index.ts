@@ -48,6 +48,25 @@ export {
 } from './metrics.ts'
 export { containsSecretPattern, redactText, SECRET_PATTERNS, type SecretPattern } from './redact.ts'
 export {
+  AUTOMATIC_CAPABILITIES,
+  type CapabilityRunFacts,
+  type DrillFacts,
+  duration,
+  evaluateWatch,
+  type JobFacts,
+  type MountFacts,
+  type NodeFacts,
+  type RepositoryFacts,
+  type RoleFacts,
+  type TaskFacts,
+  utcTime,
+  WATCH_LIMITS,
+  type WatchAlertCode,
+  type WatchCondition,
+  type WatchEvaluation,
+  type WatchFacts,
+} from './self-watch.ts'
+export {
   SPAN_ATTRIBUTES,
   type SpanAttributeName,
   type SpanAttributes,

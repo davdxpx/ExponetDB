@@ -51,6 +51,7 @@ import {
   ProjectDefaultsSchema,
 } from '../manifest/index.ts'
 import { ResolutionSchema } from '../resolution.ts'
+import { InstallationAlertSchema } from './alerts.ts'
 import {
   BackupEntrySchema,
   BackupProtectionSchema,
@@ -2540,6 +2541,10 @@ export const InstallationHealthSchema = z
       }),
     observedAt: TimestampSchema.optional().meta({
       description: 'Wave 8, additive: when the server read these signals.',
+    }),
+    alerts: z.array(InstallationAlertSchema).max(100).optional().meta({
+      description:
+        'Additive (self-monitoring, 2026-12): the open alerts of the self-watch, critical first, then newest first. Present only for a caller who may manage the installation (`policy.manage`), because the alerts name servers and clusters; an absent list says nothing about alerts.',
     }),
   })
   .meta({

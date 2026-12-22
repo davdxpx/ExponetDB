@@ -61,6 +61,7 @@ export const ID_PREFIXES = {
   ntf: 'Notification (one in-product notification of one recipient)',
   nch: 'Notification channel (an external delivery channel: webhook or e-mail)',
   ndl: 'Notification delivery (one external delivery attempt series of one event on one channel)',
+  alr: 'Alert (one silent failure the self-watch found, open until it is over)',
   req: 'Request (correlation id, not a stored entity)',
 } as const
 
@@ -103,6 +104,7 @@ export type BreakGlassActivationId = EntityId<'bga'>
 export type NotificationId = EntityId<'ntf'>
 export type NotificationChannelId = EntityId<'nch'>
 export type NotificationDeliveryId = EntityId<'ndl'>
+export type AlertId = EntityId<'alr'>
 export type EvidenceId = EntityId<'evd'>
 export type IdentityId = EntityId<'idn'>
 export type RoleBindingId = EntityId<'rlb'>

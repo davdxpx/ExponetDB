@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto'
 import { appendAuditEvent } from '@exponetdb/audit'
+import { type InstallationAlert, InstallationAlertSchema } from '@exponetdb/contracts'
 import type { ControlStore, Queryable, Tx } from '@exponetdb/control-store'
 import {
   type Clock,
@@ -32,6 +33,8 @@ export type InProductKind =
   | 'breakglass.review_due'
   | 'breakglass.review_overdue'
   | 'notification.delivery_abandoned'
+  | 'installation.alert'
+  | 'installation.alert_resolved'
 
 /** Seconds before the n-th retry (after attempt n); hourly after the list (break-glass.md §8.8). */
 export const DELIVERY_BACKOFF_SECONDS = [60, 120, 300, 600, 1800, 3600] as const
@@ -55,6 +58,8 @@ export interface NotificationSubject {
   readonly activatedBy: { readonly identityId: string; readonly label?: string | null } | null
   readonly riskTier: string | null
   readonly notificationMode: string | null
+  /** Only on the kinds of the self-watch (alerts.ts): the alert as it was when this was written. */
+  readonly alert?: InstallationAlert
 }
 
 /** The active owners, and with `admins` the active admins, bound globally. */
@@ -175,6 +180,7 @@ function subjectOf(value: unknown): NotificationSubject {
   const o = isJsonObject(value as never) ? (value as JsonObject) : {}
   const text = (k: string) => (typeof o[k] === 'string' ? (o[k] as string) : null)
   const by = o['activatedBy']
+  const alert = InstallationAlertSchema.safeParse(o['alert'])
   return {
     grantId: text('grantId'),
     activationId: text('activationId'),
@@ -196,6 +202,7 @@ function subjectOf(value: unknown): NotificationSubject {
         : null,
     riskTier: text('riskTier'),
     notificationMode: text('notificationMode'),
+    ...(alert.success ? { alert: alert.data } : {}),
   }
 }
 

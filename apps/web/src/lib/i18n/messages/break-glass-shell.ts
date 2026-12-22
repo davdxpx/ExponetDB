@@ -73,7 +73,13 @@ export const breakGlassShellMessages = {
   'breakGlass.banner.reviewDue': 'A break-glass grant on {target} ended and waits for its review.',
   'breakGlass.banner.reviewOverdue': 'The review of a break-glass grant on {target} is overdue.',
   'breakGlass.banner.abandoned':
-    'An external break-glass notification could not be delivered for 72 hours and was given up.',
+    'An external notification could not be delivered for 72 hours and was given up.',
+  // Alerts of the self-watch, shown in the same banner and inbox.
+  'alerts.nextStep': 'What to do',
+  'alerts.banner.label': 'Alert',
+  'alerts.banner.over': 'Over: {title}',
+  'alerts.banner.details': 'What to do',
+  'alerts.unreadable': 'ExponetDB sent an alert that this page cannot show.',
   'breakGlass.banner.more': '{n, plural, one {# more notification} other {# more notifications}}',
   'breakGlass.banner.acknowledge': 'Acknowledge',
   'breakGlass.banner.open': 'Open',

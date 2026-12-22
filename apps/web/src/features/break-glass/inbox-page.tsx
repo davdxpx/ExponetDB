@@ -16,6 +16,7 @@ import { useMe } from '../../lib/session/guard.tsx'
 import { Field, holds, NativeSelect } from '../access/fields.tsx'
 import { ListView } from '../access/list-view.tsx'
 import { StatusLines, useStatusLine } from '../access/status.tsx'
+import { AlertBody } from '../alerts/alert-body.tsx'
 import { SettingsFrame } from '../settings/settings-frame.tsx'
 import { FormDialog } from '../wave9/form-dialog.tsx'
 import {
@@ -147,8 +148,12 @@ function NotificationRow({
       data-kind={n.kind}
       data-acknowledged={n.acknowledgedAt === null ? 'no' : 'yes'}
     >
-      <span className="min-w-0 flex-1">
-        {notificationText(n, me.identity.id, (iso) => formatUtc(iso) ?? iso)}{' '}
+      <span className="min-w-0 flex-1 basis-64">
+        {n.kind === 'installation.alert' && n.subject.alert !== undefined ? (
+          <AlertBody alert={n.subject.alert} />
+        ) : (
+          <>{notificationText(n, me.identity.id, (iso) => formatUtc(iso) ?? iso)} </>
+        )}
         <TimestampInfo timestamp={n.createdAt} className="text-xs text-foreground-lighter" />
       </span>
       {grant !== undefined && holds(me, 'policy.manage') ? (

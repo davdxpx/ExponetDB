@@ -1,0 +1,776 @@
+/**
+ * The rules of the self-watch (self-monitoring, 2026-12; self-observability.md
+ * §8): facts the worker read from the Control Store in, what fails silently
+ * out, each in words a person understands: what happened, what it means and
+ * what to do next.
+ *
+ * Pure on purpose: no clock, no store, no I/O, so every rule and every
+ * threshold is tested without a database. Two principles:
+ *
+ * - **One cause, one alert.** A node that does not answer explains its unread
+ *   backup list, its old disk figures and its unanswered jobs; only the cause
+ *   is reported.
+ * - **What cannot be judged is not judged.** A condition whose facts are too
+ *   old is `undecided`: it opens nothing, and an open alert of it stays open
+ *   instead of being called over.
+ */
+
+export type WatchAlertCode =
+  | 'web_down'
+  | 'gateway_down'
+  | 'node_unreachable'
+  | 'node_refuses_jobs'
+  | 'node_jobs_unanswered'
+  | 'capability_failing'
+  | 'backup_storage_unreadable'
+  | 'backup_storage_mismatch'
+  | 'backup_list_stale'
+  | 'backup_list_incomplete'
+  | 'backup_too_old'
+  | 'restore_drill_due'
+  | 'node_certificate_expiring'
+  | 'clock_skewed'
+  | 'disk_filling'
+  | 'operations_stuck'
+  | 'maintenance_failing'
+
+export interface WatchCondition {
+  readonly code: WatchAlertCode
+  /** `<code>` or `<code>:<subject id>[:<detail>]`: one open alert per key. */
+  readonly key: string
+  readonly severity: 'warning' | 'critical'
+  readonly subject:
+    | { readonly kind: 'installation' }
+    | { readonly kind: 'node' | 'cluster' | 'repository'; readonly id: string }
+  readonly title: string
+  readonly cause: string
+  readonly consequence: string
+  readonly nextStep: string
+}
+
+export interface WatchEvaluation {
+  readonly conditions: readonly WatchCondition[]
+  readonly undecided: ReadonlySet<string>
+}
+
+// ----- facts (every time is the database's, in epoch milliseconds) -----
+
+export interface RoleFacts {
+  /** When a process of the role last gave a sign of life; null when none is on record. */
+  readonly lastSeenMs: number | null
+  /** Since when a process of the role that is alive now runs; null when none is alive. */
+  readonly liveSinceMs: number | null
+}
+
+export interface JobFacts {
+  readonly capability: string
+  readonly outcome: string
+  readonly rejectionReason: string | null
+  readonly completedMs: number
+}
+
+export interface CapabilityRunFacts {
+  readonly capability: string
+  /** How many of the newest finished jobs failed in a row. */
+  readonly failuresInARow: number
+  readonly lastFinishedMs: number
+  readonly lastSuccessMs: number | null
+}
+
+export interface MountFacts {
+  readonly path: string
+  readonly usedBytes: number
+  readonly totalBytes: number
+  readonly inodesUsedPercent: number
+}
+
+export interface NodeFacts {
+  readonly nodeId: string
+  /** The registered name of the node's server. */
+  readonly name: string
+  readonly lastHeartbeatMs: number | null
+  /** When the node became part of the installation: the reference while no heartbeat came. */
+  readonly boundMs: number
+  /** When the agent last opened a session (it started, or reconnected). */
+  readonly lastHelloMs: number | null
+  readonly certificateExpiresMs: number
+  readonly clockSkewMs: number | null
+  readonly journalReportedFull: boolean
+  readonly mounts: readonly MountFacts[]
+  /** The newest job statement the node signed. */
+  readonly newestStatement: JobFacts | null
+  /** Since when the oldest job waits to be fetched; null when none waits. */
+  readonly waitingJobSinceMs: number | null
+  /** When a job last ran out unfetched, with no job finished after it; null for none. */
+  readonly expiredUnfetchedMs: number | null
+  readonly jobRunning: boolean
+  /** The jobs ExponetDB starts by itself (`AUTOMATIC_CAPABILITIES`). */
+  readonly automatic: readonly CapabilityRunFacts[]
+}
+
+export interface RepositoryFacts {
+  readonly repositoryId: string
+  /** What a person calls it: the cluster's name and the repository's number or purpose. */
+  readonly name: string
+  /** The node that reads it; null when no node serves the cluster. */
+  readonly nodeId: string | null
+  readonly registeredMs: number
+  readonly lastReadMs: number | null
+  readonly lastOutcome: 'ok' | 'partial' | 'failed' | null
+  readonly lastError: string | null
+  /** Null when no complete read is on record for the last two days. */
+  readonly lastCompleteReadMs: number | null
+  /** When the newest usable backup finished; null when the repository lists none. */
+  readonly newestBackupMs: number | null
+  /** When the next backup after the newest one should have started; null when nothing says. */
+  readonly nextBackupDueMs: number | null
+}
+
+export interface DrillFacts {
+  readonly clusterId: string
+  readonly name: string
+  readonly problem: 'failed' | 'overdue' | 'never_run'
+}
+
+export interface TaskFacts {
+  readonly task: string
+  readonly failuresInARow: number
+  /** How long the task has been running past its budget; null when it is not. */
+  readonly hangingForMs: number | null
+  /** How many failures in a row are a condition, by the task's interval. */
+  readonly failuresTolerated: number
+}
+
+export interface WatchFacts {
+  readonly nowMs: number
+  /** Since when the process that watches runs: what stopped with it is not judged at once. */
+  readonly watchingSinceMs: number
+  /** The clock of the watching process against the database's. */
+  readonly processClockSkewMs: number
+  readonly web: RoleFacts
+  readonly gateway: RoleFacts
+  readonly nodes: readonly NodeFacts[]
+  readonly repositories: readonly RepositoryFacts[]
+  readonly drills: readonly DrillFacts[]
+  readonly operations: {
+    readonly oldestQueuedMs: number | null
+    /** Whether a worker is executing an operation now (others then wait their turn). */
+    readonly executing: boolean
+    readonly oldestLostLeaseMs: number | null
+  }
+  readonly tasks: readonly TaskFacts[]
+  /** The keys of the alerts open now (hysteresis, and what stays open while undecided). */
+  readonly openKeys: ReadonlySet<string>
+}
+
+// ----- thresholds -----
+
+const SECOND = 1000
+const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
+
+/** What ExponetDB runs by itself: nobody looks at these results, so their failure is silent. */
+export const AUTOMATIC_CAPABILITIES = ['wal.archive_status@1', 'backup.list@1'] as const
+
+/** Job refusals that speak about the node itself, not about one job. */
+const NODE_REFUSALS: ReadonlySet<string> = new Set([
+  'journal_corrupt',
+  'clock_untrusted',
+  'unknown_signing_key',
+  'signature_invalid',
+])
+
+export const WATCH_LIMITS = {
+  /** After its own start the watch waits this long before it calls another part gone or stuck. */
+  settleMs: 2 * MINUTE,
+  /** A role or a node without a sign of life for this long is gone (a rollout takes less). */
+  roleGoneMs: 150 * SECOND,
+  nodeSilentMs: 2 * MINUTE,
+  /** A refusal older than this that the agent's newer session may have fixed is not held against it. */
+  refusalForgottenMs: 30 * MINUTE,
+  jobUnansweredMs: 2 * MINUTE,
+  expiredJobMs: 10 * MINUTE,
+  automaticFailures: 2,
+  listStaleMs: 15 * MINUTE,
+  listIncompleteMs: 30 * MINUTE,
+  backupGraceMs: 2 * HOUR,
+  /** A new storage gets a day and two hours for its first backup. */
+  firstBackupMs: 26 * HOUR,
+  certificateMs: 12 * HOUR,
+  clockSkewMs: 30 * SECOND,
+  diskWarnPercent: 90,
+  diskCriticalPercent: 95,
+  /** An open disk alert ends below this, so a disk at the limit does not alert again and again. */
+  diskClearPercent: 88,
+  queuedMs: 5 * MINUTE,
+  lostLeaseMs: 2 * MINUTE,
+} as const
+
+// ----- words -----
+
+/** `2026-01-31 12:45 UTC`. */
+export function utcTime(ms: number): string {
+  return `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+}
+
+/** `3 minutes`, `5 hours`, `2 days`: whole units, never less than a minute. */
+export function duration(ms: number): string {
+  const unit = (n: number, name: string) => `${n} ${name}${n === 1 ? '' : 's'}`
+  if (ms < 2 * HOUR) return unit(Math.max(1, Math.floor(ms / MINUTE)), 'minute')
+  if (ms < 48 * HOUR) return unit(Math.floor(ms / HOUR), 'hour')
+  return unit(Math.floor(ms / (24 * HOUR)), 'day')
+}
+
+const CAPABILITY_WORDS: Readonly<Record<string, string>> = {
+  'backup.list@1': 'reading the list of backups',
+  'wal.archive_status@1': 'checking the archive of the transaction log',
+}
+
+function capabilityWords(capability: string): string {
+  return CAPABILITY_WORDS[capability] ?? `the job ${capability}`
+}
+
+/** What stops when a background task fails, by the first part of its name. */
+const TASK_WORDS: Readonly<Record<string, string>> = {
+  audit: 'The audit log is not checked, continued or exported as planned.',
+  backups: 'What ExponetDB shows about backups and restore drills gets out of date.',
+  breakglass: 'Emergency access is not ended or followed up on time.',
+  drift: 'Unplanned changes to a database schema go unnoticed.',
+  health: 'The health shown for databases gets out of date.',
+  ledger: 'Differences between a database and its recorded migrations go unnoticed.',
+  nodes: 'Jobs on the servers are not evaluated.',
+  notify: 'Alerts are not sent to the outside.',
+  operations: 'Requests that wait for an approval too long are not ended.',
+  registry: 'New credentials are not checked.',
+  secrets: 'Stored secrets are not moved to the current key.',
+  statements: 'Query statistics get out of date.',
+}
+
+function taskWords(task: string): string {
+  return TASK_WORDS[task.split('.')[0] ?? ''] ?? 'Its regular work is not done.'
+}
+
+// ----- the rules -----
+
+export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
+  const out: WatchCondition[] = []
+  const undecided = new Set<string>()
+  const now = facts.nowMs
+  const settled = now - facts.watchingSinceMs >= WATCH_LIMITS.settleMs
+  /** Keeps every open alert of a code about a subject as it is. */
+  const hold = (code: WatchAlertCode, subjectId?: string) => {
+    const key = subjectId === undefined ? code : `${code}:${subjectId}`
+    for (const open of facts.openKeys) {
+      if (open === key || open.startsWith(`${key}:`)) undecided.add(open)
+    }
+  }
+
+  // ----- ExponetDB's own processes -----
+
+  const gone = (role: RoleFacts) =>
+    role.lastSeenMs === null || now - role.lastSeenMs > WATCH_LIMITS.roleGoneMs
+  if (!settled) hold('web_down')
+  else if (gone(facts.web)) {
+    out.push({
+      code: 'web_down',
+      key: 'web_down',
+      severity: 'critical',
+      subject: { kind: 'installation' },
+      title: 'The ExponetDB web process does not run.',
+      cause:
+        facts.web.lastSeenMs === null
+          ? 'No web process has ever reported to the Control Store.'
+          : `Its last sign of life was at ${utcTime(facts.web.lastSeenMs)}.`,
+      consequence:
+        'The Web App, the REST API and MCP do not answer. The databases themselves keep running.',
+      nextStep:
+        'Look at the container of the role "serve" where ExponetDB is deployed, read its last log lines and start it again.',
+    })
+  }
+
+  let gatewayDown = false
+  if (facts.nodes.length > 0) {
+    if (!settled) hold('gateway_down')
+    else if (gone(facts.gateway)) {
+      gatewayDown = true
+      out.push({
+        code: 'gateway_down',
+        key: 'gateway_down',
+        severity: 'critical',
+        subject: { kind: 'installation' },
+        title: 'The gateway the servers connect to does not run.',
+        cause:
+          facts.gateway.lastSeenMs === null
+            ? 'No gateway process has ever reported to the Control Store.'
+            : `Its last sign of life was at ${utcTime(facts.gateway.lastSeenMs)}.`,
+        consequence:
+          'No server can be reached: no backup check, no restore and no change on a server works.',
+        nextStep:
+          'Look at the container of the role "gateway" where ExponetDB is deployed, read its last log lines and start it again.',
+      })
+    }
+  }
+  /** The nodes had time to reconnect: a gateway runs and the watch does, both for a while. */
+  const gatewaySettled =
+    settled &&
+    facts.gateway.liveSinceMs !== null &&
+    now - facts.gateway.liveSinceMs >= WATCH_LIMITS.nodeSilentMs
+
+  if (Math.abs(facts.processClockSkewMs) > WATCH_LIMITS.clockSkewMs) {
+    out.push(
+      clockSkewed({ kind: 'installation' }, 'ExponetDB', facts.processClockSkewMs, 'clock_skewed'),
+    )
+  }
+
+  // ----- nodes -----
+
+  /** Nodes whose jobs do not get through: what they would report is explained by that. */
+  const mute = new Set<string>()
+  /** Nodes with an automatic job that keeps failing, by capability. */
+  const failing = new Set<string>()
+  for (const node of facts.nodes) {
+    const subject = { kind: 'node', id: node.nodeId } as const
+    const seen = node.lastHeartbeatMs ?? node.boundMs
+    const silent = now - seen > WATCH_LIMITS.nodeSilentMs
+    if (silent) {
+      mute.add(node.nodeId)
+      if (gatewaySettled) {
+        out.push({
+          code: 'node_unreachable',
+          key: `node_unreachable:${node.nodeId}`,
+          severity: 'critical',
+          subject,
+          title: `The server ${node.name} does not answer.`,
+          cause:
+            node.lastHeartbeatMs === null
+              ? 'Its agent has never sent a sign of life since it was enrolled.'
+              : `Its agent sent the last sign of life at ${utcTime(node.lastHeartbeatMs)}.`,
+          consequence:
+            'ExponetDB does not see backups, disks or the state of this server and can neither back up nor restore there. The database itself may still run.',
+          nextStep:
+            'Check that the server runs and has network. Then look at the service exponetdb-node on it and start it again if it stopped.',
+        })
+      } else hold('node_unreachable', node.nodeId)
+      for (const code of [
+        'node_refuses_jobs',
+        'node_jobs_unanswered',
+        'capability_failing',
+        'clock_skewed',
+        'disk_filling',
+      ] as const) {
+        hold(code, node.nodeId)
+      }
+    } else {
+      const refusal = nodeRefusal(node, now)
+      if (refusal === 'undecided') hold('node_refuses_jobs', node.nodeId)
+      else if (refusal !== undefined) {
+        mute.add(node.nodeId)
+        out.push(refusal)
+        hold('capability_failing', node.nodeId)
+        hold('node_jobs_unanswered', node.nodeId)
+      } else {
+        const unanswered = settled ? jobsUnanswered(node, now) : undefined
+        if (!settled) hold('node_jobs_unanswered', node.nodeId)
+        if (unanswered !== undefined) {
+          mute.add(node.nodeId)
+          out.push(unanswered)
+          hold('capability_failing', node.nodeId)
+        } else {
+          for (const run of node.automatic) {
+            if (run.failuresInARow < WATCH_LIMITS.automaticFailures) continue
+            failing.add(`${node.nodeId}:${run.capability}`)
+          }
+        }
+      }
+      if (node.clockSkewMs !== null && Math.abs(node.clockSkewMs) > WATCH_LIMITS.clockSkewMs) {
+        out.push(
+          clockSkewed(
+            subject,
+            `the server ${node.name}`,
+            node.clockSkewMs,
+            `clock_skewed:${node.nodeId}`,
+          ),
+        )
+      }
+      out.push(...disksFilling(node, facts.openKeys))
+    }
+    // A certificate that ends is the cause of a silence to come, so it is told in any case.
+    const left = node.certificateExpiresMs - now
+    if (left < WATCH_LIMITS.certificateMs) {
+      out.push({
+        code: 'node_certificate_expiring',
+        key: `node_certificate_expiring:${node.nodeId}`,
+        severity: 'critical',
+        subject,
+        title:
+          left <= 0
+            ? `The certificate of the server ${node.name} has expired.`
+            : `The certificate of the server ${node.name} expires soon.`,
+        cause: `The agent did not renew it; it ends at ${utcTime(node.certificateExpiresMs)}.`,
+        consequence:
+          left <= 0
+            ? 'The agent can no longer connect, so ExponetDB cannot see or manage this server.'
+            : 'After that the agent can no longer connect and must be enrolled again.',
+        nextStep:
+          left <= 0
+            ? 'Enroll the server again: Infrastructure, Servers, then the server.'
+            : 'Restart the service exponetdb-node on the server; it renews the certificate when it connects.',
+      })
+    }
+  }
+
+  // ----- backups -----
+
+  const unreadableNodes = new Set<string>()
+  for (const repo of facts.repositories) {
+    const subject = { kind: 'repository', id: repo.repositoryId } as const
+    const codes = [
+      'backup_storage_unreadable',
+      'backup_storage_mismatch',
+      'backup_list_stale',
+      'backup_list_incomplete',
+      'backup_too_old',
+    ] as const
+    if (gatewayDown || (repo.nodeId !== null && mute.has(repo.nodeId))) {
+      for (const code of codes) hold(code, repo.repositoryId)
+      continue
+    }
+    const read = repo.lastReadMs
+    if (read === null || now - read > WATCH_LIMITS.listStaleMs) {
+      for (const code of codes) hold(code, repo.repositoryId)
+      const since = Math.max(read ?? repo.registeredMs, facts.watchingSinceMs)
+      const explained =
+        repo.nodeId !== null &&
+        AUTOMATIC_CAPABILITIES.some((c) => failing.has(`${repo.nodeId}:${c}`))
+      if (!explained && now - since > WATCH_LIMITS.listStaleMs) {
+        out.push({
+          code: 'backup_list_stale',
+          key: `backup_list_stale:${repo.repositoryId}`,
+          severity: 'warning',
+          subject,
+          title: `The backups of ${repo.name} have not been checked for ${duration(now - (read ?? repo.registeredMs))}.`,
+          cause:
+            repo.nodeId === null
+              ? 'No connected server agent serves this database cluster.'
+              : read === null
+                ? 'ExponetDB has never read this backup storage.'
+                : `ExponetDB last read this backup storage at ${utcTime(read)}; it does so every few minutes.`,
+          consequence:
+            'A missing or failed backup would not be noticed, and a restore could start from an old list.',
+          nextStep:
+            repo.nodeId === null
+              ? 'Enroll an agent on the server of this cluster, or retire the backup storage: Backups in the Web App.'
+              : 'Open Changes, Operations and look at the last refresh of the backup catalog; it says why it did not finish.',
+        })
+      }
+      continue
+    }
+    if (repo.lastOutcome === 'failed') {
+      if (repo.nodeId !== null) unreadableNodes.add(repo.nodeId)
+      const mismatch = repo.lastError === 'RESTORE_TARGET_MISMATCH'
+      for (const code of ['backup_list_incomplete', 'backup_too_old'] as const) {
+        hold(code, repo.repositoryId)
+      }
+      out.push(
+        mismatch
+          ? {
+              code: 'backup_storage_mismatch',
+              key: `backup_storage_mismatch:${repo.repositoryId}`,
+              severity: 'critical',
+              subject,
+              title: `The backup storage of ${repo.name} belongs to another database cluster.`,
+              cause: `At the last check at ${utcTime(read)} the storage named another PostgreSQL system than the registered one.`,
+              consequence:
+                'ExponetDB counts none of these backups; the registered cluster may have no backup at all.',
+              nextStep:
+                'Compare the backup configuration on the server with the registered cluster before the next backup runs.',
+            }
+          : {
+              code: 'backup_storage_unreadable',
+              key: `backup_storage_unreadable:${repo.repositoryId}`,
+              severity: 'critical',
+              subject,
+              title: `The backup storage of ${repo.name} cannot be read.`,
+              cause: `The last check at ${utcTime(read)} failed${
+                repo.lastCompleteReadMs === null
+                  ? '; it has not been read completely in the last two days.'
+                  : `; it was last read completely at ${utcTime(repo.lastCompleteReadMs)}.`
+              }`,
+              consequence:
+                'New backups may fail and a restore is not possible until the storage can be read again.',
+              nextStep:
+                'Check on the server that the storage is reachable and that its access key and encryption key are the right ones: pgbackrest info shows the reason.',
+            },
+      )
+      continue
+    }
+    const complete = repo.lastCompleteReadMs ?? repo.registeredMs
+    if (repo.lastOutcome === 'partial' && now - complete > WATCH_LIMITS.listIncompleteMs) {
+      out.push({
+        code: 'backup_list_incomplete',
+        key: `backup_list_incomplete:${repo.repositoryId}`,
+        severity: 'warning',
+        subject,
+        title: `ExponetDB sees only a part of the backups of ${repo.name}.`,
+        cause:
+          'The storage holds more backups than one answer of the server agent carries, so the list was cut off.',
+        consequence:
+          'Backups that are missing from the list are not offered for a restore, and a deleted backup is not noticed.',
+        nextStep:
+          'Update the agent on the server to the newest release. If the list stays cut off, keep fewer backups.',
+      })
+    }
+    if (
+      repo.newestBackupMs === null &&
+      repo.lastOutcome === 'ok' &&
+      now - repo.registeredMs > WATCH_LIMITS.firstBackupMs
+    ) {
+      out.push({
+        code: 'backup_too_old',
+        key: `backup_too_old:${repo.repositoryId}`,
+        severity: 'critical',
+        subject,
+        title: `There is no usable backup of ${repo.name}.`,
+        cause: `The storage was read completely at ${utcTime(read)} and holds no finished backup.`,
+        consequence: 'After a loss, the data cannot be brought back from this storage.',
+        nextStep:
+          'Look at the backup timer and its log on the server, fix what it reports and start one backup by hand.',
+      })
+    }
+    if (
+      repo.newestBackupMs !== null &&
+      repo.nextBackupDueMs !== null &&
+      now > repo.nextBackupDueMs + WATCH_LIMITS.backupGraceMs
+    ) {
+      out.push({
+        code: 'backup_too_old',
+        key: `backup_too_old:${repo.repositoryId}`,
+        severity: 'critical',
+        subject,
+        title: `The backup of ${repo.name} is overdue.`,
+        cause: `The newest usable backup finished at ${utcTime(repo.newestBackupMs)}; the next one was expected by ${utcTime(repo.nextBackupDueMs)}.`,
+        consequence: `After a loss, a restore starts from a backup that is ${duration(now - repo.newestBackupMs)} old and may take much longer.`,
+        nextStep:
+          'Look at the backup timer and its log on the server, fix what it reports and start one backup by hand.',
+      })
+    }
+  }
+
+  // A failing list job of a node whose storage is unreadable is the same story, told once.
+  for (const node of facts.nodes) {
+    for (const run of node.automatic) {
+      if (!failing.has(`${node.nodeId}:${run.capability}`)) continue
+      if (run.capability === 'backup.list@1' && unreadableNodes.has(node.nodeId)) {
+        hold('capability_failing', `${node.nodeId}:${run.capability}`)
+        continue
+      }
+      out.push({
+        code: 'capability_failing',
+        key: `capability_failing:${node.nodeId}:${run.capability}`,
+        severity: 'warning',
+        subject: { kind: 'node', id: node.nodeId },
+        title: `On the server ${node.name}, ${capabilityWords(run.capability)} keeps failing.`,
+        cause: `The last ${run.failuresInARow} attempts failed, the newest at ${utcTime(run.lastFinishedMs)}. ${
+          run.lastSuccessMs === null
+            ? 'It has not succeeded in the last 30 days.'
+            : `It last succeeded at ${utcTime(run.lastSuccessMs)}.`
+        }`,
+        consequence: 'What ExponetDB shows about the backups of this server gets out of date.',
+        nextStep:
+          'Open Changes, Operations and look at the newest failed operation of this server; it names the reason.',
+      })
+    }
+  }
+
+  for (const drill of facts.drills) {
+    out.push({
+      code: 'restore_drill_due',
+      key: `restore_drill_due:${drill.clusterId}`,
+      severity: drill.problem === 'failed' ? 'critical' : 'warning',
+      subject: { kind: 'cluster', id: drill.clusterId },
+      title:
+        drill.problem === 'failed'
+          ? `The last test restore of ${drill.name} failed.`
+          : drill.problem === 'overdue'
+            ? `The test restore of ${drill.name} is overdue.`
+            : `The backups of ${drill.name} have never been restored as a test.`,
+      cause:
+        drill.problem === 'failed'
+          ? 'The newest restore drill did not pass and none has passed since.'
+          : drill.problem === 'overdue'
+            ? 'The last passed restore drill is older than the backup policy allows.'
+            : 'The backup policy asks for restore drills, and none has passed yet.',
+      consequence: 'It is not proven that these backups can be restored when they are needed.',
+      nextStep: 'Open Backups, choose the cluster and start a restore drill.',
+    })
+  }
+
+  // ----- ExponetDB's own work -----
+
+  if (!settled) hold('operations_stuck')
+  else {
+    const queued = facts.operations.oldestQueuedMs
+    const lost = facts.operations.oldestLostLeaseMs
+    const waits =
+      queued !== null && !facts.operations.executing && now - queued > WATCH_LIMITS.queuedMs
+    const lostLease = lost !== null && now - lost > WATCH_LIMITS.lostLeaseMs
+    if (waits || lostLease) {
+      out.push({
+        code: 'operations_stuck',
+        key: 'operations_stuck',
+        severity: 'critical',
+        subject: { kind: 'installation' },
+        title: 'ExponetDB does not work on its requests.',
+        cause: waits
+          ? `A request has been waiting since ${utcTime(queued)} although nothing else is running.`
+          : `The process that worked on a request stopped renewing its claim at ${utcTime(lost ?? now)}.`,
+        consequence:
+          'Migrations, backups and restores that were asked for do not start or do not finish.',
+        nextStep:
+          'Open Changes, Operations and look at the oldest unfinished one. If it does not move, restart the container of the role "worker".',
+      })
+    }
+  }
+
+  for (const task of facts.tasks) {
+    const failed = task.failuresInARow >= task.failuresTolerated
+    if (!failed && task.hangingForMs === null) continue
+    out.push({
+      code: 'maintenance_failing',
+      key: `maintenance_failing:${task.task}`,
+      severity: task.task.startsWith('audit.verify') ? 'critical' : 'warning',
+      subject: { kind: 'installation' },
+      title: failed
+        ? `The background task ${task.task} keeps failing.`
+        : `The background task ${task.task} hangs.`,
+      cause: failed
+        ? `It failed ${task.failuresInARow} ${task.failuresInARow === 1 ? 'time' : 'times'} in a row.`
+        : `It has been running ${duration(task.hangingForMs ?? 0)} longer than it should.`,
+      consequence: taskWords(task.task),
+      nextStep:
+        'Open Settings, Installation to see the state of the parts, and read the log of the role "worker"; it names the task and the reason.',
+    })
+  }
+
+  return { conditions: out, undecided }
+}
+
+function nodeRefusal(node: NodeFacts, now: number): WatchCondition | 'undecided' | undefined {
+  const s = node.newestStatement
+  if (s?.outcome !== 'rejected' || s.rejectionReason === null) return undefined
+  if (!NODE_REFUSALS.has(s.rejectionReason)) return undefined
+  if (node.lastHelloMs !== null && node.lastHelloMs > s.completedMs) {
+    // The agent opened a new session after the refusal, perhaps repaired: the next job tells.
+    return now - s.completedMs > WATCH_LIMITS.refusalForgottenMs ? undefined : 'undecided'
+  }
+  const at = utcTime(s.completedMs)
+  const journal = s.rejectionReason === 'journal_corrupt'
+  const clock = s.rejectionReason === 'clock_untrusted'
+  return {
+    code: 'node_refuses_jobs',
+    key: `node_refuses_jobs:${node.nodeId}`,
+    severity: 'critical',
+    subject: { kind: 'node', id: node.nodeId },
+    title: `The server ${node.name} is connected but refuses every job.`,
+    cause: journal
+      ? node.journalReportedFull
+        ? `Its agent refused the last job at ${at} because its job journal is full.`
+        : `Its agent refused the last job at ${at} because its job journal is full or damaged.`
+      : clock
+        ? `Its agent refused the last job at ${at} because the clock of the server cannot be trusted.`
+        : `Its agent refused the last job at ${at} because it does not trust the signature of ExponetDB.`,
+    consequence:
+      'Nothing ExponetDB starts on this server runs: no backup check, no restore and no change.',
+    nextStep: journal
+      ? 'Update the agent on the server to the newest release and restart its services exponetdb-node-helper and exponetdb-node. Never delete the journal. The node runbook, section 8, has every step.'
+      : clock
+        ? 'Turn on time synchronization on the server (timedatectl shows its state), then restart the service exponetdb-node.'
+        : 'Compare the job keys the server trusts with the active one: the node runbook, section 5, has every step.',
+  }
+}
+
+function jobsUnanswered(node: NodeFacts, now: number): WatchCondition | undefined {
+  const waiting =
+    node.waitingJobSinceMs !== null &&
+    !node.jobRunning &&
+    now - node.waitingJobSinceMs > WATCH_LIMITS.jobUnansweredMs
+  const expired =
+    node.expiredUnfetchedMs !== null && now - node.expiredUnfetchedMs < WATCH_LIMITS.expiredJobMs
+  if (!waiting && !expired) return undefined
+  return {
+    code: 'node_jobs_unanswered',
+    key: `node_jobs_unanswered:${node.nodeId}`,
+    severity: 'critical',
+    subject: { kind: 'node', id: node.nodeId },
+    title: `The server ${node.name} is connected but does not fetch its jobs.`,
+    cause: waiting
+      ? `A job has been waiting for its agent since ${utcTime(node.waitingJobSinceMs ?? now)}.`
+      : `A job ran out at ${utcTime(node.expiredUnfetchedMs ?? now)} without its agent fetching it.`,
+    consequence:
+      'Nothing ExponetDB starts on this server runs: no backup check, no restore and no change.',
+    nextStep: 'Restart the service exponetdb-node on the server and read its last log lines.',
+  }
+}
+
+function clockSkewed(
+  subject: WatchCondition['subject'],
+  name: string,
+  skewMs: number,
+  key: string,
+): WatchCondition {
+  const seconds = Math.round(Math.abs(skewMs) / SECOND)
+  return {
+    code: 'clock_skewed',
+    key,
+    severity: 'warning',
+    subject,
+    title: `The clock of ${name} is wrong.`,
+    cause: `It is ${seconds} seconds ${skewMs > 0 ? 'ahead of' : 'behind'} the clock of the Control Store.`,
+    consequence:
+      'Jobs, certificates and approvals depend on the time and may be refused when the difference grows.',
+    nextStep:
+      'Turn on time synchronization on that machine (timedatectl shows its state) and on the machine of the Control Store.',
+  }
+}
+
+/** The same file system seen under several paths: equal size, and use equal within one percent. */
+function sameFileSystem(a: MountFacts, b: MountFacts): boolean {
+  return a.totalBytes === b.totalBytes && Math.abs(a.usedBytes - b.usedBytes) <= a.totalBytes / 100
+}
+
+function disksFilling(node: NodeFacts, openKeys: ReadonlySet<string>): WatchCondition[] {
+  const disks: MountFacts[] = []
+  // The shortest path names a file system, so its key does not depend on the order reported.
+  for (const m of [...node.mounts].sort(
+    (a, b) => a.path.length - b.path.length || (a.path < b.path ? -1 : 1),
+  )) {
+    if (m.totalBytes > 0 && !disks.some((d) => sameFileSystem(d, m))) disks.push(m)
+  }
+  return disks.flatMap((m) => {
+    const key = `disk_filling:${node.nodeId}:${m.path}`.slice(0, 256)
+    const space = (m.usedBytes * 100) / m.totalBytes
+    const files = m.inodesUsedPercent
+    const used = Math.max(space, files)
+    const limit = openKeys.has(key) ? WATCH_LIMITS.diskClearPercent : WATCH_LIMITS.diskWarnPercent
+    if (used < limit) return []
+    const critical = used >= WATCH_LIMITS.diskCriticalPercent
+    const path = m.path.length > 80 ? `${m.path.slice(0, 77)}...` : m.path
+    return [
+      {
+        code: 'disk_filling' as const,
+        key,
+        severity: critical ? ('critical' as const) : ('warning' as const),
+        subject: { kind: 'node' as const, id: node.nodeId },
+        title: `A disk of the server ${node.name} is ${critical ? 'almost full' : 'filling up'}.`,
+        cause:
+          space >= files
+            ? `${Math.floor(space)} % of the space under ${path} is used.`
+            : `${Math.floor(files)} % of the files that fit under ${path} exist already.`,
+        consequence:
+          'When it is full, the database on this server stops accepting changes and backups fail.',
+        nextStep:
+          'Free space or enlarge the disk. Backup runbook RB-07 says what may be deleted; never delete files of the database by hand.',
+      },
+    ]
+  })
+}

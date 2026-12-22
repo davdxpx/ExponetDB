@@ -220,7 +220,7 @@ export const breakGlassMessages = {
   // ----- notifications inbox and channels -----
   'breakGlass.inbox.title': 'Notifications',
   'breakGlass.inbox.description':
-    'Your in-product notifications: break-glass activations, escalations, revocations and reviews. Acknowledging one ends its banner and its escalation for you.',
+    'Your in-product notifications: alerts about ExponetDB and its servers, and break-glass activations, escalations, revocations and reviews. Acknowledging one ends its banner and its escalation for you.',
   'breakGlass.inbox.what': 'Notifications',
   'breakGlass.inbox.filter': 'Show',
   'breakGlass.inbox.filter.unacknowledged': 'Not acknowledged',
@@ -235,7 +235,7 @@ export const breakGlassMessages = {
   'breakGlass.inbox.unread': '{n, plural, one {# not acknowledged} other {# not acknowledged}}',
   'breakGlass.channels.title': 'External channels',
   'breakGlass.channels.description':
-    'Signed webhooks that tell the owners about break-glass outside the product. A channel changes only through a plan; the URL path and the secret are never shown again.',
+    'Signed webhooks that carry alerts and break-glass messages outside the product. A channel changes only through a plan; the URL path and the secret are never shown again.',
   'breakGlass.channels.what': 'Notification channels',
   'breakGlass.channels.empty.title': 'No external channel',
   'breakGlass.channels.empty.body':

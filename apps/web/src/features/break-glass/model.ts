@@ -1,5 +1,6 @@
 import { ApiError } from '../../lib/api/errors.ts'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
+import { inlineName } from '../consent/inline-name.ts'
 import type { Availability, GrantDetail, GrantRecord, InProductNotification } from './keys.ts'
 
 /**
@@ -481,7 +482,43 @@ export function notificationText(
       return t('breakGlass.banner.reviewOverdue', { target })
     case 'notification.delivery_abandoned':
       return t('breakGlass.banner.abandoned')
+    case 'installation.alert':
+      return alertTitle(n) ?? t('alerts.unreadable')
+    case 'installation.alert_resolved': {
+      const title = alertTitle(n)
+      return title === undefined ? t('alerts.unreadable') : t('alerts.banner.over', { title })
+    }
   }
+}
+
+/** The title of an alert as plain text: hidden and direction characters by their code points. */
+function alertTitle(n: InProductNotification): string | undefined {
+  const title = n.subject.alert?.title
+  return title === undefined ? undefined : inlineName(title, 240)
+}
+
+/** Whether a notification announces an alert that is not over as far as the list shows. */
+export function isOpenAlert(n: InProductNotification): boolean {
+  return n.kind === 'installation.alert'
+}
+
+/**
+ * Without the announcements of alerts that are over by now: the banner never calls something
+ * broken after its end arrived. Both notifications stay in the inbox.
+ */
+export function withoutSettledAlerts(
+  items: readonly InProductNotification[],
+): InProductNotification[] {
+  const over = new Set(
+    items.flatMap((n) =>
+      n.kind === 'installation.alert_resolved' && n.subject.alert !== undefined
+        ? [n.subject.alert.alertId]
+        : [],
+    ),
+  )
+  return items.filter(
+    (n) => !(n.kind === 'installation.alert' && over.has(n.subject.alert?.alertId ?? '')),
+  )
 }
 
 /** Notifications that are urgent enough for the banner first: activations and escalations. */
@@ -491,8 +528,14 @@ export function bannerOrder(items: readonly InProductNotification[]): InProductN
       ? 0
       : n.kind === 'breakglass.activated'
         ? 1
-        : n.kind === 'breakglass.review_overdue'
-          ? 2
-          : 3
+        : n.kind === 'installation.alert'
+          ? n.subject.alert?.severity === 'critical'
+            ? 2
+            : 3
+          : n.kind === 'breakglass.review_overdue'
+            ? 4
+            : n.kind === 'installation.alert_resolved'
+              ? 6
+              : 5
   return [...items].sort((a, b) => weight(a) - weight(b) || b.createdAt.localeCompare(a.createdAt))
 }

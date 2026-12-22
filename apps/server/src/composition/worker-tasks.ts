@@ -14,6 +14,7 @@ import { maintainDrillFindings } from '@exponetdb/backups'
 import {
   type ControlStore,
   claimDueTask,
+  databaseNowMs,
   finishTask,
   overdueTasks,
   pruneHeartbeats,
@@ -24,19 +25,32 @@ import {
 } from '@exponetdb/control-store'
 import type { InstallationId, ProcessInstanceId, SecretId } from '@exponetdb/kernel'
 import { bindPendingNodes, judgeCompletions, sweepJobs } from '@exponetdb/nodes'
-import { describeError, type Gauge, type HealthCheck, pass, warn } from '@exponetdb/observability'
+import {
+  describeError,
+  evaluateWatch,
+  type Gauge,
+  type HealthCheck,
+  pass,
+  warn,
+} from '@exponetdb/observability'
 import {
   expireAwaitingApprovals,
   expirePlans,
   pruneIdempotencyKeys,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
-import { attemptDueDeliveries, runBreakGlassLifecycle, webhookFetch } from '@exponetdb/registry'
+import {
+  applyAlertEvaluation,
+  attemptDueDeliveries,
+  runBreakGlassLifecycle,
+  webhookFetch,
+} from '@exponetdb/registry'
 import { type Keyring, rewrapBatch } from '@exponetdb/secrets'
 import type { AuditExportConfig } from '../config/env.ts'
 import { type OperationalCounts, operationalGauges, readOperationalCounts } from './ops-metrics.ts'
 import type { ObservationTasks } from './registry.ts'
 import type { Runtime } from './runtime.ts'
+import { readWatchFacts } from './self-watch.ts'
 import { TaskFailure } from './task-failure.ts'
 
 /**
@@ -218,7 +232,57 @@ async function rewrap(ctx: TaskContext): Promise<string | undefined> {
   return undefined
 }
 
+/** A watch that did not run for this long starts over: what it finds is judged after it settled. */
+const WATCH_GAP_MS = 60_000
+const watchResumed = new WeakMap<Runtime, { sinceMs: number }>()
+
+/**
+ * Since when the watch runs without a gap, in database time: the end of the last gap this process saw
+ * (no worker ran, or the Control Store was away: every heartbeat is old then, and nothing is
+ * gone). A worker that joins a watch already running has seen none.
+ */
+async function watchingSince(ctx: TaskContext): Promise<number> {
+  const nowMs = await databaseNowMs(ctx.store)
+  const last = (await taskStates(ctx.store)).find((t) => t.task === SELF_WATCH)?.lastFinishedAt
+  if (last === null || last === undefined || nowMs - last.getTime() > WATCH_GAP_MS) {
+    watchResumed.set(ctx.runtime, { sinceMs: nowMs })
+  }
+  return watchResumed.get(ctx.runtime)?.sinceMs ?? 0
+}
+
+async function selfWatch(ctx: TaskContext): Promise<string | undefined> {
+  const facts = await readWatchFacts(ctx.store, {
+    watchingSinceMs: await watchingSince(ctx),
+    processNowMs: () => ctx.runtime.clock.nowMs(),
+    tasks: WORKER_TASKS.map((t) => ({
+      name: t.name,
+      intervalSeconds: t.intervalSeconds,
+      budgetSeconds: taskBudgetSeconds(t.name),
+    })),
+  })
+  const round = await applyAlertEvaluation(ctx.store, ctx.runtime.clock, evaluateWatch(facts))
+  if (round.opened + round.escalated + round.resolved > 0) {
+    ctx.runtime.logger.warn('self_watch.alerts_changed', {
+      count: round.opened + round.escalated + round.resolved,
+    })
+  }
+  return undefined
+}
+
+const SELF_WATCH = 'self.watch'
+/**
+ * The alarm path has a lane of its own in the maintenance loop: the other tasks run one after the
+ * other, and one that hangs must not keep the alert about itself from being found and sent.
+ */
+const ALARM_LANE: ReadonlySet<string> = new Set([SELF_WATCH, 'notify.deliver'])
+
 export const WORKER_TASKS: readonly TaskDefinition[] = [
+  {
+    // Self-monitoring (2026-12): what fails silently becomes an alert (self-observability.md §8).
+    name: SELF_WATCH,
+    intervalSeconds: 15,
+    run: selfWatch,
+  },
   {
     name: 'audit.partitions',
     intervalSeconds: 6 * HOUR,
@@ -264,10 +328,11 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
     },
   },
   {
-    // OD-73: the catalog mirror is refreshed by the system every 5 minutes, so it stays inside
-    // the 10-minute window the backup policy hooks read and the 30-minute protection window.
+    // OD-73: the catalog mirror is refreshed by the system every 4 minutes, so it stays inside
+    // the 10-minute window the backup policy hooks read and the 30-minute protection window, and
+    // a storage that can no longer be read is alerted within 5 minutes (self-observability.md §8).
     name: 'backups.catalog_refresh',
-    intervalSeconds: 5 * MINUTE,
+    intervalSeconds: 4 * MINUTE,
     run: (ctx) => ctx.observation?.refreshBackupCatalogs() ?? Promise.resolve('observation_off'),
   },
   {
@@ -448,7 +513,10 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
   },
 ]
 
-/** The maintenance loop: claims one due task at a time, runs it, records the outcome. */
+/**
+ * The maintenance loop: two lanes, the alarm path and everything else; each claims one due task at
+ * a time, runs it and records the outcome.
+ */
 export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, pollMs = 5000) {
   const names = WORKER_TASKS.map((t) => t.name)
   const runs = ctx.runtime.metrics.counter<'task' | 'outcome'>(
@@ -459,11 +527,9 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
       outcome: { values: ['succeeded', 'failed', 'skipped'] },
     },
   )
-  let timer: NodeJS.Timeout | undefined
   let stopped = false
-  let running: Promise<void> = Promise.resolve()
 
-  async function tick(): Promise<void> {
+  async function tick(names: readonly string[]): Promise<void> {
     if (stopped) {
       return
     }
@@ -527,23 +593,35 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
     }
   }
 
+  const lanes = [
+    names.filter((name) => ALARM_LANE.has(name)),
+    names.filter((name) => !ALARM_LANE.has(name)),
+  ].map((own) => {
+    let timer: NodeJS.Timeout | undefined
+    let running: Promise<void> = Promise.resolve()
+    const loop = () => {
+      running = tick(own).finally(() => {
+        if (!stopped) {
+          timer = setTimeout(loop, pollMs)
+        }
+      })
+    }
+    return {
+      start: loop,
+      async stop() {
+        clearTimeout(timer)
+        await running
+      },
+    }
+  })
+
   return {
     start() {
-      const loop = () => {
-        running = tick().finally(() => {
-          if (!stopped) {
-            timer = setTimeout(loop, pollMs)
-          }
-        })
-      }
-      loop()
+      for (const lane of lanes) lane.start()
     },
     async stop() {
       stopped = true
-      if (timer !== undefined) {
-        clearTimeout(timer)
-      }
-      await running
+      await Promise.all(lanes.map((lane) => lane.stop()))
       await releaseTasks(ctx.store, workerId).catch(() => 0)
     },
   }

@@ -1,0 +1,462 @@
+import { describe, expect, it } from 'vitest'
+import {
+  duration,
+  evaluateWatch,
+  type NodeFacts,
+  type RepositoryFacts,
+  WATCH_LIMITS,
+  type WatchFacts,
+} from '../src/index.ts'
+
+const NOW = Date.UTC(2026, 0, 15, 12, 0, 0)
+const SECOND = 1000
+const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+const NODE = 'nod_01M0000000000000000000000A'
+const REPOSITORY = 'bkr_01M0000000000000000000000A'
+
+function node(over: Partial<NodeFacts> = {}): NodeFacts {
+  return {
+    nodeId: NODE,
+    name: 'db-host-01',
+    lastHeartbeatMs: NOW - 10 * SECOND,
+    boundMs: NOW - 30 * DAY,
+    lastHelloMs: NOW - 5 * DAY,
+    certificateExpiresMs: NOW + 2 * DAY,
+    clockSkewMs: 12,
+    journalReportedFull: false,
+    mounts: [
+      { path: '/var/lib/postgresql', usedBytes: 40e9, totalBytes: 100e9, inodesUsedPercent: 3 },
+    ],
+    newestStatement: {
+      capability: 'backup.list@1',
+      outcome: 'succeeded',
+      rejectionReason: null,
+      completedMs: NOW - 2 * MINUTE,
+    },
+    waitingJobSinceMs: null,
+    expiredUnfetchedMs: null,
+    jobRunning: false,
+    automatic: [
+      {
+        capability: 'backup.list@1',
+        failuresInARow: 0,
+        lastFinishedMs: NOW - 2 * MINUTE,
+        lastSuccessMs: NOW - 2 * MINUTE,
+      },
+    ],
+    ...over,
+  }
+}
+
+function repository(over: Partial<RepositoryFacts> = {}): RepositoryFacts {
+  return {
+    repositoryId: REPOSITORY,
+    name: 'main (repository 1)',
+    nodeId: NODE,
+    registeredMs: NOW - 30 * DAY,
+    lastReadMs: NOW - 2 * MINUTE,
+    lastOutcome: 'ok',
+    lastError: null,
+    lastCompleteReadMs: NOW - 2 * MINUTE,
+    newestBackupMs: NOW - 8 * HOUR,
+    nextBackupDueMs: NOW + 16 * HOUR,
+    ...over,
+  }
+}
+
+function facts(over: Partial<WatchFacts> = {}): WatchFacts {
+  return {
+    nowMs: NOW,
+    watchingSinceMs: NOW - DAY,
+    processClockSkewMs: 40,
+    web: { lastSeenMs: NOW - 5 * SECOND, liveSinceMs: NOW - DAY },
+    gateway: { lastSeenMs: NOW - 5 * SECOND, liveSinceMs: NOW - DAY },
+    nodes: [node()],
+    repositories: [repository()],
+    drills: [],
+    operations: { oldestQueuedMs: null, executing: false, oldestLostLeaseMs: null },
+    tasks: [
+      { task: 'health.sample', failuresInARow: 0, hangingForMs: null, failuresTolerated: 12 },
+    ],
+    openKeys: new Set(),
+    ...over,
+  }
+}
+
+const codes = (f: WatchFacts) => evaluateWatch(f).conditions.map((c) => c.code)
+const only = (f: WatchFacts) => {
+  const { conditions } = evaluateWatch(f)
+  expect(conditions).toHaveLength(1)
+  const [first] = conditions
+  if (first === undefined) throw new Error('no condition')
+  return first
+}
+
+const refused = (over: Partial<NodeFacts> = {}, reason = 'journal_corrupt') =>
+  node({
+    newestStatement: {
+      capability: 'wal.archive_status@1',
+      outcome: 'rejected',
+      rejectionReason: reason,
+      completedMs: NOW - MINUTE,
+    },
+    ...over,
+  })
+
+describe('the self-watch', () => {
+  it('says nothing about a healthy installation', () => {
+    expect(evaluateWatch(facts())).toEqual({ conditions: [], undecided: new Set() })
+    expect(codes(facts({ nodes: [], repositories: [] }))).toEqual([])
+  })
+
+  describe('known silent failures', () => {
+    it('a connected node whose journal is full refuses every job', () => {
+      const c = only(facts({ nodes: [refused({ journalReportedFull: true })] }))
+      expect(c).toMatchObject({
+        code: 'node_refuses_jobs',
+        severity: 'critical',
+        title: 'The server db-host-01 is connected but refuses every job.',
+        cause:
+          'Its agent refused the last job at 2026-01-15 11:59 UTC because its job journal is full.',
+      })
+      expect(c.nextStep).toContain('Never delete the journal')
+    })
+
+    it('a backup storage that cannot be read', () => {
+      const c = only(
+        facts({
+          repositories: [
+            repository({
+              lastOutcome: 'failed',
+              lastError: 'BACKUP_REPOSITORY_UNAVAILABLE',
+              lastCompleteReadMs: NOW - 5 * HOUR,
+            }),
+          ],
+        }),
+      )
+      expect(c).toMatchObject({ code: 'backup_storage_unreadable', severity: 'critical' })
+      expect(c.cause).toContain('last read completely at 2026-01-15 07:00 UTC')
+    })
+
+    it('a job ExponetDB runs by itself that keeps failing', () => {
+      const run = {
+        capability: 'wal.archive_status@1',
+        failuresInARow: 2,
+        lastFinishedMs: NOW - MINUTE,
+        lastSuccessMs: NOW - 6 * HOUR,
+      }
+      expect(only(facts({ nodes: [node({ automatic: [run] })] }))).toMatchObject({
+        code: 'capability_failing',
+        severity: 'warning',
+      })
+      expect(
+        codes(facts({ nodes: [node({ automatic: [{ ...run, failuresInARow: 1 }] })] })),
+      ).toEqual([])
+    })
+  })
+
+  describe('one cause, one alert', () => {
+    const staleRepository = repository({ lastReadMs: NOW - HOUR })
+
+    it('a silent node explains its unread backup list and keeps what was open', () => {
+      const f = facts({
+        nodes: [node({ lastHeartbeatMs: NOW - 10 * MINUTE })],
+        repositories: [staleRepository],
+        openKeys: new Set([
+          `node_refuses_jobs:${NODE}`,
+          `disk_filling:${NODE}:/`,
+          `backup_list_stale:${REPOSITORY}`,
+          'operations_stuck',
+        ]),
+      })
+      const { conditions, undecided } = evaluateWatch(f)
+      expect(conditions.map((c) => c.code)).toEqual(['node_unreachable'])
+      expect([...undecided].sort()).toEqual([
+        `backup_list_stale:${REPOSITORY}`,
+        `disk_filling:${NODE}:/`,
+        `node_refuses_jobs:${NODE}`,
+      ])
+    })
+
+    it('a stopped gateway explains every silent node', () => {
+      expect(
+        codes(
+          facts({
+            gateway: { lastSeenMs: NOW - 5 * MINUTE, liveSinceMs: null },
+            nodes: [node({ lastHeartbeatMs: NOW - 5 * MINUTE })],
+            repositories: [staleRepository],
+          }),
+        ),
+      ).toEqual(['gateway_down'])
+    })
+
+    it('a refusing node explains its stale list; an unreadable storage its failing list job', () => {
+      expect(codes(facts({ nodes: [refused()], repositories: [staleRepository] }))).toEqual([
+        'node_refuses_jobs',
+      ])
+      const failingList = node({
+        automatic: [
+          {
+            capability: 'backup.list@1',
+            failuresInARow: 3,
+            lastFinishedMs: NOW - MINUTE,
+            lastSuccessMs: null,
+          },
+        ],
+      })
+      expect(
+        codes(
+          facts({ nodes: [failingList], repositories: [repository({ lastOutcome: 'failed' })] }),
+        ),
+      ).toEqual(['backup_storage_unreadable'])
+      expect(codes(facts({ nodes: [failingList], repositories: [staleRepository] }))).toEqual([
+        'capability_failing',
+      ])
+    })
+  })
+
+  describe('no false alarms', () => {
+    it('after its own start, or a Control Store that was away, it waits for signs of life', () => {
+      const old = NOW - 20 * MINUTE
+      const f = facts({
+        watchingSinceMs: NOW - 30 * SECOND,
+        web: { lastSeenMs: old, liveSinceMs: null },
+        gateway: { lastSeenMs: old, liveSinceMs: null },
+        nodes: [node({ lastHeartbeatMs: old })],
+        repositories: [repository({ lastReadMs: old })],
+        operations: { oldestQueuedMs: old, executing: false, oldestLostLeaseMs: old },
+      })
+      expect(codes(f)).toEqual([])
+      expect(codes({ ...f, watchingSinceMs: NOW - DAY })).toEqual([
+        'web_down',
+        'gateway_down',
+        'operations_stuck',
+      ])
+    })
+
+    it('nodes get time to come back after a new gateway started', () => {
+      const f = facts({
+        gateway: { lastSeenMs: NOW - SECOND, liveSinceMs: NOW - MINUTE },
+        nodes: [node({ lastHeartbeatMs: NOW - 4 * MINUTE })],
+        openKeys: new Set([`node_unreachable:${NODE}`]),
+      })
+      expect(evaluateWatch(f)).toEqual({
+        conditions: [],
+        undecided: new Set([`node_unreachable:${NODE}`]),
+      })
+    })
+
+    it('a refusal before the newest session of the agent is neither held against it nor forgotten', () => {
+      const key = `node_refuses_jobs:${NODE}`
+      const f = facts({ nodes: [refused({ lastHelloMs: NOW })], openKeys: new Set([key]) })
+      expect(evaluateWatch(f)).toEqual({ conditions: [], undecided: new Set([key]) })
+      const laterMs = NOW + WATCH_LIMITS.refusalForgottenMs + 2 * MINUTE
+      const later = refused({ lastHelloMs: NOW, lastHeartbeatMs: laterMs })
+      expect(evaluateWatch({ ...f, nowMs: laterMs, nodes: [later] }).undecided.size).toBe(0)
+    })
+
+    it('a refusal of one job is not a refusal of every job', () => {
+      expect(codes(facts({ nodes: [refused({}, 'args_invalid')] }))).toEqual([])
+    })
+
+    it('a job that waits behind a running one is not unanswered', () => {
+      const waiting = { waitingJobSinceMs: NOW - 10 * MINUTE }
+      expect(codes(facts({ nodes: [node({ ...waiting, jobRunning: true })] }))).toEqual([])
+      expect(codes(facts({ nodes: [node(waiting)] }))).toEqual(['node_jobs_unanswered'])
+    })
+
+    it('an operation that waits behind a running one is not stuck', () => {
+      const queued = { oldestQueuedMs: NOW - HOUR, oldestLostLeaseMs: null }
+      expect(codes(facts({ operations: { ...queued, executing: true } }))).toEqual([])
+      expect(codes(facts({ operations: { ...queued, executing: false } }))).toEqual([
+        'operations_stuck',
+      ])
+    })
+  })
+
+  describe('backups', () => {
+    it('is overdue two hours after the next one was due, whatever the rhythm', () => {
+      const due = (ms: number) =>
+        codes(facts({ repositories: [repository({ nextBackupDueMs: NOW - ms })] }))
+      expect(due(HOUR)).toEqual([])
+      expect(due(3 * HOUR)).toEqual(['backup_too_old'])
+    })
+
+    it('a storage without any backup is told a day after it was registered', () => {
+      const empty = { newestBackupMs: null, nextBackupDueMs: null }
+      expect(codes(facts({ repositories: [repository(empty)] }))).toEqual(['backup_too_old'])
+      expect(
+        codes(facts({ repositories: [repository({ ...empty, registeredMs: NOW - HOUR })] })),
+      ).toEqual([])
+    })
+
+    it('a list that stays cut off, and a storage of another cluster', () => {
+      const partial = { lastOutcome: 'partial' as const }
+      expect(
+        codes(
+          facts({ repositories: [repository({ ...partial, lastCompleteReadMs: NOW - HOUR })] }),
+        ),
+      ).toEqual(['backup_list_incomplete'])
+      expect(
+        codes(
+          facts({
+            repositories: [
+              repository({ lastOutcome: 'failed', lastError: 'RESTORE_TARGET_MISMATCH' }),
+            ],
+          }),
+        ),
+      ).toEqual(['backup_storage_mismatch'])
+    })
+
+    it('an unread list, and a restore drill that failed', () => {
+      expect(
+        codes(facts({ repositories: [repository({ lastReadMs: NOW - 16 * MINUTE })] })),
+      ).toEqual(['backup_list_stale'])
+      const drill = { clusterId: 'cls_01M0000000000000000000000A', name: 'main' }
+      expect(only(facts({ drills: [{ ...drill, problem: 'failed' }] })).severity).toBe('critical')
+      expect(only(facts({ drills: [{ ...drill, problem: 'overdue' }] })).severity).toBe('warning')
+    })
+  })
+
+  describe('machines', () => {
+    const disk = (percent: number, path = '/') => ({
+      path,
+      usedBytes: percent * 1e9,
+      totalBytes: 100e9,
+      inodesUsedPercent: 1,
+    })
+
+    it('a filling disk warns, a full one is critical, one file system is told once', () => {
+      const at = (percent: number, open: string[] = []) =>
+        evaluateWatch(
+          facts({
+            nodes: [node({ mounts: [disk(percent, '/var/lib/postgresql'), disk(percent)] })],
+            openKeys: new Set(open),
+          }),
+        ).conditions
+      expect(at(89)).toEqual([])
+      expect(at(91)).toMatchObject([
+        {
+          key: `disk_filling:${NODE}:/`,
+          severity: 'warning',
+          cause: expect.stringContaining('91 %'),
+        },
+      ])
+      expect(at(96)).toMatchObject([{ severity: 'critical' }])
+      // An open alert ends well below the limit only.
+      expect(at(89, [`disk_filling:${NODE}:/`])).toHaveLength(1)
+      expect(at(87, [`disk_filling:${NODE}:/`])).toEqual([])
+    })
+
+    it('files can run out before space does', () => {
+      const mounts = [{ ...disk(20), inodesUsedPercent: 97 }]
+      expect(only(facts({ nodes: [node({ mounts })] })).cause).toBe(
+        '97 % of the files that fit under / exist already.',
+      )
+    })
+
+    it('a certificate that is not renewed, also of a silent node', () => {
+      expect(
+        codes(
+          facts({
+            nodes: [
+              node({ certificateExpiresMs: NOW - MINUTE, lastHeartbeatMs: NOW - 5 * MINUTE }),
+            ],
+          }),
+        ),
+      ).toEqual(['node_unreachable', 'node_certificate_expiring'])
+    })
+
+    it('a wrong clock says in which direction', () => {
+      expect(only(facts({ nodes: [node({ clockSkewMs: -45_000 })] })).cause).toBe(
+        'It is 45 seconds behind the clock of the Control Store.',
+      )
+      expect(only(facts({ processClockSkewMs: 31_000 })).key).toBe('clock_skewed')
+    })
+  })
+
+  it('a background task that fails or hangs, with what stops', () => {
+    const task = { failuresInARow: 0, hangingForMs: null, failuresTolerated: 3 }
+    const f = facts({
+      tasks: [
+        { ...task, task: 'notify.deliver', failuresInARow: 3 },
+        { ...task, task: 'drift.schedule', hangingForMs: 20 * MINUTE },
+        { ...task, task: 'audit.verify_full', failuresInARow: 1, failuresTolerated: 1 },
+        { ...task, task: 'plans.expire', failuresInARow: 2 },
+      ],
+    })
+    expect(evaluateWatch(f).conditions).toMatchObject([
+      { severity: 'warning', consequence: 'Alerts are not sent to the outside.' },
+      { severity: 'warning', title: 'The background task drift.schedule hangs.' },
+      { severity: 'critical', cause: 'It failed 1 time in a row.' },
+    ])
+  })
+
+  it('every text fits the store and names cause, consequence and next step', () => {
+    const name = 'x'.repeat(120)
+    const everything = [
+      facts({ web: { lastSeenMs: null, liveSinceMs: null }, processClockSkewMs: 1e9 }),
+      facts({ nodes: [refused({ name })] }),
+      facts({ nodes: [refused({ name }, 'clock_untrusted')] }),
+      facts({ nodes: [refused({ name }, 'signature_invalid')] }),
+      facts({ nodes: [node({ name, waitingJobSinceMs: NOW - HOUR, certificateExpiresMs: NOW })] }),
+      facts({
+        nodes: [
+          node({
+            name,
+            clockSkewMs: 1e9,
+            mounts: [
+              {
+                path: `/${'p'.repeat(1000)}`,
+                usedBytes: 99,
+                totalBytes: 100,
+                inodesUsedPercent: 1,
+              },
+            ],
+          }),
+        ],
+      }),
+      ...(['failed', 'overdue', 'never_run'] as const).map((problem) =>
+        facts({ drills: [{ clusterId: 'cls_01M0000000000000000000000A', name, problem }] }),
+      ),
+      ...[
+        { lastReadMs: NOW - DAY },
+        { lastReadMs: null, nodeId: null },
+        { lastOutcome: 'failed' as const, lastCompleteReadMs: null },
+        { lastOutcome: 'failed' as const, lastError: 'RESTORE_TARGET_MISMATCH' },
+        { lastOutcome: 'partial' as const, lastCompleteReadMs: null },
+        { nextBackupDueMs: NOW - DAY },
+        { newestBackupMs: null },
+      ].map((over) =>
+        facts({ repositories: [repository({ name: `${name} (repository 1)`, ...over })] }),
+      ),
+    ]
+    for (const f of everything) {
+      const { conditions } = evaluateWatch(f)
+      expect(conditions.length).toBeGreaterThan(0)
+      for (const c of conditions) {
+        expect(c.title.length, c.title).toBeLessThanOrEqual(200)
+        expect(c.key.length).toBeLessThanOrEqual(256)
+        for (const text of [c.cause, c.consequence, c.nextStep]) {
+          expect(text.length).toBeGreaterThan(10)
+          expect(text.length).toBeLessThanOrEqual(600)
+          // Codes are for machines: a person reads what they mean.
+          expect(text).not.toMatch(/[A-Z]+_[A-Z]+|journal_corrupt|\bundefined\b|\bnull\b|NaN/)
+        }
+      }
+    }
+  })
+})
+
+describe('durations', () => {
+  it('are whole units', () => {
+    expect([30 * SECOND, 90 * MINUTE, 5 * HOUR, 3 * DAY].map(duration)).toEqual([
+      '1 minute',
+      '90 minutes',
+      '5 hours',
+      '3 days',
+    ])
+  })
+})

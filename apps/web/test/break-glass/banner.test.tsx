@@ -9,6 +9,8 @@ import {
   grantList,
   grantRecord,
   NOTE,
+  NOTE2,
+  type Notification,
   notification,
   notificationList,
   ownerWorld,
@@ -196,5 +198,85 @@ describe('the break-glass banner', () => {
     )
     // The last read still said active; the strip trusts the end time the server gave.
     expect(document.querySelector('[data-banner="mine"]')).toBeNull()
+  })
+})
+
+describe('alerts of the self-watch in the banner', () => {
+  const ALERT = 'alr_01JZ0000000000000000000001'
+  const alert = (over: Partial<NonNullable<Notification['subject']['alert']>> = {}) => ({
+    alertId: ALERT,
+    code: 'node_refuses_jobs',
+    severity: 'critical' as const,
+    title: 'The server db one refuses every job.',
+    cause: 'The agent answers, but its job journal is full.',
+    consequence: 'No backup check runs there.',
+    nextStep: 'Update the agent on this server.',
+    openedAt: T0,
+    resolvedAt: null,
+    ...over,
+  })
+  const about = (kind: Notification['kind'], id: string, a = alert()) =>
+    notification({
+      notificationId: id,
+      kind,
+      subject: { ...notification().subject, grantId: null, activationId: null, alert: a },
+    })
+
+  it('says what broke in one sentence and links to what to do', async () => {
+    const w = quietWorld()
+    w.on('GET', INBOX, notificationList([about('installation.alert', NOTE)]))
+    const { container } = mountApp('/settings/products', w)
+    const banner = await strip('notification')
+    expect(banner).toHaveAttribute('aria-label', 'Alert')
+    expect(banner.textContent).toContain('The server db one refuses every job.')
+    expect(within(banner).getByRole('link', { name: 'What to do' })).toHaveAttribute(
+      'href',
+      '/settings/notifications',
+    )
+    expect(await axeViolations(container)).toEqual([])
+  })
+
+  it('never calls something broken after its end arrived', async () => {
+    const w = quietWorld()
+    w.on(
+      'GET',
+      INBOX,
+      notificationList([
+        about('installation.alert_resolved', NOTE2, alert({ resolvedAt: T0 })),
+        about('installation.alert', NOTE),
+      ]),
+    )
+    mountApp('/settings/products', w)
+    const banner = await strip('notification')
+    expect(banner.dataset['kind']).toBe('installation.alert_resolved')
+    expect(banner.textContent).toContain('Over: The server db one refuses every job.')
+    expect(within(banner).queryByRole('link', { name: 'What to do' })).toBeNull()
+  })
+
+  it('explains cause, consequence and next step in the inbox, with hidden characters visible', async () => {
+    const w = quietWorld()
+    const hostile = `The server a${String.fromCodePoint(0x202e)}b refuses every job.`
+    w.on(
+      'GET',
+      INBOX,
+      notificationList([about('installation.alert', NOTE, alert({ title: hostile }))]),
+    )
+    w.on('GET', '/api/v1/notification-channels', {
+      items: [],
+      enabledExternal: 0,
+      source: 'live',
+      observedAt: T0,
+    })
+    mountApp('/settings/notifications', w)
+    const row = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(`#content [data-notification="${NOTE}"]`)
+      if (found === null) throw new Error('no row')
+      return found
+    })
+    expect(row.textContent).toContain('⟨U+202E⟩')
+    expect(row.textContent).toContain('its job journal is full')
+    expect(row.textContent).toContain('No backup check runs there.')
+    expect(row.textContent).toContain('What to do')
+    expect(row.textContent).toContain('Update the agent on this server.')
   })
 })

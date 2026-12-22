@@ -390,6 +390,37 @@ describe('accessibility', () => {
     expect(await axeViolations(document.body)).toEqual([])
   })
 
+  it('lists the open alerts with what to do, and nothing when there are none', async () => {
+    const world = new World()
+    world.permissions = ['nodes.read']
+    world.controlPlane = healthFixture({
+      alerts: [
+        {
+          alertId: 'alr_01JZ0000000000000000000001',
+          code: 'backup_storage_unreadable',
+          severity: 'critical',
+          title: 'The backup storage of db one cannot be read.',
+          cause: 'The last read failed.',
+          consequence: 'Nobody knows whether new backups arrive.',
+          nextStep: 'Check the access to the storage.',
+          openedAt: iso(60_000),
+          resolvedAt: null,
+        },
+      ],
+    })
+    mountApp('/', world)
+    await screen.findByRole('heading', { name: 'Open alerts' })
+    const item = document.querySelector('[data-alert="backup_storage_unreadable"]')
+    expect(item?.textContent).toContain('Critical')
+    expect(item?.textContent).toContain('Check the access to the storage.')
+    expect(await axeViolations(document.body)).toEqual([])
+    cleanup()
+    world.controlPlane = healthFixture({ alerts: [] })
+    mountApp('/', world)
+    await screen.findByRole('list', { name: 'Control Plane components' })
+    expect(screen.queryByRole('heading', { name: 'Open alerts' })).toBeNull()
+  })
+
   it('has no violations when the parts are unavailable', async () => {
     const world = new World()
     world.fleet = fleetFixture({
