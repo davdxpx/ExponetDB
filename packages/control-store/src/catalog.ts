@@ -19,8 +19,9 @@ import type { Queryable } from './store.ts'
  *   partition is compared, their number is not. Of their grants only those are
  *   written that their parent does not have: a bundle's `GRANT … ON ALL TABLES`
  *   reaches the partitions of its day and not those created later.
- * - Only the five ExponetDB roles are described; other roles belong to the
- *   platform. What they may do *in* this database shows as a grant and differs.
+ * - Only the five ExponetDB roles are described in full; other roles belong to
+ *   the platform. What they may do in this database shows as a grant, and what
+ *   reaches past every grant (see {@link REACH}) shows as a line of its own.
  */
 const ROLE = (oid: string): string =>
   `(SELECT CASE WHEN r.rolsuper THEN '<superuser>' ELSE r.rolname::text END FROM pg_catalog.pg_roles r WHERE r.oid = ${oid})`
@@ -47,6 +48,17 @@ const OURS = `n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'`
 const NOT_OF_EXTENSION = (catalog: string, oid: string): string =>
   `NOT EXISTS (SELECT FROM pg_catalog.pg_depend x WHERE x.classid = 'pg_catalog.${catalog}'::regclass AND x.objid = ${oid} AND x.deptype = 'e')`
 
+/** Predefined roles that read, change or leave the database whatever its grants say. */
+const REACH = [
+  'pg_read_all_data',
+  'pg_write_all_data',
+  'pg_execute_server_program',
+  'pg_read_server_files',
+  'pg_write_server_files',
+]
+  .map((role) => `'${role}'`)
+  .join(', ')
+
 const QUERIES: readonly string[] = [
   // Roles. A verifier is only said to exist and to be SCRAM; `pg_authid` needs a superuser.
   `SELECT 'role ' || a.rolname || ': login=' || a.rolcanlogin || ' createdb=' || a.rolcreatedb
@@ -55,6 +67,15 @@ const QUERIES: readonly string[] = [
           || ' limit=' || a.rolconnlimit || ' scram=' || coalesce(a.rolpassword LIKE 'SCRAM-SHA-256$%', false)
           || ' expires=' || coalesce(a.rolvaliduntil::text, 'never') AS line
      FROM pg_catalog.pg_authid a WHERE a.rolname IN (${ROLES})`,
+  `SELECT 'platform role ' || r.rolname || ' can ' || p.power AS line
+     FROM pg_catalog.pg_roles r, LATERAL (
+       SELECT 'create roles' AS power WHERE r.rolcreaterole
+       UNION ALL SELECT 'replicate' WHERE r.rolreplication
+       UNION ALL SELECT 'bypass row security' WHERE r.rolbypassrls
+       UNION ALL SELECT 'act as ' || CASE WHEN x.rolsuper THEN '<superuser>' ELSE x.rolname::text END
+         FROM pg_catalog.pg_roles x
+        WHERE (x.rolsuper OR x.rolname IN (${REACH})) AND pg_catalog.pg_has_role(r.oid, x.oid, 'MEMBER')) p
+    WHERE NOT r.rolsuper AND r.rolname !~ '^pg_' AND r.rolname NOT IN (${ROLES})`,
   `SELECT 'membership ' || ${ROLE('m.member')} || ' in ' || g.rolname || ' admin=' || m.admin_option
           || ' inherit=' || m.inherit_option || ' set=' || m.set_option AS line
      FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles g ON g.oid = m.roleid

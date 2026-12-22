@@ -39,7 +39,11 @@ while [ $# -gt 0 ]; do
     --image) image="$2" ;;
     --dump) dump="$2" ;;
     --keyring) keyring="$2" ;;
-    --sha256) sha256="$2" ;;
+    --sha256)
+      # Never skipped by an empty value; a whole line of sha256sum is fine.
+      sha256="$(printf '%s' "${2%% *}" | tr 'A-F' 'a-f')"
+      [[ "$sha256" =~ ^[0-9a-f]{64}$ ]] || { echo "--sha256 needs 64 hexadecimal digits" >&2; exit 2; }
+      ;;
     --max-age-hours) max_age_hours="$2" ;;
     --database) database="$2" ;;
     *) usage ;;
@@ -90,7 +94,9 @@ program=(docker run --rm --label "$label" --user "$(id -u):$(id -g)" -v "$work:/
 
 say "reading the export"
 if [ -n "$sha256" ]; then
-  [ "$(openssl dgst -sha256 -r < "$dump" | cut -d ' ' -f 1)" = "$sha256" ] || fail "the file does not have this checksum"
+  actual="$(docker run --rm -i --label "$label" --network none --log-driver none --entrypoint sha256sum "$postgres_image" < "$dump")" \
+    || broken "the checksum could not be computed"
+  [ "${actual%% *}" = "$sha256" ] || fail "the file does not have this checksum"
 fi
 status=0
 # --mount with the quotes of its CSV form: the name of a dump may contain ":" (a time) or ",".
@@ -128,14 +134,14 @@ done
 say "restoring it into a throwaway PostgreSQL"
 # Only the line number and the SQLSTATE of an error are shown: its text can carry stored values.
 docker exec -i "$run_id-restored" bash -c \
-  'set -o pipefail; gzip -dcf | psql -X -q -U exdb_restore_check -d postgres -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -o /dev/null' \
+  'set -o pipefail; gzip -dcf | psql -X -q -U exdb_restore_check -d postgres -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -o /dev/null -f -' \
   < "$dump" 2> "$work/load.log" || {
   grep -E '^psql:<stdin>:[0-9]+: (ERROR|FATAL): +[0-9A-Z]{5}$' "$work/load.log" >&2 || true
   fail "the export does not load"
 }
 
 say "checking the restored store"
-url() { echo "postgres://exdb_restore_check:$password@$run_id-$1:5432/postgres"; }
+url() { printf 'postgres://%s:%s@%s:5432/postgres' exdb_restore_check "$password" "$run_id-$1"; }
 printf 'EXPONETDB_RESTORED_STORE_URL=%s\nEXPONETDB_REFERENCE_STORE_URL=%s\nEXPONETDB_KEYRING_FILE=/work/keyring.json\n' \
   "$(url restored)" "$(url reference)" > "$work/check.env"
 "${program[@]}" --network "$run_id" --env-file "$work/check.env" "$image" control-store check-restore \

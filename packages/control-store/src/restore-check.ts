@@ -78,7 +78,7 @@ export interface StoreCheck {
   readonly rows: number
   /** Superusers of the export; they belong to the platform and are not judged. */
   readonly superusers: readonly string[]
-  /** Further roles of the platform; what they may do in the store itself counts as a difference. */
+  /** Further roles of the platform; a right of theirs that reaches the store counts as a difference. */
   readonly otherRoles: readonly string[]
   /** What the comparison with the reference store looked at; 0 when it could not run. */
   readonly definitionsCompared: number

@@ -141,6 +141,12 @@ refuses checksum 'the file does not have this checksum' "$work/dump.sql" "$work/
 refuses empty dump_incomplete "$work/empty.sql" "$work/keyring.json" &
 batch
 
+for wrong in '' abc; do
+  status=0
+  "$check" --image "$image" --dump "$work/dump.sql" --keyring "$work/keyring.json" --sha256 "$wrong" >/dev/null 2>&1 || status=$?
+  [ "$status" = 2 ] || bad "the checksum \"$wrong\" ended with $status"
+done
+
 echo "== an old export"
 altered old "s/([ \t])20[0-9]{2}-[0-9]{2}-[0-9]{2} ([0-9:.]+\+00)/\1OLD \2/g"
 sed -i "s/OLD /$(date -u -d '3 days ago' +%F) /g" "$work/old.sql"
@@ -156,6 +162,13 @@ batch
 echo "== an export that lost something"
 altered lost-grant '/^GRANT SELECT.* ON TABLE audit\.audit_chain_checkpoints TO exdb_worker;$/d'
 altered lost-attribute 's/^(ALTER ROLE exdb_serve WITH .*)NOBYPASSRLS/\1BYPASSRLS/'
+altered broken-row '/^COPY control\.maintenance_tasks /,/^\\\.$/s/^([a-z_.]+)\t[^\t]+/\1\tsecret-value-in-a-row/'
+refuses broken-row 'ERROR:  22007' "$work/broken-row.sql" "$work/keyring.json" &
+altered reach "s/^(-- PostgreSQL database cluster dump complete)$/GRANT pg_read_all_data TO monitoring;\n\1/"
+refuses reach 'definition_differs' "$work/reach.sql" "$work/keyring.json" &
+batch
+grep -qE '^psql:<stdin>:[0-9]+: ERROR' "$work/broken-row.err" || bad "the failing line is not named"
+if grep -q secret-value "$work/broken-row.err" "$work/broken-row.out"; then bad "a value of the export was printed"; fi
 altered lost-trigger '/^CREATE TRIGGER master_keys_append_only /d'
 altered lost-event '/^COPY audit\.audit_events_y/,/^\\\.$/{/"control_store\.migrated"/d}'
 altered lost-row 's/^(-- PostgreSQL database cluster dump complete)$/\\connect exponetdb_control\nDELETE FROM control.process_heartbeats;\n\1/'

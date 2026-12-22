@@ -129,8 +129,8 @@ line with its reason.
   check the machine holds the restored store and a copy of the keyring (mode
   0600, in `$TMPDIR`): use a machine that may hold them.
 - It needs free disk for about twice the unpacked dump.
-- Roles of the platform are listed, not judged; a grant to one of them inside
-  the store, an additional extension or another setting for every role is a
+- Roles of the platform are listed, not judged. A right of theirs that reaches
+  the store (a grant in it, a role that reads everything, a superuser role), an additional extension or another setting for every role is a
   difference and fails.
 - **Not proven by it:** that nobody took lines out of the file after it was
   made (a gzip notices damage, a plain file does not; note the checksum when
