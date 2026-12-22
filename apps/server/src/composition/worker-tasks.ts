@@ -31,6 +31,7 @@ import {
   type Gauge,
   type HealthCheck,
   pass,
+  WATCH_LIMITS,
   warn,
 } from '@exponetdb/observability'
 import {
@@ -234,25 +235,27 @@ async function rewrap(ctx: TaskContext): Promise<string | undefined> {
 
 /** A watch that did not run for this long starts over: what it finds is judged after it settled. */
 const WATCH_GAP_MS = 60_000
-const watchResumed = new WeakMap<Runtime, { sinceMs: number }>()
+const SETTLING = /^settling_([1-9][0-9]{12})$/
 
 /**
- * Since when the watch runs without a gap, in database time: the end of the last gap this process saw
- * (no worker ran, or the Control Store was away: every heartbeat is old then, and nothing is
- * gone). A worker that joins a watch already running has seen none.
+ * Since when the watch runs without a gap, in database time (no worker ran, or the Control Store was
+ * away: every heartbeat is old then, and nothing is gone). While it settles, the task's reason
+ * carries the end of the gap, so another worker that takes the next round settles with it.
  */
-async function watchingSince(ctx: TaskContext): Promise<number> {
-  const nowMs = await databaseNowMs(ctx.store)
-  const last = (await taskStates(ctx.store)).find((t) => t.task === SELF_WATCH)?.lastFinishedAt
-  if (last === null || last === undefined || nowMs - last.getTime() > WATCH_GAP_MS) {
-    watchResumed.set(ctx.runtime, { sinceMs: nowMs })
+async function watchingSince(ctx: TaskContext, nowMs: number): Promise<number> {
+  const last = (await taskStates(ctx.store)).find((t) => t.task === SELF_WATCH)
+  const finished = last?.lastFinishedAt?.getTime()
+  if (finished === undefined || nowMs - finished > WATCH_GAP_MS || last?.lastOutcome === 'failed') {
+    return nowMs
   }
-  return watchResumed.get(ctx.runtime)?.sinceMs ?? 0
+  return Number(SETTLING.exec(last?.lastReason ?? '')?.[1] ?? 0)
 }
 
 async function selfWatch(ctx: TaskContext): Promise<string | undefined> {
+  const nowMs = await databaseNowMs(ctx.store)
+  const watchingSinceMs = await watchingSince(ctx, nowMs)
   const facts = await readWatchFacts(ctx.store, {
-    watchingSinceMs: await watchingSince(ctx),
+    watchingSinceMs,
     processNowMs: () => ctx.runtime.clock.nowMs(),
     tasks: WORKER_TASKS.map((t) => ({
       name: t.name,
@@ -266,15 +269,18 @@ async function selfWatch(ctx: TaskContext): Promise<string | undefined> {
       count: round.opened + round.escalated + round.resolved,
     })
   }
-  return undefined
+  return nowMs - watchingSinceMs < WATCH_LIMITS.settleMs
+    ? `settling_${Math.round(watchingSinceMs)}`
+    : undefined
 }
 
 const SELF_WATCH = 'self.watch'
 /**
- * The alarm path has a lane of its own in the maintenance loop: the other tasks run one after the
- * other, and one that hangs must not keep the alert about itself from being found and sent.
+ * The tasks of the alarm path, each in a lane of its own in the maintenance loop; the other tasks
+ * run one after the other. A task that hangs, a receiver that does not answer or an audit check of
+ * an hour must not keep a failure from being read, found or sent.
  */
-const ALARM_LANE: ReadonlySet<string> = new Set([SELF_WATCH, 'notify.deliver'])
+const ALARM_PATH: readonly string[] = [SELF_WATCH, 'notify.deliver', 'backups.catalog_refresh']
 
 export const WORKER_TASKS: readonly TaskDefinition[] = [
   {
@@ -594,8 +600,8 @@ export function maintenanceLoop(ctx: TaskContext, workerId: ProcessInstanceId, p
   }
 
   const lanes = [
-    names.filter((name) => ALARM_LANE.has(name)),
-    names.filter((name) => !ALARM_LANE.has(name)),
+    ...ALARM_PATH.map((name) => [name]),
+    names.filter((name) => !ALARM_PATH.includes(name)),
   ].map((own) => {
     let timer: NodeJS.Timeout | undefined
     let running: Promise<void> = Promise.resolve()

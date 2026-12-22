@@ -83,6 +83,27 @@ export function alertText(event: string, alert: InstallationAlert): string {
     : `${alert.title} ${alert.cause} ${alert.consequence} Next step: ${alert.nextStep}`
 }
 
+/**
+ * Names of servers, clusters and paths come from outside: characters that break a line, hide or
+ * turn text are written as their code points, so a name cannot pretend to be a sentence of ours.
+ */
+function plain(text: string, max: number): string {
+  return text
+    .replace(
+      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+      (c) => `<U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}>`,
+    )
+    .slice(0, max)
+}
+
+const worded = (c: AlertCondition): AlertCondition => ({
+  ...c,
+  title: plain(c.title, 200),
+  cause: plain(c.cause, 600),
+  consequence: plain(c.consequence, 600),
+  nextStep: plain(c.nextStep, 600),
+})
+
 /** Brings the stored alerts in line with one evaluation and announces every change. */
 export async function applyAlertEvaluation(
   store: ControlStore,
@@ -90,7 +111,7 @@ export async function applyAlertEvaluation(
   evaluation: AlertEvaluation,
   options: { readonly clearSeconds?: number } = {},
 ): Promise<AlertRound> {
-  const wanted = new Map(evaluation.conditions.map((c) => [c.key, c]))
+  const wanted = new Map(evaluation.conditions.map((c) => [c.key, worded(c)]))
   return store.transaction('registry.alerts.apply', async (tx) => {
     // The people told, held before anything else is locked (REV-BG R9-1).
     const people = await ownersAndAdmins(tx, { admins: true })

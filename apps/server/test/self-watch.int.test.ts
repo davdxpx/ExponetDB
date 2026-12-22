@@ -1,4 +1,4 @@
-import { registerProcess } from '@exponetdb/control-store'
+import { registerProcess, taskStates } from '@exponetdb/control-store'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { type JsonObject, newId, systemClock } from '@exponetdb/kernel'
 import { initPki } from '@exponetdb/nodes'
@@ -7,6 +7,7 @@ import {
   evaluateWatch,
   MetricsRegistry,
   silentLogger,
+  type WatchCondition,
   type WatchFacts,
 } from '@exponetdb/observability'
 import {
@@ -29,10 +30,12 @@ import {
   workerDispatchAdmission,
   workerKinds,
 } from '../src/composition/access.ts'
-import { workerObservation } from '../src/composition/registry.ts'
+import { operationsLoop } from '../src/composition/operations-loop.ts'
+import { type ObservationTasks, workerObservation } from '../src/composition/registry.ts'
+import type { RoleServices } from '../src/composition/role.ts'
 import type { Runtime } from '../src/composition/runtime.ts'
 import { nextBackupDue, readWatchFacts } from '../src/composition/self-watch.ts'
-import { WORKER_TASKS } from '../src/composition/worker-tasks.ts'
+import { maintenanceLoop, WORKER_TASKS } from '../src/composition/worker-tasks.ts'
 import type { ServeConfig } from '../src/config/env.ts'
 import { createPublicApp, httpMetrics } from '../src/interfaces/http/app.ts'
 import {
@@ -313,7 +316,7 @@ const NOTHING_WAITS: WatchFacts['operations'] = {
 /** The same facts some minutes later; ExponetDB's own processes went on. */
 function minutesLater(f: WatchFacts, minutes: number): WatchFacts {
   const nowMs = f.nowMs + minutes * 60_000
-  const alive = { lastSeenMs: nowMs, liveSinceMs: 0 }
+  const alive = { lastSeenMs: nowMs, liveSinceMs: 0, crashes: 0 }
   return { ...f, nowMs, web: alive, gateway: alive }
 }
 
@@ -471,7 +474,7 @@ describe('no false alarm', () => {
     const silent = (f: WatchFacts): WatchFacts => ({
       ...f,
       nodes: f.nodes.map((n) => ({ ...n, lastHeartbeatMs: f.nowMs - 3 * 60_000 })),
-      gateway: { lastSeenMs: f.nowMs, liveSinceMs: 0 },
+      gateway: { lastSeenMs: f.nowMs, liveSinceMs: 0, crashes: 0 },
     })
     await watchWith(silent)
     await watchWith(silent)
@@ -480,7 +483,162 @@ describe('no false alarm', () => {
   })
 })
 
+describe('a job that did not get through', () => {
+  it('says nothing about the storage it was to read', async () => {
+    node.refusing = 'expired'
+    await refreshAndWatch()
+    expect(await openCodes()).toEqual([])
+    // Again and again it is told as what it is: the job, and the cluster it is about.
+    await refreshAndWatch()
+    expect(new Set(await openCodes())).toEqual(new Set(['capability_failing']))
+  })
+})
+
 describe('the alarm path', () => {
+  const condition = (key: string): WatchCondition => ({
+    code: 'operations_stuck',
+    key,
+    severity: 'critical',
+    subject: { kind: 'installation' },
+    title: 'ExponetDB does not work on its requests.',
+    cause: 'A request waits for a worker.',
+    consequence: 'Nothing that was asked for starts.',
+    nextStep: 'Look at the worker.',
+  })
+  const raise = (...conditions: WatchCondition[]) =>
+    applyAlertEvaluation(worker(), systemClock, { conditions, undecided: new Set() })
+
+  it('gives a receiver that does not answer one attempt per run', async () => {
+    await raise(condition('one'), condition('two'), condition('three'))
+    const run = await attemptDueDeliveries(worker(), keyring, {
+      clock: systemClock,
+      timeoutMs: 100,
+      fetch: (_url, init) =>
+        new Promise((_, reject) => {
+          init.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+        }),
+    })
+    expect(run).toMatchObject({ attempted: 1, failed: 1, sent: 0 })
+    // The other two go out as soon as the receiver is back.
+    expect(await deliver()).toHaveLength(2)
+  })
+
+  it('still sends what is due when an abandoned delivery cannot be audited', async () => {
+    await raise(condition('one'))
+    const store = worker()
+    const unaudited = new Proxy(store, {
+      get(target, property) {
+        if (property !== 'transaction') {
+          const value = Reflect.get(target, property)
+          return typeof value === 'function' ? value.bind(target) : value
+        }
+        return (name: string, fn: never) =>
+          name === 'registry.notify.abandon'
+            ? Promise.reject(new Error('the audit chain cannot be written'))
+            : target.transaction(name, fn)
+      },
+    })
+    const sent: string[] = []
+    await expect(
+      attemptDueDeliveries(unaudited, keyring, {
+        clock: systemClock,
+        fetch: async (_url, init) => {
+          sent.push(String(init.body))
+          return { status: 204 }
+        },
+      }),
+    ).rejects.toThrow('the audit chain cannot be written')
+    expect(sent).toHaveLength(1)
+  })
+
+  it('shows characters that hide or turn text in a name, also to the outside', async () => {
+    const turned = `The server a${String.fromCodePoint(0x202e)}b${String.fromCodePoint(10)}c is gone.`
+    await raise({ ...condition('one'), title: turned })
+    const [message] = await deliver()
+    expect(message?.text).toContain('The server a<U+202E>b<U+000A>c is gone.')
+  })
+
+  it('reads the storages while a long operation runs', async () => {
+    let release: () => void = () => undefined
+    const long = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    // The registry fixture's queued operations stand for a backup of hours: they wait in checkBindings.
+    const slow = {
+      kind: 'registry.test',
+      version: 1,
+      actionClass: 'low',
+      verifies: false,
+      exclusivity: () => [],
+      checkBindings: () => long.then(() => []),
+    } as unknown as OperationKind
+    const loop = operationsLoop(
+      {
+        store: worker(),
+        processId: newId('prc', Date.now()),
+        readiness: { latest: () => ({ checks: [] }) },
+      } as unknown as RoleServices,
+      { ...runtime, metrics: new MetricsRegistry() },
+      [slow, ...kinds],
+      admit,
+      50,
+    )
+    const read = async () =>
+      (
+        await worker().query(
+          'test.reconciliations',
+          'SELECT count(*)::int AS n FROM backups.reconciliations',
+        )
+      ).rows[0]?.int('n') ?? 0
+    const before = await read()
+    loop.start()
+    try {
+      await run('backups.catalog_refresh')
+      await expect.poll(read, { timeout: 10_000 }).toBeGreaterThan(before)
+    } finally {
+      release()
+      await loop.stop()
+    }
+  }, 40_000)
+
+  it('goes on while another background task hangs', async () => {
+    let release: () => void = () => undefined
+    const hanging = new Promise<undefined>((resolve) => {
+      release = () => resolve(undefined)
+    })
+    const observation = new Proxy({} as ObservationTasks, { get: () => () => hanging })
+    const loop = maintenanceLoop(
+      {
+        store: worker(),
+        runtime: { ...runtime, metrics: new MetricsRegistry() },
+        keyring,
+        installationId: db.installationId,
+        exporter: undefined,
+        state: {},
+        observation,
+      } as unknown as Parameters<typeof maintenanceLoop>[0],
+      newId('prc', Date.now()),
+      50,
+    )
+    const finished = async () => {
+      const states = await taskStates(worker())
+      return states.filter((t) => t.lastFinishedAt !== null)
+    }
+    loop.start()
+    try {
+      await expect
+        .poll(async () => (await finished()).map((t) => t.task), { timeout: 20_000 })
+        .toEqual(expect.arrayContaining(['self.watch', 'notify.deliver']))
+      // Its first round begins to settle, and leaves that for whichever worker takes the next.
+      const watch = (await finished()).find((t) => t.task === 'self.watch')
+      expect(watch?.lastReason).toMatch(/^settling_\d{13}$/)
+      expect((await finished()).map((t) => t.task)).not.toContain('backups.catalog_refresh')
+    } finally {
+      release()
+      await loop.stop()
+    }
+  }, 40_000)
+
   it('reaches the outside within five minutes, whatever moment a failure begins', () => {
     const interval = (name: string) =>
       WORKER_TASKS.find((t) => t.name === name)?.intervalSeconds ?? Number.NaN
@@ -510,21 +668,22 @@ describe('when the next backup is due', () => {
   const start = Date.UTC(2026, 0, 15, 1, 0)
 
   it('follows the policy, else the rhythm seen, and a planned day off is part of it', () => {
+    const took = HOUR / 2
+    const runs = (starts: readonly number[]) => starts.map((ms) => [ms, ms + took] as const)
     expect(nextBackupDue([], [])).toBeNull()
-    expect(nextBackupDue([start], ['0 1 * * *', '0 3 * * 0'])).toBe(start + DAY)
+    expect(nextBackupDue(runs([start]), ['0 1 * * *', '0 3 * * 0'])).toBe(start + DAY + took)
+    // A backup that takes hours is not late while it usually still runs.
+    expect(nextBackupDue([[start, start + 3 * HOUR]], ['0 1 * * *'])).toBe(start + DAY + 3 * HOUR)
     // Every day but Sunday: the pause of two days is usual.
     const starts = Array.from({ length: 21 }, (_, i) => start - i * DAY)
       .filter((ms) => new Date(ms).getUTCDay() !== 0)
       .slice(0, 15)
-    expect(nextBackupDue(starts, [])).toBe(start + 2.5 * DAY)
+    expect(nextBackupDue(runs(starts), [])).toBe(start + 2.5 * DAY + took)
     // One outage of five days does not make five days usual.
-    expect(
-      nextBackupDue(
-        [0, 1, 2, 7, 8, 9, 10].map((d) => start - d * DAY),
-        [],
-      ),
-    ).toBe(start + 1.25 * DAY)
+    expect(nextBackupDue(runs([0, 1, 2, 7, 8, 9, 10].map((d) => start - d * DAY)), [])).toBe(
+      start + 1.25 * DAY + took,
+    )
     // Too few backups to see a rhythm.
-    expect(nextBackupDue([start, start - DAY], [])).toBe(start + 8.75 * DAY)
+    expect(nextBackupDue(runs([start, start - DAY]), [])).toBe(start + 8.75 * DAY + took)
   })
 })

@@ -437,7 +437,7 @@ export interface SimulatedNode {
   /** The jobs the node claimed, in order (capability keys). */
   readonly claimed: string[]
   /** While set, the node refuses every job with this reason before it starts one, as an agent does. */
-  refusing: 'journal_corrupt' | 'clock_untrusted' | undefined
+  refusing: 'journal_corrupt' | 'clock_untrusted' | 'expired' | undefined
   heartbeat(report?: {
     readonly lastErrors?: readonly string[]
     readonly usedPercent?: number

@@ -60,6 +60,8 @@ export interface RoleFacts {
   readonly lastSeenMs: number | null
   /** Since when a process of the role that is alive now runs; null when none is alive. */
   readonly liveSinceMs: number | null
+  /** Processes of the role that started in the last ten minutes and ended without a clean stop. */
+  readonly crashes: number
 }
 
 export interface JobFacts {
@@ -71,9 +73,12 @@ export interface JobFacts {
 
 export interface CapabilityRunFacts {
   readonly capability: string
+  /** What of the server the job is about: the local name of the database cluster. */
+  readonly about: string
   /** How many of the newest finished jobs failed in a row. */
   readonly failuresInARow: number
   readonly lastFinishedMs: number
+  /** Null when none of the recent jobs succeeded. */
   readonly lastSuccessMs: number | null
 }
 
@@ -101,7 +106,10 @@ export interface NodeFacts {
   readonly newestStatement: JobFacts | null
   /** Since when the oldest job waits to be fetched; null when none waits. */
   readonly waitingJobSinceMs: number | null
-  /** When a job last ran out unfetched, with no job finished after it; null for none. */
+  /**
+   * When a job last ran out unfetched although the agent was connected all along, with no job
+   * finished after it; null for none.
+   */
   readonly expiredUnfetchedMs: number | null
   readonly jobRunning: boolean
   /** The jobs ExponetDB starts by itself (`AUTOMATIC_CAPABILITIES`). */
@@ -115,6 +123,7 @@ export interface RepositoryFacts {
   /** The node that reads it; null when no node serves the cluster. */
   readonly nodeId: string | null
   readonly registeredMs: number
+  /** The last read the storage itself answered, well or badly; null when none in a week. */
   readonly lastReadMs: number | null
   readonly lastOutcome: 'ok' | 'partial' | 'failed' | null
   readonly lastError: string | null
@@ -122,7 +131,7 @@ export interface RepositoryFacts {
   readonly lastCompleteReadMs: number | null
   /** When the newest usable backup finished; null when the repository lists none. */
   readonly newestBackupMs: number | null
-  /** When the next backup after the newest one should have started; null when nothing says. */
+  /** When the next backup after the newest one should have finished; null when nothing says. */
   readonly nextBackupDueMs: number | null
 }
 
@@ -137,6 +146,8 @@ export interface TaskFacts {
   readonly failuresInARow: number
   /** How long the task has been running past its budget; null when it is not. */
   readonly hangingForMs: number | null
+  /** The audit log itself was found changed or damaged, not the check that failed. */
+  readonly auditBroken: boolean
   /** How many failures in a row are a condition, by the task's interval. */
   readonly failuresTolerated: number
 }
@@ -153,6 +164,7 @@ export interface WatchFacts {
   readonly repositories: readonly RepositoryFacts[]
   readonly drills: readonly DrillFacts[]
   readonly operations: {
+    /** Not counting requests that wait for another one to give up what both need. */
     readonly oldestQueuedMs: number | null
     /** Whether a worker is executing an operation now (others then wait their turn). */
     readonly executing: boolean
@@ -185,6 +197,8 @@ export const WATCH_LIMITS = {
   settleMs: 2 * MINUTE,
   /** A role or a node without a sign of life for this long is gone (a rollout takes less). */
   roleGoneMs: 150 * SECOND,
+  /** This many crashes in ten minutes are a crash loop, not one accident. */
+  crashLoop: 3,
   nodeSilentMs: 2 * MINUTE,
   /** A refusal older than this that the agent's newer session may have fixed is not held against it. */
   refusalForgottenMs: 30 * MINUTE,
@@ -223,7 +237,7 @@ export function duration(ms: number): string {
 
 const CAPABILITY_WORDS: Readonly<Record<string, string>> = {
   'backup.list@1': 'reading the list of backups',
-  'wal.archive_status@1': 'checking the archive of the transaction log',
+  'wal.archive_status@1': 'checking the log archive',
 }
 
 function capabilityWords(capability: string): string {
@@ -288,6 +302,22 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
     })
   }
 
+  const crashLoops = (role: RoleFacts) => role.crashes >= WATCH_LIMITS.crashLoop
+  if (settled && !gone(facts.web) && crashLoops(facts.web)) {
+    out.push({
+      code: 'web_down',
+      key: 'web_down',
+      severity: 'critical',
+      subject: { kind: 'installation' },
+      title: 'The ExponetDB web process crashes again and again.',
+      cause: `It was started and died ${facts.web.crashes} times in the last ten minutes.`,
+      consequence:
+        'The Web App, the REST API and MCP answer only now and then. The databases themselves keep running.',
+      nextStep:
+        'Read the last log lines of the container of the role "serve"; they name what stops it.',
+    })
+  }
+
   let gatewayDown = false
   if (facts.nodes.length > 0) {
     if (!settled) hold('gateway_down')
@@ -308,11 +338,26 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
         nextStep:
           'Look at the container of the role "gateway" where ExponetDB is deployed, read its last log lines and start it again.',
       })
+    } else if (crashLoops(facts.gateway)) {
+      gatewayDown = true
+      out.push({
+        code: 'gateway_down',
+        key: 'gateway_down',
+        severity: 'critical',
+        subject: { kind: 'installation' },
+        title: 'The gateway the servers connect to crashes again and again.',
+        cause: `It was started and died ${facts.gateway.crashes} times in the last ten minutes.`,
+        consequence:
+          'The servers lose their connection each time: backup checks, restores and changes on them fail.',
+        nextStep:
+          'Read the last log lines of the container of the role "gateway"; they name what stops it.',
+      })
     }
   }
   /** The nodes had time to reconnect: a gateway runs and the watch does, both for a while. */
   const gatewaySettled =
     settled &&
+    !gatewayDown &&
     facts.gateway.liveSinceMs !== null &&
     now - facts.gateway.liveSinceMs >= WATCH_LIMITS.nodeSilentMs
 
@@ -327,7 +372,7 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
   /** Nodes whose jobs do not get through: what they would report is explained by that. */
   const mute = new Set<string>()
   /** Nodes with an automatic job that keeps failing, by capability. */
-  const failing = new Set<string>()
+  const failing = new Map<string, CapabilityRunFacts>()
   for (const node of facts.nodes) {
     const subject = { kind: 'node', id: node.nodeId } as const
     const seen = node.lastHeartbeatMs ?? node.boundMs
@@ -378,7 +423,11 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
         } else {
           for (const run of node.automatic) {
             if (run.failuresInARow < WATCH_LIMITS.automaticFailures) continue
-            failing.add(`${node.nodeId}:${run.capability}`)
+            const key = `${node.nodeId}:${run.capability}:${run.about}`
+            const worst = failing.get(key)
+            if (worst === undefined || worst.failuresInARow < run.failuresInARow) {
+              failing.set(key, run)
+            }
           }
         }
       }
@@ -439,9 +488,7 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
     if (read === null || now - read > WATCH_LIMITS.listStaleMs) {
       for (const code of codes) hold(code, repo.repositoryId)
       const since = Math.max(read ?? repo.registeredMs, facts.watchingSinceMs)
-      const explained =
-        repo.nodeId !== null &&
-        AUTOMATIC_CAPABILITIES.some((c) => failing.has(`${repo.nodeId}:${c}`))
+      const explained = [...failing.keys()].some((k) => k.startsWith(`${repo.nodeId}:`))
       if (!explained && now - since > WATCH_LIMITS.listStaleMs) {
         out.push({
           code: 'backup_list_stale',
@@ -453,7 +500,7 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
             repo.nodeId === null
               ? 'No connected server agent serves this database cluster.'
               : read === null
-                ? 'ExponetDB has never read this backup storage.'
+                ? 'ExponetDB has not read this backup storage yet, or not in the last week.'
                 : `ExponetDB last read this backup storage at ${utcTime(read)}; it does so every few minutes.`,
           consequence:
             'A missing or failed backup would not be noticed, and a restore could start from an old list.',
@@ -558,21 +605,21 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
 
   // A failing list job of a node whose storage is unreadable is the same story, told once.
   for (const node of facts.nodes) {
-    for (const run of node.automatic) {
-      if (!failing.has(`${node.nodeId}:${run.capability}`)) continue
+    for (const [key, run] of failing) {
+      if (!key.startsWith(`${node.nodeId}:`)) continue
       if (run.capability === 'backup.list@1' && unreadableNodes.has(node.nodeId)) {
-        hold('capability_failing', `${node.nodeId}:${run.capability}`)
+        hold('capability_failing', key)
         continue
       }
       out.push({
         code: 'capability_failing',
-        key: `capability_failing:${node.nodeId}:${run.capability}`,
+        key: `capability_failing:${key}`,
         severity: 'warning',
         subject: { kind: 'node', id: node.nodeId },
-        title: `On the server ${node.name}, ${capabilityWords(run.capability)} keeps failing.`,
+        title: `On the server ${node.name}, ${capabilityWords(run.capability)} of ${run.about} keeps failing.`,
         cause: `The last ${run.failuresInARow} attempts failed, the newest at ${utcTime(run.lastFinishedMs)}. ${
           run.lastSuccessMs === null
-            ? 'It has not succeeded in the last 30 days.'
+            ? 'None of the recent attempts succeeded.'
             : `It last succeeded at ${utcTime(run.lastSuccessMs)}.`
         }`,
         consequence: 'What ExponetDB shows about the backups of this server gets out of date.',
@@ -633,12 +680,26 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
   }
 
   for (const task of facts.tasks) {
+    if (task.auditBroken) {
+      out.push({
+        code: 'maintenance_failing',
+        key: `maintenance_failing:${task.task}`,
+        severity: 'critical',
+        subject: { kind: 'installation' },
+        title: 'The audit log of ExponetDB was changed or damaged.',
+        cause: 'The check of its chain found entries that do not fit together.',
+        consequence: 'The record of who did what cannot be trusted from that entry on.',
+        nextStep:
+          'Treat it as a security incident: change nothing, keep the exported checkpoints and follow incident runbook RB-12.',
+      })
+      continue
+    }
     const failed = task.failuresInARow >= task.failuresTolerated
     if (!failed && task.hangingForMs === null) continue
     out.push({
       code: 'maintenance_failing',
       key: `maintenance_failing:${task.task}`,
-      severity: task.task.startsWith('audit.verify') ? 'critical' : 'warning',
+      severity: 'warning',
       subject: { kind: 'installation' },
       title: failed
         ? `The background task ${task.task} keeps failing.`
@@ -693,7 +754,8 @@ function jobsUnanswered(node: NodeFacts, now: number): WatchCondition | undefine
   const waiting =
     node.waitingJobSinceMs !== null &&
     !node.jobRunning &&
-    now - node.waitingJobSinceMs > WATCH_LIMITS.jobUnansweredMs
+    // An agent that just came back gets the time to fetch what waited for it.
+    now - Math.max(node.waitingJobSinceMs, node.lastHelloMs ?? 0) > WATCH_LIMITS.jobUnansweredMs
   const expired =
     node.expiredUnfetchedMs !== null && now - node.expiredUnfetchedMs < WATCH_LIMITS.expiredJobMs
   if (!waiting && !expired) return undefined

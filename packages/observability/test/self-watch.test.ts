@@ -41,6 +41,7 @@ function node(over: Partial<NodeFacts> = {}): NodeFacts {
     automatic: [
       {
         capability: 'backup.list@1',
+        about: '17/main',
         failuresInARow: 0,
         lastFinishedMs: NOW - 2 * MINUTE,
         lastSuccessMs: NOW - 2 * MINUTE,
@@ -71,14 +72,20 @@ function facts(over: Partial<WatchFacts> = {}): WatchFacts {
     nowMs: NOW,
     watchingSinceMs: NOW - DAY,
     processClockSkewMs: 40,
-    web: { lastSeenMs: NOW - 5 * SECOND, liveSinceMs: NOW - DAY },
-    gateway: { lastSeenMs: NOW - 5 * SECOND, liveSinceMs: NOW - DAY },
+    web: { lastSeenMs: NOW - 5 * SECOND, liveSinceMs: NOW - DAY, crashes: 0 },
+    gateway: { lastSeenMs: NOW - 5 * SECOND, liveSinceMs: NOW - DAY, crashes: 0 },
     nodes: [node()],
     repositories: [repository()],
     drills: [],
     operations: { oldestQueuedMs: null, executing: false, oldestLostLeaseMs: null },
     tasks: [
-      { task: 'health.sample', failuresInARow: 0, hangingForMs: null, failuresTolerated: 12 },
+      {
+        task: 'health.sample',
+        failuresInARow: 0,
+        hangingForMs: null,
+        failuresTolerated: 12,
+        auditBroken: false,
+      },
     ],
     openKeys: new Set(),
     ...over,
@@ -143,6 +150,7 @@ describe('the self-watch', () => {
     it('a job ExponetDB runs by itself that keeps failing', () => {
       const run = {
         capability: 'wal.archive_status@1',
+        about: '17/main',
         failuresInARow: 2,
         lastFinishedMs: NOW - MINUTE,
         lastSuccessMs: NOW - 6 * HOUR,
@@ -184,7 +192,7 @@ describe('the self-watch', () => {
       expect(
         codes(
           facts({
-            gateway: { lastSeenMs: NOW - 5 * MINUTE, liveSinceMs: null },
+            gateway: { lastSeenMs: NOW - 5 * MINUTE, liveSinceMs: null, crashes: 0 },
             nodes: [node({ lastHeartbeatMs: NOW - 5 * MINUTE })],
             repositories: [staleRepository],
           }),
@@ -200,6 +208,7 @@ describe('the self-watch', () => {
         automatic: [
           {
             capability: 'backup.list@1',
+            about: '17/main',
             failuresInARow: 3,
             lastFinishedMs: NOW - MINUTE,
             lastSuccessMs: null,
@@ -217,13 +226,41 @@ describe('the self-watch', () => {
     })
   })
 
+  it('a process that crashes again and again, although it looks alive each time', () => {
+    const looping = { lastSeenMs: NOW - SECOND, liveSinceMs: NOW - 5 * SECOND, crashes: 12 }
+    expect(codes(facts({ web: looping }))).toEqual(['web_down'])
+    expect(
+      codes(facts({ gateway: looping, nodes: [node({ lastHeartbeatMs: NOW - HOUR })] })),
+    ).toEqual(['gateway_down'])
+  })
+
+  it('names the cluster whose job keeps failing, one alert each', () => {
+    const run = {
+      capability: 'wal.archive_status@1',
+      failuresInARow: 4,
+      lastFinishedMs: NOW - MINUTE,
+      lastSuccessMs: null,
+    }
+    const automatic = [
+      { ...run, about: '17/main' },
+      { ...run, about: '17/other', failuresInARow: 0 },
+      { ...run, about: '16/old' },
+    ]
+    expect(
+      evaluateWatch(facts({ nodes: [node({ automatic })] })).conditions.map((c) => c.key),
+    ).toEqual([
+      `capability_failing:${NODE}:wal.archive_status@1:17/main`,
+      `capability_failing:${NODE}:wal.archive_status@1:16/old`,
+    ])
+  })
+
   describe('no false alarms', () => {
     it('after its own start, or a Control Store that was away, it waits for signs of life', () => {
       const old = NOW - 20 * MINUTE
       const f = facts({
         watchingSinceMs: NOW - 30 * SECOND,
-        web: { lastSeenMs: old, liveSinceMs: null },
-        gateway: { lastSeenMs: old, liveSinceMs: null },
+        web: { lastSeenMs: old, liveSinceMs: null, crashes: 0 },
+        gateway: { lastSeenMs: old, liveSinceMs: null, crashes: 0 },
         nodes: [node({ lastHeartbeatMs: old })],
         repositories: [repository({ lastReadMs: old })],
         operations: { oldestQueuedMs: old, executing: false, oldestLostLeaseMs: old },
@@ -236,9 +273,23 @@ describe('the self-watch', () => {
       ])
     })
 
+    it('a gateway that just stopped to beat is not yet gone, and its nodes are not blamed', () => {
+      const f = facts({
+        gateway: { lastSeenMs: NOW - 130 * SECOND, liveSinceMs: null, crashes: 1 },
+        nodes: [node({ lastHeartbeatMs: NOW - 130 * SECOND })],
+      })
+      expect(codes(f)).toEqual([])
+      expect(codes({ ...f, nowMs: NOW + 30 * SECOND })).toEqual(['gateway_down'])
+    })
+
+    it('an agent that just came back is not blamed for the jobs that waited for it', () => {
+      const back = node({ waitingJobSinceMs: NOW - 10 * MINUTE, lastHelloMs: NOW - 20 * SECOND })
+      expect(codes(facts({ nodes: [back] }))).toEqual([])
+    })
+
     it('nodes get time to come back after a new gateway started', () => {
       const f = facts({
-        gateway: { lastSeenMs: NOW - SECOND, liveSinceMs: NOW - MINUTE },
+        gateway: { lastSeenMs: NOW - SECOND, liveSinceMs: NOW - MINUTE, crashes: 0 },
         nodes: [node({ lastHeartbeatMs: NOW - 4 * MINUTE })],
         openKeys: new Set([`node_unreachable:${NODE}`]),
       })
@@ -378,26 +429,33 @@ describe('the self-watch', () => {
   })
 
   it('a background task that fails or hangs, with what stops', () => {
-    const task = { failuresInARow: 0, hangingForMs: null, failuresTolerated: 3 }
+    const task = { failuresInARow: 0, hangingForMs: null, failuresTolerated: 3, auditBroken: false }
     const f = facts({
       tasks: [
         { ...task, task: 'notify.deliver', failuresInARow: 3 },
         { ...task, task: 'drift.schedule', hangingForMs: 20 * MINUTE },
-        { ...task, task: 'audit.verify_full', failuresInARow: 1, failuresTolerated: 1 },
+        {
+          ...task,
+          task: 'audit.verify_full',
+          failuresInARow: 1,
+          auditBroken: true,
+        },
         { ...task, task: 'plans.expire', failuresInARow: 2 },
+        // The check could not run: not a word about the log itself.
+        { ...task, task: 'audit.verify_incremental', failuresInARow: 1 },
       ],
     })
     expect(evaluateWatch(f).conditions).toMatchObject([
       { severity: 'warning', consequence: 'Alerts are not sent to the outside.' },
       { severity: 'warning', title: 'The background task drift.schedule hangs.' },
-      { severity: 'critical', cause: 'It failed 1 time in a row.' },
+      { severity: 'critical', title: 'The audit log of ExponetDB was changed or damaged.' },
     ])
   })
 
   it('every text fits the store and names cause, consequence and next step', () => {
     const name = 'x'.repeat(120)
     const everything = [
-      facts({ web: { lastSeenMs: null, liveSinceMs: null }, processClockSkewMs: 1e9 }),
+      facts({ web: { lastSeenMs: null, liveSinceMs: null, crashes: 0 }, processClockSkewMs: 1e9 }),
       facts({ nodes: [refused({ name })] }),
       facts({ nodes: [refused({ name }, 'clock_untrusted')] }),
       facts({ nodes: [refused({ name }, 'signature_invalid')] }),

@@ -1,5 +1,6 @@
+import type { ChainFailureReason } from '@exponetdb/audit'
 import { nextRun, parseCron } from '@exponetdb/backups'
-import { databaseNowMs, type Queryable } from '@exponetdb/control-store'
+import { databaseNowMs, HEARTBEAT_STALE_SECONDS, type Queryable } from '@exponetdb/control-store'
 import {
   AUTOMATIC_CAPABILITIES,
   type CapabilityRunFacts,
@@ -10,7 +11,6 @@ import {
   type RepositoryFacts,
   type RoleFacts,
   type TaskFacts,
-  WATCH_LIMITS,
   type WatchFacts,
 } from '@exponetdb/observability'
 
@@ -74,17 +74,25 @@ export async function readWatchFacts(q: Queryable, input: WatchInput): Promise<W
 async function readRoles(q: Queryable): Promise<{ serve: RoleFacts; gateway: RoleFacts }> {
   const { rows } = await q.query(
     'self_watch.roles',
+    // A process that missed its heartbeats is neither alive nor yet gone.
     `SELECT role, ${EPOCH_MS('max(heartbeat_at)')} AS last_seen,
             ${EPOCH_MS(`min(started_at) FILTER (WHERE stopped_at IS NULL
-              AND heartbeat_at > clock_timestamp() - make_interval(secs => $1))`)} AS live_since
+              AND heartbeat_at > clock_timestamp() - make_interval(secs => $1))`)} AS live_since,
+            (count(*) FILTER (WHERE stopped_at IS NULL
+              AND heartbeat_at <= clock_timestamp() - make_interval(secs => $1)
+              AND started_at > clock_timestamp() - interval '10 minutes'))::int AS crashes
        FROM control.process_heartbeats GROUP BY role`,
-    [WATCH_LIMITS.roleGoneMs / 1000],
+    [HEARTBEAT_STALE_SECONDS],
   )
   const of = (role: string): RoleFacts => {
     const row = rows.find((r) => r.text('role') === role)
     return row === undefined
-      ? { lastSeenMs: null, liveSinceMs: null }
-      : { lastSeenMs: msOrNull(row, 'last_seen'), liveSinceMs: msOrNull(row, 'live_since') }
+      ? { lastSeenMs: null, liveSinceMs: null, crashes: 0 }
+      : {
+          lastSeenMs: msOrNull(row, 'last_seen'),
+          liveSinceMs: msOrNull(row, 'live_since'),
+          crashes: row.int('crashes'),
+        }
   }
   return { serve: of('serve'), gateway: of('gateway') }
 }
@@ -108,6 +116,9 @@ function mountsOf(value: unknown): MountFacts[] {
   )
 }
 
+/** How many finished jobs of a node are looked at: some hours of the automatic ones. */
+const NEWEST_JOBS = 120
+
 async function readNodes(q: Queryable): Promise<NodeFacts[]> {
   const { rows: nodes } = await q.query(
     'self_watch.nodes',
@@ -127,11 +138,14 @@ async function readNodes(q: Queryable): Promise<NodeFacts[]> {
   // The newest finished jobs of each node; created_at is what the index orders by.
   const { rows: jobs } = await q.query(
     'self_watch.jobs',
-    `SELECT n.node_id, j.capability, j.state, j.outcome, j.rejection, j.fetched, j.signed, j.ended
+    `SELECT n.node_id, j.capability, j.about, j.args_hash, j.state, j.outcome, j.rejection, j.fetched,
+            j.signed, j.created, j.ended
        FROM unnest($1::text[]) AS n(node_id)
       CROSS JOIN LATERAL (
         SELECT * FROM (
-          SELECT x.capability, x.state, x.outcome, x.completion ->> 'rejectionReason' AS rejection,
+          SELECT x.capability, x.args_hash, x.state, x.outcome,
+                 coalesce(x.envelope #>> '{args,cluster,localName}', '') AS about,
+                 ${EPOCH_MS('x.created_at')} AS created, x.completion ->> 'rejectionReason' AS rejection,
                  x.first_dispatched_at IS NOT NULL AS fetched, x.node_signature_valid IS TRUE AS signed,
                  ${EPOCH_MS('coalesce(x.completed_at, x.state_changed_at)')} AS ended
             FROM unnest(ARRAY['completed', 'expired', 'outcome_unknown']) AS s(state)
@@ -139,20 +153,9 @@ async function readNodes(q: Queryable): Promise<NodeFacts[]> {
              SELECT * FROM nodes.jobs y
               WHERE y.node_id = n.node_id AND y.state = s.state
                 AND y.created_at > clock_timestamp() - interval '2 days'
-              ORDER BY y.created_at DESC LIMIT 40) x) z
-        ORDER BY z.ended DESC LIMIT 40) j`,
+              ORDER BY y.created_at DESC LIMIT ${NEWEST_JOBS}) x) z
+        ORDER BY z.ended DESC LIMIT ${NEWEST_JOBS}) j`,
     [nodes.map((r) => r.text('node_id'))],
-  )
-  const { rows: successes } = await q.query(
-    'self_watch.job_successes',
-    `SELECT n.node_id, c.capability, ${EPOCH_MS('j.completed_at')} AS ended
-       FROM unnest($1::text[]) AS n(node_id) CROSS JOIN unnest($2::text[]) AS c(capability)
-      CROSS JOIN LATERAL (
-        SELECT y.completed_at FROM nodes.jobs y
-         WHERE y.node_id = n.node_id AND y.state = 'completed' AND y.capability = c.capability
-           AND y.outcome = 'succeeded' AND y.created_at > clock_timestamp() - interval '30 days'
-         ORDER BY y.created_at DESC LIMIT 1) j`,
-    [nodes.map((r) => r.text('node_id')), [...AUTOMATIC_CAPABILITIES]],
   )
   return nodes.map((row) => {
     const nodeId = row.text('node_id')
@@ -160,7 +163,10 @@ async function readNodes(q: Queryable): Promise<NodeFacts[]> {
     const completed = own.filter((j) => j.text('state') === 'completed')
     const statement = completed.find((j) => j.bool('signed'))
     const newestCompleted = completed[0] === undefined ? null : ms(completed[0], 'ended')
-    const unfetched = own.find((j) => j.text('state') === 'expired' && !j.bool('fetched'))
+    const hello = msOrNull(row, 'hello')
+    const neverFetched = (j: Row) => j.text('state') === 'expired' && !j.bool('fetched')
+    // A job that ran out while the server was away says nothing about the agent that is back.
+    const unfetched = own.find((j) => neverFetched(j) && hello !== null && hello < ms(j, 'created'))
     const unfetchedMs = unfetched === undefined ? null : ms(unfetched, 'ended')
     const skew = row.json('skew')
     return {
@@ -168,7 +174,7 @@ async function readNodes(q: Queryable): Promise<NodeFacts[]> {
       name: row.text('display_name'),
       lastHeartbeatMs: msOrNull(row, 'heartbeat'),
       boundMs: ms(row, 'bound'),
-      lastHelloMs: msOrNull(row, 'hello'),
+      lastHelloMs: hello,
       certificateExpiresMs: ms(row, 'certificate'),
       // The agent reports how far the Control Plane is ahead of it; the rule asks about the node.
       clockSkewMs: typeof skew === 'number' ? -skew : null,
@@ -181,16 +187,7 @@ async function readNodes(q: Queryable): Promise<NodeFacts[]> {
           ? unfetchedMs
           : null,
       jobRunning: row.bool('running'),
-      automatic: AUTOMATIC_CAPABILITIES.flatMap((capability) => {
-        const success = successes.find(
-          (s) => s.text('node_id') === nodeId && s.text('capability') === capability,
-        )
-        return runFacts(
-          capability,
-          own.filter((j) => j.text('capability') === capability),
-          success === undefined ? null : ms(success, 'ended'),
-        )
-      }),
+      automatic: automaticRuns(own.filter((j) => !neverFetched(j))),
     }
   })
 }
@@ -204,30 +201,40 @@ function jobFacts(row: Row): JobFacts {
   }
 }
 
-/** The newest finished jobs of one capability (newest first) as a streak of failures. */
-function runFacts(
-  capability: string,
-  newestFirst: readonly Row[],
-  lastSuccessMs: number | null,
-): CapabilityRunFacts[] {
-  const newest = newestFirst[0]
-  if (newest === undefined) return []
-  const success = newestFirst.findIndex((j) => j.textOrNull('outcome') === 'succeeded')
-  return [
-    {
-      capability,
-      failuresInARow: success === -1 ? newestFirst.length : success,
-      lastFinishedMs: ms(newest, 'ended'),
-      lastSuccessMs,
-    },
-  ]
+/** A job whose newest run is older than this is no longer started (its cluster or storage changed). */
+const RUN_FORGOTTEN_MS = 60 * 60_000
+
+/** The streaks of failures of the jobs ExponetDB starts by itself, one per job and arguments. */
+function automaticRuns(newestFirst: readonly Row[]): CapabilityRunFacts[] {
+  const newestEnded = newestFirst[0] === undefined ? 0 : ms(newestFirst[0], 'ended')
+  const series = new Map<string, Row[]>()
+  for (const job of newestFirst) {
+    if (!(AUTOMATIC_CAPABILITIES as readonly string[]).includes(job.text('capability'))) continue
+    const key = `${job.text('capability')} ${job.text('args_hash')}`
+    series.set(key, [...(series.get(key) ?? []), job])
+  }
+  return [...series.values()].flatMap((jobs) => {
+    const newest = jobs[0]
+    if (newest === undefined || newestEnded - ms(newest, 'ended') > RUN_FORGOTTEN_MS) return []
+    const success = jobs.findIndex((j) => j.textOrNull('outcome') === 'succeeded')
+    const succeeded = jobs[success]
+    return [
+      {
+        capability: newest.text('capability'),
+        about: newest.text('about'),
+        failuresInARow: succeeded === undefined ? jobs.length : success,
+        lastFinishedMs: ms(newest, 'ended'),
+        lastSuccessMs: succeeded === undefined ? null : ms(succeeded, 'ended'),
+      },
+    ]
+  })
 }
 
 async function readRepositories(q: Queryable): Promise<RepositoryFacts[]> {
   const { rows } = await q.query(
     'self_watch.repositories',
-    `SELECT r.repository_id, r.repo_index, r.purpose, c.display_name, r.reconciliation_outcome, r.reconciliation_error,
-            ${EPOCH_MS('r.created_at')} AS registered, ${EPOCH_MS('r.reconciled_at')} AS last_read,
+    `SELECT r.repository_id, r.repo_index, r.purpose, c.display_name, a.outcome, a.error_code,
+            ${EPOCH_MS('r.created_at')} AS registered, ${EPOCH_MS('a.observed_at')} AS last_read,
             (SELECT n.node_id FROM nodes.nodes n
               WHERE n.server_id = c.server_id AND n.state IN ('active', 'degraded')
               ORDER BY n.last_heartbeat_at DESC NULLS LAST LIMIT 1) AS node_id,
@@ -244,6 +251,16 @@ async function readRepositories(q: Queryable): Promise<RepositoryFacts[]> {
                         AND k.divergence = 'none' AND k.finished_at IS NOT NULL
                       ORDER BY k.started_at DESC LIMIT 15) b) AS backups
        FROM backups.repositories r JOIN registry.clusters c USING (cluster_id)
+       -- The last read the storage answered. A job that expired, was refused or lost its worker
+       -- says nothing about the storage; when only such reads follow, the list gets stale.
+       LEFT JOIN LATERAL (
+         SELECT x.outcome, x.error_code, x.observed_at FROM backups.reconciliations x
+          WHERE x.repository_id = r.repository_id AND x.observed_at > clock_timestamp() - interval '7 days'
+            AND (x.outcome <> 'failed' OR x.error_code = 'RESTORE_TARGET_MISMATCH'
+                 OR EXISTS (SELECT FROM nodes.jobs j
+                             WHERE j.job_id = x.job_id AND j.state = 'completed'
+                               AND j.node_signature_valid AND j.outcome IN ('succeeded', 'failed')))
+          ORDER BY x.observed_at DESC LIMIT 1) a ON true
       WHERE r.state <> 'retired' AND r.ownership <> 'external' AND c.state <> 'retired'
       ORDER BY r.repository_id LIMIT 500`,
   )
@@ -251,7 +268,7 @@ async function readRepositories(q: Queryable): Promise<RepositoryFacts[]> {
     const repositoryId = row.text('repository_id')
     const index = row.intOrNull('repo_index')
     const backups = (row.json('backups') as [number, number][]).toSorted((a, b) => b[0] - a[0])
-    const outcome = row.textOrNull('reconciliation_outcome')
+    const outcome = row.textOrNull('outcome')
     return {
       repositoryId,
       name: `${row.text('display_name')} (${index === null ? `${row.text('purpose')} repository` : `repository ${index}`})`,
@@ -260,13 +277,10 @@ async function readRepositories(q: Queryable): Promise<RepositoryFacts[]> {
       lastReadMs: msOrNull(row, 'last_read'),
       lastOutcome:
         outcome === 'ok' || outcome === 'partial' || outcome === 'failed' ? outcome : null,
-      lastError: row.textOrNull('reconciliation_error'),
+      lastError: row.textOrNull('error_code'),
       lastCompleteReadMs: msOrNull(row, 'last_complete'),
       newestBackupMs: backups[0]?.[1] ?? null,
-      nextBackupDueMs: nextBackupDue(
-        backups.map(([started]) => started),
-        cronsOf(row.json('schedules'), repositoryId),
-      ),
+      nextBackupDueMs: nextBackupDue(backups, cronsOf(row.json('schedules'), repositoryId)),
     }
   })
 }
@@ -283,28 +297,31 @@ function cronsOf(schedules: unknown, repositoryId: string): string[] {
 const DAY_MS = 86_400_000
 
 /**
- * When the backup after the newest one should start: by the policy's schedules, else by the rhythm
+ * When the backup after the newest one should be finished: its start plus the longest time a recent
+ * backup took. It starts by the policy's schedules, else by the rhythm
  * of the backups seen. The rhythm is their longest pause but one, so a planned day off is not
  * an outage and one past outage does not stretch what is expected; with too few backups to see a
  * rhythm, a weekly one is assumed.
  */
 export function nextBackupDue(
-  startsNewestFirst: readonly number[],
+  newestFirst: readonly (readonly [startedMs: number, finishedMs: number])[],
   crons: readonly string[],
 ): number | null {
+  const startsNewestFirst = newestFirst.map(([started]) => started)
   const newest = startsNewestFirst[0]
   if (newest === undefined) return null
+  const takes = Math.max(...newestFirst.map(([started, finished]) => finished - started))
   const planned = crons.flatMap((cron) => {
     const next = nextRun(parseCron(cron), newest)
     return next === null ? [] : [next]
   })
-  if (planned.length > 0) return Math.min(...planned)
+  if (planned.length > 0) return Math.min(...planned) + takes
   const pauses = startsNewestFirst
     .slice(1)
     .map((start, i) => (startsNewestFirst[i] ?? start) - start)
     .toSorted((a, b) => b - a)
   const usual = pauses.length < 2 ? 7 * DAY_MS : (pauses[pauses.length < 5 ? 0 : 1] ?? 7 * DAY_MS)
-  return newest + usual * 1.25
+  return newest + usual * 1.25 + takes
 }
 
 async function readDrills(q: Queryable): Promise<DrillFacts[]> {
@@ -330,11 +347,20 @@ async function readDrills(q: Queryable): Promise<DrillFacts[]> {
   })
 }
 
+/** The operation waits for one that holds what both need (packages/operations leases.ts, VC-008). */
+const WAITS_FOR_ANOTHER = `EXISTS (
+  SELECT 1 FROM operations.operation_events w
+    JOIN operations.operation_locks l
+      ON l.domain_key = w.detail ->> 'domain' AND l.operation_id = w.detail ->> 'blockingOperationId'
+   WHERE w.event_id = (SELECT max(e.event_id) FROM operations.operation_events e
+                        WHERE e.operation_id = o.operation_id AND e.kind IN ('locks_waiting', 'locks_acquired'))
+     AND w.kind = 'locks_waiting')`
+
 async function readOperations(q: Queryable): Promise<WatchFacts['operations']> {
   // Queued since its last transition: an operation approved after hours has only just begun to wait.
   const { rows } = await q.query(
     'self_watch.operations',
-    `SELECT ${EPOCH_MS(`min(CASE WHEN o.state = 'queued' THEN coalesce(
+    `SELECT ${EPOCH_MS(`min(CASE WHEN o.state = 'queued' AND NOT ${WAITS_FOR_ANOTHER} THEN coalesce(
                 (SELECT max(e.at) FROM operations.operation_events e
                   WHERE e.operation_id = o.operation_id AND e.kind IN ('created', 'transition')),
                 o.created_at) END)`)} AS queued,
@@ -351,10 +377,22 @@ async function readOperations(q: Queryable): Promise<WatchFacts['operations']> {
   }
 }
 
+/** What the audit chain check fails with when the chain is wrong (packages/audit verify.ts). */
+const CHAIN_FAILURES: ReadonlySet<string> = new Set([
+  'anchor_missing',
+  'checkpoint_mismatch',
+  'sequence_gap',
+  'prev_hash_mismatch',
+  'not_canonical',
+  'invalid_event',
+  'columns_mismatch',
+  'hash_mismatch',
+] satisfies ChainFailureReason[])
+
 async function readTasks(q: Queryable, watched: readonly WatchedTask[]): Promise<TaskFacts[]> {
   const { rows } = await q.query(
     'self_watch.tasks',
-    `SELECT task, consecutive_failures,
+    `SELECT task, consecutive_failures, last_outcome, last_reason,
             CASE WHEN lease_owner IS NOT NULL AND lease_expires_at > clock_timestamp()
                  THEN extract(epoch FROM clock_timestamp() - last_started_at)::float8 * 1000 END AS running
        FROM control.maintenance_tasks WHERE task = ANY ($1::text[]) ORDER BY task`,
@@ -370,6 +408,10 @@ async function readTasks(q: Queryable, watched: readonly WatchedTask[]): Promise
         task: task.name,
         failuresInARow: row.int('consecutive_failures'),
         hangingForMs: over > 0 ? over : null,
+        auditBroken:
+          task.name.startsWith('audit.verify') &&
+          row.textOrNull('last_outcome') === 'failed' &&
+          CHAIN_FAILURES.has(row.textOrNull('last_reason') ?? ''),
         failuresTolerated: failuresTolerated(task),
       },
     ]
@@ -377,11 +419,10 @@ async function readTasks(q: Queryable, watched: readonly WatchedTask[]): Promise
 }
 
 /**
- * A failed check of the audit log is told at once. Another task may fail for three minutes, and at
- * least three times: a short interruption of a database is not a failing task.
+ * A task may fail for three minutes, and at least three times: a short interruption of a database
+ * is not a failing task.
  */
 export function failuresTolerated(task: WatchedTask): number {
-  if (task.name.startsWith('audit.verify')) return 1
   return Math.max(3, Math.ceil(180 / task.intervalSeconds))
 }
 

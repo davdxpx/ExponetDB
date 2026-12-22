@@ -244,21 +244,21 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
 
 | Alert | Raised when | Severity |
 |---|---|---|
-| `web_down`, `gateway_down` | no sign of life of the role for 150 s (the gateway only while nodes exist) | critical |
+| `web_down`, `gateway_down` | no sign of life of the role for 150 s, or 3 crashes in 10 minutes (the gateway only while nodes exist) | critical |
 | `node_unreachable` | the node agent sent no heartbeat for 2 minutes | critical |
 | `node_refuses_jobs` | the agent is connected and refuses jobs, for example because its journal is full or damaged or its clock is not trusted | critical |
 | `node_jobs_unanswered` | the agent is connected and leaves jobs unanswered for 2 minutes | critical |
-| `capability_failing` | a job ExponetDB runs by itself (`backup.list@1`, `wal.archive_status@1`) failed twice in a row on a cluster | warning |
-| `backup_storage_unreadable`, `backup_storage_mismatch` | the last read of the backup storage failed, or it holds another database cluster | critical |
+| `capability_failing` | a job ExponetDB runs by itself (`backup.list@1`, `wal.archive_status@1`) failed twice in a row for the same cluster | warning |
+| `backup_storage_unreadable`, `backup_storage_mismatch` | the last read the storage itself answered failed, or it holds another database cluster. A job that expired, was refused or lost its worker says nothing about the storage | critical |
 | `backup_list_stale` | the last good read of the storage is older than 15 minutes | warning |
 | `backup_list_incomplete` | the storage was only partly read for 30 minutes | warning |
-| `backup_too_old` | the next backup is 2 hours overdue by the backup policy or, without one, by the rhythm of the last backups; or a storage has no backup 26 hours after it was added | critical |
+| `backup_too_old` | the next backup, with the time a backup usually takes, is 2 hours overdue by the backup policy or, without one, by the rhythm of the last backups; or a storage has no backup 26 hours after it was added | critical |
 | `restore_drill_due` | the drill findings of the cluster: failed, overdue, never run | critical when failed, else warning |
 | `node_certificate_expiring` | the node's certificate ends within 12 hours | critical |
 | `clock_skewed` | the clock of a node, or of the worker, is more than 30 s from the Control Store's | warning |
 | `disk_filling` | a watched file system or its inodes are 90 % full (critical from 95 %); ends below 88 % | warning, critical |
-| `operations_stuck` | a request waits for 5 minutes while nothing runs, or a worker lost its claim for 2 minutes | critical |
-| `maintenance_failing` | a background task fails repeatedly or runs far past its budget | warning; critical when the audit chain verification fails |
+| `operations_stuck` | a request that nothing blocks waits for 5 minutes while nothing runs, or a worker lost its claim for 2 minutes | critical |
+| `maintenance_failing` | a background task fails repeatedly or runs far past its budget | warning; critical when the audit chain is found changed or damaged |
 
 ### 8.2 Rules
 
@@ -267,10 +267,12 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
   reported. A gateway that is gone explains every silent node.
 - **What cannot be judged is not judged.** When the facts of a condition are too
   old, it opens nothing, and an open alert of it stays open instead of being
-  called over.
+  called over. A gateway that missed its heartbeats is not yet gone, but its
+  nodes are no longer judged.
 - **No alarm about a restart.** After its own start, or after a gap of more than
   60 seconds in its own runs, the watch waits 2 minutes before it calls another
-  part gone or stuck.
+  part gone or stuck. With several workers, all of them wait: the end of the gap
+  is stored with the task.
 - **No all-clear after one good answer.** An alert ends when its condition has
   been absent for 2 minutes. A severity only rises while an alert is open.
 - **Every alert says** what happened, why, what follows from it and what to do
@@ -291,15 +293,21 @@ transaction that changes the alert:
   signed and retried like every other delivery.
 
 Alerts are **not audited** on purpose: an alert has to go out while the audit
-chain cannot be written. The rows of `notify.alerts` cannot be deleted, reopened
+chain cannot be written. Names of servers and paths come from outside: characters
+that break a line, hide or turn text are stored as their code points. The rows of `notify.alerts` cannot be deleted, reopened
 or reworded (guard trigger).
 
 **Time to the alarm.** The slowest path is a backup storage that stops being
 readable right after it was read: 4 minutes to the next automatic read, up to
 15 seconds each for the watch and the delivery, up to 5 seconds each for the
 loop to notice that a task is due. That is under 5 minutes, and a test asserts
-the sum of the intervals. `self.watch` and `notify.deliver` run in a lane of their
-own, so a background task that hangs does not hold up the alert about itself.
+the sum of the intervals. So that the sum holds while other work goes on:
+
+- `self.watch`, `notify.deliver` and `backups.catalog_refresh` each run in a lane
+  of their own, beside the lane of all other background tasks;
+- the operation `backup.catalog.refresh` has a loop of its own beside the common
+  one, which a backup or a restore keeps busy until it ends;
+- a receiver that does not answer costs one attempt per run, not one per message.
 
 ### 8.4 Limits
 
@@ -311,7 +319,10 @@ own, so a background task that hangs does not hold up the alert about itself.
 - A failure of a job that people start (a backup, a restore) is shown on its
   operation, not as an alert. A missing backup is alerted when it is overdue.
 - How full the agent's journal is, is not known; the alert comes when the agent
-  reports that it is full or refuses a job.
+  refuses a job. On a server without a backup storage ExponetDB starts no job by
+  itself, so there a full journal shows with the first job a person starts.
+- A request that waits for another one to give up a lock is not reported as stuck,
+  also when that other one waits for a person (`needs_attention`).
 - Only file systems the agent is configured to report are watched.
 - **[PLANNED]** e-mail as a channel, quiet hours, a summary for alerts that come
   and go, and a weekly message that all is well.
