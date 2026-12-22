@@ -669,6 +669,13 @@ export class MigrationApplyKind implements OperationKind {
         })
         if (partial) {
           // Statements took effect: the target needs an explicit resume (the operation shows it).
+          await this.#deps.expected
+            ?.observe?.({
+              targetId: target.targetId,
+              generation: content.target.generation,
+              operationId: ctx.operationId,
+            })
+            .catch(() => undefined)
           return 'partially_applied'
         }
         firstError = {
@@ -917,7 +924,35 @@ export class MigrationApplyKind implements OperationKind {
       content,
       result === 'passed' ? content.migrations.length : verifiedPrefix(progress),
     )
+    if (result !== 'passed') await this.#observeUnverified(ctx, content, progress)
     return result
+  }
+
+  /** Keeps the schema of the last applied migration when its verification did not pass. */
+  async #observeUnverified(
+    ctx: ExecutionContext,
+    content: PlanContent,
+    progress: Awaited<ReturnType<typeof readProgress>>,
+  ): Promise<void> {
+    const expected = this.#deps.expected
+    const last = progress.findLast((p) => p.applyOutcome === 'applied')
+    if (expected?.observe === undefined || last === undefined) return
+    if (last.verificationOutcome === 'passed') return
+    try {
+      const target = await findTarget(this.#deps.store, content.target.targetId)
+      const item = content.migrations[last.position]
+      if (target === undefined || item === undefined) return
+      const fingerprint = (await this.#ledgerRow(target, item.migrationId))?.fingerprintAfter
+      if (fingerprint === null || fingerprint === undefined) return
+      await expected.observe({
+        targetId: target.targetId,
+        generation: content.target.generation,
+        operationId: ctx.operationId,
+        fingerprint,
+      })
+    } catch {
+      // Best effort: without it a later check cannot name every object of a deviation.
+    }
   }
 
   /**
@@ -952,6 +987,7 @@ export class MigrationApplyKind implements OperationKind {
         operationId: ctx.operationId,
         fingerprint: row.fingerprintAfter,
         ...(preFingerprint === null ? {} : { preFingerprint }),
+        ...(content.resume === undefined ? {} : { resumed: true }),
       })
     } catch {
       // The drift check reports what the baseline does not explain.

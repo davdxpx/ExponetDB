@@ -29,6 +29,12 @@ import { brand, type Page, type PageRequest, type TargetRecord } from '@exponetd
 import { loadDocument } from './documents.ts'
 import { DiagnosticsError, DocumentCorrupt, failureCodeOf } from './errors.ts'
 import {
+  comparableState,
+  type ExpectedChain,
+  expectedChain,
+  expectedState,
+} from './expected-schema.ts'
+import {
   clip,
   type FindingRecord,
   openFindings,
@@ -37,19 +43,13 @@ import {
   type Severity,
 } from './findings.ts'
 import { objectLabel } from './objects.ts'
-import {
-  currentBaseline,
-  observeSchema,
-  persistSnapshot,
-  type SnapshotDeps,
-  scopeOfHeader,
-} from './snapshots.ts'
+import { observeSchema, persistSnapshot, type SnapshotDeps, scopeOfHeader } from './snapshots.ts'
 
 /**
  * Drift kind C, expected ↔ actual ([drift-detection.md §1, §2, §4, §6](../../../exponetdb-docs/03-database-model/drift-detection.md),
- * order §137 to §142). Until Wave 6 the expected schema of a target is its
- * latest baseline (the registration snapshot, or an accepted drift); never
- * "whatever is there now".
+ * order §137 to §142). The expected schema of a target is its latest
+ * baseline, carried forward through ExponetDB's own verified migrations
+ * (`expected-schema.ts`); never "whatever is there now".
  *
  * - The current snapshot is taken with the baseline's own managed scope, so
  *   the two fingerprints are comparable; schemas outside that scope are
@@ -57,7 +57,8 @@ import {
  *   effect for drift with the next baseline.
  * - A failed read records a `failed` check with its code; an incomplete
  *   snapshot records `incomplete`; baselines of another canonicalizer or
- *   PostgreSQL major record `not_comparable`. None of them changes a
+ *   PostgreSQL major, and a schema that went back to an earlier state while
+ *   the expected one has no stored document, record `not_comparable`. None of them changes a
  *   finding (an unreadable or partial view is never "clean").
  * - Each drifted object is one finding (deduplicated by kind, code and
  *   object): seen again it counts an occurrence; gone, it is resolved
@@ -394,15 +395,39 @@ export async function recordDriftFailure(
   })
 }
 
-/** Runs one drift check of a target against its baseline and records the outcome. */
+/**
+ * The state a snapshot is compared with. A migration can finish between the
+ * read of the chain and the snapshot; the chain is then read again, and a
+ * schema one of the newer verified migrations left is the expected one.
+ * `end` is false when the expected schema has no stored document and an
+ * earlier state stands in for it.
+ */
+async function comparedState(
+  deps: DriftDeps,
+  target: TargetRecord,
+  before: ExpectedChain,
+  current: string,
+): Promise<{ readonly fingerprint: string; readonly end: boolean }> {
+  const reached = { fingerprint: current, end: true }
+  const expected = expectedState(before)
+  if (expected.fingerprint === current) return reached
+  const now = (await expectedChain(deps.store, target)) ?? before
+  const from = now.states.findLastIndex((s) => s.fingerprint === expected.fingerprint)
+  const moved = now.states.slice(from + 1)
+  if (moved.some((s) => s.fingerprint === current)) return reached
+  const { fingerprint } = await comparableState(deps.store, now)
+  return { fingerprint, end: fingerprint === expectedState(now).fingerprint }
+}
+
+/** Runs one drift check of a target against its expected schema and records the outcome. */
 export async function runDriftCheck(
   deps: DriftDeps,
   target: TargetRecord,
   requestedBy: 'schedule' | IdentityId,
 ): Promise<DriftResult> {
   const startedAt = new Date().toISOString()
-  const baseline = await currentBaseline(deps.store, target)
-  if (baseline === undefined) {
+  const chain = await expectedChain(deps.store, target)
+  if (chain === undefined) {
     return recordWithoutFindings(deps, target, requestedBy, startedAt, {
       status: 'no_baseline',
       baselineFingerprint: null,
@@ -410,6 +435,7 @@ export async function runDriftCheck(
       snapshotId: null,
     })
   }
+  const { baseline } = chain
   let expected: CanonicalDocument
   try {
     expected = await loadDocument(deps.store, baseline.fingerprint)
@@ -429,7 +455,7 @@ export async function runDriftCheck(
   } catch (error) {
     return recordWithoutFindings(deps, target, requestedBy, startedAt, {
       status: 'failed',
-      baselineFingerprint: baseline.fingerprint,
+      baselineFingerprint: expectedState(chain).fingerprint,
       currentFingerprint: null,
       snapshotId: null,
       errorCode: failureCodeOf(error),
@@ -444,7 +470,7 @@ export async function runDriftCheck(
       startedAt,
       {
         status: 'incomplete',
-        baselineFingerprint: baseline.fingerprint,
+        baselineFingerprint: expectedState(chain).fingerprint,
         currentFingerprint: snapshot.fingerprint,
         snapshotId: null,
         unmanaged,
@@ -452,9 +478,30 @@ export async function runDriftCheck(
       snapshot,
     )
   }
+  const current = snapshot.fingerprint
+  const { fingerprint: compared, end } = await comparedState(deps, target, chain, current)
+  if (compared === current) {
+    expected = snapshot.document
+  } else if (compared !== baseline.fingerprint) {
+    try {
+      expected = await loadDocument(deps.store, compared)
+    } catch (error) {
+      if (!(error instanceof DocumentCorrupt)) throw error
+      return recordWithoutFindings(deps, target, requestedBy, startedAt, {
+        status: 'failed',
+        baselineFingerprint: compared,
+        currentFingerprint: null,
+        snapshotId: null,
+        errorCode: 'INTERNAL',
+      })
+    }
+  }
   const diff = diffDocuments(expected, snapshot.document)
   const matched = diff.matched
-  if (!diff.comparable) {
+  // The schema went back to an earlier state although a later one is expected, and that one's
+  // document is missing: a deviation nobody can name, so never `clean`.
+  const unnamed = !end && compared === current
+  if (!diff.comparable || unnamed) {
     return recordWithoutFindings(
       deps,
       target,
@@ -462,8 +509,8 @@ export async function runDriftCheck(
       startedAt,
       {
         status: 'not_comparable',
-        baselineFingerprint: baseline.fingerprint,
-        currentFingerprint: snapshot.fingerprint,
+        baselineFingerprint: compared,
+        currentFingerprint: current,
         snapshotId: null,
         drifted: diff.added.length + diff.removed.length + diff.changed.length,
         matched,
@@ -473,7 +520,6 @@ export async function runDriftCheck(
     )
   }
   const items = driftItems(diff)
-  const current = snapshot.fingerprint
   const checkId = newId('smp', Date.now())
   return deps.store.transaction('observation.drift.record', async (tx) => {
     await lockTarget(tx, target.targetId)
@@ -491,6 +537,8 @@ export async function runDriftCheck(
     const overflowOpen = openByKey.get(OVERFLOW_KEY)
     const recordedObjects = new Set(recorded.map((i) => objectKey(i.entry)))
     const toResolve = open.filter((f) => {
+      // Only a comparison with the expected schema itself shows that a deviation has ended.
+      if (!end) return false
       if (f.dedupKey === OVERFLOW_KEY || keys.has(f.dedupKey)) return false
       const objectPart = f.dedupKey.split(':').slice(2).join(':')
       // An object that still drifts another way keeps its open finding until the
@@ -499,11 +547,12 @@ export async function runDriftCheck(
     })
     const opened = fresh + (omitted > 0 && overflowOpen === undefined ? 1 : 0)
     const updated = recorded.length - fresh + (omitted > 0 && overflowOpen !== undefined ? 1 : 0)
-    const resolvedCount = toResolve.length + (omitted === 0 && overflowOpen !== undefined ? 1 : 0)
+    const resolvedCount =
+      toResolve.length + (end && omitted === 0 && overflowOpen !== undefined ? 1 : 0)
 
     const check = await insertCheck(tx, checkId, target, requestedBy, startedAt, {
       status: items.length === 0 ? 'clean' : 'drifted',
-      baselineFingerprint: baseline.fingerprint,
+      baselineFingerprint: compared,
       currentFingerprint: current,
       snapshotId: stored.snapshotId,
       drifted: items.length,
@@ -522,7 +571,7 @@ export async function runDriftCheck(
         severity: item.severity,
         dedupKey: item.dedupKey,
         summary: summaryOf(item),
-        details: findingDetails(item, baseline.fingerprint, current),
+        details: findingDetails(item, compared, current),
         checkId,
       })
       if (out.length < MAX_DRIFT_FINDINGS) out.push({ item, findingId: f.findingId })
@@ -543,12 +592,12 @@ export async function runDriftCheck(
           bucket: 'drifted',
           omitted,
           securityRelevant: omittedSecurity,
-          baselineFingerprint: baseline.fingerprint,
+          baselineFingerprint: compared,
           currentFingerprint: current,
         },
         checkId,
       })
-    } else if (overflowOpen !== undefined) {
+    } else if (end && overflowOpen !== undefined) {
       await resolveFinding(tx, overflowOpen.findingId, 'cleared', checkId)
     }
     for (const f of toResolve) {
