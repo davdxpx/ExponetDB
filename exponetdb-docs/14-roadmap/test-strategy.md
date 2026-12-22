@@ -19,7 +19,7 @@ never against an emulation, whenever PostgreSQL behavior is part of the claim.
 | Agent integration | daemon + helper on a VM or privileged container with PostgreSQL under systemd | every PR touching the agent, nightly | VM image |
 | End to end | Web App, REST, MCP against the local stack | every PR (smoke), nightly (full) | Playwright, MCP client harness |
 | Adversarial | prompt injection, SQL admission bypass, SSRF, plan substitution, privilege escalation | nightly and before each gate | dedicated suites |
-| Failure injection | partitions, crashes, timeouts, disk full, storage unreachable | nightly | fake agent, toxiproxy-style network faults |
+| Failure injection | partitions, crashes, timeouts, disk full, storage unreachable | nightly | [`fault-drills.md`](./fault-drills.md) |
 | Drills | backup, restore, C-35 drill | scheduled in the real deployment | ExponetDB itself |
 
 ## 2. Required test families
