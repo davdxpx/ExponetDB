@@ -186,6 +186,7 @@ export {
 export {
   ACCESS_ROLES,
   type AccessRole,
+  AGENT_ROLE,
   type CatalogReader,
   type ConnectionSpec,
   DEFAULT_LIMITS,

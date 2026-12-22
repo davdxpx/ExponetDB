@@ -2,7 +2,7 @@ import { appendAuditEvent } from '@exponetdb/audit'
 import type { AccessRole } from '@exponetdb/contracts'
 import type { ControlStore, Queryable, Tx } from '@exponetdb/control-store'
 import { type Clock, newId, parseId } from '@exponetdb/kernel'
-import { ROLE_NAMES, sql, TargetError } from '@exponetdb/postgres'
+import { AGENT_ROLE, ROLE_NAMES, sql, TargetError } from '@exponetdb/postgres'
 import { addSecretVersion, createSecret, type Keyring } from '@exponetdb/secrets'
 import { type Connector, consumerOf } from './connect.ts'
 import { conflict, RegistryError } from './errors.ts'
@@ -203,8 +203,11 @@ function isConsumerRole(name: string): boolean {
  * privileges by itself. Whether such a role may serve as an execution role
  * (`NOLOGIN`, no privileged attribute, nothing protected reachable) is
  * checked when a plan names it; here only the membership's shape counts.
+ * The reader may be a `SET`-only member of the agent role (`agents_restricted`);
+ * a cluster bootstrapped before that mode existed lacks it.
  */
-function isExecutionRoleMembership(role: AccessRole, membership: string): boolean {
+function isOptionalMembership(role: AccessRole, membership: string): boolean {
+  if (role === 'reader') return membership === `${AGENT_ROLE}:-s`
   if (role !== 'migrator') return false
   const at = membership.lastIndexOf(':')
   return at > 0 && membership.slice(at) === ':-s' && isConsumerRole(membership.slice(0, at))
@@ -212,7 +215,7 @@ function isExecutionRoleMembership(role: AccessRole, membership: string): boolea
 
 export const EXPECTED_REACH: Readonly<Record<AccessRole, readonly string[]>> = {
   observer: ['pg_monitor', 'pg_read_all_settings', 'pg_read_all_stats', 'pg_stat_scan_tables'],
-  reader: ['pg_read_all_data'],
+  reader: ['pg_read_all_data', AGENT_ROLE],
   verifier: ['pg_read_all_data'],
   operator: [
     'pg_monitor',
@@ -314,7 +317,7 @@ export async function verifyCredentialLogin(
       !row.bool('member_of_superuser') &&
       expected.every((m) => memberships.includes(m)) &&
       memberships.every(
-        (m) => expected.includes(m) || isExecutionRoleMembership(credential.accessRole, m),
+        (m) => expected.includes(m) || isOptionalMembership(credential.accessRole, m),
       ) &&
       reaches.every(
         (m) =>

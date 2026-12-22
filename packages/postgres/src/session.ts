@@ -50,6 +50,12 @@ export const ROLE_NAMES: Readonly<Record<AccessRole, string>> = {
   migrator: 'exponetdb_migrator',
 }
 export const LEDGER_OWNER_ROLE = 'exponetdb_ledger_owner'
+/**
+ * What a restricted agent read runs as (`data.read` mode `agents_restricted`): `NOLOGIN`, member
+ * of nothing, so it sees exactly the columns the database grants it. The reader may only `SET ROLE`
+ * into it.
+ */
+export const AGENT_ROLE = 'exponetdb_agent'
 
 const READ_ONLY_ROLES: ReadonlySet<AccessRole> = new Set(['observer', 'reader', 'verifier'])
 

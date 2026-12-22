@@ -13,7 +13,7 @@ export interface DataReadModel {
   /** Where the setting comes from; `default` when no revision is configured for the target. */
   readonly from: DataReadScope | 'default'
   readonly revision: number | null
-  readonly mode: 'by_tier' | 'enabled' | 'humans_only' | 'disabled' | 'unreadable'
+  readonly mode: (typeof MODES)[number] | 'unreadable'
   readonly sensitiveColumns: readonly string[]
 }
 
@@ -24,7 +24,7 @@ export interface TargetScopeIds {
   readonly product: string
 }
 
-const MODES = ['by_tier', 'enabled', 'humans_only', 'disabled'] as const
+const MODES = ['by_tier', 'enabled', 'agents_restricted', 'humans_only', 'disabled'] as const
 const SPECIFICITY: readonly DataReadScope[] = [
   'target',
   'environment',

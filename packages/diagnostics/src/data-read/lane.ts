@@ -24,7 +24,8 @@ import type { DataReadOutcome, DataReadRequest } from './outcome.ts'
  *
  * Nothing here logs, measures or stores a value of a row in plain text.
  */
-export const LANE_VERSION = 1
+// 2: `restricted`; an older worker must refuse the request, never run it unrestricted.
+export const LANE_VERSION = 2
 const REQUEST_INFO = new TextEncoder().encode('exdb-dataread-request-v1')
 const RESULT_INFO = new TextEncoder().encode('exdb-dataread-result-v1')
 const AEAD = 'aes-256-gcm'
@@ -450,6 +451,7 @@ export function checkLaneRequest(
     !Array.isArray(sensitive) ||
     sensitive.length > 256 ||
     !sensitive.every((s) => typeof s === 'string') ||
+    typeof r['restricted'] !== 'boolean' ||
     typeof maxRows !== 'number' ||
     !Number.isInteger(maxRows) ||
     maxRows < 1 ||
@@ -481,6 +483,7 @@ export function checkLaneRequest(
       statementTimeoutMs: timeout,
       analyze: r['analyze'],
       sensitiveColumns: sensitive as string[],
+      restricted: r['restricted'],
       requestId: r['requestId'],
     },
   }
