@@ -767,8 +767,14 @@ describe('jobs that ran out unfetched', () => {
     expect(ranOutUnfetched(observing, null, 127 * MIN)).toBeNull()
   })
 
+  it('do not count when two operations that began together ran out apart', () => {
+    const apply = { createdMs: 100.5 * MIN, endedMs: 115.5 * MIN, opensOperation: true }
+    expect(ranOutUnfetched([apply, job(100)], null, 116 * MIN)).toBeNull()
+  })
+
   it('count for an agent that connects again and again and never fetches', () => {
-    const lasting = [job(115), job(110), job(105), job(100)]
-    expect(ranOutUnfetched(lasting, null, 119 * MIN)).toBe(120 * MIN)
+    // Two refreshes; the newest job counts, also when it does not open its operation.
+    const lasting = [job(117, false), job(112), job(105, false), job(100)]
+    expect(ranOutUnfetched(lasting, null, 121 * MIN)).toBe(122 * MIN)
   })
 })

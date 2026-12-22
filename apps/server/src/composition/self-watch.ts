@@ -118,7 +118,7 @@ function mountsOf(value: unknown): MountFacts[] {
   )
 }
 
-/** Operations whose first jobs ran out further apart than this did not meet the same outage. */
+/** Operations that began further apart than this did not meet the same outage. */
 const RAN_OUT_LASTINGLY_MS = 8 * 60_000
 
 /** How many finished jobs of a node are looked at: some hours of the automatic ones. */
@@ -207,7 +207,7 @@ async function readNodes(q: Queryable): Promise<NodeFacts[]> {
  * When a job last ran out without the agent fetching it although it could have; null for none.
  * One that finished after such a job was created shows that the agent fetched then, and a job that ran
  * out while the server was away says nothing about the agent that is back. But an operation only
- * starts on a server that answers: when the first jobs of several ran out over a while, its agent
+ * starts on a server that answers: when several began over a while and all ran out, its agent
  * connects again and again and never fetches. The later jobs of an operation prove nothing: it
  * goes on making them while the server is away.
  */
@@ -223,13 +223,9 @@ export function ranOutUnfetched(
   const open = newestFirst.filter(
     (j) => newestCompletedMs === null || newestCompletedMs < j.createdMs,
   )
-  const opening = open.filter((j) => j.opensOperation)
-  const [newest, oldest] = [opening[0], opening.at(-1)]
-  if (
-    newest !== undefined &&
-    oldest !== undefined &&
-    newest.endedMs - oldest.endedMs > RAN_OUT_LASTINGLY_MS
-  )
+  const began = open.filter((j) => j.opensOperation).map((j) => j.createdMs)
+  const newest = open[0]
+  if (newest !== undefined && Math.max(...began) - Math.min(...began) > RAN_OUT_LASTINGLY_MS)
     return newest.endedMs
   const connected = open.find((j) => lastHelloMs !== null && lastHelloMs < j.createdMs)
   return connected?.endedMs ?? null
