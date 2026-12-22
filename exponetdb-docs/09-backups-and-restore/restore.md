@@ -122,7 +122,7 @@ Verification of a restored cluster (`restore.verify@1`):
 |---|---|
 | Recovery target reached | `pg_last_wal_replay_lsn()` / recovery end time matches the plan |
 | Cluster starts and accepts connections | simple **and** extended-protocol probe succeed ([`../10-observability/health.md`](../10-observability/health.md)) |
-| Index integrity | `amcheck` (`bt_index_check`) on all B-tree indexes of configured databases that have the extension (sampled for very large databases, sample size recorded). **[DECIDED]** (test campaign TC-010, D-02) A database without the extension makes the check `not_run`, never `passed` ([ADR-0038](../01-architecture/adr/0038-restore-plans-drills-and-offline-runbooks.md)); a drill still passes, with the check recorded `not_run` and its detail ("497 indexes checked in 3 of 5 databases; amcheck is missing in the others"). A `failed` or `error` check fails the drill. Strictness is [OD-60](../00-product/open-decisions.md#od-60-how-strict-a-drill-is-about-amcheck) |
+| Index integrity | `amcheck` (`bt_index_check`) on all B-tree indexes of configured databases that have the extension (sampled for very large databases, sample size recorded). **[DECIDED]** (test campaign TC-010, D-02) An index that compares with functions of the database itself is not checked, and the check is then `not_run` too. A database without the extension makes the check `not_run`, never `passed` ([ADR-0038](../01-architecture/adr/0038-restore-plans-drills-and-offline-runbooks.md)); a drill still passes, with the check recorded `not_run` and its detail ("497 indexes checked in 3 of 5 databases; amcheck is missing in the others"). A `failed` or `error` check fails the drill. Strictness is [OD-60](../00-product/open-decisions.md#od-60-how-strict-a-drill-is-about-amcheck) |
 | Schema | fingerprint equals the source target's fingerprint at that time (if the history has one), otherwise recorded as the new baseline evidence |
 | Ledger | `exponetdb` ledger head matches the Control Store's mirror for that time |
 | Census (`census`, 2026-12-22) | drills only: the node scanned every table of every restored database from its first to its last page and counted tables, empty tables, rows, grants and row-security policies per database, and the roles. **No table at all fails**, and so does a table that cannot be read. Rows are counted as the table's own rows: values stored out of line (TOAST), materialized views and indexes are not read (`amcheck` covers B-tree indexes). System schemas, the `exponetdb` schema and tables of an extension do not count. A database that accepts no connections is named in the detail and not counted. A cluster with more than 256 databases cannot pass. A database whose tables hold no row passes and shows `0` rows |
@@ -231,9 +231,17 @@ pgBackRest repository and starts one drill as the system actor:
   of what was free once the files were there. A recovery is not stopped this way.
 - **Load.** A run has half the CPU and I/O weight of a service, 4 GiB of memory, page cache
   included, and no parallel workers. The I/O weight acts only where the host's kernel applies
-  one; there is no fixed limit in megabytes per second. The running cluster gets one connection
+  one. A fixed limit is the host operator's: a drop-in for all engine runs, backups included, such as
+  `/etc/systemd/system/exponetdb-run-.service.d/io.conf` with `[Service]`, `IOReadBandwidthMax=/var/lib 100M`
+  and `IOWriteBandwidthMax=/var/lib 100M` (**[ASSUMPTION]**: systemd applies such a drop-in to transient
+  units; not tried on a real host here). The running cluster gets one connection
   at a time, for its catalogs. A backup the host starts itself (a timer outside ExponetDB) can
   run at the same time: that is safe, and both take longer.
+- **Gives way.** A drill of the schedule, or its verification before, is canceled when an operation somebody
+  asked for is queued, because the worker runs one at a time. The worker looks every half minute; then the
+  engine stops, the copy goes and the waiting operation starts. The drill ends as `aborted` with the
+  reason `gave_way`: that says nothing about the backup, opens no finding, and counts as one of the three
+  attempts of the week. A drill a person started does not give way.
 - **Time.** A drill of the schedule that has not ended after three hours is canceled
   (`run.cancel@1`) and its copy discarded. If the cancel does not arrive, because the node
   is away, the run goes on until the node is back and the discard below ends it, or until the host's own
@@ -261,7 +269,7 @@ pgBackRest repository and starts one drill as the system actor:
   pass. Where `EXPONETDB_BACKUP_EXECUTION` does not allow that, an older verified backup is
   used. Without a node agent that can run and count a drill nothing is verified either.
 - **Its switch** is `EXPONETDB_RESTORE_EXECUTION`: `disabled` starts none, `scratch` and `all` do.
-  Policy `restore.human-only` lets the system itself run a drill and discard a drill's copy, and nothing else: a
+  Policy `restore.human-only` lets the system itself run a drill and discard the copy of a drill it started, and nothing else: a
   recovery and the discard of a recovered cluster stay with a person.
 - **When it does not run.** The reason is in the worker's log
   (`backups.scheduled_drill_refused`), and `backup_drill_never_run` or

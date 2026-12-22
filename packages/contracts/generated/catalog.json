@@ -11614,7 +11614,8 @@
                   "no_answer",
                   "worker_interrupted",
                   "identity_mismatch",
-                  "read_again_since"
+                  "read_again_since",
+                  "gave_way"
                 ],
                 "type": "string"
               }

@@ -551,6 +551,11 @@ export const ERROR_GUIDANCE = {
       ...CATALOG_READ_GUIDANCE,
       ...IDENTITY_MISMATCH,
       ...READ_AGAIN,
+      gave_way: {
+        resolution: 'none',
+        remediation:
+          'ExponetDB stopped its own scheduled drill or backup verification, because an operation somebody asked for was waiting. Nothing is wrong with the backup; it is tried again on another night.',
+      },
     },
   },
   VERIFICATION_ERROR: {

@@ -70,8 +70,9 @@ export const backupChangeProdApproval: Rule = {
  * executed by a person in a Web App or CLI session only. An agent's plan is
  * stored with decision `deny` and keeps its analysis; a person re-plans it.
  * The worker's own weekly drill (restore.md §6) is the one exception: only a
- * drill and the discard of a drill's copy, never of a recovered cluster, and
- * only the system itself, which no caller can act as.
+ * drill and the discard of the copy of a drill it started itself, never of a
+ * person's drill or of a recovered cluster, and only the system itself, which
+ * no caller can act as.
  */
 export const restoreHumanOnly: Rule = {
   id: 'restore.human-only',
@@ -93,7 +94,8 @@ export const restoreHumanOnly: Rule = {
     const ofDrill =
       request.kind === 'restore.drill' ||
       (request.kind === 'restore.discard' &&
-        member(content(request.content), 'purpose') === 'drill')
+        member(content(request.content), 'purpose') === 'drill' &&
+        member(content(request.content), 'startedBy') === 'system')
     if (p.kind === 'system' && p.client === 'system' && ofDrill) {
       return { result: 'pass', message: 'The scheduled drill of ExponetDB itself.' }
     }

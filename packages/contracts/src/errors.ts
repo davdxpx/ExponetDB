@@ -857,6 +857,8 @@ export const ERRORS = {
           ...NODE_FAILURE_REASONS,
           'identity_mismatch',
           'read_again_since',
+          // A drill of the schedule stopped for an operation somebody asked for.
+          'gave_way',
         ]),
       }),
     ]),

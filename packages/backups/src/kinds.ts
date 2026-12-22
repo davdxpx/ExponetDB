@@ -742,7 +742,9 @@ abstract class RunKind implements OperationKind {
     ctx: ExecutionContext,
     c: Body,
     limit: number = this.observeLimit(ctx, c),
-  ): Promise<JsonObject | 'aborted' | 'gone'> {
+    /** What the system started by itself gives way to what somebody asked for. */
+    yields: boolean = ctx.plan.actor.kind === 'system',
+  ): Promise<JsonObject | 'aborted' | 'gone' | 'wanted'> {
     const runId = c.text('runId')
     const { rows } = await this.d.store.query(
       'backups.kind.run.read',
@@ -760,9 +762,73 @@ abstract class RunKind implements OperationKind {
       const status = await this.statusOnce(ctx, runId, startJobId, startArgsHash)
       if (status !== undefined && TERMINAL.has(String(status['state']))) return status
       if (this.d.clock.nowMs() - startedAt > limit) return 'gone'
+      if (yields && (await this.#othersWait(ctx))) return 'wanted'
       await sleep(pause, ctx.signal)
-      pause = Math.min(pause * 2, 5 * 60_000)
+      pause = Math.min(pause * 2, yields ? 30_000 : 5 * 60_000)
     }
+  }
+
+  /**
+   * Whether an operation somebody asked for is queued: the worker runs one at a time, so it waits
+   * for this one. One that waits for a third operation would not start any sooner.
+   */
+  async #othersWait(ctx: ExecutionContext): Promise<boolean> {
+    const { rows } = await this.d.store.query(
+      'backups.kind.run.others_wait',
+      `SELECT 1 AS one FROM operations.operations o
+        WHERE o.state = 'queued' AND o.actor_kind <> 'system' AND o.lease_owner IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM operations.operation_events w JOIN operations.operation_locks l
+                ON l.domain_key = w.detail ->> 'domain' AND l.operation_id = w.detail ->> 'blockingOperationId'
+             WHERE w.event_id = (SELECT max(e.event_id) FROM operations.operation_events e
+                                  WHERE e.operation_id = o.operation_id AND e.kind IN ('locks_waiting', 'locks_acquired'))
+               AND w.kind = 'locks_waiting' AND l.operation_id <> $1)
+        LIMIT 1`,
+      [ctx.operationId],
+    )
+    return rows.length > 0
+  }
+
+  /** Cancels the run and waits for its end; the engine gets 90 seconds, then its unit is killed. */
+  protected async cancelRun(
+    ctx: ExecutionContext,
+    c: Body,
+  ): Promise<JsonObject | 'aborted' | 'gone'> {
+    const canceled = await this.job(ctx, 'run.cancel@1', { runId: c.text('runId') })
+    if (canceled.end !== 'succeeded') return ctx.signal.aborted ? 'aborted' : 'gone'
+    const { rows } = await this.d.store.query(
+      'backups.kind.run.running_for',
+      `SELECT (extract(epoch FROM clock_timestamp() - started_at) * 1000)::float8 AS ms FROM backups.runs WHERE run_id = $1`,
+      [c.text('runId')],
+    )
+    const end = await this.observe(ctx, c, Number(rows[0]?.json('ms') ?? 0) + 5 * 60_000, false)
+    return end === 'wanted' ? 'gone' : end
+  }
+
+  /**
+   * Whether this operation stopped its own run before its limit, for an operation that waited: the
+   * end then says nothing about the backup. Read from the records, so that a worker that takes the
+   * verification over sees it too. The engine reports such a run as failed.
+   */
+  protected async gaveWay(
+    ctx: ExecutionContext,
+    c: Body,
+    status: JsonObject | 'gone',
+  ): Promise<boolean> {
+    if (ctx.plan.actor.kind !== 'system') return false
+    if (status !== 'gone' && status['state'] === 'succeeded') return false
+    const { rows } = await this.d.store.query(
+      'backups.kind.run.gave_way',
+      `SELECT j.job_id FROM nodes.jobs j JOIN backups.runs r ON r.run_id = $2
+        WHERE j.operation_id = $1 AND j.capability = 'run.cancel@1'
+          AND j.created_at < r.started_at + $3::float8 * interval '1 millisecond'
+        ORDER BY j.created_at LIMIT 1`,
+      [ctx.operationId, c.text('runId'), this.observeLimit(ctx, c)],
+    )
+    const jobId = rows[0]?.text('job_id')
+    if (jobId === undefined) return false
+    const end = await judgedEnd(this.d, jobId, 'run.cancel@1')
+    return end?.end === 'succeeded' && end.result['state'] === 'stopping'
   }
 
   protected observeLimit(_ctx: ExecutionContext, c: Body): number {
@@ -949,7 +1015,10 @@ export class BackupRunKind extends RunKind {
     const c = Body.content(ctx.plan)
     // A run already recorded as succeeded is not asked for again: a retry days later must not
     // fail a good backup because the node is silent or no longer holds the run's record.
-    const status = (await this.succeeded(c.text('runId'))) ?? (await this.observe(ctx, c))
+    // A backup never gives way, whoever started it.
+    const seen =
+      (await this.succeeded(c.text('runId'))) ?? (await this.observe(ctx, c, undefined, false))
+    const status: JsonObject | 'aborted' | 'gone' = seen === 'wanted' ? 'gone' : seen
     if (status === 'aborted') return 'error'
     // On a retry the time to observe is long over: a silent node proves nothing about the run.
     if (status === 'gone') return ctx.verificationRetry === true ? 'error' : 'failed'
@@ -1038,8 +1107,11 @@ export class BackupVerifyKind extends RunKind {
 
   async #verified(ctx: ExecutionContext): Promise<VerificationResult> {
     const c = Body.content(ctx.plan)
-    const status = await this.observe(ctx, c)
+    const seen = await this.observe(ctx, c)
+    const status: JsonObject | 'aborted' | 'gone' =
+      seen === 'wanted' ? await this.cancelRun(ctx, c) : seen
     if (status === 'aborted') return 'error'
+    if (await this.gaveWay(ctx, c, status)) return { outcome: 'failed', reason: 'gave_way' }
     const passed =
       status !== 'gone' &&
       status['state'] === 'succeeded' &&
@@ -1650,19 +1722,15 @@ abstract class RestoreRunKind extends RunKind {
     return ctx.plan.actor.kind === 'system' ? Math.min(limit, SCHEDULED_DRILL_MAX_MS) : limit
   }
 
-  /** The end of the run. A drill past its limit is canceled, so that its copy can be discarded. */
+  /**
+   * The end of the run. A drill past its limit is canceled, so that its copy can be discarded, and
+   * so is one of the schedule for which somebody's operation waits.
+   */
   async #ended(ctx: ExecutionContext, c: Body): Promise<JsonObject | 'aborted' | 'gone'> {
     const status = await this.observe(ctx, c)
+    if (status === 'wanted') return this.cancelRun(ctx, c)
     if (status !== 'gone' || this.purpose() !== 'drill') return status
-    const canceled = await this.job(ctx, 'run.cancel@1', { runId: c.text('runId') })
-    if (canceled.end !== 'succeeded') return ctx.signal.aborted ? 'aborted' : 'gone'
-    const { rows } = await this.d.store.query(
-      'backups.kind.drill.running_for',
-      `SELECT (extract(epoch FROM clock_timestamp() - started_at) * 1000)::float8 AS ms FROM backups.runs WHERE run_id = $1`,
-      [c.text('runId')],
-    )
-    // The engine gets 90 seconds to stop its server; the unit is killed after that.
-    return this.observe(ctx, c, Number(rows[0]?.json('ms') ?? 0) + 5 * 60_000)
+    return this.cancelRun(ctx, c)
   }
 
   protected override async failed(c: Body, outcome: ExecutionOutcome): Promise<void> {
@@ -1870,13 +1938,15 @@ abstract class RestoreRunKind extends RunKind {
       )
     }
     const passed = allPassed && discarded
+    const gaveWay = await this.gaveWay(ctx, c, status)
+    const outcome = passed ? 'passed' : gaveWay ? 'aborted' : 'failed'
     const recorded = await this.d.store.transaction('backups.kind.drill.outcome', async (tx) => {
       if (!(await leaseHeld(tx, ctx.operationId, ctx.leaseOwner))) return false
       await tx.query(
         'backups.kind.drill.outcome',
         `UPDATE backups.drills SET outcome = $2, measured_rto_seconds = $3, finished_at = clock_timestamp()
           WHERE drill_id = $1 AND outcome = 'pending'`,
-        [c.text('drillId'), passed ? 'passed' : 'failed', passed ? rtoSeconds : null],
+        [c.text('drillId'), outcome, passed ? rtoSeconds : null],
       )
       await auditRun(
         tx,
@@ -1886,7 +1956,7 @@ abstract class RestoreRunKind extends RunKind {
         {
           drillId: c.text('drillId'),
           restoreId: c.text('restoreId'),
-          outcome: passed ? 'passed' : 'failed',
+          outcome,
           discarded,
         },
         c.text('clusterId'),
@@ -1894,6 +1964,7 @@ abstract class RestoreRunKind extends RunKind {
       return true
     })
     if (!recorded) return 'error'
+    if (gaveWay) return { outcome: 'failed', reason: 'gave_way' }
     return passed ? 'passed' : 'failed'
   }
 }

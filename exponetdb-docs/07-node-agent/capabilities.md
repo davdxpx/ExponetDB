@@ -164,7 +164,9 @@ capabilities:
   WAL senders, JIT, autovacuum, recovery commands and primary connection
   settings (and event triggers on 17+); after promotion and before any
   check the run fails unless no subscription or background worker runs;
-  check sessions are read-only with `search_path=pg_catalog`. **Limit:**
+  check sessions are read-only with `search_path=pg_catalog`; the index check
+  leaves out every index that compares with functions of the database itself
+  and is then `not_run`, with their number. **Limit:**
   the scratch postmaster keeps network access (its `restore_command`
   fetches WAL over the network in the same process tree); the overrides,
   no TCP listener and the worker check are the barrier.

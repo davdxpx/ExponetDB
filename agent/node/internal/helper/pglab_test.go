@@ -893,6 +893,31 @@ func TestPglab(t *testing.T) {
 	if str(st, "state") != "succeeded" {
 		t.Fatalf("restic check: %v", st)
 	}
+	// 9b. The index check calls no comparison function of the database itself: this one leaves a file.
+	e := &engineRun{rec: &runRecord{ScratchDirectory: l.sock, PostgresMajor: atoi(labMajor())}, out: &tail{n: 1024}}
+	e.rec.EngineUser.Name = "postgres"
+	if outcome, detail := e.amcheck(context.Background(), labPort); outcome != "passed" {
+		t.Fatalf("amcheck of the lab: %s, %s", outcome, detail)
+	}
+	called := dir + "/pg/compared"
+	l.sql("app", fmt.Sprintf(`CREATE FUNCTION public.cmp(int, int) RETURNS int LANGUAGE plpgsql VOLATILE AS $f$
+		BEGIN COPY (SELECT 1) TO '%s'; RETURN btint4cmp($1, $2); END $f$;
+		CREATE OPERATOR CLASS public.own_ops FOR TYPE int USING btree AS
+			OPERATOR 1 <, OPERATOR 2 <=, OPERATOR 3 =, OPERATOR 4 >=, OPERATOR 5 >, FUNCTION 1 public.cmp(int, int);
+		CREATE TABLE public.own (a int, b int[]); INSERT INTO public.own SELECT g, ARRAY[g] FROM generate_series(1, 50) g;
+		CREATE INDEX ON public.own (a public.own_ops); CREATE INDEX ON public.own (b)`, called))
+	if err := os.Remove(called); err != nil {
+		t.Fatalf("building the index did not call the function: %v", err)
+	}
+	outcome, detail := e.amcheck(context.Background(), labPort)
+	if outcome != "not_run" || !strings.Contains(detail, "; 2 indexes compare with functions of the database itself") {
+		t.Fatalf("amcheck beside a foreign operator class: %s, %s", outcome, detail)
+	}
+	if _, err := os.Stat(called); !os.IsNotExist(err) {
+		t.Fatal("the index check ran a function of the database")
+	}
+	l.sql("app", "DROP TABLE public.own; DROP OPERATOR FAMILY public.own_ops USING btree CASCADE; DROP FUNCTION public.cmp(int, int)")
+
 	// 10. A cancel while a backup runs: the engine began its effect, so the
 	// run ends failed, never canceled (ADR-0037 §4).
 	l.sql("app", "CREATE TABLE public.filler AS SELECT g, repeat(md5(g::text), 20) AS pad FROM generate_series(1, 400000) g")
@@ -915,6 +940,11 @@ func TestPglab(t *testing.T) {
 	if path := os.Getenv("EXDB_PGLAB_LOG"); path != "" {
 		_ = os.WriteFile(path, []byte(l.log.String()), 0o644)
 	}
+}
+
+func atoi(s string) int {
+	n, _ := strconv.Atoi(s)
+	return n
 }
 
 func list2(o canon.Object, name string) canon.Array {

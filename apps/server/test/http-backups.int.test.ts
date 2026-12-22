@@ -98,6 +98,8 @@ interface Host {
   listRefused?: boolean
   /** A restore runs without an end until it is canceled; it started this long ago. */
   restoreHangs?: number
+  /** A backup verification runs without an end until it is canceled. */
+  verifyHangs?: boolean
   canceled?: boolean
   /** No cancel arrives. */
   cancelLost?: boolean
@@ -300,7 +302,10 @@ function answer(host: Host) {
           startedAt: new Date(Date.now() - (host.restoreHangs ?? 0)).toISOString(),
         }
       case 'run.cancel@1':
-        if (host.restoreHangs === undefined || host.canceled === true)
+        if (
+          (host.restoreHangs === undefined && host.verifyHangs !== true) ||
+          host.canceled === true
+        )
           return { runId, state: 'already_finished' }
         if (host.cancelLost === true)
           return new NodeFailure([], 'helper refused (failed): no answer')
@@ -323,7 +328,10 @@ function answer(host: Host) {
         if (run.purpose === 'backup' && run.label !== null && !host.labels.includes(run.label)) {
           host.labels.push(run.label)
         }
-        if (run.purpose === 'restore' && host.restoreHangs !== undefined) {
+        if (
+          (run.purpose === 'restore' && host.restoreHangs !== undefined) ||
+          (run.purpose === 'verify' && host.verifyHangs === true)
+        ) {
           const ended = statusOf(runId, run, 'succeeded', args)
           return host.canceled === true
             ? forMajor(capability, { ...ended, exitCode: 1, state: 'failed' })
@@ -1462,6 +1470,70 @@ describe('backups through REST, the worker and a simulated node', () => {
     expect(compared.rows).toEqual([{ outcome: 'passed' }])
     const names = rows.map((r) => r.name)
     expect(new Set(names).size).toBe(names.length)
+    await node.stop()
+  })
+
+  it('gives way to an operation somebody asked for, and says nothing about the backup', async () => {
+    const { w, node, host } = await setup('nonprod')
+    await scheduleOnly(w)
+    await adopt(w)
+    await refresh(w)
+    const DAY = 86_400_000
+    const night = Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    const newest = async (kind: string) => {
+      const { rows } = await db.asSuperuser((c) =>
+        c.query(
+          `SELECT operation_id AS id FROM operations.operations
+            WHERE kind = $1 AND actor_kind = 'system' ORDER BY created_at DESC LIMIT 1`,
+          [kind],
+        ),
+      )
+      const id = rows[0]?.id as string
+      return { state: (await view(id)).state, reason: (await errorDetail(id))?.['reason'] }
+    }
+
+    // The verification before the drill.
+    host.verifyHangs = true
+    await drillPass(night)
+    expect((await refresh(w)).state).toBe('succeeded')
+    expect(await newest('backup.verify')).toEqual({
+      state: 'verification_failed',
+      reason: 'gave_way',
+    })
+    const backup = (await read('backups')).backups[0]
+    expect(backup.verification.state).not.toBe('failed')
+    host.verifyHangs = false
+    host.canceled = false
+
+    // The drill itself: its copy goes, and no finding opens.
+    await verifyBackup(w.clusterId, backup.id)
+    host.restoreHangs = 60_000
+    await drillPass(night)
+    expect((await refresh(w)).state).toBe('succeeded')
+    expect(await newest('restore.drill')).toEqual({
+      state: 'verification_failed',
+      reason: 'gave_way',
+    })
+    expect(await newestDrill(w.clusterId)).toMatchObject({ copy: 'discarded', outcome: 'aborted' })
+    await findingsPass()
+    expect(await openFindings(w.clusterId)).not.toContain('backup_drill_failed')
+
+    // Not a drill a person started, and the system never removes its copy.
+    host.canceled = false
+    host.restoreHangs = undefined
+    host.discardFails = true
+    const byHand = await planAndApply(`/api/v1/clusters/${w.clusterId}/drills`, {
+      repositoryId: backup.repositoryId,
+      selection: { kind: 'latest' },
+    })
+    expect(byHand.operation.state).toBe('verification_failed')
+    const before = host.calls.filter((c) => c === 'restore.discard@1').length
+    host.discardFails = false
+    expect(await drillPass(systemClock.nowMs())).toBe('none_due')
+    await drive()
+    expect(host.calls.filter((c) => c === 'restore.discard@1').length).toBe(before)
     await node.stop()
   })
 

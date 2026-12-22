@@ -723,7 +723,8 @@ export async function planRestoreDiscard(
 ): Promise<PlanRecord> {
   const { rows } = await tx.query(
     'backups.plans.restore',
-    `SELECT x.restore_id, x.cluster_id, x.state, x.run_id, x.node_id, x.purpose, o.operation_id AS stuck
+    `SELECT x.restore_id, x.cluster_id, x.state, x.run_id, x.node_id, x.purpose, o.operation_id AS stuck,
+            (SELECT s.actor_kind FROM operations.operations s WHERE s.operation_id = x.operation_id) AS started_by
        FROM backups.restores x LEFT JOIN operations.operations o
          ON o.operation_id = x.operation_id AND o.state = 'needs_attention' AND o.apply_outcome <> 'unknown'
       WHERE x.restore_id = $1`,
@@ -733,6 +734,11 @@ export async function planRestoreDiscard(
   if (row === undefined || row.text('cluster_id') !== clusterId) throw new BackupError('NOT_FOUND')
   const state = row.text('state')
   const runId = row.textOrNull('run_id')
+  const startedBy = row.textOrNull('started_by')
+  // What a person restored or drilled is theirs: the system removes only what it made.
+  if (actor === 'system' && (startedBy !== 'system' || row.text('purpose') !== 'drill')) {
+    throw conflict('restore_not_discardable')
+  }
   // The system closes its own drill with the discard when nothing else will: its restore started,
   // and its verification ended in an error. A person releases an operation knowingly.
   const stuck = actor === 'system' ? row.textOrNull('stuck') : null
@@ -767,6 +773,7 @@ export async function planRestoreDiscard(
       runId,
       nodeId: row.text('node_id'),
       purpose: row.text('purpose'),
+      startedBy,
       ...(stuck === null ? {} : { supersedes: stuck }),
     },
     expectedState: { state },

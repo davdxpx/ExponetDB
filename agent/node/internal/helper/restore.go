@@ -679,7 +679,7 @@ func (e *engineRun) amcheck(ctx context.Context, port int) (string, string) {
 	if err != nil {
 		return "error", "the databases cannot be listed"
 	}
-	checked, failed, missing := 0, 0, 0
+	checked, failed, missing, skipped := 0, 0, 0, 0
 	for _, db := range dbs {
 		c, err := e.connect(ctx, port, db)
 		if err != nil {
@@ -709,7 +709,25 @@ func (e *engineRun) amcheck(ctx context.Context, port int) (string, string) {
 			_ = c.Close()
 			return "error", "bt_index_check is not the amcheck extension's C function"
 		}
-		idx, err := c.Query(ctx, `SELECT c.oid::int8 AS oid FROM pg_catalog.pg_index i
+		// Comparing entries calls the operator class's support functions. Only PostgreSQL's own and an
+		// installed extension's C functions are called, never a restored one. Arrays, records and
+		// ranges compare their parts with the parts' own operator classes, so they count as
+		// foreign as soon as the database has any such class.
+		idx, err := c.Query(ctx, `WITH foreign_family AS (
+				SELECT DISTINCT ap.amprocfamily AS oid FROM pg_catalog.pg_amproc ap
+				JOIN pg_catalog.pg_proc p ON p.oid = ap.amproc::pg_catalog.oid
+				WHERE NOT ((p.prolang = 12 AND p.oid < 16384)
+					OR (p.prolang = 13 AND p.probin LIKE '$libdir/%' AND EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
+						WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass AND d.objid = p.oid
+						  AND d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass AND d.deptype = 'e'))))
+			SELECT c.oid::int8 AS oid, EXISTS (
+				SELECT 1 FROM pg_catalog.unnest(i.indclass::pg_catalog.oid[]) k(opc)
+				JOIN pg_catalog.pg_opclass o ON o.oid = k.opc
+				WHERE o.opcfamily IN (SELECT f.oid FROM foreign_family f)
+				   OR (EXISTS (SELECT 1 FROM foreign_family) AND o.opcintype IN (
+					'pg_catalog.anyarray'::pg_catalog.regtype, 'pg_catalog.record'::pg_catalog.regtype,
+					'pg_catalog.anyrange'::pg_catalog.regtype, 'pg_catalog.anymultirange'::pg_catalog.regtype))
+			) AS restored FROM pg_catalog.pg_index i
 			JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
 			JOIN pg_catalog.pg_am am ON am.oid = c.relam
 			WHERE am.amname = 'btree' AND i.indisvalid AND i.indisready AND c.relpersistence <> 't'
@@ -719,6 +737,10 @@ func (e *engineRun) amcheck(ctx context.Context, port int) (string, string) {
 			return "error", "the indexes cannot be listed"
 		}
 		for _, r := range idx.Each() {
+			if r.Bool("restored") {
+				skipped++
+				continue
+			}
 			if _, err := c.Query(ctx, `SELECT `+nsp+`.bt_index_check($1::pg_catalog.oid::pg_catalog.regclass)`, r.Text("oid")); err != nil {
 				var pe *pgwire.Error
 				if !errors.As(err, &pe) {
@@ -735,6 +757,8 @@ func (e *engineRun) amcheck(ctx context.Context, port int) (string, string) {
 	switch {
 	case failed > 0:
 		return "failed", fmt.Sprintf("%d of %d indexes failed bt_index_check", failed, checked)
+	case skipped > 0:
+		return "not_run", detail + fmt.Sprintf("; %d indexes compare with functions of the database itself and were not checked", skipped)
 	case missing > 0 || len(dbs) == 0:
 		return "not_run", detail + "; amcheck is missing in the others"
 	}
