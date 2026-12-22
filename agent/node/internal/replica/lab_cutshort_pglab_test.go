@@ -517,6 +517,69 @@ type noSettings struct{ Server }
 
 func (noSettings) Setting(context.Context, string) (string, error) { return "", nil }
 
+// A server that lost its signal is not started again by any later step, also not
+// one that crashed.
+func TestPglabStartsNoServerThatLostItsSignal(t *testing.T) {
+	lose := func(t *testing.T, n *node) {
+		t.Helper()
+		if err := os.Remove(n.dir + "/data/" + signalFile); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setup := func(t *testing.T) (p *pair, a, b *node, ctx context.Context, promo Promotion) {
+		p, a, b, ctx = labPair(t)
+		end, err := a.member.Fence(ctx, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if promo, err = b.member.Promote(ctx, 2, end, slotOf(a)); err != nil {
+			t.Fatal(err)
+		}
+		return p, a, b, ctx, promo
+	}
+	t.Run("follow", func(t *testing.T) {
+		p, a, b, ctx, promo := setup(t)
+		lose(t, a)
+		if err := within(ctx, 2*time.Second, func(ctx context.Context) error { return a.member.Follow(ctx, 2, p.upstream(b, a), promo) }); err == nil {
+			t.Fatal("a server without the signal follows")
+		}
+		if s, err := a.member.Inspect(ctx); err == nil && !s.InRecovery {
+			t.Fatal("two servers accept writes")
+		}
+	})
+	t.Run("follow_loses_it_in_the_stop", func(t *testing.T) {
+		p, a, b, ctx, promo := setup(t)
+		// Follow restarts a server that stays on its own timeline.
+		if err := a.member.writeConnection(noUpstream("current")); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range []func(context.Context) error{a.Stop, a.Start} {
+			if err := f(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m := *a.member
+		m.Server = beforeStop{Server: a, f: func() error { return os.Remove(a.dir + "/data/" + signalFile) }}
+		if err := m.Follow(ctx, 2, p.upstream(b, a), promo); !errors.Is(err, ErrPromotedItself) || a.running() {
+			t.Fatalf("following said %v, running %v", err, a.running())
+		}
+	})
+	t.Run("fence", func(t *testing.T) {
+		_, a, _, ctx, _ := setup(t)
+		if err := a.exec(ctx, `SELECT pg_promote(true)`); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.stop(ctx, "immediate"); err != nil {
+			t.Fatal(err)
+		}
+		for _, epoch := range []int64{2, 3} {
+			if _, err := a.member.Fence(ctx, epoch); !errors.Is(err, ErrPromotedItself) || a.running() {
+				t.Fatalf("the fence said %v, running %v", err, a.running())
+			}
+		}
+	})
+}
+
 // reachTarget lets the standby b end its recovery at the target 'ahead'.
 func reachTarget(ctx context.Context, a, b *node) error {
 	if err := a.exec(ctx, `SELECT pg_create_restore_point('ahead')`); err != nil {

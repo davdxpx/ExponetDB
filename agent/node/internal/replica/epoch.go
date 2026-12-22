@@ -15,8 +15,11 @@ import (
 type action string
 
 const (
-	actionNone    action = ""
-	actionFence   action = "fence"
+	actionNone  action = ""
+	actionFence action = "fence"
+	// actionFenced: the signal is durable. From here on somebody else may be the
+	// primary, and no step starts this server without the signal.
+	actionFenced  action = "fenced"
 	actionPromote action = "promote"
 	actionHold    action = "hold"
 	// actionHoldAsked: a hold began after a promotion was asked for, and has not
@@ -52,7 +55,7 @@ func parseEpoch(data []byte) (epochRecord, error) {
 		return epochRecord{}, bad
 	}
 	switch r.Action {
-	case actionFence, actionPromote, actionRepromote, actionHold, actionHoldAsked, actionFollow:
+	case actionFence, actionFenced, actionPromote, actionRepromote, actionHold, actionHoldAsked, actionFollow:
 		return r, nil
 	}
 	return epochRecord{}, bad
@@ -90,7 +93,8 @@ func (r epochRecord) admits(e int64, a action) bool {
 	if e > r.Epoch || a == r.Action {
 		return true
 	}
-	return a == actionFollow && (r.Action == actionFence || r.Action == actionHold) ||
+	return a == actionFenced && r.Action == actionFence ||
+		a == actionFollow && (r.Action == actionFence || r.Action == actionFenced || r.Action == actionHold) ||
 		a == actionHold && r.Action == actionHoldAsked ||
 		a == actionRepromote && r.Action == actionPromote || a == actionPromote && r.Action == actionRepromote
 }

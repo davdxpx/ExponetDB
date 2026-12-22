@@ -132,7 +132,7 @@ refuses every step.
 
 A step may also end between stopping and starting a server. Its repetition
 starts the server again, but only one that comes up as a standby, one whose
-fence had begun, or one whose own promotion may be unfinished. Any other stopped
+fence had begun and had not yet written the signal, or one whose own promotion may be unfinished. Any other stopped
 server may be a primary, and no step starts it: also not a standby that became
 a primary though no step asked for it. A person then decides which of the two
 servers goes on. A repeated Follow restarts a
@@ -149,7 +149,7 @@ one release and written only by the next.
 A switchover is given up in three steps, in this order:
 
 1. **Hold** the standby in a new epoch. It refuses the earlier promotion from
-   then on, and the standby is always restarted: PostgreSQL forgets a promotion
+   then on, and a server with `standby.signal` is always restarted: PostgreSQL forgets a promotion
    somebody asked for, and a setting that only the running server still had.
    The slot made for the old primary is dropped. A standby that does
    not accept connections within 10 s after that is held too, and
@@ -318,8 +318,9 @@ these is taken out:
 - Hold's answer for a standby that does not start, and its refusal to give one
   when the signal is gone, at first and after the stop; its check for a recovery
   target, the same check before a start, the restart of every standby,
-  "unchecked", and the rule that only
-  a promotion that was asked for lets Hold start a server without the signal;
+  "unchecked", and the rule that only a promotion that was asked for lets Hold
+  start a server without the signal; the same rule in Follow and in a repeated
+  fence;
 - in Follow: the proof that WAL arrives, the new connection, the timeline that is
   really replayed, the comparison with the history, the restart of a server that
   was started to stay on its timeline or looks for one that never began;

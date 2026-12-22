@@ -51,10 +51,10 @@ var (
 	ErrDiverged = errors.New("replica: the server wrote WAL the new primary does not have")
 	// ErrOtherHistory: the server belongs to another cluster or timeline.
 	ErrOtherHistory = errors.New("replica: the server has another history")
-	// ErrPromotedItself: the standby became a primary though no step asked for
-	// it, and is stopped now. No step starts it. A person decides which of the two
+	// ErrPromotedItself: the server lost standby.signal though no step promoted
+	// it, so it is or would be a primary, and it was not started. No step starts it. A person decides which of the two
 	// servers goes on, and builds the other one again.
-	ErrPromotedItself = errors.New("replica: the standby promoted itself and is stopped")
+	ErrPromotedItself = errors.New("replica: the standby was promoted, but not by a step, and is stopped")
 	// ErrUnfinished: the primary's own promotion was cut short and has to be
 	// repeated before the server can be fenced.
 	ErrUnfinished = errors.New("replica: the server's last promotion is not finished")
@@ -272,12 +272,16 @@ func (m *Member) Fence(ctx context.Context, epoch int64) (Position, error) {
 	if err != nil {
 		return Position{}, err
 	}
-	if !rec.admits(epoch, actionFence) {
+	fence := actionFence
+	if rec.Action == actionFenced {
+		fence = actionFenced
+	}
+	if !rec.admits(epoch, fence) {
 		return Position{}, ErrSuperseded
 	}
 	// Only a primary is fenced. A server that was already being fenced, in this
 	// epoch or an earlier one, may be read-only or down by now.
-	begun := rec.Action == actionFence
+	begun := rec.Action == actionFence || rec.Action == actionFenced
 	c, err := m.Connect(ctx)
 	if err != nil && !begun {
 		return Position{}, err
@@ -310,10 +314,10 @@ func (m *Member) Fence(ctx context.Context, epoch int64) (Position, error) {
 			return Position{}, err
 		}
 	}
-	if err := m.enter(epoch, actionFence); err != nil {
+	if err := m.enter(epoch, fence); err != nil {
 		return Position{}, err
 	}
-	fenced, err := m.intoRecovery(ctx)
+	fenced, err := m.intoRecovery(ctx, fence == actionFence, func() error { return m.enter(epoch, actionFenced) })
 	if err != nil {
 		return Position{}, err
 	}
@@ -347,8 +351,9 @@ func checkFinished(ctx context.Context, c *pgwire.Conn, timeline int64) error {
 // intoRecovery restarts a primary as a standby. The signal is written between a
 // clean stop and the start: a server that crashed instead first recovers as the
 // primary it still is. As a standby without a primary it might wait for ever
-// for the end of a transaction that was open in the crash.
-func (m *Member) intoRecovery(ctx context.Context) (*pgwire.Conn, error) {
+// for the end of a transaction that was open in the crash. recovers allows that
+// start; signaled runs once the signal is durable.
+func (m *Member) intoRecovery(ctx context.Context, recovers bool, signaled func() error) (*pgwire.Conn, error) {
 	for {
 		signal, err := m.hasSignal()
 		if err != nil {
@@ -367,7 +372,10 @@ func (m *Member) intoRecovery(ctx context.Context) (*pgwire.Conn, error) {
 					return nil, err
 				}
 				if !clean {
-					c, err := m.start(ctx)
+					if !recovers {
+						return nil, ErrPromotedItself
+					}
+					c, err := m.startAny(ctx)
 					if err != nil {
 						return nil, err
 					}
@@ -381,6 +389,9 @@ func (m *Member) intoRecovery(ctx context.Context) (*pgwire.Conn, error) {
 				return nil, err
 			}
 		}
+		if err := signaled(); err != nil {
+			return nil, err
+		}
 		return m.start(ctx)
 	}
 }
@@ -393,18 +404,18 @@ var errUnread = errors.New("replica: the server's configuration cannot be read")
 // would come up as a standby, its recovery targets were checked.
 var errDown = errors.New("replica: the server does not come up")
 
-// start starts the server and waits until it accepts connections. A standby
-// with a recovery target is not started: it could end its recovery before
-// anybody asks it.
+// start starts a standby and waits until it accepts connections. Without the
+// signal it might come up as a primary, and with a recovery target it could end
+// its recovery before anybody asks it: neither is started.
 func (m *Member) start(ctx context.Context) (*pgwire.Conn, error) {
 	signal, err := m.hasSignal()
 	if err != nil {
 		return nil, err
 	}
+	if !signal {
+		return nil, ErrPromotedItself
+	}
 	for _, name := range recoveryTargets {
-		if !signal {
-			break
-		}
 		v, err := m.Server.Setting(ctx, name)
 		if err != nil {
 			// The reason may quote a value of the configuration.
@@ -414,6 +425,24 @@ func (m *Member) start(ctx context.Context) (*pgwire.Conn, error) {
 			return nil, fmt.Errorf("%w: %s: %s", ErrConfiguration, name, targetSet)
 		}
 	}
+	return m.launch(ctx)
+}
+
+// startAny also starts a server without the signal. Only for one that nobody
+// was promoted in place of: a primary whose fence has not written the signal,
+// and a server whose own promotion was asked for.
+func (m *Member) startAny(ctx context.Context) (*pgwire.Conn, error) {
+	signal, err := m.hasSignal()
+	if err != nil {
+		return nil, err
+	}
+	if signal {
+		return m.start(ctx)
+	}
+	return m.launch(ctx)
+}
+
+func (m *Member) launch(ctx context.Context) (*pgwire.Conn, error) {
 	if err := m.Server.Start(ctx); err != nil {
 		return nil, fmt.Errorf("%w: %w", errDown, err)
 	}
@@ -549,9 +578,9 @@ func (m *Member) Promote(ctx context.Context, epoch int64, end Position, slot st
 		// The other server was fenced before that was asked for, and is released
 		// only when Hold found this one not promoted. A forced takeover breaks
 		// that reasoning and has to replace this record first (ADR-0043 §6).
-		connect = m.start
+		connect = m.startAny
 	case actionRepromote:
-		connect, step = m.start, actionRepromote
+		connect, step = m.startAny, actionRepromote
 	}
 	c, err := connect(ctx)
 	if err != nil {
@@ -583,7 +612,7 @@ func (m *Member) Promote(ctx context.Context, epoch int64, end Position, slot st
 		if err := m.writeConnection(noUpstream("current")); err != nil {
 			return Promotion{}, err
 		}
-		again, err := m.intoRecovery(ctx)
+		again, err := m.intoRecovery(ctx, true, func() error { return nil })
 		if err != nil {
 			return Promotion{}, err
 		}
@@ -783,7 +812,7 @@ func (m *Member) Hold(ctx context.Context, epoch int64) (Held, error) {
 	}
 	connect := m.standing
 	if asked {
-		connect = m.start
+		connect = m.startAny
 	}
 	wait, cancel := context.WithTimeout(ctx, heldWait)
 	defer cancel()
@@ -798,7 +827,10 @@ func (m *Member) Hold(ctx context.Context, epoch int64) (Held, error) {
 			return Held{Down: true, Unchecked: !errors.Is(err, errDown)}, nil
 		}
 		if c, err = m.ready(ctx); err != nil {
-			return Held{}, fmt.Errorf("%w; without %s Hold starts it only after a promotion a step asked for, so a person decides which server goes on", err, signalFile)
+			if !asked {
+				err = fmt.Errorf("%w: %w", ErrPromotedItself, err)
+			}
+			return Held{}, err
 		}
 	}
 	defer c.Close()
@@ -951,7 +983,8 @@ func (m *Member) Follow(ctx context.Context, epoch int64, up Upstream, p Promoti
 		return err
 	}
 	defer func() { _ = c.Close() }()
-	s, err := readState(ctx, c)
+	// Without the signal its next start would make it a primary.
+	s, err := m.settled(ctx, c)
 	if err != nil {
 		return err
 	}
