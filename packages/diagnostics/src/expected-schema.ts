@@ -1,0 +1,152 @@
+import type { Queryable } from '@exponetdb/control-store'
+import type { TargetRecord } from '@exponetdb/registry'
+import { type BaselineRecord, currentBaseline } from './snapshots.ts'
+
+/**
+ * The expected schema of a target, carried forward from its recorded
+ * baseline through ExponetDB's own verified migrations
+ * ([drift-detection.md §7](../../../exponetdb-docs/03-database-model/drift-detection.md)).
+ *
+ * A baseline is recorded when an operation's verification passes. A migration
+ * whose verification failed records none, and correcting its verification
+ * later (`migration.verify`) records none either. The baseline then stayed
+ * where it was for good: every later migration started from a schema that was
+ * not the baseline, so none was adopted and each one added its own objects to
+ * the drift findings.
+ *
+ * The Control Store's mirror of the ledger holds what is needed to tell this
+ * from a change made outside: the schema each migration started from and the
+ * one it left. The expected schema follows the migrations applied after the
+ * baseline as long as each one
+ *
+ * - is a migration of ExponetDB whose latest verification passed, and
+ * - started exactly where the one before it ended (the first: at the baseline).
+ *
+ * It stops at the first one that does not. A change made outside between two
+ * migrations breaks the chain, so it is never adopted. Migrations that were
+ * rolled back are passed over: if the rollback did not restore the schema,
+ * the next migration did not start where the chain stands.
+ *
+ * The mirror is read, not the target's ledger: only the worker writes it.
+ */
+export interface ExpectedState {
+  readonly fingerprint: string
+  /** The operation that left this schema: the baseline's, or the migration's. */
+  readonly operationId: string
+}
+
+export interface ExpectedChain {
+  readonly baseline: BaselineRecord
+  /** The baseline's state first, the expected one last (never empty). */
+  readonly states: readonly [ExpectedState, ...ExpectedState[]]
+}
+
+/** A mirrored ledger row, in the order the target applied them. */
+export interface AppliedMigration {
+  readonly origin: string
+  readonly operationId: string
+  readonly fingerprintBefore: string | null
+  readonly fingerprintAfter: string | null
+  readonly reverted: boolean
+  /** The status of its latest verification, `null` when it never had one. */
+  readonly verification: string | null
+  /** Its operation started after the baseline was recorded. */
+  readonly startedAfterBaseline: boolean
+}
+
+/** The states the expected schema passed through, from the baseline to the current one. */
+export function followMigrations(
+  baseline: ExpectedState,
+  applied: readonly AppliedMigration[],
+): readonly [ExpectedState, ...ExpectedState[]] {
+  // A baseline a migration operation recorded stands right after the migration that left it: of an
+  // operation that stopped part-way, the later migrations follow it although they ran before the
+  // baseline was recorded. Any other baseline is placed by time.
+  const own = applied.findLastIndex(
+    (m) =>
+      !m.reverted &&
+      m.operationId === baseline.operationId &&
+      m.fingerprintAfter === baseline.fingerprint,
+  )
+  const later = own >= 0 ? applied.slice(own + 1) : applied.filter((m) => m.startedAfterBaseline)
+  const states: [ExpectedState, ...ExpectedState[]] = [baseline]
+  let at = baseline.fingerprint
+  for (const m of later) {
+    if (m.reverted) continue
+    if (
+      m.origin !== 'exponetdb' ||
+      m.verification !== 'passed' ||
+      m.fingerprintBefore !== at ||
+      m.fingerprintAfter === null
+    ) {
+      break
+    }
+    at = m.fingerprintAfter
+    states.push({ fingerprint: at, operationId: m.operationId })
+  }
+  return states
+}
+
+/** The expected schema's chain of a target, or `undefined` without a baseline. */
+export async function expectedChain(
+  q: Queryable,
+  target: Pick<TargetRecord, 'targetId' | 'generation'>,
+): Promise<ExpectedChain | undefined> {
+  const baseline = await currentBaseline(q, target)
+  if (baseline === undefined) return undefined
+  const { rows } = await q.query(
+    'observation.expected.applied',
+    `SELECT m.origin, m.operation_id, m.fingerprint_before, m.fingerprint_after,
+            m.reverted_at IS NOT NULL AS reverted, v.status AS verification,
+            COALESCE(s.started_at > b.established_at, false) AS started_after_baseline
+       FROM migrations.ledger_mirror m
+       JOIN observation.schema_baselines b ON b.baseline_id = $3
+       LEFT JOIN LATERAL (
+         SELECT x.status FROM migrations.verification_mirror x
+          WHERE x.target_id = m.target_id AND x.migration_id = m.migration_id
+            AND x.generation = m.generation
+          ORDER BY x.finished_at DESC, x.verification_id DESC LIMIT 1) v ON m.origin = 'exponetdb'
+       LEFT JOIN LATERAL (
+         SELECT min(e.at) AS started_at FROM operations.operation_events e
+          WHERE e.operation_id = m.operation_id AND e.to_state = 'running') s ON true
+      WHERE m.target_id = $1 AND m.generation = $2
+      ORDER BY m.applied_seq`,
+    [target.targetId, target.generation, baseline.baselineId],
+  )
+  const applied = rows.map((r) => ({
+    origin: r.text('origin'),
+    operationId: r.text('operation_id'),
+    fingerprintBefore: r.textOrNull('fingerprint_before'),
+    fingerprintAfter: r.textOrNull('fingerprint_after'),
+    reverted: r.bool('reverted'),
+    verification: r.textOrNull('verification'),
+    startedAfterBaseline: r.bool('started_after_baseline'),
+  }))
+  return {
+    baseline,
+    states: followMigrations(
+      { fingerprint: baseline.fingerprint, operationId: baseline.operationId },
+      applied,
+    ),
+  }
+}
+
+/** The state the chain ends at: the expected schema. */
+export function expectedState(chain: ExpectedChain): ExpectedState {
+  return chain.states[chain.states.length - 1] ?? chain.states[0]
+}
+
+/**
+ * The newest state of the chain whose document is stored. A state no snapshot
+ * ever saw (two migrations between two checks) has none; the comparison then
+ * uses the one before it and also shows what the later migrations changed.
+ */
+export async function comparableState(q: Queryable, chain: ExpectedChain): Promise<ExpectedState> {
+  const { rows } = await q.query(
+    'observation.expected.stored',
+    'SELECT fingerprint FROM observation.schema_documents WHERE fingerprint = ANY ($1::text[])',
+    [[...new Set(chain.states.map((s) => s.fingerprint))]],
+  )
+  const stored = new Set(rows.map((r) => r.text('fingerprint')))
+  return chain.states.findLast((s) => stored.has(s.fingerprint)) ?? chain.states[0]
+}

@@ -1,6 +1,6 @@
 import { findTarget } from '@exponetdb/registry'
+import { expectedChain, expectedState } from './expected-schema.ts'
 import {
-  currentBaseline,
   insertBaseline,
   observeSchema,
   persistSnapshot,
@@ -18,11 +18,12 @@ import {
  * adopted, so the next drift check still reports it.
  *
  * Nor is a change made outside the migrations before this one adopted
- * (TC-006): when the caller names the fingerprint the migration started from
- * and the target's baseline is another, the schema had drifted already, so
- * the baseline and the open findings stay (`drift_open`) until someone
- * accepts the drift (`drift.accept`). The migration's own change then shows as
- * drift too, with the rest, which is what a person decides on.
+ * (TC-006): when the caller names the fingerprint the migration started from,
+ * the target's baseline is another and ExponetDB's own verified migrations do
+ * not lead from the one to the other (`expected-schema.ts`), the schema had
+ * drifted already, so the baseline and the open findings stay (`drift_open`)
+ * until someone accepts the drift (`drift.accept`). The migration's own change
+ * then shows as drift too, with the rest, which is what a person decides on.
  */
 export type MigrationBaselineOutcome =
   | 'recorded'
@@ -51,18 +52,23 @@ export class MigrationBaselineStore {
   }): Promise<MigrationBaselineOutcome> {
     const target = await findTarget(this.#deps.store, input.targetId)
     if (target === undefined || target.generation !== input.generation) return 'stale'
-    if (input.preFingerprint !== undefined) {
-      const baseline = await currentBaseline(this.#deps.store, target)
-      if (baseline !== undefined && baseline.fingerprint !== input.preFingerprint) {
-        return 'drift_open'
-      }
-    }
     const scope = await projectScope(this.#deps.store, target)
     const snapshot = await observeSchema(this.#deps, target, 'migration', scope)
     if (!snapshot.complete) return 'incomplete'
     if (snapshot.fingerprint !== input.fingerprint) return 'differs'
     return this.#deps.store.transaction('observation.migration_baseline', async (tx) => {
+      // Kept either way: a later drift check compares with this schema once the chain reaches it.
       const stored = await persistSnapshot(tx, target, snapshot, 'migration', input.operationId)
+      if (input.preFingerprint !== undefined) {
+        const chain = await expectedChain(tx, target)
+        if (
+          chain !== undefined &&
+          chain.baseline.fingerprint !== input.preFingerprint &&
+          expectedState(chain).fingerprint !== input.fingerprint
+        ) {
+          return 'drift_open' as const
+        }
+      }
       await insertBaseline(tx, stored, 'migration', input.operationId)
       return 'recorded' as const
     })

@@ -133,6 +133,14 @@ export {
 } from './drift-accept.ts'
 export { DiagnosticsError, DocumentCorrupt, failureCodeOf } from './errors.ts'
 export {
+  type AppliedMigration,
+  type ExpectedChain,
+  type ExpectedState,
+  expectedChain,
+  expectedState,
+  followMigrations,
+} from './expected-schema.ts'
+export {
   clip,
   type FindingFilter,
   type FindingInput,

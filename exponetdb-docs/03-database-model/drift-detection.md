@@ -73,7 +73,9 @@ finding.
 
 ExponetDB does not need a declarative target schema to detect structural drift:
 every applied migration records `fingerprint_after`, and the canonical document
-for it is stored. **The last recorded document is the expected state.** If the
+for it is stored. **The state the last verified migration left is the expected
+state** (§7: the recorded baseline, carried forward through the verified
+migrations after it). If the
 current fingerprint differs and no ExponetDB operation explains it, something
 changed out of band. The diff of the two documents names the objects and
 attributes.
@@ -288,6 +290,50 @@ a baseline verification that passes (through the chain of those verified
 migrations) records the end of that chain, the newest verified schema, so
 the reference never moves back to an older state; it catches up a
 migration verified later through `migration.verify`, which records none.
+
+**[DECIDED]** (2026-12-22, `packages/diagnostics/src/expected-schema.ts`) The
+expected schema follows the verified migrations. A migration whose verification
+failed records no baseline, and neither does the `migration.verify` that
+corrects it later. Until this change the baseline then stood still for good:
+each later migration started from a schema that was not the baseline, was
+refused as `drift_open`, and added its own objects to the findings.
+
+- The expected schema is the baseline, carried forward through the ledger
+  mirror: over each migration applied after it that is ExponetDB's own, whose
+  latest verification passed, and whose `fingerprint_before` is exactly the
+  schema reached so far. It ends at the first migration that does not fit. A
+  rolled back migration is passed over; if the rollback did not bring the
+  schema back, the next migration does not fit.
+- **A change made outside is never adopted.** Before the first migration or
+  between two of them it breaks the chain, because the next migration did not
+  start where the one before ended; after the last one the current schema is
+  not the end of the chain. The target then stays `drifted` until a person
+  accepts the drift or undoes the change. While the chain is broken, later
+  migrations of ExponetDB still show their own objects as drift too.
+- "Applied after the baseline" is judged by the operation: a baseline that a
+  migration operation recorded stands right behind the migration that left it;
+  behind any other (registration, `drift.accept`) come the migrations whose
+  operation started running after it was recorded. An accepted drift is
+  therefore never undone by replaying older migrations.
+- The check computes this on each run and stores no baseline (`serve` runs
+  checks too and may not write one). `baselineFingerprint` of a check is the
+  schema it compared with. Findings that are explained this way resolve
+  `cleared`; findings a person accepted keep their resolution `accepted`.
+- The next verified migration records a baseline again when it leaves the
+  schema where the chain ends; the `drift_open` rule of TC-006 applies only
+  when the chain does not lead there.
+- To compare attributes the document of the state is needed. A verified
+  migration's snapshot is therefore stored also when its baseline is refused.
+  When the last states of the chain have no stored document, a drifted target
+  is compared with the newest one that has; what the migrations after it
+  changed is then listed with the drift. A target whose schema equals the end
+  of the chain needs no document and is `clean`.
+
+Proven by `packages/diagnostics/test/expected-schema.test.ts` (the rule) and
+`packages/migrations-engine/test/expected-schema.int.test.ts` (the real engine
+and store: a corrected verification, a change by hand before, between and after
+migrations, a rollback, an accepted drift, 6,000 findings ended by one check).
+
 - Each drifted object is one finding (`object_added`, `object_removed`,
   `object_changed`), deduplicated by kind, code and object (`C:<code>:<class>:`
   SHA-256 of the canonical key): seen again it is the same row, written again
