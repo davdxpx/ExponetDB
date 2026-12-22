@@ -550,6 +550,10 @@ var verifyCountsRE = regexp.MustCompile(`^\s*missing:\s*(\d+),\s*checksum invali
 // stanza or a backup, and the warning for a file that did not verify.
 var verifyFlaggedRE = regexp.MustCompile(`(?i)^\s*status:\s*(?:error|invalid)\b|,\s*status:\s*(?:error|invalid)\b|invalid result`)
 
+// verifyBackupRE is what the verbose text says of a backup. With a label it names that backup and,
+// for block incrementals, the ones it needs; no other.
+var verifyBackupRE = regexp.MustCompile(`^\s*backup: (\S+), status: ([^,]+),`)
+
 // verifyScan reads pgbackrest verify's text: the files it counted as missing or invalid, or, when
 // it counted none, the lines that say a result was bad (at least one error then).
 type verifyScan struct {
@@ -571,8 +575,13 @@ func (v *verifyScan) line(l string) {
 		}
 		return
 	}
-	if v.label != "" && strings.HasPrefix(strings.TrimSpace(l), "backup: "+v.label+", status: valid,") {
-		v.valid = true
+	if m := verifyBackupRE.FindStringSubmatch(l); m != nil && v.label != "" {
+		if m[2] != "valid" {
+			v.flagged++
+		} else if m[1] == v.label {
+			v.valid = true
+		}
+		return
 	}
 	if verifyFlaggedRE.MatchString(l) {
 		v.flagged++

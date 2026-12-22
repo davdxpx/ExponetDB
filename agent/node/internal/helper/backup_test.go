@@ -827,6 +827,24 @@ func TestRestoreDiscardLeavesAForeignProcessAlone(t *testing.T) {
 	}
 }
 
+// A server that was started on the copy through a symlink is the copy's server too.
+func TestRestoreDiscardStopsAServerNamedThroughALink(t *testing.T) {
+	b := newBackupEnv(t)
+	b.mustCall(OpRestoreExecute, b.job("restore.execute", restoreJobArgs(runA, 55402)))
+	scratch := b.root + "/var/lib/exponetdb-node-engine/scratch/" + runA
+	writeFile(t, scratch+"/PG_VERSION", "17\n", 0o600)
+	writeFile(t, scratch+"/postmaster.pid", "4711\n"+scratch+"\n", 0o600)
+	if err := os.Symlink(scratch, b.root+"/link"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, b.root+"/proc/4711/cmdline", "/usr/lib/postgresql/17/bin/postgres\x00-D\x00"+b.root+"/link\x00", 0o600)
+	b.setUnit(UnitName(runA), "failed")
+	b.mustCall(OpRestoreDiscard, b.job("restore.discard", canon.Object{{Name: "runId", Value: canon.String(runA)}}))
+	if ctl := b.run.find(SystemdRun, "pg_ctl"); len(ctl) == 0 {
+		t.Fatal("the copy's server was not stopped")
+	}
+}
+
 // A server somebody started on the copy with PGDATA only does not name its directory: the copy
 // stays, because removing it would pull the files from under a running server.
 func TestRestoreDiscardRefusesAServerThatNamesNoDirectory(t *testing.T) {
@@ -1108,6 +1126,9 @@ func TestEngineRunVerifyReadsWhatPgBackRestReports(t *testing.T) {
 		{"one backup", named("20261006-010000F", "valid", 12), 0, "succeeded", "20261006-010000F"},
 		{"another backup in progress", "P00   INFO: backup '20261007-010000F' appears to be in progress, skipping\n" + named("20261006-010000F", "valid", 12), 0, "succeeded", "20261006-010000F"},
 		{"a backup without its manifest", named("20261006-010000F", "manifest missing", 0), 1, "failed", "20261006-010000F"},
+		{"a block incremental whose base lost its manifest", strings.Replace(named("20261006-010000F_20261006-020000I", "valid", 12), "            backup: ",
+			"            backup: 20261006-010000F, status: manifest missing, total files checked: 0, total valid files: 0\n            backup: ", 1), 1, "failed", "20261006-010000F_20261006-020000I"},
+		{"a named backup that is invalid", named("20261006-010000F", "invalid", 12), 1, "failed", "20261006-010000F"},
 		{"a backup that seems to be in progress", named("20261006-010000F", "in-progress", 0), 1, "failed", "20261006-010000F"},
 		{"a backup the repository no longer has", "stanza: main\nstatus: error\n  backup set 20261007-010000F is not valid\n", 1, "failed", "20261007-010000F"},
 		{"a backup the catalog no longer lists", named("20261007-010000F", "valid", 12), 1, "failed", "20261007-010000F"},
