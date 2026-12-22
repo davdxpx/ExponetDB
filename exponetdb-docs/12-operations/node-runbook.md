@@ -582,7 +582,8 @@ that the backups survive the loss of the cluster's server.
 same operator and updates, no other tenants, no inbound service except administration, the same legal
 area. [ADR-0044](../01-architecture/adr/0044-restore-drills-on-another-machine.md#what-a-taken-over-control-plane-gains) has the reasons.
 
-1. **What it needs.** The cluster's PostgreSQL major with the packages of the extensions in use, from the same version of the
+1. **What it needs.** The processor architecture of the cluster's server (a backup from x86-64 does not run on Arm). The
+   cluster's PostgreSQL major with the packages of the extensions in use, from the same version of the
    operating system (a newer sorting library makes indexes over text look damaged); pgBackRest in the version of the cluster's
    server; twice the largest backup free under `/var/lib/exponetdb-node-engine`, on an encrypted volume where there is one; and a
    repository it can reach. A repository on the cluster's own disk cannot be used. Remove the
