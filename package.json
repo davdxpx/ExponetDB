@@ -37,6 +37,7 @@
     "smoke:image": "docker build -t exponetdb:local . && bash tooling/smoke/roles.sh exponetdb:local",
     "verify": "bun run toolchain && bun run check && bun run typecheck && bun run test && bun run test:integration && bun run test:e2e && bun run --cwd apps/server test:conformance && bun run build && bun run verify:generated && bun run golden:check && bun run golden:history origin/main && bun run golden:history 51776844683ee943f422be82d975fa2311a921f1 && bun run boundaries && bun run secrets && bun run third-party && bun run licenses && bun run ui-safety && bun run go:test",
     "release": "bun --conditions=@exponetdb/source tooling/release/main.ts",
+    "agent-release-keys": "bun tooling/release/agent-release-keys.ts",
     "pr:quality": "bun --conditions=@exponetdb/source tooling/pr/main.ts",
     "golden:check": "bun --conditions=@exponetdb/source tooling/checks/golden-lock.ts",
     "golden:history": "bun --conditions=@exponetdb/source tooling/checks/golden-history.ts",
