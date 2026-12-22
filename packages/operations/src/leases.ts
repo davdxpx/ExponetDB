@@ -23,9 +23,24 @@ export const LEASE_MS = 30_000
  * How long an operation in `needs_attention` with an unknown outcome waits
  * before its reconcile runs again (VC-058): the target may have answered by
  * then, and the ledger tells whether the change is there. The wait doubles
- * with every attempt, up to six hours.
+ * with every claim of the operation (a takeover counts too), up to six hours.
  */
 export const RECONCILE_RETRY_SECONDS = 300
+/**
+ * The first wait for {@link LEDGER_SETTLED_KINDS}: a restart of the target is
+ * over in seconds, and the operation blocks the target until its outcome is known.
+ */
+export const LEDGER_RECONCILE_RETRY_SECONDS = 30
+/**
+ * The kinds whose unknown outcome one read of the target's ledger settles.
+ * Only their second look is cheap: one that asks a node can hold the worker
+ * for minutes when the node does not answer.
+ */
+export const LEDGER_SETTLED_KINDS: readonly string[] = [
+  'migration.apply',
+  'migration.resume',
+  'migration.baseline',
+]
 export const LEASE_RENEW_MS = 10_000
 
 export type NextStep = 'start' | 'reconcile' | 'verify'
@@ -77,7 +92,8 @@ export async function claimNextOperation(
                -- An outcome nobody could determine is reconciled again now and then (VC-058).
                OR (state = 'needs_attention' AND apply_outcome = 'unknown'
                    AND updated_at < clock_timestamp() - make_interval(secs =>
-                         least(21600, $2::double precision * power(2, least(greatest(attempt - 1, 0), 10))))))
+                         least(21600, (CASE WHEN kind = ANY($4::text[]) THEN $5::double precision ELSE $2::double precision END)
+                                      * power(2, least(greatest(attempt - 1, 0), 10))))))
           AND (lease_expires_at IS NULL OR lease_expires_at < clock_timestamp())
           AND kind = ANY($1::text[])
           -- VC-008: a queued operation whose last attempt waited for a domain is not claimed again
@@ -105,7 +121,13 @@ export async function claimNextOperation(
         ORDER BY created_at, operation_id
         LIMIT 1
           FOR UPDATE SKIP LOCKED`,
-      [options.kinds, RECONCILE_RETRY_SECONDS, options.startRetryMs ?? START_RETRY_MS],
+      [
+        options.kinds,
+        RECONCILE_RETRY_SECONDS,
+        options.startRetryMs ?? START_RETRY_MS,
+        LEDGER_SETTLED_KINDS,
+        LEDGER_RECONCILE_RETRY_SECONDS,
+      ],
     )
     const row = rows[0]
     if (row === undefined) {

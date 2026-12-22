@@ -17,7 +17,7 @@ const MAX_NAMED = 16
 /**
  * The recovery of an operation that needs attention (TC-005, MIG-01,
  * [operations-engine.md §4.1](../../../exponetdb-docs/02-control-plane/operations-engine.md#41-state-machine)).
- * `needs_attention` keeps its exclusivity domains and is never claimed, so a
+ * `needs_attention` keeps its exclusivity domains and waits for a person, so a
  * verify revision or a resume plan, the documented recovery, waited for ever
  * behind the operation it was meant to recover. A recovery plan names that
  * operation; when the operation is still in `needs_attention` and holds a

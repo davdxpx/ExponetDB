@@ -335,6 +335,33 @@ describe('lifecycle signals for agents', () => {
         reason: expect.stringContaining(stuck),
       },
     })
+    // With an unknown outcome a worker looks again by itself, so the agent waits.
+    const change = (statement: string) =>
+      w.db.asSuperuser(async (c) => {
+        await c.query('BEGIN')
+        await c.query('SET LOCAL session_replication_role = replica')
+        expect((await c.query(statement, [stuck])).rowCount).toBe(1)
+        await c.query('COMMIT')
+      })
+    await change(
+      `UPDATE operations.operations SET apply_outcome = 'unknown' WHERE operation_id = $1`,
+    )
+    expect(await get(agent, queued.structuredContent?.['id'])).toMatchObject({
+      blockedBy: { operationId: stuck, state: 'needs_attention', actor: 'operator' },
+      resolution: { kind: 'wait', pollAfterSeconds: 60 },
+    })
+    // A migration that stopped half-way stays unknown until a person resumes it.
+    await change(
+      `UPDATE migrations.operation_migrations
+          SET apply_outcome = 'unknown', error_code = 'MIGRATION_INCOMPLETE' WHERE operation_id = $1`,
+    )
+    expect(await get(agent, queued.structuredContent?.['id'])).toMatchObject({
+      blockedBy: { operationId: stuck, state: 'needs_attention', actor: 'person' },
+      resolution: { kind: 'ask_human' },
+    })
+    expect((await get(agent, stuck))?.['resolution']).toMatchObject({
+      reason: expect.stringContaining('only a person can decide'),
+    })
     // The agent may withdraw its place: it never ran.
     const canceled = await agent.call('operation_cancel', {
       operationId: queued.structuredContent?.['id'],
@@ -346,7 +373,13 @@ describe('lifecycle signals for agents', () => {
       await c.query('SET LOCAL session_replication_role = replica')
       await c.query('DELETE FROM operations.operation_locks WHERE operation_id = $1', [stuck])
       await c.query(
-        `UPDATE operations.operations SET state = 'succeeded', verification_outcome = 'passed'
+        `UPDATE operations.operations
+            SET state = 'succeeded', apply_outcome = 'applied', verification_outcome = 'passed'
+          WHERE operation_id = $1`,
+        [stuck],
+      )
+      await c.query(
+        `UPDATE migrations.operation_migrations SET apply_outcome = 'applied', error_code = NULL
           WHERE operation_id = $1`,
         [stuck],
       )
