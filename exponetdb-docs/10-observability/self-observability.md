@@ -247,7 +247,7 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
 | `web_down`, `gateway_down` | no sign of life of the role for 150 s, or 3 crashes in 10 minutes (the gateway only while nodes exist) | critical |
 | `node_unreachable` | the node agent sent no heartbeat for 2 minutes | critical |
 | `node_refuses_jobs` | the agent is connected and refuses jobs, for example because its journal is full or damaged or its clock is not trusted | critical |
-| `node_jobs_unanswered` | the agent is connected and leaves jobs unanswered for 2 minutes, or connects again and again while its jobs run out | critical |
+| `node_jobs_unanswered` | the agent is connected and leaves jobs unanswered for 2 minutes, or connects again and again while the first jobs of several operations run out (then the alert takes up to about 25 minutes) | critical |
 | `capability_failing` | a job ExponetDB runs by itself (`backup.list@1`, `wal.archive_status@1`) failed twice in a row for the same cluster | warning |
 | `backup_storage_unreadable`, `backup_storage_mismatch` | the last read the storage itself answered failed, or it holds another database cluster. A job that expired, was refused or interrupted, or found no helper says nothing about the storage | critical |
 | `backup_list_stale` | the last good read of the storage is older than 15 minutes | warning |

@@ -747,9 +747,10 @@ describe('when the next backup is due', () => {
 
 describe('jobs that ran out unfetched', () => {
   const MIN = 60_000
-  const job = (createdMin: number) => ({
+  const job = (createdMin: number, opensOperation = true) => ({
     createdMs: createdMin * MIN,
     endedMs: (createdMin + 5) * MIN,
+    opensOperation,
   })
 
   it('count when the agent was connected all along, not when the server was away', () => {
@@ -759,6 +760,11 @@ describe('jobs that ran out unfetched', () => {
     expect(ranOutUnfetched([job(100), job(95)], null, 104 * MIN)).toBeNull()
     // It finished another job meanwhile.
     expect(ranOutUnfetched([job(100)], 103 * MIN, 10 * MIN)).toBeNull()
+  })
+
+  it('do not count when one operation made them during an outage', () => {
+    const observing = [job(120, false), job(110, false), job(100)]
+    expect(ranOutUnfetched(observing, null, 127 * MIN)).toBeNull()
   })
 
   it('count for an agent that connects again and again and never fetches', () => {

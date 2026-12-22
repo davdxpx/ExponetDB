@@ -560,7 +560,7 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
               consequence:
                 'New backups may fail and a restore is not possible until the storage can be read again.',
               nextStep:
-                'Check on the server that the storage is reachable and that its access key and encryption key are the right ones: pgbackrest info shows the reason.',
+                'Check on the server that the storage is reachable and that its access key and encryption key are the right ones: pgbackrest info or restic snapshots, whichever holds these backups, shows the reason.',
             },
       )
       continue
@@ -710,8 +710,10 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
     undecided.add(AUDIT_BROKEN_KEY)
   }
   for (const task of facts.tasks) {
-    // The check that found the damage works: the damage is the alert.
-    if (facts.audit.broken && task.task.startsWith('audit.verify')) continue
+    // The check that found the damage works: the damage is the alert, until it is proven gone.
+    const damaged =
+      facts.audit.broken || (!facts.audit.provenSince && facts.openKeys.has(AUDIT_BROKEN_KEY))
+    if (damaged && task.task.startsWith('audit.verify')) continue
     const failed = task.failuresInARow >= task.failuresTolerated
     if (!failed && task.hangingForMs === null) continue
     out.push({

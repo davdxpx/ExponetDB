@@ -118,8 +118,8 @@ function mountsOf(value: unknown): MountFacts[] {
   )
 }
 
-/** Jobs that ran out unfetched over more than this are no single outage. */
-const RAN_OUT_LASTINGLY_MS = 12 * 60_000
+/** Operations whose first jobs ran out further apart than this did not meet the same outage. */
+const RAN_OUT_LASTINGLY_MS = 8 * 60_000
 
 /** How many finished jobs of a node are looked at: some hours of the automatic ones. */
 const NEWEST_JOBS = 120
@@ -144,11 +144,13 @@ async function readNodes(q: Queryable): Promise<NodeFacts[]> {
   const { rows: jobs } = await q.query(
     'self_watch.jobs',
     `SELECT n.node_id, j.capability, j.about, j.args_hash, j.state, j.outcome, j.rejection, j.fetched,
+            NOT EXISTS (SELECT FROM nodes.jobs e WHERE e.operation_id = j.operation_id
+                           AND (e.created_at, e.job_id) < (j.created_at, j.job_id)) AS opens,
             j.signed, j.created, j.ended
        FROM unnest($1::text[]) AS n(node_id)
       CROSS JOIN LATERAL (
         SELECT * FROM (
-          SELECT x.capability, x.args_hash, x.state, x.outcome,
+          SELECT x.job_id, x.operation_id, x.created_at, x.capability, x.args_hash, x.state, x.outcome,
                  coalesce(x.envelope #>> '{args,cluster,localName}', '') AS about,
                  ${EPOCH_MS('x.created_at')} AS created, x.completion ->> 'rejectionReason' AS rejection,
                  x.first_dispatched_at IS NOT NULL AS fetched, x.node_signature_valid IS TRUE AS signed,
@@ -187,7 +189,11 @@ async function readNodes(q: Queryable): Promise<NodeFacts[]> {
       expiredUnfetchedMs: ranOutUnfetched(
         own
           .filter((j) => neverFetched(j))
-          .map((j) => ({ createdMs: ms(j, 'created'), endedMs: ms(j, 'ended') })),
+          .map((j) => ({
+            createdMs: ms(j, 'created'),
+            endedMs: ms(j, 'ended'),
+            opensOperation: j.bool('opens'),
+          })),
         newestCompleted,
         hello,
       ),
@@ -200,22 +206,31 @@ async function readNodes(q: Queryable): Promise<NodeFacts[]> {
 /**
  * When a job last ran out without the agent fetching it although it could have; null for none.
  * One that finished after such a job was created shows that the agent fetched then, and a job that ran
- * out while the server was away says nothing about the agent that is back. But jobs are only made
- * for a server that answers: when they run out for long, it was not away, and its agent connects
- * again and again and never fetches.
+ * out while the server was away says nothing about the agent that is back. But an operation only
+ * starts on a server that answers: when the first jobs of several ran out over a while, its agent
+ * connects again and again and never fetches. The later jobs of an operation prove nothing: it
+ * goes on making them while the server is away.
  */
 export function ranOutUnfetched(
-  newestFirst: readonly { readonly createdMs: number; readonly endedMs: number }[],
+  newestFirst: readonly {
+    readonly createdMs: number
+    readonly endedMs: number
+    readonly opensOperation: boolean
+  }[],
   newestCompletedMs: number | null,
   lastHelloMs: number | null,
 ): number | null {
   const open = newestFirst.filter(
     (j) => newestCompletedMs === null || newestCompletedMs < j.createdMs,
   )
-  const newest = open[0]
-  const oldest = open.at(-1)
-  if (newest === undefined || oldest === undefined) return null
-  if (newest.endedMs - oldest.endedMs > RAN_OUT_LASTINGLY_MS) return newest.endedMs
+  const opening = open.filter((j) => j.opensOperation)
+  const [newest, oldest] = [opening[0], opening.at(-1)]
+  if (
+    newest !== undefined &&
+    oldest !== undefined &&
+    newest.endedMs - oldest.endedMs > RAN_OUT_LASTINGLY_MS
+  )
+    return newest.endedMs
   const connected = open.find((j) => lastHelloMs !== null && lastHelloMs < j.createdMs)
   return connected?.endedMs ?? null
 }
