@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { InvariantError } from '@exponetdb/kernel'
 import { LABELS, type MetricsRegistry, type SpanAttributes } from '@exponetdb/observability'
 import pg from 'pg'
@@ -56,6 +57,11 @@ export interface TransactionOptions {
   readonly readOnly?: boolean
   /** End with ROLLBACK even when `fn` resolves (verification runs). */
   readonly rollbackOnly?: boolean
+  /**
+   * Runs on a reserved connection, without waiting for a turn. Only for a short load whose one
+   * result other transactions wait for: it would wait for them while they wait for it.
+   */
+  readonly awaitedByOthers?: boolean
 }
 
 /** A dedicated connection (session advisory locks, the migration runner). */
@@ -345,9 +351,59 @@ async function runTransaction<T>(
   return result
 }
 
+/**
+ * Connections of a pool that a transaction never takes, unless it is one inside another.
+ *
+ * A plan is accepted inside a transaction, and checking it reads the registry and the target's
+ * credentials on a second connection. When as many requests as the pool has connections did that at
+ * the same moment, each held one and waited for another: all of them stood still until the connect
+ * timeout and were answered "Control Plane degraded", and so was everybody else meanwhile.
+ */
+const RESERVED_CONNECTIONS = 2
+
+/** Lets at most `size` callers in at a time, in order; the others wait, at most `timeoutMs`. */
+class Slots {
+  readonly #timeoutMs: number
+  readonly #waiting: (() => void)[] = []
+  #free: number
+
+  constructor(size: number, timeoutMs: number) {
+    this.#free = size
+    this.#timeoutMs = timeoutMs
+  }
+
+  async acquire(): Promise<void> {
+    if (this.#free > 0) {
+      this.#free--
+      return
+    }
+    await new Promise<void>((resolve, reject) => {
+      const admit = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        this.#waiting.splice(this.#waiting.indexOf(admit), 1)
+        reject(new ControlStoreError('control_store_unavailable'))
+      }, this.#timeoutMs)
+      this.#waiting.push(admit)
+    })
+  }
+
+  release(): void {
+    const next = this.#waiting.shift()
+    // The slot passes to the next one directly, so nobody overtakes it.
+    if (next === undefined) this.#free++
+    else next()
+  }
+}
+
 export class ControlStore implements Queryable {
   readonly role: ControlStoreRole
   readonly #pool: pg.Pool
+  readonly #transactions: Slots
+  /** Set while a transaction of this store runs: one inside it must not wait for a slot. */
+  readonly #inTransaction = new AsyncLocalStorage<true>()
   readonly #executor: Executor
   readonly #clientConfig: pg.ClientConfig
   readonly #onPoolError: ((error: ControlStoreError) => void) | undefined
@@ -365,11 +421,12 @@ export class ControlStore implements Queryable {
       connectionTimeoutMillis: options.connectTimeoutMs ?? 5_000,
       keepAlive: true,
     }
-    this.#pool = new pg.Pool({
-      ...this.#clientConfig,
-      max: options.poolMax ?? 5,
-      idleTimeoutMillis: 30_000,
-    })
+    const max = options.poolMax ?? 5
+    this.#pool = new pg.Pool({ ...this.#clientConfig, max, idleTimeoutMillis: 30_000 })
+    this.#transactions = new Slots(
+      Math.max(1, max - RESERVED_CONNECTIONS),
+      options.connectTimeoutMs ?? 5_000,
+    )
     this.#onPoolError = options.onPoolError
     this.#pool.on('error', (error: unknown) => {
       options.onPoolError?.(toControlStoreError(error))
@@ -422,6 +479,22 @@ export class ControlStore implements Queryable {
 
   /** Runs `fn` in one transaction: COMMIT when it resolves, ROLLBACK when it throws. */
   async transaction<T>(
+    queryClass: QueryClass,
+    fn: (tx: Tx) => Promise<T>,
+    options?: TransactionOptions,
+  ): Promise<T> {
+    if (this.#inTransaction.getStore() === true || options?.awaitedByOthers === true) {
+      return this.#transact(queryClass, fn, options)
+    }
+    await this.#transactions.acquire()
+    try {
+      return await this.#inTransaction.run(true, () => this.#transact(queryClass, fn, options))
+    } finally {
+      this.#transactions.release()
+    }
+  }
+
+  async #transact<T>(
     queryClass: QueryClass,
     fn: (tx: Tx) => Promise<T>,
     options?: TransactionOptions,

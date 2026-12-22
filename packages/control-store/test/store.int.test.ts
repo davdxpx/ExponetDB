@@ -43,6 +43,61 @@ describe('transactions', () => {
     expect(await probe('b')).toBeUndefined()
   })
 
+  it('many at once, each with a read on a second connection, all finish', async () => {
+    const store = db.store('exdb_worker', { poolMax: 4, connectTimeoutMs: 2_000 })
+    const run = (i: number) =>
+      store.transaction('test.nested', async (tx) => {
+        await tx.query('test.first', 'SELECT pg_sleep(0.05)')
+        const { rows } = await store.query('test.second', 'SELECT $1::int AS i', [i])
+        return rows[0]?.int('i')
+      })
+    const numbers = Array.from({ length: 24 }, (_, i) => i)
+    expect(await Promise.all(numbers.map(run))).toEqual(numbers)
+  })
+
+  it('one inside another does not wait for the ones around it', async () => {
+    const store = db.store('exdb_worker', { poolMax: 3, connectTimeoutMs: 2_000 })
+    const answer = store.transaction('test.outer', () =>
+      store.transaction('test.inner', async (tx) => {
+        const { rows } = await tx.query('test.one', 'SELECT 1 AS one')
+        return rows[0]?.int('one')
+      }),
+    )
+    expect(await answer).toBe(1)
+  })
+
+  it('a load that the running transactions wait for does not wait for them', async () => {
+    const store = db.store('exdb_worker', { poolMax: 4, connectTimeoutMs: 2_000 })
+    let started = () => {}
+    const bothRun = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    let running = 0
+    let load: Promise<string> | undefined
+    const outer = () =>
+      store.transaction('test.outer', async () => {
+        if (++running === 2) started()
+        await bothRun
+        return load
+      })
+    const answers = Promise.all([outer(), outer()])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    load = store.transaction('test.load', async () => 'key', { awaitedByOthers: true })
+    expect(await answers).toEqual(['key', 'key'])
+  })
+
+  it('a transaction that waits too long for its turn fails, and the next ones still run', async () => {
+    const store = db.store('exdb_worker', { poolMax: 3, connectTimeoutMs: 300 })
+    const long = store.transaction('test.long', (tx) =>
+      tx.query('test.sleep', 'SELECT pg_sleep(1)'),
+    )
+    await expect(store.transaction('test.late', async () => 'ran')).rejects.toMatchObject({
+      code: 'control_store_unavailable',
+    })
+    await long
+    expect(await store.transaction('test.next', async () => 'ran')).toBe('ran')
+  })
+
   it('a savepoint rolls back only its own work', async () => {
     const store = db.store('exdb_worker')
     await store.transaction('test.savepoint', async (tx) => {
