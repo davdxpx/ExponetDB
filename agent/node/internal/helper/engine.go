@@ -457,7 +457,7 @@ func (e *engineRun) pgbrVerify(ctx context.Context) {
 	if set := e.str("label"); set != "" {
 		args = append(args, "--set="+set)
 	}
-	scan := &verifyScan{}
+	scan := &verifyScan{label: e.str("label")}
 	code, err := e.exec(ctx, PgBackRest, e.pgbr(append(args, "verify")...), nil, scan.line)
 	e.finishExit(code, err)
 	if err == nil && code == 0 {
@@ -466,11 +466,17 @@ func (e *engineRun) pgbrVerify(ctx context.Context) {
 		reported := scan.errors()
 		// VC-005: a segment missing after the start of the backups it verified is no error of
 		// pgbackrest verify; the node lists the archive itself.
-		gaps, listed := e.archiveGapsAfter(ctx, e.str("label"))
+		gaps, found, listed := e.archiveGapsAfter(ctx, scan.label)
 		if !listed {
 			// Not proven free of holes is no pass (VC-005 review).
 			gaps++
 			e.note("the archive could not be listed for WAL gaps; the verification does not pass without it")
+		}
+		if listed && !found {
+			// A backup that is gone, or that a repository set back to an older state no longer lists,
+			// is skipped by pgbackrest verify with exit 0: nothing of it was read.
+			reported++
+			e.note("the repository does not list the backup that was to be verified")
 		}
 		n := reported + gaps
 		e.outcome.VerifyErrors = &n
@@ -488,14 +494,16 @@ func (e *engineRun) pgbrVerify(ctx context.Context) {
 
 // archiveGapsAfter counts the WAL gaps after the start of the backup `label` (or, for the whole
 // repository, of its oldest backup): a hole there makes a backup unrestorable to its end or a
-// point in time past the hole. `listed` is false when the archive could not be read.
-func (e *engineRun) archiveGapsAfter(ctx context.Context, label string) (int64, bool) {
+// point in time past the hole. `found` is false when the repository does not list the backup (or,
+// without a label, any); `listed` is false when the archive could not be read.
+func (e *engineRun) archiveGapsAfter(ctx context.Context, label string) (gaps int64, found, listed bool) {
 	s, ok := e.pgbrInfo(ctx)
 	if !ok {
-		return 0, false
+		return 0, false, false
 	}
 	start := ""
 	for _, b := range s.Backup {
+		found = found || label == "" || b.Label == label
 		if b.Archive.Start == nil || (label != "" && b.Label != label) {
 			continue
 		}
@@ -504,10 +512,9 @@ func (e *engineRun) archiveGapsAfter(ctx context.Context, label string) (int64, 
 		}
 	}
 	if start == "" {
-		return 0, true
+		return 0, found, true
 	}
 	p := e.rec.PgBackRest
-	var gaps int64
 	for _, a := range s.Archive {
 		if !archiveIDRE.MatchString(a.ID) {
 			continue
@@ -516,11 +523,11 @@ func (e *engineRun) archiveGapsAfter(ctx context.Context, label string) (int64, 
 		w := &lockedWriter{w: &buf}
 		code, err := e.o.exec.run(ctx, engineCmd{Path: PgBackRest, Args: pgbrRepoLsArgs(p.Config, p.Include, p.Stanza, p.Repo, a.ID), Out: w})
 		if err != nil || code != 0 {
-			return gaps, false
+			return gaps, found, false
 		}
 		segments, err := archiveSegments([]byte(buf.String()))
 		if err != nil {
-			return gaps, false
+			return gaps, found, false
 		}
 		for _, end := range walGapEnds(segments) {
 			if end > start {
@@ -528,7 +535,7 @@ func (e *engineRun) archiveGapsAfter(ctx context.Context, label string) (int64, 
 			}
 		}
 	}
-	return gaps, true
+	return gaps, found, true
 }
 
 // verifyCountsRE is the line pgBackRest prints under each archive and backup it verified.
@@ -538,9 +545,14 @@ var verifyCountsRE = regexp.MustCompile(`^\s*missing:\s*(\d+),\s*checksum invali
 // stanza or a backup, and the warning for a file that did not verify.
 var verifyFlaggedRE = regexp.MustCompile(`(?i)^\s*status:\s*(?:error|invalid)\b|,\s*status:\s*(?:error|invalid)\b|invalid result`)
 
+// verifySkippedRE is what pgbackrest verify says of a backup it did not read.
+var verifySkippedRE = regexp.MustCompile(`(?i)\bskipping\b|not in backup\.info`)
+
 // verifyScan reads pgbackrest verify's text: the files it counted as missing or invalid, or, when
 // it counted none, the lines that say a result was bad (at least one error then).
 type verifyScan struct {
+	// label is the one backup that is verified, or "" for the whole repository.
+	label   string
 	counted int64
 	flagged int64
 }
@@ -555,7 +567,8 @@ func (v *verifyScan) line(l string) {
 		}
 		return
 	}
-	if verifyFlaggedRE.MatchString(l) {
+	// A backup that was asked for by name and passed over was not verified.
+	if verifyFlaggedRE.MatchString(l) || v.label != "" && strings.Contains(l, "'"+v.label+"'") && verifySkippedRE.MatchString(l) {
 		v.flagged++
 	}
 }
