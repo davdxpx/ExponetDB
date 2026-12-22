@@ -660,10 +660,16 @@ func TestPglab(t *testing.T) {
 		t.Fatal(err)
 	}
 	census, _ := outcomeOf(l.must(OpRunStatus, "run.status@2", statusArgs(rec))).Get("census")
+	// The restored state ends before the transactions the source has run since.
+	next, _ := census.(canon.Object).Get("nextTransactionId")
+	now, _ := strconv.ParseInt(l.sql("app", "SELECT pg_snapshot_xmax(pg_current_snapshot())"), 10, 64)
+	if n, _ := next.(canon.Number); int64(n) <= 700 || int64(n) >= now {
+		t.Fatalf("the restored state ends at transaction %v, the source is at %d", next, now)
+	}
 	got, _ := canon.Canonicalize(census)
 	// 160 accounts at the target time (not the 200 of now) and the 10 replicated items.
-	if want := `{"databases":[{"emptyTables":0,"grants":0,"name":"app","policies":0,"rows":170,"tables":2},` +
-		`{"emptyTables":0,"grants":0,"name":"postgres","policies":0,"rows":0,"tables":0}],"roles":1}`; string(got) != want {
+	if want := fmt.Sprintf(`{"databases":[{"emptyTables":0,"grants":0,"name":"app","policies":0,"rows":170,"tables":2},`+
+		`{"emptyTables":0,"grants":0,"name":"postgres","policies":0,"rows":0,"tables":0}],"nextTransactionId":%v,"roles":1}`, next); string(got) != want {
 		t.Fatalf("census: %s", got)
 	}
 	reached, _ := outcomeOf(st).Get("recoveryReachedAt")

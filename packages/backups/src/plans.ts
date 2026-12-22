@@ -31,6 +31,7 @@ import {
   listRepositories,
   type RepositoryRecord,
 } from './records.ts'
+import { RUN_OPEN } from './released.ts'
 import { type SelectableBackup, type SourceRequest, selectSource } from './selection.ts'
 
 /**
@@ -245,7 +246,7 @@ export async function planRepositoryRetire(
   if (r.state === 'retired') throw conflict('repository_retired')
   const { rows } = await tx.query(
     'backups.plans.repository_in_use',
-    `SELECT (SELECT count(*) FROM backups.runs WHERE repository_id = $1 AND state IN ('starting', 'running', 'unknown'))::int AS runs,
+    `SELECT (SELECT count(*) FROM backups.runs r WHERE r.repository_id = $1 AND ${RUN_OPEN})::int AS runs,
             (SELECT count(*) FROM backups.restores WHERE repository_id = $1 AND state NOT IN ('discarded', 'promoted'))::int AS restores,
             (SELECT count(*) FROM backups.catalog WHERE repository_id = $1 AND divergence = 'none')::int AS backups`,
     [repositoryId],
@@ -382,7 +383,7 @@ export async function planBackupRun(
   )
   const open = await tx.query(
     'backups.plans.open_run',
-    `SELECT 1 FROM backups.runs WHERE cluster_id = $1 AND state IN ('starting', 'running', 'unknown')`,
+    `SELECT 1 FROM backups.runs r WHERE r.cluster_id = $1 AND ${RUN_OPEN}`,
     [clusterId],
   )
   if (open.rows.length > 0) throw conflict('run_active')

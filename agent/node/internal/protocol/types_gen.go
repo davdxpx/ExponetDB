@@ -1902,6 +1902,9 @@ type RenewResponse struct {
 // names only, never a value of a row.
 type RestoreCensus struct {
 	Databases []RestoreCensusDatabase `json:"databases"`
+	// The next transaction id (with its epoch) of the restored cluster: what the
+	// source cluster wrote with an earlier one belongs to the restored state.
+	NextTransactionID int64 `json:"nextTransactionId"`
 	// Roles of the cluster, without the built-in ones.
 	Roles int64 `json:"roles"`
 }

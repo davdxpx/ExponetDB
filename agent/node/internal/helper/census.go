@@ -38,8 +38,11 @@ type censusDatabase struct {
 }
 
 type censusItem struct {
-	Roles     int64            `json:"roles"`
-	Databases []censusDatabase `json:"databases"`
+	// NextTransactionID (with its epoch) dates the restored state: what the source cluster wrote
+	// with an earlier transaction id belongs to it.
+	NextTransactionID int64            `json:"nextTransactionId"`
+	Roles             int64            `json:"roles"`
+	Databases         []censusDatabase `json:"databases"`
 }
 
 // censusTables are the tables that count as data: not the system's, not
@@ -66,7 +69,9 @@ func (e *engineRun) census(ctx context.Context, port int) (string, string) {
 	if err != nil {
 		return "error", "the scratch cluster cannot be reached"
 	}
-	roles, err := c.Query(ctx, `SELECT count(*) AS n FROM pg_catalog.pg_roles WHERE rolname !~ '^pg_'`)
+	roles, err := c.Query(ctx, `SELECT count(*) AS n,
+		pg_catalog.pg_snapshot_xmax(pg_catalog.pg_current_snapshot())::pg_catalog.text::pg_catalog.int8 AS xid
+		FROM pg_catalog.pg_roles WHERE rolname !~ '^pg_'`)
 	if err != nil || len(roles.Each()) != 1 {
 		_ = c.Close()
 		return "error", "the roles cannot be counted"
@@ -82,7 +87,7 @@ func (e *engineRun) census(ctx context.Context, port int) (string, string) {
 	if len(dbs.Each()) > maxCensusDatabases {
 		return "error", fmt.Sprintf("the cluster has more than %d databases", maxCensusDatabases)
 	}
-	census := &censusItem{Roles: roles.Each()[0].Int("n"), Databases: []censusDatabase{}}
+	census := &censusItem{NextTransactionID: roles.Each()[0].Int("xid"), Roles: roles.Each()[0].Int("n"), Databases: []censusDatabase{}}
 	var tables, rows, closed int64
 	for _, r := range dbs.Each() {
 		if !r.Bool("datallowconn") {
@@ -162,7 +167,7 @@ func (e *engineRun) censusOf(ctx context.Context, port int, name string) (d cens
 // censusValue is the census as run.status@2 states it, from the outcome the
 // engine user wrote: bounded again, null when anything does not fit.
 func censusValue(c *censusItem) canon.Value {
-	if c == nil || c.Roles < 0 || c.Roles > maxSafeInteger || len(c.Databases) > maxCensusDatabases {
+	if c == nil || c.NextTransactionID <= 0 || c.NextTransactionID > maxSafeInteger || c.Roles < 0 || c.Roles > maxSafeInteger || len(c.Databases) > maxCensusDatabases {
 		return canon.Null{}
 	}
 	dbs := canon.Array{}
@@ -182,7 +187,7 @@ func censusValue(c *censusItem) canon.Value {
 		}
 		dbs = append(dbs, o)
 	}
-	return canon.Object{{Name: "roles", Value: canon.Number(c.Roles)}, {Name: "databases", Value: dbs}}
+	return canon.Object{{Name: "nextTransactionId", Value: canon.Number(c.NextTransactionID)}, {Name: "roles", Value: canon.Number(c.Roles)}, {Name: "databases", Value: dbs}}
 }
 
 // outcomeFor fits a recorded outcome to the major that asks: run.status@1

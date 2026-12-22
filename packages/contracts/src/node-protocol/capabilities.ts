@@ -1530,6 +1530,10 @@ export const RESTORE_CENSUS_DATABASES = 256
 
 const RestoreCensusSchema = z
   .strictObject({
+    nextTransactionId: CountSchema.meta({
+      description:
+        'The next transaction id (with its epoch) of the restored cluster: what the source cluster wrote with an earlier one belongs to the restored state.',
+    }),
     roles: CountSchema.meta({ description: 'Roles of the cluster, without the built-in ones.' }),
     databases: z
       .array(
