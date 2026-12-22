@@ -48,8 +48,9 @@ nothing.
 A server whose data directory holds `standby.signal` starts as a standby and
 refuses every write, whoever starts it and however. **Fencing** a primary is:
 
-1. write `standby.signal` durably while the server still runs (it has no
-   effect yet);
+1. check the server's configuration (below), empty the connection to an
+   upstream, and write `standby.signal` durably while the server still runs
+   (neither has an effect yet);
 2. stop the server (a fast shutdown, which first sends the last WAL to a
    connected standby);
 3. start it again. It is now a read-only server without a primary;
@@ -60,6 +61,22 @@ A crash or a reboot between any two of these steps leaves a server that is
 either still the only primary or already read-only. Because the fenced server
 runs, a standby that had lost the connection fetches the missing WAL from it.
 
+One thing ends the read-only state from inside: a **recovery target**
+(`recovery_target_time` and its siblings), which a restore to a point in time
+leaves in the configuration. With one, a standby ends its recovery by itself.
+So before a fence, a promotion and a follow, the step reads the loaded settings
+and the files the next start will read, and refuses, with nothing changed:
+
+- a recovery target;
+- `primary_conninfo`, `primary_slot_name` or `recovery_target_timeline` set
+  anywhere but in ExponetDB's own file (`postgresql.auto.conf` would win);
+- `hot_standby` off;
+- a line PostgreSQL refuses, or a setting that waits for a restart: the start
+  could fail, or change more than the plan said.
+
+A recovery target written after the fence, by a person or another tool, is not
+caught until the next step.
+
 A lock of our own (a masked unit, a changed `pg_hba.conf`, a role without
 `LOGIN`) was rejected: each can be undone by an ordinary restart, by a person
 or by another tool, and each leaves some way to write.
@@ -69,6 +86,16 @@ or by another tool, and each leaves some way to write.
 The standby is promoted only when it has replayed at least up to the fenced
 primary's end, on the same timeline and system identifier. Until then the
 answer is "behind", with both positions, and nothing has changed.
+
+The slot the old primary will read through is created on the standby **before**
+the promotion. Created afterwards, the new primary could already have removed
+WAL the old one still needs.
+
+If PostgreSQL crashes inside the promotion, it can come back as a primary that
+still writes on the old timeline, beside files of the timeline that never
+began. The old primary is fenced, so there is still only one writer. A repeated
+promotion finds this state, takes the server back into recovery on its own
+timeline and promotes it again; what was written meanwhile stays.
 
 **The promotion is the point of no return.** Before it, a switchover can be
 given up (§5). After it, the only way back is another switchover.
@@ -93,7 +120,7 @@ A switchover is given up in three steps, in this order:
 1. **Hold** the standby in a new epoch. It refuses the earlier promotion from
    then on. If a promotion had been asked for, the server is restarted:
    PostgreSQL forgets the request at a start, so what the server is afterwards
-   is final. If it turns out to have been promoted, giving up is no longer
+   is final. The slot made for the old primary is dropped. If it turns out to have been promoted, giving up is no longer
    possible, and the switchover goes forward.
 2. Fence the old primary in the same epoch (it may never have been).
 3. Promote the old primary in the next epoch. It continues on a new timeline,
@@ -139,9 +166,15 @@ heard of the takeover, is [OD-103](../../00-product/open-decisions.md#od-103-an-
   `max_prepared_transactions` and `max_locks_per_transaction` at least as on
   the primary).
 
+"Follows" is reported only when the server streams from the new primary, on
+its timeline and through its slot, and has replayed something the new primary
+wrote after the promotion. A slot that lost its WAL is replaced.
+
 The pre-check of a switchover refuses, among others: a standby that is not
 streaming or far behind, WAL archiving that would not work on the new primary,
-a running base backup, and settings of the list above that are too small. A
+WAL that still waits to be archived, a running base backup, settings of the
+list above that are too small, and everything the configuration check of §2
+refuses, on both servers, so that the operator learns it before the shutdown. A
 stalled connection would hold the shutdown until `wal_sender_timeout` (60 s by
 default); checking first keeps that pause out of the switchover.
 
@@ -179,22 +212,34 @@ The lab (`agent/node/internal/replica/lab_pglab_test.go`, build tag `pglab`)
 switches pairs of real PostgreSQL 16, 17 and 18 servers back and forth while
 clients write to **both** servers all the time. At random it cuts and stalls
 the replication link, crashes servers, loses orders, loses answers, delivers
-orders late, and gives switchovers up. After every round: exactly one primary,
-the other follows it, and every row a server had confirmed is on both.
+orders late, cuts steps short, and gives switchovers up. After every round:
+exactly one primary, the other follows it, and every row a server had confirmed
+is on both. At the end both hold the same rows. Directed tests cover each
+refusal of §2, the crash inside the promotion, and slots that are lost or still
+in use.
 
-On 2026-12-22, two runs of 100 rounds each passed, with none of the confirmed
-rows (about 12,000 in each run) lost.
+On 2026-12-22, 400 rounds passed in two runs (seeds 20261222 and 77001): 341
+switchovers, 59 given up, and none of about 65,800 confirmed rows lost.
 
-The lab was checked against broken versions of the steps. It fails when the
-epoch rule, the promotion gate, `standby.signal` or the restart in Hold is
-taken out. It does not fail without the wait in §2 step 4: PostgreSQL accepts
-connections only after it replayed its local WAL, so that wait is a second
-safeguard.
+The lab was checked against broken versions of the steps. It fails when any of
+these is taken out: the epoch rule, the promotion gate, `standby.signal`, the
+restart in Hold, the configuration check, the slot before the promotion, the
+second promotion after a crash, the replacement of a lost slot, the end of a
+sender that still holds a slot, the proof in Follow, and the restart of a
+server that was started to stay on its timeline. It does not fail without the
+wait in §2 step 4: PostgreSQL accepts connections only after it replayed its
+local WAL, so that wait is a second safeguard.
 
-**Not proven by the lab:** two machines, systemd, a power loss, and the
-Control Plane as the conductor. The conductor is a test program that follows
-this ADR, and `pg_ctl` stands in for the service manager. Piece 8 closes the
-last point.
+**Not proven by the lab:**
+
+- two machines, systemd and a power loss: `pg_ctl` stands in for the service
+  manager, and both servers share one host;
+- the Control Plane as the conductor: a test program follows this ADR. Piece 8
+  closes this;
+- the agent's process killed inside a step: the lab ends a step early through
+  its deadline, at random points;
+- WAL archiving and `restore_command` on either server, prepared transactions,
+  tablespaces and a second standby.
 
 ## Consequences
 

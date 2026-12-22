@@ -1,10 +1,13 @@
 package replica
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/fsafe"
 )
@@ -112,4 +115,27 @@ func (m *Member) enter(epoch int64, a action) error {
 	}
 	defer dir.Close()
 	return dir.Install(name, epochRecord{Epoch: epoch, Action: a}.bytes(), fsafe.Owner{UID: os.Geteuid(), GID: os.Getegid(), Mode: 0o600})
+}
+
+// lock lets one step run at a time on a member, across processes: the lock file
+// lies beside the epoch file. It waits no longer than the context.
+func (m *Member) lock(ctx context.Context) (func(), error) {
+	f, err := os.OpenFile(m.EpochFile+".lock", os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { _ = f.Close() }, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			_ = f.Close()
+			return nil, err
+		}
+		if err := pause(ctx); err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("replica: another step still runs here: %w", err)
+		}
+	}
 }

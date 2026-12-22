@@ -1,10 +1,14 @@
 package replica
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/davdxpx/ExponetDB/agent/node/internal/pgwire"
 )
 
 // Upstream is the primary a standby reads from. Every part is a typed value;
@@ -53,4 +57,59 @@ func (u Upstream) render() ([]byte, error) {
 		"primary_conninfo = '" + strings.Join(info, " ") + "'\n" +
 		"primary_slot_name = '" + u.Slot + "'\n" +
 		"recovery_target_timeline = 'latest'\n"), nil
+}
+
+// noUpstream is the connection file of a server that follows nobody. The
+// timeline setting only changes at a start: a fenced server starts with
+// "latest", so that it can follow the new primary without another restart.
+// "current" keeps a server on its own timeline beside the files of one that
+// never began.
+func noUpstream(timeline string) []byte {
+	return []byte("# Written by the ExponetDB node: this server follows no primary.\n" +
+		"primary_conninfo = ''\n" +
+		"primary_slot_name = ''\n" +
+		"recovery_target_timeline = '" + timeline + "'\n")
+}
+
+// ErrConfiguration: the server's own configuration would break the step.
+// Nothing was changed.
+var ErrConfiguration = errors.New("replica: the server's configuration does not allow this step")
+
+// checkConfiguration refuses what would undo the fence or keep the server from
+// coming back, in what is loaded and in the files the next start reads:
+//
+//   - a recovery target (a restore to a point in time leaves one): with it a
+//     standby ends its recovery by itself, and may promote itself;
+//   - the upstream connection set anywhere but in ConnectionFile:
+//     postgresql.auto.conf would win over it;
+//   - hot_standby off: the server could not be asked any more;
+//   - a line PostgreSQL refuses, or one that waits for a restart: the restart
+//     would fail or change more than the plan said. ExponetDB's own timeline
+//     setting may wait: a step that was cut short leaves it so.
+//
+// Only the names of settings are reported, never a value.
+func (m *Member) checkConfiguration(ctx context.Context, c *pgwire.Conn) error {
+	rows, err := c.Query(ctx, `
+		SELECT 'a recovery target is set' AS why, name FROM pg_catalog.pg_settings
+			WHERE name IN ('recovery_target', 'recovery_target_lsn', 'recovery_target_name', 'recovery_target_time', 'recovery_target_xid')
+			AND setting <> ''
+		UNION SELECT 'a recovery target is set', name FROM pg_catalog.pg_file_settings
+			WHERE name IN ('recovery_target', 'recovery_target_lsn', 'recovery_target_name', 'recovery_target_time', 'recovery_target_xid')
+			AND setting <> ''
+		UNION SELECT 'another file than ExponetDB''s sets it', name FROM pg_catalog.pg_file_settings
+			WHERE name IN ('primary_conninfo', 'primary_slot_name', 'recovery_target_timeline') AND sourcefile <> $1
+		UNION SELECT 'it must be on', name FROM pg_catalog.pg_settings WHERE name = 'hot_standby' AND setting <> 'on'
+		UNION SELECT 'a line is refused or waits for a restart', COALESCE(name, 'the configuration files')
+			FROM pg_catalog.pg_file_settings WHERE error IS NOT NULL
+			AND (name IS DISTINCT FROM 'recovery_target_timeline' OR sourcefile IS DISTINCT FROM $1)
+		UNION SELECT 'a line is refused or waits for a restart', name FROM pg_catalog.pg_settings
+			WHERE pending_restart AND name <> 'recovery_target_timeline'
+		ORDER BY 1, 2 LIMIT 1`, m.ConnectionFile)
+	if err != nil {
+		return err
+	}
+	if len(rows.Each()) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s: %s", ErrConfiguration, rows.Each()[0].Text("name"), rows.Each()[0].Text("why"))
 }

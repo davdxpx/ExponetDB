@@ -112,7 +112,7 @@ func TestSupersededStepsTouchNothing(t *testing.T) {
 	}
 	ctx := context.Background()
 	_, fence := m.Fence(ctx, 6)
-	_, promote := m.Promote(ctx, 7, Position{})
+	_, promote := m.Promote(ctx, 7, Position{}, SlotPrefix+"a")
 	_, hold := m.Hold(ctx, 6)
 	follow := m.Follow(ctx, 6, Upstream{}, Promotion{})
 	slot := m.EnsureSlot(ctx, 6, SlotPrefix+"a")
