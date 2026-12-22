@@ -36,6 +36,8 @@ interface FakeState {
   deviceRequests: number
   /** The installation read answers INSUFFICIENT_SCOPE (a refusal while connecting). */
   installationRefused?: boolean
+  /** Every other API route refuses with TIER_NOT_PERMITTED instead of INSUFFICIENT_SCOPE. */
+  tierRefused?: boolean
 }
 
 let fake: FakeState
@@ -172,6 +174,15 @@ beforeAll(async () => {
       return
     }
     if (url.pathname.startsWith('/api/v1/')) {
+      if (fake.tierRefused === true) {
+        send(res, 403, {
+          code: 'TIER_NOT_PERMITTED',
+          title: 'Tier',
+          message: 'No.',
+          retryable: false,
+        })
+        return
+      }
       send(res, 403, {
         code: 'INSUFFICIENT_SCOPE',
         title: 'Insufficient scope',
@@ -547,6 +558,24 @@ describe('scope presets and the remembered request', () => {
     expect(doc.next).toEqual([
       `exponetdb login --server ${origin} --preset developer:nonprod`,
       `exponetdb login --server ${origin} --scope "targets.read migrations.plan"`,
+    ])
+  })
+
+  it('names the same sign-in for a refused tier, and says at sign-in where the tier is chosen', async () => {
+    const lines: string[] = []
+    fake.grant = 'targets.read registry.manage'
+    expect(await run(['login', '--preset', 'admin'], io(happy, lines))).toBe(0)
+    expect(lines.join('\n')).toMatch(/tick "Production targets"/)
+    fake.tierRefused = true
+    const stdout: string[] = []
+    const code = await run(
+      ['target', 'list', '--output', 'json'],
+      testIo({ stdout, env: { EXPONETDB_URL: origin }, configDir: config() }),
+    )
+    expect(code).toBe(3)
+    expect((JSON.parse(stdout.join('')) as { next: string[] }).next).toEqual([
+      `exponetdb login --server ${origin} --preset admin`,
+      `exponetdb login --server ${origin} --scope "targets.read registry.manage"`,
     ])
   })
 

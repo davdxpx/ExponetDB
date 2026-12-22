@@ -86,6 +86,11 @@ export interface PlanCommandSpec<Id extends PlanOperation>
   ) => Operations[Id]['params'] | Promise<Operations[Id]['params']>
   /** The body from typed flags (ignored when `--file` is given), or `{}`. */
   readonly body?: (input: CommandInput) => Record<string, unknown>
+  /**
+   * Like `body`, for flags that take a path or a name where the contract takes an id: the ids
+   * come from reads, so the request is checked after them and before the plan is sent.
+   */
+  readonly lookupBody?: (input: CommandInput, remote: Remote) => Promise<Record<string, unknown>>
   /** Whether `--file` is offered (default when the route has a body with fields). */
   readonly file?: boolean
   /**
@@ -98,7 +103,7 @@ export interface PlanCommandSpec<Id extends PlanOperation>
 
 /** A command that plans one change and, with `--apply`, applies and watches it. */
 export function planCommand<Id extends PlanOperation>(spec: PlanCommandSpec<Id>): CommandSpec {
-  const { operation, params, body, file, apply, ...rest } = spec
+  const { operation, params, body, lookupBody, file, apply, ...rest } = spec
   const offersFile = file !== false
   const offersApply = apply !== false
   // With `--file` the file is the whole body: the typed flags and body
@@ -136,9 +141,12 @@ export function planCommand<Id extends PlanOperation>(spec: PlanCommandSpec<Id>)
     async run(ctx, input): Promise<CommandResult> {
       const path = typeof input.flags['file'] === 'string' ? input.flags['file'] : undefined
       if (offersFile) checkBodyInputs(command, input, path !== undefined, bodyFlags, bodyArgs)
+      const lookup = path === undefined ? lookupBody : undefined
       const raw = path !== undefined ? await bodyFromFile(ctx, path) : (body?.(input) ?? {})
-      const checked = checkedBody(operation, raw)
+      const early = lookup === undefined ? checkedBody(operation, raw) : undefined
       const remote = await ctx.remote()
+      const checked =
+        lookup === undefined ? early : checkedBody(operation, await lookup(input, remote))
       const plan = must(
         await remote.sdk.call(operation, {
           params: await params(input, remote),
