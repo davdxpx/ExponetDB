@@ -129,7 +129,7 @@ export const errorCodeMessages = {
   'errorCode.NODE_ALREADY_ENROLLED':
     'The server already has a node that is not revoked or decommissioned.',
   'errorCode.NODE_CAPABILITY_FAILED':
-    'The node ran the capability and reported a failure before it changed the host; the operation shows its message.',
+    'The node did not carry out a step of the operation; the reason names why. This step changed nothing on the host.',
   'errorCode.NODE_CERTIFICATE_REFUSED':
     "The client certificate is not the node's current certificate, or the node's state does not allow the request.",
   'errorCode.NODE_ENROLLMENT_REFUSED':

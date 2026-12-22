@@ -68,6 +68,7 @@ const coverage = (over: Partial<CoverageRecord> = {}): CoverageRecord => ({
   maxSegment: '000000010000000100000040',
   maxArchivedAt: new Date(NOW - 10 * 60_000),
   gapEnds: [],
+  gapStarts: [],
   observedAt: new Date(NOW),
   ...over,
 })

@@ -63,6 +63,7 @@ import {
   awaitJob,
   type JobEnd,
   judgedEnd,
+  nodeFailureReason,
   outcomeOf,
   READ_JOB_SECONDS,
   type RunnerDeps,
@@ -309,7 +310,7 @@ abstract class CapabilityKind implements OperationKind {
       return {
         outcome: 'not_applied',
         errorCode: 'NODE_CAPABILITY_FAILED',
-        detail: { capability, jobId: end.jobId },
+        detail: { capability, jobId: end.jobId, reason: nodeFailureReason(end) },
       }
     }
     return o

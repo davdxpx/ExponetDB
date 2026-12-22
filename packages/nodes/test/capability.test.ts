@@ -1,4 +1,5 @@
 import { createHash, createHmac, generateKeyPairSync, pbkdf2Sync, sign } from 'node:crypto'
+import { remediationOf } from '@exponetdb/contracts'
 import { canonicalBytes } from '@exponetdb/kernel'
 import { b64u } from '@exponetdb/kernel/node'
 import { describe, expect, it } from 'vitest'
@@ -6,10 +7,13 @@ import {
   bundleTrusts,
   configHostState,
   configRuns,
+  excerptCause,
   fragmentHolds,
   hbaLockOut,
   hbaRuleShows,
   helperRefusal,
+  type JobEnd,
+  nodeFailureReason,
   outcomeOf,
   pemCertificates,
   rejectionCode,
@@ -98,6 +102,50 @@ describe('job ends (control-plane.md §9.4)', () => {
       detail: { capability: 'backup.verify@1', jobId: 'j', reason: 'repository_unreadable' },
     })
     expect(failed()).toMatchObject({ detail: { capability: 'backup.verify@1', jobId: 'j' } })
+  })
+
+  it('says why a node did not do a step, as a token the guidance names (never the excerpt)', () => {
+    const failed = (over: Partial<Extract<JobEnd, { end: 'failed' }>> = {}): JobEnd => ({
+      end: 'failed',
+      jobId: 'j',
+      effectBegan: false,
+      precondition: false,
+      steps: [],
+      ...over,
+    })
+    const unproven = (why: string, rejection?: string): JobEnd => ({
+      end: 'unproven',
+      jobId: 'j',
+      why,
+      ...(rejection === undefined ? {} : { rejection }),
+    })
+    const cases: readonly (readonly [JobEnd, string])[] = [
+      [unproven('delivery_rejection', 'journal_corrupt'), 'journal_corrupt'],
+      [unproven('delivery_rejection', 'unknown_signing_key'), 'unknown_signing_key'],
+      [unproven('signature'), 'statement_invalid'],
+      [unproven('schema'), 'result_invalid'],
+      [unproven('outcome_unknown'), 'no_answer'],
+      [unproven('lease_lost'), 'worker_interrupted'],
+      [unproven('a_newer_word'), 'no_answer'],
+      [failed(), 'capability_failed'],
+      [failed({ helperCode: 'repository_missing' }), 'repository_missing'],
+      [failed({ helperCode: 'a_newer_word' }), 'capability_failed'],
+      [failed({ helperCode: 'failed', cause: 'run_limit' }), 'run_limit'],
+      [{ end: 'rejected', jobId: 'j', reason: 'args_invalid' }, 'args_invalid'],
+      [{ end: 'rejected', jobId: 'j', reason: 'capability_disabled' }, 'operation_mismatch'],
+      [{ end: 'rejected', jobId: 'j', reason: 'clock_untrusted' }, 'no_answer'],
+      [{ end: 'expired', jobId: 'j' }, 'no_answer'],
+    ]
+    for (const [end, reason] of cases) {
+      expect(nodeFailureReason(end), JSON.stringify(end)).toBe(reason)
+      expect(remediationOf('NODE_CAPABILITY_FAILED', { reason }), reason).toMatch(/\.$/)
+    }
+    // Only the fixed beginning is recognized, and nothing of the text is kept.
+    expect(excerptCause("stopped at the job's run limit: /var/lib/x")).toBe('run_limit')
+    expect(excerptCause('interrupted: agent restarted')).toBe('interrupted')
+    expect(excerptCause('helper unavailable: dial unix /run/x')).toBe('helper_unavailable')
+    expect(excerptCause('dial tcp: helper unavailable')).toBeUndefined()
+    expect(excerptCause(null)).toBeUndefined()
   })
 
   it('a job that never ran is not applied, with the reason as a catalog code', () => {

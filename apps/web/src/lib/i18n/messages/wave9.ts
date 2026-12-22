@@ -244,6 +244,7 @@ export const wave9Messages = {
   'wave9.wal.range': 'Timeline {timeline}: {from} to {to} in {repository}.',
   'wave9.wal.observed': 'Observed',
   'wave9.wal.gaps': '{count} gaps: {list}. Recovery cannot cross a gap.',
+  'wave9.wal.gapsNewest': '{count} gaps, the newest {shown}: {list}. Recovery cannot cross a gap.',
   'wave9.wal.badLsn': 'Unreadable position',
   'wave9.actions.title': 'Actions',
   'wave9.actions.note':
@@ -361,6 +362,17 @@ export const wave9Messages = {
   'wave9.repositories.reconciliation.ok': 'Complete',
   'wave9.repositories.reconciliation.partial': 'Partial',
   'wave9.repositories.reconciliation.failed': 'Failed',
+  'wave9.repositories.incomplete.entries_not_understood':
+    'The node cannot read some entries of the list.',
+  'wave9.repositories.incomplete.archives_over_limit':
+    'The repository holds more WAL archives than the node reports.',
+  'wave9.repositories.incomplete.list_changed_while_read':
+    'The repository changed while its list was read.',
+  'wave9.repositories.incomplete.list_too_long': 'The list is longer than one refresh reads.',
+  'wave9.repositories.incomplete.backups_over_limit':
+    'The node agent reports at most 1000 backups; update it.',
+  'wave9.repositories.incomplete.wal_gaps_over_limit':
+    'The node agent reports at most 64 WAL gaps; update it.',
   'wave9.lock.proven': 'Lock proven',
   'wave9.lock.unproven': 'Lock not proven',
   'wave9.lock.unsupported': 'No lock support',

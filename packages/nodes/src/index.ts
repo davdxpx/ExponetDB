@@ -138,9 +138,11 @@ export {
 export {
   APPLY_JOB_SECONDS,
   awaitJob,
+  excerptCause,
   helperRefusal,
   type JobEnd,
   judgedEnd,
+  nodeFailureReason,
   outcomeOf,
   READ_JOB_SECONDS,
   type RunnerDeps,

@@ -271,6 +271,7 @@ function RepositoryRows(props: {
                         {repository.reconciliation.errorCode}
                       </div>
                     )}
+                    <ReadReason reason={repository.reconciliation.reason ?? null} />
                   </>
                 )}
               </TableCell>
@@ -291,6 +292,32 @@ function RepositoryRows(props: {
           ))}
         </TableBody>
       </Table>
+    </div>
+  )
+}
+
+const INCOMPLETE_KEYS = {
+  entries_not_understood: 'wave9.repositories.incomplete.entries_not_understood',
+  archives_over_limit: 'wave9.repositories.incomplete.archives_over_limit',
+  list_changed_while_read: 'wave9.repositories.incomplete.list_changed_while_read',
+  list_too_long: 'wave9.repositories.incomplete.list_too_long',
+  backups_over_limit: 'wave9.repositories.incomplete.backups_over_limit',
+  wal_gaps_over_limit: 'wave9.repositories.incomplete.wal_gaps_over_limit',
+} as const
+
+/** Why the last list is incomplete or was not read; a failure's token stands beside its code. */
+function ReadReason({ reason }: { readonly reason: string | null }): ReactNode {
+  if (reason === null) return null
+  return Object.hasOwn(INCOMPLETE_KEYS, reason) ? (
+    <div
+      className="mt-1 max-w-56 whitespace-normal text-foreground-light"
+      data-read-reason={reason}
+    >
+      {t(INCOMPLETE_KEYS[reason as keyof typeof INCOMPLETE_KEYS])}
+    </div>
+  ) : (
+    <div className="font-mono text-foreground-light" data-read-reason={reason}>
+      {reason}
     </div>
   )
 }

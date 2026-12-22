@@ -60,6 +60,17 @@ export type ExecutionOutcome =
       readonly detail?: JsonObject
     }
 
+/**
+ * What a kind's verification found. With a `reason` (a fixed snake_case token, error-model.md
+ * §4.2) the operation shows that reason's own next step beside the code.
+ */
+export type VerificationResult =
+  | 'passed'
+  | 'failed'
+  | 'partial'
+  | 'error'
+  | { readonly outcome: 'failed' | 'partial' | 'error'; readonly reason: string }
+
 export interface OperationKind {
   readonly kind: string
   readonly version: number
@@ -97,7 +108,7 @@ export interface OperationKind {
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly ChangedBinding[]>
   execute(ctx: ExecutionContext): Promise<ExecutionOutcome>
-  verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'>
+  verify(ctx: ExecutionContext): Promise<VerificationResult>
   /**
    * After a lost worker: what really happened? Never re-executes. `partially_applied` when only
    * part of the plan's work is there (STB-13), so the outcome is never overstated.

@@ -653,9 +653,10 @@ async function drive(
   if (operation.state === 'verifying') {
     let verification: 'passed' | 'failed' | 'partial' | 'error' | 'not_applicable' =
       'not_applicable'
+    let reason: string | undefined
     if (kind.verifies) {
       await step(store, id, 'verify', 'step_started')
-      verification = await withLease(store, claim, options, (signal) =>
+      const found = await withLease(store, claim, options, (signal) =>
         kind
           .verify({
             ...context(plan, id, signal, options.workerId),
@@ -666,6 +667,8 @@ async function drive(
             return 'error' as const
           }),
       )
+      verification = typeof found === 'object' ? found.outcome : found
+      reason = typeof found === 'object' ? found.reason : undefined
     }
     operation = await finishStep(
       store,
@@ -698,6 +701,7 @@ async function drive(
                   lease,
                   actor: WORKER_ACTOR,
                   errorCode: 'VERIFICATION_ERROR',
+                  ...(reason === undefined ? {} : { detail: { reason } }),
                 },
                 clock,
               )
@@ -711,6 +715,7 @@ async function drive(
                   lease,
                   actor: WORKER_ACTOR,
                   errorCode: 'VERIFICATION_FAILED',
+                  ...(reason === undefined ? {} : { detail: { reason } }),
                 },
                 clock,
               ),

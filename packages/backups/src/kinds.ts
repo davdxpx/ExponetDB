@@ -9,12 +9,14 @@ import {
   judgedEnd,
   mapCluster,
   NodeError,
+  nodeFailureReason,
   outcomeOf,
   READ_JOB_SECONDS,
   type RunnerDeps,
   recordObservation,
   requireCapabilities,
   runJob,
+  servedNode,
   settleJob,
 } from '@exponetdb/nodes'
 import {
@@ -23,6 +25,7 @@ import {
   type ExecutionOutcome,
   type OperationKind,
   type PlanRecord,
+  type VerificationResult,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
 import { Body, ContentInvalid, RegistryKind, type RegistryKindDeps } from '@exponetdb/registry'
@@ -32,8 +35,9 @@ import {
   requireRestoreExecution,
 } from './activation.ts'
 import { BackupError } from './errors.ts'
+import { readListing } from './listing.ts'
 import { PGBACKREST_LABEL, RUN_CAPABILITIES } from './plans.ts'
-import { type ListResult, latestArchive, reconcileCatalog } from './reconcile.ts'
+import { latestArchive, REPOSITORY_STATES, reconcileCatalog } from './reconcile.ts'
 import { getRepository, segmentLsn } from './records.ts'
 
 /**
@@ -966,14 +970,11 @@ export class BackupVerifyKind extends RunKind {
   }
 }
 
-/** The helper's refusals that name the repository's state (VC-061). */
-const REPOSITORY_REASONS = new Set(['repository_missing', 'repository_unreadable'])
-
 /** A node failure that names the repository's state is the repository's code (VC-061). */
 function repositoryOutcome(outcome: ExecutionOutcome): ExecutionOutcome {
   if (typeof outcome !== 'object' || outcome.errorCode !== 'NODE_CAPABILITY_FAILED') return outcome
   const reason = outcome.detail?.['reason']
-  return typeof reason === 'string' && REPOSITORY_REASONS.has(reason)
+  return typeof reason === 'string' && REPOSITORY_STATES.has(reason)
     ? { ...outcome, errorCode: 'BACKUP_REPOSITORY_UNAVAILABLE' }
     : outcome
 }
@@ -1005,6 +1006,20 @@ async function sizeFloorPercent(store: ControlStore, clusterId: string): Promise
   return floor === null || floor < 1 || floor > 100 ? 50 : floor
 }
 
+/** Whether the node offers `backup.list@2`; one that cannot be asked now is read as before. */
+async function pagesLists(
+  d: Pick<BackupRunKindDeps, 'store' | 'clock'>,
+  nodeId: string,
+): Promise<boolean> {
+  try {
+    const node = await servedNode(d.store, { nodeId }, d.clock.nowMs())
+    return node.capabilities.has('backup.list@2')
+  } catch (error) {
+    if (error instanceof NodeError) return false
+    throw error
+  }
+}
+
 /** Reads one repository's engine catalog through the node and reconciles the mirror. */
 export async function refreshRepository(
   d: Pick<BackupRunKindDeps, 'store' | 'clock'>,
@@ -1025,8 +1040,14 @@ export async function refreshRepository(
       repoIndex: repo.repoIndex,
     },
   }
-  const end = await job('backup.list@1', args)
-  if (end.end !== 'succeeded') {
+  const listing = await readListing(job, args, await pagesLists(d, c.text('nodeId')))
+  if (!listing.ok) {
+    const { end } = listing
+    const outcome = repositoryOutcome(outcomeOf(end, listing.capability) ?? 'unknown')
+    const failure = {
+      errorCode: typeof outcome === 'object' ? outcome.errorCode : 'NODE_CAPABILITY_FAILED',
+      reason: nodeFailureReason(end),
+    }
     await d.store.transaction('backups.kind.refresh.failed', (tx) =>
       reconcileCatalog(tx, {
         repositoryId,
@@ -1041,36 +1062,33 @@ export async function refreshRepository(
           archive: [],
           truncated: false,
         },
+        failure,
         archive: null,
         nowMs: d.clock.nowMs(),
       }),
     )
-    const failure = repositoryOutcome(outcomeOf(end, 'backup.list@1') ?? 'unknown')
-    const reason = typeof failure === 'object' ? failure.detail?.['reason'] : undefined
-    return {
-      repositoryId,
-      errorCode: typeof failure === 'object' ? failure.errorCode : 'NODE_CAPABILITY_FAILED',
-      reason: typeof reason === 'string' ? reason : 'not_read',
-    }
+    return { repositoryId, ...failure }
   }
   const archive = await latestArchive(d.store, repo.clusterId)
   const outcome = await d.store.transaction('backups.kind.refresh.reconcile', async (tx) => {
-    await recordObservation(tx, {
-      jobId: end.jobId,
-      nodeId: c.text('nodeId'),
-      clusterId: repo.clusterId,
-      capability: 'backup.list@1',
-      argsHash: argsHashOf(args),
-      operationId: ctx.operationId,
-      result: end.result,
-    })
+    for (const read of listing.jobs) {
+      await recordObservation(tx, {
+        jobId: read.jobId,
+        nodeId: c.text('nodeId'),
+        clusterId: repo.clusterId,
+        capability: read.capability,
+        argsHash: argsHashOf(read.args),
+        operationId: ctx.operationId,
+        result: read.result,
+      })
+    }
     return reconcileCatalog(tx, {
       repositoryId,
       clusterId: repo.clusterId,
       engine: repo.engine,
       clusterSystemIdentifier: c.text('systemIdentifier'),
-      jobId: end.jobId,
-      result: end.result as unknown as ListResult,
+      jobId: listing.jobs[listing.jobs.length - 1]?.jobId ?? null,
+      result: listing.result,
       archive,
       nowMs: d.clock.nowMs(),
     })
@@ -1160,7 +1178,8 @@ export class CatalogRefreshKind implements OperationKind {
     return {
       outcome: 'not_applied',
       errorCode: String(failures[0]?.['errorCode']),
-      detail: { repositories: failures },
+      // Its reason too: the operation shows the next step of that reason.
+      detail: { reason: String(failures[0]?.['reason']), repositories: failures },
     }
   }
 
@@ -1200,16 +1219,22 @@ export class CatalogRefreshKind implements OperationKind {
     )
   }
 
-  async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
+  async verify(ctx: ExecutionContext): Promise<VerificationResult> {
     const { rows } = await this.#d.store.query(
       'backups.kind.refresh.verify',
-      `SELECT count(*) FILTER (WHERE x.outcome = 'ok')::int AS ok, count(*)::int AS n
-         FROM backups.reconciliations x JOIN nodes.jobs j ON j.job_id = x.job_id WHERE j.operation_id = $1`,
+      `SELECT x.outcome, r.observed ->> 'reason' AS reason
+         FROM backups.reconciliations x
+         JOIN nodes.jobs j ON j.job_id = x.job_id
+         JOIN backups.repositories r ON r.repository_id = x.repository_id
+        WHERE j.operation_id = $1 ORDER BY (x.outcome = 'failed') DESC, r.priority, r.repository_id`,
       [ctx.operationId],
     )
-    const ok = rows[0]?.int('ok') ?? 0
-    const n = rows[0]?.int('n') ?? 0
-    return n === 0 ? 'failed' : ok === n ? 'passed' : ok > 0 ? 'partial' : 'failed'
+    const read = rows.filter((row) => row.text('outcome') === 'ok').length
+    if (rows.length > 0 && read === rows.length) return 'passed'
+    // The first repository that was not read, or not completely, names the reason.
+    const reason = rows.find((row) => row.text('outcome') !== 'ok')?.textOrNull('reason') ?? null
+    const outcome = read > 0 ? 'partial' : 'failed'
+    return reason === null ? outcome : { outcome, reason }
   }
 
   async reconcile(): Promise<'applied' | 'not_applied' | 'unknown'> {
@@ -1349,7 +1374,7 @@ abstract class RestoreRunKind extends RunKind {
             ? {
                 outcome: 'not_applied',
                 errorCode: 'NODE_CAPABILITY_FAILED',
-                detail: { capability: 'restore.prepare@1' },
+                detail: { capability: 'restore.prepare@1', reason: nodeFailureReason(end) },
               }
             : o,
       }
