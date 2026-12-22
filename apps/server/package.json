@@ -37,7 +37,7 @@
     "@exponetdb/secrets": "workspace:*",
     "@hono/node-server": "2.1.11",
     "@modelcontextprotocol/server": "2.3.1",
-    "hono": "4.13.23",
+    "hono": "4.13.27",
     "pg-connection-string": "2.14.1",
     "zod": "4.6.6"
   },
