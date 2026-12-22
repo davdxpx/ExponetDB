@@ -334,17 +334,15 @@ refused as `drift_open`, and added its own objects to the findings.
   when it does not differ, until a person accepts it. So does a column that was
   added behind a column added by hand: it keeps the later position, and
   positions are structure.
-- **Renames.** The schemas know objects by name. An object changed outside that
-  the run removed is settled, unless the run may have renamed it: another of its
-  class is new or changed after the run and is not as it was expected before. A
-  part of a table (column, constraint, trigger, policy, rule) can only be one of
-  the same table, one of the same name, or any when its table is gone. When the
-  run changed the object and another of its class is new (a table archived under
-  a new name and made anew), or shows the value that was changed outside (two
-  exchanged names), the same holds. Then the schema is not known
-  (`expected_schema_unknown`) until a person accepts it, and so it is when a
-  migration created or granted something while default privileges for its schema,
-  or for all schemas, were changed outside.
+- **Renames.** The schemas know objects by name. When a migration changed or
+  removed an object that was changed outside, and the same run left another of
+  its class (table, column, index, …) new or changed, the two may be one object
+  under a new name. The schema is then not known (`expected_schema_unknown`)
+  until a person accepts it. This is asked on purpose without looking at names or
+  definitions, so it is sometimes said without need. An object the run removed
+  without such another one is settled. Not known either is what a
+  migration created or granted something on while default privileges for its
+  schema, or for all schemas, were changed outside.
 - **Known limit [PLANNED].** What a migration copied or derived from a change
   made outside is taken as the migration's own (`CREATE TABLE … (LIKE …)`, a
   partition of a table with a column added by hand), and so is what was missing:

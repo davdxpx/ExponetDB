@@ -186,11 +186,14 @@ export function runsBehindGaps(
  * something that was not as expected, nobody can say what it would have left
  * without the change made outside: the object is a conflict.
  *
- * Objects are known by name only. One that was changed outside and that the run
- * may have renamed ({@link samePlace}) is `moved`: another name then has the
- * change made outside, and nothing shows it. One that is `gone` without that is
- * settled, whatever was changed before. Objects the run created while default
- * privileges were not as expected are `moved` too: their grants come from there.
+ * Objects are known by name only. One that was changed outside is `moved` when
+ * the run changed or removed it and left another of its class that is not as
+ * expected: the run may have renamed the one to the other, which then has the
+ * change made outside, and nothing shows it. That is asked of no names, places
+ * or values: each of them has a rename that gets around it. One that is `gone`
+ * without that is settled, whatever was changed before. Objects the run created
+ * or granted something on while default privileges were not as expected are
+ * `moved` too: their grants may come from there.
  */
 export function carryForward(
   expected: CanonicalDocument,
@@ -226,18 +229,7 @@ export function carryForward(
     const elsewhere =
       from !== undefined &&
       (wanted?.hash !== from.hash || open.has(id)) &&
-      touched.some((other) => {
-        if (entryId(other) === id || other.class !== from.class) return false
-        // Something still has the old name: made anew while this one got a new name, or exchanged.
-        if (to !== undefined && was.has(entryId(other))) {
-          return showsDeviation(wanted, from, to, other)
-        }
-        return (
-          samePlace(from, other) ||
-          !is.has(tableOf(from)) ||
-          (to !== undefined && !was.has(tableOf(other)))
-        )
-      })
+      touched.some((other) => other.class === from.class && entryId(other) !== id)
     if (elsewhere) moved.push(from)
     if (
       to !== undefined &&
@@ -269,50 +261,6 @@ export function carryForward(
     moved,
     gone,
   }
-}
-
-/** Known by the name of their table and their own. */
-const OF_A_TABLE: ReadonlySet<string> = new Set([
-  'column',
-  'constraint',
-  'trigger',
-  'policy',
-  'rule',
-])
-
-/** The {@link entryId} of the table an object is a part of; of any other object, its own. */
-function tableOf(e: CanonicalEntry): string {
-  return OF_A_TABLE.has(e.class) ? entryId({ class: 'table', key: e.key.slice(0, 2) }) : entryId(e)
-}
-
-/**
- * Whether a rename can have made one object the other, their tables aside: a part of a table stays
- * in it, or keeps its name when the table is renamed. Any other object can have any name.
- */
-function samePlace(from: CanonicalEntry, other: CanonicalEntry): boolean {
-  if (!OF_A_TABLE.has(from.class)) return true
-  return (
-    other.key[2] === from.key[2] || (other.key[0] === from.key[0] && other.key[1] === from.key[1])
-  )
-}
-
-/**
- * Whether another object has a value after the run that this one had, was not expected to have, and
- * has no longer: the two may have exchanged their names.
- */
-function showsDeviation(
-  wanted: CanonicalEntry | undefined,
-  from: CanonicalEntry,
-  to: CanonicalEntry,
-  other: CanonicalEntry,
-): boolean {
-  const names = new Set([...Object.keys(from.attributes), ...Object.keys(wanted?.attributes ?? {})])
-  return [...names].some(
-    (name) =>
-      !sameValue(wanted?.attributes[name], from.attributes[name]) &&
-      !sameValue(to.attributes[name], from.attributes[name]) &&
-      sameValue(other.attributes[name], from.attributes[name]),
-  )
 }
 
 function carryAttributes(

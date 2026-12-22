@@ -236,18 +236,16 @@ describe('an expected schema carried past a gap', () => {
     // Onto a name that was there before, and two exchanged names.
     expect(moved([a1, b1], [a9, b1], [b9])).toEqual(['a'])
     expect(moved([a1, b1], [a9, b1], [a1, b9])).toEqual(['a'])
-    expect(moved([a1, b1], [a9, b1], [entry('a', 2), entry('b', 2)])).toEqual([])
+    expect(moved([a1, b1], [a9, b1], [entry('a', 2), entry('b', 2)])).toEqual(['a'])
     // As expected before, or nothing it could be now.
     expect(moved([a1], [a1], [b1])).toEqual([])
     expect(moved([a1, c1], [a9, c1], [c1])).toEqual([])
-    // A column stays with its table, or keeps its name when the table is renamed.
+    // A part of a table can get a new name together with its table.
     const column = (table: string, name: string) => makeEntry('column', ['public', table, name], {})
     const [t, u] = [entry('t', 1), entry('u', 1)]
-    expect(moved([t], [t, column('t', 'hand')], [t, column('t', 'other')])).toEqual(['t.hand'])
-    expect(moved([], [column('t', 'hand')], [column('u', 'hand')])).toEqual(['t.hand'])
-    expect(moved([t], [t, column('t', 'hand')], [t, u, column('u', 'id')])).toEqual([])
-    // Renamed together with its table.
     expect(moved([t], [t, column('t', 'hand')], [u, column('u', 'other')])).toEqual(['t.hand'])
+    expect(moved([t], [t, column('t', 'hand')], [t, u, column('u', 'other')])).toEqual(['t.hand'])
+    expect(moved([t], [t, column('t', 'hand')], [t, u])).toEqual([])
     // The run brought back what was expected.
     expect(moved([a1], [b1], [a1])).toEqual([])
     // Archived and made anew, also when the part got a new name with its table.
