@@ -62,8 +62,10 @@ func AgentKey(nodeEncryptionSecret []byte) ([]byte, error) {
 	return hkdf.Key(sha256.New, nodeEncryptionSecret, nil, agentKeyInfo, KeySize)
 }
 
-// helperKeyHeader opens the root helper's key file (format version 1).
-const helperKeyHeader = "exponetdb.helper-digest-key/v1\n"
+// HelperKeySchema names the format of the root helper's key file; its first line.
+const HelperKeySchema = "exponetdb.helper-digest-key/v1"
+
+const helperKeyHeader = HelperKeySchema + "\n"
 
 // LoadOrCreateHelperKey reads the root helper's digest key from path, a
 // regular file of root (uid owner) with mode 0600 and exactly the v1 format;

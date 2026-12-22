@@ -378,13 +378,15 @@ version, refuses a version tag that is already published, and pushes
 `ghcr.io/davdxpx/exponetdb:<commit>` and `:<version>` (never `latest`).
 
 **The node agent's package [DECIDED]** (2026-12-22). Every published
-`node-agent` release carries four files, built from its tag:
+`node-agent` release carries these files, built from its tag:
 
 | File | Content |
 |---|---|
 | `exponetdb-node-<version>-linux-amd64.tar.gz`, `…-arm64.tar.gz` | the two binaries, the units, the `sysusers.d` and `tmpfiles.d` files, the runbook, the licenses, the bill of materials, and `SHA256SUMS-<version>` over exactly these files |
 | `exponetdb-node-<version>.cdx.json` | the bill of materials (CycloneDX 1.6): every file with its SHA-256, the Go version and every module, read back from the binaries |
-| `exponetdb-node-<version>.SHA256SUMS` | the checksums of the three files above |
+| `exponetdb-node-<version>.manifest.json` | version, commit, file formats and the digest of every file, for the agent's own check ([protocol.md §7.7](../07-node-agent/protocol.md#77-release-manifest-and-signature-ar1)); from the first release built with it |
+| `exponetdb-node-<version>.manifest.json.sig` | its signature with a release key; once `main` lists one |
+| `exponetdb-node-<version>.SHA256SUMS` | the checksums of the files above, without the signature, which is made last and checks itself |
 
 - **When.** At the end of every cut run (also a red one) the train looks at
   the newest published agent release and builds its package when it is not
@@ -396,8 +398,14 @@ version, refuses a version tag that is already published, and pushes
   The way out for a broken release is the next one. Releases up to 0.8.0 were
   published before the package existed.
 - **Separation.** `agent-package` runs the tag's code with read access only.
+  `agent-sign` is the only job in the environment `agent-release` and sees the
+  release key; it may only read and runs only `main`'s release tool, which signs
+  the manifest after comparing it with the tag, its commit and the archives. It
+  is skipped while `main` lists no release key.
   `agent-attach` may write, runs only `main`'s release tool and never executes
-  what the build made. Neither job uses the environment `release`.
+  what the build made. As soon as `main` lists a release key, it attaches a
+  package with a manifest only with a valid signature. None of these jobs uses
+  the environment `release`.
 - **Never replaced.** The build is reproducible (CI builds twice and compares),
   so a repeated run finds the same content; other content under an existing
   name stops the run before anything is signed or written
@@ -413,11 +421,12 @@ version, refuses a version tag that is already published, and pushes
     --signer-workflow davdxpx/ExponetDB/.github/workflows/release.yml
   ```
 
-  It names the two archives, not the two small files next to them. The commit is
+  It names the two archives, not the small files next to them. The commit is
   in the bill of materials inside the checked archive.
 
-  The checksums alone show that a file is intact, not where it comes from. A
-  signature the node checks by itself does not exist yet.
+  The checksums alone show that a file is intact, not where it comes from. The
+  signature `ar1` is for the node itself; no program on a node checks it yet
+  (ADR-0042 §10).
 
 - **Release keys** (**[DECIDED]** OD-102 (a), [ADR-0042](../01-architecture/adr/0042-agent-updates-through-exponetdb.md)).
   An agent that updates itself trusts two Ed25519 keys. The owner creates them
@@ -434,7 +443,9 @@ version, refuses a version tag that is already published, and pushes
   two public keys to `agent/node/internal/agentrelease/release-keys.json`,
   which is committed through a pull request. It prints no private key, refuses
   a place inside a git repository or a OneDrive folder, and never replaces a
-  key. **[PLANNED]** Nothing signs with these keys yet.
+  key. Until its result is merged, the file lists no key and releases are not
+  signed. The first cut run after that merge signs the newest release if it was
+  built with a manifest.
 
 ## 9. Owner steps (in this order)
 

@@ -316,7 +316,7 @@ func tlsInstall(_ context.Context, h *Helper, job *verify.Job) (canon.Object, *R
 	certFile := pairTarget{dir: certDir, name: certName, cur: certCur, content: chainPEM,
 		owner: fsafe.Owner{UID: owner.UID, GID: owner.GID, Mode: 0o644}}
 	rec := &pairRecord{
-		Schema: pairRecordSchema, State: pairPrepared, JobID: job.JobID, Cluster: in.LocalName,
+		Schema: PairRecordSchema, State: pairPrepared, JobID: job.JobID, Cluster: in.LocalName,
 		Key:         pairFileOf(in.TLSKeyFile, keyCur, keyFile.content, keyFile.owner),
 		Certificate: pairFileOf(in.TLSCertificateFile, certCur, certFile.content, certFile.owner),
 	}

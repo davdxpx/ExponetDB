@@ -68,7 +68,7 @@ func FuzzHandle(f *testing.F) {
 func FuzzPairRecord(f *testing.F) {
 	digest := "sha256:" + strings.Repeat("ab", 32)
 	r := pairRecord{
-		Schema: pairRecordSchema, State: pairPrepared, JobID: "job_01JB2Z6G8M4Q7R9T1V3W5X7Y01", Cluster: "17/main",
+		Schema: PairRecordSchema, State: pairPrepared, JobID: "job_01JB2Z6G8M4Q7R9T1V3W5X7Y01", Cluster: "17/main",
 		Key: pairFile{Path: "/etc/postgresql/17/main/server.key", Existed: true,
 			Previous: &pairVersion{Digest: digest, UID: 102, GID: 104, Mode: "0600"},
 			New:      pairVersion{Digest: digest, UID: 102, GID: 104, Mode: "0600"}},

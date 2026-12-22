@@ -22,7 +22,9 @@ nothing else. No Docker, Node.js or Bun on a database host.
   (`exponetdb-node-<version>.cdx.json`, CycloneDX, by `sbom/`) and
   `SHA256SUMS-<version>` over all of it. `release/` below the output directory
   holds what the GitHub release carries: one archive per architecture, the
-  bill of materials and `exponetdb-node-<version>.SHA256SUMS`
+  bill of materials, the manifest
+  (`exponetdb-node-<version>.manifest.json`, by `manifest/`) and
+  `exponetdb-node-<version>.SHA256SUMS`
   ([versioning.md §8](../../../exponetdb-docs/12-operations/versioning.md#8-images-and-deployment)).
   `exponetdb-node version` prints the version and the commit.
 - `verify-release.sh <version> <dir>/release [second build]` checks such a
@@ -47,5 +49,6 @@ The host installation and enrollment are in the runbook
 [`exponetdb-docs/12-operations/node-runbook.md`](../../../exponetdb-docs/12-operations/node-runbook.md),
 which the release carries as `doc/node-runbook.md` (installed to
 `/usr/share/doc/exponetdb-node/`, where the units' `Documentation=` points). The
-release files carry checksums and GitHub's attestation of their origin; a signature
-the host itself checks does not exist yet.
+release files carry checksums, GitHub's attestation of their origin and, once the
+owner created the release keys, a signature over the manifest that is meant for
+the host itself; no program on a host checks it yet (ADR-0042).

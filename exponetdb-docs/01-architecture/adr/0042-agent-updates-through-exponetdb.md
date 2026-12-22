@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed**; nothing is built. The key question OD-102 is decided. Revised the same day after an independent review (systemd 255 and ext4 tested in containers) |
+| Status | **Proposed**; of §10, piece 1 is built, no program on a host uses it yet. The key question OD-102 is decided. Revised the same day after an independent review (systemd 255 and ext4 tested in containers) |
 | Date | 2026-12-22 |
 | Replaces | "No agent self-update in V1" ([`upgrades.md` §2](../../12-operations/upgrades.md#2-node-agent), [`07-node-agent/architecture.md` §6](../../07-node-agent/architecture.md#6-packaging-installation-and-upgrades)), once the last piece of §10 is merged |
 | Builds on | [ADR-0024](./0024-node-trust-model.md) (job keys, job identity), [ADR-0037](./0037-durable-long-running-node-capabilities.md) (short signed jobs around a supervised unit) |
@@ -219,10 +219,12 @@ the host returns) or pass a genuine one on.
 
 - **State formats.** The manifest names the format of every file that outlives
   a process: the agent's state, keys, journal, nonce cache and result buffer;
-  the helper's trust, effect ledger with its record, TLS installation record
+  the helper's trust, digest key, effect ledger with its record, TLS installation record
   and engine run records; and the update record. The helper refuses a package
   unless the installed version reads everything the new one writes **and** the
-  new one reads everything the installed one writes. Several of these files
+  new one reads everything the installed one writes. The operator's
+  configuration is written by neither, so the new one has to read every
+  version the installed one reads. Several of these files
   are read strictly, so one added field is a new format. A format change
   takes two releases: the first reads the new format, the second writes it. A
   test in CI starts the previous release on state the new one wrote. The
