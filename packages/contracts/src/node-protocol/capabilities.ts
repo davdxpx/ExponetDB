@@ -1,5 +1,5 @@
 import * as z from 'zod'
-import { Sha256DigestSchema, TimestampSchema, untrustedText } from '../common.ts'
+import { JobIdSchema, Sha256DigestSchema, TimestampSchema, untrustedText } from '../common.ts'
 import {
   Base64UrlSchema,
   HostPathSchema,
@@ -1732,6 +1732,75 @@ const RestoreDiscardResult = z
   })
   .meta({ id: 'NodeCapRestoreDiscardResult' })
 
+// ----- the update of the agent itself (ADR-0042) -----
+
+const ManifestDigestSchema = Sha256DigestSchema.meta({
+  description: "The digest of the release's signed manifest.",
+})
+/** An update is named by the job that started it. */
+const AgentUpdateIdSchema = JobIdSchema.meta({
+  description: 'The update: the id of the agent.update.start@1 job that ordered it.',
+})
+const AgentUpdateStartArgs = z
+  .strictObject({ version: SemverSchema, manifestDigest: ManifestDigestSchema })
+  .meta({
+    id: 'NodeCapAgentUpdateStartArgs',
+    description:
+      'The release to switch to. The node fetches it through its own session and the root helper checks its signature; nothing else can be asked for (ADR-0042 §3).',
+  })
+const AgentUpdateStartResult = z
+  .strictObject({
+    updateId: AgentUpdateIdSchema,
+    fromVersion: SemverSchema,
+    toVersion: SemverSchema,
+  })
+  .meta({
+    id: 'NodeCapAgentUpdateStartResult',
+    description:
+      'The release is checked and lies on the host, and the guard was started. It does not say that the new version runs.',
+  })
+export const AGENT_UPDATE_STATES = [
+  'prepared',
+  'switching',
+  'watching',
+  'returning',
+  'confirmed',
+  'abandoned',
+  'returned',
+  'return_failed',
+] as const
+const AgentUpdateStatusResult = z
+  .strictObject({
+    agentVersion: SemverSchema,
+    helperVersion: SemverSchema,
+    update: z
+      .strictObject({
+        updateId: AgentUpdateIdSchema,
+        state: z.enum(AGENT_UPDATE_STATES),
+        fromVersion: SemverSchema,
+        toVersion: SemverSchema,
+        manifestDigest: ManifestDigestSchema,
+        reason: z
+          .string()
+          .regex(/^[a-z_]{1,64}$/)
+          .nullable()
+          .meta({ description: 'Why the new version did not stay; null otherwise.' }),
+        closed: z.boolean().meta({ description: 'Nothing is left to do for this update.' }),
+      })
+      .nullable()
+      .meta({ description: 'The last update on this host; null when there never was one.' }),
+  })
+  .meta({ id: 'NodeCapAgentUpdateStatusResult' })
+const AgentUpdateConfirmArgs = z
+  .strictObject({ updateId: AgentUpdateIdSchema, manifestDigest: ManifestDigestSchema })
+  .meta({ id: 'NodeCapAgentUpdateConfirmArgs' })
+const AgentUpdateConfirmResult = z
+  .strictObject({ updateId: AgentUpdateIdSchema, version: SemverSchema })
+  .meta({
+    id: 'NodeCapAgentUpdateConfirmResult',
+    description: 'The version that stays: the one of the helper that recorded the confirmation.',
+  })
+
 // ----- the catalog -----
 
 export const CAPABILITY_KINDS = ['read', 'plan', 'apply'] as const
@@ -2149,6 +2218,32 @@ export const NODE_CAPABILITIES = {
     RestoreDiscardArgs,
     RestoreDiscardResult,
     { reconcile: 'idempotent', effectStep: 'remove_scratch', runSeconds: 720, settleSeconds: 635 },
+  ),
+  // The update of the agent itself (ADR-0042). A start fetches the package
+  // through the job's own session; the switch happens after the job ended.
+  'agent.update.start@1': capability(
+    'agent.update.start',
+    'apply',
+    'agent_and_helper',
+    AgentUpdateStartArgs,
+    AgentUpdateStartResult,
+    // The helper may wait two minutes for the update's lock.
+    { reconcile: 'observable', effectStep: 'prepare', runSeconds: 900, settleSeconds: 240 },
+  ),
+  'agent.update.status@1': capability(
+    'agent.update.status',
+    'read',
+    'agent_and_helper',
+    NoArgsSchema('NodeCapAgentUpdateStatusArgs'),
+    AgentUpdateStatusResult,
+  ),
+  'agent.update.confirm@1': capability(
+    'agent.update.confirm',
+    'apply',
+    'helper',
+    AgentUpdateConfirmArgs,
+    AgentUpdateConfirmResult,
+    { reconcile: 'idempotent', effectStep: 'confirm', settleSeconds: 240 },
   ),
 } as const satisfies Record<string, NodeCapabilityDefinition>
 

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/davdxpx/ExponetDB/agent/node/internal/agentrelease"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/agentupdate"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/fsafe"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/state"
 )
@@ -535,5 +537,32 @@ func TestExecuteKeepsTheEndOfTheErrorOutput(t *testing.T) {
 	if _, err := Execute(context.Background(), Command{Path: "/bin/sleep", Args: []string{"5"}, Timeout: 50 * time.Millisecond}); err == nil ||
 		!strings.Contains(err.Error(), "no answer within") {
 		t.Errorf("%v", err)
+	}
+}
+
+// stopCounter counts how often the agent was stopped.
+type stopCounter struct {
+	quietUnits
+	stops int
+}
+
+func (u *stopCounter) Stop() error { u.stops++; return nil }
+
+// An unfinished setup that is repeated leaves an agent alone that was updated
+// to a newer version in between.
+func TestARepeatedSetupTakesNoUpdateBack(t *testing.T) {
+	h := testHost(t)
+	units := &stopCounter{}
+	h.Updater = &agentupdate.Updater{Lib: h.path(agentupdate.DefaultLib), State: h.path(agentupdate.DefaultState), Units: units}
+	if err := os.MkdirAll(h.Updater.Lib, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	current := filepath.Join(h.Updater.Lib, "current")
+	if err := os.Symlink("versions/1.1.0", current); err != nil {
+		t.Fatal(err)
+	}
+	err := h.install(&Plan{Manifest: &agentrelease.Manifest{Version: "1.0.0"}}, false)
+	if err == nil || !strings.Contains(err.Error(), "use the package of 1.1.0") || units.stops != 0 {
+		t.Fatalf("%v, stopped %d times", err, units.stops)
 	}
 }

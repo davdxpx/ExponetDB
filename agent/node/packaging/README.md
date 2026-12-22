@@ -9,8 +9,8 @@ nothing else. No Docker, Node.js or Bun on a database host.
 | `exponetdb-node-helper-<version>-linux-<arch>` | `/usr/sbin/exponetdb-node-helper` | the root helper; socket-activated |
 | `systemd/exponetdb-node.service` | `/etc/systemd/system/` | no capabilities, `ProtectSystem=strict`, state in `/var/lib/exponetdb-node` |
 | `systemd/exponetdb-node-helper.socket` | `/etc/systemd/system/` | `/run/exponetdb-node/helper.sock`, mode `0660`, group `exponetdb-node` |
-| `systemd/exponetdb-node-helper.service` | `/etc/systemd/system/` | `CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER` only, no network, writes under `/etc/postgresql`, `/etc/exponetdb-node` and `/var/lib/exponetdb-node-engine` only |
-| `systemd/exponetdb-node-update-{settle,guard}.service` | `/etc/systemd/system/`, only by `exponetdb-node-helper install` | the update guard (ADR-0042); they run the last confirmed version |
+| `systemd/exponetdb-node-helper.service` | `/etc/systemd/system/` | `CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER` only, no network, writes under `/etc/postgresql`, `/etc/exponetdb-node`, `/var/lib/exponetdb-node-engine`, `/usr/lib/exponetdb-node` and `/var/lib/exponetdb-node-update` only |
+| `systemd/exponetdb-node-update-{settle,guard}.service` | `/etc/systemd/system/`, only by `exponetdb-node-helper install` and `setup` | the update guard (ADR-0042); they run the last confirmed version |
 | `sysusers.d/exponetdb-node.conf` | `/usr/lib/sysusers.d/` | the agent's user, no login shell |
 | `tmpfiles.d/exponetdb-node.conf` | `/usr/lib/tmpfiles.d/` | `/var/lib/exponetdb-node`, the agent's user, `0700`: a fresh host enrolls the node before any unit started (TC-039) |
 | `tmpfiles.d/exponetdb-node-engine.conf` | `/usr/lib/tmpfiles.d/` | `/var/lib/exponetdb-node-engine/{runs,scratch,reads}`, root, `0711`: the backup and restore runs (ADR-0037), which the helper starts as transient units through `systemd-run` |
@@ -35,7 +35,9 @@ nothing else. No Docker, Node.js or Bun on a database host.
   one that is not, a crashing agent or helper, a broken unit, a failing
   return, a guard that ends in the switch, a failing settle unit, reload or
   socket, a helper that hangs or keeps the lock, a directory without a free inode, and a
-  power cut at 19 steps. Agent and release key are stand-ins, a killed container
+  power cut at 19 steps; and the order, the refusal of a changed file, the
+  confirmation and the restart of the guard through the root helper in its own
+  unit, with signed jobs from the agent's user. Agent, release key and job key are stand-ins, a killed container
   is not a hardware power cut. CI runs it for every change of the agent (job
   `update-lab`). The package's own tests cut at every step, on
   a simulated host.

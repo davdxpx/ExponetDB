@@ -1,3 +1,4 @@
+export { type AgentPackage, loadAgentPackage } from './agent-package.ts'
 export { type BindingReport, bindPendingNodes } from './binding.ts'
 export {
   type CapabilityKindDeps,

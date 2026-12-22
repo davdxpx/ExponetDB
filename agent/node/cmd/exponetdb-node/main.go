@@ -26,6 +26,8 @@ import (
 	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/agent"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/agentrelease"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/agentupdate"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/capabilities"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/clock"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
@@ -54,6 +56,20 @@ type deps struct {
 	dial           string
 	// boundary injects failures at job boundaries (e2e builds only).
 	boundary func(capability, point string)
+	// releaseKeys are the keys an update of this host is checked with; none
+	// when it cannot be updated through ExponetDB (ADR-0042) and in tests.
+	releaseKeys func() ([]agentrelease.Key, error)
+}
+
+func hostReleaseKeys() ([]agentrelease.Key, error) {
+	keys, err := agentrelease.Keys()
+	if err != nil {
+		return nil, err
+	}
+	if u := (&agentupdate.Updater{Lib: agentupdate.DefaultLib, Keys: keys}); !u.Offered() {
+		return nil, nil
+	}
+	return keys, nil
 }
 
 // e2eSeams is set only in a build with the e2e tag (e2e.go), for the
@@ -66,6 +82,7 @@ func main() {
 	d := deps{
 		stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr,
 		configOwnerUID: 0, clock: clock.System{}, host: &agent.Linux{},
+		releaseKeys: hostReleaseKeys,
 	}
 	if e2eSeams != nil {
 		e2eSeams(&d)
@@ -243,8 +260,15 @@ func runCommand(ctx context.Context, cfg *config.Config, store *state.Store, v *
 		return err
 	}
 	env := &capabilities.Env{Config: cfg, Helper: helper, Clock: d.clock, DigestKey: digestKey}
+	var releaseKeys []agentrelease.Key
+	if d.releaseKeys != nil {
+		if releaseKeys, err = d.releaseKeys(); err != nil {
+			return err
+		}
+	}
 	a, err := agent.New(agent.Options{
-		Config: cfg, Store: store, Version: version, Clock: d.clock, Host: d.host, Schema: v,
+		ReleaseKeys: releaseKeys,
+		Config:      cfg, Store: store, Version: version, Clock: d.clock, Host: d.host, Schema: v,
 		Logger: logger, Dial: d.dial, Helper: helper,
 		Capabilities: capabilities.All(env), Inventory: capabilities.Inventory(env),
 		Services: capabilities.Services(env),
