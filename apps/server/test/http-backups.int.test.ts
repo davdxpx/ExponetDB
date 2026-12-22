@@ -92,12 +92,16 @@ interface Host {
   older?: number
   /** The agent refuses every job because its journal cannot be written. */
   journalCorrupt?: boolean
+  /** The engine's list cannot be read. */
+  listRefused?: boolean
 }
 
 const walSegment = (n: number) => `0000000100000000${n.toString(16).toUpperCase().padStart(8, '0')}`
 
 /** VC-061: what the agent states when the helper refuses at once (the run never started). */
 function damaged(host: Host, capability: string): JsonObject | NodeFailure | undefined {
+  if (host.listRefused === true && capability.startsWith('backup.list@'))
+    return new NodeFailure([], 'helper refused (repository_unreadable): the list is not readable')
   if (host.damage === undefined) return undefined
   const code = host.damage === 'wrong_key' ? 'repository_unreadable' : 'repository_missing'
   switch (capability) {
@@ -1096,7 +1100,8 @@ describe('backups through REST, the worker and a simulated node', () => {
     await node.stop()
   })
 
-  it('says why the outcome of a run is unknown while the node refuses every job', async () => {
+  /** A backup run whose start the node refused for so long that its outcome stays unknown. */
+  async function unknownRun() {
     const { w, node, host } = await setup('nonprod')
     const repositoryId = await adopt(w)
     await refresh(w)
@@ -1121,13 +1126,95 @@ describe('backups through REST, the worker and a simulated node', () => {
       repositoryId,
       kind: 'incremental',
     }).finally(() => clearInterval(aged))
+    host.journalCorrupt = false
+    return { w, node, host, repositoryId, operation }
+  }
+
+  const runOf = async (operationId: string) =>
+    (
+      await db.asSuperuser((c) =>
+        c.query(
+          `SELECT state, error_code, finished_at IS NOT NULL AS finished FROM backups.runs WHERE operation_id = $1`,
+          [operationId],
+        ),
+      )
+    ).rows[0]
+
+  it('says why the outcome of a run is unknown while the node refuses every job', async () => {
+    const { node, operation } = await unknownRun()
     // A refused delivery proves nothing about the host: never "not applied", but why it is open.
     expect(
       [operation.state, operation.applyOutcome, operation.errorCode, operation.failure?.reason],
       JSON.stringify(operation),
     ).toEqual(['needs_attention', 'unknown', 'OUTCOME_UNKNOWN', 'journal_corrupt'])
     expect(operation.failure?.remediation).toContain('Do not start the operation again until')
-    host.journalCorrupt = false
+    await node.stop()
+  })
+
+  it.each(['the next run', 'the worker'])(
+    'a released run never holds back later runs (R-BKP-12): %s closes its row',
+    async (by) => {
+      const { w, node, repositoryId, operation } = await unknownRun()
+      const runs = `/api/v1/clusters/${w.clusterId}/backup-runs`
+      const body = { repositoryId, kind: 'incremental' }
+      // Open and unreleased, it holds them back, and the worker leaves it alone.
+      await findingsPass()
+      expect(await runOf(operation.id)).toMatchObject({ state: 'unknown', finished: false })
+      const refused = await owner.browser.call('POST', runs, body)
+      expect([refused.status, refused.body.code]).toEqual([409, 'REGISTRY_CONFLICT'])
+
+      const release = await planAndApply(`/api/v1/operations/${operation.id}/force-release`, {
+        outcome: 'unknown',
+        reason: 'The journal of the agent was damaged; no engine runs on the host.',
+      })
+      expect(release.operation.state).toBe('succeeded')
+      if (by === 'the worker') {
+        await findingsPass()
+        expect(await runOf(operation.id)).toMatchObject({ state: 'lost', finished: true })
+      }
+      const next = await planAndApply(runs, body)
+      expect([next.operation.state, next.operation.errorCode]).toEqual(['succeeded', null])
+      expect(await runOf(operation.id)).toMatchObject({
+        state: 'lost',
+        error_code: 'OUTCOME_UNKNOWN',
+      })
+      await node.stop()
+    },
+    60_000,
+  )
+
+  it('confirms a finished run later when its list could not be read, without another backup', async () => {
+    const { w, node, host } = await setup('nonprod')
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    await planAndApply(`/api/v1/backup-repositories/${repositoryId}/ownership`, {
+      to: 'adopted_runs',
+      acknowledge: { hostConfigurationUnchanged: true },
+    })
+    host.listRefused = true
+    const { operation } = await planAndApply(`/api/v1/clusters/${w.clusterId}/backup-runs`, {
+      repositoryId,
+      kind: 'incremental',
+    })
+    expect(
+      [operation.state, operation.errorCode, operation.failure?.reason],
+      JSON.stringify(operation),
+    ).toEqual(['needs_attention', 'VERIFICATION_ERROR', 'backup_list_not_read'])
+    expect(operation.resolution?.reason).not.toContain('migration')
+    host.listRefused = false
+    const started = host.calls.filter((c) => c === 'backup.run@1').length
+    const retried = await owner.browser.call(
+      'POST',
+      `/api/v1/operations/${operation.id}/retry-verification`,
+      {},
+    )
+    expect([retried.status, retried.body?.code]).toEqual([202, undefined])
+    await drive()
+    expect(await view(operation.id)).toMatchObject({
+      state: 'succeeded',
+      verificationOutcome: 'passed',
+    })
+    expect(host.calls.filter((c) => c === 'backup.run@1')).toHaveLength(started)
     await node.stop()
   })
 

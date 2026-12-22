@@ -366,7 +366,9 @@ the worker claims the operation, starts the request once and makes the
 re-runs only its verification. Kinds: `migration.apply` and
 `migration.resume`, and since the follow-up 3 review (2026-10-24)
 `migration.baseline` and `migration.verify`, whose retry re-runs the whole
-read-only run ([`verification.md`](../04-migrations/verification.md#retrying-verification)).
+read-only run ([`verification.md`](../04-migrations/verification.md#retrying-verification)),
+and since 2026-12-22 `backup.run`: the finished run is observed and looked up
+in the engine's list again, no second backup starts.
 **[DECIDED]** (test campaign TC-005, MIG-01; [OD-58](../00-product/open-decisions.md#od-58-how-an-operation-in-needs_attention-is-closed))
 An operation in `needs_attention` is closed by the recovery plan that names
 it. `migration.resume` names the operation that started the bundle (its
@@ -419,6 +421,12 @@ operation that was closed meanwhile is stale (`PLAN_STALE`, binding
 `migration.verify` that names a stuck operation (and so closes it) needs an
 approval and a fresh re-authentication (rule
 `migration.verify-supersedes-production`, decision D0-01).
+**[DECIDED]** (2026-12-22, R-BKP-12) A run in `backups.runs` whose operation is
+over never holds back later runs. If its row is still open (its operation was
+released), it ends as `lost`, with a pending drill as `aborted`: when the next
+run of the cluster starts, or with the worker's findings pass. Whether an
+engine still runs on the host is not decided there; the node refuses a second
+run beside an active one, and pgBackRest holds its own lock.
 
 ### 4.2 Workers and leases
 

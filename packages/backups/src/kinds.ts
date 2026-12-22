@@ -42,6 +42,7 @@ import { readListing } from './listing.ts'
 import { PGBACKREST_LABEL, RUN_CAPABILITIES } from './plans.ts'
 import { latestArchive, REPOSITORY_STATES, reconcileCatalog } from './reconcile.ts'
 import { getRepository, segmentLsn } from './records.ts'
+import { closeReleasedRuns, RUN_OPEN } from './released.ts'
 
 /**
  * Operation kinds of the backup domain ([operations-engine.md §2](../../../exponetdb-docs/02-control-plane/operations-engine.md#2-operation-kinds)).
@@ -223,7 +224,7 @@ export class BackupRepositoryRetireKind extends RegistryKind {
       return [{ binding: 'repository', actual: 'retired' }]
     const { rows } = await this.deps.store.query(
       'backups.kind.retire.bindings',
-      `SELECT (SELECT count(*) FROM backups.runs WHERE repository_id = $1 AND state IN ('starting', 'running', 'unknown'))::int AS runs,
+      `SELECT (SELECT count(*) FROM backups.runs r WHERE r.repository_id = $1 AND ${RUN_OPEN})::int AS runs,
               (SELECT count(*) FROM backups.restores WHERE repository_id = $1 AND state NOT IN ('discarded', 'promoted'))::int AS restores`,
       [c.text('repositoryId')],
     )
@@ -240,6 +241,7 @@ export class BackupRepositoryRetireKind extends RegistryKind {
 
   async run(ctx: ExecutionContext, c: Body) {
     return this.effect(async (tx) => {
+      await closeReleasedRuns(tx, c.text('clusterId'))
       const { rowCount } = await tx.query(
         'backups.kind.retire.update',
         `UPDATE backups.repositories SET state = 'retired', revision = revision + 1, retired_at = clock_timestamp(),
@@ -602,6 +604,8 @@ abstract class RunKind implements OperationKind {
     if ('refused' in prepared) return prepared.refused
     try {
       await this.d.store.transaction(`backups.kind.${this.kind}.begin`, async (tx) => {
+        // One open run per cluster: a row nobody can finish any more must not refuse this one.
+        await closeReleasedRuns(tx, c.text('clusterId'))
         await tx.query(
           'backups.kind.run.insert',
           `INSERT INTO backups.runs (run_id, cluster_id, repository_id, node_id, purpose, kind, operation_id, state)

@@ -51,6 +51,7 @@ describe('verificationRetryable', () => {
     expect(verificationRetryable(op())).toBe(true)
     expect(verificationRetryable(op({ verificationOutcome: 'pending' }))).toBe(true)
     expect(verificationRetryable(op({ kind: 'migration.resume' }))).toBe(true)
+    expect(verificationRetryable(op({ kind: 'backup.run' }))).toBe(true)
     expect(verificationRetryable(op({ applyOutcome: 'partially_applied' }))).toBe(true)
   })
 
