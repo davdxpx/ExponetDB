@@ -12,7 +12,7 @@ run_id="exdb-rollback-$$"
 work="$(mktemp -d)"
 chmod 0700 "$work"
 cleanup() {
-  docker ps -aq --filter "label=$run_id" | xargs -r docker rm -f >/dev/null 2>&1 || true
+  docker ps -aq --filter "label=$run_id" | xargs -r docker rm -fv >/dev/null 2>&1 || true
   docker network rm "$run_id" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
@@ -55,9 +55,10 @@ start_role() {
     -e EXPONETDB_KEYRING="$keyring" "${address[@]}" "$1" "$2" >/dev/null
 }
 start_roles() {
-  local role status
-  for role in worker serve gateway; do start_role "$1" "$role"; done
-  for role in worker serve gateway; do
+  local image="$1" role status
+  shift
+  for role in "$@"; do start_role "$image" "$role"; done
+  for role in "$@"; do
     status=starting
     for _ in $(seq 1 60); do
       status="$(docker inspect -f '{{.State.Health.Status}}' "$run_id-$role")"
@@ -65,9 +66,9 @@ start_roles() {
       [ "$(docker inspect -f '{{.State.Running}}' "$run_id-$role")" = true ] || break
       sleep 2
     done
-    [ "$status" = healthy ] || fail "$role of $1 is $status: $(docker logs "$run_id-$role" 2>&1 | tail -5)"
+    [ "$status" = healthy ] || fail "$role of $image is $status: $(docker logs "$run_id-$role" 2>&1 | tail -5)"
   done
-  echo "worker, serve and gateway are healthy"
+  echo "healthy: $*"
 }
 stop_roles() {
   local role
@@ -96,7 +97,7 @@ cli "$old" exdb_migrate control-store migrate >"$work/migrate-old.json"
 installation="$(sed -n 's/.*"installationId": "\(ins_[0-9A-Z]*\)".*/\1/p' "$work/migrate-old.json" | head -1)"
 docker run --rm --user "$(id -u):$(id -g)" -v "$work:/work" "$old" keyring generate --key-id rehearsal1 --output /work/keyring.json >/dev/null
 keyring="$(cat "$work/keyring.json")"
-start_roles "$old"
+start_roles "$old" worker serve gateway
 cli "$old" exdb_serve bootstrap owner --email owner@example.test >/dev/null
 sleep 20
 
@@ -110,7 +111,7 @@ gzip -t "$work/dump.sql.gz"
 echo "== the new release migrates and runs"
 cli "$new" exdb_migrate control-store migrate >"$work/migrate-new.json"
 grep -q '"status": "current"' "$work/migrate-new.json" || fail "the new release did not migrate"
-start_roles "$new"
+start_roles "$new" worker serve gateway
 sleep 20
 count_rows first postgres >"$work/upgraded"
 sum "$work/upgraded"
@@ -140,7 +141,8 @@ store=restored
 cli "$old" exdb_serve control-store status | grep -q '"status": "current"' || fail "the restored store is not current"
 cli "$old" exdb_serve audit verify >/dev/null || fail "the audit chain of the restored store does not verify"
 cli "$old" exdb_serve keyring status >/dev/null || fail "the keyring does not fit the restored store"
-start_roles "$old"
+start_roles "$old" serve
+start_roles "$old" worker gateway
 docker exec -i "$run_id-restored" psql -q -U "$admin" -d postgres -c "ALTER ROLE $admin NOLOGIN" >/dev/null
 stop_roles
 echo "rehearsal passed: from $new back to $old"
