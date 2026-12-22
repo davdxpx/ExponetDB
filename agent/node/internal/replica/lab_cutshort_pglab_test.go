@@ -161,6 +161,202 @@ func TestPglabFollowsPastATimelineThatNeverBegan(t *testing.T) {
 	if err := within(ctx, 4*time.Second, follow); err == nil {
 		t.Fatal("the lab's server was not stuck")
 	}
+	// While it asks for that timeline PostgreSQL already names it as received.
+	asks := "TIMELINE 2"
+	b.link.trap.Store(&asks)
+	for {
+		s, err := a.member.Inspect(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Timeline != 1 {
+			t.Fatalf("on timeline %d, which never began", s.Timeline)
+		}
+		if v, err := a.one(ctx, `SELECT count(*)::text AS v FROM pg_stat_wal_receiver WHERE received_tli = 2`); err != nil {
+			t.Fatal(err)
+		} else if v == "1" && b.link.stalled.Load() {
+			break
+		}
+		if pause(ctx) != nil {
+			t.Fatal("the lab's server does not ask for the timeline that never began")
+		}
+	}
+	if s, err := a.member.Inspect(ctx); err != nil || s.Timeline != 1 {
+		t.Fatalf("%+v %v", s, err)
+	}
+	b.link.trap.Store(nil)
+	b.link.set(false, false)
+	if err := follow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.check(b, a); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An order with the end of an earlier switchover must not promote a standby that
+// was told to follow since: its primary writes. PostgreSQL itself may not know:
+// after a crash the control file names the old timeline while WAL of the new one
+// still waits, and an attempt to follow may have brought nothing at all.
+func TestPglabOldEndDoesNotPromote(t *testing.T) {
+	for _, name := range []string{"follows", "crashed", "down", "follow_broke_off"} {
+		t.Run(name, func(t *testing.T) {
+			p, a, b, ctx := labPair(t)
+			old, err := a.member.Fence(ctx, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r, err := a.member.readEpoch(); err != nil || r != (epochRecord{2, actionFenced, old.Timeline}) {
+				t.Fatalf("%+v %v", r, err)
+			}
+			promo, err := b.member.Promote(ctx, 2, old, slotOf(a))
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.link.set(name == "follow_broke_off", false)
+			d := time.Minute
+			if name == "follow_broke_off" {
+				d = 2 * time.Second
+			}
+			err = within(ctx, d, func(ctx context.Context) error { return a.member.Follow(ctx, 2, p.upstream(b, a), promo) })
+			if (err == nil) != (name != "follow_broke_off") {
+				t.Fatal(err)
+			}
+			switch name {
+			case "crashed":
+				b.link.set(true, false)
+				err = a.crash(ctx)
+			case "down":
+				err = a.Stop(ctx)
+			default:
+				err = nil
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.member.Promote(ctx, 3, old, slotOf(b)); !errors.Is(err, ErrOtherHistory) {
+				t.Fatalf("not refused: %v", err)
+			}
+			if name == "down" {
+				if a.running() {
+					t.Fatal("a refused order started the server")
+				}
+				return
+			}
+			conn, err := a.member.ready(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = conn.Close()
+			if s, err := a.member.Inspect(ctx); err != nil || !s.InRecovery {
+				t.Fatalf("a second primary: %+v %v", s, err)
+			}
+		})
+	}
+}
+
+// A switchover was given up, the old primary goes on, and the order to follow is
+// lost. The held standby must not go to the new timeline by itself: nothing
+// would have recorded it, and an order with the old end would promote it.
+func TestPglabHeldStandbyWaitsForFollow(t *testing.T) {
+	p, a, b, ctx := labPair(t)
+	if h, err := b.member.Hold(ctx, 3); err != nil || h.Promoted {
+		t.Fatalf("%+v %v", h, err)
+	}
+	old, err := a.member.Fence(ctx, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	promo, err := a.member.Promote(ctx, 4, old, slotOf(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.exec(ctx, `INSERT INTO public.w VALUES ('after', 'a')`); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second) // a connected standby would be there long since
+	if s, err := b.member.Inspect(ctx); err != nil || !s.InRecovery || s.LSN > old.LSN || s.Timeline != old.Timeline {
+		t.Fatalf("the held standby went on by itself: %+v %v", s, err)
+	}
+	if err := b.member.Follow(ctx, 4, p.upstream(a, b), promo); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.crash(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.member.Promote(ctx, 5, old, slotOf(a)); !errors.Is(err, ErrOtherHistory) {
+		t.Fatalf("an old end was accepted: %v", err)
+	}
+	if err := p.check(a, b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A server that was told to follow a timeline it never got to, and was then made
+// a primary by hand: the end of its next fence is what counts.
+func TestPglabFenceSettlesTheTimeline(t *testing.T) {
+	p, a, b, ctx := labPair(t)
+	end, err := a.member.Fence(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.member.Promote(ctx, 2, end, slotOf(a)); err != nil {
+		t.Fatal(err)
+	}
+	if end, err = b.member.Fence(ctx, 3); err != nil {
+		t.Fatal(err)
+	}
+	promo, err := b.member.Promote(ctx, 4, end, slotOf(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.link.set(true, false)
+	if err := within(ctx, 2*time.Second, func(ctx context.Context) error { return a.member.Follow(ctx, 4, p.upstream(b, a), promo) }); err == nil {
+		t.Fatal("follows over a link that is cut")
+	}
+	if err := b.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.exec(ctx, `SELECT pg_promote()`); err != nil {
+		t.Fatal(err)
+	}
+	if end, err = a.member.Fence(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	if end.Timeline >= promo.Timeline {
+		t.Fatalf("the lab's server is not on an earlier timeline: %+v %+v", end, promo)
+	}
+	if _, err := a.member.Promote(ctx, 6, end, slotOf(b)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// PostgreSQL calls a connection streaming before the primary has answered. That
+// is not following.
+func TestPglabFollowNeedsAnAnswer(t *testing.T) {
+	p, a, b, ctx := labPair(t)
+	end, err := a.member.Fence(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	promo, err := b.member.Promote(ctx, 2, end, slotOf(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	follow := func(ctx context.Context) error { return a.member.Follow(ctx, 2, p.upstream(b, a), promo) }
+	if err := follow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	asks := "START_REPLICATION"
+	b.link.trap.Store(&asks)
+	if err := within(ctx, 4*time.Second, follow); err == nil {
+		t.Fatal("follows over a connection that has not answered")
+	}
+	if !b.link.stalled.Load() {
+		t.Fatal("the lab's server did not ask")
+	}
+	b.link.trap.Store(nil)
+	b.link.set(false, false)
 	if err := follow(ctx); err != nil {
 		t.Fatal(err)
 	}
