@@ -1196,7 +1196,7 @@ func restoreDiscard(ctx context.Context, h *Helper, job *verify.Job) (canon.Obje
 		return nil, r
 	}
 	wasRunning := false
-	if info.Kind == fsafe.KindDir && info.UID != h.rootUID() {
+	if info.Kind == fsafe.KindDir {
 		running, r := h.stopScratch(ctx, scratchRoot, args.RunID, scratchPath, info)
 		if r != nil {
 			return nil, r
@@ -1270,6 +1270,9 @@ func (h *Helper) servesDirectory(dir *fsafe.Dir, path string, owner int) (bool, 
 	return false, errors.New("a postgres that does not name its directory")
 }
 
+// pgCtlNotRunning is the exit code of `pg_ctl status` for a directory without a server.
+const pgCtlNotRunning = 3
+
 // stopScratch stops a scratch cluster that still runs (pg_ctl as the
 // directory's owner: fast, then immediate). It reports whether it ran.
 func (h *Helper) stopScratch(ctx context.Context, root *fsafe.Dir, runID, path string, info fsafe.Info) (bool, *Refusal) {
@@ -1291,6 +1294,10 @@ func (h *Helper) stopScratch(ctx context.Context, root *fsafe.Dir, runID, path s
 	if !serves {
 		return false, nil
 	}
+	if info.UID == 0 {
+		// PostgreSQL's programs never run as root, and no server starts on a directory of root's.
+		return false, refuse(CodeFailed, "the scratch directory belongs to root, yet a server uses it; nothing was removed")
+	}
 	version, _, err := dir.ReadFile("PG_VERSION", 16)
 	major, convErr := strconv.Atoi(strings.TrimSpace(string(version)))
 	if err != nil || convErr != nil || major < 16 || major > 18 {
@@ -1304,18 +1311,19 @@ func (h *Helper) stopScratch(ctx context.Context, root *fsafe.Dir, runID, path s
 		out, err := h.sup().runAs(ctx, execSpec{UID: info.UID, GID: info.GID, Path: pgCtl, Args: args, Timeout: 2 * time.Minute})
 		return out.ExitCode, err
 	}
-	// pg_ctl status: 0 running, 3 not running.
+	// pg_ctl status: 0 running, 3 not running. Any other answer (it did not start, it cannot read
+	// the directory) says nothing about the server, and the process was just seen to be this copy's.
 	code, err := ctl("status", "-D", path)
-	if err != nil {
+	if err != nil || (code != 0 && code != pgCtlNotRunning) {
 		return false, refuse(CodeFailed, "the scratch cluster's state cannot be read; nothing was removed")
 	}
-	if code != 0 {
+	if code == pgCtlNotRunning {
 		return false, nil
 	}
 	if code, err = ctl("stop", "-D", path, "-m", "fast", "-w", "-t", "60"); err != nil || code != 0 {
 		_, _ = ctl("stop", "-D", path, "-m", "immediate", "-w", "-t", "30")
 	}
-	if code, err = ctl("status", "-D", path); err != nil || code == 0 {
+	if code, err = ctl("status", "-D", path); err != nil || code != pgCtlNotRunning {
 		return true, refuse(CodeFailed, "the scratch cluster could not be stopped; nothing was removed")
 	}
 	return true, nil
