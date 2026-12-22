@@ -58,7 +58,7 @@ off-host export is recorded with the rollout.
 - [x] Three process roles start from one image; readiness checks schema version, keys and Control Store
 - [x] Control Store bundles apply and verify from empty via the bootstrap runner; a second run is a no-op
 - [x] Operation state machine and idempotency property tests pass
-- [ ] Deployed on `reos-01` behind `db.exponet.cloud` (readiness only): not proven, open
+- [ ] Deployed on `app-01` behind `db.exponet.cloud` (readiness only): not proven, open
 - [x] **S** Audit rejects `UPDATE`/`DELETE` for every role; hash chain verifies; checkpoint export works
 - [x] **S** Envelope encryption with AAD; substitution test fails to decrypt; keyring not in the Control Store
 - [x] **S** Redaction tests over logs and errors pass
@@ -217,7 +217,7 @@ must be **proven**, not just implemented (owner brief §65):
 | # | Gate | Proven by | Wave |
 |---|---|---|---|
 | PG-1 | Target registration | REOSA targets registered with identity markers; wrong-database registration refused | 4, 10 |
-| PG-2 | TLS | every ExponetDB and REOSA connection to `reos-db-01` uses `verify-full`; plaintext attempts fail; certificate rotation executed once | 4, 5, 11 |
+| PG-2 | TLS | every ExponetDB and REOSA connection to `db-01` uses `verify-full`; plaintext attempts fail; certificate rotation executed once | 4, 5, 11 |
 | PG-3 | Scoped database roles | ExponetDB's roles least-privilege and tested; REOSA's roles reproduced by desired state with verifiers; no superuser over the network | 4, 5, 11 |
 | PG-4 | Migration engine | G6 accepted | 6 |
 | PG-5 | Migration import and baseline | REOSA baseline accepted; ledger states reproducible; review items decided | 10 |
@@ -227,7 +227,7 @@ must be **proven**, not just implemented (owner brief §65):
 | PG-9 | MCP OAuth | agents connect with nonprod-only grants by default; production requires explicit consent and human approval | 3B, 7 |
 | PG-10 | Production scopes | tier matrix tests green; a nonprod grant cannot touch production with a stolen plan id | 3A, 3B, 6 |
 | PG-11 | Audit | every operation in the rehearsal is in the audit; chain verifies; off-host checkpoint exists | 2, 11 |
-| PG-12 | Node agent | G5 accepted on `reos-db-01` | 5, 11 |
+| PG-12 | Node agent | G5 accepted on `db-01` | 5, 11 |
 | PG-13 | Backups | backups with WAL archive on the new cluster; RPO measured within objective | 9, 11 |
 | PG-14 | Restore test | drill passed on the new cluster, including the C-35 drill | 9, 11 |
 | PG-15 | Health | dual probes, path awareness and named conditions on REOSA targets; failed-read tests | 4, 10 |

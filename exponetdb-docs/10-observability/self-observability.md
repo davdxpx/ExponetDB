@@ -18,7 +18,7 @@ becoming a second store of the data it protects.
 |---|---|---|---|
 | Logs | structured JSON lines (one event per line), fields below | container stdout → Coolify log collection; optional shipping to the Exponet log store when it exists | 30 days |
 | Traces | OpenTelemetry spans (W3C trace context) | OTLP exporter, disabled by default in V1; enabled when an Exponet tracing backend exists | backend-defined |
-| Metrics | OpenTelemetry metrics, also exposed as Prometheus text on an internal port | internal scrape (reos-01 private network) | backend-defined |
+| Metrics | OpenTelemetry metrics, also exposed as Prometheus text on an internal port | internal scrape (app-01 private network) | backend-defined |
 | Errors | error events with stable codes | Sentry-compatible endpoint, **optional**, with the same redaction as logs | 30 days |
 | Audit | not a telemetry signal | Control Store audit tables ([`../02-control-plane/audit.md`](../02-control-plane/audit.md)) | permanent |
 

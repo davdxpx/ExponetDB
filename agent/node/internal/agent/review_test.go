@@ -303,7 +303,7 @@ func TestCleanExcerpt(t *testing.T) {
 	}
 }
 
-// reos-db-01, 2026-12-09 (journal_full): an agent that stopped with a full
+// db-01, 2026-12-09 (journal_full): an agent that stopped with a full
 // journal of settled reads compacts at its first session, not a day later,
 // and forgets the reads older than journal.ReadRetention. Its highest
 // accepted issuedAt is what the full journal froze it at.

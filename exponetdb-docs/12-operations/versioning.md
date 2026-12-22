@@ -84,8 +84,8 @@ bundles are built by Bun and Vite from the sources, whose changes count.
 **Start versions [DECIDED]**: the versions in the tree when the train starts:
 `exponetdb` 0.2.0 (`apps/server/package.json`, the image label; since the
 owner decision of 2026-12-06 it stands for 0.9.5.1, §3a), `cli`
-0.6.0, `node-agent` 0.7.1 (the version built and installed on `reos-db-01`
-on 2026-11-05, [record](./deployments/2026-11-05-reos-01-cce2ee05-and-node-0.7.1.md);
+0.6.0, `node-agent` 0.7.1 (the version built and installed on `db-01`
+on 2026-11-05, [record](./deployments/2026-11-05-app-01-cce2ee05-and-node-0.7.1.md);
 it moves from the build argument into `agent/node/VERSION`), `sdk`
 1.0.0-alpha.1. They become the base tags (§7).
 

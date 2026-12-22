@@ -230,7 +230,7 @@ Severity: P0 data loss/security/outage, P1 wrong result or blocked core flow, P2
 
 ### D-09 (P1) `POST /clusters/{id}/drills/offline` returns HTTP 500
 
-- Reproduction: any valid request after downloading the runbook (`zz-backup-e2e3` C3; request ids `req_01M5ZMQ3WT4Z5NJPXXJEVS1XDG`, `req_01M5ZMR5R6QNHF3RSABRFSA5CV`).
+- Reproduction: any valid request after downloading the runbook (`zz-backup-e2e3` C3; request ids `req_01M00000000000000000000001`, `req_01M00000000000000000000002`).
 - Expected: 201 with the attested drill (T-C35-1, PG-14).
 - Actual: `500 INTERNAL`, with the roles running and stopped; the wrong digest gives 422.
 - Root cause (suspected, traced, not confirmed by the Postgres error; the serve logger wrote nothing and the scenario database was dropped): `packages/application/src/backups.ts:614-630` inserts into `backups.drills` with the serve store, but `packages/control-store/migrations/01M5X840BK55NGFGQ5G3Z1C5NH_backup-catalog/up.sql:584-585` grants `INSERT` on `backups.drills` to `exdb_worker` only (serve has `SELECT`). The CLI/Web tests mock the call, `http-backups.int.test.ts` never calls it.

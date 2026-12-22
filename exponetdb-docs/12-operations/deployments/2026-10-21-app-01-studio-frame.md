@@ -1,16 +1,16 @@
-# Rollout on reos-01: the Studio-like Web App (2026-10-21)
+# Rollout on app-01: the Studio-like Web App (2026-10-21)
 
 | | |
 |---|---|
-| Status | **[OBSERVED]** Running on `825b17f` (merge of `davdxpx/ExponetDB#31`); deployed at the owner's request **before G8 is accepted**; off-host audit export and automated off-host backups remain **NOT PROVEN** (open since the [first rollout](./2026-10-06-reos-01.md)) |
+| Status | **[OBSERVED]** Running on `825b17f` (merge of `davdxpx/ExponetDB#31`); deployed at the owner's request **before G8 is accepted**; off-host audit export and automated off-host backups remain **NOT PROVEN** (open since the [first rollout](./2026-10-06-app-01.md)) |
 | Measured | 2026-10-21, 13:26 to 13:29 UTC |
 | Source release | `825b17f04cdac58575c6a0710552a1a30a34bac1` (`main`, merge of `davdxpx/ExponetDB#31`) |
-| Previous release | `1484bb5` ([Wave 8 completion record](./2026-10-20-reos-01-wave8.md)), image tag `sha256-5ce8b418aa09aa89d5a601fd774c2bdf3366787b8d576528f16a79f780e1c2e2` |
+| Previous release | `1484bb5` ([Wave 8 completion record](./2026-10-20-app-01-wave8.md)), image tag `sha256-5ce8b418aa09aa89d5a601fd774c2bdf3366787b8d576528f16a79f780e1c2e2` |
 | Scope | ExponetDB resources only (project `ExponetDB`); no REOSA, Supabase or managed target changes |
 | Gate | This record changes no gate. G8 awaits the owner ([G8 record](../../14-roadmap/gates/8.md)); deployment evidence for [G2](../../14-roadmap/gates/2.md) is still outstanding |
 
 This record supersedes the "Source release" and image lines of the
-[Wave 8 completion record](./2026-10-20-reos-01-wave8.md); the resource list,
+[Wave 8 completion record](./2026-10-20-app-01-wave8.md); the resource list,
 network, backups and open work of the earlier records stand.
 
 ## Release
@@ -27,7 +27,7 @@ same content once the CI baselines of the plan summary were adopted. `main`'s
 CI run on `825b17f` (run `39607575295`) was **still running** when the rollout
 started, at the owner's request; its result is not part of this record.
 
-The owner built the release on `reos-01` from a clean `git archive` export of
+The owner built the release on `app-01` from a clean `git archive` export of
 `825b17f` (no working-tree files, no `.git`) with
 `docker build --build-arg EXPONETDB_BUILD_COMMIT=825b17f04cdac58575c6a0710552a1a30a34bac1`,
 tagged it with its own ID and pushed it to the loopback registry:
@@ -47,12 +47,12 @@ a backup was taken before the migration.
 
 | Time | Step | Observed result |
 |---|---|---|
-| 13:26:23 | Backup before the migration: schedule `jw8pwd8gqufcl72y0iw7ewlx` of `exponetdb-control`, run by the owner, execution `1sq5fpmpjilksujew58enprr` | success, 144,948 bytes (complete `pg_dumpall`, local only) |
+| 13:26:23 | Backup before the migration: schedule `coolify-id-10` of `exponetdb-control`, run by the owner, execution `coolify-id-19` | success, 144,948 bytes (complete `pg_dumpall`, local only) |
 | 13:26:56 | Readiness before the rollout | `/healthz/ready` and `/healthz/live` `200` (the `1484bb5` release) |
 | 13:27:13 | `exponetdb-migrate` started | `exited`; the old `serve` answered `503` (`not_ready`) from 13:27:17, as a release older than the ledger does |
-| 13:27:28 | `worker` deployed (deployment `j0a00dez768bux3ls3qhhncv`) | `buildCommit 825b17f…`, state `ready` at 13:27:35 |
-| 13:27:32 | `gateway` deployed (deployment `87lvc5aui2f6tkau8uknmwx3`) | `buildCommit 825b17f…`, agent listener open on 7443, `not_ready` at start as before |
-| 13:27:33 | `serve` deployed (deployment `ox5eujbhfx1299zptxagwf9i`) | `buildCommit 825b17f…`, state `ready` at 13:27:40 |
+| 13:27:28 | `worker` deployed (deployment `coolify-id-20`) | `buildCommit 825b17f…`, state `ready` at 13:27:35 |
+| 13:27:32 | `gateway` deployed (deployment `coolify-id-21`) | `buildCommit 825b17f…`, agent listener open on 7443, `not_ready` at start as before |
+| 13:27:33 | `serve` deployed (deployment `coolify-id-22`) | `buildCommit 825b17f…`, state `ready` at 13:27:40 |
 
 The Web App was unavailable for about 29 seconds: polled every 2 to 3 s,
 `/healthz/ready` answered `503` from 13:27:17 to 13:27:44 (once `502` at
@@ -95,7 +95,7 @@ ledger that is `current` for their build.
 
 The schema changed (one additive bundle), so the previous release does not
 run on this ledger: its roles refuse readiness with a newer ledger. A return
-to `1484bb5` needs the backup above (execution `1sq5fpmpjilksujew58enprr`)
+to `1484bb5` needs the backup above (execution `coolify-id-19`)
 restored into `exponetdb-control` first, then the tag
 `sha256-5ce8b418aa09aa89d5a601fd774c2bdf3366787b8d576528f16a79f780e1c2e2` on
 the three roles and the `exponetdb-migrate` image line
@@ -106,6 +106,6 @@ the three roles and the `exponetdb-migrate` image line
 **[OBSERVED]** The Coolify MCP tools of the session read the state and the
 backup executions, started the migration service, deployed the three roles
 and read their logs; they cannot change an image tag or run a backup. The
-owner ran the backup, built and pushed the image on `reos-01` and set the
+owner ran the backup, built and pushed the image on `app-01` and set the
 tags, descriptions and the Compose image line in the Coolify web interface.
 No token, address of a person or credential is part of this record.

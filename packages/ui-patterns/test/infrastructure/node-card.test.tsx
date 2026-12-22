@@ -16,7 +16,7 @@ function card(extra: Partial<NodeCardProps> = {}) {
   return (
     <TooltipProvider>
       <NodeCard
-        name="reos-01"
+        name="app-01"
         agentVersion="1.2.0"
         lastHeartbeatAt="2026-10-13T14:07:18Z"
         capabilities={['backup.list', 'postgres.status']}
@@ -31,8 +31,8 @@ describe('NodeCard', () => {
   it('is an article named by the node', () => {
     render(card())
 
-    expect(screen.getByRole('article', { name: 'reos-01' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 3, name: 'reos-01' })).toBeInTheDocument()
+    expect(screen.getByRole('article', { name: 'app-01' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 3, name: 'app-01' })).toBeInTheDocument()
   })
 
   it('shows the agent version, the heartbeat age and the capabilities', () => {

@@ -280,7 +280,7 @@ verification saw becomes the target's baseline (reason `migration`, the
 operation that verified it). **[OBSERVED]** Before this change the baseline
 kind never recorded one, so every migration applied between the
 registration and the import analysis stayed a drift finding although the
-import reviewed it (348 open findings, 17 critical, on `reos-db-01`). Once a
+import reviewed it (348 open findings, 17 critical, on `db-01`). Once a
 baseline's verification passes, the next drift check compares with the
 reviewed schema and those findings resolve `cleared`, by that check. The
 operation that explains them is the one the new baseline names

@@ -20,7 +20,7 @@
    Meanwhile no other operation of the installation starts, on any target. With the system
    refresh every 5 minutes per cluster (OD-73), one node that stopped polling holds the loop for
    (1 + repositories) x 300 s at a time, and every migration of the installation waits.
-   `reos-01` runs one worker process **[ASSUMPTION]**.
+   `app-01` runs one worker process **[ASSUMPTION]**.
 2. **Unbounded growth (STB-10).** Since OD-73 the task `backups.catalog_refresh` plans one
    system refresh per observed cluster every 5 minutes: about 288 operations per cluster per
    day, each with a plan, about ten operation events, three to four audit events and node job

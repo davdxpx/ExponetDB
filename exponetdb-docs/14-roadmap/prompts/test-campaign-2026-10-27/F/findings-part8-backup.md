@@ -45,7 +45,7 @@
 ### [P1] `POST /clusters/{id}/drills/offline` returns HTTP 500 (D-09)
 - **Area:** REST drills offline record (C-35 attestation, PG-14)
 - **Block:** D (T-C35-1)
-- **Reproduction:** any valid request after downloading the runbook (`zz-backup-e2e3.host.test.ts` C3; request ids `req_01M5ZMQ3WT4Z5NJPXXJEVS1XDG`, `req_01M5ZMR5R6QNHF3RSABRFSA5CV`); the roles running and stopped; a wrong digest correctly gives 422.
+- **Reproduction:** any valid request after downloading the runbook (`zz-backup-e2e3.host.test.ts` C3; request ids `req_01M00000000000000000000001`, `req_01M00000000000000000000002`); the roles running and stopped; a wrong digest correctly gives 422.
 - **Expected:** `201` with the attested drill (listed in `GET /drills` as `offline_runbook / attested`, audited).
 - **Actual:** `500 INTERNAL`. The C-35 offline restore itself works (27 to 32 s, 370 of 370 rows, a non-empty `TARGET_DIR` is refused), so the attestation path is the only broken step.
 - **Evidence:** `D/backup-restore-e2e.md` D-09 (cause traced, not confirmed by the Postgres error; the serve logger wrote nothing and the scenario database was dropped).

@@ -31,7 +31,7 @@ work.
 
 ```mermaid
 flowchart LR
-  subgraph host["Database host (reos-db-01)"]
+  subgraph host["Database host (db-01)"]
     PG[(PostgreSQL cluster)]
     ENG[Backup engine<br/>physical + WAL]
     DUMP[pg_dump job<br/>logical]

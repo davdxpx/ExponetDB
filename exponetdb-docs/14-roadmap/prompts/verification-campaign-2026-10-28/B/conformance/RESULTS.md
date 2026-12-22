@@ -1,7 +1,7 @@
 # Results of the executable bundle conformance tests (agent B2)
 
 Tree under test `d51da5d0` (merge of fix PR #46), Node 24.22.1, Bun 1.4.4, UTC, throwaway checkout
-`/home/david/Development/ExponetDB-verify-b2` (no change to the tree under test). Servers: the product's own
+`/home/dev/Development/ExponetDB-verify-b2` (no change to the tree under test). Servers: the product's own
 `tooling/dev/targets.sh` containers `b2-pg16`, `b2-pg17`, `b2-pg18` (ports 56616 to 56618, TLS) and a Control Store
 `b2-control` (port 56632), all removed at the end. The machine was shared (load average 9 to 35 on 8 cores), so wall
 times are upper bounds.
