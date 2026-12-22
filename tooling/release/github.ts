@@ -268,4 +268,31 @@ export class GitHub {
     )
     return r.workflow_runs[0]
   }
+
+  /** The newest scheduled runs of a workflow on a branch, the newest first, whatever their state. */
+  async scheduledRuns(
+    workflowFile: string,
+    branch: string,
+  ): Promise<{ id: number; head_sha: string; html_url: string; conclusion: string | null }[]> {
+    const r = await this.request<{
+      workflow_runs: {
+        id: number
+        head_sha: string
+        html_url: string
+        conclusion: string | null
+      }[]
+    }>(
+      'GET',
+      this.r(`/actions/workflows/${workflowFile}/runs?event=schedule&branch=${branch}&per_page=5`),
+    )
+    return r.workflow_runs
+  }
+
+  /** The steps of a run's jobs (its last attempt) with their results. */
+  async runSteps(runId: number): Promise<{ name: string; conclusion: string | null }[]> {
+    const r = await this.request<{
+      jobs: { steps?: { name: string; conclusion: string | null }[] }[]
+    }>('GET', this.r(`/actions/runs/${runId}/jobs?per_page=100`))
+    return r.jobs.flatMap((j) => j.steps ?? [])
+  }
 }
