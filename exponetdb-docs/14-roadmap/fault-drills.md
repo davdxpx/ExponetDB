@@ -154,12 +154,26 @@ File: `agent/node/internal/journal/journal_test.go`
 |---|---|---|
 | 50 | The journal is full | `TestFullJournalRefusesWithoutBreaking` |
 
+### The Control Store is gone and comes back from an older save
+
+File: `apps/server/test/drills/restored-store.drill.test.ts`
+
+Three changes meet the save: one runs, one waits for its approval, one comes after it. All three are
+applied before the store is deleted.
+
+| No. | Fault | Drill |
+|---|---|---|
+| 51 | The save shows a change as running that ended since | `finds out that the change it knew as running was applied, and runs it no second time` |
+| 52 | The save waits for an approval that was given since | `does not run an approved change again that production already has` |
+| 53 | The save does not know the newest changes of a database | `refuses every new change until the ledger of the database is adopted` |
+| 54 | The way back | `is usable again after the adoption, and knows what happened without it` |
+
 ## 3. Running them
 
 ```bash
 # The servers of the integration tests first (local-development.md). The server drills crash and fill
 # their containers, so nothing else may use them meanwhile.
-bun run --cwd apps/server test:drills                  # all, about 15 minutes
+bun run --cwd apps/server test:drills                  # all, about 17 minutes
 bun run --cwd apps/server test:drills connection       # one file
 
 # Backup storage: root, PostgreSQL 17, pgBackRest 2.59.3 or newer.

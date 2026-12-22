@@ -16,6 +16,13 @@ import {
   schemaStatus,
   writeSecretFile,
 } from '../composition/commands.ts'
+import {
+  checkRestore,
+  DEFAULT_MAX_AGE_HOURS,
+  describeDumpProblem,
+  inspectDumpFile,
+  parseDumpReport,
+} from '../composition/restore-check.ts'
 import { createRuntime } from '../composition/runtime.ts'
 import { BUILD } from '../config/build-info.ts'
 import {
@@ -27,6 +34,7 @@ import {
   keyringCommandConfig,
   nodePkiCommandConfig,
   plainCommandConfig,
+  restoreCheckConfig,
   type StoreConfig,
   serveConfig,
   storeCommandConfig,
@@ -58,6 +66,11 @@ Process roles (one image, three resources):
 Control Store:
   control-store migrate           apply and verify the Control Store bundles (login exdb_migrate)
   control-store status            schema state, read-only (a process login)
+  control-store inspect-dump --input <file> --output <new file> [--database <name>]
+                                  is a complete export (pg_dumpall, plain or gzip) whole; its row counts
+  control-store check-restore --dump-report <file> [--max-age-hours <n>]
+                                  proves a restored export on a throwaway server; use it through
+                                  deploy/check-control-store-dump.sh
   control-store bootstrap-sql --credentials-file <new file> [--database <name>] [--output <new file>]
 
 Keyring:
@@ -278,6 +291,43 @@ async function controlStore(
       const status = await schemaStatus(config, commandRuntime(io, config, config.logLevel))
       json(io, status)
       return status.status === 'current' ? 0 : 1
+    }
+    case 'inspect-dump': {
+      const f = flags(rest, ['--input', '--output', '--database'])
+      plainCommandConfig(io.env)
+      const input = f.get('--input')
+      const output = f.get('--output')
+      if (input === undefined || output === undefined) {
+        throw new UsageError('inspect-dump')
+      }
+      const report = await inspectDumpFile(input, f.get('--database'))
+      await writeSecretFile(output, `${JSON.stringify(report)}\n`)
+      for (const problem of report.problems) {
+        io.stderr(`exponetdb: ${problem}: ${describeDumpProblem(problem)}\n`)
+      }
+      return report.problems.length === 0 ? 0 : 1
+    }
+    case 'check-restore': {
+      const f = flags(rest, ['--dump-report', '--max-age-hours'])
+      const config = restoreCheckConfig(io.env)
+      const file = f.get('--dump-report')
+      const maxAge = f.get('--max-age-hours') ?? String(DEFAULT_MAX_AGE_HOURS)
+      if (file === undefined || !/^[1-9]\d{0,5}$/.test(maxAge)) {
+        throw new UsageError('check-restore')
+      }
+      const dump = parseDumpReport(await readFile(file, 'utf8'))
+      if (dump === undefined) {
+        throw new UsageError('--dump-report')
+      }
+      const report = await checkRestore(config, dump, {
+        maxAgeHours: Number(maxAge),
+        nowMs: Date.now(),
+      })
+      json(io, report)
+      for (const finding of report.findings) {
+        io.stderr(`exponetdb: ${finding.code}: ${finding.message}\n`)
+      }
+      return report.result === 'passed' ? 0 : 1
     }
     case 'bootstrap-sql': {
       const f = flags(rest, ['--credentials-file', '--database', '--output'])

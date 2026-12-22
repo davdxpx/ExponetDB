@@ -44,10 +44,12 @@ export {
   type KeyringStatus,
   keyringStatus,
   type NewSecret,
+  openEverySecret,
   type RewrapResult,
   readSecret,
   registerActiveKey,
   rewrapBatch,
   type SecretRef,
+  type UnreadableSecret,
   type WriteOptions,
 } from './store.ts'

@@ -75,6 +75,24 @@ export class ServerContainer {
     )
   }
 
+  /** Saves a database as it is now, with its grants and settings, to a file in the container. */
+  async save(database: string, file: string): Promise<void> {
+    await docker(
+      ...['exec', '-u', 'postgres', this.#name, 'pg_dump', '-U', 'postgres'],
+      ...['--create', '-f', file, database],
+    )
+  }
+
+  /** Deletes a database under its users, then builds it again from a saved file. */
+  async loseAndRestore(database: string, file: string): Promise<void> {
+    await this.sql('postgres', `DROP DATABASE "${database}" WITH (FORCE)`)
+    await docker(
+      ...['exec', '-u', 'postgres', this.#name, 'psql', '-X', '-q', '-U', 'postgres'],
+      ...['-v', 'ON_ERROR_STOP=1', '-d', 'postgres', '-o', '/dev/null', '-f', file],
+    )
+    await docker('exec', this.#name, 'rm', '-f', file)
+  }
+
   /** Moves a database onto the small file system. Every connection to it is dropped. */
   async moveToSmallDisk(database: string): Promise<void> {
     await docker('exec', '-u', 'postgres', this.#name, 'mkdir', '-p', `${SMALL}/drill`)
