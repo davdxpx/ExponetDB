@@ -938,7 +938,7 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
       )}.`,
       consequence: 'If a database fails now, nobody is told.',
       nextStep:
-        'Read the log of the role "worker" where ExponetDB is deployed; it names what stops the task health.sample. Then restart its container.',
+        'Read the log of the role "worker" where ExponetDB is deployed; it names what stops the task health.sample, or for each database why health.sample_failed. Then restart its container.',
     })
   } else if (facts.databases.length > 0 && !sampling) {
     hold('database_unwatched', 'all')
@@ -1130,35 +1130,37 @@ function databaseWords(
     case 'away':
       return {
         severity: 'critical',
-        title: `The database ${path} cannot be reached.',
-        cause: 'Every attempt since ${since} failed: no connection comes about, or no usable answer.',
-        consequence: 'Applications that use it most likely fail too. ExponetDB can neither watch nor change it.`,
+        title: `The database ${path} cannot be reached.`,
+        cause: `Every attempt since ${since} failed: no connection comes about, or no usable answer.`,
+        consequence:
+          'Applications that use it most likely fail too. ExponetDB can neither watch nor change it.',
         nextStep:
           'Check that the server and PostgreSQL on it run and accept connections, that the network to them works and that the database still exists under its name. The log of PostgreSQL tells more.',
       }
     case 'login':
       return {
         severity: 'critical',
-        title: `ExponetDB cannot log in to the database ${path}.',
-        cause: 'Every attempt since ${since} ended at the login. Mostly the password of a role of ExponetDB was changed, the role is gone or has become a superuser, or pg_hba.conf does not let it in.',
-        consequence: 'ExponetDB can neither watch nor change it. Applications may still reach it.`,
+        title: `ExponetDB cannot log in to the database ${path}.`,
+        cause: `Every attempt since ${since} ended at the login. Mostly the password of a role of ExponetDB was changed, the role is gone or has become a superuser, or pg_hba.conf does not let it in.`,
+        consequence: 'ExponetDB can neither watch nor change it. Applications may still reach it.',
         nextStep:
           'Look at the roles of ExponetDB in PostgreSQL and into its log for the reason. If it is the password, open Infrastructure, Clusters, choose the cluster and set the passwords of the roles of ExponetDB again.',
       }
     case 'certificate':
       return {
         severity: 'critical',
-        title: `There is no trusted encrypted connection to the database ${path}.',
-        cause: 'Every attempt since ${since} ended at the encryption (TLS): PostgreSQL has it turned off, or its certificate has expired, is for another address or comes from an unknown issuer.',
-        consequence: 'ExponetDB can neither watch nor change it. Applications that check the certificate most likely fail too.`,
+        title: `There is no trusted encrypted connection to the database ${path}.`,
+        cause: `Every attempt since ${since} ended at the encryption (TLS): PostgreSQL has it turned off, or its certificate has expired, is for another address or comes from an unknown issuer.`,
+        consequence:
+          'ExponetDB can neither watch nor change it. Applications that check the certificate most likely fail too.',
         nextStep:
           'Check on the server that ssl is on in PostgreSQL, and whether its certificate is still valid and is for the registered address.',
       }
     case 'path':
       return {
         severity: 'critical',
-        title: `One of the ways to the database ${path} does not work.',
-        cause: 'Since ${since} at least one of the registered addresses cannot be reached, while another one can.`,
+        title: `One of the ways to the database ${path} does not work.`,
+        cause: `Since ${since} at least one of the registered addresses cannot be reached, while another one can.`,
         consequence: 'Applications that use this address fail, although PostgreSQL itself runs.',
         nextStep:
           'Open the database in the Web App: Health names the address. Then look at what stands behind it, mostly a connection pooler.',
@@ -1166,8 +1168,8 @@ function databaseWords(
     case 'partial':
       return {
         severity: 'critical',
-        title: `The database ${path} answers only in part.',
-        cause: 'Since ${since} simple queries work and queries with parameters (the extended protocol) fail, through at least one address.`,
+        title: `The database ${path} answers only in part.`,
+        cause: `Since ${since} simple queries work and queries with parameters (the extended protocol) fail, through at least one address.`,
         consequence: 'Most applications use queries with parameters and fail there.',
         nextStep:
           'Open the database in the Web App: Health names the address. If a connection pooler stands behind it, restart the pooler.',
@@ -1175,8 +1177,8 @@ function databaseWords(
     case 'replaced':
       return {
         severity: 'critical',
-        title: `Behind the address of ${path} is not the registered database.',
-        cause: 'Since ${since} what answers there does not have the identity of the registered database.`,
+        title: `Behind the address of ${path} is not the registered database.`,
+        cause: `Since ${since} what answers there does not have the identity of the registered database.`,
         consequence:
           'ExponetDB changes nothing there any more. Applications may be writing to the wrong database.',
         nextStep:
@@ -1185,8 +1187,8 @@ function databaseWords(
     case 'unverified':
       return {
         severity: 'warning',
-        title: `ExponetDB cannot tell whether the database ${path} is still the registered one.',
-        cause: 'Since ${since} the mark that ExponetDB left there cannot be read. Mostly a permission of its observer role is missing.`,
+        title: `ExponetDB cannot tell whether the database ${path} is still the registered one.`,
+        cause: `Since ${since} the mark that ExponetDB left there cannot be read. Mostly a permission of its observer role is missing.`,
         consequence: 'ExponetDB stops its changes there, because it could be another database.',
         nextStep:
           'Check that the observer role may use the schema exponetdb in the database and read its tables. If writes are stopped then, resume them under Configuration.',
@@ -1194,8 +1196,8 @@ function databaseWords(
     case 'connections':
       return {
         severity: 'critical',
-        title: `PostgreSQL on ${clusterName} has almost no free connections left.',
-        cause: 'Since ${since} at least 90 % of the connections it allows are taken.`,
+        title: `PostgreSQL on ${clusterName} has almost no free connections left.`,
+        cause: `Since ${since} at least 90 % of the connections it allows are taken.`,
         consequence:
           'When none is left, applications are turned away with an error, for every database there.',
         nextStep:
@@ -1213,17 +1215,17 @@ function databaseWords(
     case 'unwatched':
       return {
         severity: 'warning',
-        title: `ExponetDB cannot watch the database ${path}.',
-        cause: 'Since ${since} it has no usable address or no login for it.',
-        consequence: 'If this database fails, nobody is told.`,
+        title: `ExponetDB cannot watch the database ${path}.`,
+        cause: `Since ${since} it has no usable address or no login for it.`,
+        consequence: 'If this database fails, nobody is told.',
         nextStep:
           'Open Infrastructure, Clusters and choose the cluster: it needs an address and the password of the observer role.',
       }
     case 'unread':
       return {
         severity: 'warning',
-        title: `ExponetDB sees the database ${path} only in part.',
-        cause: 'Since ${since} it answers, but the connections in use, the limits or the identity cannot be read.`,
+        title: `ExponetDB sees the database ${path} only in part.`,
+        cause: `Since ${since} it answers, but the connections in use, the limits or the identity cannot be read.`,
         consequence:
           'Nobody is told when the connections or the transaction numbers run out there.',
         nextStep:
@@ -1232,9 +1234,9 @@ function databaseWords(
     case 'unsampled':
       return {
         severity: 'warning',
-        title: `ExponetDB fails to look at the database ${path}.',
-        cause: 'There has been no result since ${since}, although it looks at other databases.',
-        consequence: 'If this database fails, nobody is told.`,
+        title: `ExponetDB fails to look at the database ${path}.`,
+        cause: `There has been no result since ${since}, although it looks at other databases.`,
+        consequence: 'If this database fails, nobody is told.',
         nextStep:
           'Read the log of the role "worker" where ExponetDB is deployed: health.sample_failed names the database and the reason.',
       }

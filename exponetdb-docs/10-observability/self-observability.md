@@ -434,6 +434,7 @@ nothing of ExponetDB.
   begins the count anew. Health in the Web App shows it.
 - When the connections run out completely, the database can no longer be reached either; that is a
   second alert, and the first one stays open.
+- The Web App lists 100 open alerts, the critical ones first, and each is acknowledged by itself.
 - When a server or a pooler hangs and does not refuse, the attempts through it take up the few
   connections ExponetDB allows itself per cluster. With five and more databases there, one that
   still works through another address can then count as away.
