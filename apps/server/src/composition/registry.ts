@@ -483,7 +483,8 @@ export function observationTasks(
         plan: { policy: accept.policy, execution: options.execution ?? EXECUTION_OFF },
         accept,
       })
-      for (const refused of pass.refused) logger.warn('backups.scheduled_drill_refused', { ...refused })
+      for (const refused of pass.refused)
+        logger.warn('backups.scheduled_drill_refused', { ...refused })
       for (const { clusterId, error } of pass.failed) {
         logger.warn('backups.scheduled_drill_failed', { clusterId, ...describeError(error) })
       }
