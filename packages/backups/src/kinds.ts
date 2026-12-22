@@ -778,6 +778,9 @@ abstract class RunKind implements OperationKind {
       'backups.kind.run.others_wait',
       `SELECT 1 AS one FROM operations.operations o
         WHERE (o.state = 'queued' AND o.actor_kind <> 'system'
+               -- Its worker is gone: it goes on where it stopped.
+               OR o.state IN ('running', 'verifying') AND o.actor_kind <> 'system'
+                 AND o.lease_expires_at IS NOT NULL
                OR o.state = 'needs_attention' AND EXISTS (
                  SELECT 1 FROM recovery.verification_retries r
                   WHERE r.operation_id = o.operation_id AND r.started_at IS NULL))
@@ -801,7 +804,11 @@ abstract class RunKind implements OperationKind {
     c: Body,
   ): Promise<JsonObject | 'aborted' | 'gone'> {
     const canceled = await this.job(ctx, 'run.cancel@1', { runId: c.text('runId') })
-    if (canceled.end !== 'succeeded') return ctx.signal.aborted ? 'aborted' : 'gone'
+    // Without an answer one more look: the run may have ended, by the cancel or by itself.
+    if (canceled.end !== 'succeeded') {
+      const end = ctx.signal.aborted ? 'aborted' : await this.observe(ctx, c, -1, false)
+      return end === 'wanted' ? 'gone' : end
+    }
     const { rows } = await this.d.store.query(
       'backups.kind.run.running_for',
       `SELECT (extract(epoch FROM clock_timestamp() - started_at) * 1000)::float8 AS ms FROM backups.runs WHERE run_id = $1`,
@@ -814,7 +821,8 @@ abstract class RunKind implements OperationKind {
   /**
    * Whether this operation asked its own run to stop before its limit, for an operation that
    * waited: how the run ended then says nothing about the backup. A cancel whose answer was lost
-   * counts, because it may have stopped the run. Read from the records, so that a worker that
+   * counts, because it may have stopped the run; one the node never got or refused did not, so a
+   * run that ended as failed beside it failed by itself. Read from the records, so that a worker that
    * takes the verification over sees it too. The engine reports such a run as failed.
    */
   protected async gaveWay(
@@ -826,20 +834,25 @@ abstract class RunKind implements OperationKind {
     if (status !== 'gone' && status['state'] === 'succeeded') return false
     const { rows } = await this.d.store.query(
       'backups.kind.run.gave_way',
-      `SELECT j.job_id FROM nodes.jobs j JOIN backups.runs r ON r.run_id = $2
+      `SELECT j.job_id, j.first_dispatched_at IS NOT NULL AS sent FROM nodes.jobs j JOIN backups.runs r ON r.run_id = $2
         WHERE j.operation_id = $1 AND j.capability = 'run.cancel@1'
           AND j.created_at < r.started_at + $3::float8 * interval '1 millisecond'
-        ORDER BY j.created_at LIMIT 1`,
+        ORDER BY j.created_at`,
       [ctx.operationId, c.text('runId'), this.observeLimit(ctx, c)],
     )
-    // The first one decides: a later one finds the run ended, by the first.
-    const jobId = rows[0]?.text('job_id')
-    if (jobId === undefined) return false
-    const end = await judgedEnd(this.d, jobId, 'run.cancel@1')
-    return !(
-      end?.end === 'succeeded' &&
-      ['already_finished', 'not_found'].includes(String(end.result['state']))
-    )
+    // Nobody saw the run end.
+    if (status === 'gone') return rows.length > 0
+    // The first one that may have reached the run decides: a later one finds it ended by the first.
+    for (const row of rows) {
+      if (!row.bool('sent')) continue
+      const end = await judgedEnd(this.d, row.text('job_id'), 'run.cancel@1')
+      if (end?.end === 'rejected') continue
+      return !(
+        end?.end === 'succeeded' &&
+        ['already_finished', 'not_found'].includes(String(end.result['state']))
+      )
+    }
+    return false
   }
 
   protected observeLimit(_ctx: ExecutionContext, c: Body): number {
@@ -1950,9 +1963,14 @@ abstract class RestoreRunKind extends RunKind {
     }
     const passed = allPassed && discarded
     // What a finished check found stays found.
-    const found = nodeChecks.some(
-      (k) => ['amcheck', 'row_counts'].includes(String(k['check'])) && k['outcome'] === 'failed',
-    )
+    const found =
+      (replayShort && reached !== null) ||
+      nodeChecks.some(
+        (k) =>
+          ['recovery_target_reached', 'amcheck', 'row_counts', 'census'].includes(
+            String(k['check']),
+          ) && k['outcome'] === 'failed',
+      )
     const gaveWay = !found && (await this.gaveWay(ctx, c, status))
     const outcome = passed ? 'passed' : gaveWay ? 'aborted' : 'failed'
     const recorded = await this.d.store.transaction('backups.kind.drill.outcome', async (tx) => {

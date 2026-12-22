@@ -680,15 +680,22 @@ func (e *engineRun) amcheck(ctx context.Context, port int) (string, string) {
 		return "error", "the databases cannot be listed"
 	}
 	checked, failed, missing, skipped := 0, 0, 0, 0
+	// What was found before a check that stopped stays found.
+	stopped := func(why string) (string, string) {
+		if failed > 0 {
+			return "failed", fmt.Sprintf("%d of %d indexes failed bt_index_check, then %s", failed, checked, why)
+		}
+		return "error", why
+	}
 	for _, db := range dbs {
 		c, err := e.connect(ctx, port, db)
 		if err != nil {
-			return "error", "a database cannot be reached"
+			return stopped("a database cannot be reached")
 		}
 		ext, err := c.Query(ctx, `SELECT n.nspname FROM pg_catalog.pg_extension x JOIN pg_catalog.pg_namespace n ON n.oid = x.extnamespace WHERE x.extname = 'amcheck'`)
 		if err != nil {
 			_ = c.Close()
-			return "error", "the extensions cannot be read"
+			return stopped("the extensions cannot be read")
 		}
 		if len(ext.Each()) == 0 {
 			missing++
@@ -707,7 +714,7 @@ func (e *engineRun) amcheck(ctx context.Context, port int) (string, string) {
 			  AND p.probin = '$libdir/amcheck' AND p.proargtypes = '2205'::pg_catalog.oidvector`)
 		if err != nil || len(own.Each()) != 1 || own.Each()[0].Int("n") != 1 {
 			_ = c.Close()
-			return "error", "bt_index_check is not the amcheck extension's C function"
+			return stopped("bt_index_check is not the amcheck extension's C function")
 		}
 		// Comparing entries calls the operator class's support functions. Only PostgreSQL's own and an
 		// installed extension's C functions are called, never a restored one. Arrays, records and
@@ -736,7 +743,7 @@ func (e *engineRun) amcheck(ctx context.Context, port int) (string, string) {
 			ORDER BY 1 LIMIT 100000`)
 		if err != nil {
 			_ = c.Close()
-			return "error", "the indexes cannot be listed"
+			return stopped("the indexes cannot be listed")
 		}
 		for _, r := range idx.Each() {
 			if r.Bool("restored") {
@@ -748,7 +755,7 @@ func (e *engineRun) amcheck(ctx context.Context, port int) (string, string) {
 				// A server or a statement that was stopped says nothing about the index.
 				if !errors.As(err, &pe) || strings.HasPrefix(pe.Code, "57") {
 					_ = c.Close()
-					return "error", "the index check was interrupted"
+					return stopped("the index check was interrupted")
 				}
 				failed++
 			}

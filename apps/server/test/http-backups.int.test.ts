@@ -1348,7 +1348,7 @@ describe('backups through REST, the worker and a simulated node', () => {
     await db.asSuperuser(async (c) => {
       await c.query('SET session_replication_role = replica')
       await c.query(
-        `UPDATE operations.operations SET created_at = created_at - interval '2 days' WHERE kind = 'restore.drill'`,
+        `UPDATE operations.operations SET created_at = created_at - interval '3 days' WHERE kind = 'restore.drill'`,
       )
     })
     expect(await drillPass(night)).toBeUndefined()
@@ -1582,6 +1582,31 @@ describe('backups through REST, the worker and a simulated node', () => {
     expect(await drillPass(systemClock.nowMs())).toBeUndefined()
     await drive()
     expect(await newestDrill(w.clusterId)).toMatchObject({ copy: 'discarded' })
+
+    // What a check found before stays found.
+    await later()
+    host.canceled = false
+    amcheckOutcome = 'failed'
+    await drillPass(night)
+    await asked()
+    amcheckOutcome = 'passed'
+    expect(await newestDrill(w.clusterId)).toMatchObject({ outcome: 'failed' })
+
+    // A run that failed while the node never got the cancel failed by itself.
+    await later()
+    host.canceled = false
+    await db.asSuperuser((c) =>
+      c.query(`CREATE SCHEMA way_test;
+        CREATE FUNCTION way_test.unsent() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN NEW.first_dispatched_at := NULL; RETURN NEW; END $$;
+        CREATE TRIGGER unsent BEFORE UPDATE ON nodes.jobs FOR EACH ROW
+          WHEN (NEW.capability = 'run.cancel@1' AND NEW.state = 'completed') EXECUTE FUNCTION way_test.unsent();
+        GRANT USAGE ON SCHEMA way_test TO PUBLIC`),
+    )
+    await drillPass(night)
+    await asked()
+    await db.asSuperuser((c) => c.query('DROP SCHEMA way_test CASCADE'))
+    expect(await newestDrill(w.clusterId)).toMatchObject({ outcome: 'failed' })
 
     // Not for an operation that waits for a third one: it would not start any sooner.
     await later()
