@@ -1654,7 +1654,7 @@ export const OperationFailureSchema = z
   })
   .meta({ id: 'OperationFailure' })
 
-/** Maturation AGT, additive: a queued operation waits behind one that only a person can move on. */
+/** Maturation AGT, additive: a queued operation waits behind one that a person (`person`) or the reconciliation (`operator`) moves on. */
 export const OperationBlockedBySchema = z
   .object({
     operationId: OperationIdSchema,
