@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { isDocsPath, needsHeavyJobs } from '../ci/changes.ts'
+import { isDocsPath, needsHeavyJobs, needsUpdateLab } from '../ci/changes.ts'
 
 /**
  * The structure of the workflows that the process relies on (pull-requests.md
@@ -46,7 +46,7 @@ describe('ci.yml', () => {
   const all = jobs(ci)
 
   it('has the expected jobs', () => {
-    expect([...all.keys()].sort()).toEqual([...ALWAYS, ...HEAVY, 'ci-ok'].sort())
+    expect([...all.keys()].sort()).toEqual([...ALWAYS, ...HEAVY, 'update-lab', 'ci-ok'].sort())
   })
 
   it('makes ci-ok depend on every other job and always run', () => {
@@ -61,6 +61,21 @@ describe('ci.yml', () => {
     // Only heavy jobs may be skipped, and only for documentation-only changes.
     expect(ok).toContain('changes|workflows|typescript|unit) ;;')
     expect(ok).toContain('if [ "$heavy" = false ]; then may_skip=true; fi')
+  })
+
+  it('skips the update lab only when nothing of the node agent changed', () => {
+    expect(all.get('update-lab')).toContain(
+      "needs: changes\n    if: needs.changes.outputs.agent == 'true'\n",
+    )
+    expect(all.get('changes')).toContain('agent: $' + '{{ steps.classify.outputs.agent }}')
+    const ok = all.get('ci-ok') ?? ''
+    expect(ok).toContain('update-lab) if [ "$agent" = false ]; then may_skip=true; fi ;;')
+    expect(ok).toContain(`agent="$(jq -r '.changes.outputs.agent // "true"'`)
+    expect(needsUpdateLab(['apps/web/src/a.ts', 'exponetdb-docs/a.md'])).toBe(false)
+    expect(needsUpdateLab(['apps/web/src/a.ts', 'agent/node/go.mod'])).toBe(true)
+    expect(needsUpdateLab(['.github/workflows/ci.yml'])).toBe(true)
+    expect(needsUpdateLab([])).toBe(true)
+    expect(readFileSync(`${ROOT}tooling/ci/changes.ts`, 'utf8')).toContain("'--name-only', '-z',")
   })
 
   it('skips only the heavy jobs, and only by the changes job', () => {
