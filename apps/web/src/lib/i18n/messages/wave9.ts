@@ -215,7 +215,7 @@ export const wave9Messages = {
   'wave9.protection.rto.fromDrill': 'From the drill that passed',
   'wave9.protection.pitr': 'Point-in-time window',
   'wave9.protection.pitr.none': 'No continuous window',
-  'wave9.protection.lastVerified': 'Last backup with checked files',
+  'wave9.protection.lastVerified': 'Last physical backup checked',
   'wave9.protection.lastVerified.none': 'None checked',
   'wave9.protection.drill': 'Restore drills',
   'wave9.protection.drill.passed': 'Passed within the cadence',
@@ -227,7 +227,7 @@ export const wave9Messages = {
   'wave9.reason.noRepository': 'No backup repository is registered.',
   'wave9.reason.repositoryUnreadable': 'A repository could not be read.',
   'wave9.reason.catalogStale': 'The catalog mirror is out of date.',
-  'wave9.reason.noVerifiedBackup': 'No backup has checked files.',
+  'wave9.reason.noVerifiedBackup': 'No physical backup has checked files.',
   'wave9.reason.walArchiveFailing': 'WAL archiving is failing.',
   'wave9.reason.walGap': 'The archived WAL has a gap.',
   'wave9.reason.rpoAboveObjective': 'The recovery point is above its objective.',
@@ -261,7 +261,7 @@ export const wave9Messages = {
   'wave9.verify': 'Verify',
   'wave9.verify.title': 'Verify this backup',
   'wave9.verify.body':
-    "The engine's verify command checks the files of the backup. Only a restore drill proves that it can be restored.",
+    'The files of the backup are read and checked. Only a restore drill proves that it can be restored.',
   'wave9.verify.action': 'Start verification',
   'wave9.verify.started':
     'Verification started. The files count as checked only after the run passed.',
