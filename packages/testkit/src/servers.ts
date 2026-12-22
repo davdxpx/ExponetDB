@@ -282,8 +282,8 @@ SELECT NULL, NULL, 'client backends: ' || (SELECT count(*) FROM a) || ' of ' || 
  WHERE (SELECT count(*) FROM a) >= usable * 0.6`
 
 /**
- * Waits until no session of the shared test server is near a health condition, for a test that
- * samples a target's health and asserts a state. The activity probe reads the whole server
+ * Waits until no session of the shared test server is near a health condition, for
+ * {@link withQuietServer}. The activity probe reads the whole server
  * (`pg_stat_activity` of every database), and the server is shared by every suite of a run: the
  * probe suites hold 60 sessions idle in a transaction and a lock wait for 11 s on purpose, the
  * migration suites hold table locks in open transactions, so a target sampled while they hold is
@@ -292,7 +292,7 @@ SELECT NULL, NULL, 'client backends: ' || (SELECT count(*) FROM a) || ' of ' || 
  * sample that starts right after it cannot see one. A server that stays busy past the deadline
  * fails the test with the sessions, never passes it.
  */
-export async function waitForQuietServer(s: TestServer, timeoutMs = 40_000): Promise<void> {
+async function waitForQuietServer(s: TestServer, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs
   await withSuperuser(s, 'postgres', async (c) => {
     for (;;) {
@@ -302,6 +302,56 @@ export async function waitForQuietServer(s: TestServer, timeoutMs = 40_000): Pro
         throw new Error(`PostgreSQL ${s.major} stayed busy: ${JSON.stringify(busy)}`)
       }
       await new Promise((r) => setTimeout(r, 250))
+    }
+  })
+}
+
+/** The advisory lock between {@link withQuietServer} and {@link withHealthCondition}. */
+export const SERVER_ACTIVITY_LOCK = 7_270_003
+
+/**
+ * Runs `fn` (a health sample whose state the test asserts) while no other suite holds a health
+ * condition on the shared test server. Waiting alone was not enough: a suite that keeps a session
+ * near a condition on purpose for longer than the wait (a `COPY` that must run past the 60 s of
+ * `stalled_sessions`) made the wait give up ("PostgreSQL 17 stayed busy", CI 2026-12-18), and a
+ * sample without the wait read `degraded` (`mcp-replay`, the same day). The suites that make such
+ * a condition say so ({@link withHealthCondition}, shared); this takes the lock exclusively, so it
+ * waits for them to end and none begins until `fn` has returned. Conditions no suite declared are
+ * still looked for, and fail the test by name after `quietMs`. Advisory locks are per database:
+ * the lock lives in each server's `postgres` database.
+ *
+ * The wait for the lock is as long as the longest declared condition (over 60 s), on either side:
+ * a test or hook that calls one of the two has a timeout of 240 s or more.
+ */
+export async function withQuietServer<T>(
+  s: TestServer,
+  fn: () => Promise<T>,
+  quietMs = 40_000,
+): Promise<T> {
+  return withSuperuser(s, 'postgres', async (c) => {
+    await acquireAdvisory(c, SERVER_ACTIVITY_LOCK)
+    try {
+      await waitForQuietServer(s, quietMs)
+      return await fn()
+    } finally {
+      await releaseAdvisory(c, SERVER_ACTIVITY_LOCK).catch(() => undefined)
+    }
+  })
+}
+
+/**
+ * Runs `fn`, which holds sessions of the shared test server in or near a health condition on
+ * purpose (idle in a transaction or waiting for a lock for more than 2 s, a statement running for
+ * more than 20 s, a large share of the connections). Several run at once; none runs while a suite
+ * samples a target's health ({@link withQuietServer}). Not reentrant: never nest the two.
+ */
+export async function withHealthCondition<T>(s: TestServer, fn: () => Promise<T>): Promise<T> {
+  return withSuperuser(s, 'postgres', async (c) => {
+    await acquireAdvisory(c, SERVER_ACTIVITY_LOCK, 'shared')
+    try {
+      return await fn()
+    } finally {
+      await releaseAdvisory(c, SERVER_ACTIVITY_LOCK, 'shared').catch(() => undefined)
     }
   })
 }

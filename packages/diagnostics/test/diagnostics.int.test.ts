@@ -22,7 +22,7 @@ import {
   serverFor,
   type TestServer,
   testTargets,
-  waitForQuietServer,
+  withQuietServer,
   withRolesHeld,
 } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -635,8 +635,9 @@ describe('health sampler', () => {
   })
 
   it('samples a healthy target on every path and records status and history', async () => {
-    await waitForQuietServer(pg17)
-    const o = await sampleTarget(healthDeps(), await fresh(target))
+    const o = await withQuietServer(pg17, async () =>
+      sampleTarget(healthDeps(), await fresh(target)),
+    )
     expect(o?.result.state).toBe('healthy')
     const status = (await readStatuses(h.serve, [target.targetId])).get(target.targetId)
     const view = targetHealthView(await fresh(target), status)
@@ -670,7 +671,7 @@ describe('health sampler', () => {
       [target.targetId],
     )
     expect(rows[0]?.int('n')).toBeGreaterThan(0)
-  })
+  }, 240_000)
 
   it('never shows a target as healthy when a pooler path passes SELECT 1 but hangs parameterized queries', async () => {
     proxy.setMode({ kind: 'pass' })
@@ -692,8 +693,9 @@ describe('health sampler', () => {
         : ''
     proxy.setMode({ kind: 'hang_extended' })
     try {
-      await waitForQuietServer(pg17)
-      const o = await sampleTarget(healthDeps({ probeDeadlineMs: 800 }), await fresh(target))
+      const o = await withQuietServer(pg17, async () =>
+        sampleTarget(healthDeps({ probeDeadlineMs: 800 }), await fresh(target)),
+      )
       expect(o?.result.state).toBe('unhealthy')
       expect(o?.result.conditions).toEqual([
         expect.objectContaining({ condition: 'extended_protocol_failing', endpointId: poolerId }),
@@ -710,7 +712,7 @@ describe('health sampler', () => {
       )
       expect(retired.operation.state).toBe('succeeded')
     }
-  })
+  }, 240_000)
 
   it('never records a health time later than the database clock (a worker clock running ahead)', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
@@ -767,18 +769,20 @@ describe('health sampler', () => {
     }
     const live = await listSessions(snapshotDeps(), await fresh(target))
     expect(live).toMatchObject({ source: 'live', truncated: false })
-    await waitForQuietServer(pg17)
-    const back = await sampleTarget(healthDeps(), await fresh(target))
+    const back = await withQuietServer(pg17, async () =>
+      sampleTarget(healthDeps(), await fresh(target)),
+    )
     expect(back?.result.state).toBe('healthy')
-  })
+  }, 240_000)
 
   it('suspends a target whose marker is gone through the Operations Engine, once, with a critical finding', async () => {
     const other = await registerTarget('qa', 'diag_qa')
     await runAsSuperuser(pg17, other.placement?.databaseName ?? '', [
       'DROP SCHEMA exponetdb CASCADE',
     ])
-    await waitForQuietServer(pg17)
-    const o = await sampleTarget(healthDeps(), await fresh(other))
+    const o = await withQuietServer(pg17, async () =>
+      sampleTarget(healthDeps(), await fresh(other)),
+    )
     expect(o).toMatchObject({ suspensionRequested: true, result: { state: 'suspended' } })
     // A second sample before the worker ran plans nothing new.
     await sampleTarget(healthDeps(), await fresh(other))
@@ -799,7 +803,7 @@ describe('health sampler', () => {
     // Sampling continues for a suspended target and plans nothing more.
     const again = await sampleTarget(healthDeps(), suspended)
     expect(again).toMatchObject({ suspensionRequested: false, result: { state: 'suspended' } })
-  })
+  }, 240_000)
 
   it('creates sample partitions ahead and drops expired ones only within retention bounds', async () => {
     const r = await maintainSamplePartitions(h.worker, 14)

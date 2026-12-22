@@ -1,3 +1,4 @@
+export { cpuTime } from './cpu-time.ts'
 export {
   type ClusterGlobalHistory,
   clusterGlobalHistory,
@@ -59,9 +60,10 @@ export {
   testTargets,
   testTls,
   uniqueDatabaseName,
-  waitForQuietServer,
   withClusterGlobalsFrozen,
   withClusterTurn,
+  withHealthCondition,
+  withQuietServer,
   withStatementStatistics,
   withSuperuser,
 } from './servers.ts'
