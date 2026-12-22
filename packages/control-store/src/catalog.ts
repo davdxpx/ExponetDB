@@ -59,6 +59,16 @@ const REACH = [
   .map((role) => `'${role}'`)
   .join(', ')
 
+/** Settings that, stored on a role, switch triggers off or load code at its login. */
+const LOGIN_SETTINGS = [
+  'session_replication_role',
+  'session_preload_libraries',
+  'local_preload_libraries',
+  'role',
+]
+  .map((name) => `'${name}'`)
+  .join(', ')
+
 const QUERIES: readonly string[] = [
   // Roles. A verifier is only said to exist and to be SCRAM; `pg_authid` needs a superuser.
   `SELECT 'role ' || a.rolname || ': login=' || a.rolcanlogin || ' createdb=' || a.rolcreatedb
@@ -86,9 +96,18 @@ const QUERIES: readonly string[] = [
      FROM pg_catalog.pg_db_role_setting s, LATERAL unnest(s.setconfig) AS c(value)
     WHERE s.setdatabase IN (0, (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database()))
       AND (s.setrole = 0 OR s.setrole IN (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname IN (${ROLES})))`,
+  `SELECT 'platform role ' || r.rolname || ' logs in with ' || c.value AS line
+     FROM pg_catalog.pg_db_role_setting s JOIN pg_catalog.pg_roles r ON r.oid = s.setrole,
+          LATERAL unnest(s.setconfig) AS c(value)
+    WHERE s.setdatabase IN (0, (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database()))
+      AND r.rolname NOT IN (${ROLES}) AND lower(split_part(c.value, '=', 1)) IN (${LOGIN_SETTINGS})`,
+  // ALTER SYSTEM takes effect for every role at the next reload. `pg_dumpall` never writes it.
+  // The name only: a value may hold a password.
+  `SELECT 'server setting ' || f.name || ' stored with ALTER SYSTEM' AS line
+     FROM pg_catalog.pg_file_settings f WHERE f.sourcefile ~ 'postgresql\\.auto\\.conf$'`,
   // The right to change a setting only superusers may (it can switch off triggers).
   `SELECT 'parameter ' || p.parname || ' may be changed: ' || CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE ${ROLE('a.grantee')} END
-          || ':' || a.privilege_type AS line
+          || ':' || a.privilege_type || CASE WHEN a.is_grantable THEN '*' ELSE '' END AS line
      FROM pg_catalog.pg_parameter_acl p, pg_catalog.aclexplode(p.paracl) a
     WHERE a.grantee = 0 OR NOT (SELECT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.oid = a.grantee)`,
   `SELECT 'database: owner=' || ${ROLE('d.datdba')} || ' encoding=' || pg_catalog.pg_encoding_to_char(d.encoding)

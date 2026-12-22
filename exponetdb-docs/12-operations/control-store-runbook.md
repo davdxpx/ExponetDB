@@ -131,7 +131,10 @@ line with its reason.
 - It needs free disk for about twice the unpacked dump.
 - Roles of the platform are listed, not judged. A right of theirs that reaches
   the store (a grant in it, a role that reads everything, a superuser role), an additional extension or another setting for every role is a
-  difference and fails.
+  difference and fails. So do a server setting stored with `ALTER SYSTEM`
+  (`pg_dumpall` never writes one), a setting that switches triggers off or
+  loads code when any role logs in, and any `GRANT ... ON PARAMETER`, also a
+  harmless one to a platform role.
 - **Not proven by it:** that nobody took lines out of the file after it was
   made (a gzip notices damage, a plain file does not; note the checksum when
   the dump is made and pass it with `--sha256`), that the dump can be fetched from the off-host store
