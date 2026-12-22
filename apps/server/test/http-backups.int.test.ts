@@ -1617,11 +1617,11 @@ describe('backups through REST, the worker and a simulated node', () => {
     }
     drillKind.d.statusPollMs = 50
     const cancels = () => host.calls.filter((call) => call === 'run.cancel@1').length
-    const before = cancels()
+    const cancelsBefore = cancels()
     await drillPass(night)
     await drive()
     delete drillKind.d.statusPollMs
-    expect(cancels()).toBe(before)
+    expect(cancels()).toBe(cancelsBefore)
     expect(await newestDrill(w.clusterId)).toMatchObject({ state: 'succeeded', outcome: 'passed' })
     await db.asSuperuser(async (c) => {
       await c.query('SET session_replication_role = replica')
