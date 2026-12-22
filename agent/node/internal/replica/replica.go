@@ -486,8 +486,12 @@ func (m *Member) Promote(ctx context.Context, epoch int64, end Position, slot st
 		return Promotion{}, ErrSuperseded
 	}
 	connect, step := m.standing, actionPromote
-	if rec.Action == actionRepromote {
-		// Cut short while it was taken back: it may be down without the signal.
+	switch rec.Action {
+	case actionPromote, actionHold:
+		// Its promotion may have ended in a crash: down, and without the signal.
+		// It has not been fenced since, so nobody else was promoted.
+		connect = m.start
+	case actionRepromote:
 		connect, step = m.start, actionRepromote
 	}
 	c, err := connect(ctx)
@@ -696,7 +700,8 @@ func (m *Member) Hold(ctx context.Context, epoch int64) (Held, error) {
 // ----- slots and follow -----
 
 // EnsureSlot creates the physical replication slot a standby reads through,
-// with its WAL reserved from now on.
+// with its WAL reserved from now on, on a primary. It serves a standby that is
+// created or rebuilt; a switchover makes its slot in Promote.
 func (m *Member) EnsureSlot(ctx context.Context, epoch int64, slot string) error {
 	unlock, err := m.lock(ctx)
 	if err != nil {
@@ -718,6 +723,12 @@ func (m *Member) EnsureSlot(ctx context.Context, epoch int64, slot string) error
 		return err
 	}
 	defer c.Close()
+	// A late order must not leave a slot on a standby: nobody would drop it.
+	if s, err := readState(ctx, c); err != nil {
+		return err
+	} else if s.InRecovery {
+		return ErrNotPrimary
+	}
 	return ensureSlot(ctx, c, slot)
 }
 
@@ -782,7 +793,8 @@ func (m *Member) Follow(ctx context.Context, epoch int64, up Upstream, p Promoti
 		return err
 	}
 	defer unlock()
-	if _, err := m.known(epoch, actionFollow); err != nil {
+	begun, err := m.known(epoch, actionFollow)
+	if err != nil {
 		return err
 	}
 	content, err := up.render()
@@ -821,6 +833,16 @@ func (m *Member) Follow(ctx context.Context, epoch int64, up Upstream, p Promoti
 	if err := m.enter(epoch, actionFollow); err != nil {
 		return err
 	}
+	rows, err := c.Query(ctx, `SELECT pg_catalog.current_setting('recovery_target_timeline') = 'latest' AS latest,
+		EXISTS (SELECT FROM pg_catalog.pg_stat_wal_receiver WHERE status = 'streaming' AND received_tli = $1::int4) AS there`,
+		strconv.FormatInt(p.Timeline, 10))
+	if err != nil {
+		return err
+	}
+	// Only a start changes the timeline a server follows when it was started to
+	// stay on its own, or when an attempt that broke off left it looking for one
+	// that never began.
+	restart := !rows.Each()[0].Bool("latest") || begun && !rows.Each()[0].Bool("there")
 	// Only a connection made now proves anything: an old one may have been
 	// silent for a while, and everything up to p.LSN replayed long ago.
 	if err := m.disconnect(ctx, c); err != nil {
@@ -832,16 +854,11 @@ func (m *Member) Follow(ctx context.Context, epoch int64, up Upstream, p Promoti
 	if err := dropSlots(ctx, c); err != nil {
 		return err
 	}
-	rows, err := c.Query(ctx, `SELECT pg_catalog.current_setting('recovery_target_timeline') AS v`)
-	if err != nil {
-		return err
-	}
-	if rows.Each()[0].Text("v") == "latest" {
+	if !restart {
 		if err := c.Exec(ctx, `SELECT pg_catalog.pg_reload_conf()`); err != nil {
 			return err
 		}
 	} else {
-		// It was started to stay on its own timeline; only a start changes that.
 		if err := m.Server.Stop(ctx); err != nil {
 			return fmt.Errorf("replica: stop the standby: %w", err)
 		}

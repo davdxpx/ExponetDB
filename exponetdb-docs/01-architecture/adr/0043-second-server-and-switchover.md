@@ -23,8 +23,8 @@ away. Three facts of ExponetDB make the usual answers unfit:
 - An order to a host can be lost, its answer can be lost, and it can arrive
   late: a signed job stays valid for minutes. "No answer" therefore never
   means "did not happen", and "asked again" may mean "happens twice".
-- systemd starts PostgreSQL again after a crash or a reboot, without asking
-  anyone.
+- systemd starts PostgreSQL again after a reboot, without asking anyone, and
+  after a crash if the unit says so. Neither may be relied on or ruled out.
 
 ## Decision
 
@@ -131,7 +131,9 @@ refuses every step.
 A step may also end between stopping and starting a server. Its repetition
 starts the server again, but only one that comes up as a standby, one whose
 fence had begun, or one whose own promotion may be unfinished. Any other stopped
-server may be a primary, and no step starts it.
+server may be a primary, and no step starts it. A repeated Follow restarts a
+standby that does not stream on the new timeline: an attempt that broke off can
+leave it looking for a timeline that never began.
 
 The epoch file is read strictly. Under
 [ADR-0042 §6](./0042-agent-updates-through-exponetdb.md#6-what-has-to-hold-so-that-the-return-works)

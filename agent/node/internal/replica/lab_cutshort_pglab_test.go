@@ -82,6 +82,90 @@ func crashInPromotion(t *testing.T, ctx context.Context, n *node, end Position, 
 	}
 }
 
+// The server goes down inside its promotion and nobody starts it again: the
+// repeated promotion does, also after Hold found it promoted.
+func TestPglabDownAfterACrashInThePromotion(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		t.Run(fmt.Sprintf("held_%v", held), func(t *testing.T) {
+			p, a, b, ctx := labPair(t)
+			end, err := a.member.Fence(ctx, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			crashInPromotion(t, ctx, b, end, true)
+			p.acked = []string{"between"}
+			e := int64(2)
+			if held {
+				if h, err := b.member.Hold(ctx, 3); err != nil || !h.Promoted {
+					t.Fatalf("held: %+v %v", h, err)
+				}
+				e = 4
+			}
+			b.down.Lock()
+			err = b.stop(ctx, "immediate")
+			b.down.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			promo, err := b.member.Promote(ctx, e, end, slotOf(a))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := a.member.Follow(ctx, e, p.upstream(b, a), promo); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.check(b, a); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// The first attempt to follow broke off with the history of a timeline that
+// never began, and without the one after it. The repeated attempt gets through.
+func TestPglabFollowsPastATimelineThatNeverBegan(t *testing.T) {
+	p, a, b, ctx := labPair(t)
+	end, err := a.member.Fence(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crashInPromotion(t, ctx, b, end, true)
+	p.acked = []string{"between"}
+	promo, err := b.member.Promote(ctx, 2, end, slotOf(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := a.dir + "/data/pg_wal/00000002.history"
+	if err := os.WriteFile(name, []byte("1\t"+end.LSN.String()+"\tno recovery target specified\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(name, int(a.cred.Uid), int(a.cred.Gid)); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		log, err := os.ReadFile(a.dir + "/server.log")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(log), "new target timeline is 2") {
+			break
+		}
+		if err := pause(ctx); err != nil {
+			t.Fatal("the lab's server does not look for the timeline that never began")
+		}
+	}
+	follow := func(ctx context.Context) error { return a.member.Follow(ctx, 2, p.upstream(b, a), promo) }
+	if err := within(ctx, 4*time.Second, follow); err == nil {
+		t.Fatal("the lab's server was not stuck")
+	}
+	if err := follow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.check(b, a); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The second promotion takes a server that accepted writes back into recovery.
 // When the agent ends there, Hold still knows that there is no way back.
 func TestPglabCutShortInTheSecondPromotion(t *testing.T) {

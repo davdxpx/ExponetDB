@@ -80,7 +80,14 @@ func (n *node) start(ctx context.Context) error {
 		return nil
 	}
 	out, err := n.run(ctx, "pg_ctl", "start", "-W", "-s", "-D", n.dir+"/data", "-l", n.dir+"/server.log")
-	if err != nil {
+	// A server that is just being started has not written its process id yet.
+	for i := 0; i < 50 && err != nil && !n.running() && strings.Contains(out, "is empty"); i++ {
+		if err := pause(ctx); err != nil {
+			return err
+		}
+		out, err = n.run(ctx, "pg_ctl", "start", "-W", "-s", "-D", n.dir+"/data", "-l", n.dir+"/server.log")
+	}
+	if err != nil && !n.running() {
 		return fmt.Errorf("start %s: %w: %s", n.name, err, out)
 	}
 	return nil
@@ -292,13 +299,21 @@ type pair struct {
 	stats       map[string]int
 }
 
+var lastPort atomic.Int64
+
+// freePort is a port below the ones the system gives to connections, so that
+// nothing takes it before PostgreSQL does. No two servers of a run share one.
 func freePort(t *testing.T) int {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 1000 {
+		port := 20000 + (os.Getpid()*50+int(lastPort.Add(1)))%12000
+		ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err == nil {
+			_ = ln.Close()
+			return port
+		}
 	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	t.Fatal("no free port")
+	return 0
 }
 
 const labConf = `
@@ -411,6 +426,9 @@ func newPair(t *testing.T, bin string, seed int64) *pair {
 	configure(b)
 	must("", b.member.writeSignal())
 	must("", b.Start(ctx))
+	c, err = b.member.ready(ctx)
+	must("", err)
+	_ = c.Close()
 	p.epoch = 1
 	st, err := a.member.Inspect(ctx)
 	must("", err)
