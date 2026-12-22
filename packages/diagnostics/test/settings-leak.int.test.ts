@@ -90,6 +90,7 @@ function request(sqlText: string, overrides: Partial<DataReadRequest>): DataRead
     statementTimeoutMs: 10_000,
     analyze: false,
     sensitiveColumns: [],
+    restricted: false,
     requestId: 'req_01M4S9000000000000000000AB',
     ...overrides,
   }

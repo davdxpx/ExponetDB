@@ -87,6 +87,22 @@ describe('data.read', () => {
     expect(off.rule?.message).toBe('Row reads are disabled for this target.')
   })
 
+  it('agents_restricted: people read as before, an agent is told to read restricted, on every tier', async () => {
+    const restricted = [setting({ mode: 'agents_restricted' })]
+    for (const tier of ['prod', 'nonprod', undefined] as const) {
+      const person = await decide(tier, PERSON, restricted)
+      expect(person.decision).toBe('allow')
+      expect(person.rule?.facts['restricted']).toBe(false)
+      for (const agent of agents) {
+        const d = await decide(tier, agent, restricted)
+        expect(d.decision, agent.client).toBe('allow')
+        expect(d.rule?.facts['restricted'], agent.client).toBe(true)
+      }
+    }
+    const open = await decide('nonprod', agents[0] ?? PERSON)
+    expect(open.rule?.facts['restricted']).toBe(false)
+  })
+
   it('reports the sensitive columns it decided with, and fails closed on an invalid setting', async () => {
     const masked = await decide('nonprod', PERSON, [
       setting({ sensitiveColumns: ['public.accounts.email', '*.*.password'] }),
@@ -122,6 +138,11 @@ describe('data.read settings', () => {
     expect(lowersSafety('data.read', both('humans_only'), both('by_tier'))).toBe(true)
     expect(lowersSafety('data.read', both('by_tier'), both('enabled'))).toBe(true)
     expect(lowersSafety('data.read', both('disabled'), both('humans_only'))).toBe(true)
+    // Each of the two loosens the other on one tier.
+    expect(lowersSafety('data.read', both('by_tier'), both('agents_restricted'))).toBe(true)
+    expect(lowersSafety('data.read', both('agents_restricted'), both('by_tier'))).toBe(true)
+    expect(lowersSafety('data.read', both('humans_only'), both('agents_restricted'))).toBe(true)
+    expect(lowersSafety('data.read', both('enabled'), both('agents_restricted'))).toBe(false)
     expect(lowersSafety('data.read', both('by_tier'), both('humans_only'))).toBe(false)
     expect(lowersSafety('data.read', both('enabled', ['a.b.c']), both('enabled'))).toBe(true)
     expect(lowersSafety('data.read', both('enabled'), both('enabled', ['a.b.c']))).toBe(false)

@@ -629,6 +629,16 @@ export const ERROR_GUIDANCE = {
         remediation:
           "Not a policy decision: agents read no rows of a cluster without a declared memory limit (OD-68). An administrator declares the cluster's memory limit (cgroup or overcommit) with `exponetdb cluster declare-memory-limit <cluster>` or on the cluster page; until then a person can run the read.",
       },
+      columns_not_granted: {
+        resolution: 'fix_input',
+        remediation:
+          "Agents read only the columns this target grants to the role exponetdb_agent; everything else (personal data, free text, JSON, columns not yet classified) is refused wherever the statement uses it, SELECT * included. List the readable columns with: SELECT table_name, column_name FROM information_schema.column_privileges WHERE grantee = 'exponetdb_agent'. Ask a person if you need another column.",
+      },
+      agent_role_unfit: {
+        resolution: ADMIN,
+        remediation:
+          "The target's cluster has no fit role exponetdb_agent (NOLOGIN, BYPASSRLS, member of no role, SET granted to exponetdb_reader). An administrator runs the cluster's bootstrap script again.",
+      },
     },
   },
   STATEMENT_NOT_AVAILABLE: { resolution: 'none' },
