@@ -455,7 +455,7 @@ helper's log has no "lost" line, and an inspection succeeds (§4).
 ### 8.1 Journal full (`journal_full`)
 
 **Symptom:** every job fails with `journal_corrupt` on the control plane
-(`NODE_CAPABILITY_FAILED`), the agent's heartbeats report `journal_full`,
+(`NODE_CAPABILITY_FAILED`, reason `journal_corrupt`), the agent's heartbeats report `journal_full`,
 and its log may say "job statement stored but not journaled; the job stays
 open". The journal is intact; nothing was written past its 64 MiB cap.
 

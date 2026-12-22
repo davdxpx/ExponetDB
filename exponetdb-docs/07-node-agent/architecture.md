@@ -440,10 +440,10 @@ completed, and the capability's reconciliation decides (§ protocol).
   more. Wave 5 sent jobs on demand only. A full journal refuses a new job
   without breaking (`journal_corrupt`, a delivery rejection, and the reason
   in heartbeats) until compaction frees space.
-  **[OBSERVED]** (`reos-db-01`, 2026-12-09) The periodic backup catalog
-  refresh (`backup.list@1` every 5 minutes, OD-73) filled the journal
-  43 days after enrollment, and it never freed itself: no job was accepted
-  any more, so the highest accepted `issuedAt` and with it the cutoff
+  **[OBSERVED]** (2026-12-17) The periodic backup catalog refresh (every
+  5 minutes, OD-73; one read of the archive status and one list per
+  repository) fills a journal of this size in about seven weeks. It then
+  never freed itself: no job was accepted any more, so the highest accepted `issuedAt` and with it the cutoff
   stopped moving, and compaction (daily, the first a day after the start)
   had nothing old enough to drop.
   **[DECIDED]** (fix of 2026-12-18) Settled reads and plans are kept
