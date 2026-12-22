@@ -299,6 +299,7 @@ const ALARM_PATH: readonly string[] = [
   'notify.heartbeat',
   'notify.reminders',
   'backups.catalog_refresh',
+  'health.sample',
 ]
 
 /**

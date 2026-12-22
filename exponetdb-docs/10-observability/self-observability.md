@@ -258,10 +258,10 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
 | `node_certificate_expiring` | the node's certificate ends within 12 hours | critical |
 | `clock_skewed` | the clock of a node, or of the worker, is more than 30 s from the Control Store's | warning |
 | `disk_filling` | a watched file system or its inodes are 90 % full (critical from 95 %); ends below 88 % | warning, critical |
-| `database_unreachable` | every address of a database fails for 2 minutes (databases of one cluster together are one alert), or one of its addresses does while another one works | critical |
+| `database_unreachable` | for 2 minutes no address of a database can be reached (told apart: its login or its certificate is refused), one of several addresses cannot, or an address answers simple queries and fails the extended protocol. One that is only slow is no alert | critical |
 | `database_replaced` | for 2 minutes another database, or one without the identity mark, answers under the address | critical |
-| `database_at_limit` | for 2 minutes 90 % of the connections are taken, or the transaction numbers are 1.2 billion old | critical |
-| `database_unwatched` | for 2 minutes ExponetDB has no usable address or login of an active database | warning |
+| `database_at_limit` | for 2 minutes 90 % of the connections of the server are taken, or the transaction numbers of a database are 1.2 billion old | critical |
+| `database_unwatched` | for 2 minutes ExponetDB has no usable address or login of a database, or cannot read its identity mark; or there was no sample of it for 3 minutes. Critical when there is none of any database: then the sampler stopped | warning, critical |
 | `operation_needs_person` | an operation in `needs_attention` has held what other changes need for 4 minutes (not the refresh of a backup list, which starts anew by itself) | warning |
 | `operations_stuck` | a request that nothing blocks waits for 5 minutes while nothing runs, or a worker lost its claim for 2 minutes | critical |
 | `channel_failing` | through an enabled channel nothing goes out: at least three attempts in a row failed over about 3 minutes (about 4 when the reason may pass by itself, such as no answer), whatever messages they carried, or the calls of a heartbeat fail for 4 minutes | critical |
@@ -272,6 +272,9 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
 - **One cause, one alert.** A node that does not answer explains its unread
   backup list, its old disk figures and its unanswered jobs. Only the cause is
   reported. A gateway that is gone explains every silent node.
+- **Databases of one cluster that fail for the same reason are one alert.** So are changes that
+  wait for a person. When a further one joins later, that is a new alert, because the open one
+  told nobody of it; when fewer remain, none of them is called over until the last one is.
 - **What cannot be judged is not judged.** When the facts of a condition are too
   old, it opens nothing, and an open alert of it stays open instead of being
   called over. A gateway that missed its heartbeats is not yet gone, but its
@@ -382,8 +385,8 @@ readable right after it was read: 4 minutes to the next automatic read, up to
 loop to notice that a task is due. That is under 5 minutes, and a test asserts
 the sum of the intervals. So that the sum holds while other work goes on:
 
-- `self.watch`, `notify.deliver` and `backups.catalog_refresh` each run in a lane
-  of their own, beside the lane of all other background tasks;
+- `self.watch`, `notify.deliver`, `backups.catalog_refresh` and `health.sample` each run in a
+  lane of their own, beside the lane of all other background tasks;
 - the operation `backup.catalog.refresh` has a loop of its own beside the common
   one, which a backup or a restore keeps busy until it ends;
 - a receiver that does not answer costs one attempt per run, not one per message;
@@ -426,6 +429,18 @@ nothing of ExponetDB.
   heartbeat channel nothing does.
 - `backup_too_old`, `backup_list_stale` and `backup_list_incomplete` need the
   time of their limit by nature; the five minutes count from that limit.
+- A database that answers now and then is not reported: one good sample within 2 minutes
+  begins the count anew. Health in the Web App shows it.
+- When the connections run out completely, the database can no longer be reached either; that is a
+  second alert, and the first one stays open.
+- While several databases of a cluster are away and some come back, one more that fails is
+  told only when more are away than before.
+- A change that ExponetDB clears up by itself later (it looks again after 5 minutes and more) can
+  have raised `operation_needs_person` before; others waited for it until then.
+- PostgreSQL counts only attempts to archive that failed. A command that never returns, or none
+  at all with archiving turned on, shows late: as a disk that fills or a backup that is overdue.
+- `wal_archive_failing` as a warning can be a single failure that PostgreSQL makes good a minute
+  later. It is told at once, because the next look comes only 4 minutes later.
 - Findings (drift, advisors, slow statements, long transactions, waits) are not alerts. They are
   shown in the Web App and tell nobody outside. A suspended database is judged only by its identity.
 - A cluster without a registered backup storage raises no alert about missing backups; its

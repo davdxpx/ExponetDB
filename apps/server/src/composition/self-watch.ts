@@ -474,44 +474,72 @@ function archiveOf(result: unknown) {
 }
 
 /**
- * What a sample of a database shows (packages/diagnostics reducer.ts); null when it is fine. What
- * is only slow or unusual (long statements, waits) is a finding, not an alert. A database a person
- * suspended may be switched off.
+ * What a sample says of each problem (packages/diagnostics reducer.ts): true, false, or null when
+ * it cannot tell. What is only slow or unusual (long statements, waits) is a finding, not an
+ * alert. A database that a person suspended may be switched off: only its identity counts.
  */
-const databaseProblem = (sample: string) => {
-  const has = (condition: string) =>
-    `${sample}.conditions @> '[{"condition": "${condition}", "severity": "critical"}]'`
-  return `CASE WHEN ${has('identity_mismatch')} THEN 'replaced'
-               WHEN t.state = 'suspended' THEN NULL
-               WHEN ${sample}.state = 'unreachable' THEN 'unreachable'
-               WHEN ${has('probe_simple_failed')} OR ${has('extended_protocol_failing')} THEN 'path'
-               WHEN ${has('connections_critical')} THEN 'connections'
-               WHEN ${has('xid_age_high')} THEN 'transactions'
-               WHEN ${sample}.state = 'unknown' AND t.state = 'active' THEN 'unwatched' END`
+function databaseVerdicts(s: string): Readonly<Record<DatabaseProblem, string>> {
+  const condition = (c: object) => `${s}.conditions @> '[${JSON.stringify(c)}]'`
+  const critical = (c: string) => condition({ condition: c, severity: 'critical' })
+  const ok = (probe: string) => `${s}.probes @> '[${JSON.stringify({ probe, outcome: 'ok' })}]'`
+  const okCount = (probe: string) => `count(*) FILTER (WHERE p ->> 'probe' = '${probe}')`
+  const another = critical('identity_mismatch')
+  const unread = condition({ condition: 'identity_mismatch', values: { markerUnreadable: true } })
+  // Behind an address that leads elsewhere nothing else is judged.
+  const own = (verdict: string) =>
+    `CASE WHEN ${another} THEN NULL WHEN t.state = 'suspended' THEN false ELSE ${verdict} END`
+  const reached = (verdict: string) => own(`CASE WHEN ${ok('simple')} THEN ${verdict} END`)
+  return {
+    away: own(`CASE WHEN ${s}.state <> 'unknown' THEN NOT ${ok('simple')} END`),
+    path: reached(critical('probe_simple_failed')),
+    partial: reached(`(SELECT ${okCount('extended')} < ${okCount('simple')}
+                         FROM jsonb_array_elements(${s}.probes) p WHERE p ->> 'outcome' = 'ok')`),
+    replaced: `CASE WHEN ${unread} THEN NULL WHEN ${another} THEN true WHEN ${ok('identity')} THEN false END`,
+    unverified: `CASE WHEN ${unread} THEN true WHEN ${another} OR ${ok('identity')} THEN false END`,
+    connections: own(`CASE WHEN ${critical('connections_critical')} THEN true
+                           WHEN ${ok('settings')} AND ${ok('activity')} THEN false END`),
+    transactions: own(`CASE WHEN ${critical('xid_age_high')} THEN true
+                            WHEN ${ok('activity')} THEN false END`),
+    unwatched: own(`${s}.state = 'unknown'`),
+  }
 }
 
 async function readDatabases(q: Queryable): Promise<DatabaseFacts[]> {
-  // The samples before the newest one are read only for a database with a problem.
+  const newest = Object.entries(databaseVerdicts('s'))
+  const earlier = databaseVerdicts('h')
+  // Since the first sample that shows it after the last one that shows the opposite.
+  const since = (problem: string) => {
+    const verdict = earlier[problem as DatabaseProblem]
+    return `CASE WHEN n.is_${problem} THEN coalesce((
+              SELECT ${EPOCH_MS('min(v.observed_at) FILTER (WHERE v.shown)')} FROM (
+                SELECT w.observed_at, w.shown, max(w.observed_at) FILTER (WHERE NOT w.shown) OVER () AS fine
+                  FROM (SELECT h.observed_at, ${verdict} AS shown
+                          FROM observation.health_samples h JOIN registry.targets t USING (target_id)
+                         WHERE h.target_id = n.target_id AND h.observed_at <= n.observed_at
+                           AND h.observed_at > n.observed_at - interval '10 minutes') w) v
+               WHERE v.fine IS NULL OR v.observed_at > v.fine), n.last_sample) END`
+  }
+  // The samples before the newest one are read only for a problem that this one shows.
   const { rows } = await q.query(
     'self_watch.databases',
-    `SELECT n.*, CASE WHEN n.problem IS NOT NULL THEN coalesce((
-              SELECT ${EPOCH_MS('min(h.observed_at)')} FROM observation.health_samples h
-               WHERE h.target_id = n.target_id AND h.observed_at <= n.observed_at
-                 AND h.observed_at > coalesce((
-                   SELECT g.observed_at FROM observation.health_samples g JOIN registry.targets t USING (target_id)
-                    WHERE g.target_id = n.target_id AND g.observed_at <= n.observed_at
-                      AND g.observed_at > n.observed_at - interval '30 minutes'
-                      AND ${databaseProblem('g')} IS NULL
-                    ORDER BY g.observed_at DESC LIMIT 1), n.observed_at - interval '30 minutes')), n.last_sample) END AS since
+    `SELECT n.target_id, n.path, n.cluster_id, n.display_name, n.last_sample, n.error_class,
+            jsonb_strip_nulls(jsonb_build_object(${newest
+              .map(([p]) => `'${p}', ${since(p)}`)
+              .join(', ')})) AS since,
+            array_remove(ARRAY[${newest
+              .map(([p]) => `CASE WHEN n.is_${p} IS NULL THEN '${p}' END`)
+              .join(', ')}], NULL) AS unjudged
        FROM (SELECT t.target_id, t.path, c.cluster_id, c.display_name, s.observed_at,
-                    ${EPOCH_MS('s.observed_at')} AS last_sample, ${databaseProblem('s')} AS problem,
+                    ${EPOCH_MS('coalesce(s.observed_at, greatest(t.state_changed_at, l.valid_from))')} AS last_sample,
+                    ${newest.map(([p, verdict]) => `(${verdict}) AS is_${p}`).join(',\n                    ')},
                     (SELECT p ->> 'errorClass' FROM jsonb_array_elements(s.probes) p
-                      WHERE p ->> 'probe' = 'simple' AND p ->> 'outcome' <> 'ok' LIMIT 1) AS error_class
+                      WHERE p ->> 'probe' = 'simple' AND p ->> 'outcome' <> 'ok'
+                      ORDER BY p ->> 'errorClass' = 'target_unavailable' DESC NULLS LAST LIMIT 1) AS error_class
                FROM registry.targets t
                JOIN registry.placements l ON l.target_id = t.target_id AND l.valid_to IS NULL
                JOIN registry.databases d USING (database_id)
                JOIN registry.clusters c USING (cluster_id)
-               JOIN observation.target_status s ON s.target_id = t.target_id
+               LEFT JOIN observation.target_status s ON s.target_id = t.target_id
               WHERE t.state IN ('active', 'suspended') OR (t.state = 'registered' AND t.mode = 'observed')
               ORDER BY t.target_id LIMIT 1000) n
       ORDER BY n.target_id`,
@@ -522,9 +550,9 @@ async function readDatabases(q: Queryable): Promise<DatabaseFacts[]> {
     clusterId: row.text('cluster_id'),
     clusterName: row.text('display_name'),
     lastSampleMs: ms(row, 'last_sample'),
-    problem: row.textOrNull('problem') as DatabaseProblem | null,
+    sinceMs: row.json('since') as DatabaseFacts['sinceMs'],
+    unjudged: row.textArray('unjudged') as DatabaseProblem[],
     errorClass: row.textOrNull('error_class'),
-    sinceMs: msOrNull(row, 'since'),
   }))
 }
 
@@ -554,17 +582,15 @@ async function readOperations(q: Queryable): Promise<WatchFacts['operations']> {
   // Those that hold what other changes need. A refresh of the backup list is started anew by itself.
   const { rows: undecided } = await q.query(
     'self_watch.need_person',
-    `SELECT count(*)::int AS n, ${EPOCH_MS(`min((
-              SELECT max(e.at) FROM operations.operation_events e
-               WHERE e.operation_id = o.operation_id AND e.kind = 'transition'))`)} AS oldest
-       FROM operations.operations o
-      WHERE o.state = 'needs_attention' AND o.kind <> 'backup.catalog.refresh'
-        AND EXISTS (SELECT FROM operations.operation_locks l WHERE l.operation_id = o.operation_id)`,
+    `SELECT ${EPOCH_MS('e.at')} AS since FROM operations.operations o
+      CROSS JOIN LATERAL (SELECT max(x.at) AS at FROM operations.operation_events x
+                           WHERE x.operation_id = o.operation_id AND x.kind = 'transition') e
+      WHERE o.state = 'needs_attention' AND o.kind <> 'backup.catalog.refresh' AND e.at IS NOT NULL
+        AND EXISTS (SELECT FROM operations.operation_locks l WHERE l.operation_id = o.operation_id)
+      LIMIT 1000`,
   )
-  const count = undecided[0]?.int('n') ?? 0
-  const oldestMs = undecided[0] === undefined ? null : msOrNull(undecided[0], 'oldest')
   return {
-    needPerson: count === 0 || oldestMs === null ? null : { count, oldestMs },
+    needPersonSinceMs: undecided.map((r) => ms(r, 'since')),
     oldestQueuedMs: row === undefined ? null : msOrNull(row, 'queued'),
     executing: row?.bool('executing') ?? false,
     oldestLostLeaseMs: row === undefined ? null : msOrNull(row, 'lost'),

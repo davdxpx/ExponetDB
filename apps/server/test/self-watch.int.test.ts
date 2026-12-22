@@ -26,6 +26,7 @@ import {
   type OperationKind,
   processNextOperation,
 } from '@exponetdb/operations'
+import type { ActivitySummary, CapacitySettings } from '@exponetdb/postgres'
 import {
   applyAlertEvaluation,
   attemptDueDeliveries,
@@ -344,14 +345,15 @@ const NOTHING_WAITS: WatchFacts['operations'] = {
   oldestQueuedMs: null,
   executing: false,
   oldestLostLeaseMs: null,
-  needPerson: null,
+  needPersonSinceMs: [],
 }
 
 /** The same facts some minutes later; ExponetDB's own processes went on. */
 function minutesLater(f: WatchFacts, minutes: number): WatchFacts {
   const nowMs = f.nowMs + minutes * 60_000
   const alive = { lastSeenMs: nowMs, liveSinceMs: 0, crashes: 0 }
-  return { ...f, nowMs, web: alive, gateway: alive }
+  const databases = f.databases.map((d) => ({ ...d, lastSampleMs: nowMs }))
+  return { ...f, nowMs, web: alive, gateway: alive, databases }
 }
 
 /** Ends what is over: a first round starts the all-clear, a second one finishes it. */
@@ -544,7 +546,10 @@ describe('known silent failures raise an alert that says what to do', () => {
       connect: { ok: false, code: 'TARGET_UNAVAILABLE', reason: 'connection_refused' },
     } as const
     /** What the sampler stores of these answers (packages/diagnostics health.ts). */
-    const sample = async (...endpoints: HealthSample['endpoints'][number][]) => {
+    const sampleWith = async (
+      endpoints: HealthSample['endpoints'],
+      reads: Partial<HealthSample> = {},
+    ) => {
       const observedAt = new Date().toISOString()
       const result = reduceHealth({
         lifecycle: 'registered',
@@ -554,6 +559,7 @@ describe('known silent failures raise an alert that says what to do', () => {
         settings: { status: 'not_run' },
         activity: { status: 'not_run' },
         observedAt,
+        ...reads,
       })
       const values = [
         targetId,
@@ -577,6 +583,19 @@ describe('known silent failures raise an alert that says what to do', () => {
         [...values, newId('smp', Date.now())],
       )
     }
+    const sample = (...endpoints: HealthSample['endpoints'][number][]) => sampleWith(endpoints)
+    /** What the watch makes of the samples so far. */
+    const facts = async () => {
+      const { databases } = await readWatchFacts(worker(), {
+        watchingSinceMs: 0,
+        processNowMs: () => Date.now(),
+        tasks: [],
+      })
+      expect(databases).toHaveLength(1)
+      const [d] = databases
+      if (d === undefined) throw new Error('no database')
+      return { ...d, shown: Object.keys(d.sinceMs) }
+    }
     /** The same samples, three minutes longer. */
     const lasting = () =>
       watchWith((f) => ({
@@ -584,7 +603,9 @@ describe('known silent failures raise an alert that says what to do', () => {
         operations: NOTHING_WAITS,
         databases: f.databases.map((d) => ({
           ...d,
-          sinceMs: d.sinceMs === null ? null : d.sinceMs - 180_000,
+          sinceMs: Object.fromEntries(
+            Object.entries(d.sinceMs).map(([problem, at]) => [problem, at - 180_000]),
+          ),
         })),
       }))
 
@@ -597,32 +618,75 @@ describe('known silent failures raise an alert that says what to do', () => {
     const between = Date.now()
     await sample(refused)
     // Since the first failure after the last good sample, not since an older one.
-    const { databases } = await readWatchFacts(worker(), {
-      watchingSinceMs: 0,
-      processNowMs: () => Date.now(),
-      tasks: [],
-    })
-    expect(databases).toHaveLength(1)
-    expect(databases[0]).toMatchObject({
-      problem: 'unreachable',
-      errorClass: 'target_unavailable',
-    })
-    expect(databases[0]?.sinceMs).toBeGreaterThanOrEqual(before - 1000)
-    expect(databases[0]?.sinceMs).toBeLessThanOrEqual(between)
+    const gone = await facts()
+    expect([gone.errorClass, gone.shown]).toEqual(['target_unavailable', ['away']])
+    expect(gone.sinceMs.away).toBeGreaterThanOrEqual(before - 1000)
+    expect(gone.sinceMs.away).toBeLessThanOrEqual(between)
     await watchWith()
     expect(await openCodes()).toEqual([])
     await lasting()
     const [alert, ...more] = await openAlerts()
     expect(more).toEqual([])
     expect(alert).toMatchObject({ code: 'database_unreachable', severity: 'critical' })
-    expect(alert?.cause).toContain('no connection to it comes about')
+    expect(alert?.cause).toContain('no connection comes about')
     expect((await deliver()).map((s) => s.alert.code)).toEqual(['database_unreachable'])
 
     // One address of two: the database runs, and what goes through that address fails.
     await sample(works, { ...refused, endpointId: newId('end', Date.now() + 1) })
     await lasting()
-    expect((await openAlerts()).some((a) => a.cause.includes('while another one works'))).toBe(true)
-    await sample(works)
+    expect((await openAlerts()).some((a) => a.cause.includes('while another one can'))).toBe(true)
+
+    // The limits of the server, and what a later sample can no longer tell of them.
+    const reads = (clientBackends: number, xidAge: number): Partial<HealthSample> => ({
+      diagnosticEndpointId: endpoint.endpointId,
+      identity: { status: 'match' },
+      settings: { status: 'ok', value: { usableSlots: 100 } as CapacitySettings },
+      activity: {
+        status: 'ok',
+        value: {
+          clientBackends,
+          xidAge,
+          plaintextRemote: 0,
+          counts: { stalled: 0, idleInTransactionLong: 0, longRunning: 0, lockWaits: 0 },
+        } as unknown as ActivitySummary,
+      },
+    })
+    await sampleWith([works], reads(10, 1_300_000_000))
+    const old = await facts()
+    expect(old.shown).toEqual(['transactions'])
+    expect(old.unjudged).toEqual([])
+    // Each problem has its own beginning: that one lasts, this one only just came.
+    const now = Date.now()
+    await sampleWith([works], reads(95, 1_300_000_000))
+    const both = await facts()
+    expect(both.shown.sort()).toEqual(['connections', 'transactions'])
+    expect(both.sinceMs.transactions).toBe(old.sinceMs.transactions)
+    expect(both.sinceMs.connections).toBeGreaterThanOrEqual(now - 1000)
+    const unread = { status: 'failed', errorClass: 'target_sql_error' } as const
+    await sampleWith([works], { ...reads(95, 0), activity: unread })
+    expect(await facts()).toMatchObject({ shown: [], unjudged: ['connections', 'transactions'] })
+    await sample(refused)
+    expect((await facts()).shown).toEqual(['away'])
+    expect((await facts()).unjudged).toEqual(expect.arrayContaining(['replaced', 'connections']))
+
+    // Only slow is no alert, an extended protocol that fails is one.
+    await sampleWith([{ ...works, extended: { status: 'ok', durationMs: 900 } }], reads(1, 1))
+    expect(await facts()).toMatchObject({ shown: [], unjudged: [] })
+    const timeout = { status: 'timeout', durationMs: 5000 } as const
+    await sampleWith([{ ...works, extended: timeout }], reads(1, 1))
+    expect((await facts()).shown).toEqual(['partial'])
+
+    // Another database, or a mark that cannot be read: nothing else is judged behind it.
+    const absent = { ...reads(95, 0), identity: { status: 'absent' } } as const
+    await sampleWith([works], absent)
+    expect((await facts()).shown).toEqual(['replaced'])
+    await sampleWith([works], { ...reads(95, 0), identity: { status: 'unreadable' } })
+    expect(await facts()).toMatchObject({
+      shown: ['unverified'],
+      unjudged: expect.arrayContaining(['replaced', 'connections']),
+    })
+    await sampleWith([works], reads(10, 0))
+    expect(await facts()).toMatchObject({ shown: [], unjudged: [] })
     await clearNow()
     expect(await openCodes()).toEqual([])
   })
@@ -673,7 +737,7 @@ describe('known silent failures raise an alert that says what to do', () => {
       ...minutesLater(f, 5),
       nodes: [],
       repositories: [],
-      operations: { ...NOTHING_WAITS, needPerson: f.operations.needPerson },
+      operations: { ...NOTHING_WAITS, needPersonSinceMs: f.operations.needPersonSinceMs },
     }))
     const [alert, ...more] = await openAlerts()
     expect(more).toEqual([])
@@ -890,7 +954,10 @@ describe('the alarm path', () => {
     const hanging = new Promise<undefined>((resolve) => {
       release = () => resolve(undefined)
     })
-    const observation = new Proxy({} as ObservationTasks, { get: () => () => hanging })
+    // Everything ExponetDB looks at hangs, but for the health of the databases.
+    const observation = new Proxy({} as ObservationTasks, {
+      get: (_, task) => () => (task === 'sampleHealth' ? Promise.resolve(undefined) : hanging),
+    })
     const loop = maintenanceLoop(
       {
         store: worker(),
@@ -912,7 +979,7 @@ describe('the alarm path', () => {
     try {
       await expect
         .poll(async () => (await finished()).map((t) => t.task), { timeout: 20_000 })
-        .toEqual(expect.arrayContaining(['self.watch', 'notify.deliver']))
+        .toEqual(expect.arrayContaining(['self.watch', 'notify.deliver', 'health.sample']))
       // Its first round begins to settle, and leaves that for whichever worker takes the next.
       const watch = (await finished()).find((t) => t.task === 'self.watch')
       expect(watch?.lastReason).toMatch(/^watching_since_\d{13}$/)
