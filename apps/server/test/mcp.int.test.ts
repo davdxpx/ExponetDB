@@ -120,6 +120,11 @@ describe('read tools answer what their REST route answers', () => {
 
   it('schema: overview, object, search; catalog text stays data', async () => {
     const t = w.ids.stagingTarget
+    // The fingerprint read is always live and starts the 30 s in which reads reuse its snapshot
+    // (SCHEMA_REUSE_MS). Without it the first read below is `live` and the second `cached`
+    // whenever setting up the world took longer than that since the registration's snapshot.
+    const primed = await w.rest(cli, 'GET', `/api/v1/targets/${t}/schema/fingerprint`)
+    expect(primed.status).toBe(200)
     const overview = await reader.call('schema_inspect', { target: t })
     expect(overview.structuredContent?.['object']).toBeNull()
     expect(overview.structuredContent?.['overview']).toEqual(

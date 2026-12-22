@@ -562,7 +562,7 @@ export const ERROR_GUIDANCE = {
       backup_list_not_read: {
         resolution: 'retry',
         remediation:
-          'The backup run ended, but the list of its repository could not be read to confirm the backup. The backup repositories name the reason; once it is corrected, refresh the backup list: a backup the engine holds then appears in it. This operation stays open and holds back later runs of the cluster until a person ends it (exponetdb operation force-release).',
+          'The backup run ended, but the list of its repository could not be read to confirm the backup. The backup repositories name the reason; once it is corrected, a person retries the verification of the operation (Web App or CLI): the list is read again, no second backup runs. Until then this operation holds back later runs of the cluster; force-release ends it without that proof.',
       },
     },
   },

@@ -42,6 +42,7 @@ import { readListing } from './listing.ts'
 import { PGBACKREST_LABEL, RUN_CAPABILITIES } from './plans.ts'
 import { latestArchive, REPOSITORY_STATES, reconcileCatalog } from './reconcile.ts'
 import { getRepository, segmentLsn } from './records.ts'
+import { closeReleasedRuns, RUN_OPEN } from './released.ts'
 
 /**
  * Operation kinds of the backup domain ([operations-engine.md §2](../../../exponetdb-docs/02-control-plane/operations-engine.md#2-operation-kinds)).
@@ -223,7 +224,7 @@ export class BackupRepositoryRetireKind extends RegistryKind {
       return [{ binding: 'repository', actual: 'retired' }]
     const { rows } = await this.deps.store.query(
       'backups.kind.retire.bindings',
-      `SELECT (SELECT count(*) FROM backups.runs WHERE repository_id = $1 AND state IN ('starting', 'running', 'unknown'))::int AS runs,
+      `SELECT (SELECT count(*) FROM backups.runs r WHERE r.repository_id = $1 AND ${RUN_OPEN})::int AS runs,
               (SELECT count(*) FROM backups.restores WHERE repository_id = $1 AND state NOT IN ('discarded', 'promoted'))::int AS restores`,
       [c.text('repositoryId')],
     )
@@ -240,6 +241,7 @@ export class BackupRepositoryRetireKind extends RegistryKind {
 
   async run(ctx: ExecutionContext, c: Body) {
     return this.effect(async (tx) => {
+      await closeReleasedRuns(tx, c.text('clusterId'))
       const { rowCount } = await tx.query(
         'backups.kind.retire.update',
         `UPDATE backups.repositories SET state = 'retired', revision = revision + 1, retired_at = clock_timestamp(),
@@ -602,6 +604,8 @@ abstract class RunKind implements OperationKind {
     if ('refused' in prepared) return prepared.refused
     try {
       await this.d.store.transaction(`backups.kind.${this.kind}.begin`, async (tx) => {
+        // One open run per cluster: a row nobody can finish any more must not refuse this one.
+        await closeReleasedRuns(tx, c.text('clusterId'))
         await tx.query(
           'backups.kind.run.insert',
           `INSERT INTO backups.runs (run_id, cluster_id, repository_id, node_id, purpose, kind, operation_id, state)
@@ -876,11 +880,26 @@ export class BackupRunKind extends RunKind {
     }
   }
 
+  /** The node-signed end of a run whose row says it succeeded. */
+  private async succeeded(runId: string): Promise<JsonObject | undefined> {
+    const { rows } = await this.d.store.query(
+      'backups.kind.run.succeeded',
+      `SELECT outcome FROM backups.runs WHERE run_id = $1 AND state = 'succeeded' AND outcome IS NOT NULL`,
+      [runId],
+    )
+    const outcome = rows[0]?.json('outcome') as JsonValue | undefined
+    return outcome === undefined ? undefined : { state: 'succeeded', outcome: obj(outcome) }
+  }
+
   async verify(ctx: ExecutionContext): Promise<VerificationResult> {
     const c = Body.content(ctx.plan)
-    const status = await this.observe(ctx, c)
+    // A run already recorded as succeeded is not asked for again: a retry days later must not
+    // fail a good backup because the node is silent or no longer holds the run's record.
+    const status = (await this.succeeded(c.text('runId'))) ?? (await this.observe(ctx, c))
     if (status === 'aborted') return 'error'
-    if (status === 'gone' || status['state'] !== 'succeeded') return 'failed'
+    // On a retry the time to observe is long over: a silent node proves nothing about the run.
+    if (status === 'gone') return ctx.verificationRetry === true ? 'error' : 'failed'
+    if (status['state'] !== 'succeeded') return 'failed'
     const label = obj(status['outcome'])['label']
     if (typeof label !== 'string') return 'failed'
     // A run that exited 0 is not a backup: the engine's catalog must list it (architecture.md §6).

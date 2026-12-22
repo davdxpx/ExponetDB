@@ -1,3 +1,4 @@
+import { cpuTime } from '@exponetdb/testkit'
 import { beforeAll, describe, expect, it } from 'vitest'
 import {
   analyzeMigrationSql,
@@ -555,9 +556,7 @@ describe('survivingExpectations is linear and keeps its meaning', () => {
     const best = (statements: StatementFacts[]): number => {
       let ms = Number.POSITIVE_INFINITY
       for (let i = 0; i < 5; i++) {
-        const t0 = performance.now()
-        survivingExpectations(statements)
-        ms = Math.min(ms, performance.now() - t0)
+        ms = Math.min(ms, cpuTime(() => survivingExpectations(statements)).ms)
       }
       return ms
     }

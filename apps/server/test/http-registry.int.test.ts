@@ -25,7 +25,7 @@ import {
   runAsSuperuser,
   serverFor,
   testTargets,
-  waitForQuietServer,
+  withQuietServer,
 } from '@exponetdb/testkit'
 import * as oauth4 from 'oauth4webapi'
 import { Secret } from 'otpauth'
@@ -468,10 +468,9 @@ describe('registry over REST', () => {
     expect(target.text).not.toContain(String(pg17.port))
     ids.target = target.body.id
 
-    // The activity probe reads the whole shared server: sample when no other suite's session is
+    // The activity probe reads the whole shared server: sample while no other suite's session is
     // near a condition, or this target is degraded by sessions that are not its own.
-    await waitForQuietServer(pg17)
-    await observation.sampleHealth()
+    await withQuietServer(pg17, () => observation.sampleHealth())
     const health = await owner.browser.call('GET', `/api/v1/targets/${ids.target}/health`)
     expect(health.body).toMatchObject({ state: 'healthy', source: 'sampled', lifecycle: 'active' })
     expect(health.body.probes.filter((p: { probe: string }) => p.probe === 'extended')).toEqual([
@@ -536,7 +535,7 @@ describe('registry over REST', () => {
     expect(roles.status).toBe(200)
     expect(roles.body.roles.map((r: { name: string }) => r.name)).toContain('exponetdb_observer')
     expect(JSON.stringify(roles.body)).not.toMatch(/SCRAM-SHA-256|rolpassword/)
-  })
+  }, 240_000)
 
   it('needs an approval and re-authentication to register a production target', async () => {
     const name = await createDatabase(pg17, 'e2e_prod')

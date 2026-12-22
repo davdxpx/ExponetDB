@@ -6872,6 +6872,12 @@
           "maxItems": 256,
           "type": "array"
         },
+        "nextTransactionId": {
+          "description": "The next transaction id (with its epoch) of the restored cluster: what the source cluster wrote with an earlier one belongs to the restored state.",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
         "roles": {
           "description": "Roles of the cluster, without the built-in ones.",
           "maximum": 9007199254740991,
@@ -6880,6 +6886,7 @@
         }
       },
       "required": [
+        "nextTransactionId",
         "roles",
         "databases"
       ],
