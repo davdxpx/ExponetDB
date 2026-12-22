@@ -254,7 +254,7 @@ export const backupCommands: readonly CommandSpec[] = [
       { title: 'REPOS', align: 'right' },
       { title: 'PROTECTION' },
       { title: 'RPO', align: 'right' },
-      { title: 'LAST VERIFIED' },
+      { title: 'FILES CHECKED' },
       { title: 'DRILLS' },
       { title: 'REASONS', flexible: true },
     ],
@@ -727,7 +727,7 @@ export const backupCommands: readonly CommandSpec[] = [
   {
     path: ['backup', 'verify'],
     summary:
-      'Verify one backup with the engine’s verify command; it counts as verified only after the run passed.',
+      'Verify one backup with the engine’s verify command; its files count as checked only after the run passed.',
     description: 'An inline operation (low). Waits by default; exit 0 only when the verify passed.',
     group: 'backup',
     args: [CLUSTER_ARG, { name: 'backup', description: 'A backup id (bkp_…).', required: true }],

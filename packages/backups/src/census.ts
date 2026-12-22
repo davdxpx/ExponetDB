@@ -78,7 +78,7 @@ export function censusChecks(
     .filter((e) => e.tables && found.get(e.name)?.tables === 0)
     .map((e) => e.name)
   const problems = [
-    ...(missing.length === 0 ? [] : [`missing: ${missing.join(', ')}`]),
+    ...(missing.length === 0 ? [] : [`missing or not countable: ${missing.join(', ')}`]),
     ...(empty.length === 0 ? [] : [`without a table: ${empty.join(', ')}`]),
   ]
   return [
@@ -86,10 +86,14 @@ export function censusChecks(
     {
       check: 'databases_present',
       outcome: problems.length === 0 ? 'passed' : 'failed',
-      detail: (problems.length === 0
-        ? `${expected.length} registered databases found`
-        : problems.join('; ')
-      ).slice(0, 512),
+      // Cut between characters: half of one is no JSON text PostgreSQL stores.
+      detail: [
+        ...(problems.length === 0
+          ? `${expected.length} registered databases found`
+          : problems.join('; ')),
+      ]
+        .slice(0, 512)
+        .join(''),
     },
   ]
 }

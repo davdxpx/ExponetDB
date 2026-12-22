@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -30,7 +31,11 @@ func TestPglabCensus(t *testing.T) {
 	const port = 55392
 	l := &lab{t: t, dir: dir, uid: uid, gid: gid, pgBin: "/usr/lib/postgresql/" + labMajor() + "/bin", data: dir + "/data", sock: dir + "/sock"}
 	t.Cleanup(func() {
-		_ = exec.Command(l.pgBin+"/pg_ctl", "-D", l.data, "-m", "immediate", "stop").Run()
+		stop := exec.Command(l.pgBin+"/pg_ctl", "-D", l.data, "-m", "immediate", "-w", "stop")
+		stop.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+		if out, err := stop.CombinedOutput(); err != nil {
+			t.Errorf("the lab cluster was not stopped: %s", out)
+		}
 		_ = os.RemoveAll(dir)
 	})
 	l.mkdir(dir, 0o711, uid, gid)
@@ -90,6 +95,30 @@ func TestPglabCensus(t *testing.T) {
 	}
 	if c.Roles != 2 {
 		t.Fatalf("roles %d", c.Roles)
+	}
+
+	// A role the restored catalog sets for the session never shortens the count: not under row
+	// security, not for a role without any right.
+	sql("app", `CREATE POLICY few ON public.accounts FOR SELECT TO reader USING (id <= 10); ALTER DATABASE app SET role = 'reader'`)
+	if outcome, detail, c := take(); outcome != "passed" || c.Databases[0].Rows != 523 {
+		t.Fatalf("a database that sets a role: %s %q", outcome, detail)
+	}
+	sql("postgres", `ALTER DATABASE app RESET role; ALTER ROLE postgres IN DATABASE app SET role = 'reader'`)
+	if outcome, detail, c := take(); outcome != "passed" || c.Databases[0].Rows != 523 {
+		t.Fatalf("a role setting in a database: %s %q", outcome, detail)
+	}
+	sql("postgres", `ALTER ROLE postgres IN DATABASE app RESET role`)
+
+	// A database marked as a template holds data and counts; one without connections is named, and what
+	// an interrupted DROP DATABASE left behind does not stop the count.
+	sql("postgres", "CREATE DATABASE marked IS_TEMPLATE true")
+	sql("marked", "CREATE TABLE public.m AS SELECT 1 AS id")
+	sql("postgres", "CREATE DATABASE closed ALLOW_CONNECTIONS false")
+	sql("postgres", "CREATE DATABASE dropped")
+	sql("postgres", "UPDATE pg_database SET datconnlimit = -2 WHERE datname = 'dropped'")
+	if outcome, detail, c := take(); outcome != "passed" || len(c.Databases) != 3 || c.Databases[1] != (censusDatabase{Name: "marked", Tables: 1, Rows: 1}) ||
+		!strings.Contains(detail, "1 databases accept no connections") {
+		t.Fatalf("templates and closed databases: %s %q %+v", outcome, detail, c)
 	}
 
 	// A damaged table: reading it fails, so the census does, and no numbers are kept.

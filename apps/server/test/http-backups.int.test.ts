@@ -1,6 +1,8 @@
 import { operationView } from '@exponetdb/application'
+import { RestoreDrillKind } from '@exponetdb/backups'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
-import { type JsonObject, newId, systemClock } from '@exponetdb/kernel'
+import { canonicalize, type JsonObject, newId, systemClock } from '@exponetdb/kernel'
+import { computePlanHash, sha256Hex } from '@exponetdb/kernel/hash'
 import { initPki } from '@exponetdb/nodes'
 import { createLogger, MetricsRegistry } from '@exponetdb/observability'
 import {
@@ -16,7 +18,7 @@ import {
   parseKeyring,
   registerActiveKey,
 } from '@exponetdb/secrets'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   composeAccess,
   POLICY_RULES,
@@ -1361,6 +1363,99 @@ describe('backups through REST, the worker and a simulated node', () => {
       'CAPABILITY_UNAVAILABLE',
       'capability_unsupported',
     ])
+    // A recovery does not count, so an incident never waits for an update of the agent.
+    const target = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT p.target_id FROM registry.placements p JOIN registry.databases d USING (database_id)
+          WHERE d.cluster_id = $1`,
+        [w.clusterId],
+      ),
+    )
+    const recovery = await owner.browser.call(
+      'POST',
+      `/api/v1/targets/${String(target.rows[0]?.target_id)}/restore-plans`,
+      {
+        purpose: 'recovery',
+        repositoryId,
+        source: { latest: true },
+        destination: { kind: 'new_cluster', nodeId: node.nodeId },
+        reason: 'incident test',
+      },
+    )
+    expect(recovery.status, JSON.stringify(recovery.body)).toBe(201)
+    const plan = await readPlan(storeOf(db, 'exdb_worker'), recovery.body.id)
+    expect(plan?.body).toMatchObject({
+      content: { checks: expect.not.arrayContaining(['census']) },
+    })
+    await node.stop()
+  })
+
+  it('calls a drill planned before the count stale, and one that already ran then passed but no proof', async () => {
+    const { w, node, host } = await setup('nonprod')
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    /** The plan as an earlier release stored it: without the census, under its own valid hash. */
+    const uncounted = (planId: string) =>
+      db.asSuperuser(async (c) => {
+        await c.query(`SET session_replication_role = replica`)
+        const { rows } = await c.query(
+          `SELECT body FROM operations.plan_bodies WHERE plan_id = $1`,
+          [planId],
+        )
+        const body = JSON.parse(rows[0].body)
+        body.content.checks = body.content.checks.filter((k: string) => k !== 'census')
+        delete body.content.expectedDatabases
+        const content = canonicalize(body.content)
+        if (!content.ok) throw new Error('content')
+        body.contentChecksum = `sha256:${sha256Hex(content.value)}`
+        const text = canonicalize(body)
+        const hash = computePlanHash(body)
+        if (!text.ok || !hash.ok) throw new Error('plan')
+        await c.query(`UPDATE operations.plan_bodies SET body = $2 WHERE plan_id = $1`, [
+          planId,
+          text.value,
+        ])
+        await c.query(
+          `UPDATE operations.plans SET plan_hash = $2, content_checksum = $3 WHERE plan_id = $1`,
+          [planId, hash.value, body.contentChecksum],
+        )
+      })
+    const plan = async () => {
+      const planned = await owner.browser.call('POST', `/api/v1/clusters/${w.clusterId}/drills`, {
+        repositoryId,
+        selection: { kind: 'latest' },
+      })
+      expect(planned.status, JSON.stringify(planned.body)).toBe(201)
+      await owner.reauth()
+      return planned.body.id as string
+    }
+    const early = await plan()
+    await uncounted(early)
+    const stale = await owner.browser.call('POST', `/api/v1/plans/${early}/apply`, {})
+    expect([stale.status, stale.body?.code], JSON.stringify(stale.body)).toEqual([
+      409,
+      'PLAN_STALE',
+    ])
+    // Started by the earlier release (whose bindings knew no census), finished by this one.
+    const running = await plan()
+    await uncounted(running)
+    const bindings = vi.spyOn(RestoreDrillKind.prototype, 'checkBindings').mockResolvedValue([])
+    const applied = await owner.browser.call('POST', `/api/v1/plans/${running}/apply`, {})
+    expect(applied.status, JSON.stringify(applied.body)).toBe(202)
+    try {
+      await drive()
+    } finally {
+      bindings.mockRestore()
+    }
+    expect(host.calls).toContain('restore.execute@1')
+    expect((await view(applied.body.id)).state).toBe('succeeded')
+    expect((await read('drills')).drills[0]).toMatchObject({ outcome: 'passed', counts: null })
+    const after = await read('backups')
+    expect(after.backups[0].restoreTest.state).toBe('never')
+    expect(after.protection.reasons).toContain('drill_not_counted')
     await node.stop()
   })
 

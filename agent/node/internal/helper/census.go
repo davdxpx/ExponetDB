@@ -71,7 +71,10 @@ func (e *engineRun) census(ctx context.Context, port int) (string, string) {
 		_ = c.Close()
 		return "error", "the roles cannot be counted"
 	}
-	dbs, err := c.Query(ctx, `SELECT datname FROM pg_catalog.pg_database WHERE datallowconn AND NOT datistemplate ORDER BY 1`)
+	// Every database but PostgreSQL's own templates: one marked as a template can hold data. What
+	// an interrupted DROP DATABASE left behind (datconnlimit -2) is no database any more.
+	dbs, err := c.Query(ctx, `SELECT datname, datallowconn FROM pg_catalog.pg_database
+		WHERE datname NOT IN ('template0', 'template1') AND datconnlimit <> -2 ORDER BY 1`)
 	_ = c.Close()
 	if err != nil {
 		return "error", "the databases cannot be listed"
@@ -80,8 +83,12 @@ func (e *engineRun) census(ctx context.Context, port int) (string, string) {
 		return "error", fmt.Sprintf("the cluster has more than %d databases", maxCensusDatabases)
 	}
 	census := &censusItem{Roles: roles.Each()[0].Int("n"), Databases: []censusDatabase{}}
-	var tables, rows int64
+	var tables, rows, closed int64
 	for _, r := range dbs.Each() {
+		if !r.Bool("datallowconn") {
+			closed++
+			continue
+		}
 		d, outcome, detail := e.censusOf(ctx, port, r.Text("datname"))
 		if outcome != "" {
 			return outcome, detail
@@ -92,6 +99,9 @@ func (e *engineRun) census(ctx context.Context, port int) (string, string) {
 	}
 	e.outcome.Census = census
 	detail := fmt.Sprintf("%d tables, %d rows, %d roles in %d databases", tables, rows, census.Roles, len(census.Databases))
+	if closed > 0 {
+		detail += fmt.Sprintf("; %d databases accept no connections and were not counted", closed)
+	}
 	if tables == 0 {
 		return "failed", "the restored cluster holds no table (" + detail + ")"
 	}

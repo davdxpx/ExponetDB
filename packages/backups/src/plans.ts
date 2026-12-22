@@ -432,13 +432,15 @@ export async function planBackupRun(
 // ----- restores and drills -----
 
 /**
- * The registered databases the backup must hold: placed on the cluster before it was taken. One
- * registered later may be missing from an older backup and says nothing about it.
+ * The registered databases the restore must bring back: placed on the cluster before the point it
+ * recovers to. That is the requested time, or the newest archived WAL of the repository (never
+ * before the backup itself). One registered later may be missing and says nothing about the backup.
  */
 async function expectedDatabases(
   tx: Tx,
   clusterId: string,
   backupId: string,
+  pointInTime: string | null,
 ): Promise<ExpectedDatabase[]> {
   const { rows } = await tx.query(
     'backups.plans.expected_databases',
@@ -447,15 +449,14 @@ async function expectedDatabases(
        JOIN registry.placements p ON p.database_id = d.database_id AND p.valid_to IS NULL
        JOIN registry.targets t ON t.target_id = p.target_id AND t.state <> 'decommissioned'
        JOIN backups.catalog c ON c.backup_id = $2
-      WHERE d.cluster_id = $1 AND d.state = 'registered' AND p.valid_from <= c.started_at
+      WHERE d.cluster_id = $1 AND d.state = 'registered' AND p.valid_from <= coalesce($3::timestamptz, greatest(c.started_at,
+              (SELECT max(w.max_archived_at) FROM backups.wal_coverage w
+                WHERE w.repository_id = c.repository_id)))
       ORDER BY d.name LIMIT 256`,
-    [clusterId, backupId],
+    [clusterId, backupId, pointInTime],
   )
   return rows.map((row) => ({ name: row.text('name'), tables: row.text('tier') === 'prod' }))
 }
-
-/** Whether the node counts what it restores (its restore and its run status of the second major). */
-export const COUNTED_RESTORE: readonly NodeCapabilityKey[] = ['restore.execute@2', 'run.status@2']
 
 async function selectable(tx: Tx, repositoryId: string): Promise<SelectableBackup[]> {
   const { rows } = await tx.query(
@@ -570,8 +571,9 @@ async function planRestoreLike(
   if (s.systemIdentifier !== null && s.systemIdentifier !== mapping.systemIdentifier) {
     throw new BackupError('RESTORE_TARGET_MISMATCH')
   }
-  // A drill needs a node that counts; a recovery runs with an older one too, uncounted.
-  const counted = COUNTED_RESTORE.every((key) => node.capabilities.has(key))
+  // A drill counts what it restored. A recovery does not: an incident never waits for a scan of
+  // every table, and an unrelated database never fails it.
+  const counted = d.purpose === 'drill'
   const tier = clusterTier(cluster)
   const placement = d.targetId === null ? null : await currentPlacement(tx, d.targetId, d.clusterId)
   const restoreId = newId('rst', nowOf(context))
@@ -613,7 +615,7 @@ async function planRestoreLike(
       ...(counted ? ['census'] : []),
     ],
     expectedDatabases: counted
-      ? (await expectedDatabases(tx, d.clusterId, s.backupId)).map((e) => ({ ...e }))
+      ? (await expectedDatabases(tx, d.clusterId, s.backupId, s.pointInTime)).map((e) => ({ ...e }))
       : [],
     rowCounts: (d.rowCounts ?? []).map((r) => ({ ...r })),
     reason: d.reason,

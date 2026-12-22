@@ -170,7 +170,7 @@ exit codes are in [`README.md`](./README.md).
 | [`backup policy set`](#backup-policy-set) | remote | plan | Plan a new revision of a cluster’s backup policy (high: a person applies it with a fresh re-authentication). |
 | [`backup refresh`](#backup-refresh) | remote | mutation | Read the engine catalog of every observed repository of a cluster through its node into the mirror. |
 | [`backup run`](#backup-run) | remote | plan | Plan a backup run into one repository (refused unless backup execution is activated and the repository allows runs). |
-| [`backup verify`](#backup-verify) | remote | mutation | Verify one backup with the engine’s verify command; it counts as verified only after the run passed. |
+| [`backup verify`](#backup-verify) | remote | mutation | Verify one backup with the engine’s verify command; its files count as checked only after the run passed. |
 | [`restore plan`](#restore-plan) | remote | plan | Plan a recovery of a target into a new cluster directory on a node (never in place); a person applies it with `plan apply`. |
 | [`restore list`](#restore-list) | remote | read | Restores of a cluster (drills and recoveries) with their phases and checks. |
 | [`restore discard`](#restore-discard) | remote | plan | Plan discarding a scratch restore: stop its temporary cluster and remove its directory on the node. |
@@ -3112,7 +3112,7 @@ Runs: against the server; effect: plan; action: `backup.run.plan`; scopes: `back
 
 ### backup verify
 
-Verify one backup with the engine’s verify command; it counts as verified only after the run passed.
+Verify one backup with the engine’s verify command; its files count as checked only after the run passed.
 
 An inline operation (low). Waits by default; exit 0 only when the verify passed.
 

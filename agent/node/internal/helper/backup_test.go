@@ -1628,7 +1628,7 @@ func TestScratchStartNeutralizesTheRestoredServer(t *testing.T) {
 	}
 	// The check sessions load nothing and read only.
 	if got := strings.Join((&engineRun{rec: &runRecord{PostgresMajor: 17}}).checkSettings(), " "); got !=
-		"session_preload_libraries= local_preload_libraries= jit=off default_transaction_read_only=on event_triggers=off" {
+		"session_preload_libraries= local_preload_libraries= jit=off default_transaction_read_only=on role=none row_security=off event_triggers=off" {
 		t.Fatal(got)
 	}
 }

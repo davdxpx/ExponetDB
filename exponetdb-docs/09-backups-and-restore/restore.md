@@ -90,8 +90,9 @@ Rules:
   counted.** Every drill counts every table of every restored database (check
   `census`, §3); it needs a node that offers `restore.execute@2` and
   `run.status@2`, and planning refuses it with `CAPABILITY_UNAVAILABLE`
-  (`capability_unsupported`: update the node agent) otherwise. A recovery also
-  runs with an older agent, uncounted: an incident never waits for an update.
+  (`capability_unsupported`: update the node agent) otherwise. A recovery is
+  not counted: an incident never waits for a scan of every table or for an update of the agent,
+  and an unrelated database never fails it.
 
 ## 3. Execution phases
 
@@ -124,8 +125,8 @@ Verification of a restored cluster (`restore.verify@1`):
 | Index integrity | `amcheck` (`bt_index_check`) on all B-tree indexes of configured databases that have the extension (sampled for very large databases, sample size recorded). **[DECIDED]** (test campaign TC-010, D-02) A database without the extension makes the check `not_run`, never `passed` ([ADR-0038](../01-architecture/adr/0038-restore-plans-drills-and-offline-runbooks.md)); a drill still passes, with the check recorded `not_run` and its detail ("497 indexes checked in 3 of 5 databases; amcheck is missing in the others"). A `failed` or `error` check fails the drill. Strictness is [OD-60](../00-product/open-decisions.md#od-60-how-strict-a-drill-is-about-amcheck) |
 | Schema | fingerprint equals the source target's fingerprint at that time (if the history has one), otherwise recorded as the new baseline evidence |
 | Ledger | `exponetdb` ledger head matches the Control Store's mirror for that time |
-| Census (`census`, 2026-12-22) | the node read every table of every restored database to its end and counted tables, empty tables, rows, grants and row-security policies per database, and the roles. **No table at all fails**, and so does a table that cannot be read. System schemas, the `exponetdb` schema and tables of an extension do not count |
-| Databases (`databases_present`, 2026-12-22) | every registered database that was placed on the cluster before the backup was taken is in the restored cluster, and one with a production target holds at least one table |
+| Census (`census`, 2026-12-22) | drills only: the node scanned every table of every restored database from its first to its last page and counted tables, empty tables, rows, grants and row-security policies per database, and the roles. **No table at all fails**, and so does a table that cannot be read. Rows are counted as the table's own rows: values stored out of line (TOAST), materialized views and indexes are not read (`amcheck` covers B-tree indexes). System schemas, the `exponetdb` schema and tables of an extension do not count. A database that accepts no connections is named in the detail and not counted. A cluster with more than 256 databases cannot pass. A database whose tables hold no row passes and shows `0` rows |
+| Databases (`databases_present`, 2026-12-22) | every registered database that was placed on the cluster before the point the drill recovers to (the requested time, or the newest archived WAL) is in the restored cluster, and one with a production target holds at least one table |
 | Data | row counts of configured tables within configured bounds; consumer-defined probe queries (read-only, reviewed like `verify.sql`) |
 | RLS posture | for consumers that require it (REOSA): number of tables with RLS enabled equals the expected number; the restore does not silently drop policies |
 

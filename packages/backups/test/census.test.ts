@@ -42,7 +42,7 @@ describe('the count of a restored cluster', () => {
     ])
     expect(present).toMatchObject({
       outcome: 'failed',
-      detail: 'missing: gone; without a table: app',
+      detail: 'missing or not countable: gone; without a table: app',
     })
   })
 

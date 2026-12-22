@@ -113,7 +113,7 @@ Only the repository's own reasons (`repository_missing`,
 | **Achievable RPO now** | `now − latest archived WAL time` (L1); without a healthy archive: `now − latest verified off-host backup` | duration, green/amber/red against the environment's objective |
 | **Last backup with checked files** | newest backup with `verification = passed` per kind (the engine checked its files; not a proof that it restores) | age |
 | **PITR window** | oldest base backup with continuous WAL from it to now | from–to |
-| **Measured RTO** | last passed drill's restore + recovery + verification duration, scaled by data size growth since | duration, with drill date |
+| **Measured RTO** | last passed drill's restore + recovery + verification duration (since 2026-12-22 with the count of every table, so an upper bound for a recovery, which does not count), scaled by data size growth since | duration, with drill date |
 | **Proven** | a drill restored a backup, counted what it holds and passed within the drill cadence ([`restore.md` §6](./restore.md#6-drills)) | yes / overdue / never |
 
 If any input is missing or stale, the value is `unknown`, never a guess (C-28,

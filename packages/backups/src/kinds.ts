@@ -52,7 +52,7 @@ import { getRepository, segmentLsn } from './records.ts'
  * - Run kinds (`backup.run`, `backup.verify`, `restore.drill`,
  *   `restore.execute`) start one supervised engine run on the node with a
  *   short signed job (ADR-0037), report `applied` once the node stated that
- *   the run started, and verify by observing the run with `run.status@1`
+ *   the run started, and verify by observing the run with `run.status`
  *   jobs until it is over, then against the engine's own catalog (a backup)
  *   or the run's checks (a restore). An unknown start is reconciled from the
  *   node's run record, never by starting again; nothing irreversible is
@@ -1295,7 +1295,7 @@ function restoreTarget(c: Body): JsonObject {
 abstract class RestoreRunKind extends RunKind {
   protected abstract purpose(): 'drill' | 'recovery'
 
-  /** A plan from before the count, or for a node that cannot, keeps the first major. */
+  /** A drill counts; a recovery, and a drill that started before the count existed, do not. */
   #counted(c: Body): boolean {
     return ((c.raw('checks') as JsonValue[] | undefined) ?? []).includes('census')
   }
@@ -1322,6 +1322,9 @@ abstract class RestoreRunKind extends RunKind {
     if (r === undefined || r.state === 'retired')
       return [{ binding: 'repository', actual: 'retired' }]
     const changed: ChangedBinding[] = []
+    // A drill planned before the count existed would restore everything and prove nothing.
+    if (this.purpose() === 'drill' && !this.#counted(c))
+      changed.push({ binding: 'checks', actual: 'census' })
     if (r.revision !== e.int('repositoryRevision'))
       changed.push({ binding: 'repositoryRevision', actual: r.revision })
     const { rows } = await this.d.store.query(
@@ -1589,8 +1592,6 @@ abstract class RestoreRunKind extends RunKind {
       succeeded &&
       !replayShort &&
       census.every((k) => k.outcome === 'passed') &&
-      // A drill that counted nothing proves nothing.
-      (counted || this.purpose() !== 'drill') &&
       configured.every((name) =>
         nodeChecks.some(
           (k) =>

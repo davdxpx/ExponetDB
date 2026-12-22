@@ -151,7 +151,7 @@ without ExponetDB (§3.2) is the recovery path.
    never applies a recovery; a person applies it with
    `exponetdb plan apply <plan>` (step-up) after the approval.
 5. The node prepares a new directory named by the run, restores into it and
-   starts it on a localhost port (`restore.prepare@1`, `restore.execute@1`,
+   starts it on a localhost port (`restore.prepare@1`, `restore.execute@1`; a drill uses `restore.execute@2`,
    ADR-0037). The operation reports `applied` once the run started and
    verifies by observing it: recovery target reached, simple and extended
    probes, `amcheck` where installed.
