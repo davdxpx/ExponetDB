@@ -16,6 +16,30 @@ beforeAll(async () => {
   store = await ServerContainer.controlStore(d.w.db)
 })
 
+/**
+ * A full disk is not yet a full table: the pages a table already has still take rows, sometimes all
+ * the worker needs. Rows of this operation, smaller than any the worker writes, use that room up
+ * until PostgreSQL itself refuses the next one.
+ */
+async function fillEvents(operationId: string): Promise<void> {
+  await d.w.db.asSuperuser(async (c) => {
+    for (let i = 0; i < 10_000; i++) {
+      const refused = await c
+        .query(
+          `INSERT INTO operations.operation_events (operation_id, kind) VALUES ($1, 'lease_acquired')`,
+          [operationId],
+        )
+        .then(
+          () => undefined,
+          (error: { readonly code?: string }) => error,
+        )
+      if (refused?.code === '53100') return
+      if (refused !== undefined) throw refused
+    }
+    throw new Error('the Control Store still takes rows on a full disk')
+  })
+}
+
 afterEach(async () => {
   d.target.onStatement(undefined)
   d.store.restore()
@@ -143,13 +167,15 @@ describe('the Control Store', () => {
   it('has no disk space left when the change is recorded: never lost, never claimed too early', async () => {
     const database = d.w.db.name
     await store.moveToSmallDisk(database)
+    let open: (() => Promise<void>) | undefined
     try {
       const worker = await d.startWorker()
       const change = await d.plan()
-      const open = await d.closeGate()
+      open = await d.closeGate()
       const id = await d.apply(change)
       await d.atGate()
       await store.fillDisk()
+      await fillEvents(id)
       await open()
       // Recording the change really ran into it (SQLSTATE 53100, disk full).
       await eventually('the worker cannot record the change', async () =>
@@ -163,6 +189,7 @@ describe('the Control Store', () => {
       await d.settle(id, change)
       await d.expectUsable()
     } finally {
+      await open?.()
       await store.freeDisk()
       await d.stopWorkers()
       await d.closeStores()

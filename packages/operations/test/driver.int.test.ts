@@ -126,6 +126,37 @@ describe('the worker loop', () => {
     expect(await run(kind)).toEqual({ status: 'idle' })
   })
 
+  it('names the operation whose outcome could not be recorded, and never runs it again', async () => {
+    const kind = syntheticKind('synthetic.unrecorded', { reconcile: async () => 'applied' })
+    const id = await queue(kind)
+    const store = as('exdb_worker')
+    const full = new Proxy(store, {
+      get(real, prop) {
+        const value = Reflect.get(real, prop, real)
+        if (typeof value !== 'function') return value
+        return (...args: unknown[]) =>
+          prop === 'transaction' && args[0] === 'operations.driver.executed'
+            ? Promise.reject(new Error('no space'))
+            : value.apply(real, args)
+      },
+    })
+    const seen: object[] = []
+    const options = {
+      workerId: newId('prc', Date.now()),
+      kinds: new KindRegistry([kind]),
+      clock: systemClock,
+      onStepError: (event: object) => seen.push(event),
+    }
+    await expect(processNextOperation(full, options)).rejects.toThrow('no space')
+    expect(seen).toMatchObject([{ operationId: id, kind: kind.kind, step: 'record' }])
+    await expireLease(db, id)
+    expect(await processNextOperation(store, options)).toMatchObject({
+      status: 'done',
+      operation: { operationId: id, state: 'succeeded' },
+    })
+    expect(kind.calls).toEqual({ execute: 1, verify: 1, reconcile: 1 })
+  })
+
   it('records each reported outcome truthfully', async () => {
     const cases: [string, Parameters<typeof syntheticKind>[1], object][] = [
       [

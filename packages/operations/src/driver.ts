@@ -67,8 +67,10 @@ export interface DriverOptions {
   /**
    * Told about an exception a step threw. The step's outcome is then
    * `unknown` (execute, reconcile) or `error` (verify), so the operation is
-   * reconciled or needs attention, never reported as succeeded; this hook
-   * only makes the cause visible to the operator. It must not throw.
+   * reconciled or needs attention, never reported as succeeded. After an
+   * exception outside the steps (`record`) an unfinished operation is claimed
+   * again once its lease has run out. This hook only makes the cause visible to the
+   * operator. It must not throw.
    */
   readonly onStepError?: (event: StepError) => void
   /**
@@ -97,7 +99,8 @@ export const START_ATTEMPTS = 5
 export interface StepError {
   readonly operationId: string
   readonly kind: string
-  readonly step: 'start' | 'execute' | 'reconcile' | 'verify'
+  /** `record`: thrown outside the steps themselves, usually because the Control Store failed. */
+  readonly step: 'start' | 'execute' | 'reconcile' | 'verify' | 'record'
   readonly error: unknown
 }
 
@@ -235,6 +238,8 @@ export async function processNextOperation(
     if (error instanceof OperationError && error.code === 'operation_lease_lost') {
       return { status: 'lease_lost', operationId: claim.operation.operationId }
     }
+    // The caller learns only that something failed; the operation it concerns is named here.
+    report(options, claim.operation, 'record', error)
     throw error
   }
 }

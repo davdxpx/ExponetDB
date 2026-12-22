@@ -157,6 +157,7 @@ gone.
 |---|---|---|---|
 | Host scenarios (`*.host.test.ts`) | `apps/server/test/host/*`, `agent-capabilities.host.test.ts` | Linux with systemd, root, PostgreSQL 17 clusters | CI `node-host-scenarios` |
 | Go against real clusters (tag `pgit`) | `agent/node/internal/pgwire`, `capabilities` | root, PostgreSQL 16, 17, 18 | CI `node-pg` |
+| Switchover lab (tag `pglab`, [ADR-0043](../01-architecture/adr/0043-second-server-and-switchover.md)) | `agent/node/internal/replica/lab_*_test.go` | root, PostgreSQL 16, 17, 18 | CI `node-pg` (12 rounds; more by hand, see `verify-host.ts`) |
 | **Backup and restore lab (tag `pglab`)** | `agent/node/internal/helper/pglab_test.go`, `packages/backups/test/runbook.lab.test.ts` (`bun run --cwd packages/backups test:lab`) | root, pgBackRest >= 2.59.3, restic, PostgreSQL 17 | CI `backup-lab` (added by the campaign; `go vet -tags pglab` also runs in the `go` job) |
 | Install tests (`*.install.test.ts`) | `apps/cli/test/packed.install.test.ts` | a built, packed CLI | CI `postgres` |
 | Lab tests (`*.lab.test.ts`) | quickstart, Traefik, MCP stability, the CLI dev lab | Docker | CI `image` (quickstart, dev lab), `mcp-lab` (Traefik, MCP stability) |

@@ -58,7 +58,7 @@ export function operationsLoop(
         kinds,
         clock: runtime.clock,
         admit,
-        // The step's outcome is already unknown or error; this makes the cause visible.
+        // The step's outcome is already unknown, error or not recorded; this makes the cause visible.
         onStepError: ({ operationId, kind, step, error }) =>
           runtime.logger.warn('operations.step_threw', {
             operationId,
