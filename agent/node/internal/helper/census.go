@@ -133,7 +133,7 @@ func (e *engineRun) censusOf(ctx context.Context, port int, name string) (d cens
 		n, err := c.Query(ctx, `SELECT count(*) AS n FROM ONLY `+quoteIdentifier(t.Text("nspname"))+`.`+quoteIdentifier(t.Text("relname")))
 		if err != nil || len(n.Each()) != 1 {
 			var pe *pgwire.Error
-			if errors.As(err, &pe) && pe.Code != "57014" && ctx.Err() == nil {
+			if errors.As(err, &pe) && !strings.HasPrefix(pe.Code, "57") && ctx.Err() == nil {
 				return d, "failed", "table " + table + " cannot be read (" + pe.Code + ")"
 			}
 			return d, "error", "the count of table " + table + " was interrupted"

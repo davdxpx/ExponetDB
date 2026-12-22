@@ -782,13 +782,20 @@ func (e *engineRun) rowCounts(ctx context.Context, port int) (string, string) {
 		return "not_run", "no tables were configured"
 	}
 	outside := 0
+	// What was found before a count that stopped stays found.
+	stopped := func(why string) (string, string) {
+		if outside > 0 {
+			return "failed", fmt.Sprintf("%d of %d tables are outside their bounds, then %s", outside, len(e.rec.RowCounts), why)
+		}
+		return "error", why
+	}
 	for _, rc := range e.rec.RowCounts {
 		if !safeDatabaseRE.MatchString(rc.Database) || !managedIdentRE.MatchString(rc.Schema) || !managedIdentRE.MatchString(rc.Table) {
-			return "error", "a configured table name is invalid"
+			return stopped("a configured table name is invalid")
 		}
 		c, err := e.connect(ctx, port, rc.Database)
 		if err != nil {
-			return "error", "database " + rc.Database + " cannot be reached"
+			return stopped("database " + rc.Database + " cannot be reached")
 		}
 		// Only a plain or partitioned table without foreign partitions is
 		// counted, a plain one without its inheritance children (ONLY): a
@@ -802,7 +809,7 @@ func (e *engineRun) rowCounts(ctx context.Context, port int) (string, string) {
 		if err != nil || len(kind.Each()) != 1 || kind.Each()[0].Bool("foreign_part") ||
 			(kind.Each()[0].Text("k") != "r" && kind.Each()[0].Text("k") != "p") {
 			_ = c.Close()
-			return "error", "table " + rc.Schema + "." + rc.Table + " is not a local table"
+			return stopped("table " + rc.Schema + "." + rc.Table + " is not a local table")
 		}
 		only := "ONLY "
 		if kind.Each()[0].Text("k") == "p" {
@@ -811,7 +818,7 @@ func (e *engineRun) rowCounts(ctx context.Context, port int) (string, string) {
 		rows, err := c.Query(ctx, `SELECT count(*) AS n FROM `+only+quoteIdentifier(rc.Schema)+`.`+quoteIdentifier(rc.Table))
 		_ = c.Close()
 		if err != nil || len(rows.Each()) != 1 {
-			return "error", "table " + rc.Schema + "." + rc.Table + " cannot be counted"
+			return stopped("table " + rc.Schema + "." + rc.Table + " cannot be counted")
 		}
 		n := rows.Each()[0].Int("n")
 		if n < rc.Min || n > rc.Max {

@@ -1965,6 +1965,9 @@ abstract class RestoreRunKind extends RunKind {
     // What a finished check found stays found.
     const found =
       (replayShort && reached !== null) ||
+      // The count was complete, and something is missing in it.
+      (nodeChecks.some((k) => k['check'] === 'census' && k['outcome'] === 'passed') &&
+        census.some((k) => k.outcome === 'failed')) ||
       nodeChecks.some(
         (k) =>
           ['recovery_target_reached', 'amcheck', 'row_counts', 'census'].includes(

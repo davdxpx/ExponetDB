@@ -241,9 +241,10 @@ pgBackRest repository and starts one drill as the system actor:
   asked for is queued, because the worker runs one at a time (reading the backup list again
   does not count). The worker looks every half minute; then the engine stops, the copy goes and the waiting
   operation starts. Where the node does not answer, that takes until the jobs for the cancel, the status and the
-  discard have expired, 15 minutes each. The drill ends as `aborted` with the
+  discard have expired, about 40 minutes in all. The drill ends as `aborted` with the
   reason `gave_way`: that says nothing about the backup, opens no finding, and counts as one of the three
-  attempts of the week. A check that had failed before stays a failed drill. Where something is queued
+  attempts of the week. A check that had failed before and is in the run's outcome
+  stays a failed drill. Where something is queued
   in every one of these nights no drill ends: the list of drills then shows `aborted` ones, or none
   where already the verification gave way, and `backup_drill_overdue` or `backup_drill_never_run` opens. A drill a person started does not give way.
 - **Time.** A drill of the schedule that has not ended after three hours is canceled
