@@ -223,8 +223,10 @@ export class InstallationKeys {
   }
 
   #load(purpose: InstallationKeyPurpose): Promise<Buffer> {
-    return this.#store.transaction('auth.keys', (tx) =>
-      loadOrCreate(tx, this.#keyring, this.#clock, purpose),
+    return this.#store.transaction(
+      'auth.keys',
+      (tx) => loadOrCreate(tx, this.#keyring, this.#clock, purpose),
+      { awaitedByOthers: true },
     )
   }
 
@@ -260,8 +262,10 @@ export class InstallationKeys {
     if (cached !== undefined && now - cached.loadedAt < MCP_KEY_REFRESH_MS) {
       return cached.pending
     }
-    const pending = this.#store.transaction('auth.keys', (tx) =>
-      loadKeySet(tx, this.#keyring, this.#clock, purpose),
+    const pending = this.#store.transaction(
+      'auth.keys',
+      (tx) => loadKeySet(tx, this.#keyring, this.#clock, purpose),
+      { awaitedByOthers: true },
     )
     pending.catch(() => {
       if (this.#mcp.get(purpose)?.pending === pending) this.#mcp.delete(purpose)
