@@ -397,6 +397,23 @@ builds the tag's commit, checks that `apps/server/package.json` says the same
 version, refuses a version tag that is already published, and pushes
 `ghcr.io/davdxpx/exponetdb:<commit>` and `:<version>` (never `latest`).
 
+**Bill of materials and signature [DECIDED]** (2026-12-22).
+`tooling/release/sbom.ts` lists what is in the Control Plane, as CycloneDX 1.6:
+every npm package that `apps/server` and `apps/web` need at runtime, with the
+lockfile's hash, and the base images with their digests.
+
+*Limits.* **An image that a server builds itself has no signature**, also when
+it is built from a release tag: no signature names its digest. Only that server
+can tell what is in it.
+
+Not listed are the build tools (their code is not in the image, except the style
+sheet and helper code they generate); npm, Yarn and Corepack, which come with the
+Node.js base image (its digest covers them); and source files copied under
+[ADR-0030](../01-architecture/adr/0030-supabase-ui-source-adoption.md)
+([`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md)). Licenses are not in
+it either; `bun run licenses` checks them. The list can name more than an image
+holds: what a package asks for, also when the program does not use it.
+
 **The node agent's package [DECIDED]** (2026-12-22). Every published
 `node-agent` release carries these files, built from its tag:
 
