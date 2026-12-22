@@ -405,6 +405,8 @@ const configurationMessages = {
   'configuration.dataRead.mode.by_tier':
     'By tier: people read every tier, agents read non-production only',
   'configuration.dataRead.mode.enabled': 'Enabled: people and agents read rows',
+  'configuration.dataRead.mode.agents_restricted':
+    'Agents restricted: people read rows, agents only the columns granted to exponetdb_agent',
   'configuration.dataRead.mode.humans_only': 'People only: agents read no rows',
   'configuration.dataRead.mode.disabled': 'Disabled: nobody reads rows',
   'configuration.dataRead.mode.unreadable': 'The setting cannot be read, so reads are refused',

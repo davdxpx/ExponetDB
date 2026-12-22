@@ -1728,7 +1728,12 @@ export const ERRORS = {
     remediation:
       'The data.read policy rule of the target decides who reads its rows; by default production rows are for people only. Read a non-production target, or ask a person to run the read.',
     // OD-68 (b): an agent reads rows only where the cluster declared a memory limit.
-    details: z.strictObject({ reason: z.enum(['target_memory_unlimited']) }).optional(),
+    // agents_restricted: the statement names a column not granted to exponetdb_agent, or the role is missing or unfit.
+    details: z
+      .strictObject({
+        reason: z.enum(['target_memory_unlimited', 'columns_not_granted', 'agent_role_unfit']),
+      })
+      .optional(),
   },
   STATEMENT_NOT_AVAILABLE: {
     group: 'queries_and_diagnostics',

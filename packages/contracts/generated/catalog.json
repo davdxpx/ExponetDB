@@ -13395,7 +13395,9 @@
         "properties": {
           "reason": {
             "enum": [
-              "target_memory_unlimited"
+              "target_memory_unlimited",
+              "columns_not_granted",
+              "agent_role_unfit"
             ],
             "type": "string"
           }

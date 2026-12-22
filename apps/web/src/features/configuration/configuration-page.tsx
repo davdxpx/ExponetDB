@@ -46,6 +46,7 @@ import { readableSetting } from './setting-units.ts'
 const MODE_LABELS: Readonly<Record<DataReadModel['mode'], MessageKey>> = {
   by_tier: 'configuration.dataRead.mode.by_tier',
   enabled: 'configuration.dataRead.mode.enabled',
+  agents_restricted: 'configuration.dataRead.mode.agents_restricted',
   humans_only: 'configuration.dataRead.mode.humans_only',
   disabled: 'configuration.dataRead.mode.disabled',
   unreadable: 'configuration.dataRead.mode.unreadable',

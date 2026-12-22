@@ -2,6 +2,7 @@ import type { ErrorCode } from '@exponetdb/contracts'
 import type { JsonValue } from '@exponetdb/kernel'
 import {
   type AdmittedRead,
+  AGENT_ROLE,
   admitReadOn,
   type RawRead,
   sql,
@@ -143,6 +144,23 @@ async function typeNames(
   )
 }
 
+/**
+ * Switches the transaction to {@link AGENT_ROLE}. False when the role is missing, the reader may
+ * not take it, or it holds more than column grants: a superuser, or a member of any role.
+ */
+async function becomeAgent(session: TargetSession): Promise<boolean> {
+  const rows = await session.query(
+    sql`SELECT NOT r.rolsuper AND r.rolbypassrls
+               AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member = r.oid)
+               AND pg_catalog.pg_has_role(r.oid, 'SET') AS fit
+          FROM pg_catalog.pg_roles r WHERE r.rolname = $1`,
+    [AGENT_ROLE],
+  )
+  if (rows[0]?.bool('fit') !== true) return false
+  await session.query(sql`SELECT pg_catalog.set_config('role', $1, true)`, [AGENT_ROLE])
+  return true
+}
+
 /** How often a cancel is sent again while a canceled read has not ended. */
 const CANCEL_RESEND_MS = 250
 
@@ -245,6 +263,15 @@ export async function executeDataRead(
           )
         }
         if (canceled) return refused('QUERY_CANCELED')
+        // From here to the rollback PostgreSQL itself refuses every column not granted to the role;
+        // the statement cannot leave it (one admitted SELECT, `set_config` is not on the allowlist).
+        if (request.restricted && !(await becomeAgent(session))) {
+          return refused(
+            'DATA_READ_NOT_PERMITTED',
+            { reason: 'agent_role_unfit' },
+            'agent_role_unfit',
+          )
+        }
         const raw = await session.runAdmittedRead(
           read,
           request.params,
@@ -336,6 +363,13 @@ export async function executeDataRead(
     running.catch(() => undefined)
     return await Promise.race([running, abandoned])
   } catch (error) {
+    if (request.restricted && error instanceof TargetError && error.sqlstate === '42501') {
+      return refused(
+        'DATA_READ_NOT_PERMITTED',
+        { reason: 'columns_not_granted' },
+        'columns_not_granted',
+      )
+    }
     return failure(error, canceled)
   } finally {
     clearTimeout(deadline)

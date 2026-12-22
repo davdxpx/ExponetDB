@@ -59,6 +59,7 @@ function request(overrides: Partial<DataReadRequest> = {}): DataReadRequest {
     statementTimeoutMs: 5_000,
     analyze: false,
     sensitiveColumns: [],
+    restricted: false,
     requestId: newId('req', Date.now()),
     ...overrides,
   }

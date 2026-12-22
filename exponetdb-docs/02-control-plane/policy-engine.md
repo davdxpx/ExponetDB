@@ -231,7 +231,9 @@ Who may read rows of a target, as a rule setting in `policy.rule_settings`
 (installation → product → project → environment → target, the most
 specific wins; changed by a policy settings plan, the frozen registry
 untouched). `mode` is `by_tier` (people read every tier, agents only
-`nonprod`; an unknown tier counts as production), `enabled`, `humans_only`
+`nonprod`; an unknown tier counts as production), `enabled`,
+`agents_restricted` (an agent reads as `exponetdb_agent`, only the columns
+granted to it; ADR-0028, amendment of 2026-12-22), `humans_only`
 (agents read no rows) or `disabled` (nobody does). An agent is every caller
 that is not a person through the Web App or the first-party CLI: an MCP
 client, a service account, an API key, CI. No scope lifts the rule:
@@ -454,7 +456,9 @@ rule may check its parameters beyond their JSON types (`checkParams`):
 `data.read` refuses an unknown mode or a malformed column pattern when the
 plan is made. `access.policy-safety` knows the direction of
 `approval.self-approval` and of `data.read` (`disabled` > `humans_only` >
-`by_tier` > `enabled`; removing a masked column loosens); any other change
+`by_tier` and `agents_restricted` > `enabled`, and a change between those two
+counts as loosening, because each is looser on one tier; removing a masked
+column loosens); any other change
 counts as lowering safety, which only an owner may plan.
 
 ## 6. Hooks

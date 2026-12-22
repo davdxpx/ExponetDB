@@ -185,6 +185,34 @@ differences, each stated here rather than hidden:
 10. **Not implemented:** the cost preflight, a human statement timeout
     above 60 s, unmasked reads.
 
+## Amendment: `agents_restricted` (2026-12-22)
+
+**[DECIDED]** (owner, 2026-12-22: AI sessions should read production, but only
+what work needs, not the customers' personal data) A fifth mode of `data.read`.
+People read as before. An agent's read runs, after admission, as the role
+`exponetdb_agent` (`SET LOCAL` in the read's transaction): `NOLOGIN`,
+`BYPASSRLS`, member of no role, so it sees exactly the columns the project
+grants it with `GRANT SELECT (…)` in an ordinary migration.
+
+- **Why a role and not `sensitiveColumns`.** PostgreSQL checks every use of a
+  column (output, predicate, join, ordering, whole row, JSON, view, subquery),
+  where masking follows names through the statement text and has been passed by
+  renaming before (REV-SEC R-01). A list of what is hidden also leaves every
+  new column open; a grant leaves it closed. Masking stays as it is and applies
+  on top.
+- **Fails closed.** Without a fit role (missing, superuser, no `BYPASSRLS`, a
+  member of any role, not settable by the reader) the read is
+  `DATA_READ_NOT_PERMITTED` with `agent_role_unfit`; a column that is not
+  granted is `columns_not_granted`. An older release does not know the mode, so
+  its rule is `unknown` and refuses: a rollback never opens production. The
+  lane version is 2, so an older worker refuses a restricted request.
+- **Verification results.** Where an agent reads restricted, row values in
+  `verify.sql` details stay withheld (`rowsReadable` is false): free text
+  cannot be attributed to a column.
+- **Limit.** Ids, times and numbers of a person's records are pseudonymous, not
+  anonymous. Which columns are released is the project's decision.
+- **Existing clusters** get the role from the bootstrap script, run again.
+
 ## Rejected options
 
 - **`serve` executes with the reader credential**: breaks ADR-0019 and red

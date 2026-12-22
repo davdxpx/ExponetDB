@@ -206,11 +206,15 @@ describe('bootstrap SQL', () => {
       'GRANT "exponetdb_ledger_owner" TO "exponetdb_migrator" WITH INHERIT FALSE, SET TRUE',
     )
     expect(script).toContain('GRANT CREATE ON DATABASE "app_db" TO "exponetdb_ledger_owner"')
-    // Six roles, each created when missing and altered to the same attributes otherwise.
+    expect(script).toContain('CREATE ROLE "exponetdb_agent" NOLOGIN')
+    expect(script).toContain(
+      'GRANT "exponetdb_agent" TO "exponetdb_reader" WITH INHERIT FALSE, SET TRUE',
+    )
+    // Seven roles, each created when missing and altered to the same attributes otherwise.
     const roleLines = script
       .split('\n')
       .filter((l) => /^\s*(CREATE|ALTER) ROLE "[a-z_]+" (NO)?LOGIN/.test(l))
-    expect(roleLines).toHaveLength(12)
+    expect(roleLines).toHaveLength(14)
     for (const line of roleLines) {
       expect(line).toContain('NOSUPERUSER')
       expect(line).not.toMatch(/ SUPERUSER| CREATEROLE| REPLICATION/)
@@ -231,7 +235,7 @@ describe('bootstrap SQL', () => {
     }
     expect(
       script.match(/IF NOT EXISTS \(SELECT FROM pg_catalog\.pg_roles WHERE rolname = /g),
-    ).toHaveLength(6)
+    ).toHaveLength(7)
     expect(script).toContain(
       "IF EXISTS (SELECT FROM pg_catalog.pg_database WHERE datname = E'app_db') THEN",
     )
