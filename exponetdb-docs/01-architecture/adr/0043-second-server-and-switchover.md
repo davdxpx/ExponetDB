@@ -158,7 +158,10 @@ A switchover is given up in three steps, in this order:
    recovery without that file is about to be a primary: Hold waits for the end of
    its promotion and never calls it held. If it turns out to have been promoted, giving up is no longer
    possible, and the switchover goes forward with Promote in a later epoch.
-2. Fence the old primary in the same epoch (it may never have been).
+2. Fence the old primary in the same epoch (it may never have been). If the old
+   primary was itself held since its fence, because the direction changed before
+   any promotion, there is nothing to fence: Fence refuses it, and the end that
+   its last fence reported still holds.
 3. Promote the old primary in the next epoch. It continues on a new timeline,
    and the standby follows it.
 
@@ -195,8 +198,9 @@ operation, for a person only, never retried and never automatic:
   and this server is built again anyway;
 - before any other order reaches the old member, or a member that is built
   again, its record moves to the takeover's epoch and to a part that is not
-  "promote", "repromote" or "hold-asked": those let Promote start a stopped
-  server (§4);
+  "promote", "repromote", "hold-asked" or "fence": those let Promote, Hold or
+  Fence start a stopped server without the signal (§4). The fence above is a step
+  of its own for that reason: today's Fence starts no such server;
 - when it comes back it holds WAL the new primary never had. It is not made to
   follow; it is built again (§7).
 

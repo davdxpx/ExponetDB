@@ -52,9 +52,9 @@ var (
 	// ErrOtherHistory: the server belongs to another cluster or timeline.
 	ErrOtherHistory = errors.New("replica: the server has another history")
 	// ErrPromotedItself: the server lost standby.signal though no step promoted
-	// it, so it is or would be a primary, and it was not started. No step starts it. A person decides which of the two
-	// servers goes on, and builds the other one again.
-	ErrPromotedItself = errors.New("replica: the standby was promoted, but not by a step, and is stopped")
+	// it, so it is or would be a primary. No step starts it. A person decides
+	// which of the two servers goes on, and builds the other one again.
+	ErrPromotedItself = errors.New("replica: the server lost standby.signal, but not by a step, and no step starts it")
 	// ErrUnfinished: the primary's own promotion was cut short and has to be
 	// repeated before the server can be fenced.
 	ErrUnfinished = errors.New("replica: the server's last promotion is not finished")
@@ -752,8 +752,9 @@ func parseHistory(history string) ([]Switch, error) {
 // stays until the next Hold or Follow that reaches it. The caller's deadline has
 // to leave heldWait after the stop.
 //
-// Every Hold restarts the standby: a promotion that somebody asked for, and a
-// setting that only the running server still has, cannot be seen otherwise.
+// Every Hold restarts a server that has the signal: a promotion that somebody
+// asked for, and a setting that only the running server still has, cannot be
+// seen otherwise.
 //
 // A standby with a recovery target is not held (ErrConfiguration, with the
 // setting's name): it could end its recovery later. The way on is to remove the
