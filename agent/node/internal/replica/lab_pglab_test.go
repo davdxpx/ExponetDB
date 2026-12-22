@@ -1,0 +1,935 @@
+//go:build pglab
+
+package replica
+
+// The switchover lab (ADR-0043): pairs of real PostgreSQL servers on this
+// machine, switched back and forth while clients write to both, with the
+// replication link cut or stalled, orders and answers lost or late, servers
+// crashing, and switchovers given up, all at random. It runs as root:
+//
+//	go test -tags pglab -count=1 -run TestPglab -v ./internal/replica
+//
+// EXDB_REPLICA_ROUNDS is the number of switchovers in all (default 24),
+// EXDB_REPLICA_SEED repeats a run's random choices, EXDB_REPLICA_MAJORS names
+// the installed majors to use (default: every one from 16 on).
+//
+// What it does not prove: two machines, systemd, and the Control Plane's own
+// conductor. The conductor here is a test program that follows the ADR's
+// rules, and the service manager is pg_ctl.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand"
+	"net"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/davdxpx/ExponetDB/agent/node/internal/pgwire"
+)
+
+// ----- a server under a service manager -----
+
+type node struct {
+	name     string
+	bin, dir string
+	port     int
+	cred     *syscall.Credential
+	link     *link // how the other node reaches this one
+	member   *Member
+	// down is held while the service is stopped or started on purpose, so that
+	// the crash of the lab does not race with it.
+	down sync.Mutex
+}
+
+func (n *node) run(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, n.bin+"/"+name, args...)
+	cmd.Dir = "/"
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: n.cred}
+	// A file, not a pipe: the postmaster would inherit the pipe and keep it open.
+	f, err := os.CreateTemp("", "exdb-replica-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	cmd.Stdout, cmd.Stderr = f, f
+	err = cmd.Run()
+	out, _ := os.ReadFile(f.Name())
+	return string(out), err
+}
+
+func (n *node) running() bool {
+	_, err := n.run(context.Background(), "pg_ctl", "status", "-D", n.dir+"/data")
+	return err == nil
+}
+
+func (n *node) start(ctx context.Context) error {
+	if n.running() {
+		return nil
+	}
+	out, err := n.run(ctx, "pg_ctl", "start", "-W", "-s", "-D", n.dir+"/data", "-l", n.dir+"/server.log")
+	if err != nil {
+		return fmt.Errorf("start %s: %w: %s", n.name, err, out)
+	}
+	return nil
+}
+
+func (n *node) stop(ctx context.Context, mode string) error {
+	if !n.running() {
+		return nil
+	}
+	if out, err := n.run(ctx, "pg_ctl", "stop", "-w", "-t", "60", "-s", "-m", mode, "-D", n.dir+"/data"); err != nil && n.running() {
+		return fmt.Errorf("stop %s: %w: %s", n.name, err, out)
+	}
+	return nil
+}
+
+func (n *node) Start(ctx context.Context) error {
+	n.down.Lock()
+	defer n.down.Unlock()
+	return n.start(ctx)
+}
+
+func (n *node) Stop(ctx context.Context) error {
+	n.down.Lock()
+	defer n.down.Unlock()
+	return n.stop(ctx, "fast")
+}
+
+// crash ends the server without a shutdown; the service manager starts it again.
+func (n *node) crash(ctx context.Context) error {
+	n.down.Lock()
+	defer n.down.Unlock()
+	if err := n.stop(ctx, "immediate"); err != nil {
+		return err
+	}
+	return n.start(ctx)
+}
+
+func (n *node) connect(ctx context.Context) (*pgwire.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return pgwire.Connect(ctx, pgwire.Options{SocketDirectory: n.dir, Port: n.port, User: "postgres", Database: "postgres"})
+}
+
+func (n *node) one(ctx context.Context, sql string) (string, error) {
+	c, err := n.connect(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer c.Close()
+	rows, err := c.Query(ctx, sql)
+	if err != nil {
+		return "", err
+	}
+	if len(rows.Each()) != 1 {
+		return "", errors.New("not one row")
+	}
+	return rows.Each()[0].Text("v"), nil
+}
+
+// ----- the network between the servers -----
+
+type link struct {
+	ln      net.Listener
+	to      string
+	mu      sync.Mutex
+	cut     bool
+	stalled atomic.Bool
+	conns   map[net.Conn]bool
+}
+
+func newLink(t *testing.T, to int) *link {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &link{ln: ln, to: "127.0.0.1:" + strconv.Itoa(to), conns: map[net.Conn]bool{}}
+	t.Cleanup(func() { _ = ln.Close(); l.set(true, false) })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go l.serve(c)
+		}
+	}()
+	return l
+}
+
+func (l *link) port() int { return l.ln.Addr().(*net.TCPAddr).Port }
+
+func (l *link) add(c net.Conn) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.cut {
+		_ = c.Close()
+		return false
+	}
+	l.conns[c] = true
+	return true
+}
+
+func (l *link) serve(c net.Conn) {
+	if !l.add(c) {
+		return
+	}
+	defer c.Close()
+	u, err := net.Dial("tcp", l.to)
+	if err != nil || !l.add(u) {
+		return
+	}
+	defer u.Close()
+	pipe := func(dst, src net.Conn) {
+		buf := make([]byte, 32*1024)
+		for {
+			n, err := src.Read(buf)
+			// A stalled link keeps the connection and delivers nothing.
+			for l.stalled.Load() {
+				time.Sleep(20 * time.Millisecond)
+			}
+			if n > 0 {
+				if _, werr := dst.Write(buf[:n]); werr != nil {
+					break
+				}
+			}
+			if err != nil {
+				break
+			}
+		}
+		_ = dst.Close()
+		_ = src.Close()
+	}
+	go pipe(u, c)
+	pipe(c, u)
+}
+
+func (l *link) set(cut, stalled bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.cut = cut
+	l.stalled.Store(stalled)
+	if cut {
+		for c := range l.conns {
+			_ = c.Close()
+		}
+		l.conns = map[net.Conn]bool{}
+	}
+}
+
+// ----- a replicated pair -----
+
+type pair struct {
+	t     *testing.T
+	log   func(string, ...any)
+	rnd   *rand.Rand
+	nodes [2]*node
+	epoch int64
+
+	stopWriters chan struct{}
+	writers     sync.WaitGroup
+	mu          sync.Mutex
+	acked       []string
+	refused     int
+	late        sync.WaitGroup // orders that still travel
+	stats       map[string]int
+}
+
+func freePort(t *testing.T) int {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+const labConf = `
+listen_addresses = '127.0.0.1'
+hba_file = '%[1]s/hba.conf'
+unix_socket_directories = '%[1]s'
+port = %[2]d
+include_if_exists = '%[1]s/upstream.conf'
+fsync = on
+shared_buffers = 32MB
+max_connections = 30
+max_wal_senders = 5
+max_replication_slots = 5
+hot_standby = on
+max_slot_wal_keep_size = 256MB
+wal_receiver_timeout = 2s
+wal_sender_timeout = 2s
+wal_retrieve_retry_interval = 200ms
+wal_receiver_status_interval = 200ms
+logging_collector = off
+`
+
+func newPair(t *testing.T, bin string, seed int64) *pair {
+	u, err := user.Lookup("postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	root, err := os.MkdirTemp("", "exr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := &pair{t: t, rnd: rand.New(rand.NewSource(seed)), epoch: 0, stopWriters: make(chan struct{}), stats: map[string]int{}}
+	begin := time.Now()
+	var logMu sync.Mutex
+	var lines []string
+	p.log = func(f string, a ...any) {
+		logMu.Lock()
+		defer logMu.Unlock()
+		lines = append(lines, fmt.Sprintf("%8.3f ", time.Since(begin).Seconds())+fmt.Sprintf(f, a...))
+	}
+	t.Cleanup(func() {
+		for _, n := range p.nodes {
+			if n != nil {
+				_ = n.stop(context.Background(), "immediate")
+			}
+		}
+		if t.Failed() {
+			logMu.Lock()
+			defer logMu.Unlock()
+			t.Logf("seed %d, files kept in %s; the last steps:\n%s", seed, root, strings.Join(lines[max(0, len(lines)-80):], "\n"))
+			return
+		}
+		_ = os.RemoveAll(root)
+	})
+	for i, name := range []string{"a", "b"} {
+		dir := filepath.Join(root, name)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(dir, uid, gid); err != nil {
+			t.Fatal(err)
+		}
+		n := &node{name: name, bin: bin, dir: dir, port: freePort(t), cred: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+		n.link = newLink(t, n.port)
+		epochs := filepath.Join(root, "epoch-"+name)
+		if err := os.Mkdir(epochs, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		n.member = &Member{DataDirectory: dir + "/data", ConnectionFile: dir + "/upstream.conf", EpochFile: epochs + "/epoch",
+			Server: n, Connect: n.connect}
+		p.nodes[i] = n
+	}
+	a, b := p.nodes[0], p.nodes[1]
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	must := func(out string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	configure := func(n *node) {
+		must("", os.WriteFile(n.dir+"/hba.conf", []byte("local all all trust\nhost replication exponetdb_replica 127.0.0.1/32 trust\n"), 0o644))
+		must("", os.WriteFile(n.dir+"/data/postgresql.conf", []byte(fmt.Sprintf(labConf, n.dir, n.port)), 0o644))
+	}
+	must(a.run(ctx, "initdb", "-D", a.dir+"/data", "-U", "postgres", "--auth=trust", "--no-sync", "-E", "UTF8", "--locale=C"))
+	configure(a)
+	must("", a.Start(ctx))
+	c, err := a.member.ready(ctx)
+	must("", err)
+	must("", c.Exec(ctx, `CREATE ROLE exponetdb_replica LOGIN REPLICATION`))
+	must("", c.Exec(ctx, `CREATE TABLE public.w (id text PRIMARY KEY, node text NOT NULL)`))
+	_ = c.Close()
+	must("", a.member.EnsureSlot(ctx, 1, slotOf(b)))
+	must(b.run(ctx, "pg_basebackup", "-D", b.dir+"/data", "-h", "127.0.0.1", "-p", strconv.Itoa(a.port), "-U", "exponetdb_replica",
+		"-X", "stream", "-S", slotOf(b), "-c", "fast"))
+	configure(b)
+	must("", b.member.writeSignal())
+	must("", b.Start(ctx))
+	p.epoch = 1
+	st, err := a.member.Inspect(ctx)
+	must("", err)
+	// The first standby follows timeline 1, which has no parent.
+	must("", b.member.Follow(ctx, 1, p.upstream(a, b), Promotion{Timeline: st.Timeline, ParentTimeline: st.Timeline, SwitchLSN: 1<<64 - 1}))
+	return p
+}
+
+func slotOf(n *node) string { return SlotPrefix + n.name }
+
+func (p *pair) upstream(primary, standby *node) Upstream {
+	return Upstream{Host: "127.0.0.1", Port: primary.link.port(), User: "exponetdb_replica", ApplicationName: slotOf(standby),
+		Slot: slotOf(standby), SSLMode: "disable"}
+}
+
+// write keeps writing one row at a time to one server, whatever it is, and
+// keeps every row the server confirmed.
+func (p *pair) write(n *node) {
+	p.writers.Add(1)
+	go func() {
+		defer p.writers.Done()
+		var c *pgwire.Conn
+		for i := 0; ; i++ {
+			select {
+			case <-p.stopWriters:
+				if c != nil {
+					_ = c.Close()
+				}
+				return
+			default:
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			var err error
+			if c == nil {
+				c, err = n.connect(ctx)
+			}
+			if err == nil {
+				id := n.name + "-" + strconv.Itoa(i)
+				if err = c.Exec(ctx, `INSERT INTO public.w VALUES ($1, $2)`, id, n.name); err == nil {
+					p.mu.Lock()
+					p.acked = append(p.acked, id)
+					p.mu.Unlock()
+				}
+			}
+			cancel()
+			if err != nil {
+				var pe *pgwire.Error
+				if errors.As(err, &pe) && pe.Code == "25006" {
+					p.mu.Lock()
+					p.refused++
+					p.mu.Unlock()
+				}
+				if c != nil {
+					_ = c.Close()
+				}
+				c = nil
+				time.Sleep(15 * time.Millisecond)
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}()
+}
+
+// ----- the conductor and its bad line -----
+
+var errLost = errors.New("no answer")
+
+// order sends a step to a host over a line that may lose the order, lose the
+// answer, or deliver the order late, after the conductor stopped waiting.
+func order[T any](p *pair, what string, f func(context.Context) (T, error)) (T, error) {
+	var zero T
+	p.stats["orders"]++
+	switch roll := p.rnd.Intn(100); {
+	case roll < 10:
+		p.log("%s: the order is lost", what)
+		p.stats["orders lost"]++
+		return zero, errLost
+	case roll < 20:
+		delay := time.Duration(p.rnd.Intn(3000)) * time.Millisecond
+		p.log("%s: the order travels for %s", what, delay)
+		p.stats["orders late"]++
+		p.late.Add(1)
+		go func() {
+			defer p.late.Done()
+			time.Sleep(delay)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			_, err := f(ctx)
+			p.log("%s: the late order ran: %v", what, err)
+		}()
+		return zero, errLost
+	default:
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		v, err := f(ctx)
+		if roll < 32 {
+			p.log("%s: done (%v), the answer is lost", what, err)
+			p.stats["answers lost"]++
+			return zero, errLost
+		}
+		p.log("%s: %v %v", what, v, err)
+		return v, err
+	}
+}
+
+// until repeats an order until its host answers; a refusal by the epoch rule
+// is final, everything else is asked again.
+func until[T any](p *pair, what string, f func(context.Context) (T, error)) T {
+	deadline := time.Now().Add(90 * time.Second)
+	for {
+		v, err := order(p, what, f)
+		if err == nil {
+			return v
+		}
+		if errors.Is(err, ErrSuperseded) || time.Now().After(deadline) {
+			p.t.Fatalf("%s: %v", what, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+type none struct{}
+
+func noValue(f func(context.Context) error) func(context.Context) (none, error) {
+	return func(ctx context.Context) (none, error) { return none{}, f(ctx) }
+}
+
+// trouble cuts or stalls the replication link and crashes servers at random
+// moments until it is told to end; the link then works again.
+func (p *pair) trouble(seed int64) (end func()) {
+	stop, done := make(chan struct{}), make(chan struct{})
+	rnd := rand.New(rand.NewSource(seed))
+	var cuts, stalls, crashes int
+	go func() {
+		defer close(done)
+		wait := func(ms int) bool {
+			select {
+			case <-stop:
+				return false
+			case <-time.After(time.Duration(rnd.Intn(ms)) * time.Millisecond):
+				return true
+			}
+		}
+		for i := 0; i < 6 && wait(250); i++ {
+			n := p.nodes[rnd.Intn(2)]
+			switch rnd.Intn(5) {
+			case 0, 1:
+				cuts++
+				p.log("the link to %s is cut", n.name)
+				n.link.set(true, false)
+			case 2, 3:
+				stalls++
+				p.log("the link to %s stalls", n.name)
+				n.link.set(false, true)
+			case 4:
+				crashes++
+				p.log("%s crashes", n.name)
+				if err := n.crash(context.Background()); err != nil {
+					p.log("crash: %v", err)
+				}
+			}
+			wait(1200)
+			n.link.set(false, false)
+			p.log("the link to %s works", n.name)
+		}
+	}()
+	return func() {
+		close(stop)
+		<-done
+		p.stats["links cut"] += cuts
+		p.stats["links stalled"] += stalls
+		p.stats["crashes"] += crashes
+	}
+}
+
+// switchover moves the primary from one node to the other the way the ADR
+// says, and returns which node is the primary afterwards.
+func (p *pair) switchover(from, to *node) (primary, standby *node) {
+	p.epoch++
+	e := p.epoch
+	giveUp := func() (*node, *node) {
+		p.stats["given up"]++
+		p.epoch++
+		e := p.epoch
+		// First make sure the standby is not and will not be promoted.
+		held := until(p, "hold "+to.name, func(ctx context.Context) (State, error) { return to.member.Hold(ctx, e) })
+		if !held.InRecovery {
+			p.log("%s had been promoted: only forward", to.name)
+			p.stats["given up too late"]++
+			return nil, nil
+		}
+		end := until(p, "fence "+from.name+" to release it", func(ctx context.Context) (Position, error) { return from.member.Fence(ctx, e) })
+		p.epoch++
+		promo := until(p, "release "+from.name, func(ctx context.Context) (Promotion, error) { return from.member.Promote(ctx, e+1, end) })
+		p.finish(from, to, e+1, promo)
+		return from, to
+	}
+	var end Position
+	for {
+		if p.rnd.Intn(12) == 0 {
+			return giveUp()
+		}
+		v, err := order(p, "fence "+from.name, func(ctx context.Context) (Position, error) { return from.member.Fence(ctx, e) })
+		if err == nil {
+			end = v
+			break
+		}
+	}
+	var promo Promotion
+	for tries := 0; ; tries++ {
+		v, err := order(p, "promote "+to.name, func(ctx context.Context) (Promotion, error) { return to.member.Promote(ctx, e, end) })
+		if err == nil {
+			promo = v
+			break
+		}
+		if tries > 8 || p.rnd.Intn(6) == 0 {
+			if a, b := giveUp(); a != nil {
+				return a, b
+			}
+			// Hold said it is the primary: read how, with the new epoch.
+			promo = until(p, "read the promotion of "+to.name, func(ctx context.Context) (Promotion, error) {
+				c, err := to.member.ready(ctx)
+				if err != nil {
+					return Promotion{}, err
+				}
+				defer c.Close()
+				return promoted(ctx, c, end)
+			})
+			e = p.epoch
+			break
+		}
+	}
+	p.finish(to, from, e, promo)
+	return to, from
+}
+
+func (p *pair) finish(primary, standby *node, e int64, promo Promotion) {
+	until(p, "slot on "+primary.name, noValue(func(ctx context.Context) error { return primary.member.EnsureSlot(ctx, e, slotOf(standby)) }))
+	until(p, standby.name+" follows "+primary.name, noValue(func(ctx context.Context) error {
+		return standby.member.Follow(ctx, e, p.upstream(primary, standby), promo)
+	}))
+}
+
+// ----- what must hold -----
+
+func (p *pair) ackedRows() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.acked...)
+}
+
+// missing counts the confirmed rows a server does not have.
+func missing(ctx context.Context, n *node, acked []string) (int, error) {
+	c, err := n.member.ready(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer c.Close()
+	rows, err := c.Query(ctx, `SELECT count(*) AS n FROM pg_catalog.unnest($1::text[]) AS a(id) WHERE NOT EXISTS (SELECT 1 FROM public.w WHERE w.id = a.id)`,
+		"{"+strings.Join(acked, ",")+"}")
+	if err != nil {
+		return 0, err
+	}
+	return int(rows.Each()[0].Int("n")), nil
+}
+
+// check: one primary and one standby of it, every confirmed row on both, and
+// the same rows on both.
+func (p *pair) check(primary, standby *node) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	c, err := primary.member.ready(ctx)
+	if err != nil {
+		return err
+	}
+	_ = c.Close()
+	ps, err := primary.member.Inspect(ctx)
+	if err != nil {
+		return err
+	}
+	acked := p.ackedRows()
+	var ss State
+	for {
+		if ss, err = standby.member.Inspect(ctx); err == nil {
+			if ps.InRecovery || !ss.InRecovery {
+				return fmt.Errorf("two or no primaries: %s %+v, %s %+v", primary.name, ps, standby.name, ss)
+			}
+			if ss.LSN >= ps.LSN && ss.Timeline == ps.Timeline {
+				break
+			}
+		}
+		if perr := pause(ctx); perr != nil {
+			return fmt.Errorf("the standby does not catch up: %+v %+v %v", ps, ss, err)
+		}
+	}
+	for _, n := range []*node{primary, standby} {
+		lost, err := missing(ctx, n, acked)
+		if err != nil {
+			return err
+		}
+		if lost != 0 {
+			return fmt.Errorf("%d of %d confirmed rows are missing on %s", lost, len(acked), n.name)
+		}
+	}
+	slots, err := standby.one(ctx, `SELECT count(*)::text AS v FROM pg_replication_slots`)
+	if err != nil || slots != "0" {
+		return fmt.Errorf("the standby keeps %s slots (%v)", slots, err)
+	}
+	return nil
+}
+
+func labMajors(t *testing.T) []string {
+	if os.Geteuid() != 0 {
+		t.Fatal("the lab runs as root (it starts PostgreSQL as its own user)")
+	}
+	var out []string
+	if v := os.Getenv("EXDB_REPLICA_MAJORS"); v != "" {
+		out = strings.Split(v, ",")
+	} else {
+		for m := 16; m < 30; m++ {
+			if _, err := os.Stat(fmt.Sprintf("/usr/lib/postgresql/%d/bin/postgres", m)); err == nil {
+				out = append(out, strconv.Itoa(m))
+			}
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("no PostgreSQL 16 or later is installed")
+	}
+	return out
+}
+
+func labInt(name string, def int64) int64 {
+	if n, err := strconv.ParseInt(os.Getenv(name), 10, 64); err == nil && n > 0 {
+		return n
+	}
+	return def
+}
+
+const labPairs = 4
+
+func TestPglabSwitchover(t *testing.T) {
+	majors := labMajors(t)
+	rounds := int(labInt("EXDB_REPLICA_ROUNDS", 24))
+	seed := labInt("EXDB_REPLICA_SEED", time.Now().UnixNano())
+	t.Logf("%d switchovers, PostgreSQL %s, EXDB_REPLICA_SEED=%d", rounds, strings.Join(majors, ", "), seed)
+	for i := 0; i < labPairs; i++ {
+		major := majors[i%len(majors)]
+		share := rounds / labPairs
+		if i < rounds%labPairs {
+			share++
+		}
+		t.Run(fmt.Sprintf("pair%d_pg%s", i, major), func(t *testing.T) {
+			t.Parallel()
+			p := newPair(t, "/usr/lib/postgresql/"+major+"/bin", seed+int64(i))
+			primary, standby := p.nodes[0], p.nodes[1]
+			p.write(primary)
+			p.write(standby)
+			var stop sync.Once
+			halt := func() { stop.Do(func() { close(p.stopWriters); p.writers.Wait() }) }
+			t.Cleanup(halt)
+			switched := 0
+			for r := 0; r < share; r++ {
+				p.log("===== round %d: %s is the primary", r, primary.name)
+				before := primary
+				end := p.trouble(p.rnd.Int63())
+				primary, standby = p.switchover(primary, standby)
+				end()
+				if primary != before {
+					switched++
+				}
+				if err := p.check(primary, standby); err != nil {
+					t.Fatalf("round %d: %v", r, err)
+				}
+			}
+			// Orders that are still on their way find a later epoch.
+			p.late.Wait()
+			halt()
+			if err := p.check(primary, standby); err != nil {
+				t.Fatalf("after the late orders: %v", err)
+			}
+			acked := len(p.ackedRows())
+			if acked == 0 || p.refused == 0 {
+				t.Fatalf("the writers proved nothing: %d confirmed, %d refused", acked, p.refused)
+			}
+			t.Logf("%d rounds, %d switched, %d rows confirmed and none lost, %d writes refused by a read-only server, %v",
+				share, switched, acked, p.refused, p.stats)
+		})
+	}
+}
+
+// The checks of the lab find what they are for: a standby promoted while the
+// old primary still accepts writes.
+func TestPglabFindsTwoPrimaries(t *testing.T) {
+	majors := labMajors(t)
+	p := newPair(t, "/usr/lib/postgresql/"+majors[len(majors)-1]+"/bin", 1)
+	a, b := p.nodes[0], p.nodes[1]
+	p.write(a)
+	p.write(b)
+	time.Sleep(300 * time.Millisecond)
+	if _, err := b.one(context.Background(), `SELECT pg_promote(true, 50)::text AS v`); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	close(p.stopWriters)
+	p.writers.Wait()
+	if err := p.check(b, a); err == nil {
+		t.Fatal("two primaries were not noticed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	lost, err := missing(ctx, b, p.ackedRows())
+	if err != nil || lost == 0 {
+		t.Fatalf("no lost row was noticed: %d %v", lost, err)
+	}
+	// The old primary cannot follow any more, and is told so.
+	end, err := a.member.Fence(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := b.member.Inspect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.member.Promote(ctx, 2, end); !errors.Is(err, ErrOtherHistory) {
+		t.Fatalf("a promotion before the fence was accepted: %v", err)
+	}
+	h, err := b.one(ctx, fmt.Sprintf(`SELECT pg_read_file('pg_wal/%08X.history') AS v`, s.Timeline))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, at, err := lastSwitch(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = a.member.Follow(ctx, 2, p.upstream(b, a), Promotion{Timeline: s.Timeline, ParentTimeline: parent, SwitchLSN: at})
+	if !errors.Is(err, ErrDiverged) {
+		t.Fatalf("a diverged server was made to follow: %v", err)
+	}
+}
+
+// A standby that lacks WAL is not promoted, and gets the rest from the fenced
+// server once the link works again.
+func TestPglabWaitsForTheLastWrite(t *testing.T) {
+	majors := labMajors(t)
+	p := newPair(t, "/usr/lib/postgresql/"+majors[0]+"/bin", 1)
+	a, b := p.nodes[0], p.nodes[1]
+	a.link.set(true, false)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	c, err := a.connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Exec(ctx, `INSERT INTO public.w VALUES ('last', 'a')`); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
+	p.acked = []string{"last"}
+	if _, err := b.member.Fence(ctx, 2); !errors.Is(err, ErrNotPrimary) {
+		t.Fatalf("a standby was fenced: %v", err)
+	}
+	end, err := a.member.Fence(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	short, stop := context.WithTimeout(ctx, 2*time.Second)
+	_, err = b.member.Promote(short, 2, end)
+	stop()
+	if !errors.Is(err, ErrBehind) {
+		t.Fatalf("a standby without the last write: %v", err)
+	}
+	// A crash does not bring the fenced server back as a primary.
+	if err := a.crash(ctx); err != nil {
+		t.Fatal(err)
+	}
+	a.link.set(false, false)
+	promo, err := b.member.Promote(ctx, 2, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.finish(b, a, 2, promo)
+	if err := p.check(b, a); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A promotion that was asked for and not finished does not happen after Hold
+// has answered.
+func TestPglabHoldEndsAPendingPromotion(t *testing.T) {
+	majors := labMajors(t)
+	p := newPair(t, "/usr/lib/postgresql/"+majors[len(majors)-1]+"/bin", 1)
+	b := p.nodes[1]
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	// What Promote leaves when its process dies right after it asked, with a
+	// server too slow to act on it.
+	if err := b.member.enter(2, actionPromote); err != nil {
+		t.Fatal(err)
+	}
+	v, err := b.one(ctx, `SELECT pid::text AS v FROM pg_stat_activity WHERE backend_type = 'startup'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startup, err := strconv.Atoi(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(startup, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.one(ctx, `SELECT pg_promote(false)::text AS v`); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		_ = syscall.Kill(startup, syscall.SIGCONT)
+	}()
+	held, err := b.member.Hold(ctx, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Second)
+	after, err := b.member.Inspect(ctx)
+	if err != nil || after.InRecovery != held.InRecovery {
+		t.Fatalf("held as %+v, later %+v (%v)", held, after, err)
+	}
+	if _, err := b.member.Promote(ctx, 2, held.Position); !errors.Is(err, ErrSuperseded) {
+		t.Fatalf("the earlier promotion: %v", err)
+	}
+}
+
+// A primary that crashes while it is being fenced comes back read-only, and
+// its end covers what it had confirmed.
+func TestPglabFenceAcrossACrash(t *testing.T) {
+	majors := labMajors(t)
+	p := newPair(t, "/usr/lib/postgresql/"+majors[0]+"/bin", 1)
+	a := p.nodes[0]
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	c, err := a.connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Exec(ctx, `INSERT INTO public.w SELECT 'bulk-' || g, repeat('x', 200) FROM generate_series(1, 200000) g`); err != nil {
+		t.Fatal(err)
+	}
+	s, err := readState(ctx, c)
+	_ = c.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.member.enter(2, actionFence); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.member.writeSignal(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.crash(ctx); err != nil {
+		t.Fatal(err)
+	}
+	end, err := a.member.Fence(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if end.LSN < s.LSN || end.Timeline != s.Timeline || end.SystemIdentifier != s.SystemIdentifier {
+		t.Fatalf("the end %+v is before the confirmed position %+v", end, s)
+	}
+	if n, err := a.one(ctx, `SELECT count(*)::text AS v FROM public.w`); err != nil || n != "200000" {
+		t.Fatalf("%s rows, %v", n, err)
+	}
+	if _, err := a.one(ctx, `INSERT INTO public.w VALUES ('late', 'a') RETURNING id AS v`); err == nil {
+		t.Fatal("the fenced server accepted a write")
+	}
+}
