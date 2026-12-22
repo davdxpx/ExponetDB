@@ -31,6 +31,7 @@ import { argsHashOf } from './jobs.ts'
 import {
   type ClusterMapping,
   clusterArg,
+  effectiveClusterTier,
   mapCluster,
   requireCapabilities,
   servedNode,
@@ -237,25 +238,6 @@ const LIVE_TIER_KINDS: ReadonlySet<string> = new Set<string>([
   ...Object.keys(BASIS),
   'node.inspect',
 ])
-
-/**
- * The tier of one cluster for the node rules (D-10 of the 2026-12 maturation
- * initiative, OD-22): production when a live target or the declaration says
- * so (the stricter of the two), nonprod when the targets or, for a cluster
- * without a live target, the declaration say nonprod, unknown otherwise. A
- * declaration needs production authority (`registry.manage:prod`), so
- * declaring `nonprod` cannot be done with nonprod authority alone; a
- * production target placed later makes the cluster production again, and
- * the live re-check at acceptance and dispatch sees it.
- */
-export function effectiveClusterTier(
-  derived: string | null | undefined,
-  declared: string | null | undefined,
-): 'prod' | 'nonprod' | undefined {
-  if (derived === 'prod' || declared === 'prod') return 'prod'
-  if (derived === 'nonprod' || declared === 'nonprod') return 'nonprod'
-  return undefined
-}
 
 /**
  * The policy subject of a node or cluster change as the registry derives it
