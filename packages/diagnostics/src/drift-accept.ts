@@ -35,6 +35,7 @@ import {
 } from '@exponetdb/registry'
 import { connectionKinds } from './connections.ts'
 import { DiagnosticsError, failureCodeOf } from './errors.ts'
+import { expectedChain, expectedState } from './expected-schema.ts'
 import {
   type FindingRecord,
   getFinding,
@@ -217,7 +218,10 @@ export async function planDriftAccept(
   const project = await getProject(tx, target.projectId)
   if (project === undefined) throw new RegistryError('TARGET_NOT_FOUND')
   const scope = scopeOfProject(project)
-  const baseline = await currentBaseline(tx, target)
+  const chain = await expectedChain(tx, target)
+  const baseline = chain?.baseline
+  // What the person sees replaced is what the drift check compared with, not where it started.
+  const previous = chain === undefined ? null : expectedState(chain).fingerprint
   const snapshot = await observeSchema(ctx.observation, target, 'drift_accept', scope)
   if (!snapshot.complete) {
     throw new RegistryError('REGISTRY_CONFLICT', { reason: 'snapshot_incomplete' })
@@ -271,7 +275,7 @@ export async function planDriftAccept(
         critical: open.filter((f) => f.severity === 'critical').length,
         securityRelevant: open.filter((f) => f.details['securityRelevant'] === true).length,
         production: target.tier === 'prod',
-        previousFingerprint: baseline?.fingerprint ?? null,
+        previousFingerprint: previous,
         newFingerprint: snapshot.fingerprint,
         effect:
           "the target's current schema becomes its expected schema and the covered drift findings are resolved as accepted; no DDL runs",
