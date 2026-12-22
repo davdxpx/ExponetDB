@@ -393,11 +393,11 @@ export function nextBackupDue(
   return newest + usual * 1.25 + takes
 }
 
-/** Not those a provider runs (`external`): a repository of theirs cannot be registered. */
+/** Databases that are only observed, such as a provider's, stay registered and do not count. */
 async function readUnprotected(q: Queryable): Promise<UnprotectedFacts[]> {
   const { rows } = await q.query(
     'self_watch.unprotected',
-    `SELECT c.cluster_id, c.display_name,
+    `SELECT c.cluster_id, c.display_name, c.management_mode = 'agent' AS agent,
             ${EPOCH_MS(`greatest(min(l.valid_from), (SELECT max(r.retired_at) FROM backups.repositories r
                                                       WHERE r.cluster_id = c.cluster_id))`)} AS since
        FROM registry.clusters c
@@ -405,14 +405,15 @@ async function readUnprotected(q: Queryable): Promise<UnprotectedFacts[]> {
        JOIN registry.placements l ON l.database_id = d.database_id AND l.valid_to IS NULL
        JOIN registry.targets t ON t.target_id = l.target_id
       WHERE t.tier = 'prod' AND t.state IN ('active', 'suspended')
-        AND c.state <> 'retired' AND c.management_mode <> 'external'
+        AND c.state <> 'retired'
         AND NOT EXISTS (SELECT FROM backups.repositories r
                          WHERE r.cluster_id = c.cluster_id AND r.state <> 'retired')
-      GROUP BY c.cluster_id, c.display_name ORDER BY c.cluster_id LIMIT 500`,
+      GROUP BY c.cluster_id ORDER BY c.cluster_id LIMIT 500`,
   )
   return rows.map((row) => ({
     clusterId: row.text('cluster_id'),
     name: row.text('display_name'),
+    agent: row.bool('agent'),
     sinceMs: ms(row, 'since'),
   }))
 }

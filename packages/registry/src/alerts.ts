@@ -132,7 +132,8 @@ function sound(given: AlertCondition): {
     condition: {
       code,
       key: keyed(given) ? given.key : `${code}:faulty`,
-      severity: given?.severity === 'warning' ? 'warning' : 'critical',
+      // Only what is known to be critical: an open alert never goes back to a warning.
+      severity: given?.severity === 'critical' ? 'critical' : 'warning',
       subject: { kind: 'installation' },
       title: `ExponetDB found a problem (${code}) but cannot describe it.`,
       cause:
@@ -145,7 +146,7 @@ function sound(given: AlertCondition): {
 }
 
 const keyed = (c: AlertCondition | undefined) =>
-  isCode(c?.code) && typeof c?.key === 'string' && c.key !== '' && c.key.length <= 256
+  isCode(c?.code) && typeof c?.key === 'string' && /^\P{Cc}{1,256}$/u.test(c.key)
 
 /** Brings the stored alerts in line with one evaluation and announces every change. */
 export async function applyAlertEvaluation(

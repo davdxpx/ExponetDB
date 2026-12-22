@@ -536,7 +536,7 @@ describe('the self-watch', () => {
 
   it('a production database without any backup storage, after a day to set one up', () => {
     const unprotected = (sinceMs: number) =>
-      facts({ unprotected: [{ clusterId: CLUSTER, name: 'main', sinceMs }] })
+      facts({ unprotected: [{ clusterId: CLUSTER, name: 'main', agent: true, sinceMs }] })
     expect(codes(unprotected(NOW - 23 * HOUR))).toEqual([])
     expect(only(unprotected(NOW - 25 * HOUR))).toMatchObject({
       code: 'backup_storage_missing',
@@ -872,7 +872,9 @@ describe('the self-watch', () => {
           needPerson: [{ operationId: 'op_1', sinceMs: NOW - HOUR }],
         },
       }),
-      facts({ unprotected: [{ clusterId: CLUSTER, name, sinceMs: NOW - DAY * 2 }] }),
+      ...[true, false].map((agent) =>
+        facts({ unprotected: [{ clusterId: CLUSTER, name, agent, sinceMs: NOW - DAY * 2 }] }),
+      ),
       ...(['failed', 'overdue', 'never_run'] as const).map((problem) =>
         facts({ drills: [{ clusterId: 'cls_01M0000000000000000000000A', name, problem }] }),
       ),

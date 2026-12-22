@@ -2,7 +2,7 @@ import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/cont
 import { newId } from '@exponetdb/kernel'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { readWatchFacts } from '../src/composition/self-watch.ts'
-import { placeTarget, registryWorld, storeOf } from './support/node-world.ts'
+import { placeTarget, registryWorld, storeOf, TEST_CA } from './support/node-world.ts'
 
 /** Which clusters count as holding production data without a backup storage (self-observability.md §8). */
 let db: MigratedTestDatabase
@@ -52,7 +52,7 @@ it('a cluster with an active production database, until a storage is registered'
   await move(targetId, 'active')
   const [found, ...more] = await unprotected()
   expect(more).toEqual([])
-  expect(found).toMatchObject({ clusterId: world.clusterId, name: 'main' })
+  expect(found).toMatchObject({ clusterId: world.clusterId, name: 'main', agent: true })
   expect(found?.sinceMs).toBeGreaterThanOrEqual(before - 1000)
   // Suspended, it still holds its data, and the time goes on.
   await move(targetId, 'suspended')
@@ -69,4 +69,29 @@ it('a cluster with an active production database, until a storage is registered'
     [newId('bkr', Date.now()), world.clusterId, await operation('backup.repository.adopt')],
   )
   expect(await unprotected()).toEqual([])
+})
+
+it('also a cluster without the server agent', async () => {
+  const world = await registryWorld(db)
+  const own = { ...world, clusterId: newId('cls', Date.now()) }
+  const o = await operation('registry.test')
+  await db.asSuperuser(async (c) => {
+    await c.query(
+      `INSERT INTO registry.clusters (cluster_id, management_mode, display_name, state, ca_bundle, created_by_operation_id)
+       VALUES ($1, 'external', 'own', 'pending', $2, $3)`,
+      [own.clusterId, TEST_CA, o],
+    )
+    await c.query(
+      `UPDATE registry.clusters SET state = 'active', system_identifier = '7600000000000000001', server_version_num = 170000,
+              confirmed_by_operation_id = $2 WHERE cluster_id = $1`,
+      [own.clusterId, o],
+    )
+  })
+  const targetId = await placeTarget(db, own, 'prod')
+  await worker().query(
+    'test.state',
+    'UPDATE registry.targets SET state = $2, state_changed_by_operation_id = $3 WHERE target_id = $1',
+    [targetId, 'active', o],
+  )
+  expect(await unprotected()).toMatchObject([{ clusterId: own.clusterId, agent: false }])
 })

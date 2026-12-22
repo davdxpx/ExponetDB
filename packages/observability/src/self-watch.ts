@@ -149,6 +149,8 @@ export interface RepositoryFacts {
 export interface UnprotectedFacts {
   readonly clusterId: string
   readonly name: string
+  /** Without the server agent no list of backups can be read. */
+  readonly agent: boolean
   /** Since the first of these databases is there, or the last storage was retired. */
   readonly sinceMs: number
 }
@@ -916,8 +918,11 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
       cause: `No backup repository of this cluster has been registered since ${utcTime(cluster.sinceMs)}.`,
       consequence:
         'If the server is lost, the data may be gone. Backups made without ExponetDB are not checked by it.',
-      nextStep:
-        'Set up a backup repository on the server if there is none. Then open the Backups page of a database on this cluster and choose "Adopt a repository".',
+      nextStep: `Set up a backup repository on the server if there is none. ${
+        cluster.agent
+          ? ''
+          : 'Adopt the cluster with the node agent under Infrastructure, Clusters. '
+      }Then open the Backups page of a database on this cluster and choose "Adopt a repository".`,
     })
   }
 

@@ -1083,12 +1083,13 @@ describe('the alarm path', () => {
       broken,
       { ...condition('empty'), title: ' ' },
       { ...condition('k'.repeat(300)) },
+      { ...condition('nul'), code: 'clock_skewed', key: 'a\u0000b' },
       { ...condition('subject'), subject: { kind: 'cluster', id: 'undefined' } },
       { ...condition('severity'), severity: 'grave' },
       undefined,
     ] as unknown as WatchCondition[]
     const round = await raise(...faults, condition('good'))
-    expect(round).toMatchObject({ opened: 7, faulty: { length: 6 } })
+    expect(round).toMatchObject({ opened: 8, faulty: { length: 7 } })
     const alerts = await openAlerts()
     expect(alerts.some((a) => a.title === condition('good').title)).toBe(true)
     const told = alerts.find((a) => a.code === 'disk_filling')
