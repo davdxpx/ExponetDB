@@ -148,7 +148,7 @@ every audited transaction of the installation is serialized behind the one that 
    the oldest claimable, its lease has expired, and it is not a lock waiter.
 
 This repeats for ever, with `attempt` growing. No other operation of the installation, on any
-target, runs on that worker (S5: B never runs). **[ASSUMPTION]** `reos-01` runs one worker
+target, runs on that worker (S5: B never runs). **[ASSUMPTION]** `app-01` runs one worker
 process, so the installation would stop executing. With several workers, a second worker that
 claims A while the first is still in its check blocks on the first one's uncommitted
 `operation_locks` insert, so each worker can be caught in turn.

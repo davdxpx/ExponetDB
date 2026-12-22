@@ -1,6 +1,6 @@
 # C1 / fail closed, but loudly
 
-Block C, static part (tester C1). `T` = `/home/david/Development/ExponetDB-verify` at `d51da5d0`. **STATIC** throughout:
+Block C, static part (tester C1). `T` = `/home/dev/Development/ExponetDB-verify` at `d51da5d0`. **STATIC** throughout:
 nothing here was run against a server. Findings **C1-n** are in `../F/findings-C1.md`. Principle 4 (fail closed for writes when
 safety state is unknown) and principle 5 (a failed read is an error, never an empty list) are the yardsticks.
 

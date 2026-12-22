@@ -1,7 +1,7 @@
 # Test campaign 2026-10-27, tester E: local verification of E1, E4, E5, E8, E9, E11
 
-Target: worktree `/home/david/Development/ExponetDB-testcampaign` at `origin/main` d0229550 (detached, untouched; no
-file was created in it). Scratch: `/tmp/claude-1000/-home-david-Development/57931673-29c9-4061-9f45-326970092611/scratchpad/e/`
+Target: worktree `/home/dev/Development/ExponetDB-testcampaign` at `origin/main` d0229550 (detached, untouched; no
+file was created in it). Scratch: `/tmp/claude-1000/-home-dev-Development/57931673-29c9-4061-9f45-326970092611/scratchpad/e/`
 (`<S>` below). No call to `db.exponet.cloud`; the CLI ran with `EXPONETDB_CONFIG_DIR=<S>/cfg-empty` (the variable of
 `apps/cli/src/store.ts:44`), remote scenarios ran in-process against a fake `fetch` (`apps/cli/test/support.ts` seam),
 the profile uses a dummy `exak_DUMMY…` key and the loopback origin `http://127.0.0.1:9`. No secret was printed.
@@ -321,7 +321,7 @@ Workarounds tried, all fail:
 - `--tier nonprod`: still blocked for `always` rules (here); it is green only for prod-tier blockers (see REOSA below);
 - only `--output json` + per-bundle filtering by a script works, and the exit code is still 1.
 
-### REOSA bundle (read-only source, lint run on a COPY: `/home/david/Development/REOSA/packages/db/bundles/01M5X2X3ARA75KSKZPANYYEHHW_event-platform`)
+### REOSA bundle (read-only source, lint run on a COPY: `/home/dev/Development/REOSA/packages/db/bundles/01M5X2X3ARA75KSKZPANYYEHHW_event-platform`)
 
 Copied with the project file into `<S>/e9r/proj/bundles/`; `migration lint` -> `MIGRATION_LINT_BLOCKED: 11 blocking findings`, exit 1.
 Rule ids and counts (15 findings, 11 blocking, all level `warn`, all blocking only in the prod tier):

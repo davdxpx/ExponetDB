@@ -63,11 +63,11 @@ function Card(): ReactNode {
     <Row>
       <HoverCard>
         <HoverCardTrigger asChild>
-          <Button variant="link">reos-01</Button>
+          <Button variant="link">app-01</Button>
         </HoverCardTrigger>
         <HoverCardContent>
           <div className="flex flex-col gap-1 text-sm">
-            <p className="font-medium text-foreground">Node reos-01</p>
+            <p className="font-medium text-foreground">Node app-01</p>
             <p className="text-foreground-light">Agent 0.9.0, heartbeat 12 seconds ago.</p>
             <p className="text-xs text-foreground-lighter">Reported by the agent.</p>
           </div>

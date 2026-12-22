@@ -34,9 +34,9 @@
 ### [P2] Node page: the h1 is the raw id and the page scrolls sideways at 390 px (W-05)
 - **Area:** Web infrastructure pages
 - **Block:** C (Web audit W-05)
-- **Reproduction:** viewport 390 wide, `/infrastructure/nodes/nod_01M5XZ84V768SYCHZKRNGJFQP2` (measured in a script-driven same-origin popup; no screenshot possible).
+- **Reproduction:** viewport 390 wide, `/infrastructure/nodes/nod_01M00000000000000000000001` (measured in a script-driven same-origin popup; no screenshot possible).
 - **Expected:** a name or hostname as heading; no horizontal scroll.
-- **Actual:** h1 "Node nod_01M5XZ84V768SYCHZKRNGJFQP2" (24 px, `overflow-wrap: normal`) is 454 px wide in a 327 px box; `main` scrollWidth 478 vs clientWidth 375.
+- **Actual:** h1 "Node nod_01M00000000000000000000001" (24 px, `overflow-wrap: normal`) is 454 px wide in a 327 px box; `main` scrollWidth 478 vs clientWidth 375.
 - **Evidence:** `C/web-audit.md` W-05.
 - **Root cause:** `apps/web/src/lib/i18n/messages/infrastructure.ts:491` (`'Node {id}'`) used at `apps/web/src/features/infrastructure/node-detail.tsx:71`.
 - **Proposed fix:** heading uses the server name with `break-words`; the id moves to a copyable field.

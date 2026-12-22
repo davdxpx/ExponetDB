@@ -1,6 +1,6 @@
 # ExponetDB verification and hardening campaign (after the fixes of the 2026-10-27 test campaign)
 
-Run this session at effort extra high. Work in `/home/david/Development/ExponetDB`
+Run this session at effort extra high. Work in `/home/dev/Development/ExponetDB`
 (`cd` there first; this session may start in its parent folder). Read this brief
 completely, then execute it in order.
 
@@ -36,11 +36,11 @@ throwaway worktree, never in the product tree.
 | Where | Allowed |
 |---|---|
 | Local machine, local Docker | anything you create and remove yourself |
-| Hetzner Cloud | at most 3 servers at a time, type `cx33`, `nbg1` or `fsn1`, label `purpose=exponetdb-test-campaign`, one throwaway SSH key per server; token from `~/.config/reos-secrets/hcloud-auth-header` (never print it). **Write every server id and key id into `D/hetzner-resources.md` the moment it is created**, and delete all of them at the end (list the ids as deleted). Put the throwaway keys in a `0700` folder outside the scratchpad (a session restart wipes the scratchpad). Never touch `reos-db-01` or any pre-existing server. |
+| Hetzner Cloud | at most 3 servers at a time, type `cx33`, `nbg1` or `fsn1`, label `purpose=exponetdb-test-campaign`, one throwaway SSH key per server; token from `~/.config/installation-secrets/hcloud-auth-header` (never print it). **Write every server id and key id into `D/hetzner-resources.md` the moment it is created**, and delete all of them at the end (list the ids as deleted). Put the throwaway keys in a `0700` folder outside the scratchpad (a session restart wipes the scratchpad). Never touch `db-01` or any pre-existing server. |
 | Live installation `https://db.exponet.cloud` | **reads that have no side effect, only.** Tokens in `~/.config/exponetdb/credentials.json`. No `advisors_run` (it records findings), no plans of any kind (they stay as rows), no node plans, no apply, no approval, no Web App session in the owner's browser. If a read is denied by the permission layer, record NOT RUN; do not work around it. |
 | `reosa/platform/staging`, `reosa/platform/scratch` | **no apply, no plan, no write.** Applies and engine failure tests run on your own disposable stack (section 3, "Disposable stack"). |
 | Supabase (REOSA production project), Coolify settings and env vars, redeploys | out of scope. Do not touch. |
-| `reos-db-01` | read only, and only if a check cannot be done elsewhere. |
+| `db-01` | read only, and only if a check cannot be done elsewhere. |
 
 **Secrets.** Never print, log, commit or paste a token, password, verifier, key or a
 connection string with a password. Pass secrets by file or stdin; show counts, hashes
@@ -75,7 +75,7 @@ claim, and write the findings yourself.
 ## 2. Step 0: establish the baseline
 
 1. `git fetch origin --prune`. Never touch the branch checked out in
-   `/home/david/Development/ExponetDB` (another session may use it). Create your own
+   `/home/dev/Development/ExponetDB` (another session may use it). Create your own
    worktree from the commit under test: `git worktree add --detach ../ExponetDB-verify <sha>`.
 2. Find the commit under test: the latest `origin/main` after the fix pull request(s)
    merged (`gh pr list --repo davdxpx/ExponetDB --state all --search "test campaign"`).

@@ -8,7 +8,7 @@
 
 ## Context
 
-Server names change (`reos-db-01` today, other hosts later), staging and
+Server names change (`db-01` today, other hosts later), staging and
 production may share a host today and not tomorrow, and restores create new
 copies. Anything bound to hostnames breaks on every move.
 

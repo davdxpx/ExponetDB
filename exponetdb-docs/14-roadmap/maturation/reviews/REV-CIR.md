@@ -177,7 +177,7 @@ not define the scope. Both readings are defensible:
   database says little about this target.
 
 It matters for real data, not just CI. OD-7a puts REOSA staging and its scratch
-database on one server (`reos-db-01`), and REOSA production is now there too.
+database on one server (`db-01`), and REOSA production is now there too.
 A neighbor's idle transaction marks every target on that server `degraded`.
 Worse, the activity notes carry no `datname`, so an operator cannot see that
 the cause is in another database.

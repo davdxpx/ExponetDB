@@ -85,11 +85,11 @@ Verdict meanings: PASS, FAIL, PARTIAL, NOT RUN (the block's own rows say which).
   replaced guard function) and that no frozen file, golden vector or c1/ls1/fp1/plan-hash code changed.
 - **Live installation** `https://db.exponet.cloud`: three side-effect-free reads only (`auth status`, `node list`, `node show`), to confirm that the live
   node's certificate renewed itself on 2026-10-29 (new expiry 2026-11-01). No plan, advisor run, apply or approval; nothing on
-  `reosa/platform/staging` or `scratch`, `reos-db-01`, Supabase or Coolify; no secret printed. One agent's session token was refreshed by the CLI
+  `reosa/platform/staging` or `scratch`, `db-01`, Supabase or Coolify; no secret printed. One agent's session token was refreshed by the CLI
   (normal use).
 - **Disposable infrastructure (all deleted, ids in `D/hetzner-resources.md`):** three Hetzner `cx33` servers (Ubuntu 24.04, label
   `purpose=exponetdb-test-campaign`; ids 173160021, 173160183, 173160258) and one throwaway SSH key (131905335); local Docker containers
-  and images were removed by the testers. Only the pre-existing `reos-db-01` (169416658) was left untouched.
+  and images were removed by the testers. Only the pre-existing `db-01` was left untouched.
 - **Method:** the lead and twenty tester agents with narrow scopes (fix verdicts R1 to R3, suites A, bundle contract B1, conformance B2,
   DDL hazards B3, security review of the three new bundles D0, authorization D1, SQL execution D2, structure E1 and E2, static operations C1,
   stack S1 to S7). The lead re-checked the load-bearing claims in the code before filing them; where a sub-agent could not write its
@@ -290,7 +290,7 @@ None found.
 - **Block:** C
 - **Reproduction:** `C/stack/scripts/fc3-disk.sh` and `fc3b-disk-recovery.sh`. Control Store data directory on a 420 MB loop-mounted ext4 (74 MB used). With the CLI token (scope `migrations.plan` only): `POST /api/v1/projects/{id}/bundles`, once with 50 x 600 KB, then 8 x 3 MB per request. Then `DELETE FROM migrations.bundle_revisions` as the superuser and as `exdb_serve`.
 - **Expected:** a bounded, audited, per-identity write; a full volume refuses writes and keeps reading; there is a way to free space; the operator is warned before.
-- **Actual:** five successful ingests (29 MB, then 4 x 24 MB, about 1 s each) took free space from 296 MB to 53 MB, with no audit event (`max(seq)` 289 before and after) and no rate limit. The next request answered 500; the log shows `PANIC: could not write to file "pg_wal/xlogtemp.59": No space left on device` on COMMIT, `terminated by signal 6`, then `FATAL ... xlogtemp.119` in recovery and `shutting down due to startup process failure`, all within 9 s of the PANIC. The container exited and a plain restart fails again. The roles went `not_ready`, then ECONNREFUSED. Rows cannot be removed (`migrations.bundle_revisions is append-only (DELETE refused)` even for the superuser), so only more disk helps. After growing the volume PostgreSQL accepted connections 1.4 s after `docker start`, the roles were ready 2.4 s later without a restart, `audit verify` was ok with 415 events, and nothing committed was lost. No readiness, metric or finding watches Control Store disk. The lead classed it P1 because there is no data loss and the managed databases keep serving applications (control plane, not data plane); the actor needs only `migrations.plan`, so the owner may count it as an outage-by-low-privilege-actor (P0) on `reos-01`, where the Control Store shares a host with other services. This subsumes `F/findings-C1.md` "Bundle ingest is an unaudited, unthrottled, permanent write".
+- **Actual:** five successful ingests (29 MB, then 4 x 24 MB, about 1 s each) took free space from 296 MB to 53 MB, with no audit event (`max(seq)` 289 before and after) and no rate limit. The next request answered 500; the log shows `PANIC: could not write to file "pg_wal/xlogtemp.59": No space left on device` on COMMIT, `terminated by signal 6`, then `FATAL ... xlogtemp.119` in recovery and `shutting down due to startup process failure`, all within 9 s of the PANIC. The container exited and a plain restart fails again. The roles went `not_ready`, then ECONNREFUSED. Rows cannot be removed (`migrations.bundle_revisions is append-only (DELETE refused)` even for the superuser), so only more disk helps. After growing the volume PostgreSQL accepted connections 1.4 s after `docker start`, the roles were ready 2.4 s later without a restart, `audit verify` was ok with 415 events, and nothing committed was lost. No readiness, metric or finding watches Control Store disk. The lead classed it P1 because there is no data loss and the managed databases keep serving applications (control plane, not data plane); the actor needs only `migrations.plan`, so the owner may count it as an outage-by-low-privilege-actor (P0) on `app-01`, where the Control Store shares a host with other services. This subsumes `F/findings-C1.md` "Bundle ingest is an unaudited, unthrottled, permanent write".
 - **Evidence:** `C/stack/fail-closed-results.md` steps 3 and 6; logs `fc3.out`, `fc3b.out` on vc-1 (index in `C/stack/README.md`).
 - **Root cause:** ingest sits outside the audit gate and any quota; revisions are immutable with no purge path; no disk watch; PostgreSQL PANICs on a failed WAL write.
 - **Proposed fix:** audit every ingest in the same transaction; a per-identity daily byte quota plus a general REST rate limit; an audited human-only purge of never-planned revisions (the 90-day class of `data-retention.md`); a Control Store volume component in installation health (warn at 80 percent, refuse ingest at 90 percent); a separate WAL volume and restart policy in the deployment record; a "Control Store will not start: ENOSPC" runbook.
@@ -312,7 +312,7 @@ None found.
 
 - **Area:** Control Store `audit.chain_guard`, `apps/server` (login, plan, apply), readiness
 - **Block:** B
-- **Reproduction:** on the stack (`D/infra`), `source stack-env.sh; clock_jump 10800` while an apply runs (`B/failure/F-matrix.sh cell tx mid clock_fwd3h`), then `clock_restore`. Then `exdb migration plan --target lab/platform/staging` or the owner login. On a single host (as `reos-01` runs it, Control Store container and roles on one kernel clock) the step moves the database clock too, so the events written during the skew are accepted.
+- **Reproduction:** on the stack (`D/infra`), `source stack-env.sh; clock_jump 10800` while an apply runs (`B/failure/F-matrix.sh cell tx mid clock_fwd3h`), then `clock_restore`. Then `exdb migration plan --target lab/platform/staging` or the owner login. On a single host (as `app-01` runs it, Control Store container and roles on one kernel clock) the step moves the database clock too, so the events written during the skew are accepted.
 - **Expected:** fail closed with a named cause and a repair path; readiness not ready; a skew guard.
 - **Actual:** the audit table received events up to 22:46:19 while the real time was 19:52. The Control Store raises `audit chain: the event time does not continue the chain` (`packages/control-store/migrations/01M46KJ06G9BHM1ZR7CDD2JZ2S_audit-chain/up.sql:76-77`: `NEW.occurred_at < head_at OR NEW.occurred_at > clock_timestamp() + interval '1 minute'`, checked by the lead). Login returns HTTP 500 `audit_append_failed`. The CLI prints only `Error INTERNAL: An unexpected error occurred` plus a request id. Serve and worker readiness are `ready` with `checks: []` (the lead found no audit check in `role.ts`). Reads still work. The block lasts as long as the skew (2 h 54 min here). The only way out on the stack was stack-down and stack-up (a fresh Control Store); no document or tool offers a repair of a live chain. A serve-only clock step forward is refused by the same guard (more than a minute ahead of the database clock) with the same opaque 500.
 - **Evidence:** `B/failure/RESULTS.md` (not-run section and matrix); logs `fresh-target.log` and the serve journal on vc-3 (index in `B/failure/README.md`).
@@ -1056,7 +1056,7 @@ None found.
 
 #### VC-065 [P2] The upgrade runbook omits eleven steps: no pre-upgrade backup, outage window, drain, preflight or post-checks
 
-- **Area:** `upgrades.md`, `deployment.md` §6, `deployments/2026-10-21-reos-01-studio-frame.md`
+- **Area:** `upgrades.md`, `deployment.md` §6, `deployments/2026-10-21-app-01-studio-frame.md`
 - **Block:** C
 - **Reproduction:** `C/upgrade/scripts/40-upgrade.sh up1|up2|up3` with `sampler.mjs`, `downtime.mjs`.
 - **Expected:** a runbook an operator can follow cold.
@@ -2281,7 +2281,7 @@ Each is described in the `F/decisions-*.md` file named in brackets.
 - **The upgrade contract** (`decisions-S3`, `decisions-B1`): roll forward or restore only, or additive-compatible starts
   (an ADR); keyring custody or an audited reset.
 - **Wave 11 prerequisites** (`decisions-S5` D6): destructive production bundles need a product-managed verified backup
-  (node agent, adopted pgBackRest repository on `reos-db-01`; the storage part of OD-4 is open), or break-glass
+  (node agent, adopted pgBackRest repository on `db-01`; the storage part of OD-4 is open), or break-glass
   once OD-21 is decided.
 - **Drills and data checks** (`decisions-S2`, OD-60): a drill carries a data check before `passed`.
 - **Certificate and clock policy** (`decisions-C1`, `decisions-S6`, OD-62): warning thresholds, enforcing expiry on open
@@ -2334,7 +2334,7 @@ every tester's "not checked" list.
 These come from the campaign brief (§1) and from `CLAUDE.md`; where they differ,
 `CLAUDE.md` and the constitution win.
 
-- Work in the repository `/home/david/Development/ExponetDB`. Start from the latest
+- Work in the repository `/home/dev/Development/ExponetDB`. Start from the latest
   `origin/main` (`git fetch origin --prune`; the campaign tested `d51da5d0`, and `main` has
   moved on, for example #47). Create **your own worktree and branch**
   (`git worktree add ../ExponetDB-verification-fixes -b fix/verification-campaign-2026-10-28 origin/main`);
@@ -2364,7 +2364,7 @@ These come from the campaign brief (§1) and from `CLAUDE.md`; where they differ
   installation `https://db.exponet.cloud` (reads only, and only if a finding's
   acceptance test says so), never apply anything to `reosa/platform/staging`
   or `reosa/platform/scratch`, never touch Supabase (REOSA production is out of scope),
-  never change the REOSA repository, never touch `reos-db-01`. A redeploy is the
+  never change the REOSA repository, never touch `db-01`. A redeploy is the
   riskiest operation the owner does: nothing in this fix session may be a reason to
   redeploy before the upgrade findings (section 4, the upgrade and recovery group) are closed.
 - **Frozen things stay frozen**: `c1`, `ls1`, `fp1`, plan-hash construction,
@@ -2394,7 +2394,7 @@ These come from the campaign brief (§1) and from `CLAUDE.md`; where they differ
   "fix" it anyway.
 - **Verification before each pull request**: `bun run verify` (all parts), plus the
   finding-specific acceptance tests, plus `bun run go:test`, and for the node agent
-  the host scenarios on a disposable systemd host (not on `reos-db-01`). Report
+  the host scenarios on a disposable systemd host (not on `db-01`). Report
   what you could not run.
 - **Do not start another campaign from inside the fix session.** If a finding's
   acceptance test needs a stack, use `D/infra/stack-up.sh` of the evidence folder.

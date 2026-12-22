@@ -37,7 +37,7 @@ identifier `e2e`, so it never passes for a release. Message schemas are JSON Sch
   "protocolMajors": [1],
   "capabilities": [ { "name": "postgres.config.apply", "major": 1 }, … ],
   "clusters": [ { "localName": "17/main", "port": 5432, "version": "17.11", "systemIdentifier": "7291…", "dataDirectory": "/var/lib/postgresql/17/main", "running": true } ],
-  "host": { "hostname": "reos-db-01", "os": "ubuntu 24.04", "kernel": "…", "cpus": 8, "memoryBytes": …, "machineIdHash": "sha256:…" },
+  "host": { "hostname": "db-01", "os": "ubuntu 24.04", "kernel": "…", "cpus": 8, "memoryBytes": …, "machineIdHash": "sha256:…" },
   "clock": { "agentTime": "…" },
   "journal": { "inFlight": [ { "jobId": "job_…", "state": "started", "lastStep": 2 } ] }
 }

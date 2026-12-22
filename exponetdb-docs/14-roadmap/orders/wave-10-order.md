@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | What this is | The owner's implementation order for Wave 10, prepared as a prompt on 2026-11-03 and committed here by the executing session in Phase 0 (W10-0). It builds Wave 10 ([`implementation-waves.md` Wave 10](../implementation-waves.md#wave-10-reosa-integration), [`reosa-integration.md` §3 and §5](../../13-integrations/reosa-integration.md#3-wave-10-integration-on-the-current-databases)). |
-| Prepared | 2026-11-03, on `main` at `e6f4c77c` (merge of `davdxpx/ExponetDB#61`), from a read-only pass over ExponetDB `main`, REOSA `main`, the live ExponetDB on `reos-01` (MCP reads) and a read-only look at `reos-db-01`. |
+| Prepared | 2026-11-03, on `main` at `e6f4c77c` (merge of `davdxpx/ExponetDB#61`), from a read-only pass over ExponetDB `main`, REOSA `main`, the live ExponetDB on `app-01` (MCP reads) and a read-only look at `db-01`. |
 | Authority | Items marked **[OWNER]** are the owner's instructions. Items marked **[DEFAULT]** are proposals of the research pass; they stand unless the owner overrules them in Phase 0. The executing session records every decision in `open-decisions.md` before it relies on it. |
 | Owner confirmation | **[OWNER]** 2026-11-03, in German ("Ja, alle so"): every **[DEFAULT]** of §3 is confirmed as written. W10-D9 (OD-4-storage) had no default and stays **open**; Track B's repository binding waits for it |
 | Not in scope of this file | It changes no code and accepts no gate. |
@@ -26,9 +26,9 @@ the SDK.
 
 | Step ([`reosa-integration.md` §3](../../13-integrations/reosa-integration.md#3-wave-10-integration-on-the-current-databases)) | State | Evidence |
 |---|---|---|
-| 10.1 register clusters | staging and scratch: **done** (`reosa/platform/staging`, `reosa/platform/scratch`, active, healthy, TLS verified, node `nod_01M5XZ84…` 0.7.0 active, cluster adopted to `management_mode=agent`). Production: **not registered** | MCP `targets_list`, `target_health`, `nodes_list` |
+| 10.1 register clusters | staging and scratch: **done** (`reosa/platform/staging`, `reosa/platform/scratch`, active, healthy, TLS verified, node `nod_01M0000…` 0.7.0 active, cluster adopted to `management_mode=agent`). Production: **not registered** | MCP `targets_list`, `target_health`, `nodes_list` |
 | 10.2 health, drift for staging and production | staging: done. Production: missing | same |
-| 10.3 legacy import and baseline | staging: baseline `baseline:reosa-platform-2026-10` re-verified (`vfy_01M5WJXV…`, 234 excused); review items not formally accepted by the owner | [`gates/9-part-a.md`](../gates/9-part-a.md) |
+| 10.3 legacy import and baseline | staging: baseline `baseline:reosa-platform-2026-10` re-verified (`vfy_01M0000…`, 234 excused); review items not formally accepted by the owner | [`gates/9-part-a.md`](../gates/9-part-a.md) |
 | 10.4 old paths frozen | staging: done (REOSA `.claude/rules/migrations.md`); production keeps the hosted path until Wave 11 (OD-7b) | REOSA `main` |
 | 10.5 bundles in REOSA, CI | `packages/db/exponetdb.project.yaml` and 40 bundles on REOSA `main`; **no CI job** runs `exponetdb migration lint` or `graph` | REOSA `.github/` |
 | 10.6 staging-first | staging: more than 20 bundles applied and verified. Production plans with staging evidence: never built against a real production target | ledger on staging |
@@ -52,9 +52,9 @@ way and does not wait for G7 to G9, but G10 is not accepted before them.
 | W10-D5 | `reosa/status/production` | (a) register read-only like platform; (b) later | (b): G10 names staging and production of the platform stream |
 | W10-D6 | SDK and CLI distribution to REOSA | (a) packed tarball pinned by commit and checksum, committed in REOSA under `vendor/exponetdb/`; (b) a private package registry with a token in CI; (c) a hand-written REST client in REOSA | (a): no registry, no token; (c) breaks principle 1 (one engine, SDK as the interface) |
 | W10-D7 | Where the runtime schema contract is checked | (a) REOSA's health reads the expected bundle list baked into the build and compares it with the target's ledger directly (works when ExponetDB is down, C-29); (b) REOSA asks ExponetDB at runtime | (a); production compares against the legacy ledgers until Wave 11 |
-| W10-D8 | Track B: close the open G9 host items on `reos-db-01` in this wave (repository binding `adopted_observed` of the running pgBackRest/R2 setup, a nonprod drill, the C-35 offline drill) | (a) yes, as a separate PR; (b) no | (a): PG-13 and PG-14 are Wave 11 blockers and today ExponetDB shows `no_repository`, `drill_never`, `rpo_unknown` for the cluster. Needs OD-4-storage for the R2 repository (W10-D9) |
+| W10-D8 | Track B: close the open G9 host items on `db-01` in this wave (repository binding `adopted_observed` of the running pgBackRest/R2 setup, a nonprod drill, the C-35 offline drill) | (a) yes, as a separate PR; (b) no | (a): PG-13 and PG-14 are Wave 11 blockers and today ExponetDB shows `no_repository`, `drill_never`, `rpo_unknown` for the cluster. Needs OD-4-storage for the R2 repository (W10-D9) |
 | W10-D9 (OD-4-storage) | Storage for L1 | the provisional recommendation (Hetzner with Object Lock) or adopt the running R2 repository | the owner's call; the R2 repository runs productively since 2026-10-21 (11 backups, WAL archive without failures on 2026-11-03) |
-| W10-D10 | Deploys | (a) the session redeploys ExponetDB on `reos-01` after each merged PR per the procedure of the latest deployment record ([`2026-11-03`](../../12-operations/deployments/2026-11-03-reos-01-verification-campaign.md)); (b) only on the owner's "yes now redeploy" | (b) |
+| W10-D10 | Deploys | (a) the session redeploys ExponetDB on `app-01` after each merged PR per the procedure of the latest deployment record ([`2026-11-03`](../../12-operations/deployments/2026-11-03-app-01-verification-campaign.md)); (b) only on the owner's "yes now redeploy" | (b) |
 
 ## 4. Work packages
 
@@ -83,7 +83,7 @@ owner asks for exactly that").
 
 - No apply, restore, marker, ledger, role change or other write on REOSA
   production, apart from the observer role of W10-D4 after the owner's GO.
-- No change on `reos-db-01` outside ExponetDB operations and Track B with GO.
+- No change on `db-01` outside ExponetDB operations and Track B with GO.
 - No redeploy of ExponetDB without the owner's word (W10-D10); before any
   redeploy, the order of the latest deployment record (empty Coolify queue, no
   running operation, dump and trial restore).

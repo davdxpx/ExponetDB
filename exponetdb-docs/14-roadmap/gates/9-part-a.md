@@ -96,7 +96,7 @@ before anything relies on them.
 | O1 | Part A first, its own pull request and this record; then Part B | OWNER | open decisions, this record |
 | O2 | Part A brings forward Wave 10's product capabilities, not its REOSA-side deliverables | OWNER | open decisions, OD-7 |
 | O3 | Quality over speed | OWNER | open decisions |
-| O4 | OD-7 split: OD-7a yes (REOSA staging and its scratch database on `reos-db-01`, the one authorized real nonprod target set), OD-7b no applies to production before Wave 11 | OWNER | OD-7, `CLAUDE.md`, `bootstrap.md`, G2 record |
+| O4 | OD-7 split: OD-7a yes (REOSA staging and its scratch database on `db-01`, the one authorized real nonprod target set), OD-7b no applies to production before Wave 11 | OWNER | OD-7, `CLAUDE.md`, `bootstrap.md`, G2 record |
 | D-A1 | A declared `BYPASSRLS` execution-role exception | DEFAULT | OD-51, ADR-0034 |
 | D-A2 | Execution roles resolved per (project, environment) | DEFAULT | open decisions, ADR-0034 |
 | D-B1 | OD-4 engine: pgBackRest; storage open until the spike B0 | DEFAULT | OD-4 |
@@ -107,7 +107,7 @@ before anything relies on them.
 
 **Stop-and-ask points carried to the owner** (order §13): OD-8 before Part B;
 the storage decision after B0; a disposable VM for the G5 waiver; anything
-touching a real host, bucket, database, the deployment on `reos-01` or
+touching a real host, bucket, database, the deployment on `app-01` or
 another repository.
 
 ## 3. Items
@@ -520,8 +520,8 @@ The facts of the order §6 (and §5.1 where they bear on the documents) are
 written as **[OBSERVED]** with that source, everything still to come as
 **[PLANNED]**; ExponetDB never connected to the host.
 
-- Private address `10.8.1.1` (the documents said `10.8.1.2`) and the TLS
-  facts (`reosdb01.exponet.cloud`, the name-constrained CA, `hostssl` with
+- Private address `10.30.1.1` (the documents said `10.30.1.2`) and the TLS
+  facts (`db-01.internal.example`, the name-constrained CA, `hostssl` with
   SCRAM, `verify-full`, BoringSSL versus OpenSSL and Go) in
   `control-plane-and-data-plane.md` (the topology, the V1 diagram, the
   network paths), `domain-model.md`, `deployment.md` (the diagram, the
@@ -533,7 +533,7 @@ written as **[OBSERVED]** with that source, everything still to come as
   expiry condition and OD-54 as what an agent there waits for; the
   per-wave host table records that the Wave 5, 6 and 9 rows have not
   happened there.
-- `reosa-integration.md` §3 (staging already on `reos-db-01` as an external
+- `reosa-integration.md` §3 (staging already on `db-01` as an external
   cluster, a self-hosted identity service, production still hosted; OD-7a
   and OD-7b) and §4 (11.1 starts from the running host; 11.5 the
   pgBackRest adoption, OD-52).
@@ -542,15 +542,15 @@ written as **[OBSERVED]** with that source, everything still to come as
   187 rows, role DDL in files, the managed scope).
 - `credentials-and-roles.md` §3 (the reference shape in the declaration
   table, and §3.3 "The reference installation's role set" with how
-  ExponetDB maps it under ADR-0034 and OD-53), §7 (SNAT from `10.8.2.2`
+  ExponetDB maps it under ADR-0034 and OD-53), §7 (SNAT from `10.30.2.2`
   now observed), §8 (the hosted-provider assumption narrowed to
   production).
-- `registry.md` §4: `reos-db-01` runs and hosts staging; production moves
+- `registry.md` §4: `db-01` runs and hosts staging; production moves
   in Wave 11.
 - Not given by the order and so not stated as fact: pgvector on the host
   (kept from the earlier plan in two diagrams), whether the containers on
-  `reos-01` resolve `reosdb01.exponet.cloud` (the documents give the
-  endpoint as `10.8.1.1:5432` with that TLS name), whether PostgreSQL also
+  `app-01` resolve `db-01.internal.example` (the documents give the
+  endpoint as `10.30.1.1:5432` with that TLS name), whether PostgreSQL also
   listens on loopback (dropped from the deployment row), and whether
   `<env>_owner` is itself a member of a privileged role (the reach check
   decides when it is registered).
@@ -746,7 +746,7 @@ swallowed as empty).
 
 ## 7. Follow-up after the merge: an execution role that owns its database (2026-10-22)
 
-**[OBSERVED]** While the first real external cluster (`reos-db-01`,
+**[OBSERVED]** While the first real external cluster (`db-01`,
 PostgreSQL 17.11) was onboarded with the merged release `41ebcbb`, the
 scratch preflight refused `reosa_stg_owner` with `reaches_protected_role`.
 Every plan and replay on a target whose execution role owns its database
@@ -774,7 +774,7 @@ was refused the same way.
     - a database owner that reaches `pg_read_all_data` is still refused;
     - without the exclusion the test fails on all three majors.
   - `legacy-supabase.int.test.ts` and `scratch-check.int.test.ts` (17): the
-    databases are now owned by their execution role, as on `reos-db-01`.
+    databases are now owned by their execution role, as on `db-01`.
     The replay under the declared exception, the classification, the
     preflight and the reset pass; without the exclusion 9 of their 12
     tests fail.
@@ -783,7 +783,7 @@ was refused the same way.
   - The owner test package creates `acme_staging` and `acme_scratch` owned
     by `acme_staging_owner`, and its fixture's SQL loads into such a
     database (PostgreSQL 17).
-- **On `reos-db-01`** nothing changes. After this is deployed, the owner
+- **On `db-01`** nothing changes. After this is deployed, the owner
   runs `scratch-check` again.
 
 **Independent security review of this follow-up** (2026-10-22). It found
@@ -794,14 +794,14 @@ pull request. Each has a test that fails on the merged code.
 
 | # | Finding | Fix | Test |
 |---|---|---|---|
-| F-A | The credential verifier's own reach query kept `pg_database_owner`, so the migrator credential failed (`role_attributes`) on a database its execution role owns. On `reos-db-01` that would happen at the next verification once such a database is registered | the same oid exclusion in `credentials.ts`; ADR-0034 §3.1 | `packages/registry/test/credential-db-owner.int.test.ts` on 16, 17 and 18 |
+| F-A | The credential verifier's own reach query kept `pg_database_owner`, so the migrator credential failed (`role_attributes`) on a database its execution role owns. On `db-01` that would happen at the next verification once such a database is registered | the same oid exclusion in `credentials.ts`; ADR-0034 §3.1 | `packages/registry/test/credential-db-owner.int.test.ts` on 16, 17 and 18 |
 | F-B | Admission admitted `GRANT`/`REVOKE … ON DATABASE`, `COMMENT` and `SECURITY LABEL ON DATABASE`, which an owning execution role can now run (a `REVOKE CONNECT` from ExponetDB) | every statement on the database object is refused (`database`), including `ALTER DATABASE … OWNER TO` and `RENAME TO` | `migration-analysis.test.ts` |
 | F-C | The scratch reset script quoted values as plain literals, so a database owner who turned `standard_conforming_strings` off let a schema name holding a backslash end its literal and run code as the superuser (the reviewer proved it on 16, 17 and 18) | `E''` literals and `SET LOCAL standard_conforming_strings = on` | `scratch-check.int.test.ts` (the payload never runs); `scratch-reset.test.ts` |
 
 
 ## 8. Follow-up 2: the legacy import against a real Supabase-origin history (2026-10-22)
 
-**[OBSERVED]** The owner ran the first real legacy import on `reos-db-01`
+**[OBSERVED]** The owner ran the first real legacy import on `db-01`
 (PostgreSQL 17.11) with the deployed release `04b3edcd`: 556 legacy files,
 the ledgers `supabase` and `applied_migrations`. `scratch-check` passed all
 six checks (the `pg_database_owner` fix works). The owner's request: fix in
@@ -887,10 +887,10 @@ each with a regression test on the reviewer's own input.
 ## 9. Follow-up 3: a reviewed baseline can never pass its verification (2026-10-23)
 
 **[OBSERVED]** The import itself worked end to end after follow-up 2 on
-`reos-db-01` (PostgreSQL 17.11, release `d36ba29b`): report
-`imr_01M5MM4KHX4TN0XE4PVY8ZR03B` with 454 review decisions, state `resolved`,
-baseline plan `pln_01M5MQMNS15RMAJ8R5P9CXRCF0`, operation
-`op_01M5MQMZS58HKVQ0M2ZQ4FSQAV`. The apply recorded 555 `legacy_import` rows
+`db-01` (PostgreSQL 17.11, release `d36ba29b`): report
+`imr_01M00000000000000000000002` with 454 review decisions, state `resolved`,
+baseline plan `pln_01M00000000000000000000006`, operation
+`op_01M00000000000000000000006`. The apply recorded 555 `legacy_import` rows
 and the baseline; the verification failed (`structural {held: 13115,
 checked: 13507}`, `engine {fingerprint: match}`) and said nothing more; drift
 kept comparing with the registration snapshot (348 findings, 17 critical).
@@ -914,7 +914,7 @@ the verification also checked every accepted file, also those no decision
 needed, and a report's evidence list is capped at 16 entries. The next run
 names each failure, so the rest is visible.
 
-**The report on `reos-db-01` was analyzed before failures were recorded**
+**The report on `db-01` was analyzed before failures were recorded**
 (`failing` is null on its items). For such a report a decision that accepts a
 file excuses every failure of that file, bound by the fingerprint of the
 managed scope **[DECIDED]**; a file accepted without a decision, and a file
@@ -962,7 +962,7 @@ this pull request does with them:
 confirmed P1-1 and P3-2 to P3-6. With its own test (RVB-4), it showed that
 the owner's re-verification passes: a baseline was recorded with the code of
 `d36ba29` (items without `failing`, the run `verification_failed` as on
-`reos-db-01`), and the re-verification at this pull request's code passes
+`db-01`), and the re-verification at this pull request's code passes
 with the decided files excused, while a file without a decision still has
 to hold. Its further findings:
 
@@ -1003,13 +1003,13 @@ whole history is tracked as TC-021 in
 
 ## 10. Follow-up 4: re-verifying a baseline after later verified migrations (2026-10-24)
 
-**[OBSERVED]** After the deploy of `8b0aa6cf` on `reos-01` follow-up 3 worked
+**[OBSERVED]** After the deploy of `8b0aa6cf` on `app-01` follow-up 3 worked
 on the real target. One case was not in its order: on `reosa/platform/staging`
 the first bundle (`01M5PZ4X8AFWAS024R4BG22KM3_mail-imports`, a new table
 and a new column, depending on the baseline) was applied and verified on
-2026-10-24 (`op_01M5PZ7WDWNZ1FFTH03NYWA2A8`); its schema became the drift
+2026-10-24 (`op_01M00000000000000000000007`); its schema became the drift
 reference (drift `clean`). The re-verification of the baseline
-(`op_01M5QCEACMPXPHRDQ4Z0VVV8G2`, run `vfy_01M5QCEX15PS46G0GCRVBA8HG1`)
+(`op_01M00000000000000000000008`, run `vfy_01M00000000000000000000003`)
 then found 0 of 13 349 structural expectations failing and 234 excused, and
 failed on the engine layer: the live schema was the bundle's verified one,
 not the reviewed one. A baseline could never pass again once anything was

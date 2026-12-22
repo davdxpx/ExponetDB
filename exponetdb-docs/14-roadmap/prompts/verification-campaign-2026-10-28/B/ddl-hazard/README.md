@@ -24,8 +24,8 @@ PostgreSQL behavior. Nothing here touches the product tree.
 ## Reproduce (Part 1, no server needed except PostgreSQL 17 for `pgcheck`)
 
 ```sh
-source /home/david/exdb-vc-tools/env-pinned.sh          # Node 24.22.1, Bun 1.4.4, UTC
-export EXDB_TREE=/home/david/Development/ExponetDB-verify-b3   # worktree of d51da5d0, bun install --frozen-lockfile done
+source /home/dev/exdb-vc-tools/env-pinned.sh          # Node 24.22.1, Bun 1.4.4, UTC
+export EXDB_TREE=/home/dev/Development/ExponetDB-verify-b3   # worktree of d51da5d0, bun install --frozen-lockfile done
 tools/run-cli-lint.sh                                   # the CLI, 4 runs -> evidence/cli-lint-*.txt
 tools/run-analysis.sh                                   # lint + plan + policy -> results/*.json
 python3 tools/make-matrix.py                            # the matrix table on stdout

@@ -1,7 +1,7 @@
 # Web App audit, test campaign 2026-10-27 (C)
 
 Scope: https://db.exponet.cloud (read-only, signed-in owner session), source read from
-`/home/david/Development/ExponetDB-testcampaign/apps/web/src` (origin/main d0229550). Nothing was
+`/home/dev/Development/ExponetDB-testcampaign/apps/web/src` (origin/main d0229550). Nothing was
 submitted, planned, applied or revealed. No secrets were copied.
 
 ## 0. Limits of this audit (read first)
@@ -135,7 +135,7 @@ Counts: P0 0, P1 0, P2 4, P3 11.
 - Expected: a tooltip closes when its item loses focus.
 - Actual: nine rail tooltips ("Overview G then H" ... "Settings G then S") plus "Sidebar" remain
   open over the page; DOM shows ten `[role=tooltip]` with `data-state=instant-open`; Escape closes one per press.
-- Evidence: `/home/david/.claude/projects/-home-david-Development/57931673-29c9-4061-9f45-326970092611/tool-results/mcp-claude-in-chrome-blob-1793133772582-63wa4e.png`
+- Evidence: `/home/dev/.claude/projects/-home-dev-Development/57931673-29c9-4061-9f45-326970092611/tool-results/mcp-claude-in-chrome-blob-1793133772582-63wa4e.png`
 - Suspected cause: `packages/ui/src/sidebar.tsx:732` keeps `tooltipOpen` locally while `:776` passes
   `open={tooltipEnabled && tooltipOpen}`. While the rail is expanded (`tooltipEnabled` false) Radix has
   nothing to close, so `onOpenChange(false)` never fires and `tooltipOpen` stays `true`; when the rail
@@ -165,9 +165,9 @@ Counts: P0 0, P1 0, P2 4, P3 11.
   ledger is absent from the criticals.
 
 ### W-05 P2 Node page: h1 is the raw id and overflows at 390
-- Repro: 390 wide, `/infrastructure/nodes/nod_01M5XZ84V768SYCHZKRNGJFQP2`.
+- Repro: 390 wide, `/infrastructure/nodes/nod_01M00000000000000000000001`.
 - Expected: a name or hostname as heading; no horizontal scroll.
-- Actual: h1 "Node nod_01M5XZ84V768SYCHZKRNGJFQP2" (24 px, `overflow-wrap: normal`) is 454 px wide in a 327 px box;
+- Actual: h1 "Node nod_01M00000000000000000000001" (24 px, `overflow-wrap: normal`) is 454 px wide in a 327 px box;
   `main` scrollWidth 478 vs clientWidth 375, so the whole page scrolls sideways.
 - Evidence: DOM measure (no 390 screenshot possible, limit 1).
 - Suspected cause: `apps/web/src/lib/i18n/messages/infrastructure.ts:491` (`'Node {id}'`) used at

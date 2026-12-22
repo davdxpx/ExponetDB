@@ -104,7 +104,7 @@ describe('Conventional Commit titles', () => {
     for (const t of [
       'feat(migrations): declared forward fix for a dependency whose verification failed',
       'fix: plan acceptance meets a backup requirement through the backup catalog (P6)',
-      'docs: REOSA production on reos-db-01 becomes a managed target (P1 to P7, OD-72)',
+      'docs: REOSA production on db-01 becomes a managed target (P1 to P7, OD-72)',
       'feat(cli,sdk)!: drop the v1 token store',
       'security(auth): refuse a replayed passkey assertion',
     ]) {

@@ -46,12 +46,12 @@ treats prose as hints only.
 The same `status_*` tables also exist in the platform database (from migrations
 `0008` to `0012`), so a misconfigured URL "succeeds in the wrong place".
 
-Planned (2026-10-04): move to self-hosted PostgreSQL 17 on `reos-db-01`
-(`10.8.1.2` in the handbook, private network) with production and staging on
+Planned (2026-10-04): move to self-hosted PostgreSQL 17 on `db-01`
+(`10.30.1.2` in the handbook, private network) with production and staging on
 the same host as separate databases (DOC, handbook 4, "not measured on the
 device"). **Since then** (OBSERVED by the owner, Wave 9 order §6, 2026-10-21):
-staging runs on `reos-db-01` as `reosa_staging`, at the private address
-`10.8.1.1`, with a self-hosted identity service; production still runs on the
+staging runs on `db-01` as `reosa_staging`, at the private address
+`10.30.1.1`, with a self-hosted identity service; production still runs on the
 hosted provider and moves in Wave 11 ([last section](#the-real-installation-on-2026-10-21-wave-9-order)).
 
 ## Migration flows
@@ -450,14 +450,14 @@ shows every component still pointing at the old database.
 
 | Owner brief | REOSA documents | Result |
 |---|---|---|
-| Exponet network `10.8.0.0/16` | Hetzner Cloud Network named **`exponent`**, `10.8.0.0/16` | range matches; name spelled differently |
-| Cloud subnet `10.8.1.0/24` | same, zone `eu-central` | matches |
-| `reos-db-01` `10.8.1.2` | same, **planned** ("server not ordered or hardened yet") | matched then (planned); **wrong**: the running host has `10.8.1.1` (owner's Wave 9 order §6, 2026-10-21) |
-| vSwitch subnet `10.8.2.0/24` | same, gateway `10.8.2.1` | matches |
-| `reos-01` `10.8.2.2` | same, on VLAN interface `enp5s0.4000`, as-built 2026-10-04 | matches |
-| vSwitch `vSwitch-Exponent`, VLAN 4000 | same, vSwitch id 85953 | matches |
+| Exponet network `10.30.0.0/16` | Hetzner Cloud Network named **`example-net`**, `10.30.0.0/16` | range matches; name spelled differently |
+| Cloud subnet `10.30.1.0/24` | same, zone `eu-central` | matches |
+| `db-01` `10.30.1.2` | same, **planned** ("server not ordered or hardened yet") | matched then (planned); **wrong**: the running host has `10.30.1.1` (owner's Wave 9 order §6, 2026-10-21) |
+| vSwitch subnet `10.30.2.0/24` | same, gateway `10.30.2.1` | matches |
+| `app-01` `10.30.2.2` | same, on VLAN interface `eth0.100`, as-built 2026-10-04 | matches |
+| vSwitch `example-vswitch`, VLAN 100 | same | matches |
 | MTU 1400 | same (measured; 1500 described as a silent `pg_restore` failure) | matches |
-| `reos-db-01` CX43, 16 GB | handbook plans a smaller instance with 8 GB | **differs**; ExponetDB makes no size assumption |
+| `db-01` CX43, 16 GB | handbook plans a smaller instance with 8 GB | **differs**; ExponetDB makes no size assumption |
 
 ## Requirements derived for ExponetDB
 
@@ -539,9 +539,9 @@ name.
 
 | Area | State |
 |---|---|
-| Host | `reos-db-01`, Hetzner Cloud, Falkenstein, **running**; PostgreSQL 17.11 from PGDG; private address `10.8.1.1` (earlier documents said `10.8.1.2`) |
-| TLS | name `reosdb01.exponet.cloud`, resolving to the private address inside the private network; its own CA with name constraints (`DNS:exponet.cloud`, `IP:10.8.0.0/16`); `hostssl` with SCRAM only; clients use `verify-full`. Bun's TLS (BoringSSL) rejects a name-constrained CA, Node (OpenSSL) and Go accept it; ExponetDB's image runs on Node 24 |
-| Clients | containers on `reos-01` reach it SNAT'ed from `10.8.2.2`, the source address ExponetDB's worker will have |
+| Host | `db-01`, Hetzner Cloud, Falkenstein, **running**; PostgreSQL 17.11 from PGDG; private address `10.30.1.1` (earlier documents said `10.30.1.2`) |
+| TLS | name `db-01.internal.example`, resolving to the private address inside the private network; its own CA with name constraints (`DNS:internal.example`, `IP:10.30.0.0/16`); `hostssl` with SCRAM only; clients use `verify-full`. Bun's TLS (BoringSSL) rejects a name-constrained CA, Node (OpenSSL) and Go accept it; ExponetDB's image runs on Node 24 |
+| Clients | containers on `app-01` reach it SNAT'ed from `10.30.2.2`, the source address ExponetDB's worker will have |
 | Management | external: no node agent; configuration and backups by shell scripts and systemd timers |
 | Databases | `reosa_staging` with the managed schema `public`; `auth` owned by the identity service's role (excluded from management); `supabase_migrations` holds a legacy ledger. Production still on the hosted provider |
 | Roles | per environment: `<env>_owner` (`NOLOGIN`, `BYPASSRLS`, owns `public`: 159 tables with `FORCE ROW LEVEL SECURITY`, 48 `SECURITY DEFINER` functions, 41 of them on such tables); `<env>_auth`; `<env>_app` (`LOGIN`, `BYPASSRLS`, member of the owner with `INHERIT`); `<env>_migrator` (`NOLOGIN`, member of the owner with `SET TRUE`, `INHERIT FALSE`). Production will get its own set on the same cluster ([`../03-database-model/credentials-and-roles.md` §3.3](../03-database-model/credentials-and-roles.md#33-the-reference-installations-role-set)) |

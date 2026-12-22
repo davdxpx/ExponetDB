@@ -15,7 +15,7 @@ or its own database.
 ## Decision
 
 The Control Store is a dedicated PostgreSQL database (`exponetdb_control`) on a
-separate instance (V1: a Coolify PostgreSQL resource on `reos-01`; later
+separate instance (V1: a Coolify PostgreSQL resource on `app-01`; later
 `exponet-db-01`). It is **bootstrap infrastructure**: not a managed target in
 V1, migrated by an embedded bootstrap runner using ExponetDB's own bundle format,
 backed up by Coolify and an off-host dump, accessed with one login role per

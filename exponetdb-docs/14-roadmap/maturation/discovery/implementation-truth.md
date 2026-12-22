@@ -35,8 +35,8 @@ An area can sit in more than one category; the primary one is listed first.
 4. **The one waiver that has certainly expired is G5 items 2 and 4.** The
    waiver ends "before a node agent is installed on, or enrolled for, any real
    host" (`gates/5.md:635`, `PRE-WAVE-11-REVIEW.md:431,463`). Node agent 0.7.0
-   and 0.7.1 run on `reos-db-01` (`gates/10.md` §1, deployment record
-   `2026-11-05-reos-01-cce2ee05-and-node-0.7.1.md`). The systemd host scenarios
+   and 0.7.1 run on `db-01` (`gates/10.md` §1, deployment record
+   `2026-11-05-app-01-cce2ee05-and-node-0.7.1.md`). The systemd host scenarios
    are still red in CI for the journal case (`gates/8.md:566-575`,
    `gates/9-part-a.md:25-27`; no later fix found in `git log`).
 5. **CI does run.** Documents saying "no GitHub Actions runner has ever started"
@@ -45,7 +45,7 @@ An area can sit in more than one category; the primary one is listed first.
    `orders/wave-8-order.md:46`, `orders/wave-9-order.md:34`, `gates/7.md:23`.
    The current red or green state of `main` is **not known** to this inventory.
 6. **Backup and restore is real but only partly proven on a real host.** A real
-   restore drill passed on `reos-db-01` on node 0.7.1 (deployment record), and a
+   restore drill passed on `db-01` on node 0.7.1 (deployment record), and a
    backup verify passed on the production cluster. Not proven: PITR to a random
    point on a real host, the C-35 offline drill, the object-lock experiment
    (T-S3-1..6), scheduled backups, the recovery switch.
@@ -81,7 +81,7 @@ An area can sit in more than one category; the primary one is listed first.
 | SDK (`@exponetdb/sdk` 1.0.0-alpha.1) | 3 | `packages/sdk` 2 test files, generated; `private: true` | REOSA Admin `/database` and runtime schema contract not built (W10-6, W10-7; `grep` finds no schema-contract code); namespaces in docs stale (TC-063) |
 | Observability, metrics, health | 3 | `ops-metrics.ts`, `exdb_maintenance_task_runs_total` (`worker-tasks.ts:388`) | the eight §3 metrics not all instrumented; pruning tasks only for idempotency, auth, oauth, heartbeats (`worker-tasks.ts:276-300`), not every class in `data-retention.md` §2; no findings for expiring certificates (new subject kind) |
 | Notifications and invitations delivery | 4 | `/settings/notifications` page exists, shows "not available yet" (`notifications-page.tsx:17`); `activateBreakGlass` handler exists (`api.ts:1495`) but break-glass activation is refused | OD-21 |
-| Deployment, G2 off-host evidence, external audit export | 3 | local deployment on `reos-01` proven; backup/restore of the Control Store proven | off-host checkpoint export, automated off-host backups, owner-held key copy (`gates/2.md:31-35`, `CLAUDE.md`) |
+| Deployment, G2 off-host evidence, external audit export | 3 | local deployment on `app-01` proven; backup/restore of the Control Store proven | off-host checkpoint export, automated off-host backups, owner-held key copy (`gates/2.md:31-35`, `CLAUDE.md`) |
 | Wave 10 REOSA (ExponetDB side) | 3 | observed targets (ADR-0039), baseline covers bundles (ADR-0040), production managed, 8-bundle plan applied (`gates/10.md` §1a) | W10-5 to W10-9, Track B not started; G10 criteria 1, 2, 4 to 6 open |
 | Wave 11 (cutover) | 5 | none | whole wave; OD-71 entry condition; OD-12 stance |
 
@@ -108,12 +108,12 @@ test campaign (TC-1, TC-1a) and verification campaign (VC-1 to VC-1k).
 | W9-05 recovery switch to restored cluster | **Open, VERIFIED not built** | no code; `:628` |
 | W9-05 hand-over to `owned` | **Open, VERIFIED** | `plans.ts:210-213` |
 | W9-05 E25 waiver "before Wave 9 closes" | Open; Wave 9 has not closed (G9 open) | `:633` |
-| W9-06 operational checks 1 to 5 | Owner operations, not code; partly done on `reos-db-01` (drill passed, execution `all` since 2026-11-05) | `gates/10.md` §1a |
+| W9-06 operational checks 1 to 5 | Owner operations, not code; partly done on `db-01` (drill passed, execution `all` since 2026-11-05) | `gates/10.md` §1a |
 | TC-1a: 30 findings "not started", 8 owner decisions | Mostly handled later by VC-1j (TC-040, 041, 052, 056, 057, 063 part, 064 part, 065, 066 part, 073, 074, 075 part). Remaining per VC-1j last rows: TC-016, 021, 027, 028, 038, 048, 054, 058, 059, 060, 061, 062, 067, 069, 070, 072 recorded "NOT BUILT" | `PRE-WAVE-11-REVIEW.md:960-968` |
 | VC-1k: branch protection of `main` (VC-018) | Open, OWNER | `:972-974` |
 | VC-1k: expiring-certificate findings, pruning tasks, 8 metrics | Open, ENG (a new subject kind needs an additive bundle) | `:972-977` |
 | VC-1k: host-only tests (`config.host`, `identity.host`, `verify-units.sh` as root, VC-129, VC-019) never ran | Open, needs a systemd host | `:975` |
-| VC-1a "groups A to I built on their branches, merge is the owner's" | **STALE DOC.** Merged: `#55` to `#60` (`git log`), deployed 2026-11-03 | `git log`, `deployments/2026-11-03-reos-01-verification-campaign.md` |
+| VC-1a "groups A to I built on their branches, merge is the owner's" | **STALE DOC.** Merged: `#55` to `#60` (`git log`), deployed 2026-11-03 | `git log`, `deployments/2026-11-03-app-01-verification-campaign.md` |
 
 ### 3.2 Gate records (open, waived, expiring)
 
@@ -308,7 +308,7 @@ completes a built feature; P3 means polish.
 
 | # | Item | Size | Kind | Depends on |
 |---|---|---|---|---|
-| P0-1 | Re-evidence or consciously extend the **expired G5 waiver** (items 2 and 4). Run the host scenarios on a real systemd host (`reos-db-01` or a lab VM) and fix the red `Host scenario journal (systemd)` ("lost helper ledger", `apps/server/test/host/journal.host.test.ts`) | M | OWN (host access) + ENG (the journal defect) | owner access to a host; T-NODE-1 |
+| P0-1 | Re-evidence or consciously extend the **expired G5 waiver** (items 2 and 4). Run the host scenarios on a real systemd host (`db-01` or a lab VM) and fix the red `Host scenario journal (systemd)` ("lost helper ledger", `apps/server/test/host/journal.host.test.ts`) | M | OWN (host access) + ENG (the journal defect) | owner access to a host; T-NODE-1 |
 | P0-2 | Correct the stale gate and readiness statements so the owner decides on facts: `ga-readiness.md` (five unserved operations, CI never ran, no runner), `studio-parity.md` ("not merged", "Wave 9 not available"), `PRE-WAVE-11-REVIEW.md` VC-1a ("on their branches"), `CLAUDE.md` current-phase paragraph, order texts that say CI never ran | S | ENG | none |
 | P0-3 | Regression tests that the W9-04 table calls "pending": A-10 engine floor, F-1 plan location stripping for `backup.*` plans, F-2 declared prod tier on cluster subjects, A-11/F-3 runbook location permission, C-6/C-7/C-9/C-10/C-11 apply re-checks (stale WAL end, moved target, wrong digest). A-10 is confirmed untested; the others are security-relevant fixes that carry no regression artifact | M | ENG | none (fake-exec unit tests suffice, real-engine proof is `TestPglab`) |
 | P0-4 | Determine and record the real state of `main` CI (all 17 jobs) and branch protection of `main` (VC-018). This inventory cannot see CI | S | OWN (VC-018) + ENG | GitHub access |
@@ -365,7 +365,7 @@ completes a built feature; P3 means polish.
 - "Handlers with no surface" is a text search for operation ids and paths. A
   surface that builds the call name dynamically would be missed; the twelve in
   §6 were cross-checked by path and by action for the first four.
-- The REOSA repository, `reos-db-01`, Coolify and the live ExponetDB were not
+- The REOSA repository, `db-01`, Coolify and the live ExponetDB were not
   read (instruction). State of Wave 10 W10-5 to W10-9 and everything inside
   REOSA's own repository is DOC ONLY.
 - `PRE-WAVE-11-REVIEW.md` was read in the sections that carry open items
