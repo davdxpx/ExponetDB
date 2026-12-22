@@ -419,6 +419,23 @@ version, refuses a version tag that is already published, and pushes
   The checksums alone show that a file is intact, not where it comes from. A
   signature the node checks by itself does not exist yet.
 
+- **Release keys** (**[DECIDED]** OD-102 (a), [ADR-0042](../01-architecture/adr/0042-agent-updates-through-exponetdb.md)).
+  An agent that updates itself trusts two Ed25519 keys. The owner creates them
+  once, on their own computer and with their own `gh` login:
+
+  ```sh
+  bun run agent-release-keys --check
+  bun run agent-release-keys --offline-key <absolute path of a new file>
+  ```
+
+  The command creates the environment `agent-release` limited to the branch
+  `main`, stores the first private key there as the secret `AGENT_RELEASE_KEY`,
+  writes the second into the named file (best straight to a USB stick) and the
+  two public keys to `agent/node/internal/agentrelease/release-keys.json`,
+  which is committed through a pull request. It prints no private key, refuses
+  a place inside a git repository or a OneDrive folder, and never replaces a
+  key. **[PLANNED]** Nothing signs with these keys yet.
+
 ## 9. Owner steps (in this order)
 
 1. **Merge settings** (Settings → General → Pull Requests): allow merge
