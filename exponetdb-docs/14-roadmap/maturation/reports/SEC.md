@@ -151,7 +151,7 @@ without the fix 1 failed. Docs: `deployment.md` §2, threat model T23.
 ## SEC-07: Control Store transport (staged rollout)
 
 First built (`a8032a1`) as a refusal by default; changed after the orchestrating session's
-review (a P3 hygiene finding must not turn the next routine deploy of `reos-01` into an outage)
+review (a P3 hygiene finding must not turn the next routine deploy of `app-01` into an outage)
 into a staged, non-breaking rollout (commit `edde3a2`):
 
 **What changed** (`apps/server/src/config/env.ts`, `composition/role.ts`): every program that
@@ -173,7 +173,7 @@ Loopback, Unix sockets and `verify-full` are unaffected by every setting. The CL
 `disable` explicitly. Refusal by default is a planned breaking change: **OD-82**.
 
 **Deployment note (owner)**: no action is needed for the next deploy. Setting
-`EXPONETDB_CONTROL_STORE_TLS=disable` on the `reos-01` resources removes the warning and is
+`EXPONETDB_CONTROL_STORE_TLS=disable` on the `app-01` resources removes the warning and is
 needed before OD-82's refusal default ships.
 
 **Tests**

@@ -148,8 +148,8 @@ for wrong in '' abc; do
 done
 
 echo "== an old export"
-altered old "s/([ \t])20[0-9]{2}-[0-9]{2}-[0-9]{2} ([0-9:.]+\+00)/\1OLD \2/g"
-sed -i "s/OLD /$(date -u -d '3 days ago' +%F) /g" "$work/old.sql"
+"$root/tooling/smoke/move-days.sh" 3 < "$work/dump.sql" > "$work/old.sql"
+! cmp -s "$work/dump.sql" "$work/old.sql" || bad "the variant old is the export itself"
 refuses old dump_too_old "$work/old.sql" "$work/keyring.json" &
 
 echo "== the wrong keyring"

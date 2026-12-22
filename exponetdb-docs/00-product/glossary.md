@@ -72,14 +72,14 @@ write (C-27).
 **Placement.** The current binding of a target to a *cluster* and a database name
 on it. Placements have history.
 
-**Server.** A machine (virtual or physical), for example `reos-db-01`. Display
+**Server.** A machine (virtual or physical), for example `db-01`. Display
 names are labels, not identities.
 
 **Node.** An enrolled agent identity on a server. A server can be re-enrolled,
 which creates a new node.
 
 **Cluster.** One PostgreSQL instance (one data directory, one port, one
-`system_identifier`), for example `postgres-main` on `reos-db-01`. *Agent-managed*
+`system_identifier`), for example `postgres-main` on `db-01`. *Agent-managed*
 when a node runs on its server, *external* when ExponetDB only has network
 access to it.
 

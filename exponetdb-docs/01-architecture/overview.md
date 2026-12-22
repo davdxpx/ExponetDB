@@ -26,13 +26,13 @@
                                     │ SQL over TLS (private network)   │ mTLS, agent-initiated
                                     ▼                                  ▲
                 ┌───────────────────────────────────────────────────────────────────┐
-                │ reos-db-01 (database host)                                         │
+                │ db-01 (database host)                                         │
                 │   PostgreSQL 17 cluster "postgres-main"  ◀── local socket ──  exponetdb-node
                 │     reosa_production   reosa_staging   (+ schema exponetdb in each)
                 └───────────────────────────────────────────────────────────────────┘
                                     ▲
                                     │ SQL over TLS (private network), direct, not through ExponetDB
-                            REOSA applications on reos-01
+                            REOSA applications on app-01
 ```
 
 Key properties:
@@ -73,7 +73,7 @@ Plus:
 
 | Component | Where | Notes |
 |---|---|---|
-| Control Store | Coolify PostgreSQL resource on `reos-01` (V1) | [`../02-control-plane/control-database.md`](../02-control-plane/control-database.md) |
+| Control Store | Coolify PostgreSQL resource on `app-01` (V1) | [`../02-control-plane/control-database.md`](../02-control-plane/control-database.md) |
 | `exponetdb-node` | each database host, systemd | [`../07-node-agent/architecture.md`](../07-node-agent/architecture.md) |
 | CLI `exponetdb` | developer machines, CI | uses the REST API; shares bundle/checksum code with the server |
 | Web App | static SPA served by `serve` | talks only to `/api/v1`, `/auth` and `/oauth` like any client |

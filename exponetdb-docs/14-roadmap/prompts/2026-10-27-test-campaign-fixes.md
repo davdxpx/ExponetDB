@@ -90,7 +90,7 @@ Verdict meanings: PASS, FAIL, PARTIAL, NOT RUN (the block's own rows say which).
   Hetzner cx33 servers (Ubuntu 24.04, nbg1; ids 172883093, 172885262, 172885648) and two
   throwaway SSH keys (131861135, 131878058), all labelled
   `purpose=exponetdb-test-campaign`; local Docker containers and the `exponetdb:local` image
-  of the lead were removed. Only the pre-existing `reos-db-01` (169416658) remains, untouched.
+  of the lead were removed. Only the pre-existing `db-01` remains, untouched.
 - **Method:** the lead ran Block A and the live reads; ten independent tester agents
   (static audit, gate map, Part A P1 reproductions, migration engine, E findings, CLI read
   sweep, node plans, Web audit, backup/restore on a real host, gap scenarios) each wrote a
@@ -196,7 +196,7 @@ None found.
 
 - **Area:** application plan view (`packages/application/src/views.ts`), CLI `plan show`, REST `GET /plans/{id}`, Web plan page
 - **Block:** C (node-plans D1)
-- **Reproduction:** `exponetdb node postgres reload nod_01M5XZ84V768SYCHZKRNGJFQP2 --cluster cls_01M5J4RDBP52B715X5HDFKDN5F --no-wait --output json`, then `exponetdb plan show <pln> --output json`. Same for `restart`, `hba` (harmless and reject-all variants) and `extensions`. A `node.inspect` plan and a `node.revoke` plan do return `change`.
+- **Reproduction:** `exponetdb node postgres reload nod_01M00000000000000000000001 --cluster cls_01M00000000000000000000001 --no-wait --output json`, then `exponetdb plan show <pln> --output json`. Same for `restart`, `hba` (harmless and reject-all variants) and `extensions`. A `node.inspect` plan and a `node.revoke` plan do return `change`.
 - **Expected:** `PlanView.change` (content and analysis) for every kind a person must judge before applying (`control-plane.md` §9.3: the hba plan shows foreign rules, the managed block before and after and the protected access; the restart plan shows what it would sever).
 - **Actual:** no `change` key for `postgres.reload`, `postgres.restart`, `postgres.config.apply`, `postgres.hba.apply`, `postgres.roles.apply`, `postgres.extensions.apply`, `postgres.tls.rotate`. The approver cannot see the hba diff or `protectedAccess`, the extension steps, or that a restart would sever 9 live connections of the staging app role (visible only in the basis observation). The CLI table form never renders `change` for any non-migration kind.
 - **Evidence:** `C/node-plans-report.md` (D1), `C/node-plans/raw-*.txt`.
@@ -340,7 +340,7 @@ None found.
 
 - **Area:** REST drills offline record (C-35 attestation, PG-14)
 - **Block:** D (T-C35-1)
-- **Reproduction:** any valid request after downloading the runbook (`zz-backup-e2e3.host.test.ts` C3; request ids `req_01M5ZMQ3WT4Z5NJPXXJEVS1XDG`, `req_01M5ZMR5R6QNHF3RSABRFSA5CV`); the roles running and stopped; a wrong digest correctly gives 422.
+- **Reproduction:** any valid request after downloading the runbook (`zz-backup-e2e3.host.test.ts` C3; request ids `req_01M00000000000000000000001`, `req_01M00000000000000000000002`); the roles running and stopped; a wrong digest correctly gives 422.
 - **Expected:** `201` with the attested drill (listed in `GET /drills` as `offline_runbook / attested`, audited).
 - **Actual:** `500 INTERNAL`. The C-35 offline restore itself works (27 to 32 s, 370 of 370 rows, a non-empty `TARGET_DIR` is refused), so the attestation path is the only broken step.
 - **Evidence:** `D/backup-restore-e2e.md` D-09 (cause traced, not confirmed by the Postgres error; the serve logger wrote nothing and the scenario database was dropped).
@@ -378,7 +378,7 @@ None found.
 
 - **Area:** node views (`packages/nodes`), CLI, REST `GET /nodes/{id}`, Web node page
 - **Block:** C, E2
-- **Reproduction:** on the live node: `exponetdb node show nod_01M5XZ84V768SYCHZKRNGJFQP2` prints "No clusters reported." and `--output json` has `clusters: []`; MCP `node_status` also `clusters: []`. Reproduced with a real agent on a disposable systemd host (`E/e2-e6-live-host-run.log`): `nodes.nodes.clusters` holds `[{"localName":"17/exdbnode","port":55417,"running":true,"version":"17.11","systemIdentifier":"7701448509665702082",...}]` while `nodes.nodes.heartbeat->'clusters'` is `[]`, and REST `GET /api/v1/nodes/{id}` returns `clusters: []`.
+- **Reproduction:** on the live node: `exponetdb node show nod_01M00000000000000000000001` prints "No clusters reported." and `--output json` has `clusters: []`; MCP `node_status` also `clusters: []`. Reproduced with a real agent on a disposable systemd host (`E/e2-e6-live-host-run.log`): `nodes.nodes.clusters` holds `[{"localName":"17/exdbnode","port":55417,"running":true,"version":"17.11","systemIdentifier":"7000000000000000002",...}]` while `nodes.nodes.heartbeat->'clusters'` is `[]`, and REST `GET /api/v1/nodes/{id}` returns `clusters: []`.
 - **Expected:** the node view lists the clusters the node serves with running state, pending restart and the TLS certificate expiry (the CLI table has columns for them).
 - **Actual:** never any cluster; the columns `RESTART PENDING` and `TLS UNTIL` can never show a value; `clusterId` is also hard-coded `null` in the view.
 - **Evidence:** `E/e2-e6-live-host-run.log`; `C/node-plans-report.md` (D10).
@@ -426,7 +426,7 @@ None found.
 
 - **Area:** auth scopes, `plan withdraw`
 - **Block:** C (node-plans D5), E11-adjacent
-- **Reproduction:** `exponetdb plan withdraw pln_01M5ZF4EQW8F0GGEAV93NKAA98` (a node reload plan made by the same identity) -> `INSUFFICIENT_SCOPE` (needs `nodes.operate:nonprod`; the CLI prints a `login --scope` line); withdrawing a `node.revoke` plan -> `REAUTH_REQUIRED` ("A fresh passkey...").
+- **Reproduction:** `exponetdb plan withdraw pln_01M00000000000000000000007` (a node reload plan made by the same identity) -> `INSUFFICIENT_SCOPE` (needs `nodes.operate:nonprod`; the CLI prints a `login --scope` line); withdrawing a `node.revoke` plan -> `REAUTH_REQUIRED` ("A fresh passkey...").
 - **Expected:** the person who made a plan can withdraw it with the scope that made it; withdrawing is the safe direction.
 - **Actual:** plans stay active until expiry (15 or 30 minutes) and cannot be cleaned up; a destructive revoke plan needs a stronger proof to withdraw than to create.
 - **Evidence:** `C/node-plans-report.md` (D5); lead check on two plans.
@@ -549,7 +549,7 @@ None found.
 
 - **Area:** CLI output of list commands (principle 5, truthful reads)
 - **Block:** C (CLI sweep D1)
-- **Reproduction:** `exponetdb backup list cls_01M5J4RDBP52B715X5HDFKDN5F` with a session lacking `backups.read`: stderr has the typed `INSUFFICIENT_SCOPE`, exit 3, **stdout prints "No backups in the catalog mirror."** Same for `backup overview`, `backup runs`, `restore list`, `drill list`, `cluster findings`, `environment list prd_000...`, `target list --state bogus`, `cluster list --cursor garbage`, `plan list --target reosa/platform/nope`, `operation list --target reosa/platform/nope`, `finding list --target reosa/platform/nope`, `schema search reosa/platform/nope lead`, `audit list --target tgt_xyz`. `exponetdb cluster findings cls_... --output json` gives `"status":"error", ... "data":{"items":[]}`.
+- **Reproduction:** `exponetdb backup list cls_01M00000000000000000000001` with a session lacking `backups.read`: stderr has the typed `INSUFFICIENT_SCOPE`, exit 3, **stdout prints "No backups in the catalog mirror."** Same for `backup overview`, `backup runs`, `restore list`, `drill list`, `cluster findings`, `environment list prd_000...`, `target list --state bogus`, `cluster list --cursor garbage`, `plan list --target reosa/platform/nope`, `operation list --target reosa/platform/nope`, `finding list --target reosa/platform/nope`, `schema search reosa/platform/nope lead`, `audit list --target tgt_xyz`. `exponetdb cluster findings cls_... --output json` gives `"status":"error", ... "data":{"items":[]}`.
 - **Expected:** nothing on stdout (as the `show` commands do) and no `data.items` in an error envelope.
 - **Actual:** a script or agent that ignores the exit code reads "no backups", the worst false statement for backup commands.
 - **Evidence:** `C/cli-read-sweep.md` section 3 (D1), raw outputs `C/raw/backup-list.txt` etc.
@@ -561,9 +561,9 @@ None found.
 
 - **Area:** CLI node commands
 - **Block:** C (CLI sweep D3)
-- **Reproduction:** `exponetdb node list --server srv_01M5FARNQDD4BSM9S62CPRTB3J` (REOS-01, which has no node), `exponetdb node list --server srv_xyz`, `exponetdb node enrollment status srv_xyz`, `exponetdb node enrollment status srv_00000000000000000000000000`.
-- **Expected:** an empty list for REOS-01, a usage or `NOT_FOUND` error for a bad id.
-- **Actual:** all four exit 0; the first two return the node of another server (`nod_01M5XZ84...` on `srv_01M4WGQ...`), the last two print "No node has enrolled for this server yet."
+- **Reproduction:** `exponetdb node list --server srv_01M00000000000000000000001` (APP-01, which has no node), `exponetdb node list --server srv_xyz`, `exponetdb node enrollment status srv_xyz`, `exponetdb node enrollment status srv_00000000000000000000000000`.
+- **Expected:** an empty list for APP-01, a usage or `NOT_FOUND` error for a bad id.
+- **Actual:** all four exit 0; the first two return the node of another server (`nod_01M0000...` on `srv_01M00000000000000000000002`), the last two print "No node has enrolled for this server yet."
 - **Evidence:** `C/cli-read-sweep.md` (D3).
 - **Root cause:** `apps/cli/src/commands/node.ts` declares `name: 'server'` for `node list` but passes no query mapping; `node.ts:484-501` for enrollment status (not traced).
 - **Proposed fix:** map `--server` to a `serverId` query on `GET /nodes` (add the filter to the contract; U8 lists `serverId` on `GET /nodes`) and validate the id on enrollment status.
@@ -597,7 +597,7 @@ None found.
 
 - **Area:** approvals/operations, access identity erase
 - **Block:** C (CLI sweep D6; the editor's check suggests a designed cooling flow whose guidance is missing)
-- **Reproduction:** `exponetdb approval list`; `exponetdb approval show op_01M5X74EJ0CD4BYGRZ9DM1KZYA --output json`; `exponetdb plan show pln_01M5X72JJMDT4ENZ3S73GWGEGA`. Operation `access.identity.erase` created 2026-10-26T23:01Z is `awaiting_approval`, apply `not_started`, `nextAction approve`, with a live `approvalUrl`; its plan is `consumed`, approvals `{required: 1, given: 1}`, `expiresAt 2026-10-26T23:15:07Z` (about 20 h ago); `approval show` prints "Approvals: 1 of 1" next to "Approve at: ...". The target identity `idn_01M4H5XZ12G122Q9MCZHT5QKMA` (service account #2 "Test") is still `active`.
+- **Reproduction:** `exponetdb approval list`; `exponetdb approval show op_01M00000000000000000000001 --output json`; `exponetdb plan show pln_01M00000000000000000000008`. Operation `access.identity.erase` created 2026-10-26T23:01Z is `awaiting_approval`, apply `not_started`, `nextAction approve`, with a live `approvalUrl`; its plan is `consumed`, approvals `{required: 1, given: 1}`, `expiresAt 2026-10-26T23:15:07Z` (about 20 h ago); `approval show` prints "Approvals: 1 of 1" next to "Approve at: ...". The target identity `idn_01M00000000000000000000001` (service account #2 "Test") is still `active`.
 - **Expected:** one coherent state (approved and running or done, canceled, or expired) and, for a self-approval cooling rule, text that says when it can run.
 - **Actual:** the operation never expires and offers an approval URL for an already-given approval. It may be the designed critical-self-approval cooling flow (`packages/auth/src/approvals.ts:44-67,294-342`, `packages/application/src/application.ts:2392-2406`); not verified against the live row. An erasure left dangling is dangerous if it can be approved later.
 - **Evidence:** `C/cli-read-sweep.md` (D6). **Owner: please look at this operation.**
@@ -645,9 +645,9 @@ None found.
 
 - **Area:** Web infrastructure pages
 - **Block:** C (Web audit W-05)
-- **Reproduction:** viewport 390 wide, `/infrastructure/nodes/nod_01M5XZ84V768SYCHZKRNGJFQP2` (measured in a script-driven same-origin popup; no screenshot possible).
+- **Reproduction:** viewport 390 wide, `/infrastructure/nodes/nod_01M00000000000000000000001` (measured in a script-driven same-origin popup; no screenshot possible).
 - **Expected:** a name or hostname as heading; no horizontal scroll.
-- **Actual:** h1 "Node nod_01M5XZ84V768SYCHZKRNGJFQP2" (24 px, `overflow-wrap: normal`) is 454 px wide in a 327 px box; `main` scrollWidth 478 vs clientWidth 375.
+- **Actual:** h1 "Node nod_01M00000000000000000000001" (24 px, `overflow-wrap: normal`) is 454 px wide in a 327 px box; `main` scrollWidth 478 vs clientWidth 375.
 - **Evidence:** `C/web-audit.md` W-05.
 - **Root cause:** `apps/web/src/lib/i18n/messages/infrastructure.ts:491` (`'Node {id}'`) used at `apps/web/src/features/infrastructure/node-detail.tsx:71`.
 - **Proposed fix:** heading uses the server name with `break-words`; the id moves to a copyable field.
@@ -695,7 +695,7 @@ None found.
 - **Block:** D (gap scenarios 4a to 4d; live node deadline)
 - **Reproduction:** on a real systemd host with the real 72 h certificate: with 24 h 43 min left nothing happens; with 23 h 13 min left the certificate renews in under 1 s (PASS) and the renewed one works on a fresh session; an agent brought back with 9 h left renews within 16 ms. With the host clock moved past `notAfter` the gateway answers a generic `403 NODE_CERTIFICATE_REFUSED` (the same text as revocation and wrong state), the node row stays `active`, no finding or warning is raised and the agent retries forever with 1 to 60 s backoff; `exponetdb-node status` prints only a date. Recovery by RB-13 re-enrollment works end to end.
 - **Expected:** a distinct reason `certificate_expired`; `status` says "expires in 5h12m (renewal due)" or "EXPIRED"; a node finding or health condition when `now > certificateExpiresAt - 12 h` without a renewal.
-- **Actual:** silence. The live node on `reos-db-01` has a certificate expiring 2026-10-30T05:57:35Z, its renewal window is 2026-10-29T05:57:35Z to 2026-10-30T05:57:35Z (a third of 72 h, `packages/nodes/src/gateway.ts:278-285`); an agent stopped for two days from now recovers without re-enrollment; only an outage spanning the whole window needs RB-13, and nothing warns before it closes.
+- **Actual:** silence. The live node on `db-01` has a certificate expiring 2026-10-30T05:57:35Z, its renewal window is 2026-10-29T05:57:35Z to 2026-10-30T05:57:35Z (a third of 72 h, `packages/nodes/src/gateway.ts:278-285`); an agent stopped for two days from now recovers without re-enrollment; only an outage spanning the whole window needs RB-13, and nothing warns before it closes.
 - **Evidence:** `D/gap-scenarios.md` item 4 and GAP-11; `D/gap-scenarios/10-cert-renew.txt`; `C/live-mcp-reads.md`.
 - **Root cause:** `packages/nodes/src/gateway.ts:265,497` throw `NODE_CERTIFICATE_REFUSED` for all causes; no health condition reads `certificate_expires_at`; `agent/node/cmd/exponetdb-node` `status` prints the date only.
 - **Proposed fix:** distinct refusal detail `certificate_expired`; `exponetdb-node status` prints remaining time and "renewal due"/"EXPIRED"; a node finding `node_certificate_near_expiry` (warning from 12 h before expiry, critical after) and `node_certificate_expired`; document in runbook §6.
@@ -767,7 +767,7 @@ None found.
 
 - **Area:** nodes enrollment, REST, CLI, Web, retirement preflight
 - **Block:** C/D, E6
-- **Reproduction:** REST probes on a host-test control plane: `GET /api/v1/enrollment-tokens`, `GET /api/v1/enrollment-tokens/{id}`, `DELETE ...`, `POST .../revoke` all answer 404 (`E/e2-e6-live-host-run.log`); the only route is `POST /enrollment-tokens/{id}/reveal` (`packages/contracts/src/rest/routes.ts:2128`). `node enrollment status` lists nodes only, not tokens, so the live unused token `ent_01M5XZ0J5CTYJBGB9XSVCPZFRE` cannot be seen at all.
+- **Reproduction:** REST probes on a host-test control plane: `GET /api/v1/enrollment-tokens`, `GET /api/v1/enrollment-tokens/{id}`, `DELETE ...`, `POST .../revoke` all answer 404 (`E/e2-e6-live-host-run.log`); the only route is `POST /enrollment-tokens/{id}/reveal` (`packages/contracts/src/rest/routes.ts:2128`). `node enrollment status` lists nodes only, not tokens, so the live unused token `ent_01M00000000000000000000001` cannot be seen at all.
 - **Expected:** an operator can see open tokens with their state and expiry and can revoke one; a token past its lifetime reads `expired`.
 - **Actual:** a token does expire in practice (reveal window 30 min after creation, redeem window 30 min after reveal, checked in `nodes.enroll` with `clock_timestamp() < t.expires_at`, `packages/control-store/migrations/01M49K5NQ8ZB4W2T6Y3H7RXJMD_nodes/up.sql:578-580`), but nothing writes the state `expired` (the guard allows it, `up.sql:317`), no read lists tokens, and there is no revoke. The retirement preflight treats a token as open for 5 minutes past `expires_at`.
 - **Evidence:** `E/e2-e6-live-host-run.log`; `B/review-items-static-audit.md` (U5 table row "Enrollment token").
@@ -851,7 +851,7 @@ None found.
 
 - **Area:** campaign limitation (recorded for the owner, not a product defect)
 - **Block:** C
-- **Reproduction:** `ssh exponet-server "docker exec rsbn9zqgegt2wpebijlnrmm4 psql -U postgres -d exponetdb_control -At -c 'select ... from nodes.nodes'"` was blocked by the session's permission layer ("Production Reads"); the lead did not work around it.
+- **Reproduction:** `ssh app-01-host "docker exec coolify-id-04 psql -U postgres -d exponetdb_control -At -c 'select ... from nodes.nodes'"` was blocked by the session's permission layer ("Production Reads"); the lead did not work around it.
 - **Expected:** the brief allows read-only `psql` there.
 - **Actual:** E2's `nodes.nodes.clusters` could not be read live; it was proved on a disposable host with a real agent and in code instead.
 - **Evidence:** `C/live-mcp-reads.md`.
@@ -959,7 +959,7 @@ None found.
 
 - **Area:** CLI usability
 - **Block:** C (CLI sweep D7 to D15, D17, D18, D20, D21, D23)
-- **Reproduction:** (1) `exponetdb target show reosa/platform/staging` prints `Ledger: unknown` (JSON `ledger: null`) while `migration status` reports 567 applied, mirror in sync; `health`: `Node: unknown`, `Backups: unknown`. (2) `--limit 0` and `server list --limit -1` return one item plus a `Next:` cursor; `target list --limit 10001` is accepted although help says "1 to 10000". (3) unknown filter or id values accepted silently with exit 0: `schema search ... --kinds bogus`, `project list --product nope`, `operation list --kind nope.kind`, `diagnose table-stats <t> --schema nope_schema`, `access bindings --identity idn_000...`, `migration show 01ZZ...` (State `unknown_to_target`), `migration evidence <unknown ULID>`. (4) table values cut with "..." at a fixed width regardless of `COLUMNS` and when piped: `whoami` Scope line, `operation list` TARGET `tgt_01M5J5G1P2QETPENWYHDJ...` (not copyable), `migration evidence` digests, `audit list` SUBJECT. (5) `migration status` lists `legacy:0009_status_rls` but `migration show legacy:0009_status_rls --target ...` fails (`/migrationId must match ^baseline:...`); `migration status` renders 567 vertical records (3,985 lines, unpaged) for staging and a table for scratch. (6) `exponetdb access identities` ends with "2 identitys". (7) `unknown` is used for absent, not-yet-known and not-applicable values (`Evidence from`, `Baseline`, `Applied/Operation/Plan`, `Comment`, `Resolution`, server `Tier`). (8) error typing: `product show prd_xyz` NOT_FOUND exit 1, `project show prj_xyz` VALIDATION_FAILED exit 2, `schema diff reosa/platform/staging fingerprint:sha256:abc` untyped `Error:` while its help promises `fingerprint:sha256:...`. (9) `plan show` of a denied plan prints the plan then exits 4 `PLAN_DENIED` although the read succeeded; wording `allowed/denied` vs `allow/deny`. (10) `target show --timeout 1ms` exits 5 "server could not be reached" (it is the client deadline); a 3,000-character id is echoed in full in the error. (11) timestamps have 6 fractional digits in some commands and 3 in others; relative and absolute forms alternate in `node show`. (12) `approval open|approve|reject` and `cluster credential submit` are catalogued `read` but are interactive flows that wait up to 15 minutes. (13) `finding show <unknown id> --target reosa/platform/scratch` takes 9.3 s (known id 0.5 s). (14) `dev` errors use the lower-case code `lab_not_found` and print twice.
+- **Reproduction:** (1) `exponetdb target show reosa/platform/staging` prints `Ledger: unknown` (JSON `ledger: null`) while `migration status` reports 567 applied, mirror in sync; `health`: `Node: unknown`, `Backups: unknown`. (2) `--limit 0` and `server list --limit -1` return one item plus a `Next:` cursor; `target list --limit 10001` is accepted although help says "1 to 10000". (3) unknown filter or id values accepted silently with exit 0: `schema search ... --kinds bogus`, `project list --product nope`, `operation list --kind nope.kind`, `diagnose table-stats <t> --schema nope_schema`, `access bindings --identity idn_000...`, `migration show 01ZZ...` (State `unknown_to_target`), `migration evidence <unknown ULID>`. (4) table values cut with "..." at a fixed width regardless of `COLUMNS` and when piped: `whoami` Scope line, `operation list` TARGET `tgt_01M0000...` (not copyable), `migration evidence` digests, `audit list` SUBJECT. (5) `migration status` lists `legacy:0009_status_rls` but `migration show legacy:0009_status_rls --target ...` fails (`/migrationId must match ^baseline:...`); `migration status` renders 567 vertical records (3,985 lines, unpaged) for staging and a table for scratch. (6) `exponetdb access identities` ends with "2 identitys". (7) `unknown` is used for absent, not-yet-known and not-applicable values (`Evidence from`, `Baseline`, `Applied/Operation/Plan`, `Comment`, `Resolution`, server `Tier`). (8) error typing: `product show prd_xyz` NOT_FOUND exit 1, `project show prj_xyz` VALIDATION_FAILED exit 2, `schema diff reosa/platform/staging fingerprint:sha256:abc` untyped `Error:` while its help promises `fingerprint:sha256:...`. (9) `plan show` of a denied plan prints the plan then exits 4 `PLAN_DENIED` although the read succeeded; wording `allowed/denied` vs `allow/deny`. (10) `target show --timeout 1ms` exits 5 "server could not be reached" (it is the client deadline); a 3,000-character id is echoed in full in the error. (11) timestamps have 6 fractional digits in some commands and 3 in others; relative and absolute forms alternate in `node show`. (12) `approval open|approve|reject` and `cluster credential submit` are catalogued `read` but are interactive flows that wait up to 15 minutes. (13) `finding show <unknown id> --target reosa/platform/scratch` takes 9.3 s (known id 0.5 s). (14) `dev` errors use the lower-case code `lab_not_found` and print twice.
 - **Expected:** consistent typed errors, validated inputs, copyable ids, one "unknown" meaning.
 - **Actual:** as listed.
 - **Evidence:** `C/cli-read-sweep.md` section 3 (D7-D15, D17, D18, D20, D21, D23).
@@ -1123,7 +1123,7 @@ One branch, one pull request, but commit per finding (or per tight group) so the
 
 ### Things for the owner to look at now (not work for the fix session)
 
-- Operation `op_01M5X74EJ0CD4BYGRZ9DM1KZYA` (`access.identity.erase`, target identity `idn_01M4H5XZ12G122Q9MCZHT5QKMA`) is `awaiting_approval` with a live approval URL although its plan was consumed and expired about 20 hours before the campaign. Decide whether it should be canceled.
+- Operation `op_01M00000000000000000000001` (`access.identity.erase`, target identity `idn_01M00000000000000000000001`) is `awaiting_approval` with a live approval URL although its plan was consumed and expired about 20 hours before the campaign. Decide whether it should be canceled.
 - The live node certificate expires **2026-10-30T05:57:35Z**; the gateway asks for renewal from **2026-10-29T05:57:35Z**. Renewal was proven working on a disposable host with the real certificate (23 h left renews in under 1 s). An agent that is down for the whole window needs RB-13; nothing warns before the window closes.
 - The campaign changed live state in two documented ways: advisor runs (`exponetdb diagnose advisors`, MCP `advisors_run`) recorded findings (staging 0 to 215 open advisor findings, scratch +228 to 13,968 total) and 10 node plans (reload x3, restart x2, hba x2, an extension no-op, revoke, decommission) were created and left to expire unapplied (withdrawing them was refused for scope reasons; the last one expired by 20:34 UTC on 2026-10-27; nothing was applied anywhere). One `auth.login` web event at 20:11:27Z coincides with the Web audit opening your signed-in Chrome.
 
@@ -1158,7 +1158,7 @@ lead and from every tester's "not checked" list.
 These come from the campaign brief (§0) and from `CLAUDE.md`; where they differ,
 `CLAUDE.md` and the constitution win.
 
-- Work in the repository `/home/david/Development/ExponetDB`. Start from
+- Work in the repository `/home/dev/Development/ExponetDB`. Start from
   `origin/main` (check `git fetch origin`; the campaign tested `d0229550`).
   Create **your own worktree and branch** (`git worktree add ../ExponetDB-testcampaign-fixes -b fix/test-campaign-2026-10-27 origin/main`);
   never work in the main checkout and never reuse another session's worktree.
@@ -1179,7 +1179,7 @@ These come from the campaign brief (§0) and from `CLAUDE.md`; where they differ
   installation `https://db.exponet.cloud` (reads only if a finding's
   acceptance test says so), never apply anything to `reosa/platform/staging`
   or `reosa/platform/scratch`, never touch Supabase (REOSA production
-  `zmlegaporyathnfvnbrv` is out of scope), never change the REOSA repository.
+  `<production-project-ref>` is out of scope), never change the REOSA repository.
 - **Frozen things stay frozen**: `c1`, `ls1`, `fp1`, plan-hash construction,
   golden vectors (append-only), and every frozen Control Store bundle. A
   change of stored behavior is a new, additive bundle (and the next free ADR
@@ -1206,5 +1206,5 @@ These come from the campaign brief (§0) and from `CLAUDE.md`; where they differ
 - **Verification before the PR**: `bun run verify` (all parts), plus the
   finding-specific acceptance tests below, plus `bun run go:test` and, for the
   node agent, the host scenarios on a disposable systemd host (not on
-  `reos-db-01`). Report what you could not run.
+  `db-01`). Report what you could not run.
 - English (US spelling) for code, identifiers, documentation and commit messages.

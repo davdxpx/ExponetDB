@@ -23,7 +23,7 @@
 ### [P2] `node show` and the node view always say "No clusters reported" (E2)
 - **Area:** node views (`packages/nodes`), CLI, REST `GET /nodes/{id}`, Web node page
 - **Block:** C, E2
-- **Reproduction:** on the live node: `exponetdb node show nod_01M5XZ84V768SYCHZKRNGJFQP2` prints "No clusters reported." and `--output json` has `clusters: []`; MCP `node_status` also `clusters: []`. Reproduced with a real agent on a disposable systemd host (`E/e2-e6-live-host-run.log`): `nodes.nodes.clusters` holds `[{"localName":"17/exdbnode","port":55417,"running":true,"version":"17.11","systemIdentifier":"7701448509665702082",...}]` while `nodes.nodes.heartbeat->'clusters'` is `[]`, and REST `GET /api/v1/nodes/{id}` returns `clusters: []`.
+- **Reproduction:** on the live node: `exponetdb node show nod_01M00000000000000000000001` prints "No clusters reported." and `--output json` has `clusters: []`; MCP `node_status` also `clusters: []`. Reproduced with a real agent on a disposable systemd host (`E/e2-e6-live-host-run.log`): `nodes.nodes.clusters` holds `[{"localName":"17/exdbnode","port":55417,"running":true,"version":"17.11","systemIdentifier":"7000000000000000002",...}]` while `nodes.nodes.heartbeat->'clusters'` is `[]`, and REST `GET /api/v1/nodes/{id}` returns `clusters: []`.
 - **Expected:** the node view lists the clusters the node serves with running state, pending restart and the TLS certificate expiry (the CLI table has columns for them).
 - **Actual:** never any cluster; the columns `RESTART PENDING` and `TLS UNTIL` can never show a value; `clusterId` is also hard-coded `null` in the view.
 - **Evidence:** `E/e2-e6-live-host-run.log`; `C/node-plans-report.md` (D10).
@@ -34,7 +34,7 @@
 ### [P3] Enrollment tokens cannot be listed or revoked, and a dead token's state never becomes expired (E6)
 - **Area:** nodes enrollment, REST, CLI, Web, retirement preflight
 - **Block:** C/D, E6
-- **Reproduction:** REST probes on a host-test control plane: `GET /api/v1/enrollment-tokens`, `GET /api/v1/enrollment-tokens/{id}`, `DELETE ...`, `POST .../revoke` all answer 404 (`E/e2-e6-live-host-run.log`); the only route is `POST /enrollment-tokens/{id}/reveal` (`packages/contracts/src/rest/routes.ts:2128`). `node enrollment status` lists nodes only, not tokens, so the live unused token `ent_01M5XZ0J5CTYJBGB9XSVCPZFRE` cannot be seen at all.
+- **Reproduction:** REST probes on a host-test control plane: `GET /api/v1/enrollment-tokens`, `GET /api/v1/enrollment-tokens/{id}`, `DELETE ...`, `POST .../revoke` all answer 404 (`E/e2-e6-live-host-run.log`); the only route is `POST /enrollment-tokens/{id}/reveal` (`packages/contracts/src/rest/routes.ts:2128`). `node enrollment status` lists nodes only, not tokens, so the live unused token `ent_01M00000000000000000000001` cannot be seen at all.
 - **Expected:** an operator can see open tokens with their state and expiry and can revoke one; a token past its lifetime reads `expired`.
 - **Actual:** a token does expire in practice (reveal window 30 min after creation, redeem window 30 min after reveal, checked in `nodes.enroll` with `clock_timestamp() < t.expires_at`, `packages/control-store/migrations/01M49K5NQ8ZB4W2T6Y3H7RXJMD_nodes/up.sql:578-580`), but nothing writes the state `expired` (the guard allows it, `up.sql:317`), no read lists tokens, and there is no revoke. The retirement preflight treats a token as open for 5 minutes past `expires_at`.
 - **Evidence:** `E/e2-e6-live-host-run.log`; `B/review-items-static-audit.md` (U5 table row "Enrollment token").
@@ -122,7 +122,7 @@
 ### [P3] Permission-layer denial of the one allowed read-only check of the live control store
 - **Area:** campaign limitation (recorded for the owner, not a product defect)
 - **Block:** C
-- **Reproduction:** `ssh exponet-server "docker exec rsbn9zqgegt2wpebijlnrmm4 psql -U postgres -d exponetdb_control -At -c 'select ... from nodes.nodes'"` was blocked by the session's permission layer ("Production Reads"); the lead did not work around it.
+- **Reproduction:** `ssh app-01-host "docker exec coolify-id-04 psql -U postgres -d exponetdb_control -At -c 'select ... from nodes.nodes'"` was blocked by the session's permission layer ("Production Reads"); the lead did not work around it.
 - **Expected:** the brief allows read-only `psql` there.
 - **Actual:** E2's `nodes.nodes.clusters` could not be read live; it was proved on a disposable host with a real agent and in code instead.
 - **Evidence:** `C/live-mcp-reads.md`.

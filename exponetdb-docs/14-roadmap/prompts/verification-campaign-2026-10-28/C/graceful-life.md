@@ -1,6 +1,6 @@
 # C1 / graceful life: signals, startup, limits, growth
 
-Block C, static part (tester C1). `T` = `/home/david/Development/ExponetDB-verify` at `d51da5d0`. **STATIC** throughout; the
+Block C, static part (tester C1). `T` = `/home/dev/Development/ExponetDB-verify` at `d51da5d0`. **STATIC** throughout; the
 numbers of the growth model are estimates from the code's writes and are marked as such. Findings **C1-n** are in `../F/findings-C1.md`.
 New evidence used: `B/conformance/RESULTS.md` and `F/findings-B2.md` (event-loop blocking parse, memory bounded per parse and not
 per request, advisory unlock), `F/findings-E1.md`, `F/findings-R2.md`.

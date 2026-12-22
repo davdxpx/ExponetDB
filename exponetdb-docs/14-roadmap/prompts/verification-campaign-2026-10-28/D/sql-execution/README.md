@@ -68,7 +68,7 @@ bun report.ts <out> > results.md
 
 ## NOT RUN
 
-- Real servers (`reos-db-01`, `db.exponetdb.cloud`): out of scope by the rules; no real `pg_hba.conf`, no real extension set.
+- Real servers (`db-01`, `db.exponetdb.cloud`): out of scope by the rules; no real `pg_hba.conf`, no real extension set.
 - HTTP `sql_cancel` / `POST .../queries/{id}/cancel`: the executor-level cancel was run (works on 16, 17, 18; it also
   works before the read starts); the HTTP route was not run (the product's own `mcp-data.int.test.ts` covers it).
 - Browser run of the Web SQL editor: the editor's two calls (`runQuery`, `explainQuery`) and `classifySql` were tested
@@ -80,7 +80,7 @@ bun report.ts <out> > results.md
 ## Caveats (what these results do not prove)
 
 - The servers are disposable Docker containers on the product's test hba (`hostssl ... scram-sha-256`, `local ... trust`).
-  `reos-db-01` and any other real server were not touched. A real cluster has its own `pg_hba.conf`, extensions,
+  `db-01` and any other real server were not touched. A real cluster has its own `pg_hba.conf`, extensions,
   `shared_preload_libraries`, ownership and privilege history; extension/foreign-table cases (`dblink`, `postgres_fdw`,
   `file_fdw`) were tested with a foreign table owned by the superuser, the case that matters.
 - The `dblink_connect` / `postgres_fdw` statements are refused by the guard before the server sees them; with the guard

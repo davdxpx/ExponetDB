@@ -77,11 +77,11 @@ Verdict meanings: PASS, FAIL, PARTIAL, NOT RUN (the block's own rows say which).
   replaced guard function) and that no frozen file, golden vector or c1/ls1/fp1/plan-hash code changed.
 - **Live installation** `https://db.exponet.cloud`: three side-effect-free reads only (`auth status`, `node list`, `node show`), to confirm that the live
   node's certificate renewed itself on 2026-10-29 (new expiry 2026-11-01). No plan, advisor run, apply or approval; nothing on
-  `reosa/platform/staging` or `scratch`, `reos-db-01`, Supabase or Coolify; no secret printed. One agent's session token was refreshed by the CLI
+  `reosa/platform/staging` or `scratch`, `db-01`, Supabase or Coolify; no secret printed. One agent's session token was refreshed by the CLI
   (normal use).
 - **Disposable infrastructure (all deleted, ids in `D/hetzner-resources.md`):** three Hetzner `cx33` servers (Ubuntu 24.04, label
   `purpose=exponetdb-test-campaign`; ids 173160021, 173160183, 173160258) and one throwaway SSH key (131905335); local Docker containers
-  and images were removed by the testers. Only the pre-existing `reos-db-01` (169416658) was left untouched.
+  and images were removed by the testers. Only the pre-existing `db-01` was left untouched.
 - **Method:** the lead and twenty tester agents with narrow scopes (fix verdicts R1 to R3, suites A, bundle contract B1, conformance B2,
   DDL hazards B3, security review of the three new bundles D0, authorization D1, SQL execution D2, structure E1 and E2, static operations C1,
   stack S1 to S7). The lead re-checked the load-bearing claims in the code before filing them; where a sub-agent could not write its

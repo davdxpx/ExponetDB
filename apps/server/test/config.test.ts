@@ -210,7 +210,7 @@ describe('Wave 3A authentication configuration', () => {
       serveConfig({ ...serveBase, EXPONETDB_EGRESS_ADDRESSES: '10.8.2.2, fd00::2, 10.8.2.2' })
         .egressAddresses,
     ).toEqual(['10.8.2.2', 'fd00::2'])
-    for (const bad of ['10.8.2.0/24', 'reos-01', '300.1.1.1', 'FD00::2', '1.1.1.1,'.repeat(9)]) {
+    for (const bad of ['10.8.2.0/24', 'app-01', '300.1.1.1', 'FD00::2', '1.1.1.1,'.repeat(9)]) {
       expect(
         problems(() => serveConfig({ ...serveBase, EXPONETDB_EGRESS_ADDRESSES: bad })),
         bad,

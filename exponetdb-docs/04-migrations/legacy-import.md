@@ -34,7 +34,7 @@ and creates a **baseline** that new migrations depend on.
 - Comment headers edited after apply.
 
 **[OBSERVED]** (owner's Wave 9 order §5.1 and §6, 2026-10-21; measured by the
-owner on REOSA staging, `reos-db-01`; ExponetDB has not connected to it) The
+owner on REOSA staging, `db-01`; ExponetDB has not connected to it) The
 history the first real import meets has grown and its ledgers have a known
 shape:
 
@@ -220,7 +220,7 @@ cannot be read is `unreadable` (a privilege the observer lacks, a name the
 server refuses, a row the engine cannot decode); a timeout, a lock wait, a
 cancel or a lost connection errors the run, which can then be retried. A file decided
 `superseded` is not checked by the verification at all (its effects were
-replaced). **[OBSERVED]** The first real baseline (`reos-db-01`, 2026-10-23)
+replaced). **[OBSERVED]** The first real baseline (`db-01`, 2026-10-23)
 needed 454 such decisions (column positions after `ADD COLUMN`, row security
 enabled later by an event trigger, function bodies changed outside the
 history, default privileges, constraint names of an older generator) and
@@ -358,7 +358,7 @@ read) instead of passing on the fingerprint alone.
 later migrations.** Once a migration was applied on top of the baseline, the
 live schema is no longer the reviewed one, so a re-verification compared
 with the reviewed fingerprint alone could never pass again (observed on
-`reos-db-01`: 0 of 13 349 failed, 234 excused, the engine layer failed on the
+`db-01`: 0 of 13 349 failed, 234 excused, the engine layer failed on the
 fingerprint).
 
 - **Engine layer.** Without a migration after the baseline it accepts the
@@ -420,7 +420,7 @@ fingerprint).
   two counts), `error` when the run could not read the history, and
   `pending` only while the baseline has no run. A row whose file was decided
   superseded is not checked and says so (`superseded`). **[OBSERVED]**
-  Before, all 555 imported rows on `reos-db-01` read *verification pending*
+  Before, all 555 imported rows on `db-01` read *verification pending*
   for good, also after a verified baseline (C-5). The MCP tool
   `migration_status` returns the same status without the additive fields
   (its definition and `toolVersion` stay pinned).
@@ -957,7 +957,7 @@ have; its rows record `checksum_provenance = 'legacy_file_at_import'` and
 
 ## 5. Moving databases between providers
 
-When a database moves (for REOSA: from the hosted provider to `reos-db-01`), the
+When a database moves (for REOSA: from the hosted provider to `db-01`), the
 `exponetdb` schema moves with the data **if it is included in the dump**.
 **[DECIDED]** (verification campaign VC-075, 2026-11-02) Nothing re-stamps the
 identity marker of a database that was dumped and restored by hand: the copy

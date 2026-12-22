@@ -1,6 +1,6 @@
 # CLI read sweep against https://db.exponet.cloud (campaign track C)
 
-Date: 2026-10-27 (19:45 to 20:25 UTC). CLI: origin/main `d0229550` (worktree `ExponetDB-testcampaign`, not modified), run through the `xdb` wrapper with the owner's stored session (server 0.2.0, REST v1, installation `ins_01M49DS7JTXH5ZZEVWQW9FMTM6`). Targets: `reosa/platform/staging` (`tgt_01M5J5G1P2QETPENWYHDJ2F42J`) and `reosa/platform/scratch` (`tgt_01M5J5GJC3ZE921F2GZWF4CAES`), cluster `cls_01M5J4RDBP52B715X5HDFKDN5F`, node `nod_01M5XZ84V768SYCHZKRNGJFQP2`.
+Date: 2026-10-27 (19:45 to 20:25 UTC). CLI: origin/main `d0229550` (worktree `ExponetDB-testcampaign`, not modified), run through the `xdb` wrapper with the owner's stored session (server 0.2.0, REST v1, installation `ins_01M00000000000000000000001`). Targets: `reosa/platform/staging` (`tgt_01M00000000000000000000003`) and `reosa/platform/scratch` (`tgt_01M00000000000000000000004`), cluster `cls_01M00000000000000000000001`, node `nod_01M00000000000000000000001`.
 
 Raw redacted outputs (first 60 lines of stdout and 20 of stderr per run): `C/raw/<command-with-dashes>.txt`, one file per command (76 files). Run labels in each file: `gN` = valid args (table), `gN_json` = same with `--output json`, `bN` = deliberately wrong args, `bN_json` = first wrong-args run with `--output json`.
 
@@ -47,7 +47,7 @@ Columns: valid-arg runs (table) with exit codes, JSON runs valid with the schema
 | `project execution-roles` | remote | 1 | 0 | 1/1 | 510 | 2/2 | OK | Consistent with execution-role ops. |
 | `target list` | remote | 4 | 0,0,0,0 | 4/4 | 518 | 2/3 | DEFECT | D1 (--state bogus => "No targets" body + exit 2). D8 --limit 0 => 1 item. |
 | `target show` | remote | 3 | 0,0,0 | 3/3 | 681 | 3/3 | OK | D7 Ledger unknown though ledger live; D14 tgt_xyz error cites the path regex. |
-| `server list` | remote | 1 | 0 | 1/1 | 727 | 0/1 | OK | D13 tier "-" (list) vs "unknown" (show); REOS-01 location "FSN!" (data). |
+| `server list` | remote | 1 | 0 | 1/1 | 727 | 0/1 | OK | D13 tier "-" (list) vs "unknown" (show); APP-01 location "FSN!" (data). |
 | `server show` | remote | 2 | 0,0 | 2/2 | 574 | 2/2 | OK | D7 OS/CPUs/Reported unknown; Next hint "node enrollment create" although an active node exists. |
 | `cluster list` | remote | 1 | 0 | 1/1 | 537 | 1/1 | DEFECT | D1 (--cursor garbage => "No clusters" body + exit 2). Health unknown (D7). |
 | `cluster show` | remote | 1 | 0 | 1/1 | 777 | 2/2 | OK | Matches list item exactly. |
@@ -122,9 +122,9 @@ Severity scale: P0 data loss or secret leak, P1 wrong or unsafe result with no s
 ### P2
 
 **D1. A failed list read still prints an empty-list body on stdout, and the JSON error envelope carries `data.items: []`.** Violates principle 5 ("a failed read is an error, never an empty list").
-- Repro: `xdb backup list cls_01M5J4RDBP52B715X5HDFKDN5F` (also `backup overview`, `backup runs`, `restore list`, `drill list`, `cluster findings`, `environment list prd_00000000000000000000000000`, `target list --state bogus`, `cluster list --cursor garbage`, `plan list --target reosa/platform/nope`, `operation list --target reosa/platform/nope`, `finding list --target reosa/platform/nope`, `schema search reosa/platform/nope lead`, `audit list --target tgt_xyz`, `access bindings --identity idn_xyz`).
+- Repro: `xdb backup list cls_01M00000000000000000000001` (also `backup overview`, `backup runs`, `restore list`, `drill list`, `cluster findings`, `environment list prd_00000000000000000000000000`, `target list --state bogus`, `cluster list --cursor garbage`, `plan list --target reosa/platform/nope`, `operation list --target reosa/platform/nope`, `finding list --target reosa/platform/nope`, `schema search reosa/platform/nope lead`, `audit list --target tgt_xyz`, `access bindings --identity idn_xyz`).
 - Expected: nothing on stdout (as `show` commands do) and no `data.items` in an error envelope.
-- Actual: exit 3 (or 1/2), stderr has the typed error, but stdout says e.g. `No backups in the catalog mirror.` / `No drills.` / `No clusters you may read.` / `0 findings`. `xdb cluster findings cls_01M5J4RDBP52B715X5HDFKDN5F --output json` gives `"status":"error", ... "data":{"items":[]}`. A script or agent that ignores the exit code reads "no backups", the worst false statement for the backup commands.
+- Actual: exit 3 (or 1/2), stderr has the typed error, but stdout says e.g. `No backups in the catalog mirror.` / `No drills.` / `No clusters you may read.` / `0 findings`. `xdb cluster findings cls_01M00000000000000000000001 --output json` gives `"status":"error", ... "data":{"items":[]}`. A script or agent that ignores the exit code reads "no backups", the worst false statement for the backup commands.
 
 **D2. `diagnose advisors` is catalogued `effect: read` but records an advisor run and opens findings.**
 - Repro: `xdb diagnose advisors reosa/platform/staging` then `xdb target show reosa/platform/staging` and `xdb finding summary`.
@@ -132,9 +132,9 @@ Severity scale: P0 data loss or secret leak, P1 wrong or unsafe result with no s
 - Actual: staging "Open findings" 0 -> 215, scratch 13741 -> 13968 (227 new), `finding summary` open 13741 -> 14183 (+442 advisor), and 6 `advisor.run` audit events (`xdb audit list --action advisor.run`). I ran the command 6 times (3 argument sets, table and json), so the live installation now carries these findings (they are re-observed, not duplicated, on later runs). Anyone following "run only read commands" changes live state.
 
 **D3. `node list --server <srv>` ignores its filter and `node enrollment status` treats an unknown server as "not enrolled".**
-- Repro: `xdb node list --server srv_01M5FARNQDD4BSM9S62CPRTB3J` (REOS-01, no node), `xdb node list --server srv_xyz`, `xdb node enrollment status srv_xyz`, `xdb node enrollment status srv_00000000000000000000000000`.
-- Expected: empty list for REOS-01, a usage or NOT_FOUND error for a bad id.
-- Actual: all four exit 0; the first two return the node of the other server (`nod_01M5XZ84...` on `srv_01M4WGQ...`), the last two print "No node has enrolled for this server yet." The flag is declared in `apps/cli/src/commands/node.ts` (`name: 'server'`) but the list command passes no query mapping.
+- Repro: `xdb node list --server srv_01M00000000000000000000001` (APP-01, no node), `xdb node list --server srv_xyz`, `xdb node enrollment status srv_xyz`, `xdb node enrollment status srv_00000000000000000000000000`.
+- Expected: empty list for APP-01, a usage or NOT_FOUND error for a bad id.
+- Actual: all four exit 0; the first two return the node of the other server (`nod_01M0000...` on `srv_01M00000000000000000000002`), the last two print "No node has enrolled for this server yet." The flag is declared in `apps/cli/src/commands/node.ts` (`name: 'server'`) but the list command passes no query mapping.
 
 **D4. `migration import scratch-check` and `scratch-copy-commands` accept a nonexistent scratch and report false reassurance.**
 - Repro: `xdb migration import scratch-copy-commands --target reosa/platform/staging --scratch nope/nope/nope`; `xdb migration import scratch-check --target reosa/platform/staging --scratch nope/nope/nope`.
@@ -147,19 +147,19 @@ Severity scale: P0 data loss or secret leak, P1 wrong or unsafe result with no s
 - Actual: exit 3 `PERMISSION_DENIED: The identity lacks the permission at this scope. Ask an administrator for a role...` The route `listMyGrants` (`GET /me/grants`) declares only `SESSION_EXPIRED` in `packages/contracts/src/rest/routes.ts`, i.e. it is a browser-session endpoint; the command has no `Scopes:` line in its help and the message sends the owner to an administrator.
 
 **D6. An operation stays `awaiting_approval` although its plan is consumed, approved 1 of 1 and expired.**
-- Repro: `xdb approval list`, `xdb approval show op_01M5X74EJ0CD4BYGRZ9DM1KZYA --output json`, `xdb plan show pln_01M5X72JJMDT4ENZ3S73GWGEGA`.
+- Repro: `xdb approval list`, `xdb approval show op_01M00000000000000000000001 --output json`, `xdb plan show pln_01M00000000000000000000008`.
 - Expected: one coherent state (approved and running or done, or canceled/expired).
-- Actual: operation `access.identity.erase` created 2026-10-26T23:01Z: `state awaiting_approval`, `applyOutcome not_started`, `nextAction approve`, live `approvalUrl`; its plan: `state consumed`, `approvals {required:1, given:1}`, `expiresAt 2026-10-26T23:15:07Z` (20 h ago). `approval show` prints "Approvals: 1 of 1" next to "Approve at: ...", `plan show` returns status `requires_action`. The target identity `idn_01M4H5XZ12G122Q9MCZHT5QKMA` (service #2 "Test") is still `active`. Looks like a stuck operation; an owner could be asked to approve something already approved.
+- Actual: operation `access.identity.erase` created 2026-10-26T23:01Z: `state awaiting_approval`, `applyOutcome not_started`, `nextAction approve`, live `approvalUrl`; its plan: `state consumed`, `approvals {required:1, given:1}`, `expiresAt 2026-10-26T23:15:07Z` (20 h ago). `approval show` prints "Approvals: 1 of 1" next to "Approve at: ...", `plan show` returns status `requires_action`. The target identity `idn_01M00000000000000000000001` (service #2 "Test") is still `active`. Looks like a stuck operation; an owner could be asked to approve something already approved.
 
 ### P3
 
-**D7. Linkage facts shown as unknown although the data exists.** `xdb target show reosa/platform/staging` prints `Ledger: unknown` (JSON `ledger: null`) while `xdb migration status --target reosa/platform/staging` reports 567 applied, mirror in sync. `xdb health <target>`: `Node: unknown`, `Backups: unknown`. `xdb node show nod_...`: `No clusters reported.` although the cluster is `managementMode: agent` on the node's server and `node observations` has a cluster-bound observation. `xdb server show srv_01M4WGQAP67AQMY8Q16T6F7190`: `OS/CPUs/Reported unknown` (JSON `observedFacts: null`) although the node reports host load, memory and disk, and its Next hint is `node enrollment create` for a server that already has an active node. `cluster list/show`: `Health unknown`.
+**D7. Linkage facts shown as unknown although the data exists.** `xdb target show reosa/platform/staging` prints `Ledger: unknown` (JSON `ledger: null`) while `xdb migration status --target reosa/platform/staging` reports 567 applied, mirror in sync. `xdb health <target>`: `Node: unknown`, `Backups: unknown`. `xdb node show nod_...`: `No clusters reported.` although the cluster is `managementMode: agent` on the node's server and `node observations` has a cluster-bound observation. `xdb server show srv_01M00000000000000000000002`: `OS/CPUs/Reported unknown` (JSON `observedFacts: null`) although the node reports host load, memory and disk, and its Next hint is `node enrollment create` for a server that already has an active node. `cluster list/show`: `Health unknown`.
 
 **D8. `--limit` is not validated.** `xdb target list --limit 0` and `xdb server list --limit -1` return one item plus a `Next:` cursor; `xdb product list --limit 0` and `xdb approval list --limit 0` exit 0 (no usage error); `xdb target list --limit 10001` is accepted. Help says "1 to 10000".
 
 **D9. Unknown filter or id values are accepted silently (exit 0).** `schema search ... --kinds bogus`, `project list --product nope`, `operation list --kind nope.kind`, `plan list --kind nope.kind`, `diagnose table-stats <t> --schema nope_schema`, `access bindings --identity idn_000...`, `access clients --cursor garbage`, `migration show 01ZZZZZZZZZZZZZZZZZZZZZZZZ --target ...` (State `unknown_to_target`), `migration evidence <unknown ULID> --target ...` ("No verification run: production promotion needs one that passed ..."). Compare `environment list nope` (NOT_FOUND) and `cluster list --cursor garbage` (error).
 
-**D10. Table values cut with "..." at a fixed width, independent of `COLUMNS`, even when piped.** `xdb whoami` (the Scope line stops at `registry.m...`; the preset MISSING column at `nodes.o...`), `operation list` (TARGET `tgt_01M5J5G1P2QETPENWYHDJ...`, not copyable), `migration evidence` (VERIFY DIGEST `sha256:c1:52...`, FINGERPRINT), `plan show` (APPLY CHECKSUM), `migration import scratch-check` (DETAIL), `audit list` (SUBJECT `reosa/platform/sc...`), `schema overview` (object counts end at `table 559...`), `diagnose table-stats` (`public.commerce_intent_eve...`), `access roles` (PERMISSIONS). Only `--output json` has the full value.
+**D10. Table values cut with "..." at a fixed width, independent of `COLUMNS`, even when piped.** `xdb whoami` (the Scope line stops at `registry.m...`; the preset MISSING column at `nodes.o...`), `operation list` (TARGET `tgt_01M0000...`, not copyable), `migration evidence` (VERIFY DIGEST `sha256:c1:52...`, FINGERPRINT), `plan show` (APPLY CHECKSUM), `migration import scratch-check` (DETAIL), `audit list` (SUBJECT `reosa/platform/sc...`), `schema overview` (object counts end at `table 559...`), `diagnose table-stats` (`public.commerce_intent_eve...`), `access roles` (PERMISSIONS). Only `--output json` has the full value.
 
 **D11. `migration` id and layout inconsistencies.** `migration status` lists `legacy:0009_status_rls` as MIGRATION but `xdb migration show legacy:0009_status_rls --target reosa/platform/staging` fails (`/migrationId must match ^baseline:...`; only ULIDs and `baseline:<slug>` are accepted). `migration status` renders vertical `MIGRATION:/NAME:` records for staging (567 rows, 3985 lines, unpaged) and a table for scratch (12 rows).
 
@@ -169,7 +169,7 @@ Severity scale: P0 data loss or secret leak, P1 wrong or unsafe result with no s
 
 **D14. Error typing and message inconsistencies.** Malformed id: `product show prd_xyz` NOT_FOUND exit 1, `project show prj_xyz` VALIDATION_FAILED exit 2, `target show tgt_xyz` VALIDATION_FAILED citing the path regex only, `audit show aud_xyz` NOT_FOUND "among the newest 581". `schema diff reosa/platform/staging fingerprint:sha256:abc` gives an untyped `Error: The request does not match the contract: right.fingerprint: ...` and its help promises `fingerprint:sha256:...` while the accepted form is `fp1:17:<64 hex>`. `audit list --target` takes only `tgt_` ids (every other `--target` takes a path too). `node observations <n> --capability bogus` prints a 527-character message cut mid-token. `schema search` Next hint `exponetdb schema search --cursor d1_NQ` lacks target and query.
 
-**D15. `plan show` mixes reading with the plan's decision.** `xdb plan show pln_01M5X397BQ5QMQ9WACRCQ0JQ9P` (a denied plan) prints the plan, then exits 4 with status `failed` / `PLAN_DENIED`; reading succeeded. Wording differs: `Decision: allowed/denied` (show) vs `allow/deny` (list, JSON).
+**D15. `plan show` mixes reading with the plan's decision.** `xdb plan show pln_01M00000000000000000000009` (a denied plan) prints the plan, then exits 4 with status `failed` / `PLAN_DENIED`; reading succeeded. Wording differs: `Decision: allowed/denied` (show) vs `allow/deny` (list, JSON).
 
 **D16. `migration import scratch-reset-sql` accepts any nonprod target.** `xdb migration import scratch-reset-sql --scratch reosa/platform/staging` prints a full in-place reset script headed "reset the scratch target reosa/platform/staging". Only the script's own guard (`the database has ledger rows`) would stop it on staging (567 ledger rows); a fresh nonprod target would not be protected.
 
@@ -183,7 +183,7 @@ Severity scale: P0 data loss or secret leak, P1 wrong or unsafe result with no s
 
 **D21. `finding show <unknown id> --target reosa/platform/scratch` takes 9.3 s** (reproducible: 9298, 9616, 9396, 9310 ms), a known id 0.5 s; the target has 13.9k findings, so the lookup probably scans pages client-side.
 
-**D22. `diagnose query-stats` is unavailable on both targets** (`CAPABILITY_UNAVAILABLE`, exit 1). The command's own description attributes it to `pg_stat_statements` not installed or preloaded; the error text says only "The node does not report this capability version, or the cluster is external", which is wrong for an agent-managed cluster and names no capability. Likely an environment fact of `reos-db-01` plus a misleading message.
+**D22. `diagnose query-stats` is unavailable on both targets** (`CAPABILITY_UNAVAILABLE`, exit 1). The command's own description attributes it to `pg_stat_statements` not installed or preloaded; the error text says only "The node does not report this capability version, or the cluster is external", which is wrong for an agent-managed cluster and names no capability. Likely an environment fact of `db-01` plus a misleading message.
 
 **D23. `dev` errors.** Code `lab_not_found` is lower case (all others are upper case or `usage`), and `dev status` prints the message on stdout and again on stderr.
 

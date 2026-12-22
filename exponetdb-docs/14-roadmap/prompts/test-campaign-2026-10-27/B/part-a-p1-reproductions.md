@@ -1,9 +1,9 @@
 # Part A P1 findings: reproductions at origin/main d0229550
 
 Tester: Claude (Sonnet 5.5). Date: 2026-10-27. Target: worktree
-`/home/david/Development/ExponetDB-testcampaign`, detached at `d02295503bcfb7a4a4baea860bd9fceebe80b8b4`
+`/home/dev/Development/ExponetDB-testcampaign`, detached at `d02295503bcfb7a4a4baea860bd9fceebe80b8b4`
 (`git status` clean after the session; nothing was written in the worktree). Scratch scripts and raw logs:
-`/tmp/claude-1000/-home-david-Development/57931673-29c9-4061-9f45-326970092611/scratchpad/p1/` (`do-single.mts`,
+`/tmp/claude-1000/-home-dev-Development/57931673-29c9-4061-9f45-326970092611/scratchpad/p1/` (`do-single.mts`,
 `do-variants.mts`, `do-classify.mts`, `regex.mts`, `regex-fix.mts`, `regex-pipeline.mts`, `mem.mts`, `ledger.mts`,
 `mem-*.log`, `ledger-results.log`).
 
@@ -409,8 +409,8 @@ time(1 MiB) / time(256 KiB) is below 8 (linear is 4, quadratic is 16) and `guard
 ## 4. Commands, in one place
 
 ```
-cd /home/david/Development/ExponetDB-testcampaign
-S=/tmp/claude-1000/-home-david-Development/57931673-29c9-4061-9f45-326970092611/scratchpad/p1
+cd /home/dev/Development/ExponetDB-testcampaign
+S=/tmp/claude-1000/-home-dev-Development/57931673-29c9-4061-9f45-326970092611/scratchpad/p1
 # 1
 node --liftoff-only --conditions=@exponetdb/source $S/do-variants.mts
 node --liftoff-only --conditions=@exponetdb/source $S/do-single.mts single 419000 count     # tokens 3, gate false

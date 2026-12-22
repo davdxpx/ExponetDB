@@ -210,7 +210,7 @@ holds the rules. What was built:
 ### U7. Supabase sources
 
 The pinned commit `8b9af568` was **not** in the local clone when this review started
-(`/home/david/Development/AttachmentRepos/Supabase` is 182 commits behind it;
+(`/home/dev/Development/AttachmentRepos/Supabase` is 182 commits behind it;
 `git fetch origin 8b9af5686750909eb594a4d5ff79e9217d07741a` brings it); the
 audit read the files at the pin through the GitHub API. No `apps/studio` file
 of ConnectSheet, ConnectButton, ProjectHome, OrganizationCard or the layouts is
@@ -288,7 +288,7 @@ outside Wave 9's domains.
 - **Merge order**: either order works; merging Wave 9 Part B first lets the
   backup slot and the backup port be wired in the second PR.
 
-### U10. Tests and checks (exact, on `/home/david` WSL2, Docker PostgreSQL 17.11)
+### U10. Tests and checks (exact, on `/home/dev` WSL2, Docker PostgreSQL 17.11)
 
 Final runs after the review fixes (U13), on the branch head before this
 document's last commit; earlier runs of the same suites are superseded.
@@ -453,7 +453,7 @@ closed by this session.
 |---|---|---|
 | OD-4-storage (provider choice for L1/L3) | **OPEN — BLOCKS G9 FULL ACCEPTANCE** | the owner's decision after the W9-03 experiments |
 | Lock proven on a real bucket (T-S3-1 to T-S3-6) | **NOT PROVEN** | the owner's run on disposable buckets; until then every repository shows `lock_not_proven` |
-| Real systemd run supervision (T-NODE-1, T-NODE-2) | **NOT PROVEN** | the owner's run on a disposable host (never `reos-db-01` before the evidence) |
+| Real systemd run supervision (T-NODE-1, T-NODE-2) | **NOT PROVEN** | the owner's run on a disposable host (never `db-01` before the evidence) |
 | Offline restore without ExponetDB (T-C35-1) | **NOT PROVEN** | the owner's drill from the generated runbook, Control Plane stopped |
 | A passed drill per repository | **NOT EXECUTED** | a drill on a disposable cluster with activation `scratch` |
 | OD-8 legal review | **EXTERNAL LEGAL REVIEW, NOT PROVEN** | outside counsel; this repository gives no legal advice |

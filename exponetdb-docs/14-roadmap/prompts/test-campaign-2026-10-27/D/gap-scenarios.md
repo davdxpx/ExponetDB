@@ -32,9 +32,9 @@ gateway mints its own 72 h server certificate at start and the clock jumps outli
 | 8 | Job-key rotation and the helper's trust copy | **PASS** (a helper without the key refuses every effect, nothing applied) with one P3 | 6 min | `08-jobkeys.txt` |
 | 9 | Unit hardening, secrets in status and logs | **PASS** (agent 1.7 OK, helper 1.9 OK; no secret found) | 3 min | `09-hardening.txt` |
 
-## The question about reos-db-01 (item 4)
+## The question about db-01 (item 4)
 
-reos-db-01's certificate expires 2026-10-30T05:57:35Z. The gateway sets the renewal instruction, and the agent
+db-01's certificate expires 2026-10-30T05:57:35Z. The gateway sets the renewal instruction, and the agent
 computes it itself, once at most one third of the lifetime remains: `notAfter - 24 h`, that is
 **2026-10-29T05:57:35Z** (tested: with 24 h 43 min left nothing happened; with 23 h 13 min left the agent
 renewed in under one second, `certificate_renewed_at` set, audit `node.certificate_renewed`). The window in
@@ -54,7 +54,7 @@ which renewal works is therefore `[2026-10-29T05:57:35Z, 2026-10-30T05:57:35Z]`.
   enroll, `exponetdb-node-helper trust`, start): **documented, and it works** (tested end to end; the helper
   kept its ledger; the new node was `active` 2 s after the start).
 - Nothing in the control plane warns before the window closes (no finding, no alert on `certificateExpiresAt`).
-  For reos-db-01: watch `exponetdb-node status` ("certificate expires") on 2026-10-29 for a renewed date.
+  For db-01: watch `exponetdb-node status` ("certificate expires") on 2026-10-29 for a renewed date.
 
 ## Defects
 

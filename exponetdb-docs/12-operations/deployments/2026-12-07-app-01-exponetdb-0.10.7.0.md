@@ -1,12 +1,12 @@
-# Rollout on reos-01: exponetdb 0.10.7.0 (2026-12-07)
+# Rollout on app-01: exponetdb 0.10.7.0 (2026-12-07)
 
 | | |
 |---|---|
-| Status | **[OBSERVED]** Running on `exponetdb@0.10.7.0` (release commit `f335113d`); at the owner's request (release 1 of the [maturation landing](../../14-roadmap/maturation/README.md)); off-host audit export remains **NOT PROVEN** (open since the [first rollout](./2026-10-06-reos-01.md)) |
+| Status | **[OBSERVED]** Running on `exponetdb@0.10.7.0` (release commit `f335113d`); at the owner's request (release 1 of the [maturation landing](../../14-roadmap/maturation/README.md)); off-host audit export remains **NOT PROVEN** (open since the [first rollout](./2026-10-06-app-01.md)) |
 | Measured | 2026-12-07 from 21:39 UTC (Control Store backup) to 21:44 UTC (the checks below) |
 | Source release | tag `exponetdb@0.10.7.0`, commit `f335113d7c32999d5dd5ed0a04b5a14fda747e76` (release commit by exponet-bot over the merges `#103`, `#104`, `#105`, `#106`, `#107`), image tag `sha256-99d314feed7c86241902787ce5c865b9dbe9f6a4e4a4291200ed087854d2d6e4` |
 | Previous release | `f7e630c4` (merge of `davdxpx/ExponetDB#78`, rolled out 2026-11-20 without a record), image tag `sha256-a69e4776689d1cc4fd0dcd323ea1602a3e1ab3f21a7655d03e016b244b45bd4e` |
-| Scope | ExponetDB resources (project `ExponetDB`) on `reos-01`; afterwards, at the owner's request, node agent 0.8.0 on `reos-db-01` (section below) |
+| Scope | ExponetDB resources (project `ExponetDB`) on `app-01`; afterwards, at the owner's request, node agent 0.8.0 on `db-01` (section below) |
 | Gate | This record changes no gate |
 
 This record supersedes the "Source release" and image lines of the earlier
@@ -30,7 +30,7 @@ run; its parent `f678764f` is green.
 
 As for the earlier records ([`upgrades.md` §1.1](../upgrades.md#11-the-upgrade-card)):
 
-1. Image built on `reos-01` from `git archive f335113d` with
+1. Image built on `app-01` from `git archive f335113d` with
    `EXPONETDB_BUILD_COMMIT=f335113d…`; labels `org.opencontainers.image.revision`
    `f335113d7c32999d5dd5ed0a04b5a14fda747e76` and `org.opencontainers.image.version`
    `0.10.7.0`; pushed to the local registry as the tag above.
@@ -48,8 +48,8 @@ As for the earlier records ([`upgrades.md` §1.1](../upgrades.md#11-the-upgrade-
 4. Drain: no operation `running` or `verifying`; the Coolify deployment queue
    empty (after a REOSA staging rollout of another session had finished).
 5. Control Store backup `control-20261207T213919Z-pre-0.10.7.0.sql.gz` (229 MB,
-   "cluster dump complete", `gzip -t` ok) under `/home/reos/exponetdb-backups/`
-   on `reos-01`; copied off the host to the owner's machine (SHA-256 equal);
+   "cluster dump complete", `gzip -t` ok) under `/home/<user>/exponetdb-backups/`
+   on `app-01`; copied off the host to the owner's machine (SHA-256 equal);
    restored once into a throwaway `postgres:17.11` container with
    `psql -v ON_ERROR_STOP=1` in 29 s (databases present afterwards:
    `exponetdb_control`, `postgres`); the container removed.
@@ -81,22 +81,22 @@ state.status: current
 | `exponetdb audit verify` | `ok`, events 1 to 43881 verified |
 | Nodes | the one node `active`, agent 0.7.1, heartbeat after the gateway restart (0.8.0 since 22:08 UTC, below) |
 | REOSA staging read | `reosa/platform/staging` healthy (all probes `ok`, TLS verified); ledger 714 applied, 0 pending, mirror in sync |
-| REOSA staging plan | `pln_01M997D2VE3KST5F7H4N4ZTDM6` (one additive probe bundle, decision `allow`, no approval) created and withdrawn; nothing applied (the probe table does not exist) |
+| REOSA staging plan | `pln_01M00000000000000000000004` (one additive probe bundle, decision `allow`, no approval) created and withdrawn; nothing applied (the probe table does not exist) |
 | Downtime | the roles were redeployed 15 to 20 s after the migration; serve (Web App, REST, MCP) about 20 s, not measured by an outside probe |
 
 No write, plan or apply on REOSA production; no break-glass; no change to a
 managed target.
 
-## Node agent 0.8.0 on `reos-db-01`
+## Node agent 0.8.0 on `db-01`
 
 **[OBSERVED]** At the owner's request, after the server rollout, at 22:08 UTC
 (no operation `running`):
 
 - built from the tag `node-agent@0.8.0` (commit `f335113d`) with
-  `agent/node/packaging/build.sh` in a `golang:1.26.11` container on `reos-01`
+  `agent/node/packaging/build.sh` in a `golang:1.26.11` container on `app-01`
   (from a git bundle of the tag, so the binaries carry the commit);
   `SHA256SUMS-0.8.0` checked on the build host (11 files) and again on
-  `reos-db-01` for the two amd64 binaries; placed under `/root/exdb-node-0.8.0`;
+  `db-01` for the two amd64 binaries; placed under `/root/exdb-node-0.8.0`;
 - no change of the packaging between 0.7.1 and 0.8.0 (only the runbook gained
   §6.1), so the systemd units, sysusers and tmpfiles stay as installed;
 - the installed 0.7.1 binaries kept under `/root/exdb-node-0.7.1-installed`
@@ -133,10 +133,10 @@ usual way.
 
 ## Access used
 
-**[OBSERVED]** The session built the image and took the dump on `reos-01` over
+**[OBSERVED]** The session built the image and took the dump on `app-01` over
 SSH as the operations user, copied the dump to the owner's machine, set the
 settings and tags, started the migration step and deployed the roles through
 the Coolify MCP, and read nodes and targets and created and withdrew the staging
-plan through the ExponetDB MCP. It replaced the agent binaries on `reos-db-01`
+plan through the ExponetDB MCP. It replaced the agent binaries on `db-01`
 over SSH as root with the session's key. No token, address of a person or credential is
 part of this record.

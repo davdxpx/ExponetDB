@@ -261,7 +261,7 @@ windows on the database clock.
   300 + N seconds old.
 - A clock ahead of the database fails closed, because of the `age >= 0` check and a shorter
   window.
-- Today the risk is low: serve and the Control Store share a host on `reos-01`.
+- Today the risk is low: serve and the Control Store share a host on `app-01`.
 
 **Coverage:** none found that injects skew.
 
@@ -304,7 +304,7 @@ automatically approved client, show the local error page instead of redirecting,
 
 **Where:** `apps/server/src/interfaces/http/app.ts:131-136` sets `nosniff`, `no-referrer`, CSP and
 `no-store`. No file in `apps/`, `packages/` or `exponetdb-docs/` mentions
-`Strict-Transport-Security`. [ASSUMPTION] Traefik on `reos-01` may add it; I did not check.
+`Strict-Transport-Security`. [ASSUMPTION] Traefik on `app-01` may add it; I did not check.
 
 **Scenario:** on a first visit over HTTP, or on a network that strips TLS, the sign-in page can be
 served by a man in the middle. `__Host-` cookies protect existing sessions, not credentials typed

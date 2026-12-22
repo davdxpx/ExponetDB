@@ -12,7 +12,7 @@ only with the exact reason and what it would take to run it.
 
 ## 0. Ground truth and rules (read first, they override anything you infer)
 
-- Repo: `/home/david/Development/ExponetDB`, test against `origin/main`
+- Repo: `/home/dev/Development/ExponetDB`, test against `origin/main`
   (currently `d0229550`, Wave 9 Part B, PR #43). The local checkout is on
   another branch: create your own worktree from `origin/main`
   (`git worktree add ../ExponetDB-testcampaign origin/main`) and work there.
@@ -29,23 +29,23 @@ only with the exact reason and what it would take to run it.
 - **Secrets:** never print, log or commit a secret, token, password, verifier or
   connection string with a password. Pass them only via files or stdin
   (`curl -K -`). Tokens live in `~/.config/exponetdb/credentials.json`,
-  `~/.config/reos-secrets/` (Coolify: `coolify-exponetdb-token`, Hetzner:
+  `~/.config/installation-secrets/` (Coolify: `coolify-exponetdb-token`, Hetzner:
   `hcloud-auth-header`). Output only counts, hashes and ids.
 - **The live installation** `https://db.exponet.cloud` (Coolify on
-  `exponet-server`, apps worker `mmsijgm7j9mygrkxqybqo5gh`, gateway
-  `t7ledbddql3g0fostpla3tpr`, serve `b1pqt6dy72kwezeemjh4majr`) manages REOSA
+  `app-01-host`, apps worker `coolify-id-06`, gateway
+  `coolify-id-08`, serve `coolify-id-07`) manages REOSA
   staging. Allowed there: every read (CLI, REST, MCP), plans that you do not
   apply, `node inspect`, and applies **only** against the target
   `reosa/platform/scratch` (database `reosa_staging_scratch`, a rehearsal copy).
   Never apply anything against `reosa/platform/staging`, never change Coolify
   settings or env vars, never redeploy, never touch the control store except
-  read-only `psql` (`ssh exponet-server "docker exec rsbn9zqgegt2wpebijlnrmm4 psql -U postgres -d exponetdb_control -At -c ..."`).
-- **reos-db-01** (`root@<reos-db-01-public-ip>`, key `~/.ssh/claude_reos_db01`, private
-  `10.8.1.1`) runs PostgreSQL 17 with REOSA staging and the node agent 0.7.0
-  (node `nod_01M5XZ84V768SYCHZKRNGJFQP2`, cluster `cls_01M5J4RDBP52B715X5HDFKDN5F`,
+  read-only `psql` (`ssh app-01-host "docker exec coolify-id-04 psql -U postgres -d exponetdb_control -At -c ..."`).
+- **db-01** (`root@<db-01-public-ip>`, key `~/.ssh/<db-01-key>`, private
+  `10.30.1.1`) runs PostgreSQL 17 with REOSA staging and the node agent 0.7.0
+  (node `nod_01M00000000000000000000001`, cluster `cls_01M00000000000000000000001`,
   `management_mode=agent`). Read only: no package changes, no service restarts,
   no file edits, no SQL on `reosa_staging`.
-- **Supabase** (REOSA production `zmlegaporyathnfvnbrv`): out of scope, do not
+- **Supabase** (REOSA production `<production-project-ref>`): out of scope, do not
   connect.
 - **Destructive and engine tests** (backup, restore, PITR, drills, crash,
   disk full, clock skew, helper stop, certificate expiry, journal corruption,
@@ -55,7 +55,7 @@ only with the exact reason and what it would take to run it.
     `dev:targets`), and
   - disposable Hetzner Cloud servers (cx33, location nbg1 or fsn1, at most 3 at
     a time, labelled `purpose=exponetdb-test-campaign`), created with the API
-    token from `~/.config/reos-secrets/hcloud-auth-header`, each with its own
+    token from `~/.config/installation-secrets/hcloud-auth-header`, each with its own
     throwaway SSH key. Delete every server and key you created before you
     finish, and list their ids in the report as deleted. Prefer local Docker
     when it proves the same thing.
@@ -104,7 +104,7 @@ Work through, item by item, with your own evidence:
   path is NOT allowed on staging; on scratch only through a plan or on a
   disposable copy), lock timeouts, a nontransactional bundle, rollback plans.
 - The node agent through the live control plane: `node inspect` for every
-  inspectable capability on `nod_01M5XZ84V768SYCHZKRNGJFQP2`, plans for every
+  inspectable capability on `nod_01M00000000000000000000001`, plans for every
   node change kind **without applying them** (postgres.hba.apply,
   config.apply, roles.apply, extensions.apply, tls.rotate, reload, restart,
   config.update, job-keys), and judge each plan's content.
@@ -131,7 +131,7 @@ protectedAccess refusing a plan that would cut ExponetDB off).
    when run before the units ever started (runbook gap: systemd creates
    StateDirectory only at unit start).
 2. `exponetdb node show` prints "No clusters reported" while
-   `nodes.nodes.clusters` holds `17/main` (systemIdentifier 7694369944861798500).
+   `nodes.nodes.clusters` holds `17/main` (systemIdentifier 7000000000000000001).
 3. `sql_query` refuses `pg_stat_activity` and `pg_settings`
    (`QUERY_CONSTRUCT_UNSUPPORTED`), and refused a query that names `tenants`
    unqualified together with `current_user` while the same read with
@@ -141,7 +141,7 @@ protectedAccess refusing a plan that would cut ExponetDB off).
    contract instead of saying the CLI is too old.
 5. `exponetdb node job-keys <node>` without changes errors with "adds or
    removes at least one key"; there is no read form.
-6. An enrollment whose token was never used (`ent_01M5XZ0J5CTYJBGB9XSVCPZFRE`)
+6. An enrollment whose token was never used (`ent_01M00000000000000000000001`)
    stays open: does it expire, can it be revoked (the U5 table says "expires
    only")?
 7. Node plans need a node-signed observation younger than 10 minutes
@@ -185,6 +185,6 @@ Write `exponetdb-docs/14-roadmap/prompts/2026-10-27-test-campaign-fixes.md`:
 Then start the fix session with that file as its prompt (use `start_session`
 if you have it; otherwise create a task chip with `spawn_task` whose prompt
 says: "Read and execute exponetdb-docs/14-roadmap/prompts/2026-10-27-test-campaign-fixes.md
-in /home/david/Development/ExponetDB"), and tell the owner in a short closing
+in /home/dev/Development/ExponetDB"), and tell the owner in a short closing
 message: verdicts per block, the P0 and P1 findings in one line each, the cost
 side (servers created and deleted), and the link to the fix session.

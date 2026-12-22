@@ -221,6 +221,7 @@ task in order. "Must" means the implementation will be reviewed against it.
 - [`authorization.md`](./08-auth-and-security/authorization.md): RBAC, scopes, tiers, effective permission
 - [`federation.md`](./08-auth-and-security/federation.md): future `auth.exponet.cloud`
 - [`secrets.md`](./08-auth-and-security/secrets.md): envelope encryption, key management, rotation
+- [`attack-tests.md`](./08-auth-and-security/attack-tests.md): the attacks that are tried, each with its test
 - [`threat-model.md`](./08-auth-and-security/threat-model.md): trust boundaries, threats, mitigations
 - [`ai-agent-safety.md`](./08-auth-and-security/ai-agent-safety.md): safety model for AI clients
 
@@ -243,7 +244,7 @@ task in order. "Must" means the implementation will be reviewed against it.
 - [`third-party-register.md`](./11-ui/third-party-register.md): the license-compliance register of files copied into the Web App UI packages (ADR-0030)
 
 ### 12-operations
-- [`deployment.md`](./12-operations/deployment.md): V1 deployment on `reos-01` and `reos-db-01`
+- [`deployment.md`](./12-operations/deployment.md): V1 deployment on `app-01` and `db-01`
 - [`bootstrap.md`](./12-operations/bootstrap.md): from nothing to the first managed target
 - [`control-store-runbook.md`](./12-operations/control-store-runbook.md): first rollout on Coolify, Control Store backups, RB-10
 - [`node-runbook.md`](./12-operations/node-runbook.md): node agent host installation, enrollment, RB-13

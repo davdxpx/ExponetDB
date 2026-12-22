@@ -23,7 +23,7 @@ and **one** prioritized review document,
 
 Hard limits:
 
-- No real database, bucket, host (`reos-01`, `reos-db-01`) or production
+- No real database, bucket, host (`app-01`, `db-01`) or production
   data is touched; no deployment, enrollment, credential rotation, backup
   takeover, restore or change in `davdxpx/REOSA`. Real installations are
   reference shapes, never test targets.
@@ -107,7 +107,7 @@ deleted); until then the live integration is `NOT PROVEN`.
   sealed host keys; `backup.list@1`, `backup.verify@1` first, then run,
   expire and the restore capabilities; `registry.cluster.adopt_agent`
   before agent-managed backups of a formerly external cluster. No agent is
-  enrolled on `reos-db-01` before the G5 waiver evidence exists.
+  enrolled on `db-01` before the G5 waiver evidence exists.
 - **Restore**: a concrete plan resource with every binding re-checked at
   apply; no in-place restore; drills on isolated localhost-only scratch;
   recovery builds a new cluster or target generation, the placement switch

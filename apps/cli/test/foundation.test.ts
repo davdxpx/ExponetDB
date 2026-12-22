@@ -396,7 +396,7 @@ describe('the plan view shows the change of a node plan (TC-001)', () => {
   const terminal = { columns: 110, color: false, ascii: false, quiet: false }
   const plan = (kind: string, content: object, analysis: object) =>
     ({
-      id: 'pln_01M5ZF4EQW8F0GGEAV93NKAA98',
+      id: 'pln_01M00000000000000000000007',
       kind,
       kindVersion: 1,
       class: 'high',
@@ -407,8 +407,8 @@ describe('the plan view shows the change of a node plan (TC-001)', () => {
       subject: {
         targetId: null,
         targetPath: null,
-        clusterId: 'cls_01M5J4RDBP52B715X5HDFKDN5F',
-        nodeId: 'nod_01M5XZ84V768SYCHZKRNGJFQP2',
+        clusterId: 'cls_01M00000000000000000000001',
+        nodeId: 'nod_01M00000000000000000000001',
         tier: 'nonprod',
       },
       decision: 'allow',
@@ -487,7 +487,7 @@ describe('the plan view shows the change of a node plan (TC-001)', () => {
     const text = shown(
       plan(
         'postgres.restart',
-        { change: {}, targetIds: ['tgt_01M5J5G1P2QETPENWYHDJBVR4N'] },
+        { change: {}, targetIds: ['tgt_01M00000000000000000000005'] },
         {
           observed: {
             shutdownMode: 'fast',
@@ -507,7 +507,7 @@ describe('the plan view shows the change of a node plan (TC-001)', () => {
     expect(text).toMatch(/Pending restart:\s+shared_buffers/)
     expect(text).toMatch(/Active backups:\s+1/)
     expect(text).toContain('standby_a')
-    expect(text).toContain('tgt_01M5J5G1P2QETPENWYHDJBVR4N')
+    expect(text).toContain('tgt_01M00000000000000000000005')
   })
 
   it('shows the config parameters, the role steps, the extension steps and the certificate names', () => {
