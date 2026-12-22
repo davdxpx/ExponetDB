@@ -132,7 +132,7 @@ A step may also end between stopping and starting a server. Its repetition
 starts the server again, but only one that comes up as a standby, one whose
 fence had begun, or one whose own promotion may be unfinished. Any other stopped
 server may be a primary, and no step starts it. A repeated Follow restarts a
-standby that does not stream on the new timeline: an attempt that broke off can
+standby that streams neither on the new timeline nor on its way there: an attempt that broke off can
 leave it looking for a timeline that never began.
 
 The epoch file is read strictly. Under
@@ -147,14 +147,17 @@ A switchover is given up in three steps, in this order:
 1. **Hold** the standby in a new epoch. It refuses the earlier promotion from
    then on. If a promotion had been asked for, the server is restarted:
    PostgreSQL forgets the request at a start, so what the server is afterwards
-   is final. The slot made for the old primary is dropped. If it turns out to have been promoted, giving up is no longer
+   is final. The slot made for the old primary is dropped. A standby that does
+   not start any more is held too: with `standby.signal` still there it was
+   never promoted, because PostgreSQL removes that file first. If it turns out to have been promoted, giving up is no longer
    possible, and the switchover goes forward with Promote in a later epoch.
 2. Fence the old primary in the same epoch (it may never have been).
 3. Promote the old primary in the next epoch. It continues on a new timeline,
    and the standby follows it.
 
 The Control Plane starts step 3 only with the node-signed answer of step 1,
-and only if the held standby's position is not past the end reported in step 2.
+and only if the held standby's position, where it is known, is not past the end
+reported in step 2.
 
 ### 6. A forced takeover when the old primary is gone
 
@@ -168,6 +171,9 @@ operation, for a person only, never retried and never automatic:
 - that fence writes the signal at once. It does not let an unclean server
   recover as a primary first (§2 step 2), because another primary exists by then
   and this server is built again anyway;
+- before any other order reaches the old member, or a member that is built
+  again, its record moves to the takeover's epoch and to a part that is not
+  "promote" or "hold": those two let Promote start a stopped server (§4);
 - when it comes back it holds WAL the new primary never had. It is not made to
   follow; it is built again (§7).
 
@@ -180,6 +186,12 @@ heard of the takeover, is [OD-103](../../00-product/open-decisions.md#od-103-an-
   configuration, as for every instance. The agent never overwrites a data
   directory that holds a cluster; a rebuild removes only one that ExponetDB
   created as a standby and that is not a primary, after a plan that says so.
+- A standby can break by itself. The lab saw it once on PostgreSQL 18: a standby
+  crashed right after it began to stream a new timeline, and then refused every
+  start ("according to history file, WAL location … belongs to timeline 7, but
+  previous recovered WAL file came from timeline 8"). The primary has
+  everything, so the answer is a rebuild and not a repair of its WAL files. The
+  finding names the standby as not starting.
 - The base backup is a supervised engine run (ADR-0037) with fixed arguments.
 - The standby logs in with its own role, which can only replicate. The worker
   generates the password when it dispatches the jobs, seals it for the

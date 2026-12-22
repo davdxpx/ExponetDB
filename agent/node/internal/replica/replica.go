@@ -39,7 +39,7 @@ var (
 	// ErrSuperseded: the member already acted on a later epoch, or did another
 	// step in this one that excludes the asked one.
 	ErrSuperseded = errors.New("replica: a later switchover step already ran here")
-	// ErrNotPrimary: a server that is no primary cannot be fenced.
+	// ErrNotPrimary: the step needs a primary.
 	ErrNotPrimary = errors.New("replica: the server is not a primary")
 	// ErrWritable: the server accepts writes and must be fenced first.
 	ErrWritable = errors.New("replica: the server accepts writes")
@@ -64,6 +64,8 @@ const (
 	// steady is how long one WAL receiver has to stream without an end. A
 	// connection whose WAL is gone ends at the first message.
 	steady = time.Second
+	// heldWait is how long Hold waits for a server that may not come up at all.
+	heldWait = 10 * time.Second
 )
 
 // LSN is a write-ahead log position.
@@ -119,6 +121,9 @@ type Held struct {
 	// Promoted: the server accepted writes of its own after the primary was
 	// fenced. The switchover can only go forward. The rest may be empty then.
 	Promoted bool
+	// Down: the server was not promoted and does not accept connections either.
+	// Its position is not known.
+	Down bool
 }
 
 // Server starts and stops the PostgreSQL service of a member.
@@ -489,7 +494,9 @@ func (m *Member) Promote(ctx context.Context, epoch int64, end Position, slot st
 	switch rec.Action {
 	case actionPromote, actionHold:
 		// Its promotion may have ended in a crash: down, and without the signal.
-		// It has not been fenced since, so nobody else was promoted.
+		// It has not been fenced since, so nobody else was promoted. A forced
+		// takeover breaks that reasoning and has to replace this record first
+		// (ADR-0043 §6).
 		connect = m.start
 	case actionRepromote:
 		connect, step = m.start, actionRepromote
@@ -647,6 +654,10 @@ func parseHistory(history string) ([]Switch, error) {
 // Hold makes sure that no earlier step promotes this standby any more, and
 // reports what the server is. Promoted means it is too late: the switchover can
 // only go forward, with Promote in a later epoch.
+//
+// A standby that does not start any more is held too, or the fenced primary
+// could never be released: PostgreSQL removes the signal before a promoted
+// server accepts writes, so with the signal it was not promoted.
 func (m *Member) Hold(ctx context.Context, epoch int64) (Held, error) {
 	unlock, err := m.lock(ctx)
 	if err != nil {
@@ -681,9 +692,15 @@ func (m *Member) Hold(ctx context.Context, epoch int64) (Held, error) {
 		}
 		connect = m.start
 	}
-	c, err := connect(ctx)
+	wait, cancel := context.WithTimeout(ctx, heldWait)
+	defer cancel()
+	c, err := connect(wait)
 	if err != nil {
-		return Held{}, err
+		// Also a service manager that reports the failed start.
+		if signal, serr := m.hasSignal(); serr != nil || !signal || ctx.Err() != nil {
+			return Held{}, err
+		}
+		return Held{Down: true}, nil
 	}
 	defer c.Close()
 	s, err := readState(ctx, c)
@@ -834,15 +851,16 @@ func (m *Member) Follow(ctx context.Context, epoch int64, up Upstream, p Promoti
 		return err
 	}
 	rows, err := c.Query(ctx, `SELECT pg_catalog.current_setting('recovery_target_timeline') = 'latest' AS latest,
-		EXISTS (SELECT FROM pg_catalog.pg_stat_wal_receiver WHERE status = 'streaming' AND received_tli = $1::int4) AS there`,
-		strconv.FormatInt(p.Timeline, 10))
+		COALESCE((SELECT received_tli FROM pg_catalog.pg_stat_wal_receiver WHERE status = 'streaming'), 0) AS receives`)
 	if err != nil {
 		return err
 	}
 	// Only a start changes the timeline a server follows when it was started to
 	// stay on its own, or when an attempt that broke off left it looking for one
 	// that never began.
-	restart := !rows.Each()[0].Bool("latest") || begun && !rows.Each()[0].Bool("there")
+	receives := rows.Each()[0].Int("receives")
+	onItsWay := receives == p.Timeline || slices.ContainsFunc(p.Ancestors, func(a Switch) bool { return a.Timeline == receives && s.LSN < a.LSN })
+	restart := !rows.Each()[0].Bool("latest") || begun && !onItsWay
 	// Only a connection made now proves anything: an old one may have been
 	// silent for a while, and everything up to p.LSN replayed long ago.
 	if err := m.disconnect(ctx, c); err != nil {

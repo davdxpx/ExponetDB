@@ -630,7 +630,9 @@ func (p *pair) switchover(from, to *node) (primary, standby *node) {
 			return nil, nil
 		}
 		end := until(p, "fence "+from.name+" to release it", func(ctx context.Context) (Position, error) { return from.member.Fence(ctx, e) })
-		if held.LSN > end.LSN {
+		if held.Down {
+			p.stats["held while down"]++
+		} else if held.LSN > end.LSN {
 			p.t.Fatalf("%s is at %s, past the end %s of %s", to.name, held.LSN, end.LSN, from.name)
 		}
 		p.epoch++
@@ -675,8 +677,64 @@ func (p *pair) switchover(from, to *node) (primary, standby *node) {
 
 func (p *pair) finish(primary, standby *node, e int64, promo Promotion) {
 	until(p, standby.name+" follows "+primary.name, noValue(func(ctx context.Context) error {
+		if standby.unstartable() {
+			p.stats["built again"]++
+			p.log("%s does not start any more and is built again", standby.name)
+			if err := standby.rebuild(ctx, primary); err != nil {
+				return err
+			}
+		}
 		return standby.member.Follow(ctx, e, p.upstream(primary, standby), promo)
 	}))
+}
+
+// unstartable: PostgreSQL refuses to start this standby. After a crash early in
+// the stream of a new timeline, a segment of it that holds no WAL yet can hide
+// the segments of the timelines before it.
+func (n *node) unstartable() bool {
+	n.down.Lock()
+	defer n.down.Unlock()
+	if n.running() {
+		return false
+	}
+	log, err := os.ReadFile(n.dir + "/server.log")
+	if err != nil {
+		return false
+	}
+	log = log[max(0, len(log)-2000):]
+	return strings.Contains(string(log), "previous recovered WAL file came from timeline") &&
+		strings.Contains(string(log), "shutting down due to startup process failure")
+}
+
+// rebuild makes the standby again from the primary.
+func (n *node) rebuild(ctx context.Context, primary *node) error {
+	n.down.Lock()
+	defer n.down.Unlock()
+	conf, err := os.ReadFile(n.dir + "/data/postgresql.conf")
+	if err != nil {
+		return err
+	}
+	fresh := n.dir + "/fresh"
+	if err := os.RemoveAll(fresh); err != nil {
+		return err
+	}
+	if out, err := n.run(ctx, "pg_basebackup", "-D", fresh, "-h", "127.0.0.1", "-p", strconv.Itoa(primary.port), "-U", "exponetdb_replica",
+		"-X", "stream", "-c", "fast"); err != nil {
+		return fmt.Errorf("%w: %s", err, out)
+	}
+	if err := os.WriteFile(fresh+"/postgresql.conf", conf, 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(fresh+"/"+signalFile, nil, 0o600); err != nil {
+		return err
+	}
+	if err := os.Chown(fresh+"/"+signalFile, int(n.cred.Uid), int(n.cred.Gid)); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(n.dir + "/data"); err != nil {
+		return err
+	}
+	return os.Rename(fresh, n.dir+"/data")
 }
 
 // ----- what must hold -----
@@ -1257,6 +1315,9 @@ func TestPglabSlots(t *testing.T) {
 	}
 	if status() != "lost" {
 		t.Fatal("the lab could not make a slot lose its WAL")
+	}
+	if err := b.member.EnsureSlot(ctx, 1, other); !errors.Is(err, ErrNotPrimary) {
+		t.Fatalf("a slot on a standby: %v", err)
 	}
 	if err := a.member.EnsureSlot(ctx, 1, other); err != nil || status() == "lost" {
 		t.Fatalf("a slot without its WAL was accepted: %v, %s", err, status())

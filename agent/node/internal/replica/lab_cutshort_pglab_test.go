@@ -122,7 +122,8 @@ func TestPglabDownAfterACrashInThePromotion(t *testing.T) {
 }
 
 // The first attempt to follow broke off with the history of a timeline that
-// never began, and without the one after it. The repeated attempt gets through.
+// never began. Once the history after it has arrived, a repeated attempt gets
+// through.
 func TestPglabFollowsPastATimelineThatNeverBegan(t *testing.T) {
 	p, a, b, ctx := labPair(t)
 	end, err := a.member.Fence(ctx, 2)
@@ -159,6 +160,100 @@ func TestPglabFollowsPastATimelineThatNeverBegan(t *testing.T) {
 		t.Fatal("the lab's server was not stuck")
 	}
 	if err := follow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.check(b, a); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A standby that does not start any more can still be held, and the old primary
+// goes on.
+func TestPglabHoldsAStandbyThatDoesNotStart(t *testing.T) {
+	for _, asked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("promotion_asked_%v", asked), func(t *testing.T) {
+			p, a, b, ctx := labPair(t)
+			if _, err := a.member.Fence(ctx, 2); err != nil {
+				t.Fatal(err)
+			}
+			if asked {
+				if err := b.member.enter(2, actionPromote); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := b.Stop(ctx); err != nil {
+				t.Fatal(err)
+			}
+			name := b.dir + "/data/postgresql.conf"
+			conf, err := os.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(name, append(conf, "nonsense\n"...), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			held, err := b.member.Hold(ctx, 3)
+			if err != nil || !held.Down || held.Promoted {
+				t.Fatalf("held: %+v %v", held, err)
+			}
+			end, err := a.member.Fence(ctx, 3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			promo, err := a.member.Promote(ctx, 4, end, slotOf(b))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := a.exec(ctx, `INSERT INTO public.w VALUES ('later', 'a')`); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(name, conf, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := b.member.Promote(ctx, 2, end, slotOf(a)); !errors.Is(err, ErrSuperseded) {
+				t.Fatalf("the late promotion said %v", err)
+			}
+			if err := b.member.Follow(ctx, 4, p.upstream(a, b), promo); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.check(a, b); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	// Without the signal it may have been promoted: no answer.
+	t.Run("without_the_signal", func(t *testing.T) {
+		_, _, b, ctx := labPair(t)
+		if err := b.Stop(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(b.dir + "/data/" + signalFile); err != nil {
+			t.Fatal(err)
+		}
+		if h, err := b.member.Hold(ctx, 3); err == nil {
+			t.Fatalf("held: %+v", h)
+		}
+	})
+}
+
+// A standby that has to be built again takes its place in the pair.
+func TestPglabRebuiltStandbyFollows(t *testing.T) {
+	p, a, b, ctx := labPair(t)
+	end, err := a.member.Fence(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	promo, err := b.member.Promote(ctx, 2, end, slotOf(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.rebuild(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.member.Follow(ctx, 2, p.upstream(b, a), promo); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.check(b, a); err != nil {
@@ -247,10 +342,10 @@ func TestPglabRepeatsAfterStopAndStart(t *testing.T) {
 				t.Fatal(err)
 			}
 			a.agent().dies = at
-			if _, err := a.member.Hold(ctx, 4); !errors.Is(err, errAgentEnded) {
-				t.Fatalf("hold said %v", err)
+			if h, err := a.member.Hold(ctx, 4); !errors.Is(err, errAgentEnded) && !h.Down {
+				t.Fatalf("hold said %+v %v", h, err)
 			}
-			if held, err := a.member.Hold(ctx, 4); err != nil || held.Promoted {
+			if held, err := a.member.Hold(ctx, 4); err != nil || held.Promoted || held.Down {
 				t.Fatalf("held: %+v %v", held, err)
 			}
 			if err := a.member.Follow(ctx, 4, p.upstream(b, a), promo); err != nil {
