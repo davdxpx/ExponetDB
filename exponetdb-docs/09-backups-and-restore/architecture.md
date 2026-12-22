@@ -180,7 +180,10 @@ reports a corrupt, missing or invalid file, so the exit code says nothing about 
 repository. The helper reads the engine's text: the counts under each archive and
 backup (`missing`, `checksum invalid`, `size invalid`, `other`) are summed into
 `verifyErrors`; when it counted none, every line that says `status: error` or
-`status: invalid` and every `invalid result` warning counts as one. A run with
+`status: invalid` and every `invalid result` warning counts as one. A backup
+named by its label is verified only when the text states it as `valid`, and every
+backup the text lists with it too (those a block incremental needs): a missing
+manifest is passed over with exit 0. A run with
 `verifyErrors > 0` ends `failed`, and the Control Plane (which needs `succeeded`
 and `verifyErrors == 0`) records the backup's verification as `failed`. Before
 this, a flipped byte range in an archived WAL segment gave `verifyErrors 0` and a

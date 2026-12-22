@@ -1242,9 +1242,15 @@ func (h *Helper) servesDirectory(dir *fsafe.Dir, path string, owner int) (bool, 
 			return true, nil
 		}
 		// The same directory by another name, through a symlink.
-		a, errA := os.Stat(named)
-		b, errB := os.Stat(path)
-		return errA == nil && errB == nil && os.SameFile(a, b), nil
+		other, err := os.Stat(named)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		own, err := os.Stat(path)
+		return err == nil && os.SameFile(own, other), err
 	}
 	if filepath.Base(args[0]) != "postgres" {
 		return false, nil
