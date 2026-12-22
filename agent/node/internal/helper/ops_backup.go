@@ -1232,8 +1232,8 @@ func (h *Helper) servesDirectory(dir *fsafe.Dir, path string, owner int) (bool, 
 	info, err := os.Stat(proc)
 	if err == nil {
 		// PostgreSQL serves only a directory its own user owns: another user's is not this one, and
-		// what that user's command line names is not looked at. Root's says nothing either way.
-		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != owner && st.Uid != 0 {
+		// what that user's command line names is not looked at.
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != owner {
 			return false, nil
 		}
 	}

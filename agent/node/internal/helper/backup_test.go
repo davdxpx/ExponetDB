@@ -772,6 +772,9 @@ func TestRestoreDiscard(t *testing.T) {
 	writeFile(t, scratch+"/PG_VERSION", "17\n", 0o600)
 	writeFile(t, scratch+"/postmaster.pid", "4711\n"+scratch+"\n", 0o600)
 	writeFile(t, b.root+"/proc/4711/cmdline", "/usr/lib/postgresql/17/bin/postgres\x00-D\x00"+scratch+"\x00-c\x00port=55402\x00", 0o600)
+	if err := os.Chown(b.root+"/proc/4711", b.uid, b.gid); err != nil {
+		t.Fatal(err)
+	}
 	outside := b.root + "/precious"
 	writeFile(t, outside+"/keep", "keep", 0o600)
 	if err := os.Symlink(outside, scratch+"/pg_tblspc_link"); err != nil {
@@ -926,13 +929,9 @@ func TestRestoreDiscardIgnoresAnotherUsersProcess(t *testing.T) {
 // server that was just seen on the copy, before the stop as after it.
 func TestRestoreDiscardKeepsACopyWhoseServerCannotBeAsked(t *testing.T) {
 	for name, codes := range map[string][]int{"before the stop": {203}, "after the stop": {0, 4}} {
-		b := newBackupEnv(t)
-		b.mustCall(OpRestoreExecute, b.job("restore.execute", restoreJobArgs(runA, 55402)))
-		scratch := b.root + "/var/lib/exponetdb-node-engine/scratch/" + runA
-		writeFile(t, scratch+"/PG_VERSION", "17\n", 0o600)
-		writeFile(t, scratch+"/postmaster.pid", "4711\n"+scratch+"\n", 0o600)
-		writeFile(t, b.root+"/proc/4711/cmdline", "/usr/lib/postgresql/17/bin/postgres\x00-D\x00"+scratch+"\x00", 0o600)
-		b.setUnit(UnitName(runA), "failed")
+		b, scratch := leftCopy(t, "4711", func(_ *benv, scratch string) string {
+			return "/usr/lib/postgresql/17/bin/postgres\x00-D\x00" + scratch + "\x00"
+		})
 		asked := 0
 		b.run.fn = func(c Command) (Output, error) {
 			if c.Path == SystemdRun && strings.Contains(strings.Join(c.Args, " "), "pg_ctl status") {
