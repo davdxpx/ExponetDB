@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { isDocsPath, needsHeavyJobs } from '../ci/changes.ts'
+import { REFUSED_STEP } from '../release/main.ts'
 
 /**
  * The structure of the workflows that the process relies on (pull-requests.md
@@ -237,6 +238,18 @@ describe('release.yml', () => {
   it('takes the immediate path only after a green CI run of a push to main', () => {
     expect(release).toContain("github.event.workflow_run.conclusion == 'success'")
     expect(release).toContain("github.event.workflow_run.event == 'push'")
+    expect(release).toContain("github.event.workflow_run.head_branch == 'main'")
+  })
+
+  it('marks a cut that CI refused with the step the release tool looks for', () => {
+    const job = jobs(release).get('cut') ?? ''
+    expect(job).toContain('- id: cut\n        name: Cut or bootstrap\n')
+    expect(job).toContain(
+      `- name: ${REFUSED_STEP}\n        if: ${'$'}{{ !cancelled() && steps.cut.outputs.refused == 'ci' }}\n`,
+    )
+    // Reading the runs and their steps needs this and nothing more.
+    expect(job).toContain('      actions: read\n')
+    expect(job).toContain('permission-actions: read\n')
   })
 
   it('passes inputs through the environment, never into the script text', () => {

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { main } from '../release/main.ts'
+import { main, REFUSED_STEP } from '../release/main.ts'
 
 /**
  * The release train end to end against a throwaway git repository (a bare
@@ -97,6 +97,12 @@ function fakeGitHub(options: {
   refs?: Record<string, string>
   /** A refusal of every move of main (a ruleset), with this message. */
   refuseRefUpdates?: string
+  /** The newest scheduled run of the train and its steps (default: none ran). */
+  scheduled?: { head: string; steps: { name: string; conclusion: string }[] }
+  /** The result of a scheduled run after that one, without the mark of a refusal. */
+  scheduledLater?: string
+  /** Reading the scheduled runs fails: with this status, or without any answer. */
+  scheduledFails?: number | 'no answer'
   /** Releases a parallel cut published after they were listed. */
   publishedMeanwhile?: number[]
 }) {
@@ -143,6 +149,30 @@ function fakeGitHub(options: {
       const ci = options.ci ?? { status: 'completed', conclusion: 'success' }
       return json(200, { workflow_runs: [{ ...ci, html_url: 'https://ci.example.invalid/run' }] })
     }
+    if (method === 'GET' && path === '/actions/workflows/release.yml/runs') {
+      if (options.scheduledFails === 'no answer') throw new TypeError('fetch failed')
+      if (options.scheduledFails !== undefined) return json(options.scheduledFails, {})
+      expect(url.search).toContain('?event=schedule&branch=main&')
+      const s = options.scheduled
+      if (s === undefined) return json(200, { workflow_runs: [] })
+      const run = (id: number, conclusion: string, name: string) => ({
+        id,
+        conclusion,
+        head_sha: s.head,
+        html_url: `https://ci.example.invalid/${name}`,
+      })
+      const later = options.scheduledLater
+      return json(200, {
+        workflow_runs: [
+          ...(later === undefined ? [] : [run(78, later, 'later')]),
+          run(77, 'failure', 'refused'),
+        ],
+      })
+    }
+    if (method === 'GET' && path === '/actions/runs/77/jobs') {
+      return json(200, { jobs: [{ steps: options.scheduled?.steps ?? [] }, {}] })
+    }
+    if (method === 'GET' && path === '/actions/runs/78/jobs') return json(200, { jobs: [{}] })
     if (method === 'GET' && path.startsWith('/git/commits/'))
       return json(200, { tree: { sha: 'basetree' } })
     if (method === 'POST' && path === '/git/trees') return json(201, { sha: 'newtree' })
@@ -327,6 +357,115 @@ describe('the release train', () => {
     expect(code).toBe(1)
     expect(out).toContain('is in_progress')
     expect(gh.calls.some((c) => c.path === '/git/commits' && c.method === 'POST')).toBe(false)
+  })
+
+  describe('a scheduled cut that CI refused', () => {
+    const immediate = async (options: Parameters<typeof fakeGitHub>[0]) => {
+      const gh = fakeGitHub(options)
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      const code = await main(['cut', '--trigger', 'immediate'], env(), {
+        root: work,
+        fetch: gh.fetch,
+      })
+      const out = log.mock.calls.flat().join('\n')
+      vi.restoreAllMocks()
+      const commit = gh.calls.find((c) => c.path === '/git/commits' && c.method === 'POST')
+      return { code, out, message: (commit?.body as { message: string } | undefined)?.message }
+    }
+    const refusedSteps = [{ name: REFUSED_STEP, conclusion: 'success' }]
+    const head = () => git(work, 'rev-parse', 'HEAD').trim()
+
+    it('marks the refusal for the workflow', async () => {
+      tagBase()
+      commit('fix(cli): a fix (#2)', { 'apps/cli/src/a.ts': 'export {}\n' })
+      const output = join(dir, 'output')
+      const gh = fakeGitHub({ ci: { status: 'completed', conclusion: 'failure' } })
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+      const args = ['cut', '--trigger', 'schedule']
+      const run = { root: work, fetch: gh.fetch }
+      expect(await main(args, { ...env(), GITHUB_OUTPUT: output }, run)).toBe(1)
+      vi.restoreAllMocks()
+      expect(readFileSync(output, 'utf8')).toBe('refused=ci\n')
+      // The scheduled cut itself never asks for an earlier one.
+      expect(gh.calls.some((c) => c.path.includes('release.yml'))).toBe(false)
+    })
+
+    it('is made up for by the next green CI run, once', async () => {
+      tagBase()
+      commit('fix(cli): a fix (#2)', { 'apps/cli/src/a.ts': 'export {}\n' })
+      const scheduled = { head: head(), steps: refusedSteps }
+      commit('fix(server): after the refusal (#3)', { 'apps/server/src/a.ts': 'export {}\n' })
+      const made = await immediate({ scheduled })
+      expect(made.code).toBe(0)
+      expect(made.message).toContain('chore(release): cli@0.6.1 [skip ci]')
+      expect(made.message).toContain(
+        'makes up for the scheduled cut that CI refused (https://ci.example.invalid/refused)',
+      )
+
+      // The release is on main now; the same refused run is still the newest scheduled one.
+      commit('chore(release): cli@0.6.1 [skip ci]', {
+        'apps/cli/package.json': pkg('@x/cli', '0.6.1', { '@x/sdk': 'workspace:*' }),
+        'apps/cli/src/version.ts': "export const CLI_VERSION = '0.6.1'\n",
+        'bun.lock': lock('0.6.1'),
+      })
+      git(work, 'tag', 'cli@0.6.1')
+      commit('fix(cli): the next fix (#4)', { 'apps/cli/src/b.ts': 'export {}\n' })
+      const again = await immediate({ scheduled })
+      expect(again).toMatchObject({ code: 0, message: undefined })
+      expect(again.out).toContain('is still pending')
+    })
+
+    it('waits, without a red run, while CI of a newer merge is not green', async () => {
+      tagBase()
+      commit('fix(cli): a fix (#2)', { 'apps/cli/src/a.ts': 'export {}\n' })
+      const scheduled = { head: head(), steps: refusedSteps }
+      const r = await immediate({ scheduled, ci: { status: 'in_progress', conclusion: null } })
+      expect(r).toMatchObject({ code: 0, message: undefined })
+      expect(r.out).toContain('not made up for yet')
+    })
+
+    it('stays held while an issue holds the automatic cuts', async () => {
+      tagBase()
+      commit('fix(cli): a fix (#2)', { 'apps/cli/src/a.ts': 'export {}\n' })
+      const scheduled = { head: head(), steps: refusedSteps }
+      const r = await immediate({ scheduled, holdIssues: [{ number: 40, title: 'freeze' }] })
+      expect(r).toMatchObject({ code: 0, message: undefined })
+      expect(r.out).toContain('automatic cuts are held')
+    })
+
+    it('is the only reason to make up: another red or a green scheduled run is not', async () => {
+      tagBase()
+      commit('fix(cli): a fix (#2)', { 'apps/cli/src/a.ts': 'export {}\n' })
+      const steps = [
+        { name: 'Cut or bootstrap', conclusion: 'failure' },
+        { name: REFUSED_STEP, conclusion: 'skipped' },
+      ]
+      const r = await immediate({ scheduled: { head: head(), steps } })
+      expect(r).toMatchObject({ code: 0, message: undefined })
+      expect(r.out).toContain('no pending merge asks for an immediate release')
+    })
+
+    it.each([403, 'no answer'] as const)(
+      'never holds up an urgent release when it cannot be read (%s)',
+      async (scheduledFails) => {
+        tagBase()
+        commit('fix(cli): urgent (#2)', { 'apps/cli/src/a.ts': 'export {}\n' })
+        const r = await immediate({ scheduledFails, labels: { 2: ['release: now'] } })
+        expect(r.code).toBe(0)
+        expect(r.message).toContain('cli@0.6.1')
+        expect(r.out).toContain('whether a scheduled cut was refused is unknown')
+      },
+    )
+
+    it('is settled by a later scheduled run that succeeded, not by one that was canceled', async () => {
+      tagBase()
+      commit('fix(cli): a fix (#2)', { 'apps/cli/src/a.ts': 'export {}\n' })
+      const scheduled = { head: head(), steps: refusedSteps }
+      const settled = await immediate({ scheduled, scheduledLater: 'success' })
+      expect(settled).toMatchObject({ code: 0, message: undefined })
+      const open = await immediate({ scheduled, scheduledLater: 'cancelled' })
+      expect(open.message).toContain('makes up for')
+    })
   })
 
   it('defers the daily cut while an issue labeled "release: hold" is open, with a stated reason', async () => {

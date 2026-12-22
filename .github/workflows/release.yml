@@ -4,7 +4,8 @@
 #   pending version and its grouped changelog). Never publishes.
 # - ci completed (success) on a push to main: an immediate cut of every
 #   automatic component with a pending merge labeled `release: now` or
-#   `security` (or titled `security:`); otherwise the run says why not.
+#   `security` (or titled `security:`), and of what the last scheduled cut
+#   would have released when CI refused it; otherwise the run says why not.
 # - schedule (daily 04:17 UTC): cut every automatic component with a pending
 #   version, unless held (variable RELEASE_HOLD=true or an open issue labeled
 #   `release: hold`).
@@ -243,7 +244,8 @@ jobs:
           permission-pull-requests: read
           permission-actions: read
 
-      - name: Cut or bootstrap
+      - id: cut
+        name: Cut or bootstrap
         env:
           GITHUB_TOKEN: ${{ steps.app.outputs.token || github.token }}
           RELEASE_IDENTITY: ${{ steps.app.outputs.token != '' && 'app' || 'fallback' }}
@@ -274,6 +276,12 @@ jobs:
               fi ;;
             *) echo "::error::unexpected event $EVENT"; exit 1 ;;
           esac
+
+      # A mark that a later run reads through the API (tooling/release/main.ts,
+      # REFUSED_STEP): the next green CI run of main makes up for this cut.
+      - name: Refused because CI of main is not green
+        if: ${{ !cancelled() && steps.cut.outputs.refused == 'ci' }}
+        run: echo "A refused scheduled cut is made up for by the next green CI run of main."
 
       # Also after a red cut: another component's problem never keeps a
       # published agent release without its package.
