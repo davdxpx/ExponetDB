@@ -93,7 +93,8 @@ about 6 s after the gateway.
 **If it goes wrong**
 
 9. **Do not start the old image** (it refuses, see above). The owner decides
-   within the window: roll forward (fix, a newer image) or restore. Restore:
+   within the window: roll forward (fix, a newer image) or restore. Restore
+   (§1.2):
    RB-10 with the pre-upgrade dump (about 7 s for a 1.25 MB dump on the
    stack); everything written after the dump is lost (audit events,
    operations, plans, revisions, ledger-mirror rows). Then sign in again
@@ -103,6 +104,49 @@ about 6 s after the gateway.
 10. Write the deployment record: the image digest, the migration output, the
     restart policy, the volumes and `EXPONETDB_CONTROL_STORE_VOLUME_BYTES`
     ([`deployment.md` §1](./deployment.md#1-topology)), the downtime, any rollback.
+
+### 1.2 The way back, step by step
+
+**[OBSERVED]** (2026-12-22) Rehearsed with real images, the release before the
+bundle `01MAEXBQ7VTRDMR2ENS24Y4504_installation-alerts` and the one with it:
+139 tables with 294 rows before the dump, 140 tables after the migration, 139
+tables with 294 rows after the restore, every table compared; the old release
+refused the migrated store (`schema_newer`, exit code 3) and ran on the restored
+one. [`tooling/smoke/rollback.sh`](../../tooling/smoke/rollback.sh)
+`<old image> <new image>` repeats it in about 90 seconds, on a private Docker
+network and with generated secrets.
+
+**What is lost:** everything ExponetDB wrote after the dump: requests, plans,
+approvals, audit events, sessions, settings, stored secrets, notifications and
+alerts. The managed databases themselves are not touched; what was changed in
+them after the dump stays and has to be reconciled (step 9). The dump only fits
+the keyring it was made with.
+
+1. Decide: when a fixed newer release is near, go forward instead. Going back is
+   for a release that does not work at all.
+2. Switch off automatic deployments, so that nothing starts the new release
+   again. Stop `serve`, `gateway` and `worker`.
+3. Check the dump from before the migration: `gzip -t <dump>.sql.gz`. It has to
+   be a complete `pg_dumpall`; a dump of one database lacks the roles.
+4. Dump the store as it is now as well and keep it: it is the only record of what
+   gets lost.
+5. Create a **new** PostgreSQL 17 with the maintenance database `postgres` and a
+   temporary superuser with a fresh name
+   ([RB-10 step 2](./control-store-runbook.md#4-rb-10-control-store-down)). Keep
+   the old one, stopped, until everything is checked.
+6. `gunzip -c <dump>.sql.gz | psql -U <temporary superuser> -d postgres -v ON_ERROR_STOP=1`.
+   An error means: start again with a new, empty PostgreSQL.
+7. With the **old** image and the login `exdb_serve` against the new PostgreSQL:
+   `control-store status` says `current`, `audit verify` passes, `keyring status`
+   reports nothing missing.
+8. Point `EXPONETDB_CONTROL_STORE_URL` of all three roles to the new PostgreSQL
+   (the passwords are the ones from the time of the dump), set the old image, and
+   start `worker`, `serve`, `gateway`. Each has to become healthy. Take the login
+   of the temporary superuser away.
+9. Sign in again, check that every node is connected, and reconcile every managed
+   target ([RB-10 step 6](./control-store-runbook.md#4-rb-10-control-store-down)).
+10. Move the scheduled backups to the new PostgreSQL and make one at once. Only
+    then allow automatic deployments again, and only for a release that is fixed.
 
 ## 2. Node agent
 
