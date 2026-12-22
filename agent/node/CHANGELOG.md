@@ -3,6 +3,12 @@
 Written by the release train (exponetdb-docs/12-operations/versioning.md); newest first.
 Every entry is the title of a merged pull request.
 
+## 0.8.1 (2026-12-22)
+
+### Fixes
+
+- **node:** a full job journal frees itself instead of refusing every job ([#114](https://github.com/davdxpx/ExponetDB/pull/114))
+
 ## 0.8.0 (2026-12-07)
 
 ### Features

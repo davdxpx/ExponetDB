@@ -31,10 +31,19 @@ host. Never install them on a host whose PostgreSQL another tool manages.
 
 As root on the host:
 
-1. Check the release against its checksums, then install:
+1. Download the archive of the host's architecture and
+   `exponetdb-node-<version>.SHA256SUMS` from the GitHub release
+   `node-agent@<version>`. (A release without files: run
+   `agent/node/packaging/build.sh` on its tag and start at
+   `sha256sum -c SHA256SUMS-<version>` in its output directory.) Where the GitHub CLI is available,
+   check the origin too ([versioning.md §8](./versioning.md#8-images-and-deployment)).
+   Check it, unpack it, check the files, then install (`amd64` below; `arm64` likewise):
 
    ```sh
-   sha256sum -c SHA256SUMS-<version> --ignore-missing
+   sha256sum -c exponetdb-node-<version>.SHA256SUMS --ignore-missing
+   tar -xzf exponetdb-node-<version>-linux-amd64.tar.gz --no-same-owner
+   cd exponetdb-node-<version>-linux-amd64
+   sha256sum -c SHA256SUMS-<version>
    install -m 0755 exponetdb-node-<version>-linux-amd64 /usr/bin/exponetdb-node
    install -m 0755 exponetdb-node-helper-<version>-linux-amd64 /usr/sbin/exponetdb-node-helper
    install -m 0644 sysusers.d/exponetdb-node.conf /usr/lib/sysusers.d/
@@ -54,8 +63,8 @@ As root on the host:
    engine's run directories (`/var/lib/exponetdb-node-engine/…`). The state
    directory is needed before any unit starts: §3 enrolls the node first, and
    `enroll` on a host without it stops with `state directory … does not exist`.
-   The release directory holds the binaries, `systemd/`, `sysusers.d/`,
-   `tmpfiles.d/`, `doc/` and `SHA256SUMS-<version>` over all of them
+   The archive holds the binaries, `systemd/`, `sysusers.d/`, `tmpfiles.d/`,
+   `doc/`, the bill of materials and `SHA256SUMS-<version>` over all of them
    ([`agent/node/packaging/README.md`](../../agent/node/packaging/README.md)).
    `exponetdb-node version` prints the version and the commit it was built
    from.

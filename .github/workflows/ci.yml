@@ -519,9 +519,11 @@ jobs:
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
 
-      - name: Release build (version, commit, SHA256SUMS) and the systemd units
+      - name: Release build (archives, checksums, bill of materials, reproducible) and the systemd units
         run: |
           bash packaging/build.sh "0.0.0-ci.${GITHUB_RUN_NUMBER}" "$RUNNER_TEMP/dist"
+          bash packaging/build.sh "0.0.0-ci.${GITHUB_RUN_NUMBER}" "$RUNNER_TEMP/dist2" > /dev/null
+          bash packaging/verify-release.sh "0.0.0-ci.${GITHUB_RUN_NUMBER}" "$RUNNER_TEMP/dist/release" "$RUNNER_TEMP/dist2/release"
           "$RUNNER_TEMP/dist/exponetdb-node-0.0.0-ci.${GITHUB_RUN_NUMBER}-linux-amd64" version
           "$RUNNER_TEMP/dist/exponetdb-node-helper-0.0.0-ci.${GITHUB_RUN_NUMBER}-linux-amd64" version
           bash packaging/verify-units.sh

@@ -152,8 +152,29 @@ describe('release.yml', () => {
       }
       scripts.push(body.join('\n'))
     })
-    expect(scripts.length).toBe(3)
+    expect(scripts.length).toBe(4)
     for (const script of scripts) expect(script).not.toContain('$' + '{{')
+  })
+
+  it('builds the agent package without write access and attaches it without running it', () => {
+    const all = jobs(release)
+    const build = all.get('agent-package') ?? ''
+    expect(build).toContain('    permissions:\n      contents: read\n    steps:')
+    expect(build).toContain('ref: refs/tags/$' + '{{ needs.cut.outputs.agent_tag }}')
+    const attach = all.get('agent-attach') ?? ''
+    expect(attach).toContain('needs: [cut, agent-package]')
+    expect(attach).toContain('ref: main')
+    expect(attach).not.toContain('packaging/')
+    expect(attach).toMatch(/group: agent-attach-\S.*\n {6}cancel-in-progress: false/)
+    // Checked before it is signed, signed before it is attached.
+    const order = ['--dry-run', 'uses: actions/attest@', 'name: Attach to the release']
+    const at = order.map((o) => attach.indexOf(o))
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+    expect(at).not.toContain(-1)
+    for (const job of [build, attach]) {
+      expect(code(job)).not.toMatch(/^ {4}environment:/m)
+      expect(code(job)).not.toContain('secrets.')
+    }
   })
 
   it('never deploys or pushes an image', () => {

@@ -3,6 +3,12 @@
 Written by the release train (exponetdb-docs/12-operations/versioning.md); newest first.
 Every entry is the title of a merged pull request.
 
+## 0.9.0 (2026-12-22)
+
+### Features
+
+- **data-read:** agents read production through a role that sees only granted columns ([#118](https://github.com/davdxpx/ExponetDB/pull/118))
+
 ## 0.8.0 (2026-12-08)
 
 ### Features

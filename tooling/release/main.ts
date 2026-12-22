@@ -1,6 +1,7 @@
 import { appendFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { attachPackage, packageState } from './agent-package.ts'
 import {
   COMPONENTS,
   type ComponentId,
@@ -45,6 +46,10 @@ import {
  *       --dry-run              compute and print, change nothing
  *   bun run release bootstrap <commit> [--components a,b] [--dry-run]
  *                                                  create the base tags deliberately
+ *   bun run release agent-packages                 find the node agent release that still
+ *                                                  needs its package (GITHUB_OUTPUT `tag`)
+ *   bun run release attach-agent <tag> <dir> [--dry-run]
+ *                                                  attach the package built for a tag
  *
  * Options for the workflow: --fetch (fetch main and the tags with the token
  * first; needed for the retry after main moved). Environment: GITHUB_TOKEN,
@@ -853,8 +858,48 @@ export async function main(
         if (fetch) fetchMain(ctx)
         return await bootstrap(ctx, commit, only, dryRun)
       }
+      case 'agent-packages': {
+        if (gh === undefined) throw new ReleaseError('agent-packages needs a token')
+        if (fetch) fetchMain(ctx)
+        const builds = (tag: string) => {
+          if (!hasTag(ctx, tag)) throw new ReleaseError(`the published release ${tag} has no tag`)
+          const script = 'agent/node/packaging/verify-release.sh'
+          return ctx.git.run(['ls-tree', '--name-only', `refs/tags/${tag}`, script]).trim() !== ''
+        }
+        const { due, without } = packageState(await gh.listReleases(), builds)
+        const file = env['GITHUB_OUTPUT']
+        if (file !== undefined && file.length > 0) appendFileSync(file, `tag=${due ?? ''}\n`)
+        log(
+          ctx,
+          due === undefined
+            ? 'No node agent package to build.'
+            : `Building the node agent package of ${due}.`,
+        )
+        if (without.length > 0) {
+          log(ctx, `Published without a package, not built by the train: ${without.join(', ')}.`)
+        }
+        return 0
+      }
+      case 'attach-agent': {
+        const [tag, dir] = args
+        if (tag === undefined || dir === undefined) {
+          throw new ReleaseError('attach-agent needs a tag and a directory')
+        }
+        if (gh === undefined) throw new ReleaseError('attach-agent needs a token')
+        log(ctx, `## Package of ${tag}`)
+        log(ctx)
+        try {
+          for (const line of await attachPackage(gh, tag, dir, dryRun)) log(ctx, `- ${line}`)
+        } catch (e) {
+          if (e instanceof GitHubError) throw e
+          throw new ReleaseError(e instanceof Error ? e.message : String(e))
+        }
+        return 0
+      }
       default:
-        console.error('usage: release plan|drafts|cut|bootstrap (see tooling/release/main.ts)')
+        console.error(
+          'usage: release plan|drafts|cut|bootstrap|agent-packages|attach-agent (see tooling/release/main.ts)',
+        )
         return 2
     }
   } catch (e) {

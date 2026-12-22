@@ -84,8 +84,11 @@ arbitrary software, or opening a shell.
     intermediate certificates distrusted in `crypto/x509`, which enrollment's
     certificate check reaches, and to 1.26.11 on 2026-12-05 for
     GO-2026-6859 in `net/http`, which the agent's gateway transport reaches, and to 1.26.12 on 2026-12-18
-    for GO-2026-7051 and GO-2026-7052 in `net/http`, which it reaches too). **[OPEN]** Signed packages and an SBOM do not exist yet: there
-    is no release PKI (the open supply-chain item of the
+    for GO-2026-7051 and GO-2026-7052 in `net/http`, which it reaches too). Since 2026-12-22 every release
+    carries a CycloneDX bill of materials, checksums and GitHub's
+    attestation of their origin ([versioning.md §8](../12-operations/versioning.md#8-images-and-deployment)).
+    **[OPEN]** A signature the host itself checks does not exist yet: there is
+    no release key (the open supply-chain item of the
     [G2 record](../14-roadmap/gates/2.md) §6, for the owner).
 
 ## 3. Superuser on the host
