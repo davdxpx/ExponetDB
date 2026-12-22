@@ -331,13 +331,25 @@ refused as `drift_open`, and added its own objects to the findings.
   before, nobody can
   say what it would have left otherwise (all grants of an object are one
   attribute). Such an object stays a deviation, or `expected_schema_unknown`
-  when it does not differ, until a person accepts it. An object the run removed
-  is settled, unless the run may have renamed it: another of its class (of the
-  same table, for a column or constraint) is new or changed after the run, and
-  that may be the same one with the change made outside. Objects created while
-  default privileges were changed outside are not known either. The same goes for a column
-  added behind a column that was added by hand: it keeps the later position, and
+  when it does not differ, until a person accepts it. So does a column that was
+  added behind a column added by hand: it keeps the later position, and
   positions are structure.
+- **Renames.** The schemas know objects by name. An object changed outside that
+  the run removed is settled, unless the run may have renamed it: another of its
+  class is new or changed after the run and is not as it was expected before. A
+  part of a table (column, constraint, trigger, policy, rule) can only be one of
+  the same table, one of the same name, or any when its table is gone; a function
+  keeps its arguments. The same holds when two objects exchanged their names, or
+  a new one took the old name, and the other one shows the value that was changed
+  outside. Then the schema is not known (`expected_schema_unknown`) until a
+  person accepts it, and so it is when a migration created or granted something
+  while default privileges of its schema were changed outside.
+- **Known limit [PLANNED].** What a migration copied or derived from a change
+  made outside is taken as the migration's own while the original shows the
+  deviation: `CREATE TABLE … (LIKE …)`, a partition of a table with a column
+  added by hand, a table archived under a new name whose changed attribute the
+  same migration changed once more, or that had lost a part by hand. The
+  statements of a bundle would tell; the schemas before and after it do not.
 - The worker stores the schema an operation starts from when no snapshot saw it
   before. Where one of the documents a run needs is missing, or was taken in
   another scope or version, beyond 20 runs, and after an interrupted migration

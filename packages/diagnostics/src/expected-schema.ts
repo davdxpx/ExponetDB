@@ -187,7 +187,7 @@ export function runsBehindGaps(
  * without the change made outside: the object is a conflict.
  *
  * Objects are known by name only. One that was changed outside and that the run
- * may have renamed ({@link mayBeMoved}) is `moved`: another name then has the
+ * may have renamed ({@link samePlace}) is `moved`: another name then has the
  * change made outside, and nothing shows it. One that is `gone` without that is
  * settled, whatever was changed before. Objects the run created while default
  * privileges were not as expected are `moved` too: their grants come from there.
@@ -209,8 +209,11 @@ export function carryForward(
   const entries = new Map(expected.entries.map((e) => [entryId(e), e]))
   const was = new Map(before.entries.map((e) => [entryId(e), e]))
   const is = new Map(after.entries.map((e) => [entryId(e), e]))
-  const touched = after.entries.filter((e) => was.get(entryId(e))?.hash !== e.hash)
-  const privileges = [...entries.values(), ...before.entries].some(
+  // An object that is as expected after the run hides nothing.
+  const touched = after.entries.filter(
+    (e) => was.get(entryId(e))?.hash !== e.hash && entries.get(entryId(e))?.hash !== e.hash,
+  )
+  const privileges = [...entries.values(), ...before.entries].filter(
     (e) =>
       e.class === 'default_privileges' &&
       entries.get(entryId(e))?.hash !== was.get(entryId(e))?.hash,
@@ -221,9 +224,22 @@ export function carryForward(
     const elsewhere =
       from !== undefined &&
       wanted?.hash !== from.hash &&
-      touched.some((other) => entryId(other) !== id && mayBeMoved(wanted, from, to, other))
+      touched.some(
+        (other) =>
+          entryId(other) !== id &&
+          other.class === from.class &&
+          (samePlace(from, other) || !is.has(tableOf(from))) &&
+          (to === undefined || showsDeviation(wanted, from, to, other)),
+      )
     if (elsewhere) moved.push(from)
-    if (from === undefined && to?.attributes['acl'] !== undefined && privileges) moved.push(to)
+    if (
+      to !== undefined &&
+      !sameValue(from?.attributes['acl'], to.attributes['acl']) &&
+      (from === undefined || wanted?.hash === from.hash) &&
+      privileges.some((p) => p.key[1] === '' || p.key[1] === to.key[0])
+    ) {
+      moved.push(to)
+    }
     if (from !== undefined && to === undefined) {
       if (!elsewhere) gone.add(id)
       entries.delete(id)
@@ -248,7 +264,7 @@ export function carryForward(
   }
 }
 
-/** Known by their table's name and their own; the others can go anywhere. */
+/** Known by the name of their table and their own. */
 const OF_A_TABLE: ReadonlySet<string> = new Set([
   'column',
   'constraint',
@@ -257,31 +273,35 @@ const OF_A_TABLE: ReadonlySet<string> = new Set([
   'rule',
 ])
 
+/** The {@link entryId} of the table an object is a part of; of any other object, its own. */
+function tableOf(e: CanonicalEntry): string {
+  return OF_A_TABLE.has(e.class) ? entryId({ class: 'table', key: e.key.slice(0, 2) }) : entryId(e)
+}
+
 /**
- * Whether an object that was not as expected (`from` instead of `wanted`) can be what another name
- * stands for after the run. When the run removed it, that is any other of its class the run changed
- * or created; for a part of a table, one of the same table, or of the same name if the table was
- * renamed. When something still has its name (two exchanged names), the other one must show a value
- * that was not as expected.
+ * Whether a rename can have made one object the other, their tables aside: a part of a table stays
+ * in it, or keeps its name when the table is renamed; a function keeps its arguments. Any other object can have any name.
  */
-function mayBeMoved(
+function samePlace(from: CanonicalEntry, other: CanonicalEntry): boolean {
+  if (from.class === 'function') return other.key[2] === from.key[2]
+  if (!OF_A_TABLE.has(from.class)) return true
+  return (
+    other.key[2] === from.key[2] || (other.key[0] === from.key[0] && other.key[1] === from.key[1])
+  )
+}
+
+/**
+ * Whether another object has a value after the run that this one had, was not expected to have, and
+ * has no longer: the two may have exchanged their names, or the run made this one anew.
+ */
+function showsDeviation(
   wanted: CanonicalEntry | undefined,
   from: CanonicalEntry,
-  to: CanonicalEntry | undefined,
+  to: CanonicalEntry,
   other: CanonicalEntry,
 ): boolean {
-  if (other.class !== from.class) return false
-  if (to === undefined) {
-    const [schema, table, name] = from.key
-    return (
-      !OF_A_TABLE.has(from.class) ||
-      other.key[2] === name ||
-      (other.key[0] === schema && other.key[1] === table)
-    )
-  }
-  return [
-    ...new Set([...Object.keys(from.attributes), ...Object.keys(wanted?.attributes ?? {})]),
-  ].some(
+  const names = new Set([...Object.keys(from.attributes), ...Object.keys(wanted?.attributes ?? {})])
+  return [...names].some(
     (name) =>
       !sameValue(wanted?.attributes[name], from.attributes[name]) &&
       !sameValue(to.attributes[name], from.attributes[name]) &&

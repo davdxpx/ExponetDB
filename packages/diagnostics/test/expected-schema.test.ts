@@ -237,14 +237,24 @@ describe('an expected schema carried past a gap', () => {
     expect(moved([a1, c1], [a9, c1], [c1])).toEqual([])
     // A column stays with its table, or keeps its name when the table is renamed.
     const column = (table: string, name: string) => makeEntry('column', ['public', table, name], {})
-    expect(moved([], [column('t', 'hand')], [column('t', 'other')])).toEqual(['t.hand'])
+    const [t, u] = [entry('t', 1), entry('u', 1)]
+    expect(moved([t], [t, column('t', 'hand')], [t, column('t', 'other')])).toEqual(['t.hand'])
     expect(moved([], [column('t', 'hand')], [column('u', 'hand')])).toEqual(['t.hand'])
-    expect(moved([], [column('t', 'hand')], [column('u', 'id')])).toEqual([])
+    expect(moved([t], [t, column('t', 'hand')], [t, u, column('u', 'id')])).toEqual([])
+    // Renamed together with its table.
+    expect(moved([t], [t, column('t', 'hand')], [u, column('u', 'other')])).toEqual(['t.hand'])
+    // The run brought back what was expected.
+    expect(moved([a1], [b1], [a1])).toEqual([])
     // Created while the default privileges were changed by hand.
     const granted = makeEntry('table', ['public', 'n'], { acl: ['x'] })
     const defaults = makeEntry('default_privileges', ['o', '', 'r'], { acl: ['x'] })
     expect(moved([], [defaults], [defaults, granted])).toEqual(['n'])
     expect(moved([defaults], [defaults], [defaults, granted])).toEqual([])
+    // Made anew under its name.
+    const plain = makeEntry('table', ['public', 'n'], {})
+    expect(moved([plain], [plain, defaults], [granted, defaults])).toEqual(['n'])
+    const elsewhere = makeEntry('default_privileges', ['o', 'other', 'r'], { acl: ['x'] })
+    expect(moved([], [elsewhere], [elsewhere, granted])).toEqual([])
   })
 
   it('keeps the expected entry of an object the run did not find as expected', () => {
