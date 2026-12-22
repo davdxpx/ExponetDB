@@ -283,8 +283,8 @@ made, when it is accepted and again under the operation's locks:
 - the node accepted every capability the operation needs in its last
   `hello`, otherwise `CAPABILITY_UNAVAILABLE`.
 
-The operation's tier is the cluster's derived tier; a cluster without one
-counts as production (fail closed). The plan's subject names the cluster,
+The operation's tier is the stricter of the cluster's derived and declared
+tier; a cluster without either counts as production (fail closed). The plan's subject names the cluster,
 its server, the node and the tier.
 
 ### 9.2 Observations (`node.inspect`)
@@ -301,10 +301,16 @@ node's bound key and it matches the capability's result schema; otherwise
 the operation fails and nothing is kept. The operation is verified by
 reading the observation back.
 
-Observations are the node's word, shown with their source (`agent_reported`,
-its `nr1` verified) and time; anyone with `nodes.read` reads them (`GET /nodes/{nodeId}/observations`, the latest per capability,
-cluster and arguments). They are the basis of plans (§9.3); they never decide
-anything by themselves. Heartbeats stay gateway-sourced observations (§5).
+Observations are the node's word, shown with their source (`agent_reported`, its
+`nr1` verified) and time; anyone with `nodes.read` for the node's server reads
+them (`GET /nodes/{nodeId}/observations`, the latest per capability, cluster and
+arguments). A cluster keeps its own tier here: an inspection of a cluster needs
+the permission for the cluster as well as for the server, before a repeated
+request is answered too, and the list leaves out the clusters the caller may not
+read (a request that names one is refused), as does the status of the node. Test:
+`apps/server/test/http-registry-tier.int.test.ts`. They are the basis of plans
+(§9.3); they never decide anything by themselves. Heartbeats stay gateway-sourced
+observations (§5).
 
 ### 9.3 Plans (`node.plan`)
 

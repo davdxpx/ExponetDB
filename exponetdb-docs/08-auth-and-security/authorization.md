@@ -85,14 +85,15 @@ times themselves.
   chains from the registry (`registryChains`, never from a request):
   a target (product, project, environment, target, tier), a product, a
   project, an environment (with its tier), a cluster or a server (no
-  product chain, so only `global` bindings cover them; their tier is the
-  derived tier), and a target path that is not registered yet (the subject
-  of planning `target.register`: product, project, environment and tier from
-  the slugs). A plan resolves through what it recorded at planning: a
+  product chain, so only `global` bindings cover them; a cluster is `prod`
+  when a live target on it or its declaration says so, a server when one of
+  its clusters is `prod` or has neither), and a target path that is not
+  registered yet (the subject of planning `target.register`: product,
+  project, environment and tier from the slugs). A plan resolves through what it recorded at planning: a
   registered target, else the target path it creates; an environment
   (whose current tier must equal the recorded one, else it is unresolved);
   a project or product (with the recorded tier); a cluster, where the
-  stricter of the recorded and the current derived tier governs and a
+  stricter of the recorded and the current tier governs and a
   cluster the plan registers (not existing yet) gets the empty chain that
   only `global` bindings cover. An unknown subject is unresolved
   (`NOT_FOUND`, never a hint that it exists).
@@ -153,7 +154,7 @@ engine decides; the delegation can only take away.
   recommendation adopted): an installation-wide read list shows a
   restricted grant what it covers instead of refusing the whole list, and
   never names anything else. `node.list` lists the nodes whose server the
-  grant covers (the server's derived tier; a server without a known tier
+  grant covers (the server's tier as above; a server without a known tier
   passes only an unrestricted grant); `audit.search` without a target lists
   the events whose subject names a target the grant covers and whose audit
   the identity may read (installation-wide events never); `operation.list`
@@ -455,8 +456,8 @@ Compared to the owner brief's starting list:
 
 ## 5. Tier rules
 
-- A subject's tier: target → environment tier; cluster/server/node → derived
-  maximum (registry).
+- A subject's tier: target → environment tier; cluster/server/node → the
+  maximum of targets and declarations (registry, §1).
 - A `:nonprod` scope never authorizes an action on a `prod` subject, even if the
   action "only" touches a staging database on a prod-tier cluster: database-level
   actions use the target's tier, cluster-level actions use the cluster's tier.
