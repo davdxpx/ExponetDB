@@ -465,6 +465,9 @@ describe('the self-watch', () => {
   it('a broken audit log stays an alert until a check of the whole log passes', () => {
     const broken = facts({ audit: { broken: true, provenSince: false } })
     expect(only(broken)).toMatchObject({ key: AUDIT_BROKEN_KEY, severity: 'critical' })
+    // The check that found it is not a second alert.
+    const task = { task: 'audit.verify_full', hangingForMs: null, failuresTolerated: 3 }
+    expect(codes({ ...broken, tasks: [{ ...task, failuresInARow: 5 }] })).toHaveLength(1)
     const openKeys = new Set([AUDIT_BROKEN_KEY])
     // The hourly check from the newest checkpoint passes, or fails for another reason.
     expect(evaluateWatch(facts({ openKeys }))).toEqual({ conditions: [], undecided: openKeys })

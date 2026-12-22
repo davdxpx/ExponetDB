@@ -1,8 +1,15 @@
-import { registerProcess, taskStates } from '@exponetdb/control-store'
+import {
+  claimDueTask,
+  finishTask,
+  registerProcess,
+  registerTasks,
+  taskStates,
+} from '@exponetdb/control-store'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { type JsonObject, newId, systemClock } from '@exponetdb/kernel'
 import { initPki } from '@exponetdb/nodes'
 import {
+  AUDIT_BROKEN_KEY,
   createLogger,
   evaluateWatch,
   MetricsRegistry,
@@ -34,7 +41,7 @@ import { operationsLoop } from '../src/composition/operations-loop.ts'
 import { type ObservationTasks, workerObservation } from '../src/composition/registry.ts'
 import type { RoleServices } from '../src/composition/role.ts'
 import type { Runtime } from '../src/composition/runtime.ts'
-import { nextBackupDue, readWatchFacts } from '../src/composition/self-watch.ts'
+import { nextBackupDue, ranOutUnfetched, readWatchFacts } from '../src/composition/self-watch.ts'
 import { maintenanceLoop, WORKER_TASKS } from '../src/composition/worker-tasks.ts'
 import type { ServeConfig } from '../src/config/env.ts'
 import { createPublicApp, httpMetrics } from '../src/interfaces/http/app.ts'
@@ -67,8 +74,10 @@ let kinds: readonly OperationKind[]
 let admit: DispatchAdmission
 let world: World
 let node: SimulatedNode
+const PGBACKREST_ERROR = 'helper refused (repository_unreadable): the catalog is not readable'
 /** Whether the simulated storage and archiver can be read. */
 let storageReadable = true
+let storageError = PGBACKREST_ERROR
 let archiveReadable = true
 /** Whether the agent's privileged helper answers. */
 let helperRuns = true
@@ -137,7 +146,7 @@ function answer(capability: string): JsonObject | NodeFailure {
             ],
             truncated: false,
           }
-        : new NodeFailure([], 'helper refused (repository_unreadable): the catalog is not readable')
+        : new NodeFailure([], storageError)
     default:
       throw new Error(`no answer for ${capability}`)
   }
@@ -360,6 +369,7 @@ async function deliver() {
 
 beforeEach(async () => {
   storageReadable = true
+  storageError = PGBACKREST_ERROR
   archiveReadable = true
   helperRuns = true
   node.refusing = undefined
@@ -421,6 +431,16 @@ describe('known silent failures raise an alert that says what to do', () => {
     expect((await deliver()).map((s) => s.alert.code)).toEqual(['backup_storage_unreadable'])
     // The failing list job is the same story: no second alert, however long it lasts.
     await refreshAndWatch()
+    await refreshAndWatch()
+    expect(await openCodes()).toEqual(['backup_storage_unreadable'])
+  })
+
+  it.each([
+    'helper refused (failed): restic could not read the repository',
+    "helper refused (failed): restic's snapshot list is not readable",
+  ])('a restic storage: %s', async (text) => {
+    storageReadable = false
+    storageError = text
     await refreshAndWatch()
     expect(await openCodes()).toEqual(['backup_storage_unreadable'])
   })
@@ -564,6 +584,37 @@ describe('the alarm path', () => {
     expect(message?.text).toContain('The server a<U+202E>b<U+000A>c is gone.')
   })
 
+  it('takes only a finished check of the whole audit log as proof that it is sound', async () => {
+    const full = 'audit.verify_full'
+    const process = newId('prc', Date.now())
+    const facts = async () =>
+      (
+        await readWatchFacts(worker(), {
+          watchingSinceMs: 0,
+          processNowMs: () => Date.now(),
+          tasks: [],
+        })
+      ).audit
+    const check = async (outcome: 'succeeded' | 'failed', reason: string | null) => {
+      expect(await claimDueTask(worker(), process, [full], 60)).toBe(full)
+      return () => finishTask(worker(), full, process, outcome, reason, 0)
+    }
+    await registerTasks(worker(), [full])
+    await (await check('succeeded', null))()
+    await raise({ ...condition(AUDIT_BROKEN_KEY), code: 'maintenance_failing' })
+    // The check before the alert proves nothing, nor does one that only started.
+    expect(await facts()).toEqual({ broken: false, provenSince: false })
+    const finish = await check('succeeded', null)
+    expect(await facts()).toEqual({ broken: false, provenSince: false })
+    await finish()
+    expect(await facts()).toEqual({ broken: false, provenSince: true })
+    await (await check('failed', 'hash_mismatch'))()
+    expect(await facts()).toEqual({ broken: true, provenSince: false })
+    await (await check('failed', 'task_failed'))()
+    expect(await facts()).toEqual({ broken: false, provenSince: false })
+    await (await check('succeeded', null))()
+  })
+
   it('reads the storages while a long operation runs', async () => {
     let release: () => void = () => undefined
     const long = new Promise<void>((resolve) => {
@@ -691,5 +742,27 @@ describe('when the next backup is due', () => {
     )
     // Too few backups to see a rhythm.
     expect(nextBackupDue(runs([start, start - DAY]), [])).toBe(start + 8.75 * DAY + took)
+  })
+})
+
+describe('jobs that ran out unfetched', () => {
+  const MIN = 60_000
+  const job = (createdMin: number) => ({
+    createdMs: createdMin * MIN,
+    endedMs: (createdMin + 5) * MIN,
+  })
+
+  it('count when the agent was connected all along, not when the server was away', () => {
+    expect(ranOutUnfetched([], null, 0)).toBeNull()
+    expect(ranOutUnfetched([job(100)], null, 10 * MIN)).toBe(105 * MIN)
+    // It came back after the job was made.
+    expect(ranOutUnfetched([job(100), job(95)], null, 104 * MIN)).toBeNull()
+    // It finished another job meanwhile.
+    expect(ranOutUnfetched([job(100)], 103 * MIN, 10 * MIN)).toBeNull()
+  })
+
+  it('count for an agent that connects again and again and never fetches', () => {
+    const lasting = [job(115), job(110), job(105), job(100)]
+    expect(ranOutUnfetched(lasting, null, 119 * MIN)).toBe(120 * MIN)
   })
 })

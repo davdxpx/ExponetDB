@@ -118,6 +118,9 @@ function mountsOf(value: unknown): MountFacts[] {
   )
 }
 
+/** Jobs that ran out unfetched over more than this are no single outage. */
+const RAN_OUT_LASTINGLY_MS = 12 * 60_000
+
 /** How many finished jobs of a node are looked at: some hours of the automatic ones. */
 const NEWEST_JOBS = 120
 
@@ -167,9 +170,6 @@ async function readNodes(q: Queryable): Promise<NodeFacts[]> {
     const newestCompleted = completed[0] === undefined ? null : ms(completed[0], 'ended')
     const hello = msOrNull(row, 'hello')
     const neverFetched = (j: Row) => j.text('state') === 'expired' && !j.bool('fetched')
-    // A job that ran out while the server was away says nothing about the agent that is back.
-    const unfetched = own.find((j) => neverFetched(j) && hello !== null && hello < ms(j, 'created'))
-    const unfetchedMs = unfetched === undefined ? null : ms(unfetched, 'ended')
     const skew = row.json('skew')
     return {
       nodeId,
@@ -184,15 +184,40 @@ async function readNodes(q: Queryable): Promise<NodeFacts[]> {
       mounts: mountsOf(row.json('mounts')),
       newestStatement: statement === undefined ? null : jobFacts(statement),
       waitingJobSinceMs: msOrNull(row, 'waiting'),
-      expiredUnfetchedMs:
-        unfetched !== undefined &&
-        (newestCompleted === null || newestCompleted < ms(unfetched, 'created'))
-          ? unfetchedMs
-          : null,
+      expiredUnfetchedMs: ranOutUnfetched(
+        own
+          .filter((j) => neverFetched(j))
+          .map((j) => ({ createdMs: ms(j, 'created'), endedMs: ms(j, 'ended') })),
+        newestCompleted,
+        hello,
+      ),
       jobRunning: row.bool('running'),
       automatic: automaticRuns(own.filter((j) => !neverFetched(j))),
     }
   })
+}
+
+/**
+ * When a job last ran out without the agent fetching it although it could have; null for none.
+ * One that finished after such a job was created shows that the agent fetched then, and a job that ran
+ * out while the server was away says nothing about the agent that is back. But jobs are only made
+ * for a server that answers: when they run out for long, it was not away, and its agent connects
+ * again and again and never fetches.
+ */
+export function ranOutUnfetched(
+  newestFirst: readonly { readonly createdMs: number; readonly endedMs: number }[],
+  newestCompletedMs: number | null,
+  lastHelloMs: number | null,
+): number | null {
+  const open = newestFirst.filter(
+    (j) => newestCompletedMs === null || newestCompletedMs < j.createdMs,
+  )
+  const newest = open[0]
+  const oldest = open.at(-1)
+  if (newest === undefined || oldest === undefined) return null
+  if (newest.endedMs - oldest.endedMs > RAN_OUT_LASTINGLY_MS) return newest.endedMs
+  const connected = open.find((j) => lastHelloMs !== null && lastHelloMs < j.createdMs)
+  return connected?.endedMs ?? null
 }
 
 function jobFacts(row: Row): JobFacts {
@@ -233,6 +258,10 @@ function automaticRuns(newestFirst: readonly Row[]): CapabilityRunFacts[] {
   })
 }
 
+/** What the agent says when the storage itself could not be read (agent/node helper ops_backup.go). */
+const STORAGE_ANSWER =
+  '^helper refused [(]((repository_unreadable|repository_missing)[)]: |failed[)]: restic(.s snapshot list is not readable| could not read the repository))'
+
 async function readRepositories(q: Queryable): Promise<RepositoryFacts[]> {
   const { rows } = await q.query(
     'self_watch.repositories',
@@ -264,8 +293,8 @@ async function readRepositories(q: Queryable): Promise<RepositoryFacts[]> {
                  OR EXISTS (SELECT FROM nodes.jobs j
                              WHERE j.job_id = x.job_id AND j.state = 'completed'
                                AND j.node_signature_valid
-                               AND (j.outcome = 'succeeded' OR j.outcome = 'failed' AND j.completion ->> 'outputExcerpt'
-                                    ~ '^helper refused \\((repository_unreadable|repository_missing)\\): ')))
+                               AND (EXISTS (SELECT FROM nodes.observations o WHERE o.job_id = j.job_id)
+                                    OR (j.outcome = 'failed' AND j.completion ->> 'outputExcerpt' ~ '${STORAGE_ANSWER}'))))
           ORDER BY x.observed_at DESC LIMIT 1) a ON true
       WHERE r.state <> 'retired' AND r.ownership <> 'external' AND c.state <> 'retired'
       ORDER BY r.repository_id LIMIT 500`,
@@ -400,6 +429,8 @@ async function readAudit(q: Queryable): Promise<WatchFacts['audit']> {
     'self_watch.audit',
     `SELECT coalesce(bool_or(t.last_outcome = 'failed' AND t.last_reason = ANY ($1::text[])), false) AS broken,
             coalesce(bool_or(t.task = 'audit.verify_full' AND t.last_outcome = 'succeeded'
+              -- A check that only started still shows the outcome of the one before.
+              AND t.lease_owner IS NULL AND t.last_finished_at >= t.last_started_at
               AND t.last_started_at > (SELECT a.opened_at FROM notify.alerts a
                                         WHERE a.state = 'open' AND a.dedup_key = $2)), false) AS proven
        FROM control.maintenance_tasks t WHERE t.task IN ('audit.verify_incremental', 'audit.verify_full')`,

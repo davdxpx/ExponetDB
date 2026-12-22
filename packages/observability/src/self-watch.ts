@@ -710,6 +710,8 @@ export function evaluateWatch(facts: WatchFacts): WatchEvaluation {
     undecided.add(AUDIT_BROKEN_KEY)
   }
   for (const task of facts.tasks) {
+    // The check that found the damage works: the damage is the alert.
+    if (facts.audit.broken && task.task.startsWith('audit.verify')) continue
     const failed = task.failuresInARow >= task.failuresTolerated
     if (!failed && task.hangingForMs === null) continue
     out.push({
