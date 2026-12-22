@@ -1,4 +1,9 @@
-import { type CanonicalDocument, type CanonicalEntry, makeEntry } from '@exponetdb/postgres'
+import {
+  type CanonicalDocument,
+  type CanonicalEntry,
+  entryId,
+  makeEntry,
+} from '@exponetdb/postgres'
 import { describe, expect, it } from 'vitest'
 import {
   type AppliedMigration,
@@ -245,6 +250,24 @@ describe('an expected schema carried past a gap', () => {
     expect(moved([t], [t, column('t', 'hand')], [u, column('u', 'other')])).toEqual(['t.hand'])
     // The run brought back what was expected.
     expect(moved([a1], [b1], [a1])).toEqual([])
+    // Archived and made anew, also when the part got a new name with its table.
+    const fk = (table: string, name: string, definition: string) =>
+      makeEntry('constraint', ['public', table, name], { definition })
+    expect(
+      moved(
+        [t, fk('t', 'fk', 'x')],
+        [t, fk('t', 'fk', 'by hand')],
+        [t, u, fk('t', 'fk', 'x'), fk('u', 'u_fk', 'by hand')],
+      ),
+    ).toEqual(['t.fk'])
+    // A conflict that looks as expected again is still one when the object is renamed.
+    const open = carryForward(
+      { ...doc({}), entries: [a1] },
+      { ...doc({}), entries: [a1] },
+      { ...doc({}), entries: [b1] },
+      new Set([entryId(a1)]),
+    )
+    expect([open.moved.length, open.gone.size]).toEqual([1, 0])
     // Created while the default privileges were changed by hand.
     const granted = makeEntry('table', ['public', 'n'], { acl: ['x'] })
     const defaults = makeEntry('default_privileges', ['o', '', 'r'], { acl: ['x'] })
@@ -253,6 +276,11 @@ describe('an expected schema carried past a gap', () => {
     // Made anew under its name.
     const plain = makeEntry('table', ['public', 'n'], {})
     expect(moved([plain], [plain, defaults], [granted, defaults])).toEqual(['n'])
+    const view = (sql: string, acl: string) =>
+      makeEntry('view', ['public', 'v'], { sql, acl: [acl] })
+    expect(
+      moved([view('1', 'a')], [view('by hand', 'a'), defaults], [view('1', 'x'), defaults]),
+    ).toEqual(['v'])
     const elsewhere = makeEntry('default_privileges', ['o', 'other', 'r'], { acl: ['x'] })
     expect(moved([], [elsewhere], [elsewhere, granted])).toEqual([])
   })

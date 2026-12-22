@@ -196,6 +196,8 @@ export function carryForward(
   expected: CanonicalDocument,
   before: CanonicalDocument,
   after: CanonicalDocument,
+  /** The {@link entryId}s of earlier conflicts: what is expected of these objects is not known. */
+  open: ReadonlySet<string> = new Set(),
 ): {
   readonly document: CanonicalDocument
   readonly conflicts: readonly ObjectRef[]
@@ -223,19 +225,24 @@ export function carryForward(
     if (from?.hash === to?.hash) continue
     const elsewhere =
       from !== undefined &&
-      wanted?.hash !== from.hash &&
-      touched.some(
-        (other) =>
-          entryId(other) !== id &&
-          other.class === from.class &&
-          (samePlace(from, other) || !is.has(tableOf(from))) &&
-          (to === undefined || showsDeviation(wanted, from, to, other)),
-      )
+      (wanted?.hash !== from.hash || open.has(id)) &&
+      touched.some((other) => {
+        if (entryId(other) === id || other.class !== from.class) return false
+        // Something still has the old name: made anew while this one got a new name, or exchanged.
+        if (to !== undefined && was.has(entryId(other))) {
+          return showsDeviation(wanted, from, to, other)
+        }
+        return (
+          samePlace(from, other) ||
+          !is.has(tableOf(from)) ||
+          (to !== undefined && !was.has(tableOf(other)))
+        )
+      })
     if (elsewhere) moved.push(from)
     if (
       to !== undefined &&
       !sameValue(from?.attributes['acl'], to.attributes['acl']) &&
-      (from === undefined || wanted?.hash === from.hash) &&
+      (from === undefined || sameValue(wanted?.attributes['acl'], from.attributes['acl'])) &&
       privileges.some((p) => p.key[1] === '' || p.key[1] === to.key[0])
     ) {
       moved.push(to)
@@ -280,10 +287,9 @@ function tableOf(e: CanonicalEntry): string {
 
 /**
  * Whether a rename can have made one object the other, their tables aside: a part of a table stays
- * in it, or keeps its name when the table is renamed; a function keeps its arguments. Any other object can have any name.
+ * in it, or keeps its name when the table is renamed. Any other object can have any name.
  */
 function samePlace(from: CanonicalEntry, other: CanonicalEntry): boolean {
-  if (from.class === 'function') return other.key[2] === from.key[2]
   if (!OF_A_TABLE.has(from.class)) return true
   return (
     other.key[2] === from.key[2] || (other.key[0] === from.key[0] && other.key[1] === from.key[1])
@@ -292,7 +298,7 @@ function samePlace(from: CanonicalEntry, other: CanonicalEntry): boolean {
 
 /**
  * Whether another object has a value after the run that this one had, was not expected to have, and
- * has no longer: the two may have exchanged their names, or the run made this one anew.
+ * has no longer: the two may have exchanged their names.
  */
 function showsDeviation(
   wanted: CanonicalEntry | undefined,
@@ -397,7 +403,7 @@ export async function expectedDocument(
       whole = false
       continue
     }
-    const carried = carryForward(document, before, after)
+    const carried = carryForward(document, before, after, new Set(conflicts.map(entryId)))
     document = carried.document
     moved.push(...carried.moved)
     conflicts = [...conflicts.filter((c) => !carried.gone.has(entryId(c))), ...carried.conflicts]
