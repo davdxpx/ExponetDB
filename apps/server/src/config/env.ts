@@ -22,6 +22,7 @@ export type Program =
   | 'readonly_store'
   | 'auth_operator'
   | 'node_pki'
+  | 'restore_check'
 
 type Spec = { readonly programs: readonly Program[] }
 const ROLES: readonly Program[] = ['serve', 'worker', 'gateway']
@@ -62,8 +63,11 @@ const VARIABLES: Readonly<Record<string, Spec>> = {
     ],
   },
   EXPONETDB_INSTALLATION_ID: { programs: ROLES },
-  EXPONETDB_KEYRING: { programs: [...ROLES, 'keyring', 'node_pki'] },
-  EXPONETDB_KEYRING_FILE: { programs: [...ROLES, 'keyring', 'node_pki'] },
+  EXPONETDB_KEYRING: { programs: [...ROLES, 'keyring', 'node_pki', 'restore_check'] },
+  EXPONETDB_KEYRING_FILE: { programs: [...ROLES, 'keyring', 'node_pki', 'restore_check'] },
+  // Two throwaway servers of `control-store check-restore`; never a running Control Store.
+  EXPONETDB_RESTORED_STORE_URL: { programs: ['restore_check'] },
+  EXPONETDB_REFERENCE_STORE_URL: { programs: ['restore_check'] },
   EXPONETDB_LISTEN: { programs: ['serve'] },
   EXPONETDB_PUBLIC_URL: { programs: ['serve', 'auth_operator'] },
   EXPONETDB_WEBAUTHN_RP_ID: { programs: ['serve', 'auth_operator'] },
@@ -706,6 +710,36 @@ export function keyringCommandConfig(env: Env): StoreConfig & { keyringEnv: Env 
   return r.done({
     ...base,
     ...storeConnection(r),
+    keyringEnv: {
+      EXPONETDB_KEYRING: r.raw('EXPONETDB_KEYRING'),
+      EXPONETDB_KEYRING_FILE: r.raw('EXPONETDB_KEYRING_FILE'),
+    },
+  })
+}
+
+export interface RestoreCheckConfig {
+  readonly restoredUrl: string
+  readonly referenceUrl: string
+  readonly keyringEnv: Env
+}
+
+/**
+ * `exponetdb control-store check-restore`: two throwaway servers and the keyring. It has its own
+ * variables and no other command's `EXPONETDB_CONTROL_STORE_URL`, so the environment of a running role can
+ * never point it at the live store.
+ */
+export function restoreCheckConfig(env: Env): RestoreCheckConfig {
+  const r = new Reader(env, 'restore_check')
+  const url = (name: string): string => {
+    const value = r.required(name) ?? ''
+    if (value !== '' && !/^postgres(?:ql)?:\/\/[^/@]+@[^/@]+\//.test(value)) {
+      r.invalid(name)
+    }
+    return value
+  }
+  return r.done({
+    restoredUrl: url('EXPONETDB_RESTORED_STORE_URL'),
+    referenceUrl: url('EXPONETDB_REFERENCE_STORE_URL'),
     keyringEnv: {
       EXPONETDB_KEYRING: r.raw('EXPONETDB_KEYRING'),
       EXPONETDB_KEYRING_FILE: r.raw('EXPONETDB_KEYRING_FILE'),
