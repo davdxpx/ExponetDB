@@ -141,7 +141,7 @@ describe('createKeys', () => {
   it('never replaces a key', () => {
     github.policies = [{ name: 'main' }]
     github.secret = 'old'
-    expect(() => createKeys({ root, gh: github.run, offlineKey })).toThrow(/does not\. Update/)
+    expect(() => createKeys({ root, gh: github.run, offlineKey })).toThrow(/lists no key\. Update/)
     expect(github.secret).toBe('old')
 
     mkdirSync(join(publicFile(), '..'), { recursive: true })
@@ -160,6 +160,19 @@ describe('createKeys', () => {
     expect(existsSync(publicFile())).toBe(false)
     github.setFails = undefined
     expect(createKeys({ root, gh: github.run, offlineKey })).toHaveLength(2)
+  })
+
+  it('replaces the empty list of keys and puts it back when it fails', () => {
+    const empty = '{"schema":"exponetdb.agent-release-keys/v1","keys":[]}\r\n'
+    mkdirSync(join(publicFile(), '..'), { recursive: true })
+    writeFileSync(publicFile(), empty)
+    checkSetup({ root, gh: github.run })
+    github.setFails = 'before'
+    expect(() => createKeys({ root, gh: github.run, offlineKey })).toThrow('set failed')
+    expect(readFileSync(publicFile(), 'utf8')).toBe(empty)
+    github.setFails = undefined
+    const keys = createKeys({ root, gh: github.run, offlineKey })
+    expect(JSON.parse(readFileSync(publicFile(), 'utf8')).keys).toEqual(keys)
   })
 
   it('never deletes a file another run created meanwhile', () => {

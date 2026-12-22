@@ -220,10 +220,22 @@ export interface SetupOptions {
 }
 
 const START_AGAIN = `gh secret delete ${SECRET_NAME} --env ${ENVIRONMENT} --repo ${REPO}`
+const RESTORE_PUBLIC = `git restore --source=origin/main --staged --worktree -- ${PUBLIC_KEYS_FILE}`
+
+/** Whether the file of public keys lists a key; one that cannot be read counts as a key. */
+function hasPublicKeys(path: string): boolean {
+  if (!existsSync(path)) return false
+  try {
+    const keys = json(readFileSync(path, 'utf8'), 'public keys')['keys']
+    return !Array.isArray(keys) || keys.length > 0
+  } catch {
+    return true
+  }
+}
 
 /** Reads only: whether the keys can be created now. */
 export function checkSetup({ root, gh }: SetupOptions): void {
-  const hasPublic = existsSync(join(root, PUBLIC_KEYS_FILE))
+  const hasPublic = hasPublicKeys(join(root, PUBLIC_KEYS_FILE))
   const hasEnvironment = environmentExists(gh)
   const hasSecret = hasEnvironment && secretExists(gh)
   if (hasPublic && hasSecret) {
@@ -231,12 +243,12 @@ export function checkSetup({ root, gh }: SetupOptions): void {
   }
   if (hasPublic) {
     throw new KeySetupError(
-      `an earlier run did not finish: ${PUBLIC_KEYS_FILE} exists, but GitHub has no secret ${SECRET_NAME}. Unless that file is on main already, delete it and the offline key file of that run, then start again`,
+      `an earlier run did not finish: ${PUBLIC_KEYS_FILE} lists keys, but GitHub has no secret ${SECRET_NAME}. Unless these keys are on main already, run: ${RESTORE_PUBLIC}, delete the offline key file of that run and start again`,
     )
   }
   if (hasSecret) {
     throw new KeySetupError(
-      `the secret ${SECRET_NAME} exists, but ${PUBLIC_KEYS_FILE} does not. Update this checkout first. If main has no such file either, start again after: ${START_AGAIN}`,
+      `the secret ${SECRET_NAME} exists, but ${PUBLIC_KEYS_FILE} lists no key. Update this checkout first. If main lists none either, start again after: ${START_AGAIN}`,
     )
   }
   if (hasEnvironment) {
@@ -278,9 +290,12 @@ export function createKeys(options: SetupOptions & { offlineKey: string }): Publ
     { keyId: keyId(offline.publicKey), use: 'offline', publicKey: offline.publicKey },
   ]
   const publicPath = join(root, PUBLIC_KEYS_FILE)
+  // The empty list the repository starts with; a failure puts it back.
+  const empty = existsSync(publicPath) ? readFileSync(publicPath) : undefined
   const written: string[] = []
   const undo = (): string => {
     const left: string[] = []
+    let restore = ''
     for (const path of written) {
       try {
         rmSync(path, { force: true })
@@ -288,7 +303,14 @@ export function createKeys(options: SetupOptions & { offlineKey: string }): Publ
         left.push(path)
       }
     }
-    return left.length === 0 ? '' : `; delete by hand: ${left.join(', ')}`
+    if (empty !== undefined && !existsSync(publicPath)) {
+      try {
+        writeFileSync(publicPath, empty)
+      } catch {
+        restore = `; put back the public keys file: ${RESTORE_PUBLIC}`
+      }
+    }
+    return `${left.length === 0 ? '' : `; delete by hand: ${left.join(', ')}`}${restore}`
   }
   const failed = (error: unknown): KeySetupError =>
     new KeySetupError(`${error instanceof Error ? error.message : 'failed'}${undo()}`)
@@ -314,6 +336,10 @@ export function createKeys(options: SetupOptions & { offlineKey: string }): Publ
       written,
     )
     mkdirSync(dirname(publicPath), { recursive: true })
+    if (hasPublicKeys(publicPath)) {
+      throw new KeySetupError(`${PUBLIC_KEYS_FILE} was changed meanwhile`)
+    }
+    rmSync(publicPath, { force: true })
     writeNew(
       publicPath,
       `${JSON.stringify({ schema: 'exponetdb.agent-release-keys/v1', keys }, null, 2)}\n`,
@@ -347,12 +373,12 @@ export function createKeys(options: SetupOptions & { offlineKey: string }): Publ
   }
   if (!accepted || listed !== true) {
     throw new KeySetupError(
-      `it is not certain that GitHub stored the key. Both files are kept. To start again, delete them and run (an answer "not found" is fine): ${START_AGAIN}`,
+      `it is not certain that GitHub stored the key. Both files are kept. To start again, delete the offline key file, run: ${RESTORE_PUBLIC}, then (an answer "not found" is fine): ${START_AGAIN}`,
     )
   }
   if (!filesHold(offlinePath, publicPath, keys)) {
     throw new KeySetupError(
-      `GitHub has the first key, but a key file is gone or changed. Do not use these keys. Delete both files and run: ${START_AGAIN}`,
+      `GitHub has the first key, but a key file is gone or changed. Do not use these keys. Delete the offline key file and run: ${RESTORE_PUBLIC}, then: ${START_AGAIN}`,
     )
   }
   return keys
