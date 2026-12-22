@@ -22,8 +22,12 @@ const Databases = `FROM pg_catalog.pg_database
 // Roles selects the roles of the cluster without the built-in ones.
 const Roles = `FROM pg_catalog.pg_authid WHERE rolname !~ '^pg_'`
 
-// NextTransactionID is the cluster's next transaction id with its epoch.
-const NextTransactionID = `pg_catalog.pg_snapshot_xmax(pg_catalog.pg_current_snapshot())::pg_catalog.text::pg_catalog.int8`
+const snapshotEnd = `pg_catalog.pg_snapshot_xmax(pg_catalog.pg_current_snapshot())::pg_catalog.text::pg_catalog.int8`
+
+// NextTransactionID is the cluster's next transaction id with its epoch, the
+// one age() counts from. A snapshot ends after the last completed transaction;
+// those that are still open come on top.
+const NextTransactionID = `(` + snapshotEnd + ` + pg_catalog.age((` + snapshotEnd + ` % 4294967296)::pg_catalog.text::pg_catalog.xid))`
 
 const (
 	// MaxDatabases is the contract's RESTORE_CENSUS_DATABASES.

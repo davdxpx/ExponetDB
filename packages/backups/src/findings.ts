@@ -112,6 +112,8 @@ export async function maintainDrillFindings(
     `SELECT c.cluster_id,
             (SELECT (p.body ->> 'drillCadenceDays')::int FROM backups.policies p
               WHERE p.cluster_id = c.cluster_id AND p.state = 'active') AS cadence_days,
+            EXISTS (SELECT FROM backups.repositories r WHERE r.cluster_id = c.cluster_id
+                      AND r.state <> 'retired' AND r.engine = 'pgbackrest') AS drillable,
             (SELECT max(d.finished_at) FROM backups.drills d
               WHERE d.cluster_id = c.cluster_id AND d.mode = 'control_plane' AND d.outcome = 'passed'
                 AND ${DRILL_COUNTED}) AS last_passed_at,
@@ -136,7 +138,11 @@ export async function maintainDrillFindings(
     const wanted = drillFindings(
       {
         clusterId,
-        cadenceDays: expectedCadence(row.intOrNull('cadence_days'), scheduled),
+        cadenceDays: expectedCadence(
+          row.intOrNull('cadence_days'),
+          // Only what the schedule can drill is expected to be drilled by it.
+          scheduled && row.json('drillable') === true,
+        ),
         lastPassedAt: row.dateOrNull('last_passed_at'),
         lastFailedAfterPass: row.textOrNull('newest_outcome') === 'failed',
         scratchLeft: row.int('scratch_left'),

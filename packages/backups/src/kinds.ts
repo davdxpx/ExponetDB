@@ -1485,7 +1485,37 @@ abstract class RestoreRunKind extends RunKind {
         },
       }
     }
+    if (ctx.plan.actor.kind === 'system' && !(await this.#roomToSpare(c, p))) {
+      return {
+        refused: {
+          outcome: 'not_applied',
+          errorCode: 'RESTORE_SOURCE_INVALID',
+          detail: { refusals: ['space_insufficient'] },
+        },
+      }
+    }
     return { facts: { port: p['port'] } }
+  }
+
+  /**
+   * A drill nobody watches starts only with twice the cluster's size free. The node asks for the
+   * chosen backup and a tenth; the replay grows an old backup to today's size, and the running
+   * cluster may live on the same volume. Without a known size it does not start.
+   */
+  async #roomToSpare(c: Body, prepared: JsonObject): Promise<boolean> {
+    const { rows } = await this.d.store.query(
+      'backups.kind.drill.size',
+      `SELECT max(size_bytes) AS size FROM backups.catalog
+        WHERE repository_id = $1 AND state = 'succeeded' AND divergence = 'none'`,
+      [c.text('repositoryId')],
+    )
+    const required = prepared['spaceRequiredBytes']
+    const size = Math.max(
+      rows[0]?.intOrNull('size') ?? 0,
+      typeof required === 'number' ? required : 0,
+    )
+    const available = prepared['spaceAvailableBytes']
+    return size > 0 && typeof available === 'number' && available >= 2 * size
   }
 
   protected override async begin(
@@ -1618,15 +1648,17 @@ abstract class RestoreRunKind extends RunKind {
         unread: `the source cluster could not be counted (${nodeFailureReason(end) ?? 'node_failed'})`,
       })
     } catch (error) {
-      if (!(error instanceof NodeError)) throw error
-      const reason = error.details?.['reason']
+      // Whatever kept the source from being read, the restored copy is still judged by its own
+      // count and still discarded.
+      const code = error instanceof NodeError ? error.code.toLowerCase() : 'internal_error'
+      const reason = error instanceof NodeError ? error.details?.['reason'] : undefined
       return compareWithSource(census, undefined, {
         host,
         observedAt: at(),
         unread:
           reason === 'capability_unsupported'
             ? 'the node agent of the source cluster cannot count it; update the agent'
-            : `the source cluster could not be asked (${typeof reason === 'string' ? reason : error.code.toLowerCase()})`,
+            : `the source cluster could not be asked (${typeof reason === 'string' ? reason : code})`,
       })
     }
   }

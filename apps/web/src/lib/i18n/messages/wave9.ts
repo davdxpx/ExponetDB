@@ -519,7 +519,7 @@ export const wave9Messages = {
   'wave9.list.drill.rtoNone': 'Not measured',
   'wave9.list.drill.notCounted': 'Not counted',
   'wave9.list.drill.source': 'Source then: {tables} tables, about {rows} rows',
-  'wave9.list.drill.compared.passed': 'Matches the source cluster',
+  'wave9.list.drill.compared.passed': 'No less than the source cluster held',
   'wave9.list.drill.compared.failed': 'Less than the source cluster held',
   'wave9.list.drill.compared.notRun': 'Not compared with the source cluster',
   'wave9.list.drill.sameServer':

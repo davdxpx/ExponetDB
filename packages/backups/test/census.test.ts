@@ -139,12 +139,16 @@ describe('the restored cluster against its source', () => {
     ['a role', source([of('app')], { rolesBefore: 4 }), 'roles: 3 restored, 4 expected'],
     ['a database', source([of('app'), of('gone')]), 'gone: not restored'],
     [
-      'most rows',
-      source([of('app', { estimatedRowsBefore: 9000 })]),
-      'app rows: 3400 restored, about 9000 in the source',
+      'every row',
+      source([of('app'), of('small', { tablesBefore: 2, estimatedRowsBefore: 9000 })]),
+      'small rows: none restored, about 9000 in the source',
     ],
   ])('fails when %s is missing', (_what, s, detail) => {
     expect(compare(s)).toMatchObject({ outcome: 'failed', detail })
+  })
+
+  it('never takes the growth of an old table for a loss', () => {
+    expect(compare(source([of('app', { estimatedRowsBefore: 900_000 })])).outcome).toBe('passed')
   })
 
   it('takes a small estimate for what it is', () => {

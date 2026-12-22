@@ -91,7 +91,7 @@ func censusDatabase(ctx context.Context, open func(string) (*pgwire.Conn, error)
 		SELECT %s AS before,
 			(SELECT count(*) FROM pg_catalog.aclexplode(c.relacl)) AS grants,
 			CASE WHEN c.relkind = 'r' AND c.relpersistence = 'p' THEN
-				greatest(c.reltuples::pg_catalog.int8, pg_catalog.pg_stat_get_live_tuples(c.oid), 0) ELSE 0 END AS rows,
+				CASE WHEN c.reltuples > 0 THEN c.reltuples::pg_catalog.int8 ELSE pg_catalog.pg_stat_get_live_tuples(c.oid) END ELSE 0 END AS rows,
 			c.oid %s)
 		SELECT count(*) AS tables, count(*) FILTER (WHERE before) AS tables_before,
 			coalesce(sum(rows), 0)::pg_catalog.int8 AS rows, coalesce(sum(rows) FILTER (WHERE before), 0)::pg_catalog.int8 AS rows_before,

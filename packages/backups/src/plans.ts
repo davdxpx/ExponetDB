@@ -90,7 +90,7 @@ async function liveCluster(tx: Tx, clusterId: string) {
 }
 
 /** The node that serves an agent-managed cluster, with its mapping; refusals in the catalog's codes. */
-async function nodeFor(
+export async function nodeFor(
   tx: Tx,
   clusterId: string,
   nowMs: number,
@@ -347,7 +347,7 @@ export async function planPolicySet(
     analysis: {
       schedules: body.schedules.length,
       effect:
-        'A new policy revision: schedules, retention, objectives and drill cadence. The objectives and the drill cadence drive the protection state and its findings; ExponetDB starts no scheduled run in this wave (the host keeps its own timers), so the schedules are recorded intent.',
+        'A new policy revision: schedules, retention, objectives and drill cadence. The objectives and the drill cadence drive the protection state and its findings; ExponetDB starts no scheduled backup (the host keeps its own timers), so the schedules are recorded intent; restore drills run every week by themselves where restores are activated.',
     },
   })
 }

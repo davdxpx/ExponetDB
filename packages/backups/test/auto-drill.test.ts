@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type DrillFacts, drillDue, drillTurn } from '../src/auto-drill.ts'
+import { type DrillFacts, drillDue, drillTurn, verificationDue } from '../src/auto-drill.ts'
 
 const NIGHT = Date.parse('2026-12-22T01:00:00Z')
 const HOUR = 3_600_000
@@ -7,12 +7,13 @@ const DAY = 24 * HOUR
 const facts = (over: Partial<DrillFacts> = {}): DrillFacts => ({
   lastProvenAt: null,
   attempts: [],
-  busy: false,
   cadenceDays: 30,
   ...over,
 })
 const ago = (ms: number) => new Date(NIGHT - ms)
-const drill = (ms: number) => ({ kind: 'drill', at: ago(ms) }) as const
+const drill = (ms: number) => ({ kind: 'drill', repositoryId: 'a', at: ago(ms) }) as const
+const verify = (ms: number, repositoryId = 'a') =>
+  ({ kind: 'verify', repositoryId, at: ago(ms) }) as const
 
 describe('when the drill that runs by itself is due', () => {
   it('runs for a cluster nothing ever proved, at night only', () => {
@@ -42,9 +43,16 @@ describe('when the drill that runs by itself is due', () => {
     expect(drillDue(facts(proven), NIGHT)).toBe(true)
   })
 
-  it('never starts beside another backup or restore, and a verification is no attempt', () => {
-    expect(drillDue(facts({ busy: true }), NIGHT)).toBe(false)
-    expect(drillDue(facts({ attempts: [{ kind: 'verify', at: ago(HOUR) }] }), NIGHT)).toBe(true)
+  it('verifies a repository once a day and three times a week at most, each on its own', () => {
+    expect(verificationDue([], 'a', NIGHT)).toBe(true)
+    expect(verificationDue([verify(3 * HOUR)], 'a', NIGHT)).toBe(false)
+    expect(verificationDue([verify(3 * HOUR)], 'b', NIGHT)).toBe(true)
+    expect(verificationDue([verify(DAY), verify(2 * DAY)], 'a', NIGHT)).toBe(true)
+    // No drill ever followed: not one more checksum read of a whole backup every night.
+    const three = [verify(DAY), verify(2 * DAY), verify(3 * DAY)]
+    expect(verificationDue(three, 'a', NIGHT)).toBe(false)
+    // A verification is no attempt of a drill.
+    expect(drillDue(facts({ attempts: three }), NIGHT)).toBe(true)
   })
 
   it('takes the newest backup, a random point and an older backup in turn', () => {

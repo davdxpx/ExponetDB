@@ -1,16 +1,16 @@
-import {
-  type ControlStore,
-  EXDB_LOCK_NAMESPACE,
-  lockKey2,
-  type Row,
-  type Tx,
-} from '@exponetdb/control-store'
+import { type ControlStore, EXDB_LOCK_NAMESPACE, lockKey2, type Tx } from '@exponetdb/control-store'
 import { isJsonObject } from '@exponetdb/kernel'
 import { acceptPlan, type PlanRecord, WORKER_ACTOR } from '@exponetdb/operations'
 import { type RegistryAcceptContext, registryAcceptDependencies } from '@exponetdb/registry'
 import { DRILL_COUNTED } from './census.ts'
 import { BackupError } from './errors.ts'
-import { type BackupPlanContext, planBackupVerify, planDrill } from './plans.ts'
+import {
+  type BackupPlanContext,
+  nodeFor,
+  planBackupVerify,
+  planDrill,
+  RUN_CAPABILITIES,
+} from './plans.ts'
 
 /**
  * The drill that runs by itself (restore.md §6): every week the worker
@@ -30,23 +30,27 @@ export const DRILL_RETRY_MS = 20 * HOUR
 export const DRILL_ATTEMPTS_PER_WEEK = 3
 /** Drills start in these hours (UTC), when the host has the least other work. */
 export const DRILL_HOURS = { from: 0, to: 5 } as const
-/** A verification older than this is made again before the drill. */
+/** A repository without a backup verified within this time gets a verification before the drill. */
 const VERIFIED_WITHIN_MS = 7 * DAY
 
 export interface DrillFacts {
   /** The last counted drill that passed, whoever started it. */
   readonly lastProvenAt: Date | null
   /** Drills and verifications the system started, newest first. */
-  readonly attempts: readonly { readonly kind: 'drill' | 'verify'; readonly at: Date }[]
-  /** An operation of the cluster's backups that is not over. */
-  readonly busy: boolean
+  readonly attempts: readonly DrillAttempt[]
   readonly cadenceDays: number | null
+}
+
+export interface DrillAttempt {
+  readonly kind: 'drill' | 'verify'
+  readonly repositoryId: string
+  readonly at: Date
 }
 
 /** Whether a cluster's drill is due now. Pure. */
 export function drillDue(f: DrillFacts, nowMs: number): boolean {
   const hour = new Date(nowMs).getUTCHours()
-  if (f.busy || hour < DRILL_HOURS.from || hour >= DRILL_HOURS.to) return false
+  if (hour < DRILL_HOURS.from || hour >= DRILL_HOURS.to) return false
   // A policy may ask for drills more often than weekly, never less.
   const every = Math.min(DRILL_EVERY_MS, ((f.cadenceDays ?? 7) - 0.5) * DAY)
   if (f.lastProvenAt !== null && nowMs - f.lastProvenAt.getTime() < every) return false
@@ -59,6 +63,25 @@ export function drillDue(f: DrillFacts, nowMs: number): boolean {
       (f.lastProvenAt === null || a.at.getTime() > f.lastProvenAt.getTime()),
   )
   return attempts.length < DRILL_ATTEMPTS_PER_WEEK
+}
+
+/**
+ * Whether a repository without a freshly verified backup gets a verification now: at most one in
+ * a day and three in a week, so a drill that never follows is not a nightly read of a backup. Pure.
+ */
+export function verificationDue(
+  attempts: readonly DrillAttempt[],
+  repositoryId: string,
+  nowMs: number,
+): boolean {
+  const own = attempts.filter(
+    (a) =>
+      a.kind === 'verify' && a.repositoryId === repositoryId && nowMs - a.at.getTime() < 7 * DAY,
+  )
+  return (
+    own.length < DRILL_ATTEMPTS_PER_WEEK &&
+    own.every((a) => nowMs - a.at.getTime() >= DRILL_RETRY_MS)
+  )
 }
 
 /** What to restore, in turn: the newest backup, a random point in time, an older backup. Pure. */
@@ -107,6 +130,9 @@ export async function scheduleDrills(
       )
       if (outcome === 'drill') drills.push(clusterId)
       else if (outcome === 'verify') verifying.push(clusterId)
+      // One at a time in the whole installation: a drill holds the worker's operations until it is
+      // over, and two of them may share a host. The next cluster follows in a later pass.
+      if (outcome === 'drill' || outcome === 'verify' || outcome === 'occupied') break
     } catch (error) {
       if (error instanceof DrillRefused) {
         refused.push({ clusterId, reason: error.reason })
@@ -139,17 +165,22 @@ async function scheduleOne(
   tx: Tx,
   context: ScheduledDrillContext,
   clusterId: string,
-): Promise<'drill' | 'verify' | 'not_due'> {
+): Promise<'drill' | 'verify' | 'not_due' | 'occupied'> {
   await tx.query('backups.scheduled_drill.lock', 'SELECT pg_advisory_xact_lock($1::int, $2::int)', [
     EXDB_LOCK_NAMESPACE,
-    lockKey2(`backups/scheduled-drill/${clusterId}`),
+    lockKey2('backups/scheduled-drill'),
   ])
   const nowMs = context.plan.policy.clock.nowMs()
   const facts = await drillFacts(tx, clusterId)
   if (!drillDue(facts, nowMs)) return 'not_due'
+  const obstacle = await obstacleOf(tx, clusterId)
+  if (obstacle === 'occupied') return 'occupied'
+  if (obstacle !== undefined) throw new DrillRefused(obstacle)
+  // Asked before a verification starts: an agent that cannot count what it restored gets none.
+  await nodeFor(tx, clusterId, nowMs, RUN_CAPABILITIES['restore.drill'] ?? [])
   let refusal = { reason: 'no_backup_selectable' }
   // One repository that cannot be restored from now never keeps the others from their drill.
-  for (const repository of await repositoriesInTurn(tx, clusterId)) {
+  for (const repository of await repositoriesInTurn(tx, clusterId, facts.attempts)) {
     const outcome = await drillFrom(tx, context, clusterId, repository, facts, nowMs)
     if (typeof outcome === 'string') return outcome
     refusal = outcome
@@ -165,13 +196,12 @@ async function drillFrom(
   facts: DrillFacts,
   nowMs: number,
 ): Promise<'drill' | 'verify' | { readonly reason: string }> {
-  // The policy restores only what the engine verified. A fresh verification is worth one attempt a
-  // day; without it the drill uses the newest backup that has one.
-  const verified = facts.attempts.find((a) => a.kind === 'verify')
+  // The policy restores only what the engine verified. Where that is too long ago the newest backup
+  // is verified first; where that cannot be, the newest verified one is still worth a drill.
   if (
     repository.newest !== null &&
-    !repository.newestVerified &&
-    (verified === undefined || nowMs - verified.at.getTime() > DRILL_RETRY_MS)
+    !repository.freshlyVerified &&
+    verificationDue(facts.attempts, repository.repositoryId, nowMs)
   ) {
     const backupId = repository.newest
     const planned = await tryPlan(() =>
@@ -231,7 +261,7 @@ async function accept(tx: Tx, context: ScheduledDrillContext, plan: PlanRecord):
   if (accepted.status !== 'accepted') throw accepted.error
 }
 
-const CLUSTER_OF_PLAN = `(replace(b.body, '\\u0000', '\\ufffd')::jsonb #>> '{content,clusterId}')`
+const CONTENT = `(replace(b.body, '\\u0000', '\\ufffd')::jsonb -> 'content')`
 
 async function drillFacts(tx: Tx, clusterId: string): Promise<DrillFacts> {
   const { rows } = await tx.query(
@@ -244,68 +274,101 @@ async function drillFacts(tx: Tx, clusterId: string): Promise<DrillFacts> {
     [clusterId],
   )
   const { rows: operations } = await tx.query(
-    'backups.scheduled_drill.operations',
-    `SELECT o.kind, o.created_at, o.actor_kind = 'system' AS system,
-            o.state NOT IN ('succeeded', 'failed', 'verification_failed', 'canceled') AS open
+    'backups.scheduled_drill.attempts',
+    `SELECT o.kind, o.created_at, ${CONTENT} ->> 'repositoryId' AS repository_id
        FROM operations.operations o JOIN operations.plan_bodies b ON b.plan_id = o.plan_id
-      WHERE o.kind IN ('backup.run', 'backup.verify', 'restore.drill', 'restore.execute', 'restore.discard')
-        AND (o.created_at > now() - interval '8 days'
-             OR o.state NOT IN ('succeeded', 'failed', 'verification_failed', 'canceled'))
-        AND ${CLUSTER_OF_PLAN} = $1
+      WHERE o.kind IN ('backup.verify', 'restore.drill') AND o.actor_kind = 'system'
+        AND o.created_at > now() - interval '8 days' AND ${CONTENT} ->> 'clusterId' = $1
       ORDER BY o.created_at DESC`,
     [clusterId],
   )
-  const bool = (row: Row, column: string) => row.json(column) === true
   return {
     lastProvenAt: rows[0]?.dateOrNull('last_proven_at') ?? null,
     cadenceDays: rows[0]?.intOrNull('cadence_days') ?? null,
-    busy: operations.some((o) => bool(o, 'open')),
-    attempts: operations
-      .filter(
-        (o) => bool(o, 'system') && ['restore.drill', 'backup.verify'].includes(o.text('kind')),
-      )
-      .map((o) => ({
-        kind: o.text('kind') === 'restore.drill' ? 'drill' : 'verify',
-        at: o.date('created_at'),
-      })),
+    attempts: operations.map((o) => ({
+      kind: o.text('kind') === 'restore.drill' ? 'drill' : 'verify',
+      repositoryId: o.text('repository_id'),
+      at: o.date('created_at'),
+    })),
   }
+}
+
+const OVER = `('succeeded', 'failed', 'verification_failed', 'canceled')`
+
+/** What stands in the way of a drill now: another run, or something a person has to settle first. */
+async function obstacleOf(tx: Tx, clusterId: string): Promise<string | undefined> {
+  const { rows } = await tx.query(
+    'backups.scheduled_drill.open',
+    `SELECT o.state = 'needs_attention' AS stuck, ${CONTENT} ->> 'clusterId' = $1 AS own
+       FROM operations.operations o JOIN operations.plan_bodies b ON b.plan_id = o.plan_id
+      WHERE o.state NOT IN ${OVER}
+        AND ((o.kind IN ('backup.run', 'backup.verify', 'restore.drill', 'restore.execute', 'restore.discard')
+              AND ${CONTENT} ->> 'clusterId' = $1)
+          OR (o.kind IN ('backup.verify', 'restore.drill') AND o.actor_kind = 'system' AND o.state <> 'needs_attention'))`,
+    [clusterId],
+  )
+  if (rows.some((row) => row.json('own') === true && row.json('stuck') === true)) {
+    return 'operation_needs_attention'
+  }
+  if (rows.length > 0) return 'occupied'
+  // A copy of an earlier drill still on the disk: another one beside it could fill the volume.
+  const { rows: left } = await tx.query(
+    'backups.scheduled_drill.left',
+    `SELECT 1 AS one FROM backups.restores x LEFT JOIN operations.operations o USING (operation_id)
+      WHERE x.cluster_id = $1 AND x.purpose = 'drill' AND x.state NOT IN ('discarded', 'promoted')
+        AND o.apply_outcome IS DISTINCT FROM 'not_applied' LIMIT 1`,
+    [clusterId],
+  )
+  return left.length > 0 ? 'scratch_left' : undefined
 }
 
 interface DrillRepository {
   readonly repositoryId: string
   readonly drills: number
   readonly newest: string | null
-  readonly newestVerified: boolean
+  readonly freshlyVerified: boolean
   readonly anyVerified: boolean
 }
 
-/** The live repositories, the one drilled longest ago first, with the backup a drill would start from. */
-async function repositoriesInTurn(tx: Tx, clusterId: string): Promise<DrillRepository[]> {
+/** The live repositories, the one drilled or tried longest ago first. */
+async function repositoriesInTurn(
+  tx: Tx,
+  clusterId: string,
+  attempts: readonly DrillAttempt[],
+): Promise<DrillRepository[]> {
+  const VERIFIED = `FROM backups.catalog c WHERE c.repository_id = r.repository_id AND c.state = 'succeeded'
+                      AND c.divergence = 'none' AND c.verification_state = 'passed'`
   const { rows } = await tx.query(
-    'backups.scheduled_drill.repository',
+    'backups.scheduled_drill.repositories',
     `SELECT r.repository_id,
             (SELECT count(*)::int FROM backups.drills d
               WHERE d.repository_id = r.repository_id AND d.mode = 'control_plane') AS drills,
-            newest.backup_id AS newest,
-            coalesce(newest.verification_state = 'passed'
-                     AND newest.verified_at > now() - $2::float8 * interval '1 millisecond', false) AS newest_verified,
-            EXISTS (SELECT FROM backups.catalog c WHERE c.repository_id = r.repository_id AND c.state = 'succeeded'
-                      AND c.divergence = 'none' AND c.verification_state = 'passed') AS any_verified
-       FROM backups.repositories r
-       LEFT JOIN LATERAL (SELECT c.backup_id, c.verification_state, c.verified_at FROM backups.catalog c
+            (SELECT max(d.created_at) FROM backups.drills d
+              WHERE d.repository_id = r.repository_id AND d.mode = 'control_plane') AS last_drill,
+            (SELECT c.backup_id FROM backups.catalog c
               WHERE c.repository_id = r.repository_id AND c.state = 'succeeded' AND c.divergence = 'none'
-              ORDER BY c.finished_at DESC NULLS LAST LIMIT 1) newest ON true
+              ORDER BY c.finished_at DESC NULLS LAST LIMIT 1) AS newest,
+            EXISTS (SELECT ${VERIFIED}
+                      AND c.verified_at > now() - $2::float8 * interval '1 millisecond') AS freshly_verified,
+            EXISTS (SELECT ${VERIFIED}) AS any_verified
+       FROM backups.repositories r
       WHERE r.cluster_id = $1 AND r.state <> 'retired' AND r.engine = 'pgbackrest'
-      ORDER BY (SELECT max(d.created_at) FROM backups.drills d
-                 WHERE d.repository_id = r.repository_id AND d.mode = 'control_plane') NULLS FIRST,
-               r.priority, r.repository_id`,
+      ORDER BY r.priority, r.repository_id`,
     [clusterId, VERIFIED_WITHIN_MS],
   )
-  return rows.map((row) => ({
-    repositoryId: row.text('repository_id'),
-    drills: row.int('drills'),
-    newest: row.textOrNull('newest'),
-    newestVerified: row.json('newest_verified') === true,
-    anyVerified: row.json('any_verified') === true,
-  }))
+  return rows
+    .map((row) => {
+      const repositoryId = row.text('repository_id')
+      // A drill refused before it began left no drill row, only its operation.
+      const tried = attempts.find((a) => a.kind === 'drill' && a.repositoryId === repositoryId)
+      return {
+        repositoryId,
+        last: Math.max(row.dateOrNull('last_drill')?.getTime() ?? 0, tried?.at.getTime() ?? 0),
+        drills: row.int('drills'),
+        newest: row.textOrNull('newest'),
+        freshlyVerified: row.json('freshly_verified') === true,
+        anyVerified: row.json('any_verified') === true,
+      }
+    })
+    .sort((a, b) => a.last - b.last)
 }

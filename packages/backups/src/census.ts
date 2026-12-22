@@ -96,12 +96,12 @@ export function censusChecks(
 }
 
 /**
- * Rows are estimates on the source's side, and the source goes on after the
- * restored point: a restored database must hold at least half of what the
- * source estimates, once that is enough rows to mean something.
+ * A row's count has no "before": the source knows only how many rows a table
+ * has now, and a database that grew since the restored point is no fault of
+ * the backup. So both numbers are recorded, and rows fail a drill in one case
+ * only: not a single one came back where the source has this many.
  */
-const ROWS_FLOOR = 0.5
-const ROWS_COMPARED_FROM = 1000
+const ROWS_EXPECTED_FROM = 1000
 
 export interface ComparisonCheck extends DrillComparison {
   readonly check: 'source_comparison'
@@ -110,8 +110,8 @@ export interface ComparisonCheck extends DrillComparison {
 /**
  * The restored cluster against the running one it came from. The source
  * (`postgres.census@1`) counts apart what it last changed before the restored
- * state ended: the backup must hold all of it. What the source dropped,
- * created or changed since never fails a drill.
+ * state ended: the backup must hold at least as many. What the source dropped,
+ * created or changed since never fails a drill. Numbers are compared, not names.
  */
 export function compareWithSource(
   census: JsonValue | undefined,
@@ -186,8 +186,8 @@ export function compareWithSource(
     less(`${name} grants`, r.grants, n(d, 'grantsBefore'))
     less(`${name} policies`, r.policies, n(d, 'policiesBefore'))
     const rows = n(d, 'estimatedRowsBefore')
-    if (rows >= ROWS_COMPARED_FROM && r.rows < rows * ROWS_FLOOR) {
-      problems.push(`${name} rows: ${r.rows} restored, about ${rows} in the source`)
+    if (rows >= ROWS_EXPECTED_FROM && r.rows === 0) {
+      problems.push(`${name} rows: none restored, about ${rows} in the source`)
     }
   }
   return {
@@ -197,7 +197,7 @@ export function compareWithSource(
     outcome: problems.length === 0 ? 'passed' : 'failed',
     detail: cut(
       problems.length === 0
-        ? `everything the source last changed before the restored point is there: ${restored.tables} tables restored, ${recorded.tables} in the source now`
+        ? `no fewer roles, tables, grants and policies than the source had at the restored point: ${restored.tables} tables restored, ${recorded.tables} in the source now`
         : problems.join('; '),
     ),
   }

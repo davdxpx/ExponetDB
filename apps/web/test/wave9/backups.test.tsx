@@ -572,7 +572,7 @@ describe('backups of a target', () => {
       expect(found).toHaveLength(3)
       return found
     })
-    expect(shown[0]).toHaveTextContent('Matches the source cluster')
+    expect(shown[0]).toHaveTextContent('No less than the source cluster held')
     expect(shown[0]).toHaveTextContent('Source then: 44 tables, about 130,000 rows')
     expect(shown[0]).toHaveTextContent('does not prove that the loss of this server')
     expect(shown[1]).toHaveTextContent('shop tables: 42 restored, 44 expected')

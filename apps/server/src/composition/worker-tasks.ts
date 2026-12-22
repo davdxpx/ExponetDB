@@ -278,7 +278,7 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
   {
     // restore.md §6: once a week, at night, each cluster is restored, counted, compared and discarded.
     name: 'backups.scheduled_drills',
-    intervalSeconds: 30 * MINUTE,
+    intervalSeconds: 10 * MINUTE,
     run: (ctx) => ctx.observation?.scheduleDrills() ?? Promise.resolve('observation_off'),
   },
   {

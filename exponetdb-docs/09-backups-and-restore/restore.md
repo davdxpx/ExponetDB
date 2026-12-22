@@ -211,37 +211,46 @@ neither `restoreTest`, the protection state nor the measured RTO; a cluster that
 such drills reads `unproven` with the reason `drill_not_counted`.
 
 **[DECIDED]** (2026-12-22) **The weekly drill runs by itself.** The worker task
-`backups.scheduled_drills` (every 30 minutes) looks at every active cluster with a live
+`backups.scheduled_drills` (every 10 minutes) looks at every active cluster with a live
 pgBackRest repository and starts one drill as the system actor:
 
 - **When.** Between 00:00 and 05:00 UTC, once a counted drill has not passed for
   6.5 days (or for the policy's cadence, if that is shorter). After an attempt that
   did not pass the next one waits 20 hours, and three attempts within a week are the
   most. It never starts beside a backup, verification or restore of the cluster that
-  is not over, one that waits for a person included.
+  is not over. The schedule starts one drill or verification at a time in the whole
+  installation, because the worker executes one operation after another: a long drill
+  holds back the operations queued behind it, and at night that hurts least.
+- **Room.** The node refuses a restore whose backup and a tenth do not fit. A scheduled
+  drill needs more: twice the size of the repository's largest listed backup must be
+  free, so that the copy, grown to today's size by the replay, leaves as much again to
+  the running cluster. None starts while the copy of an earlier drill is not discarded.
 - **What.** The repository drilled longest ago, so two repositories take turns; and
   in turn the newest backup, a random point in time and an older backup. What a
   repository cannot offer gives way to its newest backup, and a repository that
   cannot be restored from to the next one.
 - **Verification first.** Policy `restore.source-verified` restores only what the engine
-  verified. When the newest backup was not verified within 7 days, the task starts its
-  `backup.verify` and the drill follows in a later pass. Where
-  `EXPONETDB_BACKUP_EXECUTION` does not allow that, an older verified backup is used.
+  verified. When a repository has no backup verified within 7 days, the task starts
+  `backup.verify` of its newest one (at most three a week) and the drill follows in a later
+  pass. Where `EXPONETDB_BACKUP_EXECUTION` does not allow that, an older verified backup is
+  used. Without a node agent that can run and count a drill nothing is verified either.
 - **Its switch** is `EXPONETDB_RESTORE_EXECUTION`: `disabled` starts none, `scratch` and `all` do.
   Policy `restore.human-only` lets the system itself run a drill, and nothing else: a
   recovery and the discard of a recovered cluster stay with a person.
 - **When it does not run.** The reason is in the worker's log
   (`backups.scheduled_drill_refused`), and `backup_drill_never_run` or
-  `backup_drill_overdue` opens once no counted drill passed for 9 days, with or
-  without a backup policy.
+  `backup_drill_overdue` opens with or without a backup policy: the first at once
+  where no counted drill ever passed, the second once the last one is 9 days old.
 
 **[DECIDED]** (2026-12-22) **A drill is held against the running cluster.** The check
 `source_comparison` reads the source's catalogs (`postgres.census@1`; no table is read) and
 compares databases, tables, grants, row-security policies, roles and rows with what the
 drill counted. The restored state is older than the running one, so the source says how
 much of each its catalogs last changed before the restored cluster's next transaction id;
-the restore must hold at least that. Rows are the planner's estimates on the running side:
-they fail the drill only when at least 1000 were expected and fewer than half came back.
+the restore must hold at least as many. Numbers are compared, not names: a missing table can
+hide behind one that was dropped since. Rows have no such date, and a database that grew is no
+fault of its backup: both numbers are recorded, and rows fail the drill only when not one came
+back where the source has 1000 or more (PostgreSQL's estimate).
 A catalog row written by a transaction that was still open at the restored point counts as
 "before" and can fail a drill once; the next drill settles it. When the source cannot be
 read or its agent cannot count, the check is `not_run` with the reason and the drill rests

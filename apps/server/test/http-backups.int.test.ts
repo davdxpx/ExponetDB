@@ -78,6 +78,8 @@ const INCREMENTAL = '20261020-010000F_20261027-010000I'
 
 /** What the simulated host's engine knows: its backups and the runs it started. */
 interface Host {
+  /** Free bytes where a restore would write. */
+  available?: number
   systemIdentifier: string
   labels: string[]
   runs: Map<string, { purpose: string; startJobId: string; label: string | null }>
@@ -276,7 +278,7 @@ function answer(host: Host) {
           runId,
           scratchFree: true,
           port: 55401,
-          spaceAvailableBytes: 10_000_000_000,
+          spaceAvailableBytes: host.available ?? 10_000_000_000,
           spaceRequiredBytes: 200_000_000,
           engineCanRead: true,
           walContinuous: true,
@@ -675,6 +677,18 @@ async function refresh(w: World) {
   ])
   await drive()
   return view(refreshed.body.id)
+}
+
+/** Takes every other cluster out of the schedule: those of the other tests have no node any more. */
+async function scheduleOnly(w: World): Promise<void> {
+  await db.asSuperuser(async (c) => {
+    await c.query('SET session_replication_role = replica')
+    await c.query(
+      `UPDATE registry.clusters SET state = 'pending', system_identifier = NULL, confirmed_at = NULL
+        WHERE cluster_id <> $1`,
+      [w.clusterId],
+    )
+  })
 }
 
 /** One pass of the worker's schedule of drills at `at`, composed as `runWorker` composes it. */
@@ -1598,12 +1612,7 @@ describe('backups through REST, the worker and a simulated node', () => {
   it('restores, counts, compares and discards every week by itself', async () => {
     const { w, node, host } = await setup('nonprod')
     // The clusters of the other tests have no node any more.
-    await db.asSuperuser(async (c) => {
-      await c.query('SET session_replication_role = replica')
-      await c.query(`UPDATE backups.repositories SET state = 'retired' WHERE cluster_id <> $1`, [
-        w.clusterId,
-      ])
-    })
+    await scheduleOnly(w)
     const repositoryId = await adopt(w)
     await refresh(w)
     const read = async (path: string) =>
@@ -1666,6 +1675,61 @@ describe('backups through REST, the worker and a simulated node', () => {
     expect(await drillPass(night)).toBe('none_due')
     expect(await drillPass(night + 6 * DAY)).toBe('none_due')
     await node.stop()
+  })
+
+  it('starts no drill by itself without room to spare, beside a left copy or on an old agent', async () => {
+    const { w, node, host } = await setup('nonprod')
+    await scheduleOnly(w)
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    const DAY = 86_400_000
+    const night = Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000
+    // The node would take it (the backup and a tenth fit); a person's drill runs.
+    host.available = 399_000_000
+    expect(await drillPass(night)).toBeUndefined()
+    await drive()
+    expect(host.calls).not.toContain('restore.execute@2')
+    expect(await read('drills')).toMatchObject({ drills: [] })
+    // The attempt counts: the next one waits for the next night.
+    expect(await drillPass(night)).toBe('none_due')
+    const { operation } = await planAndApply(`/api/v1/clusters/${w.clusterId}/drills`, {
+      repositoryId,
+      selection: { kind: 'latest' },
+    })
+    expect(operation.state).toBe('succeeded')
+
+    // A drill whose copy is still on the disk: nothing more is put beside it.
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE backups.restores SET state = 'failed', discarded_at = NULL WHERE cluster_id = $1`,
+        [w.clusterId],
+      )
+      await c.query(
+        `UPDATE backups.drills SET outcome = 'failed', measured_rto_seconds = NULL WHERE cluster_id = $1`,
+        [w.clusterId],
+      )
+    })
+    expect(await drillPass(night + 2 * DAY)).toBe('refused')
+    expect(logLines.filter((l) => l.includes('scheduled_drill_refused')).at(-1)).toContain(
+      'scratch_left',
+    )
+    await node.stop()
+
+    // An agent that cannot count what it restored: not even a verification of the backup starts.
+    const old = await setup('nonprod', ['restore.execute@2', 'run.status@2'])
+    await adopt(old.w)
+    await refresh(old.w)
+    await scheduleOnly(old.w)
+    expect(await drillPass(night)).toBe('refused')
+    expect(logLines.filter((l) => l.includes('scheduled_drill_refused')).at(-1)).toContain(
+      'capability_unsupported',
+    )
+    expect(old.host.calls).not.toContain('backup.verify@1')
+    await old.node.stop()
   })
 
   it('says when the agent of the source cannot count it', async () => {
