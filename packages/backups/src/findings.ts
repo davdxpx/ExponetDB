@@ -59,6 +59,9 @@ interface Wanted {
   readonly details: Record<string, string | number | null>
 }
 
+/** Repositories take turns; two more days let a repeated or a person's drill move a turn. */
+const turnDays = (cadenceDays: number, repositories: number) => cadenceDays * repositories + 2
+
 export function drillFindings(f: ClusterFacts, nowMs: number): Wanted[] {
   const out: Wanted[] = []
   if (f.cadenceDays !== null) {
@@ -82,7 +85,7 @@ export function drillFindings(f: ClusterFacts, nowMs: number): Wanted[] {
         })
       } else if (f.repositories.unproven > 0) {
         // They take turns: a repository that is never drilled must not hide behind the others.
-        const days = f.cadenceDays * f.repositories.all
+        const days = turnDays(f.cadenceDays, f.repositories.all)
         out.push({
           code: 'backup_drill_overdue',
           severity: 'warning',
@@ -123,10 +126,13 @@ export async function maintainDrillFindings(
     `SELECT c.cluster_id,
             (SELECT (p.body ->> 'drillCadenceDays')::int FROM backups.policies p
               WHERE p.cluster_id = c.cluster_id AND p.state = 'active') AS cadence_days,
-            -- What the schedule can drill, with each one's last counted pass (epoch milliseconds or null).
-            (SELECT coalesce(jsonb_agg((SELECT extract(epoch FROM max(d.finished_at))::float8 * 1000
-                       FROM backups.drills d WHERE d.repository_id = r.repository_id
-                        AND d.mode = 'control_plane' AND d.outcome = 'passed' AND ${DRILL_COUNTED})), '[]')
+            -- What the schedule can drill, with each one's last counted pass in epoch milliseconds. One
+            -- without a pass counts from its adoption, or from the cluster's first pass: then its turn began.
+            (SELECT coalesce(jsonb_agg(extract(epoch FROM coalesce(
+                      (SELECT max(d.finished_at) FROM backups.drills d WHERE d.repository_id = r.repository_id
+                          AND d.mode = 'control_plane' AND d.outcome = 'passed' AND ${DRILL_COUNTED}),
+                      greatest(r.created_at, (SELECT min(d.finished_at) FROM backups.drills d WHERE d.cluster_id = r.cluster_id
+                          AND d.mode = 'control_plane' AND d.outcome = 'passed' AND ${DRILL_COUNTED}))))::float8 * 1000), '[]')
                FROM backups.repositories r WHERE r.cluster_id = c.cluster_id
                 AND r.state <> 'retired' AND r.engine = 'pgbackrest') AS passes,
             (SELECT max(d.finished_at) FROM backups.drills d
@@ -153,18 +159,18 @@ export async function maintainDrillFindings(
   let resolved = 0
   for (const row of rows) {
     const clusterId = row.text('cluster_id')
-    const passes = (row.json('passes') as (number | null)[] | null) ?? []
+    const passes = (row.json('passes') as number[] | null) ?? []
     // Only what the schedule can drill is expected to be drilled by it.
     const bySchedule = scheduled && passes.length > 0
     const cadenceDays = expectedCadence(row.intOrNull('cadence_days'), bySchedule)
-    const since = nowMs - (cadenceDays ?? 0) * passes.length * 86_400_000
+    const since = nowMs - turnDays(cadenceDays ?? 0, passes.length) * 86_400_000
     const wanted = drillFindings(
       {
         clusterId,
         cadenceDays,
         repositories: {
           all: passes.length,
-          unproven: bySchedule ? passes.filter((at) => at === null || at < since).length : 0,
+          unproven: bySchedule ? passes.filter((at) => at < since).length : 0,
         },
         lastPassedAt: row.dateOrNull('last_passed_at'),
         lastFailedAfterPass: row.textOrNull('newest_outcome') === 'failed',

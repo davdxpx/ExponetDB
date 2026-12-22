@@ -93,12 +93,19 @@ export function drillTurn(drillsOfRepository: number): readonly SelectionKind[] 
 }
 type SelectionKind = 'latest' | 'pitr_random' | 'older'
 
+/** Why nothing started, as codes the worker's log keeps; `repositoryId` when only that one was passed over. */
+export interface Refusal {
+  readonly clusterId: string
+  readonly repositoryId?: string
+  readonly reason: string
+}
+
 export interface ScheduledDrillPass {
   readonly drills: readonly string[]
   /** Clusters whose newest backup is verified first; the drill follows in a later pass. */
   readonly verifying: readonly string[]
   /** Clusters whose drill is due and cannot run now. */
-  readonly refused: readonly { readonly clusterId: string; readonly reason: string }[]
+  readonly refused: readonly Refusal[]
   readonly failed: readonly { readonly clusterId: string; readonly error: unknown }[]
 }
 
@@ -113,7 +120,7 @@ export async function scheduleDrills(
 ): Promise<ScheduledDrillPass> {
   const drills: string[] = []
   const verifying: string[] = []
-  const refused: { clusterId: string; reason: string }[] = []
+  const refused: Refusal[] = []
   const failed: { clusterId: string; error: unknown }[] = []
   // An installation that has not activated restores into scratch runs none.
   if (context.plan.execution.restores === 'disabled') return { drills, verifying, refused, failed }
@@ -124,12 +131,11 @@ export async function scheduleDrills(
   )
   for (const row of rows) {
     const clusterId = row.text('cluster_id')
+    const skipped: Refusal[] = []
     try {
-      const skipped: string[] = []
       const outcome = await worker.transaction('backups.scheduled_drill', (tx) =>
         scheduleOne(tx, context, clusterId, skipped),
       )
-      for (const reason of skipped) refused.push({ clusterId, reason })
       if (outcome === 'drill') drills.push(clusterId)
       else if (outcome === 'verify') verifying.push(clusterId)
       // One at a time in the whole installation: a drill holds the worker's operations until it is
@@ -137,13 +143,15 @@ export async function scheduleDrills(
       if (outcome === 'drill' || outcome === 'verify' || outcome === 'elsewhere') break
     } catch (error) {
       if (error instanceof DrillRefused) {
-        refused.push({ clusterId, reason: error.reason })
+        if (error.reason !== undefined) refused.push({ clusterId, reason: error.reason })
       } else if (error instanceof BackupError) {
         refused.push({ clusterId, reason: refusalOf(error) })
       } else {
         // One cluster's failure never stops the drills of the others; the caller reports it.
         failed.push({ clusterId, error })
       }
+    } finally {
+      refused.push(...skipped)
     }
   }
   return { drills, verifying, refused, failed }
@@ -151,8 +159,9 @@ export async function scheduleDrills(
 
 /** Nothing could start: the pass rolls back, so no night leaves a pile of denied plans behind. */
 class DrillRefused extends Error {
-  readonly reason: string
-  constructor(reason: string) {
+  readonly reason: string | undefined
+  /** Without a reason: each repository has its own. */
+  constructor(reason?: string) {
     super('the scheduled drill cannot run now')
     this.reason = reason
   }
@@ -168,7 +177,7 @@ async function scheduleOne(
   context: ScheduledDrillContext,
   clusterId: string,
   /** Why a repository was passed over for the next one. */
-  skipped: string[],
+  skipped: Refusal[],
 ): Promise<'drill' | 'verify' | 'not_due' | 'elsewhere'> {
   await tx.query('backups.scheduled_drill.lock', 'SELECT pg_advisory_xact_lock($1::int, $2::int)', [
     EXDB_LOCK_NAMESPACE,
@@ -182,15 +191,13 @@ async function scheduleOne(
   if (obstacle !== undefined) throw new DrillRefused(obstacle)
   // Asked before a verification starts: an agent that cannot count what it restored gets none.
   await nodeFor(tx, clusterId, nowMs, RUN_CAPABILITIES['restore.drill'] ?? [])
-  let refusal = { reason: 'no_backup_selectable' }
   // One repository that cannot be restored from now never keeps the others from their drill.
   for (const repository of await repositoriesInTurn(tx, clusterId, facts.attempts)) {
     const outcome = await drillFrom(tx, context, clusterId, repository, facts, nowMs)
     if (typeof outcome === 'string') return outcome
-    skipped.push(`${repository.repositoryId}: ${outcome.reason}`)
-    refusal = outcome
+    skipped.push({ clusterId, repositoryId: repository.repositoryId, reason: outcome.reason })
   }
-  throw new DrillRefused(refusal.reason)
+  throw new DrillRefused(skipped.length === 0 ? 'no_backup_selectable' : undefined)
 }
 
 async function drillFrom(
@@ -242,7 +249,8 @@ async function tryPlan(
   try {
     const planned = await plan()
     if (planned.decision !== 'deny') return planned
-    return { reason: `policy_denied: ${denyingRules(planned).join(', ')}` }
+    // The rule's id, which is a code the log keeps.
+    return { reason: denyingRules(planned)[0] ?? 'policy_denied' }
   } catch (error) {
     if (!(error instanceof BackupError)) throw error
     return { reason: refusalOf(error) }

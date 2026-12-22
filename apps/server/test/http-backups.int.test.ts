@@ -1,5 +1,5 @@
 import { operationView } from '@exponetdb/application'
-import { RestoreDrillKind } from '@exponetdb/backups'
+import { maintainDrillFindings, RestoreDrillKind } from '@exponetdb/backups'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { canonicalize, type JsonObject, newId, systemClock } from '@exponetdb/kernel'
 import { computePlanHash, sha256Hex } from '@exponetdb/kernel/hash'
@@ -1628,9 +1628,9 @@ describe('backups through REST, the worker and a simulated node', () => {
 
     // A verification that is not activated here starts nothing, and the worker's log names the reason.
     expect(await drillPass(night, { ...EXECUTION, backups: 'disabled' })).toBe('refused')
-    expect(logLines.filter((l) => l.includes('scheduled_drill_refused')).at(-1)).toContain(
-      'FEATURE_NOT_ACTIVATED',
-    )
+    const refusal = logLines.filter((l) => l.includes('scheduled_drill_refused')).at(-1) ?? '{}'
+    expect(JSON.parse(refusal)).toMatchObject({ repositoryId, reason: 'FEATURE_NOT_ACTIVATED' })
+    expect(refusal).not.toContain('droppedFields')
 
     // A refused pass leaves nothing behind, no denied plan either.
     const plans = await db.asSuperuser((c) =>
@@ -1670,6 +1670,22 @@ describe('backups through REST, the worker and a simulated node', () => {
       ),
     )
     expect(operations.rows).toEqual([{ actor_kind: 'system', state: 'succeeded' }])
+
+    // A second repository whose turn has not come yet is no reason for an alarm.
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `INSERT INTO backups.repositories SELECT (jsonb_populate_record(r, jsonb_build_object(
+           'repository_id', 'bkr_01M4S9000000000000000000R2', 'repo_index', 2, 'prefix', 'second/',
+           'created_at', now() - interval '90 days'))).* FROM backups.repositories r WHERE repository_id = $1`,
+        [repositoryId],
+      )
+    })
+    await storeOf(db, 'exdb_worker').transaction('test.findings', (tx) =>
+      maintainDrillFindings(tx, systemClock.nowMs(), true),
+    )
+    expect(await openFindings(w.clusterId)).not.toContain('backup_drill_overdue')
+    expect(await openFindings(w.clusterId)).not.toContain('backup_drill_never_run')
 
     // Proven: nothing until the next week.
     expect(await drillPass(night)).toBe('none_due')

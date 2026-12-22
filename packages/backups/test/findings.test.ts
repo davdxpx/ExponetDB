@@ -51,7 +51,7 @@ describe('repositories that take turns', () => {
     expect(found).toMatchObject({
       code: 'backup_drill_overdue',
       severity: 'warning',
-      summary: '1 of 2 backup repositories had no passed restore drill in the last 18 days.',
+      summary: '1 of 2 backup repositories had no passed restore drill in the last 20 days.',
     })
   })
 })

@@ -241,7 +241,7 @@ pgBackRest repository and starts one drill as the system actor:
   (`backups.scheduled_drill_refused`), and `backup_drill_never_run` or
   `backup_drill_overdue` opens with or without a backup policy: the first at once
   where no counted drill ever passed, the second once the last one is 9 days old, or once one of several
-  repositories went without a passed drill for 9 days times their number. A refusal of the
+  repositories went without a passed drill for 9 days times their number and two more. A refusal of the
   node (too little room, for example) is on the operation.
 
 **[DECIDED]** (2026-12-22) **A drill is held against the running cluster.** The check
