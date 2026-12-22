@@ -98,3 +98,15 @@ before it starts and again before the engine runs.
   It runs each engine run as a direct child instead of a transient unit:
   the systemd side is **not proven** by it.
 
+## A second server (ADR-0043, in progress)
+
+`internal/replica` holds the host-side steps of a switchover: fence the
+primary, promote the standby, follow the new primary, hold a standby. No
+capability uses them yet. Its lab switches real PostgreSQL servers back and
+forth with a broken line, lost and late orders and crashes, while clients write
+to both (root, PostgreSQL 16 or later under `/usr/lib/postgresql`):
+
+```sh
+cd agent/node && sudo -E env "PATH=$PATH" EXDB_REPLICA_ROUNDS=100 \
+  go test -tags pglab -count=1 -run TestPglab -v ./internal/replica
+```
