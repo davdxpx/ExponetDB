@@ -2058,7 +2058,7 @@ describe('the notification outbox with a webhook channel', () => {
     await pass(60)
     await deliver()
     expect(await work('email')).toBeNull()
-    for (let minute = 0; minute < 4; minute++) {
+    for (let minute = 0; minute < 5; minute++) {
       await pass(60)
       await deliver()
     }
@@ -2094,7 +2094,7 @@ describe('the notification outbox with a webhook channel', () => {
     expect(await work('email')).toBeNull()
   })
 
-  // A single test message tells, there is no alert, and the message is tried less and less often,
+  // One or two test messages tell, there is no alert, and the message is tried less and less often,
   // also after a short outage.
   it.each(Object.entries(failures))(
     'does not blame the channel for one message the other side never takes (%s)',
@@ -2112,7 +2112,7 @@ describe('the notification outbox with a webhook channel', () => {
         expect(await work('email')).toBeNull()
         await pass(60)
       }
-      expect(others()).toBe(1)
+      expect(others()).toBeLessThanOrEqual(2)
       const refuse = mailOutcome
       mailOutcome = () => Promise.reject(new Error('no route'))
       await pass(3600)
@@ -2124,13 +2124,13 @@ describe('the notification outbox with a webhook channel', () => {
         await deliver()
         expect(await work('email')).toBeNull()
       }
-      expect(others()).toBe(1)
+      expect(others()).toBeLessThanOrEqual(2)
       expect(bad() - tries).toBeLessThanOrEqual(3)
       for (let hour = 0; hour < 24; hour++) {
         await pass(3600)
         await deliver()
       }
-      expect(others()).toBeLessThanOrEqual(3)
+      expect(others()).toBeLessThanOrEqual(4)
       await db.asSuperuser((c) =>
         c.query(`UPDATE notify.deliveries SET status = 'abandoned' WHERE status = 'failed'`),
       )
@@ -2211,6 +2211,67 @@ describe('the notification outbox with a webhook channel', () => {
     expect(await work('email')).toBeNull()
     await pass(3600)
     await deliver()
+  })
+
+  it('notices that a channel stutters or comes back for a moment and then dies', async () => {
+    let answers: boolean[] = []
+    mailOutcome = () =>
+      (answers.shift() ?? false) ? Promise.resolve(TAKEN) : Promise.reject(failures.refused())
+    const noticed = async () => {
+      let past = 0
+      for (; past < 1200 && (await work('email')) === null; past += 15) {
+        await deliver()
+        await pass(15)
+      }
+      return past
+    }
+    // One gets through, one fails, the test message and two more get through, then nothing does.
+    answers = [true, false, true, true, true]
+    for (let n = 0; n < 12; n++) await queue()
+    expect(await noticed()).toBeLessThanOrEqual(600)
+    // It comes back for one message after a while, and is gone again.
+    for (let minute = 0; minute < 20; minute++) {
+      await pass(60)
+      await deliver()
+    }
+    answers = [true]
+    await pass(300)
+    await deliver()
+    expect(await work('email')).toBeNull()
+    expect(await noticed()).toBeLessThanOrEqual(600)
+    mailOutcome = () => Promise.resolve(TAKEN)
+    await pass(300)
+    await deliver()
+    await pass(60)
+    await deliver()
+    expect(await work('email')).toBeNull()
+  })
+
+  it('sends what waits as soon as a message gets through with new settings', async () => {
+    mailOutcome = () => Promise.reject(failures.refused())
+    for (let n = 0; n < 3; n++) await queue()
+    for (let minute = 0; minute < 6; minute++) {
+      await deliver()
+      await pass(60)
+    }
+    expect(await work('email')).not.toBeNull()
+    const list = await owner.browser.call('GET', '/api/v1/notification-channels')
+    const email = list.body.items.find((c: { kind: string }) => c.kind === 'email')
+    await owner.reauth()
+    const planned = await owner.browser.call(
+      'POST',
+      `/api/v1/notification-channels/${email.channelId}/change-plans`,
+      { mail: { ...mail, password: ['other', 'pass'].join('-') } },
+    )
+    expect(planned.status, planned.text).toBe(201)
+    await owner.reauth()
+    await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
+    await drive()
+    expect(await work('email')).toBeNull()
+    mailOutcome = () => Promise.resolve(TAKEN)
+    mails.length = 0
+    await deliver()
+    expect(mails.filter((m) => m.message.subject.includes('alert.opened'))).toHaveLength(3)
   })
 
   it('tells later whom the mail server puts off', async () => {

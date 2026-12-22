@@ -20,6 +20,7 @@ const OF_THE_CHANNEL: readonly string[] = [
   'address_refused',
   'channel_secret_invalid',
   'channel_unconfigured',
+  'channel_disabled',
 ]
 export const mayBeTheMessage = (errorCode: string): boolean => !OF_THE_CHANNEL.includes(errorCode)
 
@@ -100,11 +101,10 @@ export async function recordAttempt(q: Queryable | Tx, attempt: ChannelAttempt):
 
 /** What is known of the channel when an attempt with a message ended; the row stays locked. */
 export interface HealthBefore {
-  readonly failing: boolean
+  /** Its last attempts failed, or nothing was tried with its present settings. */
+  readonly doubtful: boolean
   /** The message is older than the last success, so its failure says little about the channel. */
   readonly older: boolean
-  /** How long ago a test message was queued to tell a bad message from a dead channel. */
-  readonly testedSecondsAgo: number
 }
 
 export async function healthBefore(
@@ -114,19 +114,42 @@ export async function healthBefore(
 ): Promise<HealthBefore> {
   const { rows } = await tx.query(
     'registry.channel_health.before',
-    `SELECT h.failures > 0 AS failing, coalesce(d.created_at < h.last_success_at, false) AS older,
-            extract(epoch FROM clock_timestamp() - h.tested_at)::float8 AS tested
+    `SELECT h.failures > 0 AS failing, coalesce(d.created_at < h.last_success_at, false) AS older
        FROM notify.channel_health h JOIN notify.channels c USING (channel_id, revision), notify.deliveries d
       WHERE h.channel_id = $1 AND d.delivery_id = $2 FOR UPDATE OF h`,
     [channelId, deliveryId],
   )
   const [row] = rows
-  const tested = row?.json('tested')
-  return {
-    failing: row?.bool('failing') ?? false,
-    older: row?.bool('older') ?? false,
-    testedSecondsAgo: typeof tested === 'number' ? tested : Number.POSITIVE_INFINITY,
-  }
+  return { doubtful: row?.bool('failing') ?? true, older: row?.bool('older') ?? false }
+}
+
+/** A test message for messages older than the last success: soon, or rarely for one or two lasting ones. */
+const TEST_AGAIN_SECONDS = 300
+const TEST_AGAIN_LATER_SECONDS = 12 * 3600
+
+/**
+ * The channels that count as working although messages older than the last success failed since the
+ * last test message. Only a new message can tell whether they are at fault or the channel.
+ */
+export async function untoldChannels(q: Queryable, testEvent: string): Promise<string[]> {
+  const { rows } = await q.query(
+    'registry.channel_health.untold',
+    `SELECT h.channel_id
+       FROM notify.channel_health h JOIN notify.channels c USING (channel_id, revision)
+       JOIN notify.deliveries d USING (channel_id)
+      WHERE c.state = 'enabled' AND h.failures = 0 AND d.status = 'failed' AND NOT d.payload ? 'again'
+        AND d.event <> $1 AND d.last_error_code <> ALL ($2::text[]) AND d.created_at < h.last_success_at
+        AND d.last_attempt_at > coalesce(h.tested_at, '-infinity')
+        AND NOT EXISTS (SELECT FROM notify.deliveries t
+                         WHERE t.channel_id = h.channel_id AND t.event = $1 AND t.status IN ('pending', 'failed')
+                           AND t.created_at >= h.last_success_at)
+      GROUP BY h.channel_id, h.tested_at
+     HAVING h.tested_at IS NULL OR h.tested_at < clock_timestamp() - make_interval(secs =>
+              CASE WHEN count(*) >= 3 OR min(d.attempts) <= 3 THEN $3::float8 ELSE $4::float8 END)
+      ORDER BY h.channel_id`,
+    [testEvent, OF_THE_CHANNEL, TEST_AGAIN_SECONDS, TEST_AGAIN_LATER_SECONDS],
+  )
+  return rows.map((r) => r.text('channel_id'))
 }
 
 export async function recordTested(tx: Tx, channelId: string): Promise<void> {

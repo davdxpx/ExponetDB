@@ -25,6 +25,7 @@ import {
   pausedChannels,
   recordAttempt,
   recordTested,
+  untoldChannels,
 } from './channel-health.ts'
 import { holdRows, type RowHold } from './holds.ts'
 import { MailRefused, type MailSender, type MailServer } from './mail.ts'
@@ -673,10 +674,6 @@ const DOUBTFUL_RETRY_SECONDS = 60
 
 const TEST_MESSAGE = 'notify.channel_test'
 
-/** A test message for a message older than the last success: soon after its first failures, then rarely. */
-const TEST_AGAIN_SECONDS = 300
-const TEST_AGAIN_LATER_SECONDS = 12 * 3600
-
 /**
  * The newest message that waits and can tell how the channel is: a test message, or one after the
  * last success.
@@ -684,10 +681,10 @@ const TEST_AGAIN_LATER_SECONDS = 12 * 3600
 async function newestTelling(
   tx: Tx,
   channelId: string,
-): Promise<{ readonly deliveryId: string; readonly event: string } | null> {
+): Promise<{ readonly deliveryId: string } | null> {
   const { rows } = await tx.query(
     'registry.notify.newest_unsent',
-    `SELECT d.delivery_id, d.event FROM notify.deliveries d
+    `SELECT d.delivery_id FROM notify.deliveries d
       WHERE d.channel_id = $1 AND d.status IN ('pending', 'failed') AND NOT d.payload ? 'again'
         AND NOT EXISTS (SELECT FROM notify.channel_health h JOIN notify.channels c USING (channel_id, revision)
                          WHERE h.channel_id = d.channel_id AND d.created_at < h.last_success_at)
@@ -695,9 +692,7 @@ async function newestTelling(
     [channelId, TEST_MESSAGE],
   )
   const [row] = rows
-  return row === undefined
-    ? null
-    : { deliveryId: row.text('delivery_id'), event: row.text('event') }
+  return row === undefined ? null : { deliveryId: row.text('delivery_id') }
 }
 
 async function queueTestMessage(tx: Tx, clock: Clock, channelId: string): Promise<void> {
@@ -905,27 +900,23 @@ export async function attemptDueDeliveries(
           errorCode: failure,
         })
       }
-      // A test message tells whether it is this message or the channel: at once when the failure
-      // itself tells nothing, else when it fails again and no newer message can tell.
+      // It fails again and no newer message waits: a test message tells whether it is this message
+      // or the channel. Older messages are looked at when the run ends.
       if (
         messageToo &&
-        failure !== 'channel_disabled' &&
         !isRest &&
+        !before.older &&
+        attempts === 2 &&
         claim.text('event') !== TEST_MESSAGE
       ) {
         const waiting = await newestTelling(tx, channelId)
-        const pause = attempts <= 3 ? TEST_AGAIN_SECONDS : TEST_AGAIN_LATER_SECONDS
-        if (
-          before.older
-            ? waiting?.event !== TEST_MESSAGE && before.testedSecondsAgo > pause
-            : attempts === 2 && (waiting === null || waiting.deliveryId === deliveryId)
-        ) {
+        if (waiting === null || waiting.deliveryId === deliveryId) {
           await queueTestMessage(tx, options.clock, channelId)
         }
       }
       // The channel works again: what waits for its next retry goes out now, what failed in this
       // run a minute later.
-      if (taken && before.failing) {
+      if (taken && before.doubtful) {
         await tx.query(
           'registry.notify.rest_now',
           `UPDATE notify.deliveries
@@ -961,6 +952,11 @@ export async function attemptDueDeliveries(
       setAside.add(claim.text('channel_id'))
     if (taken) sent++
     else failed++
+  }
+  for (const channelId of await untoldChannels(store, TEST_MESSAGE)) {
+    await store.transaction('registry.notify.test_channel', (tx) =>
+      queueTestMessage(tx, options.clock, channelId),
+    )
   }
   if ('error' in abandonment) throw abandonment.error
   if ('error' in retry) throw retry.error

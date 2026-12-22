@@ -321,8 +321,8 @@ its settings (`notify.channel_health`), so what was tried with old settings neve
 counts for new ones. Except for a refused login, wrong encryption or a
 refused address, a failure may be the fault of the message: one that is older than
 the last success never makes the channel fail. A test message then tells whether it
-is the message or the channel, at most every 5 minutes and, for a message that
-failed more than 3 times, every 12 hours. A new message is tested the same way when
+is the message or the channel: at most every 5 minutes, and only every 12 hours when
+no more than two messages are left that failed more than 3 times. A new message is tested the same way when
 it fails a second time and no newer one waits. When a message gets through again, those that wait follow at once. A
 channel that gets new settings is announced at the new place, not at the old one;
 a mail that still waits for some recipients then goes to all of the new ones.
