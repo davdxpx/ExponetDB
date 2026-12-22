@@ -473,14 +473,14 @@ export async function runDriftCheck(
     if (!(error instanceof DocumentCorrupt)) throw error
     return failedCheck(expectedState(chain).fingerprint, 'INTERNAL')
   }
-  const { fingerprint: compared, whole } = expected
+  const { fingerprint: compared, whole, conflicts } = expected
   const diff = diffDocuments(expected.document, snapshot.document)
   const matched = diff.matched
   // Nothing differs from what is known of the expected schema, but not all of it is known: a
   // deviation could be there that nobody can name. Never `clean`; one finding says so, which a
   // person can accept.
   const differing = diff.added.length + diff.removed.length + diff.changed.length
-  const unnamed = !whole && differing === 0
+  const unnamed = differing === 0 && (!whole || conflicts.length > 0)
   if (!diff.comparable) {
     return recordWithoutFindings(
       deps,
@@ -515,12 +515,16 @@ export async function runDriftCheck(
       deps.maxFindings ?? MAX_DRIFT_FINDINGS,
     )
     const overflowOpen = openByKey.get(OVERFLOW_KEY)
+    // What a change made outside and a migration both did to an object cannot be told apart.
+    const inConflict = new Set(conflicts.map(objectKey))
     const recordedObjects = new Set(recorded.map((i) => objectKey(i.entry)))
     const toResolve = open.filter((f) => {
       // Only a comparison with the expected schema itself shows that a deviation has ended.
       if (!whole) return false
+      if (f.dedupKey === UNKNOWN_KEY) return conflicts.length === 0
       if (f.dedupKey === OVERFLOW_KEY || keys.has(f.dedupKey)) return false
       const objectPart = f.dedupKey.split(':').slice(2).join(':')
+      if (inConflict.has(objectPart)) return false
       // An object that still drifts another way keeps its open finding until the
       // new one is recorded (the cap may have left it out of this check).
       return !objects.has(objectPart) || recordedObjects.has(objectPart)
@@ -572,11 +576,12 @@ export async function runDriftCheck(
         severity: 'warning',
         dedupKey: UNKNOWN_KEY,
         summary:
-          'The schema that verified migrations left was not stored, so it cannot be told whether something is missing',
+          'What verified migrations led to is not known completely, so it cannot be told whether something of it is missing',
         details: {
           driftKind: 'C',
           bucket: 'drifted',
-          securityRelevant: false,
+          // A missing grant or policy could be behind it: accepting it takes a reason.
+          securityRelevant: true,
           baselineFingerprint: compared,
           currentFingerprint: current,
         },

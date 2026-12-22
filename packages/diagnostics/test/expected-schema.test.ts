@@ -134,6 +134,7 @@ describe('the chain a snapshot saw while a migration finished', () => {
     baseline: {} as ExpectedChain['baseline'],
     states: followMigrations(BASE, applied),
     behind: runsBehindGaps(BASE, applied),
+    applied: applied.length,
     unproven: false,
   })
   const one = migration('S0', 'S1')
@@ -150,6 +151,14 @@ describe('the chain a snapshot saw while a migration finished', () => {
       ['S0', 'S1'],
       ['S1x', 'S2'],
     ])
+  })
+
+  it('is the corrected chain when only a verification changed meanwhile', () => {
+    const failed = { ...migration('S0', 'S1'), verification: 'failed' as const }
+    const [one, two] = [migration('S0', 'S1'), migration('S1', 'S2')]
+    // The second one was undone by hand: the snapshot shows S1, and S2 stays expected.
+    const seen = chainSeen(chain([failed, two]), chain([one, two]), 'S1')
+    expect(seen?.states.map((s) => s.fingerprint)).toEqual(['S0', 'S1', 'S2'])
   })
 
   it('ends at the new state the snapshot shows', () => {
@@ -179,10 +188,25 @@ describe('an expected schema carried past a gap', () => {
     entries: Object.entries(tables).map(([n, v]) => entry(n, v)),
   })
   const carry = (e: Record<string, number>, b: Record<string, number>, a: Record<string, number>) =>
-    carryForward(doc(e), doc(b), doc(a)).entries.map((x) => `${x.key[1]}:${x.attributes['v']}`)
+    carryForward(doc(e), doc(b), doc(a)).document.entries.map(
+      (x) => `${x.key[1]}:${x.attributes['v']}`,
+    )
 
   it('takes over what the run added, changed and removed', () => {
     expect(carry({ a: 1, b: 1 }, { a: 1, b: 1 }, { a: 2, c: 1 })).toEqual(['a:2', 'c:1'])
+  })
+
+  it('names what the run changed without finding it as expected', () => {
+    type Tables = Record<string, number>
+    const conflicts = (e: Tables, b: Tables, a: Tables) =>
+      carryForward(doc(e), doc(b), doc(a)).conflicts.map((c) => c.key[1])
+    expect(conflicts({ a: 1 }, { a: 9 }, { a: 2 })).toEqual(['a'])
+    expect(conflicts({ a: 1 }, { a: 9 }, {})).toEqual(['a'])
+    expect(conflicts({}, { a: 9 }, { a: 2 })).toEqual(['a'])
+    // Untouched by the run, or brought back to what is expected.
+    expect(conflicts({ a: 1 }, { a: 9 }, { a: 9, b: 1 })).toEqual([])
+    expect(conflicts({ a: 1 }, { a: 9 }, { a: 1 })).toEqual([])
+    expect(conflicts({}, { a: 9 }, {})).toEqual([])
   })
 
   it('keeps the expected entry of an object the run did not find as expected', () => {
@@ -196,7 +220,7 @@ describe('an expected schema carried past a gap', () => {
     const b = makeEntry('table', ['public', 't'], { acl: 'by hand', size: 1 })
     const a = makeEntry('table', ['public', 't'], { acl: 'run', size: 2 })
     const of = (x: CanonicalEntry): CanonicalDocument => ({ ...doc({}), entries: [x] })
-    expect(carryForward(of(e), of(b), of(a)).entries).toEqual([
+    expect(carryForward(of(e), of(b), of(a)).document.entries).toEqual([
       makeEntry('table', ['public', 't'], { acl: 'x', size: 2 }),
     ])
     // Left alone by the run: not its change.

@@ -55,6 +55,8 @@ export interface ExpectedChain {
   readonly states: Run
   /** Runs of verified migrations after the chain broke, in order ({@link expectedDocument}). */
   readonly behind: readonly Run[]
+  /** How many migrations the ledger mirror holds. */
+  readonly applied: number
   /**
    * An interrupted migration without proof ({@link AppliedMigration.unproven}) lies after the
    * baseline and after the reviewed schema of a legacy import: only a person may accept what
@@ -171,13 +173,16 @@ export function runsBehindGaps(
  * object by object: an object moves on only when the run found it exactly as
  * expected. Of one that was changed outside before the run, only the attributes
  * that were still as expected move on; the others keep their expected value, so
- * the object stays a deviation, whatever the run did to it.
+ * the object stays a deviation, whatever the run did to it. When the run changed
+ * something that was not as expected, nobody can say what it would have left
+ * without the change made outside: the object is a conflict.
  */
 export function carryForward(
   expected: CanonicalDocument,
   before: CanonicalDocument,
   after: CanonicalDocument,
-): CanonicalDocument {
+): { readonly document: CanonicalDocument; readonly conflicts: readonly ObjectRef[] } {
+  const conflicts: ObjectRef[] = []
   const entries = new Map(expected.entries.map((e) => [entryId(e), e]))
   const was = new Map(before.entries.map((e) => [entryId(e), e]))
   const is = new Map(after.entries.map((e) => [entryId(e), e]))
@@ -187,27 +192,45 @@ export function carryForward(
     if (wanted?.hash === from?.hash) {
       if (to === undefined) entries.delete(id)
       else entries.set(id, to)
+    } else if (wanted?.hash === to?.hash) {
+      // The run brought it back to what is expected.
     } else if (wanted !== undefined && from !== undefined && to !== undefined) {
-      entries.set(id, carryAttributes(wanted, from, to))
+      const { entry, conflict } = carryAttributes(wanted, from, to)
+      entries.set(id, entry)
+      if (conflict) conflicts.push(entry)
+    } else {
+      const one = from ?? to
+      if (one !== undefined) conflicts.push(one)
     }
   }
-  return { header: expected.header, entries: [...entries.values()].sort(compareEntries) }
+  return {
+    document: { header: expected.header, entries: [...entries.values()].sort(compareEntries) },
+    conflicts,
+  }
 }
 
 function carryAttributes(
   wanted: CanonicalEntry,
   from: CanonicalEntry,
   to: CanonicalEntry,
-): CanonicalEntry {
+): { readonly entry: CanonicalEntry; readonly conflict: boolean } {
+  let conflict = false
   const attributes: Record<string, JsonValue> = { ...wanted.attributes }
   for (const name of new Set([...Object.keys(from.attributes), ...Object.keys(to.attributes)])) {
     const old = from.attributes[name]
     const value = to.attributes[name]
-    if (sameValue(old, value) || !sameValue(wanted.attributes[name], old)) continue
+    if (sameValue(old, value) || sameValue(wanted.attributes[name], value)) continue
+    if (!sameValue(wanted.attributes[name], old)) {
+      conflict = true
+      continue
+    }
     if (value === undefined) delete attributes[name]
     else attributes[name] = value
   }
-  return makeEntry(wanted.class, wanted.key, attributes, wanted.documentation)
+  return {
+    entry: makeEntry(wanted.class, wanted.key, attributes, wanted.documentation),
+    conflict,
+  }
 }
 
 function sameValue(a: JsonValue | undefined, b: JsonValue | undefined): boolean {
@@ -215,6 +238,9 @@ function sameValue(a: JsonValue | undefined, b: JsonValue | undefined): boolean 
   const [x, y] = [canonicalize(a), canonicalize(b)]
   return x.ok && y.ok && x.value === y.value
 }
+
+/** An object of a schema document. */
+type ObjectRef = Pick<CanonicalEntry, 'class' | 'key'>
 
 /** The most runs one check carries the expected schema over; each needs two documents. */
 export const MAX_RUNS = 20
@@ -225,10 +251,13 @@ export interface ExpectedDocument {
   readonly fingerprint: string
   /**
    * The document is the whole expected schema. false: an earlier state stands in for the end of
-   * the chain, or a run behind a gap could not be carried over completely. A comparison can then
+   * the chain, a run behind a gap could not be carried over completely, or an interrupted
+   * migration is verified without proof ({@link AppliedMigration.unproven}). A comparison can then
    * name deviations, but neither show that there are none nor that an earlier one has ended.
    */
   readonly whole: boolean
+  /** The objects of which that is so, although the rest is known. */
+  readonly conflicts: readonly ObjectRef[]
 }
 
 /**
@@ -251,7 +280,10 @@ export async function expectedDocument(
   const start = chain.states.findLast((s) => stored.has(s.fingerprint)) ?? chain.states[0]
   let document = await load(start.fingerprint)
   let whole =
-    start.fingerprint === expectedState(chain).fingerprint && chain.behind.length <= MAX_RUNS
+    start.fingerprint === expectedState(chain).fingerprint &&
+    chain.behind.length <= MAX_RUNS &&
+    !chain.unproven
+  const conflicts: ObjectRef[] = []
   for (const run of chain.behind.slice(0, MAX_RUNS)) {
     const known = run.filter((s) => stored.has(s.fingerprint))
     const from = known[0]
@@ -264,9 +296,11 @@ export async function expectedDocument(
       whole = false
       continue
     }
-    document = carryForward(document, before, after)
+    const carried = carryForward(document, before, after)
+    document = carried.document
+    conflicts.push(...carried.conflicts)
   }
-  return { document, fingerprint: start.fingerprint, whole }
+  return { document, fingerprint: start.fingerprint, whole, conflicts }
 }
 
 /**
@@ -284,6 +318,13 @@ export function chainSeen(
   const known = [before.states, ...before.behind].map((run) => run.map(name))
   const runs = [after.states, ...after.behind]
   if (JSON.stringify(known) === JSON.stringify(runs.map((run) => run.map(name)))) return before
+  // Only a verification was corrected: every migration was there before.
+  if (
+    after.applied === before.applied &&
+    after.baseline.baselineId === before.baseline.baselineId
+  ) {
+    return after
+  }
   const old = new Set(known.flat())
   for (let r = runs.length - 1; r >= 0; r--) {
     const run = runs[r] ?? after.states
@@ -378,6 +419,7 @@ export async function expectedChain(
     baseline,
     states: followMigrations(from, applied),
     behind: runsBehindGaps(from, applied),
+    applied: applied.length,
     unproven: hasUnproven(from, applied),
   }
 }

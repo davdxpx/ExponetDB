@@ -250,6 +250,38 @@ describe('a change made by hand', () => {
     expect((await check(t)).check.status).toBe('clean')
   })
 
+  it('is never clean when a migration changed the same attribute', async () => {
+    const t = await w.registerTarget('exp-x', 'nonprod')
+    await apply(t, 'x_one')
+    await byHand(t, 'ALTER TABLE public.x_one SET (fillfactor = 80)')
+    const plan = await w.plan(t, {
+      bundles: [
+        w.bundle({
+          name: 'x-two',
+          up: 'ALTER TABLE public.x_one SET (fillfactor = 70);\n',
+          verify: checks('x_one', true),
+        }),
+      ],
+    })
+    expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
+    expect((await check(t)).check).toMatchObject({ status: 'drifted', drifted: 1 })
+    // Neither change is there any more: the migration's is missing.
+    await byHand(t, 'ALTER TABLE public.x_one RESET (fillfactor)')
+    await expectUnknown(t)
+    await apply(t, 'x_three')
+    await expectUnknown(t)
+    // What does not concern the object still opens and ends.
+    await byHand(t, 'CREATE TABLE public.x_hand (id int)')
+    const { opened } = (await check(t)).check
+    expect(opened).toBeGreaterThan(0)
+    await byHand(t, 'DROP TABLE public.x_hand')
+    expect((await check(t)).check).toMatchObject({
+      status: 'drifted',
+      drifted: 1,
+      resolved: opened,
+    })
+  })
+
   it('does not cover for a verified migration behind it that is undone by hand', async () => {
     const t = await w.registerTarget('exp-t', 'nonprod')
     await apply(t, 't_one')
@@ -483,6 +515,11 @@ describe('a migration that stopped part-way and was resumed', () => {
       keep = true
     })
     await resume(t, id)
+    expect((await check(t)).check.status).toBe('drifted')
+    // Undone by hand it is missing: only a person may decide that this is fine.
+    await byHand(t, 'DROP TABLE public.o_one_side', 'DROP INDEX IF EXISTS public.o_one_idx')
+    await expectUnknown(t)
+    await apply(t, 'o_two')
     expect((await check(t)).check.status).toBe('drifted')
   })
 

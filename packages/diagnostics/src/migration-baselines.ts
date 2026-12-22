@@ -1,6 +1,7 @@
 import { diffDocuments, type Snapshot } from '@exponetdb/postgres'
 import { findTarget, type TargetRecord } from '@exponetdb/registry'
 import { documentHead } from './documents.ts'
+import { DocumentCorrupt } from './errors.ts'
 import { expectedChain, expectedDocument, expectedState } from './expected-schema.ts'
 import {
   insertBaseline,
@@ -63,7 +64,11 @@ export class MigrationBaselineStore {
     const snapshot = await observeSchema(this.#deps, target, 'migration', scope)
     if (!snapshot.complete) return 'incomplete'
     if (snapshot.fingerprint !== input.fingerprint) return 'differs'
-    const past = await this.#matchesPastGaps(target, snapshot)
+    // A document that does not check out decides against it; the snapshot is stored all the same.
+    const past = await this.#matchesPastGaps(target, snapshot).catch((error: unknown) => {
+      if (error instanceof DocumentCorrupt) return false
+      throw error
+    })
     return this.#deps.store.transaction('observation.migration_baseline', async (tx) => {
       // Kept either way: a later drift check compares with this schema once the chain reaches it.
       const stored = await persistSnapshot(tx, target, snapshot, 'migration', input.operationId)
@@ -92,10 +97,11 @@ export class MigrationBaselineStore {
   async #matchesPastGaps(target: TargetRecord, snapshot: Snapshot): Promise<boolean> {
     const chain = await expectedChain(this.#deps.store, target)
     if (chain === undefined || chain.behind.length === 0) return false
-    const { document, whole } = await expectedDocument(this.#deps.store, chain, snapshot)
+    const { document, whole, conflicts } = await expectedDocument(this.#deps.store, chain, snapshot)
     const diff = diffDocuments(document, snapshot.document)
     return (
       whole &&
+      conflicts.length === 0 &&
       diff.comparable &&
       diff.added.length + diff.removed.length + diff.changed.length === 0
     )

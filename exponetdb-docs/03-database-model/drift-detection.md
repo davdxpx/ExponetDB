@@ -324,13 +324,18 @@ refused as `drift_open`, and added its own objects to the findings.
   Undoing one of these migrations by hand is a deviation as well, also when the
   schema is then the recorded baseline again.
 - When the change made outside is undone, the target is `clean`, and the next
-  verified migration records a baseline, which closes the gap. One exception: a
-  column that a migration added behind a column added by hand keeps the later
-  position (positions are structure), so after the column added by hand is
-  dropped the position stays a deviation until a person accepts it.
+  verified migration records a baseline, which closes the gap. That does not
+  hold where the two depend on each other: when a migration changed the very
+  attribute, or the whole object, that was changed outside before, nobody can
+  say what it would have left otherwise (all grants of an object are one
+  attribute). Such an object stays a deviation, or `expected_schema_unknown`
+  when nothing differs, until a person accepts it. The same goes for a column
+  added behind a column that was added by hand: it keeps the later position, and
+  positions are structure.
 - The worker stores the schema an operation starts from when no snapshot saw it
   before. Where one of the documents a run needs is missing, or was taken in
-  another scope or version, and beyond 20 runs, the expected schema is not known
+  another scope or version, beyond 20 runs, and after an interrupted migration
+  that was resumed and verified without proof, the expected schema is not known
   completely: the objects of those migrations are listed as drift too and no
   finding is resolved. A check without a difference is then still `drifted`,
   with the one finding `expected_schema_unknown`, never `clean`: something
