@@ -523,7 +523,7 @@ describe('backups of a target', () => {
       return found
     })
     expect(shown.map((b) => b.textContent)).toEqual([
-      'Never restored',
+      'Not restored and counted',
       'Restored and counted',
       'Restore drill failed',
     ])

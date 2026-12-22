@@ -433,7 +433,7 @@ export async function planBackupRun(
 
 /**
  * The registered databases the restore must bring back: placed on the cluster before the point it
- * recovers to. That is the requested time, or the newest archived WAL of the repository (never
+ * recovers to. That is the requested time, or the newest archived WAL of its timeline (never
  * before the backup itself). One registered later may be missing and says nothing about the backup.
  */
 async function expectedDatabases(
@@ -451,7 +451,7 @@ async function expectedDatabases(
        JOIN backups.catalog c ON c.backup_id = $2
       WHERE d.cluster_id = $1 AND d.state = 'registered' AND p.valid_from <= coalesce($3::timestamptz, greatest(c.started_at,
               (SELECT max(w.max_archived_at) FROM backups.wal_coverage w
-                WHERE w.repository_id = c.repository_id)))
+                WHERE w.repository_id = c.repository_id AND w.timeline = c.timeline)))
       ORDER BY d.name LIMIT 256`,
     [clusterId, backupId, pointInTime],
   )

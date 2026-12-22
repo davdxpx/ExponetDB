@@ -121,7 +121,9 @@ func TestPglabCensus(t *testing.T) {
 		t.Fatalf("templates and closed databases: %s %q %+v", outcome, detail, c)
 	}
 
-	// A damaged table: reading it fails, so the census does, and no numbers are kept.
+	// A damaged table: reading it fails, so the census does, and no numbers are kept, also where a
+	// past repair left a setting that hides damage.
+	sql("postgres", "ALTER DATABASE app SET zero_damaged_pages = on; ALTER DATABASE app SET ignore_checksum_failure = on")
 	path := sql("app", "SELECT pg_relation_filepath('public.accounts')")
 	sql("app", "CHECKPOINT")
 	l.as(l.pgBin+"/pg_ctl", "-D", l.data, "-m", "fast", "-w", "stop")

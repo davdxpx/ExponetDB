@@ -46,6 +46,17 @@ describe('the count of a restored cluster', () => {
     })
   })
 
+  it('cuts a long list of names between characters', () => {
+    const expected = Array.from({ length: 200 }, (_, i) => ({ name: `😀${i}`, tables: true }))
+    const [, present] = censusChecks(passed, { roles: 1, databases: [db('app', 1, 1)] }, expected)
+    expect([...(present?.detail ?? '')]).toHaveLength(512)
+    for (const lead of ['', 'x']) {
+      const names = expected.map((e) => ({ ...e, name: `${lead}${e.name}` }))
+      const [, cut] = censusChecks(passed, { roles: 1, databases: [db('app', 1, 1)] }, names)
+      expect(cut?.detail.isWellFormed()).toBe(true)
+    }
+  })
+
   it('never passes what was not counted, or not counted whole', () => {
     for (const census of [
       undefined,

@@ -1001,6 +1001,11 @@ describe('backups through REST, the worker and a simulated node', () => {
       undefined,
     ])
     expect(String(recovery.body.change?.analysis?.activation)).toMatch(/^not activated/)
+    // This node counts, but a recovery never waits for a count.
+    const recoveryPlan = await readPlan(storeOf(db, 'exdb_worker'), recovery.body.id)
+    expect(recoveryPlan?.body).toMatchObject({
+      content: { checks: expect.not.arrayContaining(['census']), expectedDatabases: [] },
+    })
     await node.stop()
   })
 
@@ -1278,12 +1283,15 @@ describe('backups through REST, the worker and a simulated node', () => {
       verification: { state: 'passed' },
       restoreTest: { state: 'never' },
     })
-    // Both databases were registered before the backup was taken, so the backup must hold them.
+    // Both databases were registered after the backup, yet before the newest archived WAL, which the
+    // drill replays: the restored cluster must hold them.
     await placeTarget(db, w, 'prod')
     await db.asSuperuser(async (c) => {
       await c.query(`SET session_replication_role = replica`)
       await c.query(
-        `UPDATE registry.placements SET valid_from = '2026-01-01'
+        `UPDATE registry.placements SET valid_from =
+           (SELECT max(w.max_archived_at) FROM backups.wal_coverage w
+              JOIN backups.repositories r USING (repository_id) WHERE r.cluster_id = $1)
           WHERE database_id IN (SELECT database_id FROM registry.databases WHERE cluster_id = $1)`,
         [w.clusterId],
       )

@@ -505,7 +505,7 @@ export const wave9Messages = {
   'wave9.verification.failed': 'File check failed',
   'wave9.restoreTest.passed': 'Restored and counted',
   'wave9.restoreTest.failed': 'Restore drill failed',
-  'wave9.restoreTest.never': 'Never restored',
+  'wave9.restoreTest.never': 'Not restored and counted',
   'wave9.backupState.running': 'Running',
   'wave9.backupState.succeeded': 'Finished',
   'wave9.backupState.failed': 'Failed',

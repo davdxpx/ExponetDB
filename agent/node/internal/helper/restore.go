@@ -390,9 +390,10 @@ func (e *engineRun) restoreCommand() string {
 // login event trigger.
 func (e *engineRun) checkSettings() []string {
 	// role: the restored catalog may hold ALTER DATABASE … SET role, and a check would then see only
-	// what that role sees. row_security=off makes a filtered read an error instead of a shorter one.
+	// what that role sees. row_security=off makes a filtered read an error instead of a shorter one,
+	// and a damaged page is an error, never an empty page, whatever a past repair set.
 	set := []string{"session_preload_libraries=", "local_preload_libraries=", "jit=off", "default_transaction_read_only=on",
-		"role=none", "row_security=off"}
+		"role=none", "row_security=off", "zero_damaged_pages=off", "ignore_checksum_failure=off"}
 	if e.rec.PostgresMajor >= 17 {
 		set = append(set, "event_triggers=off")
 	}
