@@ -142,6 +142,28 @@ describe('ci.yml', () => {
     ).toEqual(['agent-capabilities.host.test.ts'])
   })
 
+  it('gives every step that only downloads a short limit of its own', () => {
+    const steps = [...all.values()].flatMap((job) =>
+      code(job)
+        .split(/^ {6}- /m)
+        .slice(1),
+    )
+    const downloads = steps.filter(
+      (step) =>
+        /^uses: /.test(step) || /docker run|dev\/targets\.sh|go run |tooling\/ci\/\w+/.test(step),
+    )
+    expect(downloads.length).toBeGreaterThan(50)
+    const limited =
+      /^ {8}timeout-minutes: 5$|tooling\/ci\/(download|install-chromium)\.sh|changes\.ts/m
+    expect(downloads.filter((step) => !limited.test(step))).toEqual([])
+    // An install outside download.sh has no limit and no second try.
+    const installs = code(ci).match(
+      /^.*(bun install|apt-get|playwright-core|install-postgresql).*$/gm,
+    )
+    expect(installs?.length).toBeGreaterThan(0)
+    for (const line of installs ?? []) expect(line).toContain('tooling/ci/download.sh "')
+  })
+
   it('caches only the Bun download cache, keyed on the lockfile', () => {
     const caches = ci.match(/uses: actions\/cache@/g) ?? []
     expect(caches.length).toBeGreaterThan(0)
