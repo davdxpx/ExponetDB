@@ -8,6 +8,7 @@ const TITLES: Readonly<Record<string, string>> = {
   'breakglass.escalated': 'A break-glass activation was not acknowledged.',
   'breakglass.revoked': 'Break-glass was revoked.',
   'notify.channel_changed': 'A notification channel was added or changed.',
+  'notify.channel_test': 'This channel works again.',
 }
 
 const FOOTER =
@@ -16,7 +17,14 @@ const FOOTER =
 /** One line per field with a value; payloads hold ids, paths, tiers, rules and times only. */
 function fields(payload: JsonObject): string[] {
   return Object.entries(payload).flatMap(([key, value]) => {
-    if (key === 'event' || key === 'deliveryId' || key === 'text' || value === null) return []
+    if (
+      key === 'event' ||
+      key === 'deliveryId' ||
+      key === 'text' ||
+      key === 'again' ||
+      value === null
+    )
+      return []
     return [`${key}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`]
   })
 }

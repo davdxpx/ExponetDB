@@ -1690,7 +1690,8 @@ describe('the worker lifecycle', () => {
 describe('the notification outbox with a webhook channel', () => {
   beforeAll(generousLimits)
   let channelId = ''
-  let mailOutcome = () => Promise.resolve({ refusedRecipients: 0 })
+  const TAKEN = { refused: 0, later: [] as number[] }
+  let mailOutcome = () => Promise.resolve(TAKEN)
   const mails: { server: unknown; message: { subject: string; text: string } }[] = []
   const sent: { url: string; headers: Record<string, string>; body: string }[] = []
   let answer = 200
@@ -1703,7 +1704,7 @@ describe('the notification outbox with a webhook channel', () => {
     if (answer === 0) throw new TypeError('fetch failed')
     return new Response(null, { status: answer })
   }
-  const deliver = () =>
+  const deliver = (options: { failingRetrySeconds?: number } = {}) =>
     attemptDueDeliveries(storeOf(db, 'exdb_worker'), keyring, {
       fetch: fakeFetch,
       mail: async (server, message) => {
@@ -1711,6 +1712,7 @@ describe('the notification outbox with a webhook channel', () => {
         return mailOutcome()
       },
       clock: systemClock,
+      ...options,
     })
   // Assembled at run time so the repository secret scan does not match a synthetic secret.
   const SECRET = ['whsec', '0123456789abcdef0123456789abcdef'].join('-')
@@ -2007,17 +2009,84 @@ describe('the notification outbox with a webhook channel', () => {
     await deliver()
     await deliver()
     expect(await work('email')).toMatchObject({ errorCode: 'mail_login' })
-    mailOutcome = () => Promise.resolve({ refusedRecipients: 1 })
-    await db.asSuperuser((c) =>
-      c.query(`UPDATE notify.deliveries SET next_attempt_at = now() WHERE status = 'failed'`),
-    )
+    // It works again: a retry, five minutes after the last one, shows it.
+    mailOutcome = () => Promise.resolve({ refused: 1, later: [] })
     await deliver()
+    expect(await work('email')).not.toBeNull()
+    await deliver({ failingRetrySeconds: 0 })
     expect(await work('email')).toBeNull()
     const partly = await owner.browser.call('GET', '/api/v1/notification-channels')
     expect(
       partly.body.items.find((c: { kind: string }) => c.kind === 'email').lastDelivery,
     ).toMatchObject({ status: 'sent', errorCode: 'mail_recipient_refused' })
-    mailOutcome = () => Promise.resolve({ refusedRecipients: 0 })
+
+    // When every message was given up, a test message finds out that the channel works again.
+    mailOutcome = () => Promise.reject(new MailRefused('mail_login'))
+    await queue()
+    await deliver()
+    await db.asSuperuser((c) =>
+      c.query(
+        `UPDATE notify.deliveries SET status = 'abandoned', attempts = 9 WHERE status = 'failed'`,
+      ),
+    )
+    expect(await work('email')).toMatchObject({ errorCode: 'mail_login' })
+    mailOutcome = () => Promise.resolve(TAKEN)
+    mails.length = 0
+    await deliver()
+    expect(mails).toHaveLength(0)
+    await deliver({ failingRetrySeconds: 0 })
+    expect(mails.map((m) => m.message.subject).join()).toContain('This channel works again.')
+    expect(await work('email')).toBeNull()
+
+    // A reason that may pass by itself has to last for some minutes as well.
+    mailOutcome = () => Promise.reject(new MailRefused('mail_later'))
+    await queue()
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await deliver()
+      await db.asSuperuser((c) =>
+        c.query(`UPDATE notify.deliveries SET next_attempt_at = now() WHERE status = 'failed'`),
+      )
+    }
+    expect(await work('email')).toBeNull()
+    const lasting = await channelWork(storeOf(db, 'exdb_worker'), 0)
+    expect(lasting.find((c) => c.kind === 'email')?.failing).toMatchObject({
+      errorCode: 'mail_later',
+    })
+
+    // Whom the server puts off gets the message later, alone, and the channel does not count as failing.
+    await db.asSuperuser((c) =>
+      c.query(`UPDATE notify.deliveries SET next_attempt_at = now() WHERE status = 'failed'`),
+    )
+    mailOutcome = () => Promise.resolve(TAKEN)
+    await deliver()
+    mailOutcome = () => Promise.resolve({ refused: 0, later: [0] })
+    await queue()
+    await deliver()
+    mailOutcome = () => Promise.resolve(TAKEN)
+    mails.length = 0
+    await deliver()
+    expect(mails).toHaveLength(0)
+    await db.asSuperuser((c) =>
+      c.query(`UPDATE notify.deliveries SET next_attempt_at = now() WHERE payload ? 'again'`),
+    )
+    await deliver()
+    expect(mails).toHaveLength(1)
+    expect(mails[0]?.server).toMatchObject({ to: ['alerts@example.org'] })
+    expect(mails[0]?.message.text).not.toContain('again')
+
+    // The same request again answers the same plan; its password is part of what must be the same.
+    await owner.reauth()
+    const once = (password: string) =>
+      postWithKey(
+        owner,
+        '/api/v1/notification-channels',
+        { kind: 'email', name: 'Again', mail: { ...mail, password } },
+        'mail-channel-0001',
+      )
+    const first = await once('first-pass')
+    expect(first.status, first.text).toBe(201)
+    expect((await once('first-pass')).body.id).toBe(first.body.id)
+    expect((await once('other-pass')).body.code).toBe('IDEMPOTENCY_KEY_REUSED')
 
     // Settings of another kind are refused; disabling ends both.
     const change = (id: string, body: Record<string, unknown>) =>

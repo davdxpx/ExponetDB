@@ -1,4 +1,5 @@
-import { scryptSync } from 'node:crypto'
+import { scrypt } from 'node:crypto'
+import { promisify } from 'node:util'
 import {
   type Application,
   type Caller,
@@ -108,6 +109,7 @@ import {
   LedgerReconcileRequestSchema,
   LinkTokenSchema,
   MachineGrantRequestSchema,
+  type MailSettings,
   MigrationIdSchema,
   MigrationLintRequestSchema,
   MigrationPlanRequestSchema,
@@ -181,7 +183,7 @@ import {
   TotpCodeSchema,
   UserCodeSchema,
 } from '@exponetdb/contracts'
-import { isJsonObject, type JsonValue, type RequestId, toJsonValue } from '@exponetdb/kernel'
+import { isJsonObject, type RequestId, toJsonValue } from '@exponetdb/kernel'
 import { describeError, type Logger } from '@exponetdb/observability'
 import type { Context, Hono } from 'hono'
 import { existenceFloor } from '../existence.ts'
@@ -321,24 +323,12 @@ function optionalText(source: unknown, key: string): string | undefined {
   return typeof v === 'string' ? v : undefined
 }
 
-/**
- * The hash of a request is kept with its key. A password in it could be short, so it goes in as a
- * slow hash of its own: whoever reads the table cannot simply try passwords.
- */
-function slowPasswords(value: JsonValue, key: string): JsonValue {
-  if (Array.isArray(value)) return value.map((v) => slowPasswords(v, key))
-  if (!isJsonObject(value)) return value
-  return Object.fromEntries(
-    Object.entries(value).map(([name, v]) => [
-      name,
-      name === 'password' && typeof v === 'string'
-        ? scryptSync(v, key, 32).toString('hex')
-        : slowPasswords(v, key),
-    ]),
-  )
-}
+const slowHash = promisify<string, string, number, Buffer>(scrypt)
 
-function idempotency(call: Call): { key: string; requestHash: string } | undefined {
+function idempotency(
+  call: Call,
+  requestBody: unknown = call.body,
+): { key: string; requestHash: string } | undefined {
   const key = call.c.req.header('idempotency-key')
   if (key === undefined) {
     return undefined
@@ -346,18 +336,31 @@ function idempotency(call: Call): { key: string; requestHash: string } | undefin
   if (!isIdempotencyKey(key)) {
     throw new HttpRefusal('VALIDATION_FAILED')
   }
-  const body = toJsonValue(call.body ?? null)
+  const body = toJsonValue(requestBody ?? null)
   if (!body.ok) {
     throw new HttpRefusal('VALIDATION_FAILED')
   }
   return {
     key,
-    requestHash: idempotencyRequestHash(
-      call.c.req.method,
-      call.c.req.path,
-      slowPasswords(body.value, key),
-    ),
+    requestHash: idempotencyRequestHash(call.c.req.method, call.c.req.path, body.value),
   }
+}
+
+/**
+ * The hash of a request is kept with its key. The password of a mail server could be short, so it
+ * goes in as a slow hash of its own (one per request): whoever reads the table cannot simply try.
+ */
+async function channelIdempotency(
+  call: Call,
+  body: { readonly mail?: MailSettings | undefined },
+): Promise<ReturnType<typeof idempotency>> {
+  const key = call.c.req.header('idempotency-key')
+  if (body.mail === undefined || key === undefined) return idempotency(call)
+  const password = (await slowHash(body.mail.password, key, 32)) as Buffer
+  return idempotency(call, {
+    ...body,
+    mail: { ...body.mail, password: password.toString('hex') },
+  })
 }
 
 /** A page request from the (already validated) query: limit and the opaque cursor. */
@@ -1707,23 +1710,17 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       ),
     ),
   listNotificationChannels: async (app, call) => value(await app.breakGlass.channels(caller(call))),
-  planNotificationChannel: async (app, call) =>
-    value(
-      await app.breakGlass.planChannel(
-        caller(call),
-        NotificationChannelCreateRequestSchema.parse(call.body),
-        idempotency(call),
-      ),
-    ),
-  planNotificationChannelChange: async (app, call) =>
-    value(
-      await app.breakGlass.planChannelChange(
-        caller(call),
-        NotificationChannelIdSchema.parse(field(call.params, 'channel')),
-        NotificationChannelChangeRequestSchema.parse(call.body),
-        idempotency(call),
-      ),
-    ),
+  planNotificationChannel: async (app, call) => {
+    const body = NotificationChannelCreateRequestSchema.parse(call.body)
+    const once = await channelIdempotency(call, body.kind === 'email' ? body : {})
+    return value(await app.breakGlass.planChannel(caller(call), body, once))
+  },
+  planNotificationChannelChange: async (app, call) => {
+    const body = NotificationChannelChangeRequestSchema.parse(call.body)
+    const channel = NotificationChannelIdSchema.parse(field(call.params, 'channel'))
+    const once = await channelIdempotency(call, body)
+    return value(await app.breakGlass.planChannelChange(caller(call), channel, body, once))
+  },
   // Wave 8 (order §9): the grants and their post-incident review; nothing here activates one.
   listBreakGlassGrants: async (app, call) => {
     const query = BreakGlassGrantListQuerySchema.parse(call.query)

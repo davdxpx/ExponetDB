@@ -258,7 +258,7 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
 | `clock_skewed` | the clock of a node, or of the worker, is more than 30 s from the Control Store's | warning |
 | `disk_filling` | a watched file system or its inodes are 90 % full (critical from 95 %); ends below 88 % | warning, critical |
 | `operations_stuck` | a request that nothing blocks waits for 5 minutes while nothing runs, or a worker lost its claim for 2 minutes | critical |
-| `channel_failing` | through an enabled channel nothing goes out: a message was refused three times (about 3 minutes) and none was taken since, or no call of a heartbeat succeeded for 5 minutes | critical |
+| `channel_failing` | through an enabled channel nothing goes out: a message failed three times (about 3 minutes; 4 minutes when the reason may pass by itself, such as no answer) and none was taken since, or the calls of a heartbeat fail for 5 minutes | critical |
 | `maintenance_failing` | a background task fails repeatedly or runs far past its budget | warning; critical when the audit chain is found changed or damaged |
 
 ### 8.2 Rules
@@ -306,9 +306,13 @@ A channel of each kind is added under Settings, Notifications, or with
 one sends a first message, so a wrong address or password shows at once as the
 last delivery of the channel. The codes of a mail that failed are `mail_tls`,
 `mail_login`, `mail_refused`, `mail_later` (the server asks to try again),
-`timeout`, `unreachable` and `address_refused`. A mail that only some recipients were
-refused is sent, with the code `mail_recipient_refused`. When the answer of the mail
-server is lost, the message is sent again with the same `Message-ID`. A channel that
+`timeout`, `unreachable` and `address_refused`. When the server
+refuses some recipients, the others get the mail, with the code
+`mail_recipient_refused`; those it asks to try later get it later as a delivery of
+their own. When the answer of the mail
+server is lost, the message is sent again with the same `Message-ID`. A failing channel is
+tried every 5 minutes, with a test message when everything else was given up, so
+its alert ends soon after it works again. A channel that
 gets new settings is announced at the new place, not at the old one.
 
 Alerts are **not audited** on purpose: an alert has to go out while the audit
@@ -327,7 +331,8 @@ the sum of the intervals. So that the sum holds while other work goes on:
 - the operation `backup.catalog.refresh` has a loop of its own beside the common
   one, which a backup or a restore keeps busy until it ends;
 - a receiver that does not answer costs one attempt per run, not one per message;
-  the channels take turns, and a run ends after 45 seconds.
+  the channels take turns, those that hung before come last, and a run ends after 45
+  seconds.
 
 ### 8.4 When ExponetDB itself is gone
 
@@ -341,7 +346,8 @@ nothing of ExponetDB.
   `notify.deliver` both ended without a failure within the last 2 minutes, and not
   every message channel fails (`channel_failing`). A worker that runs but no longer
   looks or sends is as silent as one that is gone, so the alarm outside can also
-  mean: ExponetDB runs, but its messages do not get out.
+  mean: ExponetDB runs, but its messages do not get out. The calls begin again when a
+  message gets through, at most about 5 minutes after the channel works again.
 - Set the service to a period of 1 minute and 2 minutes of grace. A host that is gone
   is then reported after about 3 minutes, a watch that hangs after at most 5. A
   restart of the worker takes less than the grace.

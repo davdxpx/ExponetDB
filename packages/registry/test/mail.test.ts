@@ -190,8 +190,10 @@ describe('the mail client', () => {
 
   it('sends to the others when one recipient is refused, and says so', async () => {
     answers = { 'RCPT TO:<one@example.test>': '550 no such mailbox' }
-    await expect(send()).resolves.toEqual({ refusedRecipients: 1 })
+    await expect(send()).resolves.toEqual({ refused: 1, later: [] })
     expect(mail).not.toBe('')
+    answers = { 'RCPT TO:<two@example.test>': '452 mailbox full' }
+    await expect(send()).resolves.toEqual({ refused: 0, later: [1] })
   })
 
   it('gives up on a server that does not answer', async () => {

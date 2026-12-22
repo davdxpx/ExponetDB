@@ -29,11 +29,14 @@ export async function callHeartbeats(
       const errorCode = await call(store, keyring, row.text('secret_id'), options)
       await store.query(
         'registry.heartbeat.record',
-        `INSERT INTO notify.heartbeats AS h (channel_id, last_success_at, last_error_code)
-         VALUES ($1, CASE WHEN $2::text IS NULL THEN clock_timestamp() END, $2)
+        `INSERT INTO notify.heartbeats AS h (channel_id, last_success_at, failing_since, last_error_code)
+         VALUES ($1, CASE WHEN $2::text IS NULL THEN clock_timestamp() END,
+                 CASE WHEN $2::text IS NOT NULL THEN clock_timestamp() END, $2)
          ON CONFLICT (channel_id) DO UPDATE
            SET last_attempt_at = clock_timestamp(), last_error_code = excluded.last_error_code,
-               last_success_at = coalesce(excluded.last_success_at, h.last_success_at)`,
+               last_success_at = coalesce(excluded.last_success_at, h.last_success_at),
+               failing_since = CASE WHEN excluded.last_error_code IS NOT NULL
+                                    THEN coalesce(h.failing_since, clock_timestamp()) END`,
         [row.text('channel_id'), errorCode],
       )
       return errorCode

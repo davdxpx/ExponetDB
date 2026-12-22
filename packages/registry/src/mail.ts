@@ -38,8 +38,10 @@ export class MailRefused extends Error {
 
 /** What became of a message the server took. */
 export interface MailOutcome {
-  /** How many of the recipients the server refused; the others get it. */
-  readonly refusedRecipients: number
+  /** Recipients the server refuses for good; the others get it. */
+  readonly refused: number
+  /** The places in the list of those it asks to try again later. */
+  readonly later: readonly number[]
 }
 
 export type MailSender = (server: MailServer, message: MailMessage) => Promise<MailOutcome>
@@ -242,22 +244,24 @@ async function converse(
     }
     await talk.command(`MAIL FROM:<${server.from}>`, 2, 'mail_refused')
     // A deleted mailbox must not keep the message from the others.
-    let refusal: MailRefused | undefined
-    let refusedRecipients = 0
-    for (const to of server.to) {
+    let refused = 0
+    const later: number[] = []
+    for (const [place, to] of server.to.entries()) {
       try {
         await talk.command(`RCPT TO:<${to}>`, 2, 'mail_refused')
       } catch (error) {
         if (!(error instanceof MailRefused)) throw error
-        refusal = error
-        refusedRecipients++
+        if (error.code === 'mail_later') later.push(place)
+        else refused++
       }
     }
-    if (refusal !== undefined && refusedRecipients === server.to.length) throw refusal
+    if (refused + later.length === server.to.length) {
+      throw new MailRefused(later.length > 0 ? 'mail_later' : 'mail_refused')
+    }
     await talk.command('DATA', 3, 'mail_refused')
     // The body is base64 and the headers are ours, so no line starts with a dot.
     await talk.command(`${mailSource(server, message)}.`, 2, 'mail_refused')
-    return { refusedRecipients }
+    return { refused, later }
   } finally {
     signal.removeEventListener('abort', close)
     close()
