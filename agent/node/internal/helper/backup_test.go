@@ -1040,22 +1040,32 @@ func TestEngineRunVerifyReadsWhatPgBackRestReports(t *testing.T) {
 		out    string
 		errors int64
 		state  string
+		label  string
 	}{
-		{"clean", clean, 0, "succeeded"},
+		{"clean", clean, 0, "succeeded", ""},
+		{"one backup", clean, 0, "succeeded", "20261006-010000F"},
+		// The repository came back with an older state: the backup is not listed, or half there.
+		{"a backup that is gone", clean, 1, "failed", "20261007-010000F"},
+		{"a backup that is passed over", "P00   WARN: backup '20261006-010000F' found in the repository but not in backup.info\n" + clean, 1, "failed", "20261006-010000F"},
+		{"another backup in progress", "P00   INFO: backup '20261007-010000F' appears to be in progress, skipping\n" + clean, 0, "succeeded", "20261006-010000F"},
 		{"a corrupt WAL segment", "P01   WARN: invalid result 000000010000000100000023-0123456789abcdef: checksum mismatch, Data corruption detected\n" +
-			"stanza: main\nstatus: error\n  archiveId: 17-1, total WAL checked: 3, total valid WAL: 2\n" + counts(0, 1, 0, 0), 1, "failed"},
-		{"a deleted WAL segment", "stanza: main\nstatus: error\n  archiveId: 17-1, total WAL checked: 2, total valid WAL: 2\n" + counts(1, 0, 0, 0), 1, "failed"},
+			"stanza: main\nstatus: error\n  archiveId: 17-1, total WAL checked: 3, total valid WAL: 2\n" + counts(0, 1, 0, 0), 1, "failed", ""},
+		{"a deleted WAL segment", "stanza: main\nstatus: error\n  archiveId: 17-1, total WAL checked: 2, total valid WAL: 2\n" + counts(1, 0, 0, 0), 1, "failed", ""},
 		{"an invalid backup", "stanza: main\nstatus: error\n  archiveId: 17-1, total WAL checked: 3, total valid WAL: 3\n" + counts(0, 0, 0, 0) +
-			"  backup: 20261007-010000F, status: invalid, total files checked: 12, total valid files: 9\n" + counts(1, 2, 0, 0), 3, "failed"},
+			"  backup: 20261007-010000F, status: invalid, total files checked: 12, total valid files: 9\n" + counts(1, 2, 0, 0), 3, "failed", ""},
 		// No count line at all: an error status or an invalid result is still at least one error.
-		{"an error status without counts", "P01   WARN: invalid result 000000010000000100000023-0123: Data corruption detected\nstanza: main\nstatus: error\n", 2, "failed"},
+		{"an error status without counts", "P01   WARN: invalid result 000000010000000100000023-0123: Data corruption detected\nstanza: main\nstatus: error\n", 2, "failed", ""},
 		// VC-005 review: an archive the node cannot list is not proven free of holes.
-		{"the archive cannot be listed", clean, 1, "failed"},
+		{"the archive cannot be listed", clean, 1, "failed", ""},
 	} {
+		label := canon.Value(canon.Null{})
+		if c.label != "" {
+			label = canon.String(c.label)
+		}
 		b := newBackupEnv(t)
 		b.mode("")
 		b.mustCall(OpBackupVerify, b.job("backup.verify", canon.Object{{Name: "cluster", Value: cluster()}, {Name: "repository", Value: pgbrRepo()},
-			{Name: "runId", Value: canon.String(runA)}, {Name: "label", Value: canon.Null{}}, {Name: "snapshot", Value: canon.Null{}}}))
+			{Name: "runId", Value: canon.String(runA)}, {Name: "label", Value: label}, {Name: "snapshot", Value: canon.Null{}}}))
 		fx := &fakeExec{fn: func(e engineCmd) (int, string) {
 			argv := strings.Join(e.Args, " ")
 			switch {
