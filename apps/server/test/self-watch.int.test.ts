@@ -582,8 +582,8 @@ describe('the alarm path', () => {
         }),
     })
     expect(run).toMatchObject({ attempted: 1, failed: 1, sent: 0 })
-    // The other two go out as soon as the receiver is back.
-    expect(await deliver()).toHaveLength(2)
+    // The receiver is back: the first of the other two gets through, so the one that failed follows.
+    expect(await deliver()).toHaveLength(3)
   })
 
   it('still sends what is due when an abandoned delivery cannot be audited', async () => {

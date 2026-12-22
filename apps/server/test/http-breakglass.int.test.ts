@@ -1692,7 +1692,7 @@ describe('the notification outbox with a webhook channel', () => {
   let channelId = ''
   const TAKEN = { refused: 0, later: [] as number[] }
   let mailOutcome = () => Promise.resolve(TAKEN)
-  const mails: { server: unknown; message: { subject: string; text: string } }[] = []
+  const mails: { server: unknown; message: { id: string; subject: string; text: string } }[] = []
   const sent: { url: string; headers: Record<string, string>; body: string }[] = []
   let answer = 200
   const fakeFetch = async (url: string, init: RequestInit) => {
