@@ -41,8 +41,9 @@ import (
 // that cannot be trusted stops every change until the operator resolves it
 // (node-runbook.md §7); nothing is guessed.
 const (
-	pairRecordName   = "tls-install.json"
-	pairRecordSchema = "exponetdb.helper-tls-install/v1"
+	pairRecordName = "tls-install.json"
+	// PairRecordSchema is the schema of the installation record.
+	PairRecordSchema = "exponetdb.helper-tls-install/v1"
 	maxPairRecord    = 16 * 1024
 
 	pairPrepared  = "prepared"
@@ -169,8 +170,8 @@ func decodePairRecord(data []byte) (*pairRecord, error) {
 }
 
 func (r *pairRecord) validate() error {
-	if r.Schema != pairRecordSchema {
-		return errors.New("its schema is not " + pairRecordSchema)
+	if r.Schema != PairRecordSchema {
+		return errors.New("its schema is not " + PairRecordSchema)
 	}
 	if r.State != pairPrepared && r.State != pairCommitted && r.State != pairRestored {
 		return errors.New("its state is unknown")

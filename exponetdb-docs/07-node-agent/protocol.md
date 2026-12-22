@@ -393,3 +393,46 @@ signature and `argsHash` cover the ciphertext. `field` names the argument,
 not its position: two values of the same field in one job (a verifier in two
 role steps) open under the same context, and their order is protected by the
 job signature, not by the seal.
+
+### 7.7 Release manifest and signature `ar1`
+
+What the agent checks before it replaces itself
+([ADR-0042 §2](../01-architecture/adr/0042-agent-updates-through-exponetdb.md)).
+Both files belong to a `node-agent` release
+([versioning.md §8](../12-operations/versioning.md)).
+
+**The manifest** `exponetdb-node-<version>.manifest.json` is canonical JSON
+(RFC 8785) without a line feed at its end, at most 64 KiB, with exactly these
+members:
+
+| Member | Content |
+|---|---|
+| `schema` | `exponetdb.agent-release/v1` |
+| `version` | semantic version without build metadata |
+| `commit` | the commit it was built from, 40 hex digits |
+| `layout` | number of the layout on the host; versions of different layouts never replace each other by themselves |
+| `protocolMajors` | the protocol majors it speaks, ascending |
+| `formats` | for every file that outlives a process: the format versions it `reads` and `writes`, ascending; what is written is also read. A file of the operator (`node-config`) has an empty `writes`. Operator files without a version belong to the layout |
+| `architectures` | for `amd64`, `arm64`: the archive's `name`, `size`, `sha256`, and its `files` (`path`, `size`, `sha256`, `executable`) in the byte order of the paths; exactly the two programs are executable |
+
+A path is relative and its parts consist of letters, digits, `.`, `_` and `-`
+and do not start with `.` or `-`. A reader refuses any other member, order or
+spelling: an accepted manifest encodes to the same bytes again.
+
+**The signature** `exponetdb-node-<version>.manifest.json.sig` is JSON with the
+members `schema` (`exponetdb.agent-release-signature/v1`), `keyId` (§7.1) and
+`signature = b64u(Ed25519(release key, "exponetdb.agent-release/v1" || 0x0A ||
+manifest bytes))`. It is checked with the trusted key that `keyId` names and no
+other, before the manifest is read.
+
+**Replacing** the installed version needs a valid signature and: a higher
+version (SemVer precedence), the same layout, a common protocol major, an
+archive for the architecture, and every format version one of the two writes
+readable by the other. A format the other one does not name is not readable, so
+a new file takes two releases: the first only reads it. Of a file that the
+installed version reads but does not write, the new one must read every version
+the installed one reads.
+
+**[OBSERVED]** Implemented in `agent/node/internal/agentrelease` (check) and
+`tooling/release/agent-signature.ts` (signature at the release). No program
+calls the check yet; ADR-0042 §10 names the next pieces.
