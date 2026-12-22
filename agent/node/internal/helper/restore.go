@@ -155,6 +155,22 @@ func (e *engineRun) restore(ctx context.Context) {
 		return
 	}
 	scratch := e.rec.ScratchDirectory
+	copied := func() {}
+	if e.str("purpose") == "drill" {
+		watched, watch, err := watchSpace(ctx, scratch)
+		if err != nil {
+			e.note("the free space of the scratch directory's filesystem cannot be read")
+			done(false)
+			return
+		}
+		ctx, copied = watched, watch.copied
+		defer func() {
+			if errors.Is(context.Cause(watched), errDrillSpace) {
+				e.note("stopped: %v", errDrillSpace)
+			}
+			watch.stop(nil)
+		}()
+	}
 	args := e.pgbr(append([]string{"--pg1-path=" + scratch, "--archive-mode=off",
 		"--tablespace-map-all=" + scratch + "/exponetdb-tablespaces", "--log-level-console=info"}, append(typeArgs, "restore")...)...)
 	e.effect = true
@@ -168,6 +184,7 @@ func (e *engineRun) restore(ctx context.Context) {
 		return
 	}
 	e.outcome.ExitCode = &code
+	copied()
 	if r := e.writeScratchConfig(); r != "" {
 		e.note("%s", r)
 		done(false)

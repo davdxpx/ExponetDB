@@ -489,7 +489,7 @@ export function observationTasks(
         logger.warn('backups.scheduled_drill_failed', { clusterId, ...describeError(error) })
       }
       if (pass.failed.length > 0) throw new TaskFailure('scheduled_drill_failed')
-      if (pass.drills.length + pass.verifying.length > 0) return undefined
+      if (pass.clearing.length + pass.drills.length + pass.verifying.length > 0) return undefined
       return pass.refused.length > 0 ? 'refused' : 'none_due'
     },
   }

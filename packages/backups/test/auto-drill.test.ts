@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { type DrillFacts, drillDue, drillTurn, verificationDue } from '../src/auto-drill.ts'
+import {
+  type DrillFacts,
+  discardDue,
+  drillDue,
+  drillTurn,
+  verificationDue,
+} from '../src/auto-drill.ts'
 
 const NIGHT = Date.parse('2026-12-22T01:00:00Z')
 const HOUR = 3_600_000
@@ -62,5 +68,20 @@ describe('when the drill that runs by itself is due', () => {
       ['older', 'latest'],
       ['latest'],
     ])
+  })
+})
+
+describe('the copy a drill left behind', () => {
+  it('is discarded at once, then after an hour and ever later, at least once a day', () => {
+    const HOUR = 3_600_000
+    const now = Date.UTC(2026, 9, 27, 12)
+    const ago = (hours: number) => new Date(now - hours * HOUR)
+    expect(discardDue(0, null, now)).toBe(true)
+    expect(discardDue(1, ago(0.9), now)).toBe(false)
+    expect(discardDue(1, ago(1), now)).toBe(true)
+    expect(discardDue(3, ago(3), now)).toBe(false)
+    expect(discardDue(3, ago(4), now)).toBe(true)
+    expect(discardDue(30, ago(23), now)).toBe(false)
+    expect(discardDue(30, ago(24), now)).toBe(true)
   })
 })

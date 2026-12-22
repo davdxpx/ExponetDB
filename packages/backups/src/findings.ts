@@ -9,8 +9,9 @@ import { DRILL_COUNTED } from './census.ts'
  * - `backup_drill_never_run`: a cluster with a live repository and an expected cadence, and no drill ever passed;
  * - `backup_drill_overdue`: the last passed drill is older than the expected cadence (warning),
  *   or older than twice the cadence (critical). The cadence is the policy's, and where the weekly
- *   drill runs by itself at most `SCHEDULED_DRILL_WITHIN_DAYS`, with or without a policy;
- * - `backup_drill_failed`: the newest drill run by ExponetDB failed, and no later one passed (critical);
+ *   drill runs by itself one night more, at most `SCHEDULED_DRILL_WITHIN_DAYS`, with or without a policy;
+ * - `backup_drill_failed`: the newest finished drill of a live repository failed, and no later one
+ *   of the same repository passed (critical);
  * - `restore_scratch_left`: a drill's restore older than 24 hours is not discarded (warning).
  *
  * An offline drill (C-35) is an attestation and never counts as a passed
@@ -25,7 +26,8 @@ export const SCHEDULED_DRILL_WITHIN_DAYS = 9
 /** The days within which a counted drill is expected to pass, or `null` when nobody expects one. */
 export function expectedCadence(policyDays: number | null, scheduled: boolean): number | null {
   if (!scheduled) return policyDays
-  return Math.min(policyDays ?? SCHEDULED_DRILL_WITHIN_DAYS, SCHEDULED_DRILL_WITHIN_DAYS)
+  // The schedule starts at night only: a drill due on its last day ends hours after it.
+  return Math.min((policyDays ?? SCHEDULED_DRILL_WITHIN_DAYS) + 1, SCHEDULED_DRILL_WITHIN_DAYS)
 }
 
 export interface DrillFindingsOutcome {
@@ -40,7 +42,8 @@ interface ClusterFacts {
   readonly lastPassedAt: Date | null
   /** Of the repositories that can be drilled, those without a pass in `cadenceDays` for each of them. */
   readonly repositories: { readonly all: number; readonly unproven: number }
-  readonly lastFailedAfterPass: boolean
+  /** Live repositories whose newest finished drill failed. */
+  readonly failedRepositories: number
   readonly scratchLeft: number
 }
 
@@ -95,12 +98,12 @@ export function drillFindings(f: ClusterFacts, nowMs: number): Wanted[] {
       }
     }
   }
-  if (f.lastFailedAfterPass) {
+  if (f.failedRepositories > 0) {
     out.push({
       code: 'backup_drill_failed',
       severity: 'critical',
-      summary: 'The newest restore drill failed and no later drill passed.',
-      details: {},
+      summary: `The newest restore drill of ${f.failedRepositories} of the cluster's backup repositories failed, and no later drill of the same repository passed.`,
+      details: { failedRepositories: f.failedRepositories },
     })
   }
   if (f.scratchLeft > 0) {
@@ -138,9 +141,13 @@ export async function maintainDrillFindings(
             (SELECT max(d.finished_at) FROM backups.drills d
               WHERE d.cluster_id = c.cluster_id AND d.mode = 'control_plane' AND d.outcome = 'passed'
                 AND ${DRILL_COUNTED}) AS last_passed_at,
-            (SELECT d.outcome FROM backups.drills d
-              WHERE d.cluster_id = c.cluster_id AND d.mode = 'control_plane' AND d.outcome <> 'pending'
-              ORDER BY d.finished_at DESC NULLS LAST, d.created_at DESC LIMIT 1) AS newest_outcome,
+            -- Judged for each repository: the pass of another one, or a drill that was stopped before
+            -- it said anything, proves nothing about the one that failed.
+            (SELECT count(*)::int FROM backups.repositories r
+              WHERE r.cluster_id = c.cluster_id AND r.state <> 'retired'
+                AND 'failed' = (SELECT d.outcome FROM backups.drills d
+                      WHERE d.repository_id = r.repository_id AND d.mode = 'control_plane' AND d.outcome IN ('passed', 'failed')
+                      ORDER BY d.finished_at DESC NULLS LAST, d.created_at DESC LIMIT 1)) AS failed_repositories,
             (SELECT count(*)::int FROM backups.restores x
               LEFT JOIN operations.operations o USING (operation_id)
               WHERE x.cluster_id = c.cluster_id AND x.purpose = 'drill'
@@ -173,7 +180,7 @@ export async function maintainDrillFindings(
           unproven: bySchedule ? passes.filter((at) => at < since).length : 0,
         },
         lastPassedAt: row.dateOrNull('last_passed_at'),
-        lastFailedAfterPass: row.textOrNull('newest_outcome') === 'failed',
+        failedRepositories: row.int('failed_repositories'),
         scratchLeft: row.int('scratch_left'),
       },
       nowMs,

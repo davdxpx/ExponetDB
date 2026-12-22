@@ -91,12 +91,14 @@ describe('restore.human-only', () => {
 
 describe('the scheduled drill of the system', () => {
   const SYSTEM = { kind: 'system', client: 'system' } as const
-  it('is allowed as a drill only, and only for the system itself', async () => {
-    const decided = async (kind: string, principal: unknown) =>
-      (await decide(kind, { tier: 'prod', principal: principal as never, content: drill() }))
-        .decision
+  it('is allowed as a drill and the removal of its copy only, and only for the system itself', async () => {
+    const decided = async (kind: string, principal: unknown, content = drill()) =>
+      (await decide(kind, { tier: 'prod', principal: principal as never, content })).decision
     expect(await decided('restore.drill', SYSTEM)).toBe('allow')
-    expect(await decided('restore.discard', SYSTEM)).toBe('deny')
+    expect(await decided('restore.discard', SYSTEM, { purpose: 'drill' })).toBe('allow')
+    expect(await decided('restore.discard', SYSTEM, { purpose: 'recovery' })).toBe('deny')
+    expect(await decided('restore.discard', SYSTEM, {})).toBe('deny')
+    expect(await decided('restore.discard', AGENT, { purpose: 'drill' })).toBe('deny')
     expect(await decided('restore.execute', SYSTEM)).toBe('deny')
     expect(await decided('restore.drill', { ...SYSTEM, client: 'mcp' })).toBe('deny')
     expect(await decided('restore.drill', { kind: 'service', client: 'system' })).toBe('deny')

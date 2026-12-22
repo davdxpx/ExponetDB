@@ -716,20 +716,28 @@ export async function planRecovery(
 export async function planRestoreDiscard(
   tx: Tx,
   context: BackupPlanContext,
-  actor: RegistryActor,
+  /** A person or client, or `system` for the copy a drill of the schedule left behind. */
+  actor: RegistryActor | 'system',
   clusterId: string,
   restoreId: string,
 ): Promise<PlanRecord> {
   const { rows } = await tx.query(
     'backups.plans.restore',
-    `SELECT restore_id, cluster_id, state, run_id, node_id, purpose FROM backups.restores WHERE restore_id = $1`,
+    `SELECT x.restore_id, x.cluster_id, x.state, x.run_id, x.node_id, x.purpose, o.operation_id AS stuck
+       FROM backups.restores x LEFT JOIN operations.operations o
+         ON o.operation_id = x.operation_id AND o.state = 'needs_attention' AND o.apply_outcome <> 'unknown'
+      WHERE x.restore_id = $1`,
     [restoreId],
   )
   const row = rows[0]
   if (row === undefined || row.text('cluster_id') !== clusterId) throw new BackupError('NOT_FOUND')
   const state = row.text('state')
   const runId = row.textOrNull('run_id')
-  if (runId === null || !['ready', 'failed', 'needs_attention'].includes(state)) {
+  // The system closes its own drill with the discard when nothing else will: its restore started,
+  // and its verification ended in an error. A person releases an operation knowingly.
+  const stuck = actor === 'system' ? row.textOrNull('stuck') : null
+  const open = stuck !== null && !['discarded', 'promoted'].includes(state)
+  if (runId === null || !(open || ['ready', 'failed', 'needs_attention'].includes(state))) {
     throw conflict('restore_not_discardable')
   }
   const cluster = await getCluster(tx, clusterId)
@@ -754,6 +762,7 @@ export async function planRestoreDiscard(
       runId,
       nodeId: row.text('node_id'),
       purpose: row.text('purpose'),
+      ...(stuck === null ? {} : { supersedes: stuck }),
     },
     expectedState: { state },
     analysis: {

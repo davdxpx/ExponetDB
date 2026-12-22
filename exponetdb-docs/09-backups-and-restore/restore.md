@@ -188,7 +188,7 @@ execution and measurement.
 | Source selection | rotates: latest backup, an older backup within retention, and a PITR to a random point inside the window |
 | Destination | always scratch on the database host or a dedicated drill host; never a registered target |
 | Evidence | the counted numbers (`counts`: tables, rows, roles and, per database, tables, empty tables, rows, grants, policies), phase timings, verification results, backup and WAL identifiers, engine version, sizes, operator, deviations |
-| Outcome | `passed`, `failed`, `aborted`; a failed drill is a critical finding until a later drill passes |
+| Outcome | `passed`, `failed`, `aborted`; a failed drill is a critical finding until a later drill of the same repository passes |
 | Findings | drill overdue (warning at cadence, critical at 2× cadence), drill failed, drill never run |
 | Without ExponetDB | once per quarter (and in the Wave 9 gate) the drill is run from the generated shell runbook with offline keys and the Control Plane stopped; the result is recorded afterwards (C-35) |
 
@@ -225,6 +225,22 @@ pgBackRest repository and starts one drill as the system actor:
   drill needs more: twice the size of the repository's largest listed backup must be
   free, so that the copy, grown to today's size by the replay, leaves as much again to
   the running cluster. None starts while the copy of an earlier drill is not discarded.
+  While a drill runs (also one a person started) the node measures the filesystem every
+  two seconds and stops the drill before the disk is full: while the files are copied, below
+  a twentieth of what was free at the start; during the replay and the checks, below half
+  of what was free once the files were there. A recovery is not stopped this way.
+- **Load.** A run has half the CPU and I/O weight of a service, 4 GiB of memory, page cache
+  included, and no parallel workers. The I/O weight acts only where the host's kernel applies
+  one; there is no fixed limit in megabytes per second. The running cluster gets one connection
+  at a time, for its catalogs. A backup the host starts itself (a timer outside ExponetDB) can
+  run at the same time: that is safe, and both take longer.
+- **Time.** A drill of the schedule that has not ended after three hours is canceled
+  (`run.cancel@1`) and its copy discarded.
+- **Its copy** holds production data. The drill discards it, passed or failed. When it could
+  not (the node was away, the removal failed, or the operation ended in
+  `needs_attention` with an error in its verification), the next pass of the task discards it at any
+  hour, then after one, two, four hours and so on, at least once a day, and closes the
+  operation that still held the cluster. A drill a person started stays theirs to discard.
 - **What.** The repository drilled longest ago, so two repositories take turns; and
   in turn the newest backup, a random point in time and an older backup. What a
   repository cannot offer gives way to its newest backup, and a repository that
@@ -235,14 +251,17 @@ pgBackRest repository and starts one drill as the system actor:
   pass. Where `EXPONETDB_BACKUP_EXECUTION` does not allow that, an older verified backup is
   used. Without a node agent that can run and count a drill nothing is verified either.
 - **Its switch** is `EXPONETDB_RESTORE_EXECUTION`: `disabled` starts none, `scratch` and `all` do.
-  Policy `restore.human-only` lets the system itself run a drill, and nothing else: a
+  Policy `restore.human-only` lets the system itself run a drill and discard a drill's copy, and nothing else: a
   recovery and the discard of a recovered cluster stay with a person.
 - **When it does not run.** The reason is in the worker's log
   (`backups.scheduled_drill_refused`), and `backup_drill_never_run` or
   `backup_drill_overdue` opens with or without a backup policy: the first at once
-  where no counted drill ever passed, the second once the last one is 9 days old, or once one of several
+  where no counted drill ever passed, the second once the last one is 9 days old (or a shorter policy cadence and one night), or once one of several
   repositories went without a passed drill for 9 days times their number and two more. A refusal of the
   node (too little room, for example) is on the operation.
+- **When one fails.** `backup_drill_failed` is judged for each repository: it stays open until a later
+  drill of the same repository passes. A pass of another repository, or a drill that was
+  stopped before it said anything, does not clear it.
 
 **[DECIDED]** (2026-12-22) **A drill is held against the running cluster.** The check
 `source_comparison` reads the source's catalogs (`postgres.census@1`; no table is read) and
@@ -270,10 +289,10 @@ A drill that leaves a scratch cluster behind is not `passed` until
 
 | Failure | Behavior |
 |---|---|
-| Space insufficient during restore | job fails, scratch removed by `restore.discard` (automatic for drills, planned for recovery) |
+| Space insufficient during restore | a drill is stopped at its reserve (§6), before the disk is full; a recovery fails when it is; scratch removed by `restore.discard` (automatic for drills, planned for recovery) |
 | WAL gap discovered during recovery | restore stops at the last consistent point; outcome `failed` with the reached LSN; never silently "good enough" |
 | Verification fails | outcome `failed`; for recovery the target stays on the old placement (or `suspended` if the old cluster is gone); never auto-promoted |
-| Agent or host lost mid-restore | operation `needs_attention`; scratch state is inspected by `restore.prepare` on re-plan |
+| Agent or host lost mid-restore | the run is a unit of its own and ends with its server stopped, whatever happens to the agent; a lost worker's operation is taken over and observed on; a start nobody can confirm is `needs_attention` and asked again; scratch state is inspected by `restore.prepare` on re-plan |
 | Engine cannot read the backup (version) | caught at planning by `engineCanRead` |
 
 ## 8. MCP and agents

@@ -45,7 +45,7 @@ cannot be applied. Any change at apply → `PLAN_STALE`; nothing has run.
 - **[DECIDED]** (2026-12-22) The worker runs the weekly **drill** itself as the
   system actor (`restore.human-only` version 2;
   [restore.md §6](../../09-backups-and-restore/restore.md#6-drills)). It reaches
-  scratch only; recovery and its discard stay with a person.
+  scratch only and discards only a drill's copy; recovery and its discard stay with a person.
 - Recovery is `critical`: fresh re-authentication, an approval (OD-9
   self-approval rules for `critical`), and a typed confirmation of the
   destination and the affected target's path (T19).

@@ -9,6 +9,7 @@ import {
   nodeFor,
   planBackupVerify,
   planDrill,
+  planRestoreDiscard,
   RUN_CAPABILITIES,
 } from './plans.ts'
 
@@ -101,6 +102,8 @@ export interface Refusal {
 }
 
 export interface ScheduledDrillPass {
+  /** Clusters where the copy an earlier drill left behind is being removed. */
+  readonly clearing: readonly string[]
   readonly drills: readonly string[]
   /** Clusters whose newest backup is verified first; the drill follows in a later pass. */
   readonly verifying: readonly string[]
@@ -118,17 +121,32 @@ export async function scheduleDrills(
   worker: ControlStore,
   context: ScheduledDrillContext,
 ): Promise<ScheduledDrillPass> {
+  const clearing: string[] = []
   const drills: string[] = []
   const verifying: string[] = []
   const refused: Refusal[] = []
   const failed: { clusterId: string; error: unknown }[] = []
   // An installation that has not activated restores into scratch runs none.
-  if (context.plan.execution.restores === 'disabled') return { drills, verifying, refused, failed }
+  const pass = { clearing, drills, verifying, refused, failed }
+  if (context.plan.execution.restores === 'disabled') return pass
   const { rows } = await worker.query(
     'backups.scheduled_drill.clusters',
     `SELECT DISTINCT r.cluster_id FROM backups.repositories r JOIN registry.clusters c USING (cluster_id)
       WHERE r.state <> 'retired' AND r.engine = 'pgbackrest' AND c.state = 'active' ORDER BY r.cluster_id`,
   )
+  // A copy holds production data and is removed at any hour, before anything new starts.
+  for (const row of rows) {
+    const clusterId = row.text('cluster_id')
+    try {
+      const cleared = await worker.transaction('backups.scheduled_drill.clear', (tx) =>
+        clearLeft(tx, context, clusterId),
+      )
+      if (cleared) clearing.push(clusterId)
+    } catch (error) {
+      if (error instanceof BackupError) refused.push({ clusterId, reason: refusalOf(error) })
+      else failed.push({ clusterId, error })
+    }
+  }
   for (const row of rows) {
     const clusterId = row.text('cluster_id')
     const skipped: Refusal[] = []
@@ -154,7 +172,63 @@ export async function scheduleDrills(
       refused.push(...skipped)
     }
   }
-  return { drills, verifying, refused, failed }
+  return pass
+}
+
+/** After a discard that did not succeed the next one waits an hour, then twice as long, at most a day. */
+export function discardDue(attempts: number, last: Date | null, nowMs: number): boolean {
+  if (last === null) return true
+  return nowMs - last.getTime() >= Math.min(2 ** Math.max(attempts - 1, 0), 24) * HOUR
+}
+
+/**
+ * Discards the copy of a drill the system started, when that drill is over and did not remove it
+ * itself: its node was away, or its verification ended in an error. What a person started stays
+ * theirs. One copy per pass; whether the time of day fits does not matter here.
+ */
+async function clearLeft(
+  tx: Tx,
+  context: ScheduledDrillContext,
+  clusterId: string,
+): Promise<boolean> {
+  await lockSchedule(tx)
+  const { rows } = await tx.query(
+    'backups.scheduled_drill.leftovers',
+    `SELECT x.restore_id, count(a.operation_id)::int AS attempts, max(a.created_at) AS last_attempt,
+            coalesce(bool_or(a.state NOT IN ${OVER}), false) AS open
+       FROM backups.restores x JOIN operations.operations o USING (operation_id)
+       LEFT JOIN (SELECT d.operation_id, d.created_at, d.state, ${CONTENT} ->> 'restoreId' AS restore_id
+                    FROM operations.operations d JOIN operations.plan_bodies b ON b.plan_id = d.plan_id
+                   WHERE d.kind = 'restore.discard') a ON a.restore_id = x.restore_id
+      WHERE x.cluster_id = $1 AND x.purpose = 'drill' AND x.state NOT IN ('discarded', 'promoted')
+        AND o.actor_kind = 'system' AND o.apply_outcome IS DISTINCT FROM 'not_applied'
+        -- An unknown start is asked again by the operation itself; then its drill ends and discards.
+        AND (o.state IN ${OVER} OR (o.state = 'needs_attention' AND o.apply_outcome <> 'unknown'))
+      GROUP BY x.restore_id, x.created_at ORDER BY x.created_at`,
+    [clusterId],
+  )
+  const nowMs = context.plan.policy.clock.nowMs()
+  const due = rows.find(
+    (r) =>
+      r.json('open') !== true && discardDue(r.int('attempts'), r.dateOrNull('last_attempt'), nowMs),
+  )
+  if (due === undefined) return false
+  const plan = await planRestoreDiscard(
+    tx,
+    context.plan,
+    'system',
+    clusterId,
+    due.text('restore_id'),
+  )
+  await accept(tx, context, plan)
+  return true
+}
+
+async function lockSchedule(tx: Tx): Promise<void> {
+  await tx.query('backups.scheduled_drill.lock', 'SELECT pg_advisory_xact_lock($1::int, $2::int)', [
+    EXDB_LOCK_NAMESPACE,
+    lockKey2('backups/scheduled-drill'),
+  ])
 }
 
 /** Nothing could start: the pass rolls back, so no night leaves a pile of denied plans behind. */
@@ -179,10 +253,7 @@ async function scheduleOne(
   /** Why a repository was passed over for the next one. */
   skipped: Refusal[],
 ): Promise<'drill' | 'verify' | 'not_due' | 'elsewhere'> {
-  await tx.query('backups.scheduled_drill.lock', 'SELECT pg_advisory_xact_lock($1::int, $2::int)', [
-    EXDB_LOCK_NAMESPACE,
-    lockKey2('backups/scheduled-drill'),
-  ])
+  await lockSchedule(tx)
   const nowMs = context.plan.policy.clock.nowMs()
   const facts = await drillFacts(tx, clusterId)
   if (!drillDue(facts, nowMs)) return 'not_due'
@@ -190,7 +261,11 @@ async function scheduleOne(
   if (obstacle === 'elsewhere') return 'elsewhere'
   if (obstacle !== undefined) throw new DrillRefused(obstacle)
   // Asked before a verification starts: an agent that cannot count what it restored gets none.
-  await nodeFor(tx, clusterId, nowMs, RUN_CAPABILITIES['restore.drill'] ?? [])
+  // One that cannot cancel a run could not be held to the time limit.
+  await nodeFor(tx, clusterId, nowMs, [
+    ...(RUN_CAPABILITIES['restore.drill'] ?? []),
+    'run.cancel@1',
+  ])
   // One repository that cannot be restored from now never keeps the others from their drill.
   for (const repository of await repositoriesInTurn(tx, clusterId, facts.attempts)) {
     const outcome = await drillFrom(tx, context, clusterId, repository, facts, nowMs)

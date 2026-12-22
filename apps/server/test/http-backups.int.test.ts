@@ -96,6 +96,11 @@ interface Host {
   journalCorrupt?: boolean
   /** The engine's list cannot be read. */
   listRefused?: boolean
+  /** A restore runs without an end until it is canceled; it started this long ago. */
+  restoreHangs?: number
+  canceled?: boolean
+  /** The scratch directory cannot be removed. */
+  discardFails?: boolean
 }
 
 const walSegment = (n: number) => `0000000100000000${n.toString(16).toUpperCase().padStart(8, '0')}`
@@ -288,8 +293,16 @@ function answer(host: Host) {
       case 'restore.execute@2':
         startedRowCounts = args['rowCounts']
         host.runs.set(runId, { purpose: 'restore', startJobId: job.jobId, label: null })
-        return started(args)
+        return {
+          ...started(args),
+          startedAt: new Date(Date.now() - (host.restoreHangs ?? 0)).toISOString(),
+        }
+      case 'run.cancel@1':
+        host.canceled = true
+        return { runId, state: 'stopping' }
       case 'restore.discard@1':
+        if (host.discardFails === true)
+          return new NodeFailure([], 'helper refused (failed): it was not removed completely')
         return { runId, removed: true, wasRunning: true }
       case 'run.status@1':
       case 'run.status@2': {
@@ -299,6 +312,12 @@ function answer(host: Host) {
         }
         if (run.purpose === 'backup' && run.label !== null && !host.labels.includes(run.label)) {
           host.labels.push(run.label)
+        }
+        if (run.purpose === 'restore' && host.restoreHangs !== undefined) {
+          const ended = statusOf(runId, run, 'succeeded', args)
+          return host.canceled === true
+            ? forMajor(capability, { ...ended, exitCode: 1, state: 'failed' })
+            : { ...ended, finishedAt: null, exitCode: null, state: 'running', outcome: null }
         }
         return forMajor(capability, statusOf(runId, run, 'succeeded', args))
       }
@@ -1243,6 +1262,212 @@ describe('backups through REST, the worker and a simulated node', () => {
     60_000,
   )
 
+  /** The newest drill the system started, with what is left of it. */
+  async function newestDrill(clusterId: string) {
+    const { rows } = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT o.operation_id AS id, o.state, x.state AS copy, d.outcome FROM backups.restores x
+           JOIN operations.operations o USING (operation_id) JOIN backups.drills d USING (restore_id)
+          WHERE x.cluster_id = $1 AND o.actor_kind = 'system' ORDER BY o.created_at DESC LIMIT 1`,
+        [clusterId],
+      ),
+    )
+    return rows[0] as { id: string; state: string; copy: string; outcome: string }
+  }
+
+  it('removes the copy a drill of the schedule left behind by itself, at any hour', async () => {
+    const { w, node, host } = await setup('nonprod')
+    await scheduleOnly(w)
+    await adopt(w)
+    await refresh(w)
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    const DAY = 86_400_000
+    const night = Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000
+    const discards = () => host.calls.filter((c) => c === 'restore.discard@1').length
+
+    host.discardFails = true
+    expect(await drillPass(night)).toBeUndefined()
+    await drive()
+    expect(await newestDrill(w.clusterId)).toMatchObject({ copy: 'ready', outcome: 'failed' })
+    expect(discards()).toBe(1)
+
+    // The next pass tries again at once, then not before an hour, however often it looks.
+    const now = systemClock.nowMs()
+    expect(await drillPass(now)).toBeUndefined()
+    await drive()
+    expect(discards()).toBe(2)
+    await drillPass(now + 60_000)
+    await drive()
+    expect(discards()).toBe(2)
+    host.discardFails = false
+    // Two hours later (the node's last sign of life moves with the clock, so the attempts move back).
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE operations.operations SET created_at = created_at - interval '2 hours' WHERE kind = 'restore.discard'`,
+      )
+    })
+    expect(await drillPass(now)).toBeUndefined()
+    await drive()
+    expect(discards()).toBe(3)
+    expect(await newestDrill(w.clusterId)).toMatchObject({ copy: 'discarded', outcome: 'failed' })
+
+    // Two nights later, the verification of a drill ends in an error in the middle: its operation
+    // holds the cluster for a person. The copy is removed and the cluster is free again.
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE operations.operations SET created_at = created_at - interval '2 days' WHERE kind = 'restore.drill'`,
+      )
+    })
+    expect(await drillPass(night)).toBeUndefined()
+    await drive()
+    const { id } = await newestDrill(w.clusterId)
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE operations.operations SET state = 'needs_attention', verification_outcome = 'error'
+          WHERE operation_id = $1`,
+        [id],
+      )
+      await c.query(
+        `INSERT INTO operations.operation_locks (domain_key, operation_id) VALUES ($1, $2)`,
+        [`cluster:${w.clusterId}:backup`, id],
+      )
+      await c.query(
+        `UPDATE backups.restores SET state = 'restoring', discarded_at = NULL, finished_at = NULL WHERE operation_id = $1`,
+        [id],
+      )
+      await c.query(
+        `UPDATE backups.drills SET outcome = 'pending', finished_at = NULL, measured_rto_seconds = NULL
+          WHERE restore_id = (SELECT restore_id FROM backups.restores WHERE operation_id = $1)`,
+        [id],
+      )
+    })
+    expect(await drillPass(now)).toBeUndefined()
+    await drive()
+    expect(await newestDrill(w.clusterId)).toEqual({
+      id,
+      state: 'verification_failed',
+      copy: 'discarded',
+      outcome: 'aborted',
+    })
+    await node.stop()
+  })
+
+  it('cancels a drill of the schedule that does not end within three hours, and removes its copy', async () => {
+    const { w, node, host } = await setup('nonprod')
+    await scheduleOnly(w)
+    await adopt(w)
+    await refresh(w)
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    const DAY = 86_400_000
+    host.restoreHangs = 3 * 3_600_000 + 60_000
+    await drillPass(Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000)
+    await drive()
+    expect(host.calls.filter((c) => /^(run.cancel|restore.discard)/.test(c))).toEqual([
+      'run.cancel@1',
+      'restore.discard@1',
+    ])
+    expect(await newestDrill(w.clusterId)).toMatchObject({
+      state: 'verification_failed',
+      copy: 'discarded',
+      outcome: 'failed',
+    })
+    await node.stop()
+  })
+
+  it('judges the drills of each repository by its own', async () => {
+    const { w, node } = await setup('nonprod')
+    const first = await adopt(w)
+    const second = 'bkr_01M4S9000000000000000000R3'
+    const DAY = 86_400_000
+    const now = systemClock.nowMs()
+    // `drills`: repository, days before now, outcome.
+    const findings = async (
+      adopted: number,
+      drills: readonly (readonly [string, number, 'passed' | 'failed' | 'aborted'])[],
+    ) => {
+      await db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query('DELETE FROM backups.drills WHERE cluster_id = $1', [w.clusterId])
+        await c.query('DELETE FROM backups.repositories WHERE repository_id = $1', [second])
+        await c.query(
+          `UPDATE backups.repositories SET created_at = now() - interval '90 days' WHERE repository_id = $1`,
+          [first],
+        )
+        await c.query(
+          `INSERT INTO backups.repositories SELECT (jsonb_populate_record(r, jsonb_build_object(
+             'repository_id', $2::text, 'repo_index', 3, 'prefix', 'third/',
+             'created_at', now() - $3::int * interval '1 day'))).* FROM backups.repositories r WHERE repository_id = $1`,
+          [first, second, adopted],
+        )
+        for (const [repositoryId, days, outcome] of drills) {
+          const restoreId = newId('rst', now)
+          const at = new Date(now - days * DAY).toISOString()
+          await c.query(
+            `INSERT INTO backups.restores (restore_id, cluster_id, purpose, state, repository_id, destination_kind, node_id,
+               plan_id, checks, created_at, finished_at, discarded_at)
+             VALUES ($1, $2, 'drill', 'discarded', $3, 'scratch', $5, (SELECT plan_id FROM operations.plans LIMIT 1),
+               '[{"check":"census","outcome":"passed"}]', $4, $4, $4)`,
+            [restoreId, w.clusterId, repositoryId, at, node.nodeId],
+          )
+          await c.query(
+            `INSERT INTO backups.drills (drill_id, cluster_id, restore_id, repository_id, selection, mode, outcome, created_at, started_at, finished_at)
+             VALUES ($1, $2, $3, $4, 'latest', 'control_plane', $5, $6, $6, $6)`,
+            [newId('drl', now), w.clusterId, restoreId, repositoryId, outcome, at],
+          )
+        }
+      })
+      await storeOf(db, 'exdb_worker').transaction('test.findings', (tx) =>
+        maintainDrillFindings(tx, now, true),
+      )
+      return (await openFindings(w.clusterId)).filter((f) => f.startsWith('backup_drill'))
+    }
+    // The pass of the first one, or a drill that was stopped, says nothing about the second one.
+    const failed = [first, 9, 'passed'] as const
+    expect(await findings(90, [failed, [second, 2, 'failed'], [first, 1, 'passed']])).toEqual([
+      'backup_drill_failed',
+    ])
+    expect(
+      await findings(90, [
+        [first, 3, 'passed'],
+        [second, 2, 'failed'],
+        [second, 1, 'aborted'],
+      ]),
+    ).toEqual(['backup_drill_failed'])
+    expect(
+      await findings(90, [
+        [second, 2, 'failed'],
+        [second, 1, 'passed'],
+      ]),
+    ).toEqual([])
+    // Never drilled: two turns of nine days and two more, from the cluster's first pass or its adoption.
+    expect(
+      await findings(90, [
+        [first, 19, 'passed'],
+        [first, 1, 'passed'],
+      ]),
+    ).toEqual([])
+    expect(
+      await findings(90, [
+        [first, 21, 'passed'],
+        [first, 1, 'passed'],
+      ]),
+    ).toEqual(['backup_drill_overdue'])
+    expect(
+      await findings(5, [
+        [first, 21, 'passed'],
+        [first, 1, 'passed'],
+      ]),
+    ).toEqual([])
+    await node.stop()
+  })
+
   it('makes the restore of a drill that ended in the middle discardable (R-BKP-12)', async () => {
     const { w, node } = await setup('nonprod')
     const repositoryId = await adopt(w)
@@ -1635,7 +1860,9 @@ describe('backups through REST, the worker and a simulated node', () => {
     // A refused pass leaves nothing behind, no denied plan either.
     const plans = await db.asSuperuser((c) =>
       c.query(
-        `SELECT count(*)::int AS n FROM operations.plans WHERE actor_kind = 'system' AND kind = 'restore.drill'`,
+        `SELECT count(*)::int AS n FROM operations.plans p JOIN operations.plan_bodies b USING (plan_id)
+          WHERE p.actor_kind = 'system' AND p.kind = 'restore.drill' AND strpos(b.body, $1) > 0`,
+        [w.clusterId],
       ),
     )
     expect(plans.rows).toEqual([{ n: 0 }])

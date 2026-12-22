@@ -9,7 +9,7 @@ const facts = (over: Partial<Parameters<typeof drillFindings>[0]> = {}) => ({
   cadenceDays: 30,
   lastPassedAt: new Date(NOW - 5 * DAY),
   repositories: { all: 2, unproven: 0 },
-  lastFailedAfterPass: false,
+  failedRepositories: 0,
   scratchLeft: 0,
   ...over,
 })
@@ -37,7 +37,7 @@ describe('drill findings (restore.md §6)', () => {
   })
 
   it('a failed newest drill is critical; a scratch left behind is a warning', () => {
-    expect(codes(facts({ lastFailedAfterPass: true }))).toEqual(['backup_drill_failed:critical'])
+    expect(codes(facts({ failedRepositories: 1 }))).toEqual(['backup_drill_failed:critical'])
     expect(codes(facts({ scratchLeft: 2 }))).toEqual(['restore_scratch_left:warning'])
   })
 })
@@ -62,6 +62,8 @@ describe('the cadence a drill is expected in', () => {
     expect(expectedCadence(30, false)).toBe(30)
     expect(expectedCadence(null, true)).toBe(9)
     expect(expectedCadence(30, true)).toBe(9)
-    expect(expectedCadence(3, true)).toBe(3)
+    // The policy's days and the night in which the drill then runs.
+    expect(expectedCadence(7, true)).toBe(8)
+    expect(expectedCadence(3, true)).toBe(4)
   })
 })

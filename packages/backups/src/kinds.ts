@@ -442,6 +442,9 @@ const RUNTIME_MAX_MS: Readonly<Record<string, number>> = {
   reverify: 3_600_000,
 }
 
+/** A drill nobody watches: the worker runs no other operation meanwhile, and it shares the host. */
+export const SCHEDULED_DRILL_MAX_MS = 3 * 3_600_000
+
 const TERMINAL = new Set(['succeeded', 'failed', 'canceled', 'lost', 'not_found'])
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -703,6 +706,7 @@ abstract class RunKind implements OperationKind {
   protected async observe(
     ctx: ExecutionContext,
     c: Body,
+    limit: number = this.observeLimit(ctx, c),
   ): Promise<JsonObject | 'aborted' | 'gone'> {
     const runId = c.text('runId')
     const { rows } = await this.d.store.query(
@@ -714,9 +718,6 @@ abstract class RunKind implements OperationKind {
     const startJobId = row?.textOrNull('start_job_id') ?? null
     const startArgsHash = row?.textOrNull('start_args_hash') ?? null
     if (startJobId === null || startArgsHash === null) return 'gone'
-    const { purpose } = this.start(c)
-    const limit =
-      this.d.observeLimitMs?.(purpose) ?? (RUNTIME_MAX_MS[purpose] ?? 3_600_000) + 10 * 60_000
     const startedAt = row?.dateOrNull('started_at')?.getTime() ?? this.d.clock.nowMs()
     let pause = this.d.statusPollMs ?? 30_000
     for (;;) {
@@ -727,6 +728,11 @@ abstract class RunKind implements OperationKind {
       await sleep(pause, ctx.signal)
       pause = Math.min(pause * 2, 5 * 60_000)
     }
+  }
+
+  protected observeLimit(_ctx: ExecutionContext, c: Body): number {
+    const { purpose } = this.start(c)
+    return this.d.observeLimitMs?.(purpose) ?? (RUNTIME_MAX_MS[purpose] ?? 3_600_000) + 10 * 60_000
   }
 
   /** One status read; undefined when the node could not be asked. */
@@ -1596,6 +1602,26 @@ abstract class RestoreRunKind extends RunKind {
     }
   }
 
+  protected override observeLimit(ctx: ExecutionContext, c: Body): number {
+    const limit = super.observeLimit(ctx, c)
+    return ctx.plan.actor.kind === 'system' ? Math.min(limit, SCHEDULED_DRILL_MAX_MS) : limit
+  }
+
+  /** The end of the run. A drill past its limit is canceled, so that its copy can be discarded. */
+  async #ended(ctx: ExecutionContext, c: Body): Promise<JsonObject | 'aborted' | 'gone'> {
+    const status = await this.observe(ctx, c)
+    if (status !== 'gone' || this.purpose() !== 'drill') return status
+    const canceled = await this.job(ctx, 'run.cancel@1', { runId: c.text('runId') })
+    if (canceled.end !== 'succeeded') return ctx.signal.aborted ? 'aborted' : 'gone'
+    const { rows } = await this.d.store.query(
+      'backups.kind.drill.running_for',
+      `SELECT (extract(epoch FROM clock_timestamp() - started_at) * 1000)::float8 AS ms FROM backups.runs WHERE run_id = $1`,
+      [c.text('runId')],
+    )
+    // The engine gets 90 seconds to stop its server; the unit is killed after that.
+    return this.observe(ctx, c, Number(rows[0]?.json('ms') ?? 0) + 5 * 60_000)
+  }
+
   protected override async failed(c: Body, outcome: ExecutionOutcome): Promise<void> {
     await this.d.store.query(
       'backups.kind.restore.failed',
@@ -1666,7 +1692,7 @@ abstract class RestoreRunKind extends RunKind {
 
   async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
     const c = Body.content(ctx.plan)
-    const status = await this.observe(ctx, c)
+    const status = await this.#ended(ctx, c)
     if (status === 'aborted') return 'error'
     const out = status === 'gone' ? {} : obj(status['outcome'])
     const nodeChecks = (Array.isArray(out['checks']) ? out['checks'] : []).filter(isJsonObject)
@@ -1857,6 +1883,12 @@ export class RestoreDiscardKind implements OperationKind {
     return [`cluster:${Body.content(plan).text('clusterId')}:backup`]
   }
 
+  /** The system's own drill whose verification ended in an error, and which holds the cluster. */
+  supersedes(plan: PlanRecord): readonly string[] {
+    const stuck = Body.content(plan).textOrNull('supersedes')
+    return stuck === null ? [] : [stuck]
+  }
+
   async checkBindings(plan: PlanRecord): Promise<readonly ChangedBinding[]> {
     const c = Body.content(plan)
     const e = Body.expected(plan)
@@ -1896,6 +1928,8 @@ export class RestoreDiscardKind implements OperationKind {
       ctx.readmit,
     )
     if (end.end !== 'succeeded') return outcomeOf(end, 'restore.discard@1') ?? 'unknown'
+    // Closes the rows a superseded drill left open.
+    await closeReleasedRuns(this.#d.store, c.text('clusterId'))
     await this.#d.store.query(
       'backups.kind.discard.record',
       `UPDATE backups.restores SET state = 'discarded' WHERE restore_id = $1 AND state NOT IN ('discarded', 'promoted')`,
