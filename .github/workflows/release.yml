@@ -326,7 +326,7 @@ jobs:
   agent-attach:
     name: Node agent package (attest and attach)
     needs: [cut, agent-package]
-    if: ${{ !cancelled() && needs.cut.outputs.agent_tag != '' }}
+    if: ${{ !cancelled() && needs.agent-package.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Two runs for one tag never upload at the same time.

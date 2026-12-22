@@ -52,7 +52,7 @@ cd "$here"
 GOTOOLCHAIN="go$(sed -n 's/^go //p' go.mod)"
 export GOTOOLCHAIN
 # Nothing of the caller's Go settings reaches the binaries (nor `go env -w`).
-export GOENV=off GOFLAGS='' GOEXPERIMENT='' GOFIPS140=off GOAMD64=v1 GOARM64=v8.0
+export GOENV=off GOWORK=off GOFLAGS='' GOEXPERIMENT='' GOFIPS140=off GOAMD64=v1 GOARM64=v8.0
 for arch in amd64 arm64; do
   for cmd in exponetdb-node exponetdb-node-helper; do
     # No inherited flags and no build tags: the e2e seams can never be
@@ -84,7 +84,7 @@ for arch in amd64 arm64; do
   binaries+=("exponetdb-node-$version-linux-$arch" "exponetdb-node-helper-$version-linux-$arch")
 done
 sbom="exponetdb-node-$version.cdx.json"
-go run ./packaging/sbom -version "$version" -commit "$commit" -time "$commit_time" \
+env -u GOOS -u GOARCH go run ./packaging/sbom -version "$version" -commit "$commit" -time "$commit_time" \
   -dir "$out" "${binaries[@]}" "${common[@]}" > "$out/$sbom"
 (cd "$out" && sha256sum -- "${binaries[@]}" "${common[@]}" "$sbom" > "SHA256SUMS-$version")
 

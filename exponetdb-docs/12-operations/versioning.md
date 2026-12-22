@@ -413,6 +413,9 @@ version, refuses a version tag that is already published, and pushes
     --signer-workflow davdxpx/ExponetDB/.github/workflows/release.yml
   ```
 
+  It names the two archives, not the two small files next to them. The commit is
+  in the bill of materials inside the checked archive.
+
   The checksums alone show that a file is intact, not where it comes from. A
   signature the node checks by itself does not exist yet.
 
