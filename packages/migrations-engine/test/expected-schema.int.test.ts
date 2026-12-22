@@ -216,9 +216,11 @@ describe('a change made by hand', () => {
     ])
     await byHand(t, 'ALTER TABLE public.p_one DROP COLUMN by_hand')
     expect((await check(t)).check.status).toBe('clean')
-    // The gap stays in the ledger; later migrations are still told apart from a change by hand.
+    // The next migration closes the gap: what it left is recorded as the new baseline.
     await apply(t, 'p_seven')
-    expect((await check(t)).check.status).toBe('clean')
+    const closed = (await check(t)).check
+    expect(closed.status).toBe('clean')
+    expect(closed.baselineFingerprint).toBe(closed.currentFingerprint)
     await byHand(t, 'DROP TABLE public.p_three')
     expect(drifted(await check(t))).toEqual(['public.p_three'])
   })
@@ -235,6 +237,75 @@ describe('a change made by hand', () => {
     const r = await check(t)
     expect(drifted(r)).toEqual(['public.q_one'])
     expect(r.items[0]?.item.severity).toBe('critical')
+    // Only the change by hand is the deviation: without it nothing is left.
+    await byHand(t, 'REVOKE SELECT ON public.q_one FROM PUBLIC')
+    expect((await check(t)).check.status).toBe('clean')
+  })
+
+  it('does not cover for a verified migration behind it that is undone by hand', async () => {
+    const t = await w.registerTarget('exp-t', 'nonprod')
+    await apply(t, 't_one')
+    await byHand(t, 'CREATE TABLE public.t_hand (id int)')
+    await apply(t, 't_two')
+    await byHand(t, 'DROP TABLE public.t_hand')
+    expect((await check(t)).check.status).toBe('clean')
+    // Back at the recorded baseline, yet t_two is expected.
+    await byHand(t, 'DROP TABLE public.t_two')
+    expect(drifted(await check(t))).toEqual(['public.t_two'])
+    await apply(t, 't_three')
+    expect(drifted(await check(t))).toEqual(['public.t_two'])
+  })
+
+  it('is never clean when the schema of a migration behind it was not kept', async () => {
+    const t = await w.registerTarget('exp-u', 'nonprod')
+    await apply(t, 'u_one')
+    await byHand(t, 'CREATE TABLE public.u_hand (id int)')
+    keep = false
+    await apply(t, 'u_two').finally(() => {
+      keep = true
+    })
+    await apply(t, 'u_three')
+    const before = await check(t)
+    expect(drifted(before)).toEqual(expect.arrayContaining(['public.u_hand', 'public.u_two']))
+    await byHand(t, 'DROP TABLE public.u_hand', 'DROP TABLE public.u_two')
+    expect((await check(t)).check).toMatchObject({ status: 'not_comparable', resolved: 0 })
+  })
+
+  it('does not make a migration that finishes during a check look undone or foreign', async () => {
+    const t = await w.registerTarget('exp-v', 'nonprod')
+    await apply(t, 'v_one')
+    await byHand(t, 'CREATE TABLE public.v_hand (id int)')
+    await apply(t, 'v_two')
+    /** A check during which `work` runs once, right before or right after its first snapshot. */
+    const during = (when: 'before' | 'after', work: () => Promise<unknown>) => {
+      let done = false
+      const once = async () => {
+        if (!done) {
+          done = true
+          await work()
+        }
+      }
+      const real = w.h.workerConnector
+      const connector = new Proxy(real, {
+        get(target, prop) {
+          const value = Reflect.get(target, prop, target)
+          if (prop !== 'forTarget') return typeof value === 'function' ? value.bind(target) : value
+          return async (...args: Parameters<typeof real.forTarget>) => {
+            if (when === 'before') await once()
+            const opened = await real.forTarget(...args)
+            const close = opened.session.close.bind(opened.session)
+            opened.session.close = async () => {
+              await close()
+              if (when === 'after') await once()
+            }
+            return opened
+          }
+        },
+      })
+      return runDriftCheck({ ...deps(), connector }, t.record, 'schedule')
+    }
+    expect(drifted(await during('after', () => apply(t, 'v_three')))).toEqual(['public.v_hand'])
+    expect(drifted(await during('before', () => apply(t, 'v_four')))).toEqual(['public.v_hand'])
   })
 
   it('keeps its severity when a migration is applied on top of it', async () => {
@@ -287,6 +358,21 @@ describe('a corrected migration that somebody undid by hand', () => {
     )
     expect((await check(t)).check.status).toBe('clean')
     expect(await open(t)).toBe(0)
+  })
+})
+
+describe('an expected schema that is not known', () => {
+  it('is not made up for by a migration that follows', async () => {
+    const t = await w.registerTarget('exp-w', 'nonprod')
+    keep = false
+    await apply(t, 'w_one', { verified: false })
+      .then((id) => correct(t, id, 'w_one'))
+      .finally(() => {
+        keep = true
+      })
+    await byHand(t, 'DROP TABLE public.w_one')
+    await apply(t, 'w_two')
+    expect((await check(t)).check.status).toBe('not_comparable')
   })
 })
 

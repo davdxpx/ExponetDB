@@ -1,8 +1,10 @@
-import type { CanonicalDocument } from '@exponetdb/postgres'
+import { type CanonicalDocument, type CanonicalEntry, makeEntry } from '@exponetdb/postgres'
 import { describe, expect, it } from 'vitest'
 import {
   type AppliedMigration,
   carryForward,
+  chainSeen,
+  type ExpectedChain,
   followMigrations,
   hasUnproven,
   runsBehindGaps,
@@ -127,19 +129,57 @@ describe('runs behind a gap', () => {
   })
 })
 
-describe('an expected schema carried past a gap', () => {
-  const entry = (name: string, v: number) => ({
-    class: 'table' as const,
-    key: ['public', name],
-    attributes: { v },
-    hash: `${name}:${v}`,
+describe('the chain a snapshot saw while a migration finished', () => {
+  const chain = (applied: readonly AppliedMigration[]): ExpectedChain => ({
+    baseline: {} as ExpectedChain['baseline'],
+    states: followMigrations(BASE, applied),
+    behind: runsBehindGaps(BASE, applied),
+    unproven: false,
   })
+  const one = migration('S0', 'S1')
+  const seen = (before: AppliedMigration[], after: AppliedMigration[], fingerprint: string) => {
+    const c = chainSeen(chain(before), chain(after), fingerprint)
+    return c && [c.states, ...c.behind].map((run) => run.map((s) => s.fingerprint))
+  }
+
+  it('is the whole chain when it did not move, wherever the schema is', () => {
+    // Back at an earlier state by hand: the later states stay expected.
+    expect(seen([one], [one], 'S0')).toEqual([['S0', 'S1']])
+    const gap = [one, migration('S1x', 'S2')]
+    expect(seen(gap, gap, 'S1')).toEqual([
+      ['S0', 'S1'],
+      ['S1x', 'S2'],
+    ])
+  })
+
+  it('ends at the new state the snapshot shows', () => {
+    const more = [one, migration('S1', 'S2'), migration('S2', 'S3')]
+    expect(seen([one], more, 'S2')).toEqual([['S0', 'S1', 'S2']])
+    expect(seen([one], more, 'S1')).toEqual([['S0', 'S1']])
+    const behind = [one, migration('S1x', 'S2'), migration('S2', 'S3')]
+    expect(seen([one, migration('S1x', 'S2')], behind, 'S3')).toEqual([
+      ['S0', 'S1'],
+      ['S1x', 'S2', 'S3'],
+    ])
+  })
+
+  it('leaves out a migration whose start the snapshot shows', () => {
+    expect(seen([one], [one, migration('S1x', 'S2')], 'S1x')).toEqual([['S0', 'S1'], ['S1x']])
+  })
+
+  it('is unknown when the snapshot shows none of them', () => {
+    expect(seen([one], [one, migration('S1x', 'S2')], 'S1y')).toBeUndefined()
+  })
+})
+
+describe('an expected schema carried past a gap', () => {
+  const entry = (name: string, v: number) => makeEntry('table', ['public', name], { v })
   const doc = (tables: Record<string, number>): CanonicalDocument => ({
     header: {} as CanonicalDocument['header'],
     entries: Object.entries(tables).map(([n, v]) => entry(n, v)),
   })
   const carry = (e: Record<string, number>, b: Record<string, number>, a: Record<string, number>) =>
-    carryForward(doc(e), doc(b), doc(a)).entries.map((x) => x.hash)
+    carryForward(doc(e), doc(b), doc(a)).entries.map((x) => `${x.key[1]}:${x.attributes['v']}`)
 
   it('takes over what the run added, changed and removed', () => {
     expect(carry({ a: 1, b: 1 }, { a: 1, b: 1 }, { a: 2, c: 1 })).toEqual(['a:2', 'c:1'])
@@ -151,6 +191,14 @@ describe('an expected schema carried past a gap', () => {
     expect(carry({ a: 1 }, { a: 9 }, {})).toEqual(['a:1'])
     expect(carry({ a: 1 }, {}, { a: 2 })).toEqual(['a:1'])
     expect(carry({}, { a: 9 }, { a: 2 })).toEqual([])
+    // Only what was still as expected moves on.
+    const e = makeEntry('table', ['public', 't'], { acl: 'x', size: 1 })
+    const b = makeEntry('table', ['public', 't'], { acl: 'by hand', size: 1 })
+    const a = makeEntry('table', ['public', 't'], { acl: 'run', size: 2 })
+    const of = (x: CanonicalEntry): CanonicalDocument => ({ ...doc({}), entries: [x] })
+    expect(carryForward(of(e), of(b), of(a)).entries).toEqual([
+      makeEntry('table', ['public', 't'], { acl: 'x', size: 2 }),
+    ])
     // Left alone by the run: not its change.
     expect(carry({ a: 1 }, { a: 9, b: 9 }, { a: 9, b: 9 })).toEqual(['a:1'])
   })

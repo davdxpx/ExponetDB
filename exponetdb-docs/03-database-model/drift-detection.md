@@ -317,16 +317,26 @@ refused as `drift_open`, and added its own objects to the findings.
 - **One change made outside is one deviation**, however many migrations follow.
   Behind a gap the expected schema moves on object by object: of each later
   run of verified migrations without a gap, the check compares the schema it
-  started from with the one it left, and an object the run changed becomes
-  expected in its new form only if the run found it exactly as expected. An
-  object somebody changed before the run keeps its expected entry and stays a
-  deviation, whatever the run did to it. When the change is undone by hand the
-  target is `clean` again. The worker stores the schema an operation starts
-  from when no snapshot saw it before; where one of the two documents is
-  missing, or was taken in another scope or version, and beyond 20 runs, the
-  objects of those migrations are listed as drift too. `baselineFingerprint`
-  stays the end of the chain; the schema carried past a gap is not stored and
-  has no fingerprint of its own.
+  started from with the one it left. An object the run changed becomes
+  expected in its new form if the run found it exactly as expected; of an
+  object somebody had changed before, only the attributes that were still as
+  expected move on, so it stays a deviation, whatever the run did to it.
+  Undoing one of these migrations by hand is a deviation as well, also when the
+  schema is then the recorded baseline again.
+- When the change made outside is undone, the target is `clean`, and the next
+  verified migration records a baseline, which closes the gap. One exception: a
+  column that a migration added behind a column added by hand keeps the later
+  position (positions are structure), so after the column added by hand is
+  dropped the position stays a deviation until a person accepts it.
+- The worker stores the schema an operation starts from when no snapshot saw it
+  before. Where one of the documents a run needs is missing, or was taken in
+  another scope or version, and beyond 20 runs, the expected schema is not known
+  completely: the objects of those migrations are listed as drift too, no
+  finding is resolved, and a check without a difference is `not_comparable`.
+  `baselineFingerprint` of a check stays the state of the chain it started
+  from; the schema carried past a gap is not stored and has no fingerprint.
+- A migration that finishes during a check is compared as the snapshot saw it;
+  when the snapshot shows none of the new states, it is taken once more.
 - **A resumed migration** is adopted only when nothing changed while it stood
   still: the worker stores a snapshot when a migration stops part-way, and the
   partial schema the resume starts from must be that one. Without the snapshot,
@@ -353,10 +363,9 @@ refused as `drift_open`, and added its own objects to the findings.
   schema it compared with. Findings that are explained this way resolve
   `cleared`; findings a person accepted keep their resolution `accepted`.
 - The next verified migration records a baseline again when the chain ends at
-  the schema it left, or when it started at the end of the chain (a rollback, a
-  proven resume). Otherwise the outcome is `drift_open` as in TC-006.
-- A baseline is not recorded while there is a gap, so each check carries the
-  schema forward again until a person accepts the drift.
+  the schema it left, or when it started at the end of the chain (a rollback);
+  behind a gap, when the schema is exactly what all verified migrations led to.
+  Otherwise the outcome is `drift_open` as in TC-006.
 - To name objects the document of the expected schema is needed. The worker
   therefore stores the snapshot after a migration also when its verification
   did not pass or its baseline is refused. When the last states of the chain

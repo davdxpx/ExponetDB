@@ -1,6 +1,7 @@
-import { findTarget } from '@exponetdb/registry'
+import { diffDocuments, type Snapshot } from '@exponetdb/postgres'
+import { findTarget, type TargetRecord } from '@exponetdb/registry'
 import { documentHead } from './documents.ts'
-import { expectedChain, expectedState } from './expected-schema.ts'
+import { expectedChain, expectedDocument, expectedState } from './expected-schema.ts'
 import {
   insertBaseline,
   observeSchema,
@@ -62,17 +63,22 @@ export class MigrationBaselineStore {
     const snapshot = await observeSchema(this.#deps, target, 'migration', scope)
     if (!snapshot.complete) return 'incomplete'
     if (snapshot.fingerprint !== input.fingerprint) return 'differs'
+    const past = await this.#matchesPastGaps(target, snapshot)
     return this.#deps.store.transaction('observation.migration_baseline', async (tx) => {
       // Kept either way: a later drift check compares with this schema once the chain reaches it.
       const stored = await persistSnapshot(tx, target, snapshot, 'migration', input.operationId)
       const chain = await expectedChain(tx, target)
       const expected = chain === undefined ? undefined : expectedState(chain).fingerprint
       // Either the chain already leads here (its own migrations are in the ledger) or the
-      // operation started at its end (a rollback).
+      // operation started at its end (a rollback). Behind a gap neither says anything about the
+      // migrations after it: the schema must be the one all of them led to, which it is once the
+      // change made outside was undone.
       const follows =
-        expected === undefined ||
-        expected === input.fingerprint ||
-        (input.resumed !== true && expected === input.preFingerprint)
+        chain !== undefined && chain.behind.length > 0
+          ? past
+          : expected === undefined ||
+            expected === input.fingerprint ||
+            (input.resumed !== true && expected === input.preFingerprint)
       // The re-verification of a legacy import names no start: it checked the ledger's chain
       // itself, which cannot show what was changed while a migration stood still.
       const adoptable = follows || (input.preFingerprint === undefined && chain?.unproven !== true)
@@ -80,6 +86,19 @@ export class MigrationBaselineStore {
       await insertBaseline(tx, stored, 'migration', input.operationId)
       return 'recorded' as const
     })
+  }
+
+  /** Whether a schema is exactly what the baseline and all verified migrations after it led to. */
+  async #matchesPastGaps(target: TargetRecord, snapshot: Snapshot): Promise<boolean> {
+    const chain = await expectedChain(this.#deps.store, target)
+    if (chain === undefined || chain.behind.length === 0) return false
+    const { document, whole } = await expectedDocument(this.#deps.store, chain, snapshot)
+    const diff = diffDocuments(document, snapshot.document)
+    return (
+      whole &&
+      diff.comparable &&
+      diff.added.length + diff.removed.length + diff.changed.length === 0
+    )
   }
 
   /**
