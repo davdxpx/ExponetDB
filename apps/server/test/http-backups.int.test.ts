@@ -1356,7 +1356,7 @@ describe('backups through REST, the worker and a simulated node', () => {
     const shown = await owner.browser.call('GET', `/api/v1/operations/${refused[0].id}`)
     expect(shown.body).toMatchObject({ state: 'failed', applyOutcome: 'not_applied' })
     expect(JSON.stringify(shown.body)).toContain('copy_in_use')
-    expect(JSON.stringify(shown.body)).toContain('delete its postmaster.pid')
+    expect(JSON.stringify(shown.body)).toContain('stop it, then discard the copy again')
     expect(await newestDrill(w.clusterId)).toMatchObject({ copy: 'ready' })
     host.copyInUse = false
     // Ten hours later (the node's last sign of life moves with the clock, so the attempts move back).

@@ -902,6 +902,11 @@ func TestRestoreDiscardRefusesAProcessItCannotSee(t *testing.T) {
 	hidden.mustRefuse(OpRestoreDiscard, discardJob(hidden), CodeFailed)
 	contained, _ := leftCopy(t, "1", nobody)
 	contained.mustRefuse(OpRestoreDiscard, discardJob(contained), CodeFailed)
+	// The Control Plane recognizes this beginning (excerptCause in packages/nodes): a new wording there too.
+	_, refusal := contained.call(OpRestoreDiscard, discardJob(contained))
+	if refusal == nil || !strings.HasPrefix(refusal.Error(), "helper refused (failed): the process in the scratch directory's postmaster.pid may be a server on it") {
+		t.Fatalf("%v", refusal)
+	}
 }
 
 // Another user's process neither is the copy's server nor can it block the removal.

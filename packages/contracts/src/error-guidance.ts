@@ -193,7 +193,7 @@ const NODE_FAILURE_GUIDANCE = {
   copy_in_use: {
     resolution: ADMIN,
     remediation:
-      'Nothing was removed: the process that the postmaster.pid of the restored copy names may be a server on that copy. Look at it on the host (its number is the first line of postmaster.pid in /var/lib/exponetdb-node-engine/scratch/<run id>). If it serves the copy, stop it, then discard the copy again. If it is another server, discard again after it has ended, or first make sure that no server uses the copy and delete its postmaster.pid.',
+      'Nothing was removed: the process that the postmaster.pid of the restored copy names may be a server on that copy. Look at it on the host: its number is the first line of postmaster.pid in the directory of the copy under /var/lib/exponetdb-node-engine/scratch. The number 1 means a server in a container that was given this directory; look for that container. If a server uses the copy, stop it, then discard the copy again. Otherwise discard it again after that process has ended; only when you are sure that no server and no container uses the copy, delete its postmaster.pid and discard it again.',
   },
   statement_invalid: {
     resolution: ADMIN,
