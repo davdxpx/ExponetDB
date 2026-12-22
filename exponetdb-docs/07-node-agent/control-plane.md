@@ -217,6 +217,7 @@ source, never deciding an operation.
 | `GET /nodes/certificates` | `node.certificate.list` (Wave 8, REST only; `nodes.read`, installation-wide) the facts of the agent PKI's root, issuing and gateway server CA and of the PostgreSQL CA (subject, validity, SHA-256 fingerprint), the client certificate expiry of every node that can still connect and the server certificate expiries its agent last reported. The gateway's own TLS certificate (§3: in memory, 72 hours) and external servers' certificates are not known to the store and are named in the answer (`notKnown`), not guessed |
 | `POST /nodes/{nodeId}/plans` | `node.plan` (a record); `plan.apply` runs the `postgres.*` kind (§9.3) |
 | `POST /clusters/{clusterId}/credentials/{role}/rotate` | `credential.rotate.plan` (a record, human only); `plan.apply` runs `credential.rotate` (§9.7) |
+| `POST /nodes/{nodeId}/agent-updates` | `node.agent.update.plan` (a record, human only); `plan.apply` runs `node.agent.update` (high, re-authentication 300 s; §9.10) |
 | `POST /nodes/{nodeId}/config-updates` | `node.config.update.plan` (a record, human only); `plan.apply` runs `node.config.update` (high, re-authentication 300 s; §9.8) |
 
 **[DECIDED]** (Wave 5 correction F9) `node.inspect` and `node.plan` (and
@@ -232,8 +233,8 @@ still refused at the REST resource (and no MCP tool plans a node change,
 OD-29 (c)), a production change still needs a human
 approval (F2; a person approving what a machine proposed is not a
 self-approval), and the human-only node actions (`node.enroll`,
-`node.revoke`, `node.decommission`, `node.config.update`, `credential.rotate`,
-the token reveal) keep the converter that admits only a Web App session or a
+`node.revoke`, `node.decommission`, `node.agent.update`, `node.config.update`,
+`credential.rotate`, the token reveal) keep the converter that admits only a Web App session or a
 person through the first-party CLI.
 
 **[DECIDED]** (Phase 3) The plan of `node.enroll` fixes the token id
@@ -395,8 +396,8 @@ and `apps/web/test/plans/plan-page.test.tsx`.
 | `credential.rotate` | the access role | `postgres.roles.inspect` (the role exists, can log in and is at its documented least privilege: attributes and direct memberships, otherwise `REGISTRY_CONFLICT` `role_privileges`) | the credential it replaces | `postgres.roles.inspect`, `postgres.roles.apply` with one `set_password` step |
 | `postgres.roles.verifier.set` (Wave 8, owner decision S3; `POST /clusters/{id}/role-verifiers`) | the role and the stored verifier's id (`rvf_…`; the verifier itself is sealed in `role_verifiers.verifiers`, never in the plan) | `postgres.roles.inspect` (`rolesDigest`; the role exists and is no superuser, otherwise `REGISTRY_CONFLICT` `role_missing`, `role_superuser`) | the role's login attribute and its password kind before (`none`, `scram-sha-256`, …), the verifiers the submission superseded | `postgres.roles.inspect` (its digest must equal the basis), `postgres.roles.apply` with one `set_password` step carrying the verifier sealed for the node |
 
-**[DECIDED]** (Wave 5 correction F2) Every kind above and
-`node.config.update` on a production cluster or node needs a human approval
+**[DECIDED]** (Wave 5 correction F2) Every kind above,
+`node.config.update` and `node.agent.update` on a production cluster or node needs a human approval
 (`node.prod-apply-approval`,
 [policy-engine.md §4](../02-control-plane/policy-engine.md#4-rule-catalog-v1)):
 the operation is created `awaiting_approval` and the worker creates no job
@@ -794,3 +795,64 @@ always sends `gateway: null`.
 2026-10-12) No MCP tool plans or applies a node change in Wave 7:
 `nodes_list` and `node_status` are read tools; node changes are planned
 through REST and the CLI only.
+
+### 9.10 Updating the agent (`node.agent.update`)
+
+**[OBSERVED]** ([ADR-0042](../01-architecture/adr/0042-agent-updates-through-exponetdb.md),
+`NodeAgentUpdateKind`; `POST /nodes/{nodeId}/agent-updates`, CLI
+`node update-agent`, the button on the node page; human only, no MCP tool)
+The agent and the root helper of one node go to the release this Control
+Plane's image carries. The caller names the node and nothing else.
+**[PLANNED]** (ADR-0042 §10, piece 4) No image carries a release yet; until
+then every plan is refused with `agent_release_missing`.
+
+- **Plan:** the node is live. Refused with `REGISTRY_CONFLICT` when the image
+  carries no release (`agent_release_missing`), when it is not higher than the
+  installed version (`agent_release_not_newer`) or does not speak this Control
+  Plane's protocol (`agent_release_incompatible`), and with
+  `CAPABILITY_UNAVAILABLE` (`agent_update_by_hand`) when the node does not
+  offer the three `agent.update.*` capabilities. The plan binds the installed
+  version, the manifest digest of the release and the clusters of the server;
+  another image makes it `PLAN_STALE`. It shows both versions and the commit.
+- **Domains:** `node:<nodeId>:packages`, and `config` and `backup` of every
+  cluster of the server.
+- **Execute:** `agent.update.status@1` must name the planned version for agent
+  and helper and no open update, then one `agent.update.start@1`. From there
+  the worker **follows** the host's record, not the answer to the start: it
+  reads `agent.update.status@1` again and again, first after 5 seconds, later
+  every 30. A read that finds the update `watching`, with agent and helper at
+  the new version, is answered with `agent.update.confirm@1`; a confirmation
+  that got lost is sent again. The confirmation is not admitted a second time:
+  the effect was admitted where the start job was created, and refusing to
+  confirm would only return a version that works.
+- **Outcomes:** `confirmed` is `applied`. `returned` and `abandoned` are
+  `not_applied` with `NODE_AGENT_UPDATE_NOT_KEPT` and the host's reason.
+  A host that did not begin the update (a run is active, no room, a
+  release that does not fit, an interrupted download) is `not_applied` with `NODE_CAPABILITY_FAILED`,
+  reason `agent_update_refused`. `return_failed` is `unknown`
+  (`agent_return_failed`) until agent and helper answer with one version that
+  is not the new one; then it is `not_applied` like `returned`. An operation
+  that stays open shows the reason of the latest look. 30 minutes
+  after the start without an end are `unknown` (`agent_update_open` when the
+  node answered, otherwise why it did not).
+- **Verify:** a separate `agent.update.status@1` names this update as
+  `confirmed` and the new version for agent and helper.
+- **Reconcile:** the host's record first, so that a successor of a lost worker
+  still confirms within the host's 15 minutes. Only when the record does not
+  know the update is the start job settled (§9.4) and the record read once
+  more; still unknown to it, nothing was applied. A start is never sent twice.
+  The 30 minutes count from the start job, whoever follows it: a later
+  reconciliation of an update that is still open looks once.
+
+The worker runs one operation at a time, so an update holds the others until
+it ends: a few minutes when it goes well, about a quarter of an hour when the
+host has to return, and up to about 40 minutes when the node falls silent after
+the start (30 minutes and the last read job, 5 minutes each, on both sides).
+Each automatic reconciliation of a silent node then costs one read job more. A start the root helper refused is reported after the
+settle time of 240 seconds, because the agent's statement alone does not prove
+that nothing began.
+
+A heartbeat is missing only while the agent restarts, for seconds, so a good
+update and a quick return leave the node `active`. When the new version never
+connects, the node is offline until the host has returned by itself; an alert
+about it during that quarter of an hour is true and needs no hand.

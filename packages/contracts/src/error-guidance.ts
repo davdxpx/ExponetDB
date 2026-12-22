@@ -1,5 +1,5 @@
 import { ERRORS, type ErrorCode, type ErrorDefinition } from './errors.ts'
-import type { CatalogReadReason, NodeFailureReason } from './node-failures.ts'
+import type { AgentUpdateEndReason, CatalogReadReason, NodeFailureReason } from './node-failures.ts'
 import type { Resolution, ResolutionKind } from './resolution.ts'
 
 export interface ErrorGuidance {
@@ -213,6 +213,48 @@ const UNSETTLED =
 /** Once the node is enrolled again, the old one cannot be asked any more. */
 const ENROLL_AGAIN =
   'If the node must be enrolled again, first look on the host whether the step ran and record it (exponetdb operation force-release), because the new node cannot be asked about it.'
+
+const AGENT_UPDATE_LOG =
+  'The node runs its earlier agent version. Read "journalctl -u exponetdb-node-update-guard -u exponetdb-node -u exponetdb-node-helper" on the host for the cause, correct it, then plan the update again.'
+
+const agentUpdate = (cause: string): ReasonGuidance => ({
+  resolution: ADMIN,
+  remediation: `${cause} ${AGENT_UPDATE_LOG}`,
+})
+
+/** The next step per reason a new agent version did not stay. */
+const AGENT_UPDATE_GUIDANCE = {
+  not_confirmed_in_time: {
+    resolution: ADMIN,
+    remediation:
+      'The new version was not confirmed within 15 minutes, usually because the connection between the host and the gateway, or the worker, was interrupted. The node runs its earlier agent version. Check that the node is active and the worker runs, then plan the update again.',
+  },
+  not_started_in_time: {
+    resolution: HUMAN,
+    remediation:
+      'The switch did not begin within 10 minutes, so it was given up; nothing on the host changed. Plan the update again.',
+  },
+  host_restarted: {
+    resolution: HUMAN,
+    remediation:
+      'The host was restarted before the new version ran. The node runs its earlier agent version. Plan the update again.',
+  },
+  run_active: {
+    resolution: 'replan',
+    remediation:
+      'A backup or a restore was running on the host, so the agent was not stopped; nothing on the host changed. Plan the update again once it has ended.',
+  },
+  agent_restarts: agentUpdate('The new agent ended and was started again three times.'),
+  helper_failed: agentUpdate('The root helper of the new version did not run.'),
+  watch_restarted: agentUpdate(
+    'The host or its update guard restarted repeatedly during the trial.',
+  ),
+  switch_failed: agentUpdate('The host could not switch to the new version.'),
+  guard_not_started: agentUpdate('The update guard could not be started, so nothing was switched.'),
+  guard_restarted: agentUpdate('The update guard ended while it switched.'),
+  link_changed: agentUpdate('Someone changed the installed version on the host during the trial.'),
+  record_lost: agentUpdate('The record of the update on the host was lost or damaged.'),
+} as const satisfies Record<AgentUpdateEndReason, ReasonGuidance>
 
 /** The same for an operation whose outcome nobody can tell yet: the node cannot even be asked. */
 const UNSETTLED_GUIDANCE = {
@@ -455,7 +497,19 @@ export const ERROR_GUIDANCE = {
     pollAfterSeconds: 60,
     remediation:
       'Do not retry: the outcome is being reconciled. Stop polling in a tight loop and report the operation id to your human; a person resolves it if reconciliation does not.',
-    byReason: UNSETTLED_GUIDANCE,
+    byReason: {
+      ...UNSETTLED_GUIDANCE,
+      agent_return_failed: {
+        resolution: ADMIN,
+        remediation:
+          'The new agent version did not stay and the earlier one did not come up again, so the node may be out of reach; PostgreSQL is not affected. Both versions are still on the host. Bring the earlier version up as the node runbook says (section 8.3). ExponetDB asks the node again by itself, first after some minutes and then less often, and closes this operation once the earlier version answers; if the node cannot come back or runs another version, record what you found ("exponetdb operation force-release" with this operation, --outcome and --reason).',
+      },
+      agent_update_open: {
+        resolution: ADMIN,
+        remediation:
+          'The node answers, but the update neither finished nor went back within 30 minutes. Read "journalctl -u exponetdb-node-update-guard" on the host and start that unit if it does not run (node runbook, section 8.3). ExponetDB asks the node again by itself and closes this operation once the host names an end; until then the node and the backups and configuration of its clusters take no other change.',
+      },
+    },
   },
   PRECONDITION_FAILED: {
     resolution: 'fix_input',
@@ -880,6 +934,21 @@ export const ERROR_GUIDANCE = {
         remediation:
           "The archive holds, or the server reports, a higher timeline than the backup's: a server was promoted, or somebody switched to a restored copy, after it was taken. Restored to the end, it can bring back rows that were given up and lack newer ones, without an error. Choose a verified backup taken after the change; if there is none, take a new full backup and verify it first. For a point before the change, when the running server is lost and no newer backup exists, or when the server never changed and somebody only opened a copy that archived into this repository, a person uses the repository's offline script, which asks which history is meant.",
       },
+      agent_release_missing: {
+        resolution: ADMIN,
+        remediation:
+          'The image of this Control Plane carries no agent release. Deploy a published release of ExponetDB (its image carries the signed agent package), then plan the update again.',
+      },
+      agent_release_not_newer: {
+        resolution: 'fix_input',
+        remediation:
+          'Nothing to do: the node already runs the agent release of this Control Plane, or a later one. An earlier version is only installed by hand on the host (upgrades.md, section 2).',
+      },
+      agent_release_incompatible: {
+        resolution: ADMIN,
+        remediation:
+          'The agent release of this image does not speak the protocol of this Control Plane, so a node would no longer be reachable. Deploy another release of ExponetDB, then plan the update again.',
+      },
     },
   },
   NODE_OFFLINE: {
@@ -898,6 +967,11 @@ export const ERROR_GUIDANCE = {
         resolution: 'replan',
         remediation:
           'Nothing is broken and nothing was read: this inspection was accepted before the server was updated and asks for a version that is no longer used. Start the inspection again. An exponetdb CLI from before the update needs an update first.',
+      },
+      agent_update_by_hand: {
+        resolution: ADMIN,
+        remediation:
+          'The agent on this host cannot be updated through ExponetDB: it is older than this function, was installed by copying its files instead of with "exponetdb-node-helper install" or "setup", or the operator of the host turned it off. Install the current agent package once by hand on the host (upgrades.md, section 2); later updates then run from here.',
       },
     },
   },
@@ -922,7 +996,19 @@ export const ERROR_GUIDANCE = {
     resolution: HUMAN,
     remediation:
       'Look at the node (node_status) and at the log of its agent on the host, correct the cause, then start the operation again.',
-    byReason: NODE_FAILURE_GUIDANCE,
+    byReason: {
+      ...NODE_FAILURE_GUIDANCE,
+      agent_update_refused: {
+        resolution: ADMIN,
+        remediation:
+          'The host did not begin the update, and the installed version still runs: for example a backup or restore run is active, an earlier update is still open, the disk has no room, the download was interrupted, or the signature or format of the release does not fit this host. "journalctl -u exponetdb-node" on the host names the cause ("agent update not begun"); correct it, then plan the update again.',
+      },
+    },
+  },
+  NODE_AGENT_UPDATE_NOT_KEPT: {
+    resolution: ADMIN,
+    remediation: AGENT_UPDATE_LOG,
+    byReason: AGENT_UPDATE_GUIDANCE,
   },
   HBA_WOULD_LOCK_OUT: { resolution: 'fix_input' },
   EVENT_TRIGGERS_ENABLED: { resolution: ADMIN },

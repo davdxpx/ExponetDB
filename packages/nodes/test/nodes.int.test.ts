@@ -588,6 +588,8 @@ describe('node agent control plane (control-plane.md)', () => {
       installationId: db.installationId,
       agentPackage: {
         version: '1.3.0',
+        commit: 'c'.repeat(40),
+        protocolMajors: [1],
         manifestDigest: `sha256:${'5a'.repeat(32)}`,
         read: async (r) => {
           asked.push(r.part)

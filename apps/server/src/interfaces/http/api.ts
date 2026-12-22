@@ -1849,6 +1849,14 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         idempotency(call),
       ),
     ),
+  planNodeAgentUpdate: async (app, call) =>
+    value(
+      await app.nodes.planAgentUpdate(
+        caller(call),
+        NodeIdSchema.parse(field(call.params, 'nodeId')),
+        idempotency(call),
+      ),
+    ),
   planNodeDecommissioning: async (app, call) =>
     value(
       await app.nodes.planDecommissioning(
