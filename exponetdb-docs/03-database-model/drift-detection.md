@@ -412,22 +412,25 @@ refused as `drift_open`, and added its own objects to the findings.
   A target whose schema equals the end of the chain needs no document
   and is `clean`, when nothing lies behind a gap and nothing is unknown.
 
-**[DECIDED]** (2026-12-23, `packages/diagnostics/src/origin.ts`) **Where a
+**[DECIDED]** (2026-12-22, `packages/diagnostics/src/origin.ts`) **Where a
 deviation comes from.** When a check finds a deviation for the first time, it
-compares the stored schemas of the target backwards (at most five different
-ones) and says between which two of them the object took its state, who did it
-and what can be done. The finding's summary carries this in words, so every
-interface shows it, and `details.origin` keeps it: the deviation began then, so
-it stays while the finding is open.
+goes back through the stored schemas of the target (the last 2,000 snapshots, at
+most five different schemas) to the newest one in which the object was as
+expected, and says between which two the deviation began, what made it and what
+can be done. The finding's summary carries this in words, so every interface
+shows it. `details.origin` keeps it while the finding is open; it is dated anew
+when something else deviates, or when the operation it names has no unverified
+migration any more.
 
-- Made **outside ExponetDB**: no migration operation ran in that time. Accept
-  it, or undo it.
-- Left by an **operation** whose migration did not pass its verification: the
-  ledger leads from the one schema to the other. `explainedByOperationId` names
-  it. Verify it again, or roll it back. What a verified migration changed on the
-  object is passed over, because the deviation is older.
-- **Unclear**: an operation ran in that time and the schemas do not show that it
-  did it, or no earlier schema shows the object otherwise. Nothing is claimed.
+- Made **outside ExponetDB**: no operation that changes schemas was at work in
+  that time. Accept it, or undo it.
+- Left by an **operation**: only that one ran, its ledger rows lead from the one
+  schema to the other, and a migration of it did not pass its verification.
+  `explainedByOperationId` names it. Verify it again, roll it back, or accept it.
+- **Unclear**: anything else, for example an operation that has not ended, that
+  ended within two minutes before (a snapshot is stored a little after its
+  read), or whose rows do not fit; or no stored schema shows the object as
+  expected. Neither of the other two is ever guessed.
 
 Which person or login made a change outside ExponetDB is not known: PostgreSQL
 does not record it.

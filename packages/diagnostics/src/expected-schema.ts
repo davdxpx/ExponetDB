@@ -294,7 +294,7 @@ function carryAttributes(
   }
 }
 
-function sameValue(a: JsonValue | undefined, b: JsonValue | undefined): boolean {
+export function sameValue(a: JsonValue | undefined, b: JsonValue | undefined): boolean {
   if (a === undefined || b === undefined) return a === b
   const [x, y] = [canonicalize(a), canonicalize(b)]
   return x.ok && y.ok && x.value === y.value

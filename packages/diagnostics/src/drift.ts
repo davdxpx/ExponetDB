@@ -1,5 +1,6 @@
 import type { DriftCheck, DriftCheckSummary, DriftFinding } from '@exponetdb/contracts'
 import {
+  ControlStoreError,
   EXDB_LOCK_NAMESPACE,
   lockKey2,
   type Queryable,
@@ -45,7 +46,14 @@ import {
   type Severity,
 } from './findings.ts'
 import { objectLabel } from './objects.ts'
-import { type ChangeOrigin, knownOrigin, originDetails, originsOf, originText } from './origin.ts'
+import {
+  type ChangeOrigin,
+  keptAttributes,
+  keptOrigins,
+  originDetails,
+  originsOf,
+  originText,
+} from './origin.ts'
 import { observeSchema, persistSnapshot, type SnapshotDeps, scopeOfHeader } from './snapshots.ts'
 
 /**
@@ -347,7 +355,7 @@ function findingDetails(
     class: item.entry.class,
     key: item.entry.key.slice(0, 8).map((k) => clip(k, 256)),
     object: objectLabel(item.entry),
-    attributes: item.attributes.slice(0, 64).map((a) => clip(a, 64)),
+    attributes: keptAttributes(item.attributes),
     securityRelevant: item.securityRelevant,
     expectedHash: item.expected?.hash ?? null,
     actualHash: item.actual?.hash ?? null,
@@ -417,6 +425,28 @@ export async function recordDriftFailure(
   })
 }
 
+/**
+ * Where the deviations come from: what open findings keep, and the rest dated now. It only explains
+ * them, so when that takes too long they are recorded without, and the next check dates them.
+ */
+async function originsOfItems(
+  deps: DriftDeps,
+  target: TargetRecord,
+  snapshot: Snapshot,
+  readAt: string,
+  open: ReadonlyMap<string, JsonObject>,
+  items: readonly DriftItem[],
+): Promise<ReadonlyMap<string, ChangeOrigin>> {
+  try {
+    const kept = await keptOrigins(deps.store, target, open, items)
+    const undated = items.filter((i) => !kept.has(i.dedupKey))
+    return new Map([...kept, ...(await originsOf(deps.store, target, snapshot, readAt, undated))])
+  } catch (error) {
+    if (!(error instanceof ControlStoreError && error.code === 'control_store_timeout')) throw error
+    return new Map()
+  }
+}
+
 /** Runs one drift check of a target against its expected schema and records the outcome. */
 export async function runDriftCheck(
   deps: DriftDeps,
@@ -443,6 +473,7 @@ export async function runDriftCheck(
       errorCode,
     })
   let snapshot: Snapshot
+  let readAt = startedAt
   for (let attempt = 1; ; attempt++) {
     let scope: ManagedScope
     try {
@@ -451,6 +482,7 @@ export async function runDriftCheck(
       if (!(error instanceof DocumentCorrupt)) throw error
       return failedCheck(chain.baseline.fingerprint, 'INTERNAL')
     }
+    readAt = new Date().toISOString()
     try {
       snapshot = await observeSchema(deps, target, 'drift_check', scope)
     } catch (error) {
@@ -522,20 +554,8 @@ export async function runDriftCheck(
   const known = new Map(
     (await openFindings(deps.store, target.targetId, 'drift')).map((f) => [f.dedupKey, f.details]),
   )
-  const origins = new Map<string, ChangeOrigin>()
-  const undated = items.filter((item) => {
-    const details = known.get(item.dedupKey)
-    const origin = details && knownOrigin(details)
-    if (origin !== undefined) origins.set(item.dedupKey, origin)
-    return origin === undefined
-  })
-  const dated = await originsOf(
-    deps.store,
-    target,
-    snapshot,
-    undated.map((i) => ({ id: i.dedupKey, entry: i.entry, actualHash: i.actual?.hash ?? null })),
-  )
-  for (const [key, origin] of dated) origins.set(key, origin)
+  const toDate = capDriftItems(items, known, deps.maxFindings ?? MAX_DRIFT_FINDINGS).recorded
+  const origins = await originsOfItems(deps, target, snapshot, readAt, known, toDate)
   const checkId = newId('smp', Date.now())
   return deps.store.transaction('observation.drift.record', async (tx) => {
     await lockTarget(tx, target.targetId)

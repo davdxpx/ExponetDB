@@ -485,10 +485,60 @@ describe('where a deviation comes from', () => {
     expect(origins(await check(t))['ob_one']).toMatchObject({ cause: 'outside' })
   })
 
+  it('is never called made outside when a migration made the object or was at work', async () => {
+    const t = await w.registerTarget('org-d', 'nonprod')
+    await apply(t, 'od_one')
+    await apply(t, 'od_two', { verified: false })
+    // Changed by hand on top of what the migration made: it is still the migration's.
+    await byHand(t, 'GRANT SELECT ON public.od_two TO PUBLIC')
+    expect(origins(await check(t))['od_two']?.cause).toBe('operation')
+
+    // Changed by hand before a migration that touches it and does not pass.
+    const u = await w.registerTarget('org-f', 'nonprod')
+    await apply(u, 'of_one')
+    await byHand(u, 'ALTER TABLE public.of_one SET (fillfactor = 80)')
+    const grant = 'GRANT SELECT ON public.of_one TO pg_monitor;\n'
+    await apply(u, 'of_two', { verified: false, up: `${table('of_two')}${grant}` })
+    expect(origins(await check(u))['of_one']?.cause).not.toBe('operation')
+
+    // An operation that has not ended writes no event while it works.
+    const s = await w.registerTarget('org-e', 'nonprod')
+    await apply(s, 'oe_one')
+    const holder = await superuserClient(pg17, s.database)
+    try {
+      await holder.query('BEGIN')
+      await holder.query('LOCK TABLE public.oe_one IN SHARE UPDATE EXCLUSIVE MODE')
+      const plan = await w.plan(s, {
+        bundles: [
+          w.bundle({
+            name: 'oe-two',
+            up: 'ALTER TABLE public.oe_one SET (fillfactor = 70);\n',
+            verify: checks('oe_one', true),
+          }),
+        ],
+      })
+      const applied = w.apply(plan)
+      for (let i = 0, waits = false; i < 100 && !waits; i++) {
+        await new Promise((r) => setTimeout(r, 50))
+        const q = await holder.query(
+          `SELECT FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE c.relname = 'oe_one' AND NOT l.granted`,
+        )
+        waits = q.rowCount === 1
+      }
+      await holder.query('CREATE TABLE public.oe_hand (id int)')
+      await holder.query('COMMIT')
+      const during = await check(s)
+      await applied
+      expect(origins(during)['oe_hand']?.cause).toBe('unclear')
+    } finally {
+      await holder.end()
+    }
+  })
+
   it('names the operation whose migration did not pass its verification', async () => {
     const t = await w.registerTarget('org-c', 'nonprod')
     await apply(t, 'oc_one')
-    await apply(t, 'oc_two', { verified: false })
+    const id = await apply(t, 'oc_two', { verified: false })
     await byHand(t, 'CREATE TABLE public.oc_hand (id int)')
     const r = await check(t)
     const { rows } = await w.h.worker.query(
@@ -498,12 +548,14 @@ describe('where a deviation comes from', () => {
     )
     const operation = rows[0]?.text('operation_id')
     expect(origins(r)['oc_two']).toMatchObject({ cause: 'operation', operationId: operation })
-    expect(origins(r)['oc_hand']).toMatchObject({ cause: 'outside', operationId: null })
-    expect(
-      driftCheckView(r)
-        .findings.filter((f) => f.explainedByOperationId === operation)
-        .every((f) => f.object?.includes('oc_two')),
-    ).toBe(true)
+    expect(origins(r)['oc_hand']).toMatchObject({ operationId: null })
+    const explained = driftCheckView(r).findings.filter((f) => f.explainedByOperationId !== null)
+    expect(new Set(explained.map((f) => f.explainedByOperationId))).toEqual(new Set([operation]))
+    expect(explained.map((f) => f.object).filter((o) => !o?.includes('oc_two'))).toEqual([])
+    // Verified again, and changed by hand before the next check: not that operation any more.
+    await correct(t, id, 'oc_two')
+    await byHand(t, 'GRANT SELECT ON public.oc_two TO PUBLIC')
+    expect(origins(await check(t))['oc_two']).toMatchObject({ operationId: null })
   })
 })
 
