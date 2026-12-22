@@ -12,7 +12,7 @@ function card(extra: Partial<ClusterCardProps> = {}) {
   return (
     <TooltipProvider>
       <ClusterCard
-        name="reos-01-main"
+        name="app-01-main"
         postgresVersion="17.2"
         clusterRole="primary"
         placements={3}
@@ -26,7 +26,7 @@ describe('ClusterCard', () => {
   it('is an article named by the cluster, with version, role and placements', () => {
     render(card())
 
-    const article = screen.getByRole('article', { name: 'reos-01-main' })
+    const article = screen.getByRole('article', { name: 'app-01-main' })
     expect(article).toHaveTextContent('PostgreSQL version')
     expect(article).toHaveTextContent('17.2')
     expect(article).toHaveTextContent('Role')
@@ -68,7 +68,7 @@ describe('ClusterCard', () => {
   it('uses the heading level it is given', () => {
     render(card({ headingLevel: 4 }))
 
-    expect(screen.getByRole('heading', { level: 4, name: 'reos-01-main' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 4, name: 'app-01-main' })).toBeInTheDocument()
   })
 
   it('has no accessibility violations', async () => {

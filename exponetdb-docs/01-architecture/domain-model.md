@@ -19,7 +19,7 @@ it.
 
 | Concept | Example | Changes when |
 |---|---|---|
-| Server | `reos-db-01` (Hetzner Cloud, Falkenstein) | hardware/VM is replaced |
+| Server | `db-01` (Hetzner Cloud, Falkenstein) | hardware/VM is replaced |
 | Node | the enrolled `exponetdb-node` on that server | the agent is re-enrolled |
 | Cluster | `postgres-main` (PostgreSQL 17, port 5432) | a new data directory is initialized |
 | Database | `reosa_production` | the database is recreated or restored into a new one |
@@ -37,10 +37,10 @@ credentials, and the cluster to its server and node for host capabilities
                                ▼
            database: reosa_production  on  cluster: postgres-main
                                               │            │
-                         endpoint: 10.8.1.1:5432 (private,  │
+                         endpoint: 10.30.1.1:5432 (private,  │
                          TLS verify-full)                   │ runs on
                                                             ▼
-                                     server: reos-db-01 ── node: nod_… (exponetdb-node)
+                                     server: db-01 ── node: nod_… (exponetdb-node)
 ```
 
 ## 2. Identifiers
@@ -57,7 +57,7 @@ credentials, and the cluster to its server and node for host capabilities
   decommissioning the old one. Reason: target paths are what agents, plans,
   scripts and audit events use; an alias layer would create exactly the
   target-confusion risk the model exists to prevent.
-- Server, cluster and node display names (`reos-db-01`, `postgres-main`) are
+- Server, cluster and node display names (`db-01`, `postgres-main`) are
   mutable labels. Nothing binds to them ([owner brief §63](../00-product/vision-and-scope.md): names may still change).
 
 | Prefix | Entity | Prefix | Entity |
@@ -425,7 +425,7 @@ needs a node capability (configuration, restart, TLS rotation, packages,
 physical backups, host metrics, role bootstrap, extension installation).
 
 This is how REOSA's current hosted databases can be imported and baselined
-before the move to `reos-db-01`
+before the move to `db-01`
 ([OPEN: OD-7](../00-product/open-decisions.md#od-7-manage-reosas-current-hosted-databases-before-the-move)).
 It is a generic capability for any PostgreSQL reachable over TLS, not a
 provider integration.

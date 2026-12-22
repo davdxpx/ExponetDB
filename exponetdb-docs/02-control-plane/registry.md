@@ -59,9 +59,9 @@ TargetSession (TLS verify-full, session guards, pinned settings)
 
 ## 2. Registration flows
 
-### 2.1 Agent-managed cluster (normal case for `reos-db-01`)
+### 2.1 Agent-managed cluster (normal case for `db-01`)
 
-1. Admin creates a **server** record (`reos-db-01`, provider, location).
+1. Admin creates a **server** record (`db-01`, provider, location).
 2. Admin creates an enrollment token; the node agent is installed and enrolls
    ([`../07-node-agent/enrollment.md`](../07-node-agent/enrollment.md)).
 3. The agent reports the clusters it finds (`postgres-main`, version,
@@ -337,7 +337,7 @@ The derived tier is recomputed on every placement change and is part of the
 authorization of every cluster, server and node operation; the declared
 tier (§4.1) counts there as well, and the stricter of the two governs
 ([authorization.md §1](../08-auth-and-security/authorization.md)). **[OBSERVED]**
-(owner's Wave 9 order §6, 2026-10-21) `reos-db-01` runs and hosts
+(owner's Wave 9 order §6, 2026-10-21) `db-01` runs and hosts
 `reosa_staging`; **[PLANNED]** `reosa_production` moves onto the same cluster
 in Wave 11 (OD-7b), which then is `prod` tier as a whole
 ([`../01-architecture/control-plane-and-data-plane.md` §2.1](../01-architecture/control-plane-and-data-plane.md#21-v1-topology)).

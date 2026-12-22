@@ -87,7 +87,7 @@ removed in 2026-07-28 without one.
   or cookie is added; a client's `X-Forwarded-Host` changes nothing. The
   compress middleware gzips an event stream (it ignores `no-transform`), and
   events still arrive when they are sent (three events 300 ms apart arrived
-  300 ms apart). The Traefik version of `reos-01` is not recorded; the test
+  300 ms apart). The Traefik version of `app-01` is not recorded; the test
   pins the version it ran with.
 - Read deadlines on the listener of every role (`LISTEN_DEADLINES`): the
   request head within 20 s, the whole request within 120 s (`408`, the

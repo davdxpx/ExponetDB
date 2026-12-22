@@ -2,25 +2,25 @@
 
 | | |
 |---|---|
-| Status | Wave 2, accepted with G2 on 2026-10-05; first rollout executed 2026-10-06, off-host work open ([record](./deployments/2026-10-06-reos-01.md)) |
+| Status | Wave 2, accepted with G2 on 2026-10-05; first rollout executed 2026-10-06, off-host work open ([record](./deployments/2026-10-06-app-01.md)) |
 | Applies to | Wave 2 onward |
 | Read before | [`deployment.md`](./deployment.md), [`bootstrap.md` §2](./bootstrap.md#2-control-store), [`../02-control-plane/control-database.md`](../02-control-plane/control-database.md), [`incident-model.md`](./incident-model.md) |
 
-Step by step, for the owner: the first rollout of ExponetDB on `reos-01`
+Step by step, for the owner: the first rollout of ExponetDB on `app-01`
 (Coolify), the Control Store backups, and **RB-10 Control Store down**. Every
-step names what to check before it, because `reos-01` also runs REOSA.
+step names what to check before it, because `app-01` also runs REOSA.
 
 ## 1. Preconditions and safety checks
 
-**[DECIDED]** Before changing anything on `reos-01`:
+**[DECIDED]** Before changing anything on `app-01`:
 
 1. List the server's resources and domains in Coolify. **[OBSERVED]**
    (2026-10-05, read-only through the Coolify API): Coolify 4.3.23, one
-   server `REOS-01`, projects `REOSA` (19 applications) and `REOS-Websites`;
+   server `APP-01`, projects `REOSA` (19 applications) and `<other project>`;
    no ExponetDB resource and no resource on `db.exponet.cloud` exist yet.
 2. Create a **separate** Coolify project `ExponetDB`. Never add ExponetDB
    resources to the `REOSA` project; never edit, restart or redeploy a REOSA
-   resource; never touch `reos-db-01` or any Supabase project.
+   resource; never touch `db-01` or any Supabase project.
 3. Ports: nothing of ExponetDB is published on the host. `serve` is reached
    only through Traefik on `db.exponet.cloud` (container port 8080); the
    internal listener (9464) stays on loopback; the Control Store has **no**
@@ -28,7 +28,7 @@ step names what to check before it, because `reos-01` also runs REOSA.
    Wave 5.
 4. Secrets: generate new ones (§2); never reuse or overwrite an existing
    Coolify secret.
-5. DNS: `db.exponet.cloud` must point to `reos-01` before Traefik requests
+5. DNS: `db.exponet.cloud` must point to `app-01` before Traefik requests
    the certificate.
 
 ## 2. First rollout
@@ -83,7 +83,7 @@ ExponetDB (C-35: backups must be restorable without ExponetDB):
   available). **[OBSERVED]** (Coolify 4.3.23, first rollout) Its database-only
   backup uses `pg_dump --no-acl --no-owner`; an actual restore loses the
   runtime grants. The complete export preserves roles and privileges and
-  was restored successfully with the runtime login ([evidence](./deployments/2026-10-06-reos-01.md#backups-and-restore));
+  was restored successfully with the runtime login ([evidence](./deployments/2026-10-06-app-01.md#backups-and-restore));
 - keep the role passwords (credentials file) and the keyring offline,
   separately from the dump. The complete export contains sensitive SCRAM
   role verifiers, not plaintext passwords, and no keyring material; it is

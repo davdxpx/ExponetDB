@@ -3,7 +3,7 @@
 > **Stack results (tester S6).** Each numbered STACK STEP below carries a "Stack result" bullet with the value observed on the disposable stack `vc-1` (commit under test `d51da5d0`), in the words CONFIRMED / REFUTED / PARTIAL / NOT RUN. C1's text is unchanged. Raw logs are on the server under `/srv/work/logs-s6` (index: `README.md` of this folder); scripts are in `scripts/`. Findings drawn from these results (S6-1 to S6-8) are in the final message of tester S6.
 
 
-Block C, static part (tester C1). Tree `T` = `/home/david/Development/ExponetDB-verify` at `d51da5d0`.
+Block C, static part (tester C1). Tree `T` = `/home/dev/Development/ExponetDB-verify` at `d51da5d0`.
 Everything below is **STATIC** (read from code and documents, no server was run) unless it says
 "ran". Paths are relative to `T`. Findings are referenced as **C1-n** and written out in
 `../F/findings-C1.md` (or in the lead's copy of the final message).

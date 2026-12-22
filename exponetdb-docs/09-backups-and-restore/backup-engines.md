@@ -53,7 +53,7 @@ Notes that matter for the decision:
 
 | Layer | Recommended | Why |
 |---|---|---|
-| L1 physical + WAL | **pgBackRest** (version per §3), repository on **Hetzner Object Storage** (same region as `reos-db-01`, separate project/credentials) with **object lock** | most complete verification story (`verify`), mature PITR and retention, block incremental, broad operator knowledge; Hetzner supports object lock |
+| L1 physical + WAL | **pgBackRest** (version per §3), repository on **Hetzner Object Storage** (same region as `db-01`, separate project/credentials) with **object lock** | most complete verification story (`verify`), mature PITR and retention, block incremental, broad operator knowledge; Hetzner supports object lock |
 | L2 logical | **`pg_dump -Fc` per database + `pg_dumpall --globals-only`**, encrypted and uploaded with **restic** | engine-independent; restic is already part of the owner's tooling (REOSA host backups) |
 | L3 off-provider | restic repository on a **different provider** (Cloudflare R2 with bucket lock, or a Hetzner Storage Box in another location) | survives loss of the primary provider/account |
 

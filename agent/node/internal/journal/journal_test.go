@@ -672,7 +672,7 @@ func TestLedgerErrAndCompactRunTogether(t *testing.T) {
 	}
 }
 
-// reos-db-01, 2026-12-09: the backup catalog refresh (a read, every 5
+// db-01, 2026-12-09: the backup catalog refresh (a read, every 5
 // minutes) filled the 64 MiB journal well inside the 90-day retention, and
 // every later job was refused (journal_full). No job was accepted after that,
 // so the highest accepted issuedAt, and with it the cutoff, stopped moving:

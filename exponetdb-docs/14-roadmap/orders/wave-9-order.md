@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | What this is | The implementation prompt for a **new Claude Code session** that builds Part A (migration engine and onboarding for real, imported, Supabase-origin schemas) and Part B (Wave 9). Paste it as the first message of that session, or tell the session to read this file. In Phase 0 the session commits it as `exponetdb-docs/14-roadmap/orders/wave-9-order.md`. |
-| Prepared | 2026-10-21, on `main` at `485619c` (merge of `davdxpx/ExponetDB#32`), from a read-only research pass over ExponetDB and from a **real onboarding attempt** of an existing, Supabase-origin PostgreSQL database (REOSA staging on `reos-db-01`) that stopped at the gaps listed in Part A. |
+| Prepared | 2026-10-21, on `main` at `485619c` (merge of `davdxpx/ExponetDB#32`), from a read-only research pass over ExponetDB and from a **real onboarding attempt** of an existing, Supabase-origin PostgreSQL database (REOSA staging on `db-01`) that stopped at the gaps listed in Part A. |
 | Authority | Items marked **[OWNER]** are the owner's instructions for this order. Items marked **[DEFAULT]** are proposals of the research pass; they stand unless the owner overrules them in Phase 0. The executing session records every decision in `open-decisions.md` (or an ADR) in Phase 0 before it relies on it. |
 | Not in scope of this file | It changes no code and decides nothing in `open-decisions.md` by itself. It does not accept any gate. |
 
@@ -33,7 +33,7 @@ Stop at the end of Part A (pull request, Part A record) and at **G9** (gate reco
 - **Supabase is a read-only source** (ADR-0017, ADR-0030). Advisors are a clean-room catalog (as `10-observability/performance.md` already says); learning from splinter's concepts is fine, copying its SQL is not.
 - **CI has never run** for this repository (no GitHub Actions runner starts). Evidence is local and recorded with the commit; no PASS is derived from a workflow file. Keep `CI: not waived` in the records.
 - **Git:** commits as `𝕏0L0™ <davdxpx@gmail.com>`, never Claude as author or co-author, no session links, no `Co-Authored-By`, at most "Developed by `@davdxpx`" at the end; the same for PR titles, bodies and comments. Conventional Commits, atomic (code, tests and docs together). Commit and push after every unit of work. If the session environment assigns a branch name, that rule wins over `feat/…`.
-- **Do not touch other repositories.** REOSA's repository and REOSA's servers are out of bounds for this session. The REOSA onboarding itself (registering `reos-db-01`, importing its history) is done afterwards by the owner with a REOSA session, using what Part A delivers.
+- **Do not touch other repositories.** REOSA's repository and REOSA's servers are out of bounds for this session. The REOSA onboarding itself (registering `db-01`, importing its history) is done afterwards by the owner with a REOSA session, using what Part A delivers.
 
 ---
 
@@ -45,19 +45,19 @@ Stop at the end of Part A (pull request, Part A record) and at **G9** (gate reco
 2. **Scope pull-forward:** Part A brings forward the parts of Wave 10 that are product capabilities (import of a real Supabase-origin history, per-environment execution roles, external-cluster onboarding). It does **not** bring forward Wave 10's REOSA-side deliverables (bundle roots in REOSA's repository, REOSA Admin `/database`, runtime schema contract); those stay Wave 10.
 3. **Quality over speed** (§1).
 4. **OD-7 is overtaken by events and must be split** (record it in Phase 0):
-   - **OD-7a** (staging): REOSA staging already runs on `reos-db-01` (self-managed, external to ExponetDB). After Part A, the owner registers it, imports its history and lets sessions apply staging migrations through ExponetDB. Decision: **yes**.
+   - **OD-7a** (staging): REOSA staging already runs on `db-01` (self-managed, external to ExponetDB). After Part A, the owner registers it, imports its history and lets sessions apply staging migrations through ExponetDB. Decision: **yes**.
    - **OD-7b** (production): REOSA production still runs on hosted Supabase and moves only in Wave 11. Until then ExponetDB at most observes it read-only. Decision: **no applies to production before Wave 11**.
-   - `CLAUDE.md` says the 2026-10-07 local bootstrap mode "does not authorize any real managed target". OD-7a is the owner's explicit authorization for exactly one real nonprod target set (REOSA staging and its scratch database on `reos-db-01`). Update `CLAUDE.md` "Current phase", `bootstrap.md` and the G2 record's wording in Phase 0 so they state this precisely; it does not close G2 off-host evidence and does not authorize any production target.
+   - `CLAUDE.md` says the 2026-10-07 local bootstrap mode "does not authorize any real managed target". OD-7a is the owner's explicit authorization for exactly one real nonprod target set (REOSA staging and its scratch database on `db-01`). Update `CLAUDE.md` "Current phase", `bootstrap.md` and the G2 record's wording in Phase 0 so they state this precisely; it does not close G2 off-host evidence and does not authorize any production target.
 
 ### 3.2 [DEFAULT] (stand unless the owner overrules them in Phase 0)
 
 1. **D-A1, BYPASSRLS execution-role exception (new OD and ADR-0034):** a declared, audited, revocable exception that allows exactly the `BYPASSRLS` attribute on an execution role, per (project, environment, role); never SUPERUSER, CREATEROLE, CREATEDB, REPLICATION, LOGIN or reach into `pg_*`/`exponetdb_*`. Agents may apply nonprod migrations under a declared exception; on production the exception raises the plan to at least `high` and agent-initiated applies keep needing human approval (OD-13 unchanged). Reason: Supabase's `postgres` has `BYPASSRLS`, and Supabase-origin schemas use SECURITY DEFINER functions owned by it on `FORCE ROW LEVEL SECURITY` tables. Removing the attribute silently breaks them (measured on REOSA: 159 FORCE-RLS tables, 48 definer functions, 41 of them touching FORCE-RLS tables). A product that can only manage greenfield schemas cannot adopt real ones.
 2. **D-A2, per-environment execution-role bindings:** the alias→role map is resolved per (project, environment), with the project map as default. This also removes a divergence between code (per project) and `credentials-and-roles.md:104-106` (per target).
-3. **D-B1, OD-4 engine:** **pgBackRest** for L1 (physical + WAL). Reason: the owner already runs pgBackRest 2.59.3 on `reos-db-01` with client-side encryption, scheduled full/diff/monthly backups to S3-compatible storage and passed PITR drills (also on a freshly built host); the docs' own recommendation is pgBackRest too. The **storage** choice stays open until the measured spike B0 (§8.1) and is then a stop-and-ask point.
+3. **D-B1, OD-4 engine:** **pgBackRest** for L1 (physical + WAL). Reason: the owner already runs pgBackRest 2.59.3 on `db-01` with client-side encryption, scheduled full/diff/monthly backups to S3-compatible storage and passed PITR drills (also on a freshly built host); the docs' own recommendation is pgBackRest too. The **storage** choice stays open until the measured spike B0 (§8.1) and is then a stop-and-ask point.
 4. **D-B2, adopt then own (new ADR):** ExponetDB can **adopt** a running, hand-made pgBackRest setup: first observe it (catalog, archive status, verify, drills) with no change to its configuration or schedules, then take ownership of configuration and scheduling through a planned, verified hand-over. The docs today only know an ExponetDB-owned setup ("repository config written by the agent, never edited by hand", `09-backups-and-restore/backup-engines.md`, around `:253`), which would force a destructive re-setup of a working backup chain. OD-20 (foreign values are shown, never overwritten) points the same way.
 5. **D-B3, OD-8:** recommend option (a) (permanent pseudonymous audit); the docs require the final legal setting **before Wave 9 starts**. This is a stop-and-ask point in Phase 0 if the owner has not decided it.
 6. **D-B4, L2/L3 in Wave 9:** `pg_dump` (L2) plus restic to a second provider (L3) are part of Wave 9, engine-independent; restic needs an allowlist addition (§8.3).
-7. **D-B5, G5 waiver:** items 2 and 4 of G5 expire "before a node agent is installed on, or enrolled for, any real host (this includes `reos-db-01`)". Part B develops and proves node capabilities only on disposable hosts (the local lab, containers, a disposable VM). Closing the waiver needs the `node-pg` and `node-host-scenarios` steps on a disposable Ubuntu 24.04 VM; if no VM is available to the session, that is a stop-and-ask point, and the record keeps the items `NOT PROVEN`.
+7. **D-B5, G5 waiver:** items 2 and 4 of G5 expire "before a node agent is installed on, or enrolled for, any real host (this includes `db-01`)". Part B develops and proves node capabilities only on disposable hosts (the local lab, containers, a disposable VM). Closing the waiver needs the `node-pg` and `node-host-scenarios` steps on a disposable Ubuntu 24.04 VM; if no VM is available to the session, that is a stop-and-ask point, and the record keeps the items `NOT PROVEN`.
 
 ---
 
@@ -112,9 +112,9 @@ The owner's first real database host. Use these facts to shape synthetic fixture
 
 | Fact | Value |
 |---|---|
-| Host | `reos-db-01`, Hetzner Cloud, Falkenstein; PostgreSQL **17.11** (PGDG packages), private address **`10.8.1.1`** (the docs say `10.8.1.2` in `reosa-current-state.md:49,451`, `bootstrap.md:138`, `deployment.md:23,48,151,169`, `domain-model.md:40`, `control-plane-and-data-plane.md:44,69,76,108`; that is wrong) |
-| TLS | name `reosdb01.exponet.cloud` (resolves to the private address inside the private network), own CA with name constraints (`DNS:exponet.cloud`, `IP:10.8.0.0/16`), `hostssl` + SCRAM only, verify-full. Bun/BoringSSL rejects name-constrained CAs; Node/OpenSSL and Go accept them (ExponetDB's server runs on Node 24) |
-| Clients | containers on `reos-01` reach it SNAT'ed from `10.8.2.2`; that is the source address ExponetDB's worker will have |
+| Host | `db-01`, Hetzner Cloud, Falkenstein; PostgreSQL **17.11** (PGDG packages), private address **`10.30.1.1`** (the docs say `10.30.1.2` in `reosa-current-state.md:49,451`, `bootstrap.md:138`, `deployment.md:23,48,151,169`, `domain-model.md:40`, `control-plane-and-data-plane.md:44,69,76,108`; that is wrong) |
+| TLS | name `db-01.internal.example` (resolves to the private address inside the private network), own CA with name constraints (`DNS:internal.example`, `IP:10.30.0.0/16`), `hostssl` + SCRAM only, verify-full. Bun/BoringSSL rejects name-constrained CAs; Node/OpenSSL and Go accept them (ExponetDB's server runs on Node 24) |
+| Clients | containers on `app-01` reach it SNAT'ed from `10.30.2.2`; that is the source address ExponetDB's worker will have |
 | Management | external (no node agent); configuration and backups by shell scripts and systemd timers |
 | Database | `reosa_staging`, managed schema `public`; `auth` owned by an identity service's role (must be excluded); `supabase_migrations` holds a legacy ledger |
 | Roles | per environment: `<env>_owner` NOLOGIN **with BYPASSRLS** owning `public` (159 FORCE-RLS tables, 48 SECURITY DEFINER functions, 41 of them on FORCE-RLS tables); `<env>_auth`; `<env>_app` LOGIN BYPASSRLS, member of the owner with INHERIT; `<env>_migrator` NOLOGIN, member of the owner with SET TRUE, INHERIT FALSE. Production will get its own set on the same cluster |
@@ -195,7 +195,7 @@ Inventory record (actual SHA, what of §5 still holds); commit this order as `or
 
 ### A9. Documents brought up to the real state
 
-`reosa-current-state.md`, `reosa-integration.md` (§3 and §4: staging already on `reos-db-01` as an external cluster without an agent, a self-hosted identity service, production still on the hosted provider), `legacy-import.md` §1 counts, `credentials-and-roles.md` (§3, §8), `bootstrap.md:19-20`, and the IP/TLS facts of §6 in every document listed there.
+`reosa-current-state.md`, `reosa-integration.md` (§3 and §4: staging already on `db-01` as an external cluster without an agent, a self-hosted identity service, production still on the hosted provider), `legacy-import.md` §1 counts, `credentials-and-roles.md` (§3, §8), `bootstrap.md:19-20`, and the IP/TLS facts of §6 in every document listed there.
 
 ### A10. Part A done
 
@@ -297,7 +297,7 @@ Contracts in `packages/contracts` first, then generated artifacts (`bun run gene
 - The storage decision after B0 (R2 with prefix locks and an ADR'd gate wording, or Hetzner Object Storage with S3 Object Lock, or both in different layers).
 - No disposable VM available to close the G5 waiver.
 - Any change to a DECIDED security rule beyond ADR-0034's scope, any constitution exception, or any wish to relax a G9 **S** item.
-- Anything that would touch a real host, a real bucket, a real database, the deployment on `reos-01`, or another repository.
+- Anything that would touch a real host, a real bucket, a real database, the deployment on `app-01`, or another repository.
 - Clone-with-masking in scope or not (default: not in scope).
 
 ## 14. Definition of done and handoff

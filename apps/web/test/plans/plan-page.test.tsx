@@ -345,8 +345,8 @@ describe('the plan review page', () => {
         subject: {
           targetId: null,
           targetPath: null,
-          clusterId: 'cls_01M5J4RDBP52B715X5HDFKDN5F',
-          nodeId: 'nod_01M5XZ84V768SYCHZKRNGJFQP2',
+          clusterId: 'cls_01M00000000000000000000001',
+          nodeId: 'nod_01M00000000000000000000001',
           tier: 'nonprod',
         },
         change: {

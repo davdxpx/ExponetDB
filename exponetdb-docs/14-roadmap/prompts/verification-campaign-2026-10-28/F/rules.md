@@ -4,7 +4,7 @@
 These come from the campaign brief (§1) and from `CLAUDE.md`; where they differ,
 `CLAUDE.md` and the constitution win.
 
-- Work in the repository `/home/david/Development/ExponetDB`. Start from the latest
+- Work in the repository `/home/dev/Development/ExponetDB`. Start from the latest
   `origin/main` (`git fetch origin --prune`; the campaign tested `d51da5d0`, and `main` has
   moved on, for example #47). Create **your own worktree and branch**
   (`git worktree add ../ExponetDB-verification-fixes -b fix/verification-campaign-2026-10-28 origin/main`);
@@ -34,7 +34,7 @@ These come from the campaign brief (§1) and from `CLAUDE.md`; where they differ
   installation `https://db.exponet.cloud` (reads only, and only if a finding's
   acceptance test says so), never apply anything to `reosa/platform/staging`
   or `reosa/platform/scratch`, never touch Supabase (REOSA production is out of scope),
-  never change the REOSA repository, never touch `reos-db-01`. A redeploy is the
+  never change the REOSA repository, never touch `db-01`. A redeploy is the
   riskiest operation the owner does: nothing in this fix session may be a reason to
   redeploy before the upgrade findings (section 4, the upgrade and recovery group) are closed.
 - **Frozen things stay frozen**: `c1`, `ls1`, `fp1`, plan-hash construction,
@@ -64,7 +64,7 @@ These come from the campaign brief (§1) and from `CLAUDE.md`; where they differ
   "fix" it anyway.
 - **Verification before each pull request**: `bun run verify` (all parts), plus the
   finding-specific acceptance tests, plus `bun run go:test`, and for the node agent
-  the host scenarios on a disposable systemd host (not on `reos-db-01`). Report
+  the host scenarios on a disposable systemd host (not on `db-01`). Report
   what you could not run.
 - **Do not start another campaign from inside the fix session.** If a finding's
   acceptance test needs a stack, use `D/infra/stack-up.sh` of the evidence folder.

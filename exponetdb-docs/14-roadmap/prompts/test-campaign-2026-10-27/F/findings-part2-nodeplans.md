@@ -1,7 +1,7 @@
 ### [P1] `plan show` returns no change content for the seven `postgres.*` node plan kinds
 - **Area:** application plan view (`packages/application/src/views.ts`), CLI `plan show`, REST `GET /plans/{id}`, Web plan page
 - **Block:** C (node-plans D1)
-- **Reproduction:** `exponetdb node postgres reload nod_01M5XZ84V768SYCHZKRNGJFQP2 --cluster cls_01M5J4RDBP52B715X5HDFKDN5F --no-wait --output json`, then `exponetdb plan show <pln> --output json`. Same for `restart`, `hba` (harmless and reject-all variants) and `extensions`. A `node.inspect` plan and a `node.revoke` plan do return `change`.
+- **Reproduction:** `exponetdb node postgres reload nod_01M00000000000000000000001 --cluster cls_01M00000000000000000000001 --no-wait --output json`, then `exponetdb plan show <pln> --output json`. Same for `restart`, `hba` (harmless and reject-all variants) and `extensions`. A `node.inspect` plan and a `node.revoke` plan do return `change`.
 - **Expected:** `PlanView.change` (content and analysis) for every kind a person must judge before applying (`control-plane.md` §9.3: the hba plan shows foreign rules, the managed block before and after and the protected access; the restart plan shows what it would sever).
 - **Actual:** no `change` key for `postgres.reload`, `postgres.restart`, `postgres.config.apply`, `postgres.hba.apply`, `postgres.roles.apply`, `postgres.extensions.apply`, `postgres.tls.rotate`. The approver cannot see the hba diff or `protectedAccess`, the extension steps, or that a restart would sever 9 live connections of the staging app role (visible only in the basis observation). The CLI table form never renders `change` for any non-migration kind.
 - **Evidence:** `C/node-plans-report.md` (D1), `C/node-plans/raw-*.txt`.
@@ -45,7 +45,7 @@
 ### [P2] A user with `nodes.plan` cannot withdraw their own node plans
 - **Area:** auth scopes, `plan withdraw`
 - **Block:** C (node-plans D5), E11-adjacent
-- **Reproduction:** `exponetdb plan withdraw pln_01M5ZF4EQW8F0GGEAV93NKAA98` (a node reload plan made by the same identity) -> `INSUFFICIENT_SCOPE` (needs `nodes.operate:nonprod`; the CLI prints a `login --scope` line); withdrawing a `node.revoke` plan -> `REAUTH_REQUIRED` ("A fresh passkey...").
+- **Reproduction:** `exponetdb plan withdraw pln_01M00000000000000000000007` (a node reload plan made by the same identity) -> `INSUFFICIENT_SCOPE` (needs `nodes.operate:nonprod`; the CLI prints a `login --scope` line); withdrawing a `node.revoke` plan -> `REAUTH_REQUIRED` ("A fresh passkey...").
 - **Expected:** the person who made a plan can withdraw it with the scope that made it; withdrawing is the safe direction.
 - **Actual:** plans stay active until expiry (15 or 30 minutes) and cannot be cleaned up; a destructive revoke plan needs a stronger proof to withdraw than to create.
 - **Evidence:** `C/node-plans-report.md` (D5); lead check on two plans.

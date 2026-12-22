@@ -30,4 +30,4 @@ verdict of each run is in the reports and in `A/README.md`.
 
 Findings that cite these paths summarize them in the reports `C/cli-read-sweep.md`,
 `C/node-plans-report.md` and `C/live-mcp-reads.md`. The public IP address of
-`reos-db-01` in the brief is replaced by a placeholder.
+`db-01` in the brief is replaced by a placeholder.

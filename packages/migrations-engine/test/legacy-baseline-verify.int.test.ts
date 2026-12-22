@@ -64,7 +64,7 @@ import {
 
 /**
  * A reviewed baseline passes its verification (Part A follow-up 3; the
- * first real baseline on `reos-db-01` could never pass): on PostgreSQL 16,
+ * first real baseline on `db-01` could never pass): on PostgreSQL 16,
  * 17 and 18 a history whose files partly do not hold on the imported target
  * (row security enabled later by hand, a function body changed, a role's
  * attribute) is analyzed, a person accepts those files as applied, and the

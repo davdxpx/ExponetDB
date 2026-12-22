@@ -12,7 +12,7 @@ staging and scratch targets, a per-environment execution role with a
 declared `BYPASSRLS` exception, the scratch preflight, the legacy import of
 the real-shape history (analyze, report, resolve, baseline), then a first
 bundle applied by an MCP agent on staging. Nothing here touches
-`db.exponet.cloud`, `reos-db-01`, a real node or REOSA's data.
+`db.exponet.cloud`, `db-01`, a real node or REOSA's data.
 
 **What ran before this package.** The CLI commands of steps 3 to 7 ran as a
 process (the installed CLI included) against serve and the real worker in
@@ -61,7 +61,7 @@ exponetdb dev sql staging --lab parta --db acme_staging --file imported.sql
 ```
 
 The staging owner owns both databases, as on real Supabase-origin
-installations (`reos-db-01` included): `public` is its schema through
+installations (`db-01` included): `public` is its schema through
 `pg_database_owner`, which is no protected reach (ADR-0034 §3.1), so it
 needs no grant.
 
@@ -231,10 +231,10 @@ production target is planned, not applied: it waits for a person.
 
 ## 8. Then REOSA staging
 
-The owner runs the same steps against REOSA staging on `reos-db-01` in a
+The owner runs the same steps against REOSA staging on `db-01` in a
 REOSA session ([`../12-operations/onboard-external-cluster.md`](../12-operations/onboard-external-cluster.md)),
 with REOSA's names and files, never in this repository: the endpoint
-`10.8.1.1:5432` with TLS name `reosdb01.exponet.cloud` and its CA bundle, the
+`10.30.1.1:5432` with TLS name `db-01.internal.example` and its CA bundle, the
 per-environment owner `<env>_owner` with its declared exception, the real
 legacy directory, ledgers `supabase` and `applied_migrations`, and a scratch
 database prepared with the schema-only copies the preflight names.

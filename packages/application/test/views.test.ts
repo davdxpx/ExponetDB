@@ -104,15 +104,15 @@ describe('planRead', () => {
  * kinds, with the node's host values (file paths and directories) left out.
  */
 describe('planView of the postgres.* node plans', () => {
-  const NODE = 'nod_01M5XZ84V768SYCHZKRNGJFQP2'
-  const CLUSTER = 'cls_01M5J4RDBP52B715X5HDFKDN5F'
+  const NODE = 'nod_01M00000000000000000000001'
+  const CLUSTER = 'cls_01M00000000000000000000001'
   const SERVER = 'srv_01M4WGQ6PH0GNK3P2ABMG4SGQE'
   const mapping = {
     nodeId: NODE,
     serverId: SERVER,
     clusterId: CLUSTER,
     localName: '17/main',
-    systemIdentifier: '7701448509665702082',
+    systemIdentifier: '7000000000000000002',
   }
   const basis = (capability: string) => ({ capability, jobId: 'job_1', digest: 'sha256:abc' })
 
@@ -247,7 +247,7 @@ describe('planView of the postgres.* node plans', () => {
   }
   const record = (kind: string, content: object, analysis: object) =>
     ({
-      planId: 'pln_01M5ZF4EQW8F0GGEAV93NKAA98',
+      planId: 'pln_01M00000000000000000000007',
       kind,
       kindVersion: 1,
       actionClass: 'high',
@@ -257,7 +257,7 @@ describe('planView of the postgres.* node plans', () => {
       policyVersion: 'v',
       actor: {
         kind: 'human',
-        identityId: 'idn_01M4H5XZ12G122Q9MCZHT5QKMA',
+        identityId: 'idn_01M00000000000000000000001',
         client: 'cli',
         clientId: null,
       },
