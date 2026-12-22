@@ -1,3 +1,4 @@
+import { cpuTime } from '@exponetdb/testkit'
 import { beforeAll, describe, expect, it } from 'vitest'
 import {
   analyzeVerifyFile,
@@ -97,9 +98,8 @@ SELECT count(*) = 0 AS ok FROM app.visible_leads('00000000-0000-0000-0000-000000
 describe('a directive value with a long run of white space (VC-015)', () => {
   const timed = (spaces: number) => {
     const text = `-- check: a${' '.repeat(spaces)}b\nSELECT true AS ok;\n`
-    const started = performance.now()
-    const checks = verifyDirectives(SUPPORTED_MAJORS[0] ?? 17, text)
-    return { ms: performance.now() - started, name: checks?.[0]?.name }
+    const run = cpuTime(() => verifyDirectives(SUPPORTED_MAJORS[0] ?? 17, text))
+    return { ms: run.ms, name: run.value?.[0]?.name }
   }
 
   it('is read in linear time and keeps the name', () => {
@@ -113,8 +113,8 @@ describe('a directive value with a long run of white space (VC-015)', () => {
     const GROWTH_BOUND = 24
     const ABSOLUTE_MS = 200
     timed(1000) // warm-up
-    // The full parallel run of the workspace starves a process in bursts, so a block of large runs
-    // measured after a block of small runs read a burst as growth once (8.05 against 8 on CI). The
+    // On the clock, a block of large runs measured after a block of small runs read a burst of other
+    // work as growth once (8.05 against 8 on CI); CPU time still varies with a shared core. The
     // sizes are measured in pairs, back to back and alternating which goes first, and the growth is
     // the lowest ratio of a pair: a burst slows both runs of a pair it covers, so only a burst that
     // hits the large run but not the small one of every pair reads as growth.
@@ -131,7 +131,7 @@ describe('a directive value with a long run of white space (VC-015)', () => {
         ms[spaces] = r.ms
       }
       const [s, l] = [ms[SMALL] ?? 0, ms[LARGE] ?? 0]
-      // A floor of 1 ms keeps timer noise out of the ratio when the small run is very fast.
+      // A floor of 1 ms: the small run is shorter than one step of the CPU accounting.
       growth = Math.min(growth, l / Math.max(s, 1))
       large = Math.min(large, l)
       pairs.push(`${s.toFixed(2)}/${l.toFixed(2)}`)

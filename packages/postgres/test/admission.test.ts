@@ -1,3 +1,4 @@
+import { cpuTime } from '@exponetdb/testkit'
 import { beforeAll, describe, expect, it } from 'vitest'
 import {
   admitReadSync,
@@ -202,9 +203,11 @@ describe.each(SUPPORTED_MAJORS.map((m) => [m]))(
 
     it('admits a large IN list quickly', () => {
       const list = Array.from({ length: 20_000 }, (_, i) => String(i)).join(',')
-      const started = performance.now()
-      expect(admitReadSync(major, `SELECT 1 FROM public.t WHERE id IN (${list})`).ok).toBe(true)
-      expect(performance.now() - started).toBeLessThan(2000)
+      const { ms, value } = cpuTime(() =>
+        admitReadSync(major, `SELECT 1 FROM public.t WHERE id IN (${list})`),
+      )
+      expect(value.ok).toBe(true)
+      expect(ms).toBeLessThan(2000)
     })
 
     // G4 review (2026-10-07): calls and operators hidden in other syntax.
