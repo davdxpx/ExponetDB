@@ -28,7 +28,8 @@ import { type BaselineRecord, currentBaseline, sameScope, scopeOfHeader } from '
  * one it left. The expected schema follows the migrations applied after the
  * baseline as long as each one
  *
- * - is a migration of ExponetDB whose latest verification passed,
+ * - is a migration of ExponetDB that passed its verification (a later failure
+ *   is about the schema of that day, not about the one the migration left),
  * - was not changed around while it stood still, if it was interrupted and
  *   resumed (its row names the schema from before the interruption as its
  *   start; see {@link AppliedMigration.unproven}), and
@@ -82,7 +83,7 @@ export interface AppliedMigration {
    * first operation's snapshot says nothing about what that resume did.
    */
   readonly unproven: boolean
-  /** The status of its latest verification, `null` when it never had one. */
+  /** `passed` once a verification passed, else the status of the latest; `null` when it had none. */
   readonly verification: string | null
   /** Its operation started after the baseline was recorded. */
   readonly startedAfterBaseline: boolean
@@ -183,28 +184,38 @@ export function runsBehindGaps(
  * that were still as expected move on; the others keep their expected value, so
  * the object stays a deviation, whatever the run did to it. When the run changed
  * something that was not as expected, nobody can say what it would have left
- * without the change made outside: the object is a conflict.
+ * without the change made outside: the object is a conflict. So is one that is
+ * gone after the run while another of its class is new: the run may have renamed
+ * it, and the new one then has the change made outside. One that is `gone`
+ * without that is settled, whatever was changed before.
  */
 export function carryForward(
   expected: CanonicalDocument,
   before: CanonicalDocument,
   after: CanonicalDocument,
-): { readonly document: CanonicalDocument; readonly conflicts: readonly ObjectRef[] } {
+): {
+  readonly document: CanonicalDocument
+  readonly conflicts: readonly ObjectRef[]
+  /** The {@link entryId}s of the objects the run removed for good. */
+  readonly gone: ReadonlySet<string>
+} {
   const conflicts: ObjectRef[] = []
+  const gone = new Set<string>()
   const entries = new Map(expected.entries.map((e) => [entryId(e), e]))
   const was = new Map(before.entries.map((e) => [entryId(e), e]))
   const is = new Map(after.entries.map((e) => [entryId(e), e]))
+  const added = new Set(after.entries.filter((e) => !was.has(entryId(e))).map((e) => e.class))
   for (const id of new Set([...was.keys(), ...is.keys()])) {
     const [wanted, from, to] = [entries.get(id), was.get(id), is.get(id)]
     if (from?.hash === to?.hash) continue
-    if (wanted?.hash === from?.hash) {
-      if (to === undefined) entries.delete(id)
-      else entries.set(id, to)
+    if (from !== undefined && to === undefined) {
+      if (!added.has(from.class)) gone.add(id)
+      else if (wanted?.hash !== from.hash) conflicts.push(from)
+      entries.delete(id)
+    } else if (wanted?.hash === from?.hash) {
+      if (to !== undefined) entries.set(id, to)
     } else if (wanted?.hash === to?.hash) {
       // The run brought it back to what is expected.
-    } else if (from !== undefined && to === undefined) {
-      // The run removed it: whatever was changed outside before is gone with it.
-      entries.delete(id)
     } else if (wanted !== undefined && from !== undefined && to !== undefined) {
       const { entry, conflict } = carryAttributes(wanted, from, to)
       entries.set(id, entry)
@@ -217,6 +228,7 @@ export function carryForward(
   return {
     document: { header: expected.header, entries: [...entries.values()].sort(compareEntries) },
     conflicts,
+    gone,
   }
 }
 
@@ -294,7 +306,7 @@ export async function expectedDocument(
     start.fingerprint === expectedState(chain).fingerprint &&
     chain.behind.length <= MAX_RUNS &&
     !chain.unknown
-  const conflicts: ObjectRef[] = []
+  let conflicts: readonly ObjectRef[] = []
   for (const run of chain.behind.slice(0, MAX_RUNS)) {
     const known = run.filter((s) => stored.has(s.fingerprint))
     const from = known[0]
@@ -309,7 +321,7 @@ export async function expectedDocument(
     }
     const carried = carryForward(document, before, after)
     document = carried.document
-    conflicts.push(...carried.conflicts)
+    conflicts = [...conflicts.filter((c) => !carried.gone.has(entryId(c))), ...carried.conflicts]
   }
   return { document, fingerprint: start.fingerprint, whole, conflicts }
 }
@@ -328,7 +340,10 @@ export function chainSeen(
   const name = (s: ExpectedState) => `${s.operationId} ${s.fingerprint}`
   const known = [before.states, ...before.behind].map((run) => run.map(name))
   const runs = [after.states, ...after.behind]
-  if (JSON.stringify(known) === JSON.stringify(runs.map((run) => run.map(name)))) return before
+  if (JSON.stringify(known) === JSON.stringify(runs.map((run) => run.map(name)))) {
+    // A resumed migration without proof finished or was rolled back: the snapshot may contain it.
+    return before.unknown ? before : after
+  }
   // Only a verification was corrected: no migration was applied or rolled back.
   if (
     after.applied.join() === before.applied.join() &&
@@ -404,13 +419,15 @@ export async function expectedChain(
        JOIN observation.schema_baselines b ON b.baseline_id = $3
        LEFT JOIN operations.operations o ON o.operation_id = m.operation_id
        LEFT JOIN LATERAL (
+         SELECT min(e.at) AS started_at FROM operations.operation_events e
+          WHERE e.operation_id = m.operation_id AND e.to_state = 'running') s ON true
+       LEFT JOIN LATERAL (
          SELECT x.status FROM migrations.verification_mirror x
           WHERE x.target_id = m.target_id AND x.migration_id = m.migration_id
             AND x.generation = m.generation
-          ORDER BY x.finished_at DESC, x.verification_id DESC LIMIT 1) v ON m.origin = 'exponetdb'
-       LEFT JOIN LATERAL (
-         SELECT min(e.at) AS started_at FROM operations.operation_events e
-          WHERE e.operation_id = m.operation_id AND e.to_state = 'running') s ON true
+            -- Not one from before a rollback, when it was applied again.
+            AND x.mirrored_at >= COALESCE(s.started_at, '-infinity')
+          ORDER BY (x.status = 'passed') DESC, x.finished_at DESC, x.verification_id DESC LIMIT 1) v ON m.origin = 'exponetdb'
       WHERE m.target_id = $1 AND m.generation = $2
       ORDER BY m.applied_seq`,
     [target.targetId, target.generation, baseline.baselineId],

@@ -204,6 +204,10 @@ describe('an expected schema carried past a gap', () => {
     expect(conflicts({ a: 1 }, { a: 9 }, { a: 2 })).toEqual(['a'])
     expect(conflicts({}, { a: 9 }, { a: 2 })).toEqual(['a'])
     expect(conflicts({ a: 1 }, {}, { a: 2 })).toEqual(['a'])
+    // Renamed by the run, as far as anybody can tell: the new one has the change by hand.
+    expect(conflicts({ a: 1 }, { a: 9 }, { b: 9 })).toEqual(['a'])
+    expect(conflicts({}, { a: 9 }, { b: 9 })).toEqual(['a'])
+    expect(conflicts({ a: 1 }, { a: 1 }, { b: 1 })).toEqual([])
     // Removed by the run, untouched by it, or brought back to what is expected.
     expect(conflicts({ a: 1 }, { a: 9 }, {})).toEqual([])
     expect(conflicts({ a: 1 }, { a: 9 }, { a: 9, b: 1 })).toEqual([])

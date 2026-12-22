@@ -106,7 +106,7 @@ async function rollback(t: Target, migrationId: string) {
 async function apply(
   t: Target,
   name: string,
-  options: { verified?: boolean; down?: boolean } = {},
+  options: { verified?: boolean; down?: boolean; up?: string } = {},
 ) {
   const id = w.ulid()
   const verified = options.verified !== false
@@ -116,7 +116,7 @@ async function apply(
         w.bundle({
           id,
           name: name.replaceAll('_', '-'),
-          up: table(name),
+          up: options.up ?? table(name),
           verify: checks(name, verified),
           ...(options.down === true ? { down: `DROP TABLE public.${name};\n` } : {}),
         }),
@@ -136,6 +136,7 @@ async function correct(
   id: string,
   name: string,
   spec: { up: string; transactional?: boolean } = { up: table(name) },
+  passes = true,
 ) {
   const [stored] = await w.h.serve.transaction('test.expected.ingest', (tx) =>
     ingestBundles(tx, {
@@ -157,7 +158,8 @@ async function correct(
       revision: stored?.revision.revision,
     }),
   )
-  expect(await w.apply(plan)).toMatchObject({ state: 'succeeded', verificationOutcome: 'passed' })
+  const { verificationOutcome } = await w.apply(plan)
+  expect(verificationOutcome === 'passed').toBe(passes)
 }
 
 describe('a verification that failed and was corrected later', () => {
@@ -298,6 +300,26 @@ describe('a change made by hand', () => {
     })
   })
 
+  it('is never clean when a migration renamed the object', async () => {
+    const t = await w.registerTarget('exp-z', 'nonprod')
+    await apply(t, 'z_one')
+    await byHand(t, 'GRANT SELECT ON public.z_one TO PUBLIC')
+    const plan = await w.plan(t, {
+      bundles: [
+        w.bundle({
+          name: 'z-two',
+          declared: 'potentially_breaking',
+          up: 'ALTER TABLE public.z_one RENAME TO z_two;\n',
+          verify: null,
+        }),
+      ],
+    })
+    expect(await w.apply(plan)).toMatchObject({ state: 'succeeded' })
+    await expectUnknown(t)
+    await apply(t, 'z_three')
+    await expectUnknown(t)
+  })
+
   it('does not cover for a verified migration behind it that is undone by hand', async () => {
     const t = await w.registerTarget('exp-t', 'nonprod')
     await apply(t, 't_one')
@@ -417,6 +439,20 @@ describe('a corrected migration that somebody undid by hand', () => {
     )
     expect((await check(t)).check.status).toBe('clean')
     expect(await open(t)).toBe(0)
+  })
+})
+
+describe('a verified migration that somebody undid by hand', () => {
+  it('stays expected when it is verified again and fails', async () => {
+    const t = await w.registerTarget('exp-aa', 'nonprod')
+    const up = `${table('aa_one')}CREATE INDEX aa_ix ON public.aa_one (id);\n`
+    const id = await apply(t, 'aa_one', { verified: false, up })
+    await correct(t, id, 'aa_one', { up })
+    expect((await check(t)).check.status).toBe('clean')
+    await byHand(t, 'DROP INDEX public.aa_ix')
+    expect((await check(t)).check).toMatchObject({ status: 'drifted', drifted: 1 })
+    await correct(t, id, 'aa_one', { up }, false)
+    expect((await check(t)).check).toMatchObject({ status: 'drifted', drifted: 1 })
   })
 })
 

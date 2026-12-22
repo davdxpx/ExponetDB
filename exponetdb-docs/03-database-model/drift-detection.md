@@ -301,8 +301,9 @@ each later migration started from a schema that was not the baseline, was
 refused as `drift_open`, and added its own objects to the findings.
 
 - The expected schema is the baseline, carried forward through the ledger
-  mirror: over each migration applied after it that is ExponetDB's own, whose
-  latest verification passed, that was not changed around while it was
+  mirror: over each migration applied after it that is ExponetDB's own, that
+  passed its verification (a later failure is about the schema of that day, not
+  about the one the migration left), that was not changed around while it was
   interrupted (below), and whose
   `fingerprint_before` is exactly the
   schema reached so far. It ends at the first migration that does not fit. A
@@ -327,10 +328,12 @@ refused as `drift_open`, and added its own objects to the findings.
   verified migration records a baseline, which closes the gap. That does not
   hold where the two depend on each other: when a migration changed the very
   attribute of an object, or an object as a whole, that was changed outside
-  before (other than by removing it), nobody can
+  before, nobody can
   say what it would have left otherwise (all grants of an object are one
   attribute). Such an object stays a deviation, or `expected_schema_unknown`
-  when nothing differs, until a person accepts it. The same goes for a column
+  when it does not differ, until a person accepts it. An object the run removed
+  is settled, unless another of its class is new after the run: that may be the
+  same one under a new name, with the change made outside. The same goes for a column
   added behind a column that was added by hand: it keeps the later position, and
   positions are structure.
 - The worker stores the schema an operation starts from when no snapshot saw it
@@ -386,8 +389,7 @@ refused as `drift_open`, and added its own objects to the findings.
   therefore stores the snapshot after a migration also when its verification
   did not pass or its baseline is refused. When the last states of the chain
   have no stored document, a target that is not at the end of the chain is compared
-  with the newest one that has (`expected_schema_unknown` as above when nothing
-  differs from it). An ordinary case is a plan whose
+  with the newest one that has (with `expected_schema_unknown` as above). An ordinary case is a plan whose
   first migration passed and whose second did not: only the second one's schema
   is stored, and until it is corrected the first one's objects are listed as well.
   A target whose schema equals the end of the chain needs no document
