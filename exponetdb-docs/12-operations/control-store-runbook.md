@@ -133,11 +133,13 @@ line with its reason.
   the store (a grant in it, a role that reads everything, a superuser role), an additional extension or another setting for every role is a
   difference and fails. So do a server setting stored with `ALTER SYSTEM`
   (`pg_dumpall` never writes one), a setting that switches triggers off or
-  loads code when any role logs in, and any `GRANT ... ON PARAMETER`, also a
-  harmless one to a platform role.
-- **Not proven by it:** that nobody took lines out of the file after it was
-  made (a gzip notices damage, a plain file does not; note the checksum when
-  the dump is made and pass it with `--sha256`), that the dump can be fetched from the off-host store
+  loads code when any role logs in to this database, and any
+  `GRANT ... ON PARAMETER` to a role that is not a superuser, also a harmless one.
+- **Not proven by it:** that nobody changed the file on purpose after it was
+  made. A dump is SQL that a superuser runs: the check notices missing lines
+  only where something else counts them, and added SQL only where it leaves a
+  trace. Note the checksum when the dump is made, keep it apart from the dump
+  and pass it with `--sha256`. Nor does it prove that the dump can be fetched from the off-host store
   (fetch it from there for the check, then it is), that the role passwords in
   the offline copy are still the current ones, and anything after the dump.
 - CI rehearses it with the image of every change

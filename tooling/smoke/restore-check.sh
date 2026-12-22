@@ -103,7 +103,7 @@ refuses() {
   if "$check" --image "$image" --dump "$dump" --keyring "$keys" "$@" > "$work/$name.out" 2> "$work/$name.err"; then
     echo "$name: accepted" >> "$work/wrong"
   elif ! grep -qF -- "$finding" "$work/$name.err" "$work/$name.out"; then
-    { echo "$name: refused without \"$finding\":"; cat "$work/$name.err"; } >> "$work/wrong"
+    { echo "$name: refused without \"$finding\":"; cat "$work/$name.err" "$work/$name.out"; } >> "$work/wrong"
   else
     echo "$name: refused ($finding)"
   fi
@@ -170,6 +170,8 @@ altered parameter "s/^(-- PostgreSQL database cluster dump complete)$/GRANT SET 
 refuses parameter 'definition_differs' "$work/parameter.sql" "$work/keyring.json" &
 altered server-setting "s/^(-- PostgreSQL database cluster dump complete)$/ALTER SYSTEM SET session_replication_role = 'replica';\n\1/"
 refuses server-setting 'stored with ALTER SYSTEM' "$work/server-setting.sql" "$work/keyring.json" &
+altered server-reset "s/^(-- PostgreSQL database cluster dump complete)$/ALTER SYSTEM SET session_replication_role = 'replica';\nSELECT pg_reload_conf();\nSELECT pg_sleep(1);\nALTER SYSTEM RESET ALL;\n\1/"
+refuses server-reset 'stored with ALTER SYSTEM' "$work/server-reset.sql" "$work/keyring.json" &
 altered login-setting "s/^(-- PostgreSQL database cluster dump complete)$/ALTER ROLE monitoring SET session_replication_role = 'replica';\n\1/"
 refuses login-setting 'logs in with session_replication_role' "$work/login-setting.sql" "$work/keyring.json" &
 batch
