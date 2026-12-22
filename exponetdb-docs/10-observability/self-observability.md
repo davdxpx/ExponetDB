@@ -278,7 +278,8 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
 - **No all-clear after one good answer.** An alert ends when its condition has
   been absent for 2 minutes. One that comes and goes needs longer, by how often it
   opened within 24 hours: 10 minutes the second time, 30 the third, then an hour. It
-  stays open meanwhile and nobody is told again. The alert about a damaged audit log ends only when a
+  stays open meanwhile and nobody is told again, unless somebody had acknowledged it (§8.3). A gap
+  in the watch counts for no all-clear. The alert about a damaged audit log ends only when a
   check of the whole log passes. A severity only rises while an alert is open.
 - **Every alert says** what happened, why, what follows from it and what to do
   next, in stored text without identifiers, secrets or error text of a server.
@@ -349,8 +350,10 @@ for webhook and e-mail channels; the Web App shows every alert on its own, at on
   admin acknowledged is told again after 1 hour, 3 hours later, then every 24 hours.
   Acknowledging its notification in the Web App ends that, for everybody. An
   acknowledgement from before it became critical does not count, and neither does one from
-  before the alert was gone for 2 minutes and came back: that is told like a new alert, with a
-  new notification to acknowledge. Only what the watch saw within the last 2 minutes is told again.
+  before the alert was gone for 2 minutes and came back: then there is a new notification
+  to acknowledge, and the channels are told like of a new alert, at most once an hour: within
+  an hour of the last message the first reminder does it. After a gap in the watch an
+  alert is repeated only once the watch has judged for 2 minutes or seen it.
 - **The weekly message** (`notify.weekly`): Monday from 08:00 in the time zone of the
   quiet hours, else UTC, after them if they last longer. It says that all is well, or
   which alerts are open, as of when, and on which day the next one comes, so that its absence is
@@ -424,6 +427,7 @@ nothing of ExponetDB.
   also when that other one waits for a person (`needs_attention`).
 - Only file systems the agent is configured to report are watched.
 - An alert that keeps coming back stays open for up to an hour after its cause is gone.
+- A watch that stopped sends no reminders either; the watcher outside notices that (§8.4).
 - The end of an alert that ended while a channel was disabled is not told there.
 - A round that cannot judge a condition starts its all-clear anew. With an all-clear of an
   hour, a condition that cannot be judged once an hour does not end.

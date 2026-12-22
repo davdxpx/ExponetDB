@@ -266,7 +266,7 @@ export async function remindOfAlerts(
       'registry.alerts.unacknowledged',
       `SELECT a.alert_id FROM notify.alerts a
         WHERE a.state = 'open' AND a.severity = 'critical' AND a.clear_since IS NULL
-          -- What the watch has not seen lately (it just started again, or cannot judge it) may be over.
+          -- What the watch has not looked at lately, because it just started again, may be over.
           AND a.seen_at > clock_timestamp() - interval '2 minutes'
           AND coalesce(a.reminded_at, a.escalated_at, a.opened_at) <= clock_timestamp() - make_interval(secs =>
                 CASE a.reminders WHEN 0 THEN $1::int WHEN 1 THEN $2::int ELSE $3::int END)

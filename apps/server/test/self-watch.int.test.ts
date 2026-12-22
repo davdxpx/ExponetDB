@@ -1082,7 +1082,17 @@ describe('fewer and better messages', () => {
     await raise(back)
     expect(await remind()).toBe(0)
     expect(await acknowledge()).toBe(0)
-    // Gone for minutes: something new to acknowledge.
+    /** As if the last message about it had gone out so long ago. */
+    const toldAgo = (minutes: number) =>
+      db.asSuperuser((c) =>
+        c.query(
+          `UPDATE notify.alerts SET reminded_at = clock_timestamp() - make_interval(mins => $1)
+            WHERE state = 'open'`,
+          [minutes],
+        ),
+      )
+    // Gone for minutes: something new to acknowledge, and a message.
+    await toldAgo(61)
     await raise()
     await quietFor(130)
     await raise(back)
@@ -1092,16 +1102,50 @@ describe('fewer and better messages', () => {
     expect((await deliver()).map((m) => m.event)).toEqual(['alert.reminder'])
     expect(await acknowledge()).toBe(1)
     expect(await remind()).toBe(0)
-    // The same when a round in between could not judge it.
+    // Again within the hour: the reminder at its end tells it.
+    await toldAgo(50)
     await raise()
     await quietFor(130)
-    await applyAlertEvaluation(worker(), systemClock, {
-      conditions: [],
-      undecided: new Set(['back']),
-    })
+    await raise(back)
     expect(await deliver()).toEqual([])
+    expect(await remindOfAlerts(worker(), systemClock)).toBe(0)
+    await toldAgo(61)
+    expect(await remindOfAlerts(worker(), systemClock)).toBe(1)
+    expect((await deliver()).map((m) => m.event)).toEqual(['alert.reminder'])
+    expect(await acknowledge()).toBe(1)
+    // The same when rounds in between could not judge it, or it was away once more after them.
+    const unjudged = () =>
+      applyAlertEvaluation(worker(), systemClock, {
+        conditions: [],
+        undecided: new Set(['back']),
+      })
+    await toldAgo(61)
+    await raise()
+    await quietFor(130)
+    await unjudged()
+    await raise()
+    await unjudged()
+    expect(await remind()).toBe(0)
     await raise(back)
     expect((await deliver()).map((m) => m.event)).toEqual(['alert.opened'])
+    // A gap in the watch is no absence.
+    expect(await acknowledge()).toBe(1)
+    await toldAgo(61)
+    await raise()
+    await quietFor(130)
+    const watchingSinceMs = Date.now()
+    await applyAlertEvaluation(
+      worker(),
+      systemClock,
+      { conditions: [back], undecided: new Set() },
+      { watchingSinceMs },
+    )
+    expect(await deliver()).toEqual([])
+    expect(await remind()).toBe(0)
+    await raise()
+    await quietFor(130)
+    await raise(back)
+    await deliver()
     // Not seen for minutes, because the watch did not run: nobody is reminded of what may be over.
     await db.asSuperuser((c) =>
       c.query(
@@ -1109,7 +1153,15 @@ describe('fewer and better messages', () => {
       ),
     )
     expect(await remind()).toBe(0)
-    await raise(back)
+    await applyAlertEvaluation(
+      worker(),
+      systemClock,
+      { conditions: [], undecided: new Set(['back']) },
+      { watchingSinceMs },
+    )
+    expect(await remind()).toBe(0)
+    // The watch runs, and only cannot judge it: the reminders go on.
+    await unjudged()
     expect(await remind()).toBe(1)
   })
 

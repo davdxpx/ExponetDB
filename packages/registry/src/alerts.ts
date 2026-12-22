@@ -103,7 +103,11 @@ export async function applyAlertEvaluation(
   store: ControlStore,
   clock: Clock,
   evaluation: AlertEvaluation,
-  options: { readonly clearSeconds?: number } = {},
+  options: {
+    readonly clearSeconds?: number
+    /** Since when the watch runs without a gap: what it did not watch counts for no all-clear. */
+    readonly watchingSinceMs?: number
+  } = {},
 ): Promise<AlertRound> {
   const wanted = new Map(evaluation.conditions.map((c) => [c.key, worded(c)]))
   return store.transaction('registry.alerts.apply', async (tx) => {
@@ -114,20 +118,29 @@ export async function applyAlertEvaluation(
     const { rows } = await tx.query(
       'registry.alerts.lock_open',
       `SELECT alert_id, dedup_key, severity, clear_since IS NOT NULL AS clearing,
-              coalesce(clear_since <= clock_timestamp() - make_interval(secs => $2), was_gone) AS was_gone,
-              coalesce(clear_since <= clock_timestamp() - make_interval(secs => ($1::int[])[least(
-                (SELECT count(*) FROM notify.alerts b
-                  WHERE b.dedup_key = a.dedup_key AND b.opened_at > a.opened_at - interval '24 hours'),
-                cardinality($1::int[]))]), false) AS over
-         FROM notify.alerts a WHERE state = 'open' ORDER BY alert_id FOR UPDATE`,
+              was_gone OR coalesce(clear_since <= since.settled, false) AND to_timestamp($3) <= since.settled
+                AS was_gone,
+              coalesce(reminded_at, escalated_at, opened_at) <= clock_timestamp() - interval '1 hour'
+                AS told_long_ago,
+              to_timestamp($3) <= since.settled AS settled,
+              coalesce(clear_since <= since.over, false) AND to_timestamp($3) <= since.over AS over
+         FROM notify.alerts a
+         CROSS JOIN LATERAL (
+           SELECT clock_timestamp() - make_interval(secs => $2) AS settled,
+                  clock_timestamp() - make_interval(secs => ($1::int[])[least(
+                    (SELECT count(*) FROM notify.alerts b
+                      WHERE b.dedup_key = a.dedup_key AND b.opened_at > a.opened_at - interval '24 hours'),
+                    cardinality($1::int[]))]) AS over) since
+        WHERE state = 'open' ORDER BY alert_id FOR UPDATE OF a`,
       [
         options.clearSeconds === undefined
           ? [...CLEAR_SECONDS_BY_OPENINGS]
           : [options.clearSeconds],
         ALERT_CLEAR_SECONDS,
+        (options.watchingSinceMs ?? 0) / 1000,
       ],
     )
-    const announce = async (event: AlertEvent, alert: InstallationAlert) => {
+    const tellPeople = async (event: AlertEvent, alert: InstallationAlert) => {
       await recordInProduct(tx, hold, clock, {
         kind: event === 'alert.resolved' ? 'installation.alert_resolved' : 'installation.alert',
         recipients: people,
@@ -145,6 +158,9 @@ export async function applyAlertEvaluation(
           alert,
         },
       })
+    }
+    const announce = async (event: AlertEvent, alert: InstallationAlert) => {
+      await tellPeople(event, alert)
       await noteAlert(tx, alert.alertId, event)
     }
     let opened = 0
@@ -158,7 +174,17 @@ export async function applyAlertEvaluation(
       if (condition === undefined) {
         // Not judged now: it is neither confirmed nor over, and a started all-clear begins anew.
         const undecided = evaluation.undecided.has(key)
-        if (undecided && !row.bool('clearing')) continue
+        if (undecided && !row.bool('clearing')) {
+          // A watch that runs and cannot judge it has not found it over: the reminders go on.
+          if (row.bool('settled') && !row.bool('was_gone')) {
+            await tx.query(
+              'registry.alerts.not_over',
+              'UPDATE notify.alerts SET seen_at = clock_timestamp() WHERE alert_id = $1',
+              [alertId],
+            )
+          }
+          continue
+        }
         if (!undecided && row.bool('clearing') && !row.bool('over')) continue
         const { rows: changed } = await tx.query(
           'registry.alerts.clear',
@@ -195,18 +221,23 @@ export async function applyAlertEvaluation(
             WHERE alert_id = $1`,
           [alertId],
         )
-        // Somebody had acknowledged it, it was gone, and it is back: that is told like a new alert,
-        // with something new to acknowledge and its reminders from the beginning.
+        // Somebody had acknowledged it, it was gone, and it is back: there is something new to
+        // acknowledge, and the reminders begin anew. It is told outside like a new alert, but when
+        // it was told there within the hour, the first reminder at the end of that hour does it.
         if (row.bool('was_gone')) {
           const { rows: returned } = await tx.query(
             'registry.alerts.returned',
             `UPDATE notify.alerts a
-                SET returned_at = clock_timestamp(), reminders = 0, reminded_at = clock_timestamp()
+                SET returned_at = clock_timestamp(), reminders = 0,
+                    reminded_at = CASE WHEN $2 THEN clock_timestamp() ELSE reminded_at END
               WHERE alert_id = $1 AND severity = 'critical' AND ${ACKNOWLEDGED}
               RETURNING ${ALERT_COLUMNS}`,
-            [alertId],
+            [alertId, row.bool('told_long_ago')],
           )
-          if (returned[0] !== undefined) await announce('alert.opened', alertOf(returned[0]))
+          if (returned[0] !== undefined) {
+            const alert = alertOf(returned[0])
+            await (row.bool('told_long_ago') ? announce : tellPeople)('alert.opened', alert)
+          }
         }
       }
     }
