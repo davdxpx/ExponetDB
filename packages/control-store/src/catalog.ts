@@ -1,3 +1,4 @@
+import { CONTROL_STORE_ROLES } from './roles.ts'
 import type { Queryable } from './store.ts'
 
 /**
@@ -13,9 +14,13 @@ import type { Queryable } from './store.ts'
  *   leaves a default ACL away.
  * - Expressions are read in PostgreSQL's reduced form, without needless
  *   parentheses: an export parses them again, which nests them differently.
- * - The periodic partitions (`…_y2026m12`, `…_y2026m12d05`) depend on the day,
+ * - The periodic partitions (`…_y2026m12`, `…_d20261205`) depend on the day,
  *   so their period and bounds are written as `<period>`: the shape of every
- *   partition is compared, their number is not.
+ *   partition is compared, their number is not. Of their grants only those are
+ *   written that their parent does not have: a bundle's `GRANT … ON ALL TABLES`
+ *   reaches the partitions of its day and not those created later.
+ * - Only the five ExponetDB roles are described; other roles belong to the
+ *   platform. What they may do *in* this database shows as a grant and differs.
  */
 const ROLE = (oid: string): string =>
   `(SELECT CASE WHEN r.rolsuper THEN '<superuser>' ELSE r.rolname::text END FROM pg_catalog.pg_roles r WHERE r.oid = ${oid})`
@@ -26,6 +31,18 @@ const ACL = (acl: string, type: string, owner: string): string =>
              || ':' || a.privilege_type || CASE WHEN a.is_grantable THEN '*' ELSE '' END AS line
         FROM pg_catalog.aclexplode(coalesce(${acl}, pg_catalog.acldefault('${type}', ${owner}))) a) g)`
 
+/** The grants of a partition (`c`) that its parent does not have. */
+const BEYOND_PARENT = `(SELECT coalesce(string_agg(g.line, ', ' ORDER BY g.line), 'none') FROM (
+      SELECT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE ${ROLE('a.grantee')} END || ':' || a.privilege_type AS line
+        FROM (SELECT a.grantee, a.privilege_type, a.is_grantable
+                FROM pg_catalog.aclexplode(coalesce(c.relacl, pg_catalog.acldefault('r', c.relowner))) a
+              EXCEPT
+              SELECT a.grantee, a.privilege_type, a.is_grantable
+                FROM pg_catalog.pg_inherits i JOIN pg_catalog.pg_class p ON p.oid = i.inhparent,
+                     pg_catalog.aclexplode(coalesce(p.relacl, pg_catalog.acldefault('r', p.relowner))) a
+               WHERE i.inhrelid = c.oid) a) g)`
+
+const ROLES = CONTROL_STORE_ROLES.map((role) => `'${role}'`).join(', ')
 const OURS = `n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'`
 const NOT_OF_EXTENSION = (catalog: string, oid: string): string =>
   `NOT EXISTS (SELECT FROM pg_catalog.pg_depend x WHERE x.classid = 'pg_catalog.${catalog}'::regclass AND x.objid = ${oid} AND x.deptype = 'e')`
@@ -37,16 +54,17 @@ const QUERIES: readonly string[] = [
           || ' replication=' || a.rolreplication || ' bypassrls=' || a.rolbypassrls
           || ' limit=' || a.rolconnlimit || ' scram=' || coalesce(a.rolpassword LIKE 'SCRAM-SHA-256$%', false)
           || ' expires=' || coalesce(a.rolvaliduntil::text, 'never') AS line
-     FROM pg_catalog.pg_authid a WHERE NOT a.rolsuper AND a.rolname !~ '^pg_'`,
+     FROM pg_catalog.pg_authid a WHERE a.rolname IN (${ROLES})`,
   `SELECT 'membership ' || ${ROLE('m.member')} || ' in ' || g.rolname || ' admin=' || m.admin_option
           || ' inherit=' || m.inherit_option || ' set=' || m.set_option AS line
      FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles g ON g.oid = m.roleid
      JOIN pg_catalog.pg_roles w ON w.oid = m.member
-    WHERE NOT w.rolsuper AND w.rolname !~ '^pg_'`,
+    WHERE w.rolname IN (${ROLES}) OR g.rolname IN (${ROLES})`,
   `SELECT 'setting of ' || CASE WHEN s.setrole = 0 THEN 'every role' ELSE ${ROLE('s.setrole')} END
           || CASE WHEN s.setdatabase = 0 THEN '' ELSE ' in this database' END || ': ' || c.value AS line
      FROM pg_catalog.pg_db_role_setting s, LATERAL unnest(s.setconfig) AS c(value)
-    WHERE s.setdatabase IN (0, (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database()))`,
+    WHERE s.setdatabase IN (0, (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database()))
+      AND (s.setrole = 0 OR s.setrole IN (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname IN (${ROLES})))`,
   `SELECT 'database: owner=' || ${ROLE('d.datdba')} || ' encoding=' || pg_catalog.pg_encoding_to_char(d.encoding)
           || ' collate=' || d.datcollate || ' ctype=' || d.datctype
           || ' grants=' || ${ACL('d.datacl', 'd', 'd.datdba')} AS line
@@ -67,7 +85,8 @@ const QUERIES: readonly string[] = [
           || CASE WHEN c.relispartition THEN ' partition of ' || (
                SELECT i.inhparent::regclass::text FROM pg_catalog.pg_inherits i WHERE i.inhrelid = c.oid)
                || ' ' || pg_catalog.pg_get_expr(c.relpartbound, c.oid) ELSE '' END
-          || ' grants=' || CASE WHEN c.relkind = 'S' THEN ${ACL('c.relacl', 's', 'c.relowner')}
+          || ' grants=' || CASE WHEN c.relispartition THEN 'as its parent, beyond it: ' || ${BEYOND_PARENT}
+                                WHEN c.relkind = 'S' THEN ${ACL('c.relacl', 's', 'c.relowner')}
                                 ELSE ${ACL('c.relacl', 'r', 'c.relowner')} END AS line
      FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
     WHERE ${OURS} AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f') AND ${NOT_OF_EXTENSION('pg_class', 'c.oid')}`,
@@ -132,7 +151,7 @@ const QUERIES: readonly string[] = [
       AND ${NOT_OF_EXTENSION('pg_type', 't.oid')}`,
 ]
 
-const PERIOD = /_y\d{4}m\d{2}(?:d\d{2})?(?!\d)/g
+const PERIOD = /_(?:y\d{4}m\d{2}|d\d{8})(?!\d)/g
 const BOUNDS = /FOR VALUES FROM \('[^']*'\) TO \('[^']*'\)/g
 
 /** The facts of the connected database, sorted, each once. Needs a superuser and an empty search path. */

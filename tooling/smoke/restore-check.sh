@@ -69,6 +69,28 @@ for _ in $(seq 1 60); do
 done
 [ "$status" = healthy ] || { docker logs "$run_id-worker" >&2; bad "the worker is $status"; }
 
+echo "== as after weeks of work: later partitions exist, the first ones expired, the platform has a role of its own"
+docker exec -i "$run_id-pg" psql -X -q -U postgres -v ON_ERROR_STOP=1 -d exponetdb_control -o /dev/null <<'SQL'
+SELECT audit.ensure_partitions(6), observation.ensure_sample_partitions(12), observation.ensure_statement_partitions(12);
+DO $$
+DECLARE
+  day text;
+BEGIN
+  -- Every partition the migrations created, not only today's: only later ones are left.
+  FOR day IN SELECT c.oid::regclass::text FROM pg_class c
+    WHERE c.relispartition AND c.relkind = 'r' AND c.relnamespace = 'observation'::regnamespace
+      AND right(c.relname, 8) < to_char(now() AT TIME ZONE 'UTC' + interval '10 days', 'YYYYMMDD')
+  LOOP
+    EXECUTE 'DROP TABLE ' || day;
+  END LOOP;
+END $$;
+CREATE ROLE monitoring LOGIN;
+ALTER ROLE postgres SET statement_timeout = '1h';
+SQL
+docker exec "$run_id-pg" psql -X -U postgres -d exponetdb_control -tAc \
+  "SELECT count(*) FROM pg_class WHERE relispartition AND relkind = 'r' AND relnamespace = 'observation'::regnamespace" | grep -qx '[1-9][0-9]*' \
+  || bad "no later partition is left"
+
 echo "== export it, then lose the server with its data"
 docker exec "$run_id-pg" pg_dumpall -U postgres > "$work/dump.sql"
 docker stop -t 30 "$run_id-worker" >/dev/null
@@ -94,8 +116,10 @@ altered() {
 batch() { wait; [ ! -e "$work/wrong" ] || { cat "$work/wrong" >&2; exit 1; }; }
 
 echo "== the export is proven, plain and compressed"
-gzip -c "$work/dump.sql" > "$work/dump.sql.gz"
-"$check" --image "$image" --dump "$work/dump.sql.gz" --keyring "$work/keyring.json" > "$work/report.json" \
+packed="$work/dump of 03:00,1.gz"
+gzip -c "$work/dump.sql" > "$packed"
+"$check" --image "$image" --dump "$packed" --sha256 "$(openssl dgst -sha256 -r < "$packed" | cut -d ' ' -f 1)" \
+  --keyring "$work/keyring.json" > "$work/report.json" \
   || { cat "$work/report.json" >&2; bad "a good export was refused"; }
 grep -q '"result": "passed"' "$work/report.json" || bad "no passed report"
 grep -qE '"secretVersions": [1-9]' "$work/report.json" || bad "no secret was opened"
@@ -105,14 +129,15 @@ if grep -qE 'SCRAM-SHA-256\$|"key":|postgres://' "$work/report.json"; then bad "
 
 echo "== cut-off, damaged and incomplete exports"
 size="$(stat -c %s "$work/dump.sql")"
-gz_size="$(stat -c %s "$work/dump.sql.gz")"
+gz_size="$(stat -c %s "$packed")"
 head -c $((size / 2)) "$work/dump.sql" > "$work/half.sql"
 head -c $((size - 60)) "$work/dump.sql" > "$work/tail.sql"
-head -c $((gz_size - 200)) "$work/dump.sql.gz" > "$work/half.sql.gz"
+head -c $((gz_size - 200)) "$packed" > "$work/half.sql.gz"
 : > "$work/empty.sql"
 refuses half dump_incomplete "$work/half.sql" "$work/keyring.json" &
 refuses tail dump_incomplete "$work/tail.sql" "$work/keyring.json" &
 refuses half-gzip dump_incomplete "$work/half.sql.gz" "$work/keyring.json" &
+refuses checksum 'the file does not have this checksum' "$work/dump.sql" "$work/keyring.json" --sha256 "$(printf '0%.0s' {1..64})" &
 refuses empty dump_incomplete "$work/empty.sql" "$work/keyring.json" &
 batch
 
@@ -139,8 +164,26 @@ refuses lost-attribute definition_differs "$work/lost-attribute.sql" "$work/keyr
 batch
 refuses lost-trigger definition_differs "$work/lost-trigger.sql" "$work/keyring.json" &
 refuses lost-event audit_chain_broken "$work/lost-event.sql" "$work/keyring.json" &
+altered lost-tail '/^COPY audit\.audit_events_y/,/^\\\.$/{/"control_store\.migrated"/!{/^[0-9]+\t/d}}'
+refuses lost-tail audit_events_missing "$work/lost-tail.sql" "$work/keyring.json" &
 refuses lost-row 'The table control.process_heartbeats has 0 rows, the export has 1.' "$work/lost-row.sql" "$work/keyring.json" &
 batch
+
+echo "== interrupted, more than once: nothing stays, the copy of the keyring least of all"
+mkdir "$work/tmp"
+TMPDIR="$work/tmp" setsid "$check" --image "$image" --dump "$work/dump.sql" --keyring "$work/keyring.json" >/dev/null 2>&1 &
+check_pid=$!
+for _ in $(seq 1 100); do
+  [ -n "$(ls "$work/tmp"/*/check.env "$work/tmp"/*/postgres.env 2>/dev/null)" ] && break
+  sleep 0.2
+done
+[ -n "$(ls "$work/tmp")" ] || bad "the check never started"
+for _ in $(seq 1 20); do
+  kill -TERM -- "-$check_pid" 2>/dev/null || break
+  sleep 0.3
+done
+wait "$check_pid" 2>/dev/null || true
+[ -z "$(ls -A "$work/tmp")" ] || bad "an interrupted check left files behind"
 [ -z "$(docker ps -aq --filter label=exponetdb.restore-check)" ] || bad "a check left containers behind"
 [ -z "$(docker network ls -q --filter label=exponetdb.restore-check)" ] || bad "a check left a network behind"
 

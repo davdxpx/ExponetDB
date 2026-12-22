@@ -175,10 +175,9 @@ describe('a Control Store restored from an older save', () => {
 
   it('does not run an approved change again that production already has', async () => {
     const again = await approve(waiting)
-    // The approval may be refused at once; when it is taken, the apply finds the change there.
-    if (again.status === 200) {
-      expect((await ended(waiting.id)).state).not.toBe('succeeded')
-    }
+    // The approval itself is valid; the apply finds another ledger than the plan was made for.
+    expect(again.status, again.text).toBe(200)
+    expect(await ended(waiting.id)).toMatchObject({ state: 'failed', errorCode: 'PLAN_STALE' })
     await expectOnceOnProduction()
   })
 

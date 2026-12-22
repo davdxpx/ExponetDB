@@ -157,9 +157,17 @@ function describeStoreFinding(f: StoreFinding): CheckFinding {
   }
 }
 
-function auditFinding(audit: ChainVerification): CheckFinding[] {
+function auditFinding(audit: ChainVerification, checkpoint: number | null): CheckFinding[] {
   return audit.ok
-    ? []
+    ? checkpoint === null || checkpoint <= audit.lastSeq
+      ? []
+      : [
+          {
+            code: 'audit_events_missing',
+            message: `The audit chain ends at event ${audit.lastSeq}, but the store has a checkpoint of event ${checkpoint}.`,
+            details: { lastSeq: audit.lastSeq, checkpointSeq: checkpoint },
+          },
+        ]
     : [
         {
           code: 'audit_chain_broken',
@@ -194,6 +202,7 @@ export async function checkRestore(
 ): Promise<RestoreCheckReport> {
   const keyring = await loadKeyring(config.keyringEnv)
   let audit: ChainVerification | undefined
+  let checkpoint: number | null = null
   let keys: KeyringStatus | undefined
   let secrets: Awaited<ReturnType<typeof openEverySecret>> | undefined
   try {
@@ -207,6 +216,11 @@ export async function checkRestore(
       maxAgeHours: options.maxAgeHours,
       also: async (q) => {
         audit = await verifyAuditChain(q)
+        const newest = await q.query(
+          'restore_check.checkpoint',
+          'SELECT max(seq) AS seq FROM audit.audit_chain_checkpoints',
+        )
+        checkpoint = newest.rows[0]?.intOrNull('seq') ?? null
         keys = await keyringStatus(q, keyring)
         secrets = await openEverySecret(q, keyring)
       },
@@ -219,7 +233,7 @@ export async function checkRestore(
     const all: CheckFinding[] = [
       ...dump.problems.map((code) => ({ code, message: describeDumpProblem(code) })),
       ...findings.map(describeStoreFinding),
-      ...(audit === undefined ? [] : auditFinding(audit)),
+      ...(audit === undefined ? [] : auditFinding(audit, checkpoint)),
       ...(keys === undefined ? [] : keyFindings(keys)),
       ...(damaged.length === 0
         ? []

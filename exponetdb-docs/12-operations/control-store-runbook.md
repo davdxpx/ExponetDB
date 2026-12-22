@@ -104,21 +104,22 @@ running ExponetDB:
 
 ```bash
 deploy/check-control-store-dump.sh --image <exponetdb image> \
-  --dump <pg_dumpall file, plain or gzip> --keyring <keyring file> [--max-age-hours 26]
+  --dump <pg_dumpall file, plain or gzip> --keyring <keyring file> \
+  [--sha256 <checksum noted when it was made>] [--max-age-hours 26]
 ```
 
 Use the image of the release that wrote the dump, or a newer one. Exit code 0
-means proven. The report (JSON) names what was checked; every fault gets one
+means proven, 1 not proven, 2 that the check could not run. The report (JSON) names what was checked; every fault gets one
 line with its reason.
 
 | Checked | Against |
 |---|---|
 | The file is whole | the closing line `pg_dumpall` writes last; a cut-off gzip fails too |
 | The dump is recent | the newest heartbeat, task or audit event in it; older than `--max-age-hours` (26) fails |
-| Every table has all its rows, every sequence its value | the rows counted in the dump text: they are the numbers of the running store at the time of the dump, and they are there when the store is gone |
+| Every row in the file arrived in its table, every sequence has its value | the rows counted in the dump text, which `pg_dumpall` wrote from one snapshot of the running store; they are there when the store is gone |
 | Every migration is recorded with this content and verified | the bundles in the image |
 | Roles, settings, grants, tables, constraints, indexes, triggers, policies, functions | a second throwaway store, built with exactly the recorded migrations |
-| The audit chain | recomputed from its first event |
+| The audit chain | recomputed from its oldest event; it must reach the newest checkpoint in the store |
 | The keyring fits | every version of every stored secret is opened once; a missing key is named by its id |
 
 - The script starts two PostgreSQL servers on a network without a way out and
@@ -128,7 +129,12 @@ line with its reason.
   check the machine holds the restored store and a copy of the keyring (mode
   0600, in `$TMPDIR`): use a machine that may hold them.
 - It needs free disk for about twice the unpacked dump.
-- **Not proven by it:** that the dump can be fetched from the off-host store
+- Roles of the platform are listed, not judged; a grant to one of them inside
+  the store, an additional extension or another setting for every role is a
+  difference and fails.
+- **Not proven by it:** that nobody took lines out of the file after it was
+  made (a gzip notices damage, a plain file does not; note the checksum when
+  the dump is made and pass it with `--sha256`), that the dump can be fetched from the off-host store
   (fetch it from there for the check, then it is), that the role passwords in
   the offline copy are still the current ones, and anything after the dump.
 - CI rehearses it with the image of every change
@@ -216,7 +222,7 @@ databases themselves lose nothing: they do not depend on it.
 | Backups, restores and drills | the backups are in their repository, and the next reading of it lists them; the record of who started what is gone | nothing |
 | Settings, policies, new targets, invited people, passkeys, API keys | as they were at the time of the dump | make the change again |
 | **Something was taken away**: a member removed, a grant, an API key or a node revoked, a permission lowered | **It is valid again** | take it away again first, before the public address is open to others |
-| A cluster credential was rotated | The old password is stored: ExponetDB cannot sign in to that cluster | `exponetdb cluster credential rotate` |
+| A cluster credential was rotated | The old password is stored: ExponetDB cannot sign in to that cluster | agent-managed: first make sure that the node is served (next row), then `exponetdb cluster credential rotate`; external: set a password on the cluster and hand it over with `exponetdb cluster credential submit` |
 | A node renewed its certificate | The gateway knows only the old one and refuses the node | revoke the node and enroll it again ([`node-runbook.md`](./node-runbook.md)) |
 | A person signed in or proved their identity again | Their session is unknown; everybody signs in again. A session older than 12 hours never comes back | sign in |
 | Audit events | gone; the newest exported checkpoint says how far the chain had come (step 3) | record the gap |

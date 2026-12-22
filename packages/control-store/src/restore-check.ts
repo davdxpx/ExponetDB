@@ -8,7 +8,7 @@ import { type CatalogDifference, catalogLines, compareCatalogs } from './catalog
 import type { DumpReport } from './dump.ts'
 import { toControlStoreError } from './errors.ts'
 import { compareSchema, readLedger } from './ledger.ts'
-import type { ControlStoreRole } from './roles.ts'
+import { type ControlStoreRole, isControlStoreRole } from './roles.ts'
 import { rowsOf } from './rows.ts'
 import { migrateControlStore } from './runner.ts'
 import { generatePassword, scramSha256Verifier } from './scram.ts'
@@ -78,6 +78,8 @@ export interface StoreCheck {
   readonly rows: number
   /** Superusers of the export; they belong to the platform and are not judged. */
   readonly superusers: readonly string[]
+  /** Further roles of the platform; what they may do in the store itself counts as a difference. */
+  readonly otherRoles: readonly string[]
   /** What the comparison with the reference store looked at; 0 when it could not run. */
   readonly definitionsCompared: number
   readonly findings: readonly StoreFinding[]
@@ -327,9 +329,10 @@ export async function checkRestoredStore(options: RestoreCheckOptions): Promise<
   })
   return connected(withDatabase(options.restoredUrl, dump.database), true, async (q) => {
     const findings: StoreFinding[] = []
-    const { rows: superusers } = await q.query(
-      'restore_check.superusers',
-      `SELECT rolname::text AS name FROM pg_catalog.pg_roles WHERE rolsuper AND rolname <> $1 ORDER BY 1`,
+    const { rows: roles } = await q.query(
+      'restore_check.roles',
+      `SELECT rolname::text AS name, rolsuper AS super FROM pg_catalog.pg_roles
+        WHERE rolname <> $1 AND rolname !~ '^pg_' ORDER BY 1`,
       [CHECK_SUPERUSER],
     )
     const counted = await compareRows(q, dump)
@@ -339,7 +342,10 @@ export async function checkRestoredStore(options: RestoreCheckOptions): Promise<
       migrations: ledger.entries.length,
       tables: counted.tables,
       rows: counted.rows,
-      superusers: superusers.map((r) => r.text('name')),
+      superusers: roles.filter((r) => r.bool('super')).map((r) => r.text('name')),
+      otherRoles: roles
+        .filter((r) => !r.bool('super') && !isControlStoreRole(r.text('name')))
+        .map((r) => r.text('name')),
     }
     if (!ledger.exists || ledger.entries.length === 0) {
       return {
