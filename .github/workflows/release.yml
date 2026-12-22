@@ -36,6 +36,10 @@
 # without any write permission, then attested and attached. A failed run is red
 # and the next cut run, at the latest the daily one, tries again.
 #
+# The newest exponetdb release gets its bill of materials the same way
+# (`server-sbom`), in a job of its own: whatever happens there, the release is
+# already published and stays as it is.
+#
 # Releasing never deploys and never pushes an image:
 # publish-image.yml stays manual and takes a release tag as its input.
 #
@@ -442,3 +446,54 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           TAG: ${{ needs.cut.outputs.agent_tag }}
         run: bun tooling/release/main.ts attach-agent "$TAG" "$RUNNER_TEMP/release"
+
+  server-sbom:
+    name: ExponetDB bill of materials (make, sign, attach)
+    needs: cut
+    # Also after a red cut, like the node agent package. Nothing waits for this job.
+    # Only from main: the signature names the branch, and an attached file stays.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.cut.result != 'skipped' && inputs.dry_run != true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: server-sbom
+      cancel-in-progress: false
+    # Runs only the release tool of main. It reads two files of the tag as text and
+    # installs, builds and runs nothing from it.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # Not the newest main: the signature names this commit, and with its
+          # tool anyone can make the same file again.
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - id: sbom
+        name: Bill of materials of the newest release without one
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun tooling/release/main.ts server-sbom "$RUNNER_TEMP" --fetch
+
+      # Signs that this file comes from this workflow. The commit it describes is
+      # in the file; the signature itself names the commit that started this run.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: ${{ steps.sbom.outputs.name != '' }}
+        with:
+          subject-path: ${{ runner.temp }}/${{ steps.sbom.outputs.name }}
+
+      - name: Attach to the release
+        if: ${{ steps.sbom.outputs.name != '' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.sbom.outputs.tag }}
+        run: bun tooling/release/main.ts attach-server-sbom "$TAG" "$RUNNER_TEMP"

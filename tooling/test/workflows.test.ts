@@ -351,6 +351,29 @@ describe('release.yml', () => {
     }
   })
 
+  it('gives a release its bill of materials in a job nothing waits for', () => {
+    const all = jobs(release)
+    const job = all.get('server-sbom') ?? ''
+    expect(job).toContain('    needs: cut\n')
+    expect(/^ {4}if: (.*)$/m.exec(job)?.[1]).toBe(
+      `$` +
+        `{{ !cancelled() && github.ref == 'refs/heads/main' && needs.cut.result != 'skipped' && inputs.dry_run != true }}`,
+    )
+    // Only the tool of the commit the signature names: nothing of the tag is
+    // checked out, installed or run.
+    expect(job.match(/actions\/checkout@/g)).toHaveLength(1)
+    expect(job).toContain('ref: $' + '{{ github.sha }}')
+    expect(job).not.toContain('continue-on-error')
+    expect(code(job)).not.toMatch(/bun install|docker|secrets\.|^ {4}environment:/m)
+    const order = ['main.ts server-sbom', 'uses: actions/attest@', 'main.ts attach-server-sbom']
+    const at = order.map((o) => job.indexOf(o))
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+    expect(at).not.toContain(-1)
+    for (const [name, other] of all) {
+      expect(/^ {4}needs: (.*)$/m.exec(other)?.[1] ?? '', name).not.toContain('server-sbom')
+    }
+  })
+
   it('never deploys or pushes an image', () => {
     expect(code(release)).not.toMatch(/docker (?:push|login)|publish-image|coolify|\bssh\b/i)
   })

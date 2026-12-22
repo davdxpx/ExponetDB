@@ -439,6 +439,31 @@ Node.js base image (its digest covers them); and source files copied under
 it either; `bun run licenses` checks them. The list can name more than an image
 holds: what a package asks for, also when the program does not use it.
 
+*Of a release* `exponetdb@<version>`: the file `exponetdb-<version>.cdx.json`,
+for the source at the tag. The job `server-sbom` of `release.yml` makes, signs
+and attaches it.
+
+- When it fails, the release stays as published: the job runs after the cut,
+  nothing waits for it, and the next cut run tries the newest release again. It
+  runs only `main`'s tool and reads two files of the tag as text, so a mistake in
+  the tool is repaired on `main`.
+- An attached file is never replaced. Only the newest release gets one.
+- To check the file with the GitHub CLI, or without trusting the signature, by
+  making it again from the tag. Use the tool as it was at the commit the
+  signature names; a later one may write the file differently:
+
+  ```sh
+  gh attestation verify exponetdb-<version>.cdx.json --repo davdxpx/ExponetDB \
+    --signer-workflow davdxpx/ExponetDB/.github/workflows/release.yml \
+    --source-ref refs/heads/main
+
+  bun run release server-sbom <directory> exponetdb@<version>
+  cmp <directory>/exponetdb-<version>.cdx.json exponetdb-<version>.cdx.json
+  ```
+
+- The described commit is in the file (`exponetdb:commit`); the signature names
+  the commit of `main` whose workflow ran.
+
 **The node agent's package [DECIDED]** (2026-12-22). Every published
 `node-agent` release carries these files, built from its tag:
 
