@@ -97,7 +97,7 @@ interface Host {
   /** The engine's list cannot be read. */
   listRefused?: boolean
   /** A restore runs without an end until it is canceled; it started this long ago. */
-  restoreHangs?: number
+  restoreHangs?: number | undefined
   /** A backup verification runs without an end until it is canceled. */
   verifyHangs?: boolean
   canceled?: boolean
