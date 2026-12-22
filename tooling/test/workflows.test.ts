@@ -152,7 +152,7 @@ describe('release.yml', () => {
       }
       scripts.push(body.join('\n'))
     })
-    expect(scripts.length).toBe(4)
+    expect(scripts.length).toBe(5)
     for (const script of scripts) expect(script).not.toContain('$' + '{{')
   })
 
@@ -162,7 +162,7 @@ describe('release.yml', () => {
     expect(build).toContain('    permissions:\n      contents: read\n    steps:')
     expect(build).toContain('ref: refs/tags/$' + '{{ needs.cut.outputs.agent_tag }}')
     const attach = all.get('agent-attach') ?? ''
-    expect(attach).toContain('needs: [cut, agent-package]')
+    expect(attach).toContain('needs: [cut, agent-package, agent-sign]')
     expect(attach).toContain('ref: main')
     expect(attach).not.toContain('packaging/')
     expect(attach).toMatch(/group: agent-attach-\S.*\n {6}cancel-in-progress: false/)
@@ -174,6 +174,25 @@ describe('release.yml', () => {
     for (const job of [build, attach]) {
       expect(code(job)).not.toMatch(/^ {4}environment:/m)
       expect(code(job)).not.toContain('secrets.')
+    }
+  })
+
+  it('shows the release key to one job that runs only the release tool of main', () => {
+    const all = jobs(release)
+    const sign = all.get('agent-sign') ?? ''
+    expect(sign).toContain(
+      '    environment: agent-release\n    permissions:\n      contents: read\n',
+    )
+    expect(sign).toContain("needs.cut.outputs.agent_sign == 'true'")
+    expect(sign).toContain('ref: main')
+    expect(sign).not.toContain('packaging/')
+    // In the environment of its one step, after every action but the last.
+    const step = sign.slice(sign.indexOf('- name: Sign the manifest'))
+    expect(step.match(/secrets\./g)).toHaveLength(1)
+    expect(sign.match(/secrets\./g)).toHaveLength(1)
+    for (const [name, job] of all) {
+      if (name === 'agent-sign') continue
+      expect(code(job), name).not.toMatch(/AGENT_RELEASE_KEY|environment: agent-release/)
     }
   })
 

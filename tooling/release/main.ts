@@ -1,7 +1,9 @@
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { attachPackage, packageState } from './agent-package.ts'
+import { attachPackage, packageState, signPackage } from './agent-package.ts'
+import { SECRET_NAME } from './agent-release-keys.ts'
+import { releaseKeys } from './agent-signature.ts'
 import {
   COMPONENTS,
   type ComponentId,
@@ -47,7 +49,11 @@ import {
  *   bun run release bootstrap <commit> [--components a,b] [--dry-run]
  *                                                  create the base tags deliberately
  *   bun run release agent-packages                 find the node agent release that still
- *                                                  needs its package (GITHUB_OUTPUT `tag`)
+ *                                                  needs its package (GITHUB_OUTPUT `tag`,
+ *                                                  `commit`, `sign`)
+ *   bun run release sign-agent <tag> <commit> <dir> <signature dir>
+ *                                                  sign the package built for a tag with the
+ *                                                  release key (environment AGENT_RELEASE_KEY)
  *   bun run release attach-agent <tag> <dir> [--dry-run]
  *                                                  attach the package built for a tag
  *
@@ -861,14 +867,21 @@ export async function main(
       case 'agent-packages': {
         if (gh === undefined) throw new ReleaseError('agent-packages needs a token')
         if (fetch) fetchMain(ctx)
-        const builds = (tag: string) => {
+        const has = (tag: string, path: string) =>
+          ctx.git.run(['ls-tree', '--name-only', `refs/tags/${tag}`, path]).trim() !== ''
+        const hasKeys = releaseKeys(ctx.root).length > 0
+        const { due, sign, without } = packageState(await gh.listReleases(), (tag) => {
           if (!hasTag(ctx, tag)) throw new ReleaseError(`the published release ${tag} has no tag`)
-          const script = 'agent/node/packaging/verify-release.sh'
-          return ctx.git.run(['ls-tree', '--name-only', `refs/tags/${tag}`, script]).trim() !== ''
-        }
-        const { due, without } = packageState(await gh.listReleases(), builds)
+          if (!has(tag, 'agent/node/packaging/verify-release.sh')) return undefined
+          const manifest = has(tag, 'agent/node/packaging/manifest')
+          return { manifest, signature: manifest && hasKeys }
+        })
+        const commit =
+          due === undefined ? '' : ctx.git.run(['rev-parse', `refs/tags/${due}^{commit}`]).trim()
         const file = env['GITHUB_OUTPUT']
-        if (file !== undefined && file.length > 0) appendFileSync(file, `tag=${due ?? ''}\n`)
+        if (file !== undefined && file.length > 0) {
+          appendFileSync(file, `tag=${due ?? ''}\ncommit=${commit}\nsign=${sign}\n`)
+        }
         log(
           ctx,
           due === undefined
@@ -877,6 +890,23 @@ export async function main(
         )
         if (without.length > 0) {
           log(ctx, `Published without a package, not built by the train: ${without.join(', ')}.`)
+        }
+        return 0
+      }
+      case 'sign-agent': {
+        const [tag, commit, dir, out] = args
+        if (tag === undefined || commit === undefined || dir === undefined || out === undefined) {
+          throw new ReleaseError('sign-agent needs a tag, its commit and two directories')
+        }
+        if (gh === undefined) throw new ReleaseError('sign-agent needs a token')
+        try {
+          const seed = env[SECRET_NAME] ?? ''
+          const signed = await signPackage(gh, { tag, commit }, dir, seed, releaseKeys(ctx.root))
+          writeFileSync(join(out, signed.name), signed.content, { flag: 'wx' })
+          log(ctx, `Signed the manifest of ${tag}: ${signed.name}.`)
+        } catch (e) {
+          if (e instanceof GitHubError) throw e
+          throw new ReleaseError(e instanceof Error ? e.message : String(e))
         }
         return 0
       }
@@ -889,7 +919,8 @@ export async function main(
         log(ctx, `## Package of ${tag}`)
         log(ctx)
         try {
-          for (const line of await attachPackage(gh, tag, dir, dryRun)) log(ctx, `- ${line}`)
+          const keys = releaseKeys(ctx.root)
+          for (const line of await attachPackage(gh, tag, dir, keys, dryRun)) log(ctx, `- ${line}`)
         } catch (e) {
           if (e instanceof GitHubError) throw e
           throw new ReleaseError(e instanceof Error ? e.message : String(e))
@@ -898,7 +929,7 @@ export async function main(
       }
       default:
         console.error(
-          'usage: release plan|drafts|cut|bootstrap|agent-packages|attach-agent (see tooling/release/main.ts)',
+          'usage: release plan|drafts|cut|bootstrap|agent-packages|sign-agent|attach-agent (see tooling/release/main.ts)',
         )
         return 2
     }

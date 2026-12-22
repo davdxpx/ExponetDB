@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -551,7 +552,7 @@ describe('the release train', () => {
     gh.releases.push({ id: 1, tag_name: 'node-agent@0.7.1', draft: false, assets: [] })
     // The tree of 0.7.1 cannot build a package: said by name, never "complete".
     const old = await run(gh)
-    expect(old).toMatchObject({ code: 0, output: 'tag=\n' })
+    expect(old).toMatchObject({ code: 0, output: 'tag=\ncommit=\nsign=false\n' })
     expect(old.out).toContain(
       'Published without a package, not built by the train: node-agent@0.7.1',
     )
@@ -561,14 +562,28 @@ describe('the release train', () => {
     expect(missing.code).toBe(1)
     expect(missing.out).toContain('node-agent@0.8.1 has no tag')
 
-    git(
-      work,
-      'tag',
-      'node-agent@0.8.1',
-      commit('build(node): package (#9)', {
-        'agent/node/packaging/verify-release.sh': '#!/bin/sh\n',
+    const packaged = commit('build(node): package (#9)', {
+      'agent/node/packaging/verify-release.sh': '#!/bin/sh\n',
+    })
+    git(work, 'tag', 'node-agent@0.8.1', packaged)
+    expect(await run(gh)).toMatchObject({
+      code: 0,
+      output: `tag=node-agent@0.8.1\ncommit=${packaged}\nsign=false\n`,
+    })
+
+    // Signed only with a manifest at the tag and a release key on main.
+    const x = generateKeyPairSync('ed25519').publicKey.export({ format: 'jwk' }).x ?? ''
+    const keyId = `sha256:${createHash('sha256').update(Buffer.from(x, 'base64url')).digest('hex')}`
+    const keyed = commit('feat(node): release key (#10)', {
+      'agent/node/packaging/manifest/main.go': 'package main\n',
+      'agent/node/internal/agentrelease/release-keys.json': JSON.stringify({
+        schema: 'exponetdb.agent-release-keys/v1',
+        keys: [{ keyId, use: 'release', publicKey: x }],
       }),
-    )
-    expect(await run(gh)).toMatchObject({ code: 0, output: 'tag=node-agent@0.8.1\n' })
+    })
+    expect((await run(gh)).output).toBe(`tag=node-agent@0.8.1\ncommit=${packaged}\nsign=false\n`)
+    gh.releases.push({ id: 3, tag_name: 'node-agent@0.8.2', draft: false, assets: [] })
+    git(work, 'tag', '-a', '-m', 'x', 'node-agent@0.8.2', keyed)
+    expect((await run(gh)).output).toBe(`tag=node-agent@0.8.2\ncommit=${keyed}\nsign=true\n`)
   })
 })
