@@ -1,5 +1,6 @@
 import {
   claimDueTask,
+  databaseNowMs,
   EXDB_LOCK_NAMESPACE,
   finishTask,
   lockKey2,
@@ -365,6 +366,7 @@ async function clearNow() {
 interface Alert {
   readonly code: string
   readonly severity: string
+  readonly title: string
   readonly cause: string
   readonly consequence: string
   readonly nextStep: string
@@ -1009,6 +1011,98 @@ describe('the alarm path', () => {
       await loop.stop()
     }
   }, 40_000)
+
+  it('goes on while the look at the databases hangs, for example at one that never answers', async () => {
+    const alarm = ['self.watch', 'notify.deliver', 'notify.heartbeat']
+    let looks = 0
+    let release: () => void = () => undefined
+    const hanging = new Promise<undefined>((resolve) => {
+      release = () => resolve(undefined)
+    })
+    const observation = new Proxy({} as ObservationTasks, {
+      get: (_, task) => () => {
+        if (task !== 'sampleHealth') return Promise.resolve(undefined)
+        looks++
+        return hanging
+      },
+    })
+    const loop = maintenanceLoop(
+      {
+        store: worker(),
+        runtime: { ...runtime, metrics: new MetricsRegistry() },
+        keyring,
+        installationId: db.installationId,
+        exporter: undefined,
+        state: {},
+        observation,
+      } as unknown as Parameters<typeof maintenanceLoop>[0],
+      newId('prc', Date.now()),
+      50,
+    )
+    const dueNow = (tasks: readonly string[]) =>
+      worker().query(
+        'test.due',
+        'UPDATE control.maintenance_tasks SET next_run_at = clock_timestamp() WHERE task = ANY ($1::text[])',
+        [tasks],
+      )
+    loop.start()
+    try {
+      await expect
+        .poll(
+          async () => {
+            await dueNow(['health.sample'])
+            return looks
+          },
+          { timeout: 10_000 },
+        )
+        .toBe(1)
+      // Two rounds of each, begun after the look began to hang.
+      for (let round = 0; round < 2; round++) {
+        const since = await databaseNowMs(worker())
+        await dueNow(alarm)
+        await expect
+          .poll(
+            async () =>
+              (await taskStates(worker()))
+                .filter((t) => (t.lastFinishedAt?.getTime() ?? 0) > since)
+                .map((t) => t.task),
+            { timeout: 10_000 },
+          )
+          .toEqual(expect.arrayContaining(alarm))
+      }
+      expect(looks).toBe(1)
+    } finally {
+      release()
+      await loop.stop()
+    }
+  }, 40_000)
+
+  it('tells a faulty alert as such, beside every other one of the round', async () => {
+    const broken = { ...condition('broken'), code: 'disk_filling', cause: undefined }
+    const faults = [
+      broken,
+      { ...condition('empty'), title: ' ' },
+      { ...condition('k'.repeat(300)) },
+      { ...condition('subject'), subject: { kind: 'cluster', id: 'undefined' } },
+      { ...condition('severity'), severity: 'grave' },
+      undefined,
+    ] as unknown as WatchCondition[]
+    const round = await raise(...faults, condition('good'))
+    expect(round).toMatchObject({ opened: 7, faulty: { length: 6 } })
+    const alerts = await openAlerts()
+    expect(alerts.some((a) => a.title === condition('good').title)).toBe(true)
+    const told = alerts.find((a) => a.code === 'disk_filling')
+    expect(told).toMatchObject({
+      severity: 'critical',
+      title: 'ExponetDB found a problem (disk_filling) but cannot describe it.',
+    })
+    expect(told?.cause).toContain('The text of this alert is faulty')
+    expect((await deliver()).map((s) => s.event)).toEqual(['alert.summary'])
+    // It stays one alert while the fault lasts, and the others still end.
+    expect(await raise(...faults)).toMatchObject({ opened: 0, resolved: 0 })
+    await clearNow()
+    expect(await openCodes()).toEqual([])
+  })
 
   it('reaches the outside within five minutes, whatever moment a failure begins', () => {
     const interval = (name: string) =>

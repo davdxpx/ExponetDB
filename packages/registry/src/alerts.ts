@@ -57,6 +57,8 @@ export interface AlertRound {
   readonly opened: number
   readonly escalated: number
   readonly resolved: number
+  /** The codes of conditions that were faulty and are told as such. */
+  readonly faulty: readonly string[]
 }
 
 /** The open alerts, critical first, then newest first. */
@@ -98,6 +100,53 @@ const worded = (c: AlertCondition): AlertCondition => ({
   nextStep: plain(c.nextStep, 600, 850),
 })
 
+const CODE = /^[a-z][a-z0-9_]{0,63}$/
+const isCode = (code: unknown) => typeof code === 'string' && CODE.test(code)
+const SUBJECT_ID = /^[a-z]{3}_[0-7][0-9A-HJKMNP-TV-Z]{25}$/
+const SUBJECTS: readonly string[] = ['installation', 'node', 'cluster', 'repository']
+const SEVERITIES: readonly string[] = ['warning', 'critical']
+const FAULTY: AlertCode = 'maintenance_failing'
+
+/**
+ * What the table refuses would undo the round and silence every other alert of it. So a condition
+ * that is faulty in any part is told as one that says so, by its code, in the place of its own.
+ */
+function sound(given: AlertCondition): {
+  readonly condition: AlertCondition
+  readonly ok: boolean
+} {
+  try {
+    const c = worded(given)
+    const texts = [c.title, c.cause, c.consequence, c.nextStep]
+    const known =
+      SEVERITIES.includes(c.severity) &&
+      SUBJECTS.includes(c.subject.kind) &&
+      (c.subject.kind === 'installation' || SUBJECT_ID.test(c.subject.id))
+    if (keyed(c) && known && texts.every((t) => t.trim() !== '')) return { condition: c, ok: true }
+  } catch {
+    // A part of it is missing: below.
+  }
+  const code = isCode(given?.code) ? given.code : FAULTY
+  return {
+    ok: false,
+    condition: {
+      code,
+      key: keyed(given) ? given.key : `${code}:faulty`,
+      severity: given?.severity === 'warning' ? 'warning' : 'critical',
+      subject: { kind: 'installation' },
+      title: `ExponetDB found a problem (${code}) but cannot describe it.`,
+      cause:
+        'The text of this alert is faulty. That is an error in ExponetDB; the problem is real.',
+      consequence: 'What is affected is not known from this alert.',
+      nextStep:
+        'Look at Overview, Infrastructure and Backups in the Web App for what the code names, and update ExponetDB to the newest release.',
+    },
+  }
+}
+
+const keyed = (c: AlertCondition | undefined) =>
+  isCode(c?.code) && typeof c?.key === 'string' && c.key !== '' && c.key.length <= 256
+
 /** Brings the stored alerts in line with one evaluation and announces every change. */
 export async function applyAlertEvaluation(
   store: ControlStore,
@@ -109,7 +158,9 @@ export async function applyAlertEvaluation(
     readonly watchingSinceMs?: number
   } = {},
 ): Promise<AlertRound> {
-  const wanted = new Map(evaluation.conditions.map((c) => [c.key, worded(c)]))
+  const checked = evaluation.conditions.map(sound)
+  const faulty = checked.flatMap(({ condition, ok }) => (ok ? [] : [condition.code]))
+  const wanted = new Map(checked.map(({ condition }) => [condition.key, condition]))
   return store.transaction('registry.alerts.apply', async (tx) => {
     await holdAlerts(tx)
     // The people told, held before any other row (REV-BG R9-1).
@@ -279,6 +330,6 @@ export async function applyAlertEvaluation(
     }
     // Also what waited for the end of quiet hours.
     await tellAlerts(tx, clock)
-    return { opened, escalated, resolved }
+    return { opened, escalated, resolved, faulty }
   })
 }

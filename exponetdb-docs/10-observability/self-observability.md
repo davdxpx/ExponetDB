@@ -291,6 +291,9 @@ Store only); storage and announcements: `packages/registry/src/alerts.ts`
   stays open meanwhile and nobody is told again, unless somebody had acknowledged it (§8.3). A gap
   in the watch counts for no all-clear. The alert about a damaged audit log ends only when a
   check of the whole log passes. A severity only rises while an alert is open.
+- **A faulty alert costs only itself.** A condition that lacks a text, or that the table would
+  refuse, is told as an alert that names its code and says that its text is faulty; all others of
+  the round go on, and the worker logs `self_watch.alert_faulty`.
 - **Every alert says** what happened, why, what follows from it and what to do
   next, in stored text without identifiers, secrets or error text of a server.
 

@@ -276,6 +276,7 @@ async function selfWatch(ctx: TaskContext): Promise<string | undefined> {
   const round = await applyAlertEvaluation(ctx.store, ctx.runtime.clock, evaluateWatch(facts), {
     watchingSinceMs,
   })
+  for (const code of round.faulty) ctx.runtime.logger.error('self_watch.alert_faulty', { code })
   if (round.opened + round.escalated + round.resolved > 0) {
     ctx.runtime.logger.warn('self_watch.alerts_changed', {
       count: round.opened + round.escalated + round.resolved,
