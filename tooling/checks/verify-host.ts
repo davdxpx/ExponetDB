@@ -33,7 +33,7 @@ export const ENTRIES: readonly Entry[] = [
     paths: ['apps/server/test/agent-capabilities.host.test.ts'],
     needs: 'as above',
     command: `sudo -E env "PATH=$PATH" ${PG} ${CLUSTERS} bun run --cwd apps/server test:host test/agent-capabilities.host.test.ts`,
-    ci: 'node-pg',
+    ci: 'node-host-scenarios',
   },
   {
     what: 'Go wire client and capabilities against real clusters (tag pgit)',
