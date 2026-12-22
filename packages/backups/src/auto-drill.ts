@@ -201,7 +201,9 @@ async function clearLeft(
        FROM backups.restores x JOIN operations.operations o USING (operation_id)
        LEFT JOIN (SELECT d.operation_id, d.created_at, d.state, ${CONTENT} ->> 'restoreId' AS restore_id
                     FROM operations.operations d JOIN operations.plan_bodies b ON b.plan_id = d.plan_id
-                   WHERE d.kind = 'restore.discard') a ON a.restore_id = x.restore_id
+                   WHERE d.kind = 'restore.discard'
+                     -- One a person planned may wait for the very operation this one closes.
+                     AND (d.actor_kind = 'system' OR d.state NOT IN ('queued', 'awaiting_approval'))) a ON a.restore_id = x.restore_id
       WHERE x.cluster_id = $1 AND x.purpose = 'drill' AND x.state NOT IN ('discarded', 'promoted')
         AND o.actor_kind = 'system' AND o.apply_outcome IS DISTINCT FROM 'not_applied'
         -- An unknown start is asked again by the operation itself; then its drill ends and discards.

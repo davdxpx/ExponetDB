@@ -1229,12 +1229,19 @@ func (h *Helper) servesDirectory(dir *fsafe.Dir, path string) (bool, error) {
 		return false, err
 	}
 	args := strings.Split(string(argv), "\x00")
-	for i := 1; i < len(args)-1; i++ {
-		if args[i] == "-D" && args[i+1] == path {
-			return true, nil
+	named := ""
+	for i, arg := range args {
+		if arg == "-D" && i+1 < len(args) {
+			named = args[i+1]
+		} else if rest, ok := strings.CutPrefix(arg, "-D"); ok {
+			named = rest
 		}
 	}
-	return false, nil
+	// A server started by hand with PGDATA only: it may be the copy's, so nothing is removed.
+	if named == "" && filepath.Base(args[0]) == "postgres" {
+		return false, errors.New("a postgres that does not name its directory")
+	}
+	return named == path, nil
 }
 
 // stopScratch stops a scratch cluster that still runs (pg_ctl as the

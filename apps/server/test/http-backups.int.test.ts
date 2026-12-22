@@ -1367,6 +1367,24 @@ describe('backups through REST, the worker and a simulated node', () => {
         [id],
       )
     })
+    // A person's discard waits for the operation that holds the cluster; it does not stop the pass.
+    const copyIs = (state: string) =>
+      db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query('UPDATE backups.restores SET state = $2 WHERE operation_id = $1', [id, state])
+      })
+    await copyIs('failed')
+    const restoreId = await db.asSuperuser(
+      async (c) =>
+        (await c.query('SELECT restore_id FROM backups.restores WHERE operation_id = $1', [id]))
+          .rows[0]?.restore_id as string,
+    )
+    const waiting = await planAndApply(
+      `/api/v1/clusters/${w.clusterId}/restores/${restoreId}/discard`,
+      {},
+    )
+    expect(waiting.operation.state).toBe('queued')
+    await copyIs('restoring')
     // Also where restores were switched off since.
     expect(await drillPass(now, { ...EXECUTION, restores: 'disabled' })).toBeUndefined()
     await drive()
@@ -1376,6 +1394,52 @@ describe('backups through REST, the worker and a simulated node', () => {
       copy: 'discarded',
       outcome: 'aborted',
     })
+    await node.stop()
+  })
+
+  it('finishes a drill of the schedule through a short failure of the Control Store', async () => {
+    const { w, node } = await setup('nonprod')
+    await scheduleOnly(w)
+    await adopt(w)
+    await refresh(w)
+    const listed = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+    await verifyBackup(w.clusterId, listed.body.backups[0].id)
+    // The first write of the outcome fails, after the copy is discarded.
+    await db.asSuperuser((c) =>
+      c.query(`CREATE SCHEMA drill_test; CREATE SEQUENCE drill_test.drill_outage;
+        CREATE FUNCTION drill_test.drill_outage() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+        BEGIN
+          IF nextval('drill_test.drill_outage') = 1 THEN
+            RAISE EXCEPTION 'outage' USING ERRCODE = '57P01';
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER drill_outage BEFORE UPDATE ON backups.drills
+          FOR EACH ROW WHEN (NEW.outcome = 'passed') EXECUTE FUNCTION drill_test.drill_outage()`),
+    )
+    try {
+      const DAY = 86_400_000
+      await drillPass(Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000)
+      await drive()
+      const failures = await db.asSuperuser((c) =>
+        c.query('SELECT last_value::int AS n FROM drill_test.drill_outage'),
+      )
+      expect(failures.rows[0]?.n).toBe(2)
+    } finally {
+      await db.asSuperuser((c) =>
+        c.query('DROP TRIGGER drill_outage ON backups.drills; DROP SCHEMA drill_test CASCADE'),
+      )
+    }
+    const drill = await newestDrill(w.clusterId)
+    expect(drill).toMatchObject({ state: 'succeeded', copy: 'discarded', outcome: 'passed' })
+    const { rows } = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT p ->> 'name' AS name FROM backups.restores, jsonb_array_elements(phases) p WHERE operation_id = $1`,
+        [drill.id],
+      ),
+    )
+    const names = rows.map((r) => r.name)
+    expect(new Set(names).size).toBe(names.length)
     await node.stop()
   })
 

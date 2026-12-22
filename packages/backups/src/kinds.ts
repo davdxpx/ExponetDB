@@ -442,6 +442,27 @@ const RUNTIME_MAX_MS: Readonly<Record<string, number>> = {
   reverify: 3_600_000,
 }
 
+/**
+ * Repeats a verification that a Control Store failure interrupted. A verification that ends in an
+ * error waits for a person and holds the cluster meanwhile; these only read, record and discard
+ * again, so nothing is lost by repeating them. About five minutes, then the error stands.
+ */
+export async function throughOutage<T>(
+  ctx: Pick<ExecutionContext, 'signal'>,
+  verify: () => Promise<T>,
+  pauseMs = 1000,
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await verify()
+    } catch (error) {
+      if (!(error instanceof ControlStoreError) || attempt >= 9 || ctx.signal.aborted) throw error
+      await sleep(Math.min(pauseMs * 2 ** attempt, 60 * pauseMs), ctx.signal)
+      if (ctx.signal.aborted) throw error
+    }
+  }
+}
+
 /** A drill nobody watches: the worker runs no other operation meanwhile, and it shares the host. */
 export const SCHEDULED_DRILL_MAX_MS = 3 * 3_600_000
 
@@ -906,7 +927,11 @@ export class BackupRunKind extends RunKind {
     return outcome === undefined ? undefined : { state: 'succeeded', outcome: obj(outcome) }
   }
 
-  async verify(ctx: ExecutionContext): Promise<VerificationResult> {
+  verify(ctx: ExecutionContext): Promise<VerificationResult> {
+    return throughOutage(ctx, () => this.#verified(ctx))
+  }
+
+  async #verified(ctx: ExecutionContext): Promise<VerificationResult> {
     const c = Body.content(ctx.plan)
     // A run already recorded as succeeded is not asked for again: a retry days later must not
     // fail a good backup because the node is silent or no longer holds the run's record.
@@ -993,7 +1018,11 @@ export class BackupVerifyKind extends RunKind {
     }
   }
 
-  async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
+  verify(ctx: ExecutionContext): Promise<VerificationResult> {
+    return throughOutage(ctx, () => this.#verified(ctx))
+  }
+
+  async #verified(ctx: ExecutionContext): Promise<VerificationResult> {
     const c = Body.content(ctx.plan)
     const status = await this.observe(ctx, c)
     if (status === 'aborted') return 'error'
@@ -1690,7 +1719,11 @@ abstract class RestoreRunKind extends RunKind {
     }
   }
 
-  async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
+  verify(ctx: ExecutionContext): Promise<VerificationResult> {
+    return throughOutage(ctx, () => this.#verified(ctx))
+  }
+
+  async #verified(ctx: ExecutionContext): Promise<VerificationResult> {
     const c = Body.content(ctx.plan)
     const status = await this.#ended(ctx, c)
     if (status === 'aborted') return 'error'
@@ -1775,7 +1808,9 @@ abstract class RestoreRunKind extends RunKind {
     const rtoSeconds = Math.round(phases.reduce((sum, p) => sum + ms(p), 0) / 1000)
     await this.d.store.query(
       'backups.kind.restore.result',
-      `UPDATE backups.restores SET state = $2, checks = $3, phases = phases || $4::jsonb, finished_at = clock_timestamp()
+      `UPDATE backups.restores SET state = $2, checks = $3, finished_at = clock_timestamp(),
+              -- Once, however often the verification is repeated.
+              phases = CASE WHEN phases @> $4::jsonb THEN phases ELSE phases || $4::jsonb END
         WHERE restore_id = $1 AND state NOT IN ('discarded', 'promoted')`,
       [
         c.text('restoreId'),
@@ -1978,12 +2013,14 @@ export class RestoreDiscardKind implements OperationKind {
     )
   }
 
-  async verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'> {
+  async verify(ctx: ExecutionContext): Promise<VerificationResult> {
     const c = Body.content(ctx.plan)
-    const { rows } = await this.#d.store.query(
-      'backups.kind.discard.verify',
-      'SELECT state FROM backups.restores WHERE restore_id = $1',
-      [c.text('restoreId')],
+    const { rows } = await throughOutage(ctx, () =>
+      this.#d.store.query(
+        'backups.kind.discard.verify',
+        'SELECT state FROM backups.restores WHERE restore_id = $1',
+        [c.text('restoreId')],
+      ),
     )
     return rows[0]?.text('state') === 'discarded' ? 'passed' : 'failed'
   }

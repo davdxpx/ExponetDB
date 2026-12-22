@@ -827,6 +827,22 @@ func TestRestoreDiscardLeavesAForeignProcessAlone(t *testing.T) {
 	}
 }
 
+// A server somebody started on the copy with PGDATA only does not name its directory: the copy
+// stays, because removing it would pull the files from under a running server.
+func TestRestoreDiscardRefusesAServerThatNamesNoDirectory(t *testing.T) {
+	b := newBackupEnv(t)
+	b.mustCall(OpRestoreExecute, b.job("restore.execute", restoreJobArgs(runA, 55402)))
+	scratch := b.root + "/var/lib/exponetdb-node-engine/scratch/" + runA
+	writeFile(t, scratch+"/PG_VERSION", "17\n", 0o600)
+	writeFile(t, scratch+"/postmaster.pid", "4711\n"+scratch+"\n", 0o600)
+	writeFile(t, b.root+"/proc/4711/cmdline", "/usr/lib/postgresql/17/bin/postgres\x00-p\x0055402\x00", 0o600)
+	b.setUnit(UnitName(runA), "failed")
+	b.mustRefuse(OpRestoreDiscard, b.job("restore.discard", canon.Object{{Name: "runId", Value: canon.String(runA)}}), CodeFailed)
+	if _, err := os.Stat(scratch + "/PG_VERSION"); err != nil {
+		t.Fatalf("the copy was touched: %v", err)
+	}
+}
+
 func boolOf(o canon.Object, name string) bool {
 	v, _ := o.Get(name)
 	return v == canon.Bool(true)
