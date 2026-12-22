@@ -58,8 +58,8 @@ every workspace package they depend on at run time (`dependencies` and
   `.dockerignore`, `THIRD_PARTY_NOTICES.md`, `LICENSE`, `LICENSES/` (the image
   bundles them);
 - `cli`: root `apps/cli`; `LICENSE`;
-- `node-agent`: `agent/node/` and `exponetdb-docs/12-operations/node-runbook.md`
-  (in the release archive);
+- `node-agent`: `agent/node/`, `exponetdb-docs/12-operations/node-runbook.md`
+  and `LICENSE` (in the release archives);
 - `sdk`: root `packages/sdk`.
 
 So a change of `packages/contracts` counts for `exponetdb` and `cli`; a change
@@ -373,10 +373,33 @@ owner's ([`deployment.md`](./deployment.md), records under
 `publish-image` by hand with the input `release` = `exponetdb@<version>`: it
 builds the tag's commit, checks that `apps/server/package.json` says the same
 version, refuses a version tag that is already published, and pushes
-`ghcr.io/davdxpx/exponetdb:<commit>` and `:<version>` (never `latest`). The
-node agent's release archive is built with `agent/node/packaging/build.sh` on
-the tag's commit (the version comes from `agent/node/VERSION`); attaching it
-to the GitHub release is a manual step for now **[PLANNED]**.
+`ghcr.io/davdxpx/exponetdb:<commit>` and `:<version>` (never `latest`).
+
+**The node agent's package [DECIDED]** (2026-12-22). Every published
+`node-agent` release carries four files, built from its tag:
+
+| File | Content |
+|---|---|
+| `exponetdb-node-<version>-linux-amd64.tar.gz`, `…-arm64.tar.gz` | the two binaries, the units, the `sysusers.d` and `tmpfiles.d` files, the runbook, the licenses, the bill of materials, and `SHA256SUMS-<version>` over exactly these files |
+| `exponetdb-node-<version>.cdx.json` | the bill of materials (CycloneDX 1.6): every file with its SHA-256, the Go version and every module, read back from the binaries |
+| `exponetdb-node-<version>.SHA256SUMS` | the checksums of the three files above |
+
+- **When.** At the end of every cut run (also a red one) the train lists the
+  published agent releases without a complete package and builds each. A
+  failed build or upload makes the run red, and the next cut run, at the
+  latest the daily one, tries again. A release is therefore public for some
+  minutes before its package is. Releases up to 0.8.0 cannot build one and
+  stay without.
+- **Separation.** `agent-package` runs the tag's code with read access only.
+  `agent-attach` may write, runs only `main`'s release tool and never executes
+  what the build made. Neither job uses the environment `release`.
+- **Never replaced.** The build is reproducible (CI builds twice and compares),
+  so a repeated run finds the same content; other content under an existing
+  name stops the run before the first write (`tooling/release/agent-package.ts`).
+- **Provenance.** GitHub signs a statement of the repository, workflow and
+  commit that built each file. On a machine with the GitHub CLI:
+  `gh attestation verify <file> --repo davdxpx/ExponetDB`. It is not yet the
+  signature a node checks by itself.
 
 ## 9. Owner steps (in this order)
 

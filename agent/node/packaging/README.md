@@ -16,10 +16,17 @@ nothing else. No Docker, Node.js or Bun on a database host.
 
 - `build.sh <version> [dir]` builds both binaries for linux/amd64 and
   linux/arm64 from a clean commit (`-trimpath`, no build ID, version and
-  commit set, never the e2e test seams), copies the units, the sysusers.d
-  file and the runbook next to them and writes `SHA256SUMS-<version>` over
-  all of it.
+  commit set, never the e2e test seams) with exactly the Go version of
+  `go.mod`, copies the units, the sysusers.d and tmpfiles.d files, the runbook
+  and the licenses next to them, writes the bill of materials
+  (`exponetdb-node-<version>.cdx.json`, CycloneDX, by `sbom/`) and
+  `SHA256SUMS-<version>` over all of it. `release/` below the output directory
+  holds what the GitHub release carries: one archive per architecture, the
+  bill of materials and `exponetdb-node-<version>.SHA256SUMS`
+  ([versioning.md §8](../../../exponetdb-docs/12-operations/versioning.md#8-images-and-deployment)).
   `exponetdb-node version` prints the version and the commit.
+- `verify-release.sh <version> <dir>/release [second build]` checks such a
+  release as an operator receives it, and that two builds are identical.
 - `verify-units.sh` checks the units with `systemd-analyze verify` in a
   scratch root, and that the agent unit names the helper socket only in
   `Wants=`/`After=` (a stopped helper must not stop the agent). Their
@@ -39,5 +46,6 @@ nothing else. No Docker, Node.js or Bun on a database host.
 The host installation and enrollment are in the runbook
 [`exponetdb-docs/12-operations/node-runbook.md`](../../../exponetdb-docs/12-operations/node-runbook.md),
 which the release carries as `doc/node-runbook.md` (installed to
-`/usr/share/doc/exponetdb-node/`, where the units' `Documentation=` points). No release PKI
-exists yet: the binaries are not signed; their checksums come from the build.
+`/usr/share/doc/exponetdb-node/`, where the units' `Documentation=` points). The
+release files carry checksums and GitHub's provenance attestation; a signature
+the host itself checks does not exist yet.

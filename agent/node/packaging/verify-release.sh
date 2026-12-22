@@ -9,6 +9,8 @@
 set -euo pipefail
 version="$1"
 release="$(cd "$2" && pwd)"
+second=""
+if [ $# -ge 3 ]; then second="$(cd "$3" && pwd)"; fi
 fail() { echo "verify-release.sh: $1" >&2; exit 1; }
 
 (cd "$release" && sha256sum --check --strict --quiet "exponetdb-node-$version.SHA256SUMS")
@@ -43,8 +45,8 @@ for cmd in exponetdb-node exponetdb-node-helper; do
   out="$("$scratch/exponetdb-node-$version-linux-$arch/$cmd-$version-linux-$arch" version)"
   case "$out" in *"$version"*) echo "$out" ;; *) fail "$cmd reports: $out" ;; esac
 done
-if [ $# -ge 3 ]; then
-  diff --recursive "$release" "$3" || fail "two builds of one commit differ"
+if [ -n "$second" ]; then
+  diff --recursive "$release" "$second" || fail "two builds of one commit differ"
   echo "reproducible: both builds are identical"
 fi
 echo "release $version verified"

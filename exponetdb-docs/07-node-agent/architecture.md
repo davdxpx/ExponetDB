@@ -510,7 +510,10 @@ architecture (linux amd64 and arm64, version and commit built in,
 reproducible, never with the e2e test seams), the systemd units, the
 `sysusers.d` file and the installation runbook, with a `SHA256SUMS` file
 over all of it (`agent/node/packaging/build.sh`;
-[`node-runbook.md`](../12-operations/node-runbook.md)).
+[`node-runbook.md`](../12-operations/node-runbook.md)). Since 2026-12-22 every
+published release carries them as one archive per architecture with a bill of
+materials, checksums and a provenance attestation
+([versioning.md §8](../12-operations/versioning.md#8-images-and-deployment)).
 
 **[PLANNED]** (after Wave 5; no release PKI yet, a residual in the
 [G5 record](../14-roadmap/gates/5.md#9-open-for-the-owner))
